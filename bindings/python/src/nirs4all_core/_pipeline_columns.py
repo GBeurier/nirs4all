@@ -5,8 +5,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from ._native_pipeline import _hosts, _library, _recipe, _record
-from ._workflow import _invoke
+from ._native_pipeline import _hosts, _invoke, _library, _recipe, _record
 
 
 def pipeline_columns(

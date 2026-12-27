@@ -9,9 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ._native_pipeline import _library
+from ._native_pipeline import _invoke, _library
 from ._pipeline import PipelineDefinition, load_pipeline_definition
-from ._workflow import _invoke
 
 
 @dataclass(frozen=True)

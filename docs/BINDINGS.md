@@ -33,36 +33,23 @@ The canonical source repository for core-owned bindings is `nirs4all-core`.
 Python publishes as `nirs4all-core`; its core-owned non-Python targets publish
 as `nirs4all`.
 
-## Native conformal and workflow routes (current)
+## Train and use a recipe
 
-The [execution profiles](EXECUTION_PROFILES.md) describe all six contracts,
-including [ONNX linear regression](EXECUTION_PROFILES.md#onnx-linear-regression-profile).
-This section covers workflow and conformal routes. A binding keeps
-every algorithm upstream: the supported conformal routes call the native DAG-ML
-implementation (directly, through the Core CLI, or in WASM) and never compute
-quantiles, intervals or coverage locally. What each `native-conformal@1` route
-actually carries today:
+Use `run_pipeline` in Python Core and Rust, `nirs4all_run` in R and `run` in
+MATLAB/Octave and JavaScript. Put preprocessing, model choices and `tuning`
+in the [recipe](native_pipeline_contract.md). A trial scores each fold and
+takes the mean. Use the same storage file with `resume` to continue a search.
 
-| Operation | Rust | Python | MATLAB/Octave | JS/WASM |
-| --- | --- | --- | --- | --- |
-| fit (return value) | `calibrate_archive` returns the Core wrapper JSON `nirs4all.calibrated.v1` (`calibration`, `calibration_replay`, `archive_sha256`, `model_archive`, `training_outcome`) | `CalibratedWorkflow(archive path, calibration)`, no schema id | the wrapper JSON, from `command('conformal-calibrate', ...)` | as MATLAB/Octave, in Node.js |
-| fit/import (internal CLI response) | n/a | wrapper JSON (`conformal-calibrate` full wrapper; `conformal-load` only `schema` + `calibration`) | same CLI responses | same CLI responses in Node.js |
-| import | not supported | reads the archive file, CLI validates it | `command('conformal-load', ...)` | `command('conformal-load', ...)`, on a page with the bytes of the file |
-| export | not supported | copies the archive file | the file that the command wrote | the file that the command wrote |
+The program runs the recipe with `pipeline-run` and replays it with
+`pipeline-predict`. Use `conformal-pipeline` with separate labelled rows to
+calibrate the model. The resulting `.n4a` includes `conformal/calibration.json`.
+Use the same command on the calibrated file to get intervals or class sets.
+`robustness-pipeline` includes `sample_ids`, `point_predictions` and `intervals`
+in the reference and each scenario. For predictions supplied by the caller,
+use `conformal-predictions` and `robustness-predictions`.
 
-For `native-conformal@1`, import and export move a DAG-ML Package V2 (package
-`schema_version` 2) inside the neutral Core V1 container
-(`nirs4all.n4a.container.v1`), declared by the route `transport`
-`native-methods-package@1`, with the immutable base carried over; the wrapper
-JSON is unchanged, and the pre-V1 physical Archive V2 ZIP route is not current.
-The calibration lives in the DAG-ML-owned
-`PortablePredictorPackage.conformal_calibration` field. The native Methods
-Package profile (`native-methods-package@1`) carries DAG-ML Package V2/V3
-payloads in the same container, with Python, JavaScript/WASM and Rust entrypoints
-and none for MATLAB/Octave beyond the generic `inspectN4a`; the container, Package schemas and Methods ABI are independent
-versions. R is an external federation through the CLI, not a Core runtime. Tuning, robustness and
-keyword-registry artifacts of the full Python `nirs4all` package are not
-published by this aggregate.
+The [execution profiles](EXECUTION_PROFILES.md) also describe the readers
+for DAG-ML Packages V2 and V3 in a Core container.
 
 ## Python
 
@@ -150,12 +137,6 @@ never deserializes a stored host payload; a refusal is a `ValueError`.
   limits.
 - Historical portable KS/SNV/Savitzky-Golay/PLS references use a caller-supplied
   `libn4m` path and the retained shared full-Python `nirs4all` oracle.
-- `train_dataset_package_methods_archive_v2(...)` composes one selected dense
-  IO `DatasetPackage` source with DAG-ML training and Methods numerics, then
-  writes the portable Package V2 in a `.n4a` container. The conformal variant
-  requires a distinct calibration package with matching target order and
-  delegates interval derivation to DAG-ML. Multi-source fusion, N-D payloads,
-  Python callbacks, and hidden preprocessing remain outside this route.
 - `predict_methods_archive_v2_matrix_conformal_presentation_v2(...)` and the
   replay function `replay_methods_archive_v2_conformal_presentation_v2(...)` expose validated named multi-target presentations.
   Core supplies archive and predictor identity but does not recalibrate.

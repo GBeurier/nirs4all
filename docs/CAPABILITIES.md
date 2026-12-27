@@ -71,39 +71,11 @@ arbitrary host-model weights or every cross-language archive path. Multimodal
 SHAP, licensed MATLAB execution and Windows ARM64 remain deferred; Octave
 qualification does not qualify licensed MATLAB.
 
-## Historical product workflows: Core 0.4.3 and R 0.7.0
+## Recipe runs
 
-The following table and limits describe the earlier release only. Core 0.4.4
-extensions above supersede its calibration refusals for the explicitly
-qualified profiles; other historical limits remain the boundaries of that table.
-
-The earlier product facades exposed the following bounded native paths:
-
-| Task | Python Core | R product | JavaScript/WASM | MATLAB/Octave |
-| --- | --- | --- | --- | --- |
-| CV/OOF, candidate selection and refit | `run` | `nirs4all_run` | `run` | `nirs4all.run` |
-| Predict, export, reload and retrain | `predict`, `export`, `load_model`, `retrain` | `nirs4all_predict`, `nirs4all_export`, `nirs4all_load_model`, `nirs4all_retrain` | `predict`, `export`, `loadModel`, `retrain` | `nirs4all.predict`, `export`, `loadModel`, `retrain` |
-| Dataset declaration and raw multimodal state | `Dataset`, `dataset`, `MultimodalPredictor` | `nirs4all_dataset`, `nirs4all_run_multimodal` | `dataset`, `runMultimodal` | `nirs4all.dataset`, `runMultimodal` |
-| Persisted result views | `Experiment`, `open_experiment`, `save_experiment` | `nirs4all_open_experiment`, `nirs4all_save_experiment`, `nirs4all_results` | `saveExperiment`, `openExperiment`, `results` | `nirs4all.saveExperiment`, `openExperiment`, `results` |
-| Native search and resume | `tune`, `resume_tuning`, `load_tuning` | `nirs4all_run` with `tuning` | `run` with `tuning` or `finetune_params`; a page has no resume | `nirs4all.run` with `tuning` or `finetune_params` |
-| Calibration and frozen robustness audit | `calibrate`, `predict_calibrated`, `conformal_metrics`, `robustness` | `nirs4all_calibrate`, `nirs4all_predict_calibrated`, `nirs4all_conformal_metrics`, `nirs4all_robustness` | `calibrate`, `predictCalibrated`, `conformalMetrics`, `robustness` | `nirs4all.calibrate`, `predictCalibrated`, `conformalMetrics`, `robustness` |
-
-The shared workflow uses a complete dense numeric source, one regression
-target, independent observations and the SNV/Savitzky–Golay/PLS recipe. This is
-not the general SDK pipeline parser. Raw multimodal state transport is a
-separate four-source profile; it does not qualify arbitrary ragged inputs,
-missing modalities, multiple targets or portable host-model weights.
-
-CPU-produced archives
-and browser-produced role states have different transport contracts. Consuming
-a supported CPU archive that is already calibrated is distinct from calibrating
-that CPU archive in the browser, which remains refused. These historical result views represent individual
-experiments. Numerical methods,
-orchestration, calibration and dataset assembly remain upstream-owned.
-
-The native workflow, tuning, conformal, result and multimodal test suites qualify
-these paths separately from the metadata registry below. MATLAB and Octave
-share sources; execution is qualified with Octave, not licensed MATLAB.
+The [SDK API table](SDK_API_PARITY.md) lists the recipe functions in each
+language. One run can search model parameters, refit the selected model
+and export it. Calibration and robustness use that same model.
 
 ## Execution profiles
 
@@ -116,7 +88,7 @@ generated from `compat/capabilities.toml` by
 | Profile | Scope |
 | --- | --- |
 | `native-workflow@1` | generic native pipeline compile / fit / predict / import / export per surface; content type `nirs4all.native-pipeline.v1` |
-| `native-conformal@1` | native calibration; per-route content (Core wrapper `nirs4all.calibrated.v1` only where listed; import/export move DAG-ML Package V2 inside the neutral Core V1 container via `native-methods-package@1`); numerics are DAG-ML's |
+| `native-conformal@1` | Recipe calibration (`nirs4all.conformal.v1`) in memory or in `conformal/calibration.json` of a model archive |
 | `native-methods-package@1` | Methods Package V2/V3 scientific closure carried by the neutral Core V1 container (`nirs4all.n4a.container.v1`, feature `native-methods-package@1`): import/export (read/write) and predict on Python, JavaScript/WASM and Rust; MATLAB/Octave declares no entrypoint (its general Package V2/V3 read/replay is not admitted). Package V3 execution is not claimed on JavaScript/WASM. DAG-ML Package V2/V3 payload schemas and the Methods ABI/wire formats are independent of the container |
 | `native-n4a-canonical@1` | canonical V1 `.n4a` actions produce, inspect, predict, calibrate (Rust only) and retrain; stays closed and separate from the Methods Package feature |
 | `n4a-container@1` | owner-neutral storage: inspect, read, write and update of opaque members; no execution |
@@ -177,11 +149,11 @@ below and do not alter `compat/capabilities.toml`.
 
 | Binding | Native Archive V2 surface | Explicit boundary |
 | --- | --- | --- |
-| Rust | Validate/replay N4MM format 1 raw PLS and format 2 `SNV(ddof=0) -> SG(mode=interp) -> PLS`; train one selected dense IO package source; optionally calibrate from a disjoint package; return conformal presentation V1/V2. | DAG-ML owns scheduling/calibration, Methods owns numerics, IO owns package buffers, and Core owns the archive. No Python callbacks, implicit fusion, N-D flattening, or host recalibration. |
+| Rust | Validate/replay N4MM format 1 raw PLS and format 2 `SNV(ddof=0) -> SG(mode=interp) -> PLS`; return conformal presentation V1/V2. | DAG-ML owns scheduling/calibration, Methods owns numerics, IO owns package buffers, and Core owns the archive. No Python callbacks, implicit fusion, N-D flattening, or host recalibration. |
 | Python | Validate/replay the same native Methods archives and return scalar V1 or named multi-target V2 conformal presentations. | No native package-training facade and no Python preprocessing/model fallback. |
 | JavaScript/WASM | Validate/replay the bounded Methods Archive V2 path, including supported CPU archives already calibrated; the product also exposes calibration for its own role-pipeline producer. | Browser calibration of a CPU archive remains refused; transport families are not interchangeable. |
-| R product (`nirs4all-r`) | `nirs4all_run`, `nirs4all_predict` and the other functions call the Core program; `nirs4all_command` gives each of its commands. | General process V3 and historical internal graph snapshots are not qualified by the new dense workflow. |
-| MATLAB/Octave | `nirs4all.run`, `predict`, `export` and `load` expose the shared native workflow archive cycle. | N4MM bytes alone are not a complete archive; licensed MATLAB execution remains unqualified. |
+| R product (`nirs4all-r`) | `nirs4all_run`, `nirs4all_predict` and the other functions call the Core program; `nirs4all_command` gives each of its commands. | General process V3 and historical internal graph snapshots are outside the recipe archive cycle. |
+| MATLAB/Octave | `nirs4all.run`, `predict`, `export` and `load` expose the recipe archive cycle. | N4MM bytes alone are not a complete archive; licensed MATLAB execution remains unqualified. |
 
 ## Upstream domains
 

@@ -6,8 +6,7 @@ from typing import Any
 
 import numpy as np
 
-from ._native_pipeline import NativePipeline, _record, _warned
-from ._workflow import _invoke
+from ._native_pipeline import NativePipeline, _invoke, _record, _warned
 
 
 def _sources(data: Any) -> list[dict[str, Any]]:

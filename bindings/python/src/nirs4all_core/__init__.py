@@ -26,15 +26,9 @@ from ._capabilities import (
 )
 from ._charts import chart, compare_preprocessings, draw_chart
 from ._conformal import (
-    CalibratedWorkflow,
     apply_calibration,
-    calibrate,
     calibrate_pipeline,
     calibrate_predictions,
-    conformal_metrics,
-    export_calibrated,
-    load_calibrated,
-    predict_calibrated,
     predict_intervals,
 )
 from ._dataset import Dataset, dataset
@@ -64,7 +58,7 @@ from ._n4m_roles import (
     n4m_role_capabilities,
 )
 from ._native_multimodal import NativeMultimodal, run_multimodal
-from ._native_pipeline import NativePipeline, run_pipeline, run_pipelines
+from ._native_pipeline import NativePipeline, generate, run_command, run_pipeline, run_pipelines
 from ._native_workspace import native_workspace, native_workspace_capabilities
 from ._pipeline import (
     PipelineDefinition,
@@ -74,7 +68,7 @@ from ._pipeline import (
 from ._pipeline_columns import pipeline_columns
 from ._recipe import write_recipe
 from ._results import Experiment, open_experiment, open_workspace_experiment, save_experiment
-from ._robustness import change_spectra, pipeline_robustness, robustness, robustness_report, robustness_rows
+from ._robustness import change_spectra, pipeline_robustness, robustness_report, robustness_rows
 from ._run_result import Predictions, RunResult
 from ._step_rows import StepRows
 from ._runtime_provider import (
@@ -97,7 +91,6 @@ from ._topology import (
     validate_core_facade,
 )
 from ._training_columns import training_columns
-from ._tuning import TuningResult, generate, load_tuning, resume_tuning, tune
 from ._upstreams import (
     LazyUpstream,
     Upstream,
@@ -108,7 +101,6 @@ from ._upstreams import (
     upstream_status,
     upstreams,
 )
-from ._workflow import Workflow, export, load, predict, retrain, run, run_command
 from ._workspace import Workspace, create_workspace, import_workspace, open_workspace, save_workspace
 from .host import HostProgram
 from .onnx_linear import inspect_onnx_linear, predict_onnx_linear, write_onnx_linear
@@ -128,7 +120,6 @@ __all__ = [
     "N4M_ROLE_PREFIX",
     "N4M_TRAINED_PIPELINE_SCHEMA",
     "TOPOLOGY_EXPORTS",
-    "CalibratedWorkflow",
     "Dataset",
     "Experiment",
     "FittedModel",
@@ -149,20 +140,16 @@ __all__ = [
     "RunResult",
     "StepRows",
     "SklearnHost",
-    "TuningResult",
     "Upstream",
-    "Workflow",
     "Workspace",
     "apply_calibration",
     "calibrate_pipeline",
     "predict_intervals",
     "available_upstreams",
     "bind_training_runtimes",
-    "calibrate",
     "calibrate_predictions",
     "capability_manifest",
     "chart",
-    "conformal_metrics",
     "core_facade_exports",
     "create_workspace",
     "dag_ml",
@@ -173,8 +160,6 @@ __all__ = [
     "draw_chart",
     "execution_engine_exports",
     "execution_profiles",
-    "export",
-    "export_calibrated",
     "formats",
     "generate",
     "pipeline_columns",
@@ -187,11 +172,8 @@ __all__ = [
     "inspect_n4a_bytes",
     "inspect_onnx_linear",
     "io",
-    "load",
-    "load_calibrated",
     "load_model",
     "load_pipeline_definition",
-    "load_tuning",
     "local_implementation_registry",
     "methods",
     "n4m_role_capabilities",
@@ -205,8 +187,6 @@ __all__ = [
     "open_workspace_experiment",
     "parse_execution_plan",
     "portable_class_names",
-    "predict",
-    "predict_calibrated",
     "predict_methods_archive_v2_matrix",
     "predict_multimodal_archive",
     "predict_n4a_native",
@@ -227,18 +207,14 @@ __all__ = [
     "resolve_python_runtime",
     "resolve_r_runtime",
     "restore_runtimes",
-    "resume_tuning",
-    "retrain",
     "retrain_n4a_native",
     "classification_diagnostics",
     "regression_diagnostics",
     "validation_diagnostics",
-    "robustness",
     "change_spectra",
     "pipeline_robustness",
     "robustness_report",
     "robustness_rows",
-    "run",
     "run_command",
     "run_multimodal",
     "run_pipeline",
@@ -247,7 +223,6 @@ __all__ = [
     "runtime_surfaces",
     "save_experiment",
     "save_workspace",
-    "tune",
     "upstream_status",
     "upstreams",
     "validate_core_facade",

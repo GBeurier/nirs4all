@@ -16,6 +16,18 @@ An additive import facade is available for governed topology work:
 
 Give `chart()` or a chart step a `renderer` such as `"python:my_package.draw"` or a callable taking one description and returning a matplotlib Figure or a dictionary with `format` and `content`.
 
+## Train and use a recipe
+
+`run_pipeline(data, recipe)` returns a `NativePipeline`. Use `model.predict`,
+`model.retrain` and `model.export` on that result. `load_model(path)` opens
+the saved model. A recipe with `tuning` scores each trial by the mean of the
+fold scores. Pass `search_checkpoint={"storage": path, "resume": True}` to
+continue a study saved with `search_checkpoint={"storage": path}`.
+
+Use `calibrate_pipeline` with separate labelled rows and `predict_intervals`
+on fresh rows. In `pipeline_robustness`, the reference and each scenario
+include `sample_ids`, `point_predictions` and `intervals`.
+
 ## Native archive bridge
 
 `open_native_package(path, *, entrypoint=None, operation="predict-external",

@@ -144,11 +144,9 @@ def native(out: Writer) -> None:
     out.case("roles", "roles", "roles.json", ["role envelope with Methods states", "class names"], query=rows,
              data={"sample_ids": classes["sample_ids"], "x": classes["x"], "y": turned}, fitted=rows | {"values": list(roles.predict(np.asarray(rows["x"])))})
 
-    data = load("data/workflow_dense_12x7.json")
-    with tempfile.TemporaryDirectory() as folder:
-        workflow = core.run(data, components=(1, 2), archive=Path(folder, "model.n4a"), run_id="run:survival:experiment")
-        winner = workflow.outcome["training_outcome"]["selected_variant_id"]
-        core.save_experiment(Path(folder, "model.n4a.results"), out.path("experiment"), run_id="run:survival:experiment", winner_variant_id=winner)
+    recipe, data = scenario("native.conformal.split_ordered")
+    model = core.run_pipeline(data, recipe["pipeline"], run_id="run:survival:experiment")
+    core.RunResult(model).save(out.path("experiment"))
     out.case("experiment", "experiment", "experiment", ["experiment with its predictions"])
 
 

@@ -150,15 +150,16 @@ def c_group_ids(o):
 
 def c_positional_folds(o):
     # Swap one row between the two fold fits.
-    first, second = entries(o["fit"], "fit_cv:")[:2]
+    fits = entries(o["fit"], "fit_cv:")
+    first = fits[0]
+    second = next(fit for fit in fits if fit["scope_id"] != first["scope_id"])
     a, b = first["physical_sample_ids"][0], second["physical_sample_ids"][0]
     first["physical_sample_ids"][0], second["physical_sample_ids"][0] = b, a
 
 
 def c_scale_patch(o):
-    for patch in outcome(o["fit"])["parameter_patches"]:
-        if patch["path"][-1] == "scale":
-            patch["value"] = not patch["value"]
+    params = outcome(o["fit"])["variant_records"][0]["choices"][-1]["params"]
+    params["scale_x"] = not params["scale_x"]
 
 
 def c_retrain_oof(o):
@@ -174,15 +175,15 @@ def c_wrong_refusal(o):
 
 
 def c_band(o):
-    o["fit"]["prediction"]["interval_block"]["intervals"][0]["cells"][0][0]["lower"] += 1e-9
+    o["fit"]["prediction"]["results"][0]["cells"][0][0]["lower"] += 1e-9
 
 
 def c_radius(o):
-    o["fit"]["calibration"]["quantiles"][1]["radii"][0]["value"] += 1e-9
+    o["fit"]["calibration"]["calibrators"][0]["[]"]["radii"][1]["value"] += 1e-9
 
 
 def c_interval_score(o):
-    o["fit"]["metrics"]["coverages"][0]["metrics"][0]["interval_score"] += 1e-9
+    o["fit"]["metrics"]["results"][0]["row_metrics"]["mean_interval_score"] += 1e-9
 
 
 def c_reversed_accepted(o):
@@ -190,7 +191,7 @@ def c_reversed_accepted(o):
 
 
 def c_unbounded_as_finite(o):
-    cells = o["fit"]["prediction"]["interval_block"]["intervals"][1]["cells"]
+    cells = o["fit"]["prediction"]["results"][1]["cells"]
     cells[0][0] = {"status": "finite", "lower": -1e300, "upper": 1e300}
 
 
@@ -482,7 +483,7 @@ def c_conformal_reversed(o):
 
 
 def c_conformal_point(o):
-    values = o["fit"]["prediction"]["point_prediction"]["values"]
+    values = o["fit"]["prediction"]["predictions"]
     values[0] = [values[0][0] + 1e-6] if isinstance(values[0], list) else values[0] + 1e-6
 
 
@@ -739,7 +740,8 @@ CONTROLS = [
     ("native.stack.retained_test_labels", "Final refit output + 1e-9", c_final, ["final.values_by_id"]),
     ("native.weighted_pls.origin_fallback", "Refit origin list truncated", c_group_ids, ["fit_scope.group_ids"]),
     ("native.tune.pls_r2", "One row in the other default fold", c_positional_folds, ["fit_scope.fold_population"]),
-    ("native.tune.pls_r2", "Selected scale flipped", c_scale_patch, ["selection.selected_patch.scale"]),
+    ("native.tune.pls_r2", "Pooled R² reported as a trial score", c_trial(0, "score", 0.9486783985607619), ["search.scores"]),
+    ("native.tune.pls_r2", "Selected scale flipped", c_scale_patch, ["search.proposals"]),
     ("native.stack.retrain_excluded_rows", "Retrained OOF + 1e-12", c_retrain_oof, ["retrain.invariant.oof_averages"]),
     ("native.stack.retrain_excluded_rows", "Retrained fit record drops a row", c_retrain_influence, ["retrain.invariant.training_influence"]),
     ("native.weighted_pls.negative_weight", "Refusal for another reason", c_wrong_refusal, ["refusal.message"]),

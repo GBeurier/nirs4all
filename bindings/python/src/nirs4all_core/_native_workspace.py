@@ -5,8 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ._native_pipeline import _hosts
-from ._workflow import _invoke
+from ._native_pipeline import _hosts, _invoke
 
 
 def native_workspace(

@@ -103,7 +103,7 @@ CORE_INPUTS = [
     "bindings/rust/nirs4all/src/pipeline_workflow.rs",
     "bindings/rust/nirs4all/src/native_pipeline_contract.rs",
     "bindings/rust/nirs4all/src/conformal.rs",
-    "bindings/rust/nirs4all/src/conformal_json.rs",
+    "bindings/rust/nirs4all/src/pipeline_uncertainty.rs",
     "bindings/rust/nirs4all/src/n4a_onnx_linear.rs",
     "bindings/matlab/+nirs4all/command.m",
     "bindings/matlab/+nirs4all/run.m",

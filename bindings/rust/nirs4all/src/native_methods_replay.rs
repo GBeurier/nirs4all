@@ -1078,25 +1078,6 @@ pub fn predict_tuning_archive_v2_matrix(
     Ok(outcome)
 }
 
-/// Replay RolePipeline calibration through the scalar presentation supported
-/// by DAG-ML, retaining its native interval block and validated replay closure.
-pub(crate) fn predict_tuning_archive_v2_calibrated(
-    archive: &LoadedNativePackage,
-    input: MethodsArchiveMatrixPredictRequest,
-) -> Result<serde_json::Value, NativeMethodsReplayError> {
-    let package = load_v2_predictor_package(archive)?;
-    let composition = compose_methods_archive_matrix_predict(&package, input.clone())?;
-    let request_json = serde_json::to_string(&composition.input.request).map_err(replay_error)?;
-    let outcome = replay_matrix(archive, input).map_err(replay_error)?;
-    let result = crate::conformal_json::calibrated_prediction_json(
-        &serde_json::to_string(&package).map_err(replay_error)?,
-        &request_json,
-        &serde_json::to_string(&outcome).map_err(replay_error)?,
-    )
-    .map_err(replay_error)?;
-    serde_json::from_str(&result).map_err(replay_error)
-}
-
 /// Execute the closed X-only product surface and return DAG-ML's Archive-bound
 /// multi-target conformal presentation. Core supplies the archive digest and
 /// descriptors inspected from the inventoried N4MM bytes; it does not

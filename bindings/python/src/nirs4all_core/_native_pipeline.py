@@ -5,6 +5,10 @@ from __future__ import annotations
 import json
 import os
 import pickle
+import shutil
+import subprocess
+import sys
+import tempfile
 import warnings
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
@@ -16,7 +20,77 @@ from uuid import uuid4
 from . import _states
 from ._dataset import dataset as _dataset
 from ._step_rows import StepRows, step_rows
-from ._workflow import _invoke
+
+
+class CommandRefused(RuntimeError, ValueError):
+    """What a command of Core refuses: a `ValueError`, as from a run, and the `RuntimeError` of each command."""
+
+
+def _command(cli: str | Path | None) -> str:
+    value = str(cli or os.environ.get("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"))
+    if not Path(value).is_file() and shutil.which(value) is None:
+        raise RuntimeError("Native workflows require the nirs4all-core-archive CLI; set NIRS4ALL_CORE_CLI")
+    return value
+
+
+def _native_command(cli: str | Path | None, hosts: Sequence[Any]) -> Callable[..., Any] | None:
+    """The commands of Core in this process, where the objects of `hosts` are. None: its command line."""
+    if not hosts and (cli is not None or os.environ.get("NIRS4ALL_CORE_CLI")):
+        return None
+    try:
+        from ._native import execute_archive_command
+    except ImportError:
+        return None
+    return execute_archive_command
+
+
+def _invoke(cli: str | Path | None, operation: str, record: Any, *, hosts: Sequence[Any] = (), **flags: Any) -> dict[str, Any]:
+    with tempfile.TemporaryDirectory(prefix="nirs4all-request-") as directory:
+        request = Path(directory) / "input.json"
+        output = Path(directory) / "output.json"
+        args = [operation, "--output", str(output)]
+        native = _native_command(cli, hosts)
+        states: list[bytes] = []
+        if record is not None:
+            request.write_text(_states.dumps(record, states if native else None, allow_nan=False), encoding="utf-8")
+            args.extend(["--input", str(request)])
+        for name, value in flags.items():
+            if value is not None:
+                args.extend(["--" + name.replace("_", "-"), str(value)])
+        made = None
+        if native is not None:
+            made = native(args, list(hosts), states)
+        else:
+            completed = subprocess.run([_command(cli), *args], capture_output=True, text=True, check=False)
+            if completed.returncode:
+                raise CommandRefused(completed.stderr.strip() or completed.stdout.strip() or "Native workflow failed")
+        result = json.loads(output.read_text(encoding="utf-8"))
+        if not isinstance(result, dict):
+            raise TypeError("Native workflow returned a non-object result")
+        return _states.read(result, made, states)
+
+
+def run_command(args: Sequence[str]) -> int:
+    """Run one command of Core, for example ``["workspace-runs", "--workspace", "results"]``.
+
+    The result goes to the standard output, or to the file of ``--output``. Returns the exit status.
+    """
+    from ._native import execute_archive_command
+
+    try:
+        execute_archive_command(list(args), [])
+    except RuntimeError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def generate(choices: dict[str, list[Any]], *, strategy: str = "cartesian", constraints: dict[str, Any] | None = None,
+             count: int | None = None, seed: int = 0, max_variants: int = 10000, cli: str | Path | None = None) -> list[dict[str, Any]]:
+    """Enumerate or sample native variants, preserving array-valued choices."""
+    record = {"choices": choices, "strategy": strategy, "constraints": constraints or {}, "count": count,
+              "seed": seed, "max_variants": max_variants}
+    return _invoke(cli, "generate", record)["variants"]
 
 
 def _library(value: str | Path | None) -> str:

@@ -18,13 +18,14 @@ mod capability_profiles_data;
 pub mod charts;
 mod clock;
 pub mod conformal;
-pub mod conformal_json;
 pub mod conformal_rows;
 pub mod dataset_read;
 mod durability;
 mod formats_io;
 pub mod generation;
-mod io_training;
+mod package_training;
+pub use n4a_owner_portable::io_package_provider::DatasetPackageMethodsProvider;
+pub use nirs4all_io_dagml::DatasetPackage;
 pub mod n4a_owner_native;
 pub use n4a_owner_native::{
     calibrate_n4a_native, parse_native_recipe_json, predict_n4a_model, predict_n4a_native,
@@ -84,8 +85,6 @@ pub mod result_projection;
 pub mod results;
 mod results_read;
 pub use results_read::read_results;
-pub mod robustness;
-pub mod robustness_json;
 mod run_options;
 mod run_result;
 pub mod run_states;
@@ -95,8 +94,6 @@ mod run_workspace;
 pub mod runs;
 #[cfg(test)]
 mod test_fixture;
-pub mod tuning;
-mod workflow;
 mod written_recipe;
 pub use crate::methods::{MethodsRuntime, MethodsRuntimeIdentity, MethodsRuntimeLinkage};
 pub use archive_storage::ArchiveStoreError;
@@ -106,14 +103,6 @@ pub use formats_io::{
     load_spectrum_dataset_package, load_spectrum_methods_provider, FormatsIoError,
     LoadedSpectrumDataset,
 };
-pub use io_training::{
-    canonical_pls_training_request, train_dataset_package_methods_archive_v2,
-    train_dataset_package_methods_conformal_archive_v2, CanonicalPlsProfile, DatasetPackage,
-    DatasetPackageMethodsArchiveV2Outcome, DatasetPackageMethodsArchiveV2Request,
-    DatasetPackageMethodsConformalArchiveV2Outcome, DatasetPackageMethodsConformalArchiveV2Request,
-    DatasetPackageMethodsProvider,
-};
-pub(crate) use methods::robustness as methods_robustness;
 pub use n4m_roles::{
     n4m_role_capabilities, n4m_role_method_id, resolve_n4m_role, CalibrationRetention, ClassLabel,
     ComponentScores, IntegerRowValues, N4mRolePipeline, OrderedDraws, RolePredictions, RoleTarget,
@@ -139,11 +128,6 @@ pub use portable_session::{
     PortableSession, PortableSessionError, PortableSessionState, PORTABLE_SESSION_SCHEMA,
 };
 pub use publication::publish_directory_noreplace;
-pub use workflow::{
-    dense_regression_training_request, dense_regression_workflow_config,
-    preflight_workflow_archive_path, run_dense_regression_workflow, DenseRegressionPreprocessing,
-    DenseRegressionWorkflowRequest,
-};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Upstream {
@@ -1096,9 +1080,9 @@ mod tests {
         assert_eq!(
             profile(&profiles, "native-conformal")["content_types"],
             serde_json::json!([{
-                "schema": "nirs4all.calibrated.v1",
+                "schema": "nirs4all.conformal.v1",
                 "owner": "nirs4all-core",
-                "carried_in": "Core calibration wrapper JSON, only on the content_routes that name this schema: the Rust calibrate_archive return value, and the CLI fit/load responses. The host objects of JavaScript, MATLAB/Octave and Python carry no schema id; import/export transfer the native DAG Package V2 (scientific package schema2) carried in the owner-neutral Core V1 container (physical schema1) via native-methods-package@1"
+                "carried_in": "Recipe calibration JSON or conformal/calibration.json in a .n4a file"
             }])
         );
 
@@ -1146,18 +1130,11 @@ mod tests {
             storage_limits.contains("Readable never implies executable")
                 && storage_limits.contains("not parity")
         );
-        let routes = profile(&profiles, "native-conformal")["content_routes"]
-            .as_array()
-            .unwrap();
-        assert_eq!(routes.len(), 17);
-        assert!(profile(&profiles, "native-workflow")["content_routes"]
-            .as_array()
-            .unwrap()
-            .is_empty());
-        for route in routes {
-            if route["surface"] == "javascript_wasm" || route["route"] == "archive_transfer" {
-                assert!(route.get("schema").is_none(), "{route}");
-            }
+        for name in ["native-workflow", "native-conformal"] {
+            assert_eq!(
+                profile(&profiles, name)["content_routes"],
+                serde_json::json!([])
+            );
         }
         let text = capability_manifest().to_string();
         for retired in [
@@ -1732,6 +1709,3 @@ mod tests {
             .fold(0.0, f64::max)
     }
 }
-
-#[cfg(test)]
-mod format3_qualification;

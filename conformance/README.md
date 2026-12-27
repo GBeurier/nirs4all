@@ -128,8 +128,7 @@ when hosts word it differently.
 | `native` | Native pipeline: folds from the dataset or a splitter, candidates, refit, replay |
 | `native-stack` | The same with stacked models |
 | `native-multimodal` | Several sources, one outcome per target |
-| `native-tune` | Native hyperparameter search |
-| `native-conformal` | Native workflow, calibration, intervals and their metrics |
+| `native-conformal` | Recipe fit and export, calibration, intervals and their metrics |
 | `conformal-rows` | Calibration and its application to the predictions of any model. `data` holds the rows of both, and `recipe` the options |
 | `portable` | Portable pipeline document on a dense dataset or a dataset record |
 | `fold-cv` | Cross-validation on a fold list given by the user, refit, replay |

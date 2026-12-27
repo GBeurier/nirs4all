@@ -4,7 +4,6 @@ import hashlib
 import json
 import math
 import os
-import runpy
 import shutil
 import subprocess
 import sys
@@ -14,20 +13,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 from nirs4all_core import (
-    calibrate,
+    RunResult,
     import_workspace,
     open_experiment,
     open_workspace,
-    predict,
-    predict_calibrated,
-    read_archive_v2_payloads,
-    run,
-    save_experiment,
+    run_pipeline,
     save_workspace,
 )
 
 HERE = Path(__file__).resolve().parent
-TRAINING_FIXTURE = HERE.parents[2] / "bindings/python/tests/test_workflow_native.py"
 
 R_CLIENT = """
 library(nirs4all)
@@ -63,56 +57,6 @@ fputs(file, jsonencode(prediction));
 fclose(file);
 """
 
-R_INTERVALS = """
-intervals <- prediction$intervals
-stopifnot(identical(vapply(intervals, function(block) block$coverage, numeric(1L)),
-                    c(0.8, 0.999)))
-for (i in seq_along(intervals)) {
-  stopifnot(length(intervals[[i]]$cells) == length(request$sample_ids))
-  for (row in intervals[[i]]$cells) {
-    stopifnot(length(row) == 1L)
-    cell <- row[[1L]]
-    if (i == 1L) {
-      stopifnot(identical(cell$status, "finite"),
-                setequal(names(cell), c("status", "lower", "upper")),
-                is.numeric(cell$lower), is.numeric(cell$upper),
-                is.finite(cell$lower), is.finite(cell$upper))
-    } else {
-      stopifnot(identical(cell$status, "unbounded"), identical(names(cell), "status"))
-    }
-  }
-}
-"""
-
-OCTAVE_INTERVALS = """
-intervals = prediction.intervals;
-assert(isstruct(intervals) && isequal([intervals.coverage], [0.8, 0.999]));
-for i = 1:numel(intervals)
-    cells = intervals(i).cells;
-    assert(isstruct(cells) && isequal(size(cells), [numel(request.sample_ids), 1]));
-    for row = 1:numel(cells)
-        cellValue = cells(row);
-        if i == 1
-            assert(strcmp(cellValue.status, 'finite'));
-            assert(isequal(sort(fieldnames(cellValue)), {'lower'; 'status'; 'upper'}));
-            assert(isnumeric(cellValue.lower) && isfinite(cellValue.lower));
-            assert(isnumeric(cellValue.upper) && isfinite(cellValue.upper));
-        else
-            assert(strcmp(cellValue.status, 'unbounded'));
-            assert(isequal(fieldnames(cellValue), {'status'}));
-        end
-    end
-    % Octave decodes the single target dimension into a struct column.
-    % Restore the explicit arrays using the checked row and target counts.
-    intervals(i).cells = arrayfun(@(value) {value}, cells, 'UniformOutput', false);
-end
-prediction.intervals = intervals;
-file = fopen('octave-prediction.json', 'w');
-assert(file >= 0);
-fputs(file, jsonencode(prediction));
-fclose(file);
-"""
-
 
 def write_json(path, value):
     path.write_text(json.dumps(value, allow_nan=False), encoding="utf-8")
@@ -130,18 +74,18 @@ def check_prediction(result, sample_ids, oracle, tolerance):
 
 
 def pack_fixture(root, cli, methods_library):
-    data = runpy.run_path(str(TRAINING_FIXTURE))["fixture"]()
-    model = run(data, archive=root / "model.n4a", results_directory=root / "results",
-                run_id="run:installed:native-snapshot", methods_library_path=methods_library, cli=cli)
-    outcome = model.outcome["training_outcome"]
-    run_id = outcome["run_id"]
-    experiment = save_experiment(
-        root / "results", root / "experiment", run_id=run_id,
-        winner_variant_id=outcome["selected_variant_id"], model_archive=model.archive,
-    )
+    data = json.loads((HERE.parents[2] / "bindings/matlab/tests/fixtures/workflow_dense.json").read_bytes())
+    recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [
+        {"model": {"class": "n4m:models.pls.pls_regression",
+                   "params": {"solver": "nipals", "scale_x": True, "scale_y": True, "n_components": {"_or_": [1, 2]}}}},
+    ]}
+    run_id = "run:installed:native-snapshot"
+    model = run_pipeline(data, recipe, run_id=run_id, methods_library_path=methods_library, cli=cli)
+    RunResult(model).save(root / "experiment")
+    experiment = open_experiment(root / "experiment")
     x = np.random.default_rng(2027).normal(size=(12, 7))
     sample_ids = [f"fresh-{index}" for index in reversed(range(len(x)))]
-    direct = predict(model, x, sample_ids=sample_ids, methods_library_path=methods_library, cli=cli)
+    direct = model.predict(x, sample_ids=sample_ids)
     (block,) = direct["outputs"][0]["predictions"]
     assert block["sample_ids"] == sample_ids and len(block["target_names"]) == 1
     oracle = np.asarray(block["values"], dtype=np.float64).reshape(-1)
@@ -153,7 +97,7 @@ def pack_fixture(root, cli, methods_library):
         (entry,) = workspace.runs()
         assert entry["run_id"] == run_id and entry["model_retained"]
         rows = workspace.query_predictions(run_id)
-        assert rows == experiment.predictions() and len(rows) == 5
+        assert rows == experiment.predictions() and rows
         for row in rows:
             assert row["sample_ids"] and row["target_names"] == block["target_names"]
             assert row["y_pred_shape"][0] == len(row["sample_ids"])
@@ -172,7 +116,9 @@ def pack_fixture(root, cli, methods_library):
         result = session.predict(x, sample_ids=sample_ids)
         python = check_prediction(result, sample_ids, oracle, 1e-12)
         assert result["metadata"]["run_id"] == run_id
-        assert set(result) == {"y_pred", "shape", "sample_ids", "intervals", "metadata", "model_name"}
+        assert set(result) == {"y_pred", "shape", "sample_ids", "intervals", "metadata", "model_name",
+                               "row_identity", "unnamed_matrix"}
+        assert not result["unnamed_matrix"]
     assert session.closed
     with pytest.raises(RuntimeError, match="closed"):
         session.predict(x, sample_ids=sample_ids)
@@ -187,97 +133,6 @@ def pack_fixture(root, cli, methods_library):
         "snapshot_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
         "clients": {"python": python},
     }, sample_ids, oracle
-
-
-def check_intervals(actual, expected, rows, tolerance):
-    assert isinstance(actual, list) and len(actual) == len(expected) == 2
-    max_error = 0.0
-    for actual_block, expected_block, coverage, status in zip(
-        actual, expected, (0.8, 0.999), ("finite", "unbounded"), strict=True,
-    ):
-        assert set(actual_block) == set(expected_block) == {"coverage", "cells"}
-        assert actual_block["coverage"] == expected_block["coverage"] == coverage
-        assert len(actual_block["cells"]) == len(expected_block["cells"]) == rows
-        for (cell,), (expected_cell,) in zip(actual_block["cells"], expected_block["cells"], strict=True):
-            fields = {"status", "lower", "upper"} if status == "finite" else {"status"}
-            assert set(cell) == set(expected_cell) == fields
-            assert cell["status"] == expected_cell["status"] == status
-            for bound in fields - {"status"}:
-                assert type(cell[bound]) in (int, float) and math.isfinite(cell[bound])
-                max_error = max(max_error, abs(cell[bound] - expected_cell[bound]))
-    assert max_error <= tolerance, max_error
-    return {"coverages": [0.8, 0.999], "finite_cells": rows, "unbounded_cells": rows, "max_abs_bound_error": max_error}
-
-
-def calibrated_subcase(root, env, rscript, octave, node):
-    from dag_ml import write_native_results_v2
-
-    trained = open_experiment(root / "experiment")
-    request = json.loads((root / "request.json").read_bytes())
-    x, ids, run_id = request["x"], request["sample_ids"], request["run_id"]
-    directory = root / "calibrated"
-    directory.mkdir()
-    runtime = {"cli": env["NIRS4ALL_CORE_CLI"], "methods_library_path": env["N4M_LIBRARY_PATH"]}
-    calibration = runpy.run_path(str(TRAINING_FIXTURE))["fixture"]()
-    calibration_ids = ["cal." + value for value in calibration["origin_ids"]]
-    assert set(calibration_ids).isdisjoint(ids)
-    calibration_x = np.random.default_rng(2028).normal(size=(len(calibration_ids), len(x[0])))
-    calibration["origin_ids"] = calibration_ids
-    calibration["dataset"]["sample_ids"] = calibration_ids
-    calibration["dataset"]["sources"][0]["sample_ids"] = calibration_ids
-    calibration["dataset"]["sources"][0]["array"]["values"] = calibration_x.tolist()
-    calibration["dataset"]["y"]["values"] = (2 * calibration_x[:, 0] - calibration_x[:, 2]).tolist()
-    model = calibrate(trained.model_archive, calibration,
-                      coverages=[0.8, 0.999], small_sample_policy="unbounded",
-                      archive=directory / "model.n4a", **runtime)
-    outcome = json.loads(read_archive_v2_payloads(model.archive)["training_outcome"])
-    assert outcome["score_set"] == trained.view["score_set"]
-    manifest = dict(trained.view["manifest"], training_outcome_fingerprint=outcome["outcome_fingerprint"])
-    triple = directory / "results"
-    triple.mkdir()
-    rows = trained.predictions()
-    write_native_results_v2(triple, manifest, outcome["score_set"], rows)
-    experiment = save_experiment(triple, directory / "experiment", run_id=run_id,
-                                 winner_variant_id=trained.winner_variant_id, model_archive=model.archive)
-    expected = predict_calibrated(model, x, sample_ids=ids, **runtime)
-    assert expected["sample_ids"] == expected["interval_block"]["sample_ids"] == ids
-    oracle = np.asarray(expected["point_prediction"]["values"], dtype=np.float64).reshape(-1)
-    intervals = expected["interval_block"]["intervals"]
-    archive = directory / "workspace.n4w"
-    with save_workspace([experiment], directory / "project", cli=runtime["cli"]) as project:
-        native_rows = project.query_predictions(run_id)
-        assert native_rows == rows
-        assert project.export(archive) == archive
-    with (
-        import_workspace(archive, directory / "restored", cli=runtime["cli"]) as restored,
-        restored.session(run_id, methods_library_path=runtime["methods_library_path"]) as session,
-    ):
-        result = session.predict(x, sample_ids=ids)
-        assert result["intervals"] == intervals
-        assert result["metadata"]["archive_sha256"] == expected["archive_sha256"]
-        clients = {"python": check_prediction(result, ids, oracle, 1e-12)
-                   | check_intervals(result["intervals"], intervals, len(ids), 1e-12)}
-
-    write_json(directory / "request.json", request)
-    write_json(directory / "rows.json", native_rows)
-    (directory / "read.R").write_text(R_CLIENT + R_INTERVALS, encoding="utf-8")
-    for host, command in (
-        ("r", [rscript, "--vanilla", "read.R"]),
-        ("octave", [octave, "-qf", "--eval", OCTAVE_CLIENT + OCTAVE_INTERVALS]),
-        ("node", [node, str(HERE / "native_snapshot.mjs"), "--calibrated"]),
-    ):
-        subprocess.run(command, env=env, cwd=directory, check=True, timeout=120)
-        result = json.loads((directory / f"{host}-prediction.json").read_bytes())
-        assert result["metadata"]["archive_sha256"] == expected["archive_sha256"]
-        clients[host] = check_prediction(result, ids, oracle, 1e-12) | check_intervals(result["intervals"], intervals, len(ids), 1e-12)
-
-    return {
-        "snapshot_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
-        "archive_sha256": expected["archive_sha256"],
-        "calibration_fingerprint": expected["calibration_fingerprint"],
-        "target_names": expected["target_names"],
-        "clients": clients,
-    }
 
 
 def main(destination):
@@ -307,7 +162,6 @@ def main(destination):
             subprocess.run(command, env=env, cwd=root, check=True, timeout=120)
             result = json.loads((root / f"{host}-prediction.json").read_bytes())
             evidence["clients"][host] = check_prediction(result, ids, oracle, tolerance)
-        evidence["calibrated"] = calibrated_subcase(root, env, rscript, octave, node)
     write_json(destination, evidence)
     print("Native snapshot passed for Python, R, Octave and Node.js")
 

@@ -12,7 +12,7 @@ Exactly six profiles, all at version 1:
 | Profile | Content type | Owner of the content type |
 | --- | --- | --- |
 | `native-workflow@1` | `nirs4all.native-pipeline.v1` (native pipeline JSON envelope) | `nirs4all-core` |
-| `native-conformal@1` | `nirs4all.calibrated.v1` (Core wrapper JSON, on the routes listed below only) | `nirs4all-core` |
+| `native-conformal@1` | `nirs4all.conformal.v1` (recipe calibration) | `nirs4all-core` |
 | `native-methods-package@1` | `dagml.portable_predictor_package` (Package V2 root artifact `model`) and `dagml.portable_refit_package` (Package V3 root artifact `full_refit`), both carried in a Core V1 container (`nirs4all.n4a.container.v1`) that requires the `native-methods-package@1` feature | `dag-ml` (carried by `nirs4all-core`) |
 | `native-n4a-canonical@1` | `nirs4all.n4a.container.v1` (raw canonical `.n4a` archive bytes) and the input IO record `nirs4all.dataset.v1` | `nirs4all-core`, `nirs4all-io` |
 | `n4a-container@1` | `nirs4all.n4a.container.v1` (raw canonical `.n4a` archive bytes holding opaque owner or host members) | `nirs4all-core` |
@@ -130,13 +130,9 @@ exists in the host source:
 profile: `inspect` is not `import` (it reads and reports and grants no
 executable admission), `calibrate` is not `fit`, and the sealed bytes are
 returned by `produce` and `retrain`. The generator refuses one symbol under two
-canonical actions. Conversely the workflow and conformal profiles declare the canonical
-actions unsupported, because the workflow profile transfers its own JSON envelope and the
-conformal profile transfers a DAG-ML Package V2 inside the neutral Core V1
-container (`transport` = `native-methods-package@1`), and `native-methods-package@1` declares them unsupported because the
-canonical actions belong to this profile. R is an external federation over the same `n4a-*` CLI commands
-(`nirs4all_command("n4a-produce", ...)` and the others) and declares no
-calibration.
+canonical actions. The workflow profile describes a pipeline run and the conformal
+profile describes its calibration. R calls the same `n4a-*` commands through
+`nirs4all_command`.
 
 **Source support is not qualification.** `supported` means the entrypoint exists
 in the host source. Executed evidence is so far bounded to the IO JSON record to
@@ -147,33 +143,12 @@ Rust behavior); browser, whole-Core, general-ingestion and publication claims
 remain unqualified. The container schema, profile version, Methods ABI and wire
 format, recipe language and package release are independent dimensions.
 
-Content is declared **per operation, surface and route** (`content_routes`), never
-as one global assumption. For `native-conformal@1` the routes are:
-
-- `public_return`: what the host function returns. Rust `calibrate_archive`
-  returns the Core wrapper JSON `nirs4all.calibrated.v1` (`calibration`,
-  `calibration_replay`, `archive_sha256`, `model_archive`, `training_outcome`).
-  The Python `CalibratedWorkflow` carries no schema id. JavaScript in Node.js and MATLAB/Octave
-  return this wrapper from `command('conformal-calibrate', ...)`.
-- `cli_response`: the internal CLI JSON behind the Python and MATLAB routes.
-  `conformal-calibrate` returns the full wrapper; `conformal-load` returns only
-  `schema` and `calibration` (no `model_archive` or `archive_sha256`).
-- `archive_transfer`: import and export move a DAG-ML Package V2 (package
-  `schema_version` 2) carried by the neutral Core V1 container
-  (`nirs4all.n4a.container.v1`; route `transport` = `native-methods-package@1`,
-  immutable base carried over). The pre-V1 physical Archive V2 ZIP route is not
-  current. The calibration is the DAG-ML-owned
-  `PortablePredictorPackage.conformal_calibration` field; no wrapper schema id
-  is attached. Rust has no public import or export entrypoint in this profile.
-
-Every schema id and field in the registry is checked against the producing
-source. DAG-ML has no validator under `nirs4all.calibrated.v1`. The conformal
-and workflow profiles transfer their own envelopes or Archive V2 bytes; the
-canonical V1 container is declared only by `native-n4a-canonical@1`. Content schema
-versions, archive container versions, Methods wire formats, recipe-language
-versions and package releases are independent compatibility dimensions. DAG-ML
-owns the numerical calibration, scoring types and context; Methods owns
-numerical kernels; Core owns the wrappers above.
+The `native-conformal@1` profile uses `nirs4all.conformal.v1` for both
+the calibration returned by `conformal-pipeline` and the member
+`conformal/calibration.json` of the calibrated model. The same command
+predicts with that file. `conformal-predictions` works with caller-supplied
+predictions. DAG-ML computes the radii, intervals and scores. Core binds
+the calibration to the fitted model.
 
 Nothing else is supported: no parity-labelled, legacy or extension profile
 exists. The temporary portable runner and compiler that active callers still use
@@ -205,10 +180,10 @@ Payload fields:
   no code exists.
 - `runtime_requirements` is per surface because the routes differ. JavaScript/WASM
   runs in the browser and needs matching Core, DAG-ML, Methods and IO WASM
-  builds, with no native library path and no CLI. For the workflow and conformal
-  profiles Python and MATLAB/Octave shell out to the `nirs4all-core-archive` CLI
-  and need a Methods native library; the canonical profile needs the Python
-  native extension (no CLI) and, on MATLAB/Octave, the CLI with the `n4a-*`
+  builds, with no native library path and no CLI. Python can run the recipe
+  and calibration commands through its native extension or the Core CLI.
+  MATLAB/Octave uses the CLI. Both need a Methods library. The canonical
+  profile uses the Python native extension or the MATLAB/Octave `n4a-*`
   commands. The Rust library API takes the libn4m path directly and needs no CLI.
   The ONNX linear profile needs no Methods library and no CLI; only its `predict`
   needs the caller's ONNX runtime module.

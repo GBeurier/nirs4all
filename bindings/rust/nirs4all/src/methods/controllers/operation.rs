@@ -118,7 +118,7 @@ impl FeatureStore {
         &self,
         request: &dag_ml_core::TrainingRequest,
         controllers: &RuntimeControllerRegistry,
-        provider: &crate::io_training::DatasetPackageMethodsProvider,
+        provider: &crate::DatasetPackageMethodsProvider,
         run_id: &str,
         recipe: &crate::pipeline_workflow::NativePipelineRecipe,
     ) -> Result<Vec<OperationBlock>> {

@@ -141,17 +141,6 @@ def required_cells():
                 f"portable_methods_pipeline_{representation}",
                 "passed",
             )
-        for case in ("ordered", "permuted"):
-            yield "conformal", host, "metrics", case, "passed"
-            yield "conformal", host, "metrics", case, "invalid_truth_ids"
-    for host in ("cli", "sdk", "python", "r", "octave", "js"):
-        yield "conformal", host, "predict", "small-sample-mixed", "passed"
-    for host in ("cli", "python", "r", "octave", "js"):
-        yield "conformal", host, "calibrate", "strict-rank-finite", "passed"
-        yield "conformal", host, "calibrate", "strict-rank-exhausted", "small_sample_rank"
-    for host in ("cli", "sdk", "python", "r", "octave", "js"):
-        yield "tuning_r2", host, "tune", "pooled_r2_refit", "passed"
-        yield "tuning_r2", host, "tune", "heldout", "invalid_partition"
     for profile, targets in (
         ("ragged", ("protein", "moisture")),
         ("classification", ("binary", "grade")),
@@ -258,14 +247,6 @@ def run_example(name, *, client=None, go_reader=None):
         root = Path(os.environ["NIRS4ALL_MULTIMODAL_FIXTURE"])
         source = Path(os.environ["NIRS4ALL_SDK_SOURCE"]) / u07_selection.EXAMPLE
         return raw_u07.main() + u07_selection.run(root, source)
-    if name == "conformal":
-        import conformal
-
-        return conformal.run()
-    if name == "tuning_r2":
-        import tuning_r2
-
-        return tuning_r2.run()
     import kennard_stone
 
     if name == "portable_selection":
@@ -320,7 +301,6 @@ def main():
         print(f"Verified {len(rows)} observations for {args.example}")
         return
 
-    import conformal
     import u07_selection
 
     root = Path(os.environ["NIRS4ALL_MULTIMODAL_FIXTURE"])
@@ -335,7 +315,6 @@ def main():
             "oracle-evidence.json",
         )
     }
-    files["workflow_dense.json"] = conformal.FIXTURE
     for source in ("onnx_linear.py", "onnx_linear.mjs"):
         files[source] = Path(__file__).with_name(source)
     files["standalone_prediction.json"] = (

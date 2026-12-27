@@ -482,7 +482,7 @@ pub(super) fn predict_matrix(
     let run_id = format!("predict:{hash}");
     let campaign = &package.template.campaign;
     let of_dag = dag_ml_core::DSL_TRAINING_RECIPE_METADATA_KEY;
-    // The archive of `workflow-run` has no recipe. It reads a matrix.
+    // A package without a recipe reads a matrix.
     let outcome = if campaign.metadata.contains_key(of_dag) {
         use crate::pipeline_workflow::dsl_sources::{matrix_rows, new_rows, with_unread};
         let recipe = StoredRecipe::of(campaign)?;

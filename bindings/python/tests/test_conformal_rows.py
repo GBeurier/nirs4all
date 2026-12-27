@@ -71,7 +71,8 @@ def test_refusals_name_the_row():
 def test_another_process_applies_the_calibration_of_a_file(tmp_path):
     data = json.loads((Path(__file__).parents[3] / "conformance/scenarios/data/workflow_dense_12x7.json").read_text())
     model, calibrated = tmp_path / "model.n4a", tmp_path / "calibrated.n4a"
-    core.run({**data, "numbered_rows": True}, archive=model)
+    from test_native_pipeline import pls_recipe
+    core.run_pipeline({**data, "numbered_rows": True}, pls_recipe()).export(model)
     with pytest.warns(UserWarning, match="nobody could check"):  # Nobody named the training rows.
         calibration = core.calibrate_predictions(MEASURED, PREDICTED, SCANS, coverages=[0.5], model=model, archive=calibrated)
     script = "import json, sys, nirs4all_core as core; print(json.dumps(core.apply_calibration(sys.argv[1], [0.0], ['d'])))"
@@ -83,7 +84,7 @@ def test_another_process_applies_the_calibration_of_a_file(tmp_path):
     for source in data["dataset"]["sources"]:
         source["sample_ids"] = [names[name] for name in source["sample_ids"]]
     named = tmp_path / "named.n4a"
-    core.run(data, archive=named)
+    core.run_pipeline(data, pls_recipe()).export(named)
     trained = data["dataset"]["sample_ids"][0]
     with pytest.warns(UserWarning, match=f"1 of 3 calibration samples .* model: {trained}"):
         core.calibrate_predictions(MEASURED, PREDICTED, [trained, trained, *SCANS[2:]], coverages=[0.5],

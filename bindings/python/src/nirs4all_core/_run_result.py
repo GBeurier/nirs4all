@@ -11,9 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from . import _states
-from ._native_pipeline import NativePipeline, PipelineRuns
+from ._native_pipeline import NativePipeline, PipelineRuns, _invoke
 from ._step_rows import StepRows
-from ._workflow import _invoke
 
 _ARRAYS = ("y_true", "y_pred", "y_proba")
 

@@ -1,20 +1,14 @@
 //! Execute the projection with the Methods registry on the host's runtime.
-use super::*;
-pub(crate) fn execute_dataset_package_methods_training(
-    provider: &DatasetPackageMethodsProvider,
-    training_request: &TrainingRequest,
-    outcome_id: &str,
-    run_id: RunId,
-    bundle_id: BundleId,
-    methods_library_path: &Path,
-    artifacts: &mut InMemoryArtifactStore,
-) -> Result<TrainingOutcome, String> {
-    let ids = (outcome_id, run_id, bundle_id);
-    let library = methods_library_path;
-    let (outcome, _) =
-        execute_ranked_training(provider, training_request, ids, library, artifacts, 1)?;
-    Ok(outcome)
-}
+#[cfg(not(target_arch = "wasm32"))]
+use crate::methods::MethodsPlsController;
+use crate::native_methods_replay::configure_methods_runtime_for_source;
+use crate::DatasetPackageMethodsProvider;
+use dag_ml_core::{
+    BundleId, InMemoryArtifactStore, RunId, RuntimeControllerRegistry, TrainingExecutionInput,
+    TrainingInfluenceManifest, TrainingOutcome, TrainingRequest,
+};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 /// The training of the winner, and the refits of the pipelines ranked second to `top_k`-th
 /// and of the best variant of each model that a recipe writes.

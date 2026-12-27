@@ -197,12 +197,6 @@ const OTHERS: &[(&str, &str)] = &[
     ),
     ("recipe-keywords", "List the words that a recipe can hold"),
     ("generate", "Generate the variants of a set of choices"),
-    ("workflow-run", "Compare PLS models and save the best one"),
-    ("workflow-predict", "Predict with a saved workflow"),
-    (
-        "tuning-run",
-        "Tune a PLS model, or continue from a checkpoint",
-    ),
     (
         "pipeline-explain",
         "Explain the predictions of a model by its columns",
@@ -215,9 +209,22 @@ const OTHERS: &[(&str, &str)] = &[
         "transfer-choice",
         "Rank the steps that bring the rows of another instrument close",
     ),
-    ("conformal-calibrate", "Add prediction intervals to a model"),
-    ("conformal-predict", "Predict with intervals"),
-    ("robustness", "Score a model on perturbed data"),
+    (
+        "conformal-pipeline",
+        "Calibrate a recipe model or predict with intervals",
+    ),
+    (
+        "conformal-predictions",
+        "Calibrate or apply intervals to predictions",
+    ),
+    (
+        "robustness-pipeline",
+        "Score a recipe model on perturbed data",
+    ),
+    (
+        "robustness-predictions",
+        "Compare predictions on perturbed data",
+    ),
     ("results-read", "Query, rank or report the results of a run"),
     ("chart", "Draw a chart of the results of a run"),
     ("n4a-inspect", "Show the content of a .n4a file"),
