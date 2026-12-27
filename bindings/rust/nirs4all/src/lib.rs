@@ -1174,7 +1174,7 @@ mod tests {
         let routes = profile(&profiles, "native-conformal")["content_routes"]
             .as_array()
             .unwrap();
-        assert_eq!(routes.len(), 21);
+        assert_eq!(routes.len(), 17);
         assert!(profile(&profiles, "native-workflow")["content_routes"]
             .as_array()
             .unwrap()

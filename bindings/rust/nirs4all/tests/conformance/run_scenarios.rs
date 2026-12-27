@@ -553,6 +553,15 @@ impl Scenario<'_> {
         Ok([fit, replay, Value::Null])
     }
 
+    /// Read a file of a user: the recipe holds the other fields of the request.
+    fn user_table(&self) -> Result<Observed> {
+        let mut request = self.plan["recipe"].clone();
+        request["input"] = self.plan["data"].clone();
+        let (item, warnings) = read_dataset(request)?;
+        let fit = json!({"dataset": item["dataset"], "warnings": warnings});
+        Ok([fit, Value::Null, Value::Null])
+    }
+
     fn observe(&self) -> Result<Observed> {
         match self.plan["route"].as_str().unwrap_or_default() {
             "native" => self.native("pipeline"),
@@ -563,6 +572,7 @@ impl Scenario<'_> {
             "conformal-rows" => self.conformal_rows(),
             "portable" => self.portable(),
             "archive" => self.saved_file(),
+            "dataset" => self.user_table(),
             // run_pipeline takes a fold list, for catalog models. This route asks for a model of the host.
             "fold-cv" => Err("the Rust SDK has no public function for a model of the host".into()),
             "host" => self.host(),

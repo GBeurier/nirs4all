@@ -55,6 +55,9 @@
   in one block with a warning, where they refused them before. On a page, the same command takes arrays.
   It reads the numbers and texts of `.npy`, `.npz` and `.mat` files in every language, and the shared scenario
   `dataset.arrays` compares the languages on them.
+- `dataset-read` reads one table with names, a target and spectra from its `target` alone: a column of texts is
+  metadata, with a warning. `metadata` beside `target`, or `metadata_columns` of a configuration, names the
+  columns that are no spectra. The shared scenario `dataset.one_table` shows it, with the new route `dataset`.
 - `pipeline-run` takes `--trials stderr`, which writes the finished trials of a search after each new one, and
   `--stop FILE`, which stops the run when this file exists. JavaScript and Octave have the function `progress`
   for the finished tasks, also on a page, and `progressCallback` (`progress_callback` in Octave) of `tuning` for the
