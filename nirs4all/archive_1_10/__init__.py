@@ -12,7 +12,6 @@ import json
 import zlib
 from collections.abc import Mapping
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
 from zipfile import ZipFile, is_zipfile
 
@@ -42,7 +41,7 @@ class Archive:
 
         with ZipFile(io.BytesIO(self._content)) as file:
             if MANIFEST not in file.namelist():
-                return self._predict_native(data, json.loads(file.read(NATIVE)))
+                return self._predict_native(data)
         model, manifest = _load(self.path, self._content)
         rows, names = _rows(data)
         values = np.asarray(model.predict(rows))
@@ -52,32 +51,27 @@ class Archive:
             y_proba=None if probabilities is None else probabilities[0], class_names=None if probabilities is None else probabilities[1],
         )
 
-    def _predict_native(self, data: Any, package: dict[str, Any]) -> PredictResult:
+    def _predict_native(self, data: Any) -> PredictResult:
         """Predict rows, or the partition of a record: ``{"record": record, "partition": name}``."""
         from nirs4all.api.core_run import methods_library
         from nirs4all.api.results import PredictResult
 
-        library = methods_library()
-        runtime = {"methods_library_path": library, "methods_library_sha256": hashlib.sha256(Path(library).read_bytes()).hexdigest(), "request_id": "replay:nirs4all", "run_id": "run:nirs4all"}
-        targets = package["output_bindings"][0]["target_names"]
+        model = core.FittedModel(self._content, methods_library())
         if isinstance(data, Mapping) and "record" in data:
-            record = data["record"]
-            record = Path(record).read_bytes() if isinstance(record, (str, Path)) else record if isinstance(record, bytes) else json.dumps(core.dataset(record).to_dict()).encode()
-            source = core.inspect_n4a_bytes(self._content)["training"]["source_id"]
-            answer = core.predict_n4a_native(self._content, record=record, entrypoint="predict-external", source_id=source, partition=data["partition"], **runtime)
-            given = names = answer["sample_ids"]
-            outcome = answer["replay"]
+            record, name = data["record"], data["partition"]
+            if isinstance(record, (str, Path, bytes)):
+                record = json.loads(record if isinstance(record, bytes) else Path(record).read_bytes())
+            record = core.dataset(record).to_dict()
+            kept = np.asarray(record["dataset"]["partitions"]["values"]) == name
+            if not kept.any():
+                raise ValueError(f"the record has no row in the partition {name!r}")
+            (block,) = model.predict(dataset=record)["outputs"][0]["predictions"]
+            values, given = np.asarray(block["values"])[kept], np.asarray(block["sample_ids"])[kept].tolist()
         else:
             rows, given = _rows(data)
-            names = [f"row{at}" for at in range(len(rows.x))] if given is None else [str(name) for name in given]
-            with TemporaryDirectory() as folder:
-                path = Path(folder) / "model.n4a"
-                path.write_bytes(self._content)
-                outcome = core.predict_methods_archive_v2_matrix(path, names, rows.x.tolist(), targets, outcome_id="outcome:nirs4all", **runtime)
-        (block,) = outcome["outputs"][0]["predictions"]
-        found = dict(zip(block["sample_ids"], block["values"], strict=True))
-        values = np.array([found[name] for name in names])
-        return PredictResult(y_pred=values[:, 0] if values.shape[1] == 1 else values, sample_ids=given, metadata={"target_names": targets})
+            (block,) = model.predict(rows.x, sample_ids=given)["outputs"][0]["predictions"]
+            values = np.asarray(block["values"])
+        return PredictResult(y_pred=values[:, 0] if values.shape[1] == 1 else values, sample_ids=given, metadata={"target_names": block["target_names"]})
 
     def export(self, path: str | Path) -> Path:
         """Write the same file at another place."""
