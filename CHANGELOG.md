@@ -12,6 +12,8 @@
 - Python: a splitter of your own with `split(X, y=None)` alone runs in a recipe, without `get_n_splits` and `groups`.
 - **`target_partition` of a transfer method refuses a partition that holds samples of the run**, also when the scans have
   other row names: the `repetition` of the dataset names the samples. The model had read scans of its test samples.
+- Python: what `calibrate`, `robustness` and the other commands refuse is a `ValueError` too, as the refusals of a run. It
+  was only a `RuntimeError`.
 - The scenario `spectral_scale` refuses a severity of -1 or less, which made each spectrum zero or upside down.
 - Python: a transformer with a sparse result of more than 2^27 numbers is refused with its shape and its size in bytes.
   Writing its zeros could fill the memory and stop the process.
