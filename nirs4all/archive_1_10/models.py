@@ -45,6 +45,10 @@ class Model:
         """The probabilities and their classes, or None for a regression."""
         return None
 
+    def cut_points(self) -> list[list[float]] | None:
+        """The points where the training cut a measured target into classes, or None."""
+        return None
+
 
 class ExportedModel(Model):
     """An estimator of scikit-learn or n4m with the transform of its target."""
@@ -68,11 +72,17 @@ class ExportedModel(Model):
     def class_scores(self, rows: Rows) -> tuple[np.ndarray, list[Any]] | None:
         if isinstance(self.estimator, Model):
             return self.estimator.class_scores(rows)
-        if not hasattr(self.estimator, "predict_proba"):
+        # The classes of several targets are a list for each: as in 1.10, there is no single table of probabilities.
+        if not hasattr(self.estimator, "predict_proba") or isinstance(self.estimator.classes_, list):
             return None
         numbers = np.asarray(self.estimator.classes_).reshape(-1, 1)
         classes = self.y_transform.decoder.inverse_transform(numbers) if isinstance(self.y_transform, LabelTransform) else numbers
         return self.probabilities(rows), np.asarray(classes).ravel().tolist()
+
+    def cut_points(self) -> list[list[float]] | None:
+        if isinstance(self.estimator, Model):
+            return self.estimator.cut_points()
+        return self.y_transform.points() if isinstance(self.y_transform, ClassTransform) else None
 
 
 class MeanModel(Model):
@@ -164,6 +174,9 @@ class StackedModel(Model):
 
     def class_scores(self, rows: Rows) -> tuple[np.ndarray, list[Any]] | None:
         return self.meta_member.class_scores(self._features(rows))
+
+    def cut_points(self) -> list[list[float]] | None:
+        return self.meta_member.cut_points()
 
 
 class ResidualModel(Model):
@@ -285,8 +298,20 @@ class LabelTransform(FittedStep):
 class ClassTransform(FittedStep):
     """A target cut into classes. A prediction is the number of a class."""
 
+    transformer: Any
+
     def inverse_transform(self, y: Any) -> np.ndarray:
         return np.asarray(y)
+
+    def points(self) -> list[list[float]] | None:
+        """The points of the cut of each target: written, or learned by scikit-learn or n4m."""
+        if hasattr(self.transformer, "edges"):
+            return [list(self.transformer.edges)]
+        learned = getattr(self.transformer, "bin_edges_", None)
+        if learned is None and "bin_edges" in (fitted := getattr(self.transformer, "fit_result_", {})):
+            ends = np.asarray(fitted["bin_offsets"][1:-1], dtype=int) + np.arange(1, len(fitted["bin_offsets"]) - 1)
+            learned = np.split(np.ravel(fitted["bin_edges"]), ends)
+        return None if learned is None else [np.asarray(edges)[1:-1].tolist() for edges in learned]
 
 
 class StandardNormalVariate(FittedStep):

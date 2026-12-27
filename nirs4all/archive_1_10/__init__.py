@@ -49,9 +49,10 @@ class Archive:
         model, manifest = _load(self.path, self._content)
         rows, names = _rows(data)
         values = np.asarray(model.predict(rows))
-        probabilities = model.class_scores(rows)
+        probabilities, points = model.class_scores(rows), model.cut_points()
         return PredictResult(
-            y_pred=values[:, 0] if values.ndim == 2 and values.shape[1] == 1 else values, sample_ids=names, metadata={"target_names": manifest.get("target_names")},
+            y_pred=values[:, 0] if values.ndim == 2 and values.shape[1] == 1 else values, sample_ids=names,
+            metadata={"target_names": manifest.get("target_names"), **({} if points is None else {"cut_points": points})},
             y_proba=None if probabilities is None else probabilities[0], class_names=None if probabilities is None else probabilities[1],
         )
 

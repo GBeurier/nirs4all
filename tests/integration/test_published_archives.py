@@ -5,6 +5,7 @@ packages. ``expected.npz`` holds the predictions of the exporting version. Never
 values of the current version: a difference here is a regression.
 """
 
+import hashlib
 import importlib.util
 import json
 import zlib
@@ -15,6 +16,7 @@ from zipfile import ZipFile
 import numpy as np
 import pytest
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from nirs4all_core import write_n4a_file
 
 import nirs4all
 from nirs4all import archive_1_10
@@ -52,6 +54,14 @@ def _assert_same(actual: Any, expected: np.ndarray) -> None:
 def test_archives_of_1_10_predict_the_same_values(name: str) -> None:
     rows = make.new_rows(make.DAG[name][1])
     _assert_same(nirs4all.predict(ROOT / "1.10.0" / f"{name}.n4a", rows).y_pred, _expected("1.10.0", f"{name}/y_pred"))
+
+
+@pytest.mark.parametrize("name", ["learned_target_bins", "native_target_bins"])
+def test_new_measurements_have_the_classes_of_1_10(name: str) -> None:
+    result = nirs4all.predict(ROOT / "1.10.0" / f"{name}.n4a", make.new_rows({}))
+    scoring = result.scoring_targets(make.MEASURED)
+    np.testing.assert_array_equal(scoring["values"], _expected("1.10.0", f"{name}/scoring"))
+    assert scoring["task_type"] == "multiclass_classification" and set(scoring["values"][scoring["validity_mask"]]) == {0, 1, 2}
 
 
 def test_a_transferred_model_of_1_10_predicts_the_same_values() -> None:

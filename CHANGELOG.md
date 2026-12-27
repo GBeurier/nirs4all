@@ -101,6 +101,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answered in its place. Take the row `final` or `avg` of this pipeline: `result.cv_best` predicts as before.
 - `predict` and `load_session` read the files that 1.10 wrote with `engine="native"`, with `{"record": ..., "partition": ...}`
   for an IO record. `inspect_n4a` describes every 1.10 file, and loads no object of Python.
+- `prediction.scoring_targets(y)` gives the classes of new measured values, with the points that cut the training target.
+  `prediction.metadata["cut_points"]` has the points. Files of 1.10 have them too.
+- A 1.10 classifier with several targets of other numbers of classes predicts again. Its probabilities are None.
+- `fit` of your own model gets the names of the groups again, and the metadata of its rows, when it has the arguments
+  `groups` and `metadata`. It got the numbers of the groups, and no metadata.
+- `tuning` reads again `("ridge", Ridge())` and `"sklearn.dummy.DummyRegressor"` as whole recipes, `{"transform": None}`
+  and `{"kind": "passthrough"}` as steps that do nothing, the attribute of an object without `set_params`, as
+  `model.settings__alpha`, and NaN as a parameter.
+- A file that nirs4all Web saved in its own format says that it opens only there.
+- `conformal_metrics(prediction, y)` measures the intervals with the units and the groups that made them. It has no
+  `unit_ids` and no `groups` any more: other groups gave the coverage of other intervals.
+- `calibrate` and `predict_calibrated` refuse predictions that are booleans or texts, such as `"3.1"`.
 - A closed session raises `SessionClosedError`. After `close()`, it could still run, and gave errors about a missing model.
 - `predict` refuses `sample_ids` given twice, and an option that it does not know, before it reads the model.
 - The figures `waterfall` and `force` of `explain` start from the base value of the row that they show. With
@@ -195,6 +207,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   prediction of a unit first, as in 1.10.0. SNV and the other steps that learn nothing from the
   rows are now accepted, and so are `WeightedPLS` and every fold average: 1.10.0 had no
   score by unit for the average of the fold models on the test rows.
+- Each step of a scikit-learn `Pipeline` that learns gets these weights, and a step without weights, such as `PCA`, is
+  refused by its name. The scaler of `make_pipeline(StandardScaler(), Ridge())` counted each row once, without a
+  message. When all units have the same number of rows, such a step runs: the weights change nothing in it. 1.10.0 refused it.
 - `val_score`, `test_score` and `scores` of a prediction row count each unit once, as
   `best_score` does. In 1.10.0 they counted each row, so a table could rank the models in
   another order than the run.
@@ -714,9 +729,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   91. A forest, a network, a shuffled splitter, `PCA(5)` on more than 500
   columns or a `_sample_` search gives the same result each time. In SDK 1.10.0
   each run gave another result.
-  - *One exception.* `finetune_params` with `n_jobs` above 1 and a model without
-    its own seed, such as a forest, can still choose other values at each run.
-    A warning asks for `random_state` in the model, or `n_jobs=1`.
   - *What changes.* `np.random.seed(...)` before `nirs4all.run` no longer
     decides the run. In one example, a forest after `np.random.seed(7)` had an
     RMSECV of 1.179. It now has one value, whatever the caller did before.
@@ -1476,9 +1488,10 @@ libraries. These parts left it:
 - `finetune_params` with `storage`: `resume` runs the interrupted trial again,
   and a larger `n_trials` tries new values, the same as one longer search. A trial that stops
   the search twice, for example for lack of memory, counts as failed.
-- **Recheck `finetune_params` searches with `n_jobs` other than 1 that you stopped and
-  resumed.** `resume` now runs again all trials that were running. SDK 1.10.0 counted them as
-  failed and never tried their values: in one example the RMSECV was 0.490 instead of 0.166.
+- `n_jobs` in `finetune_params` is refused: write it in `run`, whose workers share the folds. The trials of one search
+  follow each other, and choose the same values with any number of workers. **Recheck the searches of SDK 1.10.0 with
+  `n_jobs` other than 1 that you stopped and resumed**: it counted the trials that were running as failed and never tried
+  their values. In one example the RMSECV was 0.490 instead of 0.166.
 - **Breaking:** each phase of `phases` has its own seed, so any search with
   phases can choose other values. Before, a random phase tried the values of the
   random phase before it.

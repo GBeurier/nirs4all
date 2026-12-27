@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import io
 import json
 import os
@@ -388,6 +389,22 @@ for name in ("factory", "object"):
 """
     done = subprocess.run([sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True, cwd=os.getcwd(), check=False)
     assert done.returncode == 0, done.stderr[-3000:]
+
+
+def test_a_saved_network_without_the_module_of_its_factory_names_it(tmp_path, monkeypatch):
+    source = tmp_path / "n4a_user_network.py"
+    source.write_text("from tests.unit.hosts.test_networks import framework, line\n\n\n@framework('pytorch')\ndef mine(input_shape, params):\n    return line(input_shape, params)\n")
+    monkeypatch.syspath_prepend(tmp_path)
+    result = run([{"model": importlib.import_module("n4a_user_network").mine, "params": {"epochs": 2}}])
+    result.export(tmp_path / "mine.n4a")
+    expected = predicted(result)
+    np.testing.assert_array_equal(predicted(NativePipeline.load(tmp_path / "mine.n4a", host=PythonHost())), expected)
+    source.unlink()
+    monkeypatch.delitem(sys.modules, "n4a_user_network")
+    importlib.invalidate_caches()
+    monkeypatch.setattr(TorchHost.network, "_with_weights", lambda *_: pytest.fail("the weights were loaded"))
+    with pytest.raises(ValueError, match="n4a_user_network"):
+        predicted(NativePipeline.load(tmp_path / "mine.n4a", host=PythonHost()))
 
 
 def test_the_state_of_a_network_is_its_recipe_and_its_weights():

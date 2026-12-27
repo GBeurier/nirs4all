@@ -143,8 +143,9 @@ def _draw(run: NativePipeline, number: int, step: Mapping[str, Any], pictures: P
 
 def _as_written(pipeline: Any, named: bool) -> Any:
     """A recipe as its author wrote it, for Core: the content of a file or of a text, the name of a class, and the steps of a scikit-learn `Pipeline`, `named` or not."""
-    if isinstance(pipeline, str) and re.fullmatch(r"(\w+\.)+[A-Z]\w*", pipeline) and not Path(pipeline).exists():
-        return [pipeline]
+    one_name = isinstance(pipeline, str) and re.fullmatch(r"\w+(\.\w+)+", pipeline) and not pipeline.endswith((".yaml", ".yml", ".json"))
+    if one_name or named and isinstance(pipeline, tuple) and len(pipeline) == 2 and isinstance(pipeline[0], str):
+        return [pipeline]  # The name of a class, or one named step.
     if isinstance(pipeline, (str, Path)):
         return load_pipeline_definition(pipeline).source
     if isinstance(pipeline, np.ndarray):

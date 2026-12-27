@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, ShuffleSplit, cross_val_score
 from sklearn.preprocessing import StandardScaler
@@ -300,6 +301,27 @@ def test_tuning_keeps_the_metadata_of_the_rows():
     assert list(result.tuning_best_params) == ["model.alpha"]
     samples = result.pipeline._record["results"]["manifest"]["run"]["samples"]
     assert set(samples["metadata"]["site"]) == {"a", "b"}
+
+
+NAMED_CLASSES = {"steps": [
+    {"name": "scale", "class": "sklearn.preprocessing.StandardScaler", "params": {"with_mean": False}},
+    {"name": "ridge", "class": "sklearn.linear_model.Ridge", "params": {"fit_intercept": False}},
+]}
+
+
+@pytest.mark.parametrize(("recipe", "space", "expected"), [
+    ([("identity", "passthrough"), {"name": "same", "transform": None}, ("still", {"kind": "passthrough"}), ("ridge", Ridge())],
+     {"ridge.alpha": [5.0]}, Ridge(alpha=5.0)),
+    (("ridge", Ridge()), {"ridge.alpha": [5.0]}, Ridge(alpha=5.0)),
+    ("sklearn.dummy.DummyRegressor", {"strategy": ["median"]}, DummyRegressor(strategy="median")),
+    (NAMED_CLASSES, {"scale.with_std": [False], "ridge.alpha": [5.0]}, Ridge(alpha=5.0, fit_intercept=False)),
+], ids=["passthrough", "named step", "class name", "steps of classes"])
+def test_the_short_forms_of_a_searched_recipe(recipe, space, expected):
+    tuning = {"engine": "n4m", "sampler": "grid", "metric": "rmse", "space": space, "score_data": (X[20:], Y[20:])}
+    result = nirs4all.run(recipe, (X[:20], Y[:20]), tuning=tuning, save_artifacts=False)
+    predicted = expected.fit(X[:20], Y[:20]).predict(X[20:])
+    assert result.tuning_best_value == pytest.approx(np.sqrt(np.mean((np.ravel(predicted) - Y[20:]) ** 2)), rel=1e-9)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(result, X[20:]).y_pred), np.ravel(predicted), rtol=1e-9)
 
 
 @pytest.mark.parametrize("names", [{"sample_ids": "leaf"}, {"metadata": "leaf", "repetition": "leaf"}, {"groups": "leaf"}], ids=lambda names: "-".join(names))
