@@ -1,5 +1,7 @@
 # nirs4all 0.12.0
 
+`best_params` in a result row returns NaN and infinities as numbers.
+
 The package is now a thin form of nirs4all Core for R: the same functions as in Python, JavaScript and Octave,
 and the controllers of the R packages. The engine that was written in R is gone, with its functions and its files.
 
