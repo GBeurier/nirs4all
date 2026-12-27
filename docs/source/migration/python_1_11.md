@@ -61,6 +61,7 @@ to change. No other engine tries it.
 | `GroupedSplitterWrapper(KFold(5))` | `{"split": KFold(5), "group_by": "batch"}`. A group is the mean of its rows. `aggregation="median"` becomes `"group_features": "median"`, and `y_aggregation="mode"` becomes `"group_target": "mode"` |
 | `"target_policy": "per_target"` in a `by_source` branch | One run for each target. A model learns from the samples that have a value in each target |
 | Two splitters with a model after each, in one recipe | One recipe for each splitter: `nirs4all.run([[split_1, model_1], [split_2, model_2]], data)` |
+| `StandardScaler()` before a transfer method such as `DIPLS` or `DS` | `roles.StandardScale()` of n4m, which also scales the reference spectra, with the training rows of each fold. A step that Python runs is refused there |
 | A splitter that reads the spectra, as `SPXY`, after a `by_metadata` branch | The splitter before the branch. It then reads the spectra without the steps of the branch |
 | A residual model after a stack or a `gate` on few rows, which got more inner folds by itself | The number of inner folds beside the steps: `{"steps": [...], "inner_cv": {"kind": "kfold", "n_splits": 5}}` |
 | `VGG`, `Inception`, `ResNetv2` and `SEResNet` from `nirs4all.operators.models.tensorflow.legacy` | The same classes from `tensorflow.vgg`, `tensorflow.inception`, `tensorflow.resnet_v2` and `tensorflow.se_resnet` in `nirs4all.operators.models` |
@@ -84,6 +85,10 @@ of the whole recipe.
 | `result.best_final` | `result.final` |
 | `result.get("best_rmse")` and other uses of a result as a mapping | The attribute: `result.best_rmse`. A row such as `result.best` is still a mapping |
 | `result.per_dataset["corn"]["run_predictions"]` | `result.per_dataset["corn"]` is a result, with `top`, `best` and `predictions` |
+| `result.models["Ridge"].cv_score`, `.cv_entry`, `.final_entry` | `result.models["Ridge"]["cv_score"]`, `["cv_entry"]`, `["final_entry"]` |
+| `result.final_score is None` for a run without test rows | `math.isnan(result.final_score)` |
+| `RunResult(predictions, per_dataset)` | `nirs4all.run` makes it. `RunResult(pipeline)` takes a run of `nirs4all_core.run_pipeline`, or a list of them |
+| The partition `prediction` in the workspace: the predictions of the rows without a target | Ask for them: `nirs4all.predict(result, X[np.isnan(y)])` |
 | `result.tuning_result`, `tuning_id` | `result.searches`: one mapping for each search, with its `trials` |
 | `result.export(path, source=row)` with the row of a base model of a stack | The same call. The file keeps the complete recipe, and answers with this base model |
 | `result.artifacts_path` | The same name. It is the folder of the workspace |
@@ -102,6 +107,13 @@ of the whole recipe.
 | `save_workspace_predict_result`, `load_workspace_predict_result(s)` | `prediction.to_dataframe().to_csv(path)`, then `pandas.read_csv(path)`. The workspace keeps the predictions of its runs: `open_workspace(path).predictions()` |
 | `save_workspace_tuning_result`, `load_workspace_tuning_result` | Each run of a workspace keeps its searches: `open_workspace(path).experiment(run_id).view["manifest"]["run"]["searches"]`, the same list as `result.searches` |
 | `session.status` | `session.is_trained` |
+| `PredictResult(y_pred, metadata, positions, "Ridge")` | Write the names: `PredictResult(y_pred, sample_ids=names, model_name="Ridge")` |
+| `sample_indices` of a `PredictResult`, `to_dataframe(include_indices=True)` | `prediction.to_dataframe().assign(sample_index=positions)`. The rows of a run keep `row["sample_indices"]` |
+| `prediction.preprocessing_steps` | `result.best["preprocessings"]`, a text, or `result.best["steps"]`, one mapping for each step |
+| `prediction.calibration_replay_source` | Remove it. Keep the path of the file with the prediction: `PredictResult(y_pred, metadata={"calibration": "model.n4a"})` |
+| `PredictResult.from_prediction_record(record)` | `PredictResult(row["y_pred"], sample_ids=list(row["sample_ids"]))`. A row that was read with `load_arrays=False` has no `y_pred`, and gives a `KeyError` |
+| `ExplainResult(shap_values=values, ...)` | `ExplainResult(values=values, feature_names=names, base_value=0.0, explanation={})`. The names are necessary: `[f"feature_{i}" for i in range(values.shape[1])]` gives those of 1.10 |
+| `retrain(..., mode="transfer", new_model=model, plugin="nirs4all-python-library")` | The same call without `plugin` |
 | `session.history`, `session.workspace_path` | Keep the results in a list. `session.options` has the options |
 | `NIRSPipeline.model_`, `shap_model` | `joblib.load(result.export_model("model.joblib"))`: the fitted object of the last model |
 | `NIRSPipeline.preprocessing_chain`, `model_step_index` | `result.best["preprocessings"]` and `result.best["steps"]` |
@@ -117,6 +129,11 @@ of the whole recipe.
 | `CoverageStrategy`, and `coverage_strategy`, `min_coverage_ratio` in `StackingConfig` | Remove them: each training row has a prediction of every model of a stack |
 | `NativeTuning(engine=..., space=...)` | `tuning={"space": {"model.alpha": [0.1, 1]}, "metric": "rmse", "n_trials": 20}`: a mapping with the same names, without `workspace_tuning_id` |
 | `TuningScoreData(X=..., y=...)`, `TuningWinner(X=..., y_true=...)` | `"score_data": {"X": ..., "y": ...}` in `tuning`. The rows that score the final model are the test rows of the dataset: `(X, y, {"train": rows, "test": rows})` |
+| `X_score`, `y_score`, `score_sample_ids`, `score_groups`, `score_metadata`, `score_metric` | `tuning={"metric": "mae", "score_data": {"X": ..., "y": ..., "sample_ids": ..., "groups": ..., "metadata": ...}}` |
+| A search without `score_data` was refused | It scores each choice on the folds of the recipe. With `score_data`, the recipe has no splitter. The two can choose different parameters |
+| `workspace_metadata` in `tuning` | Remove it. The workspace keeps the search with its run: keep your notes with `result.run_id` |
+| `resume=True` with other score rows gave the saved search | Refused: the rows are not those of the saved trials. Read the old search in `result.searches` of its run, and give another `study_name` to the new one. A study without a file starts from its first trial |
+| The calibration in the diagnostics of a trial | Each trial has its `params` and its `score`. The intervals of a trial are not kept: `nirs4all.calibrate` makes those of the final model |
 | `TuningCalibration`, `TuningConformalScoreCalibration`, the metric `conformal_mean_width` | `tuning={"metric": "conformal_mean_width", "coverage": 0.9, "calibration_data": {"X": ..., "y": ...}, "space": ...}`. The metrics that are not a width also need `"score_data": {"X": ..., "y": ...}`. `coverage` was `conformal_coverage`, and `calibration_data` was `conformal_calibration` inside `score_data`. The seven metrics keep their names. Then `nirs4all.calibrate` the final model with other rows |
 | `run({"dataset": data, "selector": {...}}, tuning=...)` and `(X, y, sample_ids, groups, metadata)` for the training rows of a search | A dataset of `run`: `{"X": X, "y": y, "sample_ids": names, "groups": labels}`, or a dataset with the training rows only. `score_data` and `calibration_data` take both forms |
 | `MultimodalTuningStopped` | `nirs4all.api.core_tuning.SearchStopped` |
@@ -137,6 +154,8 @@ of the whole recipe.
 | `NativeRoleFilter(roles.YOutlierFilter())`, `as_augmenter(roles.Moisture())` | The class of `roles` alone. `.fit(X, y).get_mask(X, y)` for a filter, `.augment(X, axis=wavelengths)` for a method of augmentation |
 | `serialize_component`, `deserialize_component` | Keep the recipe in a JSON or YAML file, or in a workspace with `save_recipe`: see {doc}`/reference/storage` |
 | `is_generator_node`, `sample_with_seed`, `batch_iter`, `summarize_configs`, `to_dataframe` of `config.generator` | Removed. `expand_spec(recipe, seed=1)` gives an ordinary list. `pandas.json_normalize(list)` makes a table of it |
+| `register_strategy` and `ExpansionStrategy` | Make the choices in Python, and give the list: `{"_or_": [Ridge(alpha) for alpha in my_choices(seed=1)]}` |
+| `apply_all_constraints`, `apply_mutex_constraint`, `apply_requires_constraint`, `apply_exclude_constraint` | In a recipe, `_mutex_`, `_requires_` and `_exclude_`. For a list that you have: `[row for row in rows if not {"snv", "msc"} <= set(row)]` |
 | `diff_configs`, `print_expansion_tree` of `config.generator` | `describe_variants(recipe)` of `nirs4all_core.generator`, or `nirs4all recipe-variants --input pipeline.yaml` |
 | `register_preset`, `list_presets`, `clear_presets`, `resolve_presets_recursive` | `resolve_presets(recipe, {"name": value})`, with your presets in a dictionary |
 | `retrain_preflight(mode)` | Remove it: `retrain` checks before it trains |
@@ -248,6 +267,13 @@ nirs4all.robustness_rows(report).to_csv("report.csv", index=False)
 | `report.save_artifacts(...)`, `to_markdown()`, `save_html()`, `save_parquet()` | `robustness_rows(report)`, then the methods of pandas; `json.dump(report, file)` for the full report |
 | `robustness(..., workspace_path="ws", workspace_robustness_id="a")` | `save_workspace_robustness_report("ws", report, robustness_id="a")` |
 | `robustness_from_workspace_prediction(...)` | `robustness("model.n4a", data)` with the model that the workspace exports |
+| `prediction.robustness_evidence`, `spectral_replay_evidence_status` | Remove them. `robustness` changes the spectra that you give and predicts them again, and refuses a wrong number of columns |
+| `distribution="uniform"` in `spectral_noise` | Change the spectra yourself, and compare two reports: `robustness(model, (X + rng.uniform(-0.01, 0.01, X.shape), y))` with `rng = np.random.default_rng(7)` |
+| The sample ids in the report | The report has numbers only. Its rows are those of your data, in the same order: keep your `sample_ids` beside it |
+| The changes against the reference, and the worst slices | `table = robustness_rows(report)`, then `table["rmse"] - table["rmse"][0]` and `table.nlargest(3, "rmse")`. The first row is the unchanged cohort |
+| `run_id` and `conformal_id` of a saved report | `save_workspace_robustness_report("ws", report, metadata={"run_id": result.run_id})`. The workspace does not check these names |
+| Reading a report by its fingerprint, and the check of a report read from JSON | Keep the identifier that `save_workspace_robustness_report` returns. A JSON file that you write is not checked |
+| The limitations of the guarantee | `report["reference"]["conformal"]["guarantee"]` and `["training_overlap"]`. The guarantee of changed spectra is `invalidated` |
 
 Two severities have another meaning. For `spectral_noise` it is a part of the standard deviation of each spectrum, and
 was an absolute value: divide by that standard deviation. A positive `spectral_shift` moves to higher columns: change
