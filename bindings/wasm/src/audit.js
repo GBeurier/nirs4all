@@ -2,7 +2,7 @@
 import { ask, call, fullPath, onPage, warned } from './core.js';
 import { asDataset, datasetText, matrix, namesOf, options, predictedRows } from './dataset.js';
 import { answered, exactJson, list, object, optional, textOf, tokens } from './json.js';
-import { asModel, isModelFile, source } from './model.js';
+import { isModelFile, source } from './model.js';
 import { saveRecord, loadRecord } from './workspace.js';
 
 const some = (values) => (values === undefined || values === null ? undefined : list(values));
@@ -27,8 +27,11 @@ async function onFile(command, request, archive, made) {
 async function onDataset(command, value, data, partition, request, archive) {
   if (archive !== undefined && !isModelFile(value)) throw new TypeError('Write the model to a .n4a file with export, and give this file as the model');
   const members = { dataset: await datasetText(data), partition: optional(partition), ...request };
-  if (isModelFile(value)) return onFile(command, members, value, archive);
-  const { kind, model } = await source(value);
+  if (typeof value === 'function' || typeof value?.predict === 'function')
+    return onPredictor(typeof value === 'function' ? value : value.predict.bind(value), members);
+  if (isModelFile(value) && (archive !== undefined || command === 'robustness-pipeline')) return onFile(command, members, value, archive);
+  const { kind, model, archive: file } = await source(value);
+  if (kind === 'fit') return onFile(command, members, file);
   if (kind !== 'run') throw new TypeError('This needs the model of a run');
   return warned(await call(command, { model, ...members }));
 }
@@ -36,7 +39,7 @@ async function onDataset(command, value, data, partition, request, archive) {
 /** Intervals or class sets for the predictions of a model, from rows with targets that it never saw. For the
  * model of a `.n4a` file, `archive` is the path of a new file with the calibration, or true to answer its bytes. */
 export async function calibrate(value, data, given) {
-  const { partition, archive, ...how } = options(given, ['coverages', 'unit', 'groupBy', 'multiTargetPolicy', 'smallSamplePolicy', 'trainingUnitIds', 'partition', 'archive']);
+  const { partition, archive, ...how } = options(given, ['coverages', 'unit', 'groupBy', 'multiTargetPolicy', 'smallSamplePolicy', 'trainingUnitIds', 'trainingIds', 'partition', 'archive']);
   const rows = await asDataset(data);
   return onDataset('conformal-pipeline', value, rows, partition, { options: calibrationOptions(how), repetition: rows.beside.repetition }, archive);
 }
@@ -108,9 +111,34 @@ export async function robustness(value, data, scenarios, given) {
   });
 }
 
-const points = ({ sample_ids: ids, values, classes }) => {
-  const rows = matrix(Array.isArray(values[0]) || ArrayBuffer.isView(values[0]) || !Array.isArray(values) ? values : values.map((value) => [value]), 'values');
-  return object({ sample_ids: list(namesOf(ids, 'sample_ids')), values: exactJson(rows), classes: some(classes) });
+// The function stays in the caller, including on a page. Core prepares each batch in row order.
+async function onPredictor(predict, { dataset, partition, options, repetition, scenarios, sources, training, operands, ...audit }) {
+  if (training || operands || audit.mode === '"structural_refit"') throw new TypeError('structural_refit needs a model of a run');
+  const held = audit.calibration && tokens(audit.calibration);
+  async function one(scenario) {
+    const both = held && (!scenario || audit.mode === '"matched_recalibration"');
+    const datasets = both ? `[${dataset},${exactJson(held.dataset)}]` : `[${dataset}]`;
+    const parts = [partition ?? 'null'];
+    if (both) parts.push(exactJson(held.partition) ?? 'null');
+    const rows = await call('robustness-datasets', { datasets, partitions: `[${parts}]`, scenario, sources });
+    const results = [];
+    for (const { x, sample_ids: sampleIds, groups, metadata, numbered_rows: numberedRows } of rows.datasets) {
+      const answer = await predict(x, { sampleIds, groups, metadata: metadata ?? {}, numberedRows });
+      const result = Array.isArray(answer) || ArrayBuffer.isView(answer) || answer.data ? { values: answer } : answer;
+      results.push(points({ ...result, sample_ids: sampleIds }));
+    }
+    return options ? results[0] : object({ scenario, points: results[0], calibration: results[1] });
+  }
+  const reference = await one();
+  if (options) return warned(await call('conformal-pipeline', { dataset, options, repetition, points: reference }));
+  const cases = [];
+  for (const scenario of tokens(scenarios)) cases.push(await one(exactJson(scenario)));
+  return warned(await call('robustness-predictions', { dataset, ...audit, reference, scenarios: `[${cases}]` }));
+}
+
+const points = ({ sample_ids: ids, values, classes, labels }) => {
+  const rows = matrix(Array.isArray(values[0]) || ArrayBuffer.isView(values[0]) || values.data ? values : Array.from(values, (value) => [value]), 'values');
+  return object({ sample_ids: list(namesOf(ids, 'sample_ids')), values: exactJson(rows), classes: some(classes), labels: some(labels) });
 };
 const caseText = ({ scenario, points: made, calibration }) => object({ scenario: optional(scenario), points: made && points(made), calibration: calibration && points(calibration) });
 

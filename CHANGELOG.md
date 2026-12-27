@@ -16,6 +16,7 @@ Robustness reports include `sample_ids`, `point_predictions` and `intervals` for
 | `load_calibrated`, `predict_calibrated`, `conformal_metrics` | `predict_intervals` on the file with labelled rows, or `apply_calibration` | `conformal-load`, `conformal-predict`, `conformal-metrics` → `conformal-pipeline` or `conformal-predictions` |
 | `robustness` | `pipeline_robustness` or `robustness_report` | `robustness` → `robustness-pipeline` or `robustness-predictions` |
 
+- Calibration and robustness now select rows before prediction, including for transferred models. Octave and JavaScript also accept a function, and JavaScript accepts an object with `predict`.
 - Use `n4a-inspect` and `n4a-read` in place of `inspect` and `read-member`, and `results-read` for run directories. Replay verified packages with the loaded replay functions. In Python, use `open_native_package(path).view()` for the package view and `predict_methods_archive_v2_matrix(experiment.model_archive, ...)` for matrix predictions.
 - In R and Node.js, `role-apply` returns the class labels stored by a Python classifier.
 - Corrected the workspace and transform examples and the options for explaining predictions in Octave.

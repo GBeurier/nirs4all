@@ -1,0 +1,27 @@
+schema: nirs4all.test-scenario.v0
+id: native.robustness.matched
+title: Intervals calibrated again on spectra with the same slope
+families: [T15]
+origin:
+  kind: definition
+  ref: "NumPy and scikit-learn Ridge, tools/derive_robustness.py"
+route: native-robustness
+data: data/robustness.train.json
+query_record: data/robustness.new.json
+calibration: data/robustness.held.json
+operations: [fit, robustness]
+recipe:
+  pipeline:
+    schema: dag-ml.pipeline-dsl.v1
+    dsl:
+      - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}}
+  scenarios: [{kind: spectral_slope, severity: 0.8}]
+  mode: matched_recalibration
+  coverages: [0.8]
+  slice_by: []
+expect:
+  outcome: run
+  anchor: anchors/native.robustness.matched.json
+  cross_host:
+    fields: []
+    numeric_atol: 1.0e-10

@@ -138,3 +138,21 @@ def installed_host() -> Any:
     from .._sklearn_host import SklearnHost
 
     return SklearnHost()
+
+
+def prediction_rows(datasets: list[Any], partitions: list[Any], scenario: Any = None, sources: Any = None) -> list[Any]:
+    """The selected rows of each dataset for a host predictor, optionally after a change of spectra."""
+    from .._native_pipeline import _invoke, _library, _record
+
+    request = {"datasets": [_record(data) for data in datasets], "partitions": partitions, "scenario": scenario, "sources": sources}
+    answer = _invoke(None, "robustness-datasets", request, methods_library=_library(None))
+    return answer["datasets"]
+
+
+def calibrate_points(data: Any, points: dict[str, Any], *, repetition: str | None = None, **options: Any) -> dict[str, Any]:
+    """Calibrate a host prediction against its rows in a labelled dataset."""
+    from .._conformal import _options
+    from .._native_pipeline import _invoke, _library, _record, _warned
+
+    request = {"dataset": _record(data), "points": points, "repetition": repetition, "options": _options(**options)}
+    return _warned(_invoke(None, "conformal-pipeline", request, methods_library=_library(None), run_id="run:calibrate"))

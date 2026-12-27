@@ -200,7 +200,8 @@ fn execute(
                         return Err("with the bytes of a file, give a dataset with options, or a dataset alone".into());
                     }
                     let model = recipe_record(&archive).map_err(text)?;
-                    let (rows, options) = asked.calibrate(&model, library, run)?;
+                    let mut pipeline = pipeline_uncertainty::Model::run(model, library, run)?;
+                    let (rows, options) = asked.calibrate(&mut pipeline, run)?;
                     return calibrated(&archive, &rows, options, budget);
                 }
                 with_model(command, &mut input, &archive)?;

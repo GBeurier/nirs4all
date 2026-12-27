@@ -1,13 +1,17 @@
 function report = robustness(model, data, scenarios, varargin)
 %ROBUSTNESS The errors of a model on DATA, as it is and after each change of its spectra.
-%   MODEL is the result of nirs4all.run or the path of its .n4a file. SCENARIOS is a cell array of structs with
+%   MODEL is a run, a session, a transfer, a .n4a file or a function handle.
+%   Core selects the partition before calling the function. Rows without names have numbers
+%   within this dataset. Scans of the same sample contribute one calibration score.
+%   The function takes X and optionally info (sampleIds, numberedRows, groups and metadata).
+%   It gives a column per target or a struct with values (probabilities) and classes. SCENARIOS is a cell array of structs with
 %   kind ('spectral_noise', 'spectral_offset', 'spectral_slope', 'spectral_scale' or 'spectral_shift'), severity
 %   and seed, or with operator, an augmentation of nirs4all-methods.
 %   Options: mode, 'clean_frozen' (by default: the model and the calibration stay), 'matched_recalibration' or
 %   'structural_refit', which fits the recipe again on training; calibration, a result of nirs4all.calibrate or
 %   a struct with data and the options of nirs4all.calibrate; sliceBy, metadata columns whose parts have their own
 %   errors; sources, the sources to change; partition, trainingIds and operands.
-o = nirs4all.internal.options(struct('mode', 'clean_frozen', 'sliceBy', {{}}, 'calibration', [], 'training', [], 'trainingIds', {{}}, ...
+o = nirs4all.internal.options(struct('mode', 'clean_frozen', 'sliceBy', {{}}, 'calibration', [], 'training', [], 'trainingIds', [], ...
     'partition', '', 'sources', {{}}, 'operands', []), varargin);
 audit = nirs4all.internal.auditMembers(o.calibration, o.sliceBy, o.trainingIds);
 report = nirs4all.internal.onDataset('robustness-pipeline', model, data, o.partition, [{'mode', jsonencode(o.mode), 'scenarios', ...

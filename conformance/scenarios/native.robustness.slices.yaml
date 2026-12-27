@@ -1,0 +1,25 @@
+schema: nirs4all.test-scenario.v0
+id: native.robustness.slices
+title: Offset and slope measured separately for two sites
+families: [T15]
+origin:
+  kind: definition
+  ref: "NumPy and scikit-learn Ridge, tools/derive_robustness.py"
+route: native-robustness
+data: data/robustness.train.json
+query_record: data/robustness.new.json
+operations: [fit, robustness]
+recipe:
+  pipeline:
+    schema: dag-ml.pipeline-dsl.v1
+    dsl:
+      - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}}
+  scenarios: [{kind: spectral_offset, severity: 0.3}, {kind: spectral_slope, severity: 0.8}]
+  mode: clean_frozen
+  slice_by: [site]
+expect:
+  outcome: run
+  anchor: anchors/native.robustness.slices.json
+  cross_host:
+    fields: []
+    numeric_atol: 1.0e-10
