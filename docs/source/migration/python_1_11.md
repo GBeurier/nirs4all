@@ -105,6 +105,7 @@ of the whole recipe.
 | `result.selection`, `result.best_mae` | `result.cv_best["metric"]`, `result.cv_best["partition"]` and `result.cv_best["scores"]["val"]["mae"]` |
 | `predict(data=X, session=s)` | `s.predict(X)` |
 | `run(recipe, data, session=s)` trained the session, and refused another recipe | It takes only the options of `s`. `s.run(data)` trains the model of the session |
+| `retrain(model, data, mode="transfer")` gave a result with scores | It gives the new model, fitted once on all the rows. Predict rows that it did not see and compare them with their targets, or `model.export("model.n4a")` |
 | `retrain(..., name="2027")` | The name of the data: `SpectroDataset("2027")`, or `name:` in the dataset file. `result.per_dataset` has this key |
 | `verbose`, `name`, `workspace_path`, `all_predictions` of `predict` | Remove them: `predict` prints nothing, writes nothing, and answers with one model |
 | `prediction.metadata["archive_path"]` and the description of the predictor | `prediction.model_name`. Keep the path yourself: `prediction.metadata["archive"] = "model.n4a"` |
@@ -507,6 +508,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | An empty text among classes | a class | a missing target | |
 | `header_unit: none`, for a file without a row of names | 39 rows | 40 rows | The first sample was read as names |
 | `sample_augmentation` with `balance`, then a step and a second augmentation | 5.67 | 3.72 | Most copies had the target of another row |
+| `sample_augmentation` with two augmenters that have a seed | | other copies | The seed of a copy now depends on the sample and on the place of its augmenter in the step |
 | `exclude` after `sample_augmentation` with `balance` | 19.36 | 20.42 | The same targets. The filter now judges your rows, and the copies follow them |
 | Synthetic rows that you add to a dataset | in the training score | no prediction | They train, but a training score is that of your own rows |
 | `feature_augmentation` of SNV, a derivative and a detrend with `"action": "replace"` | 12.51 | 12.63 | The raw spectra stayed beside the three views, and the three actions gave one result. `replace` now drops the earlier views, as its page said. Write `"add"` for the old result |
