@@ -1,7 +1,8 @@
-"""R03 - Fold-local preprocessing, branch stacks and mixed feature selection.
+"""R03 - Fold-local preprocessing and selection of predictions across branches.
 
-Three branches train their own Ridge stacks. The final forest receives four
-ranked OOF predictions and the processed derivative features of branch 2.
+The final random forest learns from four out-of-fold predictions. PLS_Latent
+uses latent features and RF_Smoothed fits a random forest after MSC. On this
+dataset, PLS_5 and PLS_10 rank highest by mean fold R² in the derivative branch.
 """
 
 import argparse
@@ -12,7 +13,6 @@ from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA, TruncatedSVD
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
-from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
@@ -99,7 +99,7 @@ complex_pipeline = [
                 )},
             ],
 
-            # Branch 2: Gradient Boosting with derivatives
+            # Branch 2: PLS and gradient boosting with derivatives
             "gbr_derivative": [
                 FirstDerivative(),
                 {"name": "PLS_10", "model": PLSRegression(n_components=10)},
