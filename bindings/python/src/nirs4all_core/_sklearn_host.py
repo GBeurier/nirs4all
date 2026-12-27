@@ -18,7 +18,7 @@ import math
 import pickle
 import random
 import sys
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from enum import Enum
 from functools import cache
@@ -36,6 +36,10 @@ _MOST_CELLS = 2**27
 _ROLES = ("transformer", "regressor", "classifier", "splitter")
 # Each column of their answer is a sum of columns, with a constant. `SelectorMixin` keeps columns.
 _AFFINE_TRANSFORMS = {"StandardScaler", "MinMaxScaler", "MaxAbsScaler", "RobustScaler", "PCA", "TruncatedSVD", "SelectorMixin"}
+# The calls that can name an argument on the rows.
+_ROW_CALLS = ("fit", "transform", "predict", "predict_proba")
+# Their fit scores the estimator inside them, and scikit-learn gives such a prediction no argument on its rows.
+_SCORE_INSIDE = {"BaseSearchCV", "RFECV", "RANSACRegressor"}
 
 
 class SklearnHost:
@@ -188,12 +192,10 @@ class SklearnHost:
                     known["wavelengths"] = fitted._wavelengths = np.asarray(positions, dtype=float)  # `transform` reads them from the object, also in a later session.
                 # Core sends the rows that watch a training to an operator with `watched_training`.
                 watch = {} if rows.get("watch") is None else {"watch": np.asarray(rows["watch"], dtype=int)}
-                given = {**known, **masks, **watch, **self.row_arguments(fitted, action, rows)}
-                if call["task"]["role"] == "transformer" and _has_own_fit_transform(fitted):
-                    block = fitted.fit_transform(x, *([] if y is None else [y]), **given)
-                    block = block[0] if isinstance(block, tuple) else block  # A PLS adds the scores of the target.
-                else:
-                    fitted.fit(x, *([] if y is None else [y]), **given)
+                own = call["task"]["role"] == "transformer" and _has_own_fit_transform(fitted)
+                made = self.call_rows(fitted, "fit_transform" if own else "fit", [x] if y is None else [x, y], rows, **known, **masks, **watch)
+                if own:
+                    block = made[0] if isinstance(made, tuple) else made  # A PLS adds the scores of the target.
             elif action == "mask":
                 known = {column: np.asarray(cells) for column, cells in rows["metadata"].items()}
                 known = {"metadata": known} if "metadata" in inspect.signature(fitted.get_mask).parameters else {}
@@ -201,7 +203,7 @@ class SklearnHost:
             elif action == "predict_proba" and not hasattr(fitted, action):
                 return "{}", None
             else:
-                block = getattr(fitted, action)(x, **masks, **self.row_arguments(fitted, action, rows))
+                block = self.call_rows(fitted, action, [x], rows, **masks)
         if action == "split":
             return json.dumps({"folds": folds, "seeded": seeded}), None
         kept = self._keep(fitted, seeded, classifies) if action == "fit" else {"seeded": seeded}
@@ -217,35 +219,52 @@ class SklearnHost:
         return json.dumps({**kept, "shape": block.shape}), block.tobytes()
 
     @staticmethod
-    def row_arguments(operator: Any, action: str, rows: Mapping[str, Any]) -> dict[str, Any]:
-        """What the call `action` of an operator reads of its rows, as its arguments.
+    def call_rows(operator: Any, action: str, data: Sequence[Any], rows: Mapping[str, Any], **others: Any) -> Any:
+        """Call `action` of an operator, with the arguments on the rows that it and the operators inside it name.
 
         `rows` can have ``sample_weight``, ``sample_ids``, ``groups`` and ``metadata``, whose columns become one mapping for
-        each row. The fit of a `Pipeline` has them for each step as ``step__argument``, and its prediction for the last step.
+        each row. scikit-learn routes them to the operators inside another one. When it cannot, the call is refused.
         """
         import numpy as np
 
-        if _is_pipeline(operator):
-            if action != "fit":
-                return SklearnHost.row_arguments(operator.steps[-1][1], action, rows) if action.startswith("predict") else {}
-            steps = [(name, SklearnHost.row_arguments(step, action, rows)) for name, step in operator.steps if hasattr(step, "fit")]
-            return {f"{name}__{key}": item for name, given in steps for key, item in given.items()}
-        takes = inspect.signature(getattr(operator, action)).parameters
-        given = {"sample_ids": rows["sample_ids"]} if "sample_ids" in takes and rows.get("sample_ids") is not None else {}
-        if (weights := rows.get("sample_weight")) is not None:
-            if "sample_weight" in takes:
-                given["sample_weight"] = np.asarray(weights)
-            elif np.ptp(weights) and not _is_stateless(operator):
-                raise ValueError(f"`{type(operator).__name__}` takes no sample weights, and the rows of this fit do not all have the same weight. "
-                                 "Choose an operator with weights, or give one row for each unit")
-        groups = rows.get("group_names") or rows.get("groups")
-        if action == "fit" and _splits_by_group(operator):
-            given["groups"] = _groups(operator, rows)
-        elif "groups" in takes and groups is not None:
-            given["groups"] = np.asarray(groups)
-        if "metadata" in takes and (columns := rows.get("metadata")):
-            given["metadata"] = [dict(zip(columns, cells, strict=True)) for cells in zip(*columns.values(), strict=True)]
-        return given
+        known = {"sample_ids": rows.get("sample_ids"), "groups": rows.get("group_names") or rows.get("groups"), "metadata": rows.get("metadata")}
+        known = {name: item for name, item in known.items() if item}
+
+        def value(name: str) -> Any:
+            if name == "metadata":
+                return [dict(zip(known[name], cells, strict=True)) for cells in zip(*known[name].values(), strict=True)]
+            return known[name] if name == "sample_ids" else np.asarray(weights if name == "sample_weight" else known[name])
+
+        fits = action in ("fit", "fit_transform")
+        weights = rows.get("sample_weight") if fits else None
+        weighted = {} if weights is None else _weighted(operator, np.asarray(weights))
+        given = {name: value(name) for name in known if _names(operator, action, name)}
+        told = _told(known)
+        for name in told - given.keys() if action == "fit_transform" else ():
+            if _names(operator, "fit", name) or _names(operator, "transform", name):
+                raise ValueError(f"`{type(operator).__name__}` reads `{name}`, and its own `fit_transform` does not name it: add this argument to `fit_transform`")
+        inside = [(name, *found) for name in known if not _reads(operator, name) for found in _readers(operator, name)]
+        grouped = _grouped(operator) if fits and "groups" not in given else None
+        if not inside and grouped is None:
+            return getattr(operator, action)(*data, **others, **given, **dict.fromkeys(weighted, value("sample_weight") if weighted else None))
+
+        from sklearn import config_context
+
+        # Each reader has its own name for an argument, which shows whether scikit-learn brings it there.
+        inside += [("sample_weight", part, ()) for path, part in weighted.items() if path != "sample_weight"]
+        readers = {f"{name}__{at}": (name, part, around) for at, (name, part, around) in enumerate(inside)}
+        with config_context(enable_metadata_routing=True):
+            for alias, (name, part, _) in readers.items():
+                for call in _ROW_CALLS:
+                    if _names(part, call, name) and hasattr(part, f"set_{call}_request"):
+                        getattr(part, f"set_{call}_request")(**{name: alias})
+            _refuse_lost(operator, action, {alias: reader for alias, reader in readers.items() if reader[0] in {*told, "sample_weight"}})
+            given |= {alias: value(readers[alias][0]) for alias in _arriving(operator, action, readers)}
+            if grouped is not None and _arriving(operator, action, ["groups"]):
+                given["groups"] = _groups(grouped, rows)
+            if "sample_weight" in weighted:
+                given["sample_weight"] = value("sample_weight")
+            return getattr(operator, action)(*data, **others, **given)
 
     def _continued(self, made: Any, state: bytes) -> Any:
         """The operator `made`, whose fit starts from the weights of a fitted model."""
@@ -297,8 +316,9 @@ class SklearnHost:
         # An explanation reads the coefficients of these steps, and checks them on its rows.
         capabilities += ["affine_transform"] if bases & _AFFINE_TRANSFORMS else []
         capabilities += ["stateless"] if role == "transformer" and _is_stateless(found) else []
-        # The class of a `Pipeline` does not say what its steps read.
-        capabilities += ["labelled_rows"] if role in ("regressor", "classifier", "model") and ("Pipeline" in bases or _reads_labels(found)) else []
+        # The class of a `Pipeline` or of a search does not say what the operators inside it read.
+        labels = any(_names(found, call, name) for call in _ROW_CALLS[1:] for name in ("groups", "metadata"))
+        capabilities += ["labelled_rows"] if role != "splitter" and (labels or _routes(cls)) else []
         # A target that it cuts has classes, with the same points in every fold.
         capabilities += ["discretizer"] if "KBinsDiscretizer" in bases else []
         # Their `warm_start` goes on from the weights of the last fit.
@@ -310,13 +330,13 @@ class SklearnHost:
             inputs |= {"x": "none"} if cls.__module__.startswith("sklearn.model_selection") else {}
         else:
             reads = inspect.signature(cls.fit).parameters
-            inputs = {name: "optional" for name in ("y", "sample_weight", "groups") if name in reads}
-            inputs |= {"sample_weight": "optional", "groups": "optional"} if "Pipeline" in bases else {}
+            # An operator inside this one can read the groups, and `call_rows` then finds or refuses the way.
+            inputs = {"groups": "optional"} | {name: "optional" for name in ("y", "sample_weight") if name in reads}
+            inputs |= {"sample_weight": "optional"} if "Pipeline" in bases else {}
             # A fit such as `fit(self, features, labels)` takes the target under another name.
             after = list(reads.values())[2:3]
             inputs |= {"y": "optional"} if after and after[0].kind is after[0].POSITIONAL_OR_KEYWORD and after[0].default is after[0].empty else {}
             inputs |= {"y": "required"} if role in ("regressor", "classifier", "model") else {}
-            inputs |= {"groups": "optional"} if _splits_by_group(found) else {}
             if role == "sample_filter" and (y := inspect.signature(cls.get_mask).parameters.get("y")):
                 inputs["y"] = "required" if y.default is y.empty else "optional"
         # An object has the parameters of the objects inside it, as `ridge__alpha` in a Pipeline.
@@ -490,9 +510,107 @@ def _reads_groups(splitter: Any) -> bool:
     return any(base.__name__ == "GroupsConsumerMixin" for base in type(splitter).__mro__)
 
 
-def _splits_by_group(operator: Any) -> bool:
-    """Whether a search keeps the groups together in its own folds, as ``GridSearchCV(cv=GroupKFold(3))``."""
-    return "BaseSearchCV" in {base.__name__ for base in type(operator).__mro__} and _reads_groups(getattr(operator, "cv", None))
+def _names(operator: Any, action: str, name: str) -> bool:
+    """Whether this method has an argument of this name. A `fit_transform` with `**params` takes those of `fit`."""
+    call = getattr(operator, action, None)
+    # Every `fit` of `n4m.roles` has an argument `groups`, and its manifest says which methods use it.
+    if call is None or name == "groups" and hasattr(operator, "input_requirements") and operator.input_requirements()["groups"] == "none":
+        return False
+    params = inspect.signature(call).parameters
+    passes = action == "fit_transform" and any(item.kind is item.VAR_KEYWORD for item in params.values())
+    return name in params or passes and _names(operator, "fit", name)
+
+
+def _reads(operator: Any, name: str) -> bool:
+    return any(_names(operator, action, name) for action in _ROW_CALLS)
+
+
+def _parts(operator: Any) -> Iterator[Any]:
+    """The operators that are parameters of this one, alone or in lists and dictionaries."""
+    held = [operator.get_params(deep=False)] if hasattr(operator, "get_params") else []
+    while held:
+        item = held.pop()
+        if isinstance(item, (dict, list, tuple)):
+            held.extend(item.values() if isinstance(item, dict) else item)
+        elif hasattr(item, "fit") and not isinstance(item, type):
+            yield item
+
+
+def _readers(operator: Any, name: str, around: tuple[Any, ...] = ()) -> Iterator[tuple[Any, tuple[Any, ...]]]:
+    """The operators inside this one that name an argument, with those around each. One that names it answers for its own parts."""
+    around = (*around, operator)
+    for part in _parts(operator):
+        if _reads(part, name):
+            yield part, around
+        else:
+            yield from _readers(part, name, around)
+
+
+def _grouped(operator: Any) -> Any:
+    """The operator that keeps the groups together in its own folds, as ``GridSearchCV(cv=GroupKFold(3))``, or None."""
+    if _reads_groups(getattr(operator, "cv", None)):
+        return operator
+    return next((found for part in _parts(operator) if (found := _grouped(part)) is not None), None)
+
+
+def _weighted(operator: Any, weights: Any, path: str = "") -> dict[str, Any]:
+    """The operators that learn from the weights, under the argument that a `Pipeline` has for each."""
+    import numpy as np
+
+    if _is_pipeline(operator):
+        steps = [_weighted(step, weights, f"{path}{name}__") for name, step in operator.steps if hasattr(step, "fit")]
+        return {key: part for found in steps for key, part in found.items()}
+    if _names(operator, "fit", "sample_weight"):
+        return {f"{path}sample_weight": operator}
+    if np.ptp(weights) and not _is_stateless(operator):
+        raise ValueError(f"`{type(operator).__name__}` takes no sample weights, and the rows of this fit do not all have the same weight. "
+                         "Choose an operator with weights, or give one row for each unit")
+    return {}
+
+
+def _routes(cls: type) -> bool:
+    """Whether scikit-learn brings arguments from this class to the operators inside it."""
+    from sklearn.base import BaseEstimator
+
+    return getattr(cls, "get_metadata_routing", BaseEstimator.get_metadata_routing) is not BaseEstimator.get_metadata_routing
+
+
+def _arriving(operator: Any, action: str, names: Any) -> set[str]:
+    """The arguments of this call that scikit-learn brings to an operator inside this one."""
+    from sklearn.utils.metadata_routing import get_routing_for_object
+
+    try:
+        return set(get_routing_for_object(operator).consumes(action, list(names)))
+    except NotImplementedError:  # Such as AdaBoost
+        return set()
+
+
+def _told(known: Mapping[str, Any]) -> set[str]:
+    """The arguments on the rows that say something. Core writes the name of each row as its group and as a metadata column when the dataset has none."""
+    names = known.get("sample_ids", ())
+    columns = {"groups": [known.get("groups", ())], "metadata": known.get("metadata", {}).values()}
+    says = lambda cells: any(cell != name and not name.startswith("aug:") for cell, name in zip(cells, names, strict=False))
+    return {name for name in known if name not in columns or not names or any(map(says, columns[name]))}
+
+
+def _refuse_lost(operator: Any, action: str, readers: Mapping[str, tuple[str, Any, tuple[Any, ...]]]) -> None:
+    """Stop when an operator inside this one names an argument that this call, or a prediction after this fit, cannot bring to it."""
+    fits = action in ("fit", "fit_transform")
+    after = [call for call in ("predict", "predict_proba") if hasattr(type(operator), call)] or ["transform"]
+    for call in [action, *after] if fits else [action]:
+        arriving = _arriving(operator, call, readers)
+        for alias, (name, part, around) in readers.items():
+            asked = {"fit" if call == "fit_transform" else call} | (set() if hasattr(part, "predict") else {"transform"})
+            asked = {method for method in asked if _names(part, method, name)}
+            # The `fit_transform` of scikit-learn calls `transform` without the arguments of the rows.
+            skipped = call == action and fits and "transform" in asked and hasattr(part, "fit_transform") and not _has_own_fit_transform(part)
+            scorer = next((outer for outer in around if asked - {"fit"} and any(base.__name__ in _SCORE_INSIDE for base in type(outer).__mro__)), None)
+            if asked and (alias not in arriving or skipped or scorer):
+                closed = next((outer for outer in around if not _routes(type(outer))), None)
+                holder, read = type(scorer or closed or (around or (operator,))[-1]).__name__, min(asked - {"fit"} or asked)
+                advice = f"or define `fit_transform` with the argument `{name}` in its class" if skipped else "and tune it with `finetune_params` in place of a search of scikit-learn"
+                raise ValueError(f"`{type(part).__name__}` reads `{name}` in its `{read}`, and `{holder}` does not give it there. "
+                                 f"Write `{type(part).__name__}` as a step of the recipe, {advice}")
 
 
 def _groups(operator: Any, rows: Mapping[str, Any]) -> Any:
@@ -507,12 +625,6 @@ def _groups(operator: Any, rows: Mapping[str, Any]) -> Any:
 
 def _is_pipeline(operator: Any) -> bool:
     return "Pipeline" in {base.__name__ for base in type(operator).__mro__}
-
-
-def _reads_labels(operator: Any) -> bool:
-    """Whether its predictions have an argument for the groups or the metadata of their rows."""
-    calls = [getattr(operator, action) for action in ("predict", "predict_proba") if hasattr(operator, action)]
-    return any({"groups", "metadata"} & set(inspect.signature(call).parameters) for call in calls)
 
 
 def _named_sources(operator: Any) -> list[str]:
