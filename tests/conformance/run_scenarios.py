@@ -259,6 +259,13 @@ def observe(plan: dict, work: Path) -> dict:
             recipe.write_text(json.dumps(plan["recipe"]))
         observation["fit"] = nirs4all_core.run_portable_pipeline(Path(recipe), json.loads(data_text))
         return observation
+    if route == "native-robustness":
+        options = dict(plan["recipe"])
+        model = nirs4all_core.run_pipeline(data_text, options.pop("pipeline"))
+        if plan.get("calibration"):
+            options["calibration"] = {"data": json.loads(Path(plan["calibration"]).read_text()), "coverages": options.pop("coverages")}
+        observation["fit"] = nirs4all.robustness(model, json.loads(Path(plan["query_record"]).read_text()), **options)
+        return observation
     if route == "conformal-rows":
         data = json.loads(data_text)
         calibration = nirs4all_core.calibrate_predictions(**conformal_columns(data["calibration"]), **plan["recipe"])

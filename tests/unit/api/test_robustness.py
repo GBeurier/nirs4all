@@ -7,7 +7,6 @@ Core tests the changes, the metrics, the calibration and the three modes
 from __future__ import annotations
 
 import json
-from importlib import import_module
 
 import numpy as np
 import pytest
@@ -135,11 +134,9 @@ def test_the_name_of_a_row_selects_this_row_alone(data):
 def test_a_result_of_core_is_fitted_again(data):
     import nirs4all_core as core
 
-    from nirs4all.api._model_rows import labelled_rows
-
     X, y = data
     training, new = {"X": X[:40], "y": y[:40], "sample_ids": [f"t{at}" for at in range(40)]}, (X[40:], y[40:], [f"new{at}" for at in range(len(X) - 40)])
-    result = core.run_pipeline(labelled_rows(training).record(), [{"model": Ridge()}], host=core.SklearnHost())
+    result = core.run_pipeline(record_of(training), [{"model": Ridge()}], host=core.SklearnHost())
     scale = {"kind": "spectral_scale", "severity": 0.3}
     report = nirs4all.robustness(result, new, scenarios=[scale], mode="structural_refit", training=training)
     assert nirs4all.robustness(result, new[:2])["reference"]["trained_samples"] is None
@@ -170,11 +167,15 @@ def test_refusals_name_what_to_give(data):
     (lambda y, names: nirs4all.PredictResult(y[:1]), "1 predictions for 2 rows"),
     (lambda y, names: nirs4all.PredictResult(np.repeat(y, 2)), "4 predictions for 2 rows"),
 ])
-def test_predictions_that_do_not_follow_the_rows_are_refused(monkeypatch, answer, message):
+def test_predictions_that_do_not_follow_the_rows_are_refused(answer, message):
     rows = {"X": np.array([[1.0], [2.0]]), "y": np.array([1.5, 2.5]), "sample_ids": ["berry-B", "berry-A"]}
-    monkeypatch.setattr(import_module("nirs4all.api.robustness"), "predictor", lambda model: lambda given, X: answer(X[:, 0], given.sample_ids))
+
+    class Model:
+        def predict(self, X, sample_ids):
+            return answer(X[:, 0], sample_ids)
+
     with pytest.raises(ValueError, match=message):
-        nirs4all.robustness(Ridge(), rows, scenarios=[OFFSET])
+        nirs4all.robustness(Model(), rows, scenarios=[OFFSET])
 
 
 class ReadsTheNames(RegressorMixin, BaseEstimator):

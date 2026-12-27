@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Numbers and rows that are checked
 
-- `calibrate` and `robustness` apply `selector` to mappings and tuples before prediction, including for estimators and transferred models.
+- `calibrate` and `robustness` select rows before prediction for runs, result rows, sessions, files and fitted models. Classifiers with `predict_proba` can now calibrate class sets.
 - A transferred model and its file now recognize unnamed calibration arrays in the same labelled dataset and refuse intervals for those rows.
 - **`OKLMPLS` and its featurizers left the package: use `n4m.roles.KoopmanPLS`.** The step on the dynamics had the wrong sign,
   and its penalty is in no publication. The new class is the published part, equal to scikit-learn and PyDMD.
