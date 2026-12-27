@@ -251,24 +251,22 @@ pub(super) fn choose(
     if options.top_k == 0 {
         return Err(format!("`{STEP}`: `top_k` starts at 1"));
     }
-    // The candidates are compared after the steps before them.
-    let before = asked.before.iter().flat_map(chain).collect::<Vec<_>>();
     let record = io::normalize_dataset(dataset)?;
     let sources = record["dataset"]["sources"].as_array();
     let sources = sources
         .into_iter()
         .flatten()
         .filter(|source| source_id.is_empty() || source["name"] == source_id);
-    let sources = sources.collect::<Vec<_>>();
-    let [source] = sources.as_slice() else {
-        return Err(format!(
-            "`{STEP}` compares the rows of one source; name the source to read with `source_id`"
-        ));
+    let sources = sources.map(|source| {
+        Ok((
+            rows(&record, source, "train")?,
+            rows(&record, source, "test")?,
+        ))
+    });
+    let sources = sources.collect::<Result<Vec<_>, String>>()?;
+    let Some((train, test)) = sources.first() else {
+        return Err(format!("`{STEP}`: the dataset has no source {source_id:?}"));
     };
-    let (train, test) = (
-        rows(&record, source, "train")?,
-        rows(&record, source, "test")?,
-    );
     if train.rows < 2 || test.rows < 2 {
         return Err(format!(
             "`{STEP}` compares the training rows with the test rows, which come from the other instrument, and needs two of each; this dataset has {} and {}",
@@ -277,7 +275,21 @@ pub(super) fn choose(
     }
     let _runtime =
         crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
-    let (train, test) = applied(&before, &train, &test)?;
+    // The candidates are compared after the steps before them. As in the run, they change each
+    // source, and each view of `feature_augmentation`, alone.
+    let views = sources.iter().flat_map(|(train, test)| {
+        asked.views.iter().map(move |steps| {
+            let steps = steps.iter().flat_map(chain).collect::<Vec<_>>();
+            applied(&steps, train, test)
+        })
+    });
+    let views = views.collect::<Result<Vec<_>, _>>()?;
+    let after = |steps: &[Value]| {
+        let views = views.iter().map(|(x, y)| applied(steps, x, y));
+        let (x, y): (Vec<_>, Vec<_>) = views.collect::<Result<Vec<_>, _>>()?.into_iter().unzip();
+        Ok::<_, String>((beside(&x), beside(&y)))
+    };
+    let (train, test) = after(&[])?;
     let refused = |error: n4m::Error| format!("`{STEP}`: {error}");
     let context = n4m::Context::new().map_err(refused)?;
     let given = options.preprocessing_spec.as_ref();
@@ -312,7 +324,7 @@ pub(super) fn choose(
         view(&test).map_err(refused)?,
         &candidates,
         &options.settings().map_err(refused)?,
-        |chain| applied(&written(chain), &train, &test).map(|(x, y)| (owned(x), owned(y))),
+        |chain| after(&written(chain)).map(|(x, y)| (owned(x), owned(y))),
     )
     .map_err(refused)?;
     let mut warnings = Vec::new();
@@ -377,7 +389,7 @@ pub fn transfer_choice(request: &Value, library: &Path) -> Result<Value, String>
     }
     let asked = DslTransferStep {
         options: request["options"].clone(),
-        ..Default::default()
+        views: vec![Vec::new()],
     };
     let source_id = request["source_id"].as_str().unwrap_or_default();
     let Choice {
