@@ -136,8 +136,9 @@ def test_a_calibration_on_the_rows_of_the_training_loses_its_guarantee(source):
 
     assert status("first", first) == status("second", second) == ("invalidated", "20 of 20 calibration", 1)
     assert status("first", second) == status("second", first) == ("active", "not checked", 1)
-    # Names of the new rows change nothing: the training rows had none.
-    assert status("first", (X[:20], Y[:20])) == status("first", (X[:20], Y[:20], [f"n{row}" for row in range(20)])) == ("active", "not checked", 1)
+    # A dataset is known by its spectra and its targets. Names of the new rows cannot say that they are others: the training rows had none.
+    assert status("first", (X[:20], Y[:20])) == ("invalidated", "20 of 20 calibration", 1)
+    assert status("first", (X[:20], Y[:20], [f"n{row}" for row in range(20)])) == ("active", "not checked", 1)
 
 
 @pytest.mark.parametrize("named_first", [False, True])

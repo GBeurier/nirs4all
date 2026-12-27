@@ -234,6 +234,40 @@ def test_a_transferred_model_knows_the_calibration_rows_that_nobody_named(data):
     assert len(nirs4all.predict_calibrated(calibration, nirs4all.predict(moved, other)).interval(0.8).lower) == 20
 
 
+class _Counting(Ridge):
+    """A Ridge that keeps the number of rows of each prediction."""
+
+    asked: list[int] = []
+
+    def predict(self, X):
+        self.asked.append(len(X))
+        return super().predict(X)
+
+
+def test_a_transferred_model_predicts_the_selected_rows_alone_and_knows_their_places(data):
+    X, y = data
+    result = nirs4all.run([KFold(3), Ridge()], (X[:30], y[:30]), verbose=0, save_artifacts=False)
+    moved = nirs4all.retrain(result, (X[:30], y[:30] + 1), mode="transfer", new_model=_Counting())
+    held = spectro(X[30:60], y[30:60], {"train": 10, "test": 20})
+    _Counting.asked.clear()
+    with pytest.warns(UserWarning, match="nobody could check"):
+        calibration = nirs4all.calibrate(moved, held, selector={"partition": "test"}, coverages=0.8)
+    assert _Counting.asked == [20]
+    assert calibration["sample_ids"][0] == "s10"
+    # The numbers of the selected rows are those of the whole dataset.
+    with pytest.raises(ValueError, match="20 samples or units were used to calibrate: s10, s11"):
+        nirs4all.predict_calibrated(calibration, nirs4all.predict(moved, held))
+
+
+def test_names_that_come_after_the_prediction_are_names(data):
+    X, y = data
+    result = nirs4all.run([KFold(3), Ridge()], {"X": X[:30], "y": y[:30], "sample_ids": [f"train{at}" for at in range(30)]}, verbose=0, save_artifacts=False)
+    names = [f"predict:{at + 1}" for at in range(20)]
+    calibration = nirs4all.calibrate(result, {"X": X[30:50], "y": y[30:50], "sample_ids": names}, coverages=0.8)
+    with pytest.raises(ValueError, match="20 samples or units were used to calibrate"):
+        nirs4all.predict_calibrated(calibration, nirs4all.predict(result, X[30:50]), names)
+
+
 def test_a_calibrated_prediction_in_a_workspace(data, tmp_path):
     X, y = data
     model = Ridge().fit(X[:30], y[:30])

@@ -179,13 +179,13 @@ def test_the_rows_of_a_dataset_score_as_the_same_arrays():
 
 @pytest.mark.parametrize("prefix", ["s", "lot"])
 def test_the_rows_of_a_dataset_keep_the_names_of_their_samples(prefix):
-    """Training rows that score the choice are refused by their names, whatever these look like."""
+    """Training rows that score the choice are refused, whatever their names look like."""
     part = ["score"] * 6 + ["learn"] * 26
     data = {"X": X[:32], "y": Y[:32], "sample_ids": [f"{prefix}{row}" for row in range(32)], "metadata": {"part": part}}
     whole = read_dataset(data)
     space = {"space": {"model.alpha": [.1, 30.]}, "sampler": "grid", "metric": "rmse"}
     score = {"dataset": whole, "selector": {"part": "score"}}
-    with pytest.raises(ValueError, match=f"the row `{prefix}0` is also in the dataset"):
+    with pytest.raises(ValueError, match="`score`: 6 of its rows are also in `dataset`"):
         nirs4all.run([{"model": Ridge()}], whole, tuning={**space, "score_data": score}, **QUIET)
     new = {name: cells[6:] if name != "metadata" else {"part": part[6:]} for name, cells in data.items()}
     result = nirs4all.run([{"model": Ridge()}], new, tuning={**space, "score_data": score}, **QUIET)
@@ -199,9 +199,9 @@ def test_the_rows_of_a_dataset_without_names_are_known_as_its_own():
     whole = read_dataset(data)
     space = {"space": {"model.alpha": [.1, 30.]}, "sampler": "grid"}
     for part, metric in (("score_data", {"metric": "rmse"}), ("calibration_data", {"metric": "conformal_mean_width", "coverage": .75})):
-        for train, given, names in ((whole, whole, {}), (data, data, {}), (data, whole, {"sample_id_column": "leaf"})):
+        for train, given, names in ((whole, whole, {}), (data, data, {}), ((X[:32], Y[:32]), whole, {"sample_id_column": "leaf"})):
             chosen = {part: {"dataset": given, "selector": {"part": "score"}, **names}}
-            with pytest.raises(ValueError, match="the row `s0` is also in the dataset"):
+            with pytest.raises(ValueError, match="6 of its rows are also in `dataset`"):
                 nirs4all.run([{"model": Ridge()}], train, tuning={**space, **metric, **chosen}, **QUIET)
     # The rows of another dataset are others, also under names that look like these numbers.
     expected = {(alpha,): _rmse(Y[:6], Ridge(alpha).fit(X[8:32], Y[8:32]).predict(X[:6])) for alpha in (.1, 30.)}
@@ -209,6 +209,40 @@ def test_the_rows_of_a_dataset_without_names_are_known_as_its_own():
     for score in ({"dataset": whole, "selector": {"part": "score"}}, named):
         result = nirs4all.run([{"model": Ridge()}], (X[8:32], Y[8:32]), tuning={**space, "metric": "rmse", "score_data": score}, **QUIET)
         assert _scores(result) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_the_rows_that_score_the_intervals_never_calibrate_them(named):
+    """Two selections of one dataset are compared row by row, also without names."""
+    parts = {"score": ["yes"] * 12 + ["no"] * 12, "calibrate": ["no"] * 3 + ["yes"] * 9 + ["no"] * 12}
+    names = {"sample_ids": [f"lot{row}" for row in range(24)]} if named else {}
+    other = read_dataset({"X": X[:24], "y": Y[:24], "metadata": parts, **names})
+
+    def run(part):
+        tuning = {"space": {"model.alpha": [.1, 30.]}, "sampler": "grid", "metric": "conformal_interval_score", "coverage": .75}
+        beside = {"score_data": {"dataset": other, "selector": {"score": part}}, "calibration_data": {"dataset": other, "selector": {"calibrate": "yes"}}}
+        return _scores(nirs4all.run([{"model": Ridge()}], (X[24:], Y[24:]), tuning={**tuning, **beside}, **QUIET))
+
+    with pytest.raises(ValueError, match="`calibration`: 9 of its rows are also in `score_data`"):
+        run("yes")
+    assert len(run("no")) == 2
+
+
+def test_the_same_spectra_with_other_targets_are_other_rows(monkeypatch):
+    """A second batch can have the spectra of the first one. The names that the user gives to its rows reach the model."""
+    monkeypatch.setattr(Watched, "seen", [])
+    second = {"X": X[:32].copy(), "y": Y[:32] + 1}
+    names = [f"n{row}" for row in range(32)]
+    chosen = {"dataset": {**second, "metadata": {"code": names, "part": ["score"] * 32}}, "selector": {"part": "score"}}
+    expected = {(alpha,): _rmse(Y[:32] + 1, Ridge(alpha).fit(X[:32], Y[:32]).predict(X[:32])) for alpha in (.1, 30.)}
+    for score in (second, tuple(second.values()), chosen, {**chosen, "sample_id_column": "code"}):
+        Watched.seen.clear()
+        assert _scores(_scored(score, model=Watched)) == pytest.approx(expected)
+    assert names in [call[1] for call in Watched.seen]
+    # With the same targets too, they are the rows that the model learned.
+    for again in ({"X": X[:32].copy(), "y": Y[:32].copy()}, {"X": X[:32], "y": Y[:32], "sample_ids": names}):
+        with pytest.raises(ValueError, match="32 of its rows are also in `dataset`"):
+            _scored(again)
 
 
 def test_a_search_keeps_the_parameters_that_the_recipe_wrote():

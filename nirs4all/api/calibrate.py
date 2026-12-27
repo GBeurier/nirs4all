@@ -15,7 +15,6 @@ from nirs4all.hosts import PythonHost
 from nirs4all.workspace.records import read_record, save_record
 
 from ._model_rows import core_run_of, labelled_rows, metadata_column, names, predictor, rows_of_a_run
-from .predict import predict
 from .results import PredictionInterval, PredictResult, row_names
 
 #: The profile of the calibrations in a workspace.
@@ -80,14 +79,11 @@ def calibrate(
                          "`classes` to nirs4all.calibrate_predictions")
     rows.learn_task(points)
     unit = unit if unit is not None else rows.unit
-    # The numbers of rows without names belong to the whole dataset, which a model of Core identifies.
-    known = rows.spectro is not None and "row_identity" in points.metadata
-    identity = predict(model, data).metadata["row_identity"] if known else None
     return _calibrated(
         core.calibrate_predictions, rows.y, points.y_pred, rows.sample_ids, coverages=coverages, multi_target_policy=multi_target_policy,
         small_sample_policy=small_sample_policy, unit=unit, unit_ids=None if unit is None else metadata_column(rows, unit),
         group_by=names(group_by), groups={name: metadata_column(rows, name) for name in names(group_by)},
-        training_ids=None if training_ids is None else sorted(training_ids), training_unit_ids=training_unit_ids, row_identity=identity,
+        training_ids=None if training_ids is None else sorted(training_ids), training_unit_ids=training_unit_ids, row_identity=points.metadata.get("row_identity"),
         model=None if archive is None else model, archive=archive)
 
 
