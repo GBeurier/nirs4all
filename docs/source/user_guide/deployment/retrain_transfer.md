@@ -26,7 +26,7 @@ season.export("new_season.n4a")
 ```
 
 The recipe of the model runs again on the new rows: folds, scores and a final model. The parameters that a search chose
-stay. To search again, call `nirs4all.run` with the recipe.
+stay. To search again, call `nirs4all.run` with the recipe. `random_state=3` gives another seed to the new run.
 
 ## Keep the preprocessing
 

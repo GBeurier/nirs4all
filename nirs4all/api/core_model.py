@@ -135,13 +135,14 @@ def retrain(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
     """Fit the recipe of a model on new data (`full`), or its last model only (`transfer`).
 
     A full training has folds and scores, and gives a `RunResult`. A transfer is one fit on all the rows, without
-    scores, and gives the model.
+    scores, and gives the model. The option `random_state` is the seed of a full training.
     """
-    _refuse(options)
+    seed = options.get("random_state")
+    _refuse({name: value for name, value in options.items() if name != "random_state"})
     record = record_of(data)
     if mode == "full" and new_model is None and isinstance(model, NativePipeline):
-        return RunResult(model.retrain(record))
-    return retrain_model(model, record, mode, new_model, methods_library_path=methods_library(), host=PythonHost())
+        return RunResult(model.retrain(record, random_state=seed))
+    return retrain_model(model, record, mode, new_model, random_state=seed, methods_library_path=methods_library(), host=PythonHost())
 
 
 def _refuse(options: Mapping[str, Any]) -> None:
