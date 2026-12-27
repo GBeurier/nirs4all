@@ -18,7 +18,7 @@ use crate::n4a_file::open_n4a_file;
 use crate::n4a_owner_native::recipe_record;
 use crate::pipeline_workflow::dsl_repetitions::one_row_per_sample;
 use crate::pipeline_workflow::dsl_sources::{new_rows, with_unread};
-use crate::pipeline_workflow::{content_of, unnamed_of_plan, FittedPipeline};
+use crate::pipeline_workflow::{parent_of, unnamed_of_plan, FittedPipeline};
 
 /// Calibrate the model of a run on the rows of `dataset`, or apply `calibration` to them.
 #[derive(Deserialize)]
@@ -103,13 +103,13 @@ impl ModelCalibration {
         let mut options = options.ok_or("a calibration needs `options`")?;
         let mut pipeline = FittedPipeline::open(model, library, run_id)?;
         let (mut points, record) = Points::of(model, &mut pipeline, &self.dataset, run_id)?;
-        points.row_identity.dataset = io::labelled_dataset_content_identity(&self.dataset).ok();
+        points.row_identity.dataset = RowIdentity::dataset_of(&self.dataset);
         unit_of_scans(&mut options, &record, &self.repetition);
         let part = self.partition.as_ref();
         let rows = points.rows(&record, part, &mut options, &[])?.rows;
         let trained = training_samples(pipeline.package());
         let unnamed = unnamed_of_plan(&pipeline.package().effective_plan);
-        let same = rows.row_identity.is_of(content_of(model));
+        let same = rows.row_identity.is_of(parent_of(model));
         let numbers = &rows.row_identity.numbered_rows;
         if let Some(known) = known_samples(trained, unnamed, rows.names(), numbers, same) {
             know_units(&mut options, &record, &known);
@@ -129,7 +129,7 @@ impl ModelCalibration {
         let mut options = calibration.options.clone();
         let mut pipeline = FittedPipeline::open(model, library, run_id)?;
         let (mut points, record) = Points::of(model, &mut pipeline, &self.dataset, run_id)?;
-        points.row_identity.dataset = io::labelled_dataset_content_identity(&self.dataset).ok();
+        points.row_identity.dataset = RowIdentity::dataset_of(&self.dataset);
         let part = self.partition.as_ref();
         let rows = points.rows(&record, part, &mut options, &[])?.rows;
         let mut answer = calibration.apply(&rows)?;

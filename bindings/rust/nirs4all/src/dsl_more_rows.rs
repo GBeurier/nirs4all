@@ -2,11 +2,11 @@
 //! `tuning`, `calibration_data`, which calibrates the intervals of each trial, and `test_data`.
 //! IO joins them to the dataset, and DAG-ML decides what they do. IO also joins the scans of a
 //! dataset whose sources have their own rows.
-use nirs4all_io_core::public_dataset::NUMBERED;
+use nirs4all_io_core::public_dataset::row_parent;
 use nirs4all_io_core::source_scans::joined_record;
 use nirs4all_io_core::training_record::append_rows;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Where a request lists rows of its dataset.
 const LISTED_ROWS: [&str; 3] = [
@@ -60,6 +60,18 @@ fn rename(fields: &mut Value, moved: &BTreeMap<String, String>) {
     }
 }
 
+/// How many rows of a record another one has too, from what IO says of both.
+fn shared(rows: &Value, other: &Value) -> usize {
+    let places = |parent: &Value| {
+        let rows = parent["rows"].as_array().into_iter().flatten();
+        rows.map(Value::to_string).collect::<BTreeSet<_>>()
+    };
+    if rows["dataset"] != other["dataset"] {
+        return 0;
+    }
+    places(rows).intersection(&places(other)).count()
+}
+
 /// The dataset with these rows, which leave the fields of the request. None without any.
 pub(super) fn join(
     dataset: &Value,
@@ -71,6 +83,7 @@ pub(super) fn join(
         warnings.extend(drawn);
         joined = Some(record);
     }
+    let mut known = Vec::new();
     for (field, partition, listed) in [
         ("score_data", "train", Some("score_sample_ids")),
         ("calibration_data", "train", Some("calibration_sample_ids")),
@@ -81,18 +94,19 @@ pub(super) fn join(
             continue;
         };
         let label = field.trim_end_matches("_data");
-        // The same spectra under the same numbers are the same rows.
-        let same = |record: &Value| {
-            rows[NUMBERED] == true && record["dataset"]["sources"] == rows["dataset"]["sources"]
-        };
-        let others = [
-            ("dataset", dataset),
-            ("calibration_data", &fields["calibration_data"]),
-            ("test_data", &fields["test_data"]),
-        ];
-        if let Some((other, _)) = others.into_iter().find(|(_, other)| same(other)) {
-            return Err(format!("`{label}`: its rows are those of `{other}`"));
+        if known.is_empty() {
+            known.push(("dataset", row_parent(dataset)?));
         }
+        let own = row_parent(&rows).map_err(|error| format!("`{label}`: {error}"))?;
+        for (other, parent) in &known {
+            let count = shared(&own, parent);
+            if count > 0 {
+                return Err(format!(
+                    "`{label}`: {count} of its rows are also in `{other}`"
+                ));
+            }
+        }
+        known.push((field, own));
         let whole = joined.get_or_insert_with(|| dataset.clone());
         let (names, moved) = append_rows(whole, &rows, partition, label, warnings)?;
         rename(fields, &moved);
