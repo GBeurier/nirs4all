@@ -485,11 +485,8 @@ fn static_cold_child_has_no_methods_library_mapping() {
             .contains("libn4m"));
         return;
     }
-    let directory = std::path::PathBuf::from(
-        std::env::var_os("CORE_F10_EXECUTION_SCRATCH").expect("controller scratch required"),
-    )
-    .join(format!("static-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let directory = scratch.path();
     std::fs::write(
         directory.join("source.n4a"),
         copy_n4a_bytes(&source(false, false, "static-cold")),
@@ -501,7 +498,7 @@ fn static_cold_child_has_no_methods_library_mapping() {
             "static_cold_child_has_no_methods_library_mapping",
             "--nocapture",
         ])
-        .env("CORE_STATIC_CASE_DIRECTORY", &directory)
+        .env("CORE_STATIC_CASE_DIRECTORY", directory)
         .output()
         .unwrap();
     std::fs::write(directory.join("child.stdout"), &output.stdout).unwrap();

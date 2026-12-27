@@ -189,16 +189,8 @@ fn admitted_replay_to_calibration() {
         }
         return;
     }
-    let scratch = PathBuf::from(
-        std::env::var_os("CORE_F10_EXECUTION_SCRATCH")
-            .expect("controller scratch admission required"),
-    );
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let directory = scratch.join(format!("f10-{}-{nonce}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let directory = scratch.path();
     let mut failures = vec![];
     for selected in [false, true] {
         let label = if selected { "selected1" } else { "wide" };
@@ -243,11 +235,7 @@ fn admitted_replay_to_calibration() {
             }
         }
     }
-    assert!(
-        failures.is_empty(),
-        "F10 production failures: {failures:?}; evidence {}",
-        directory.display()
-    );
+    assert!(failures.is_empty(), "failed stages: {failures:?}");
 }
 
 #[test]
