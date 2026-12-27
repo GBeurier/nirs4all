@@ -125,7 +125,13 @@ fn an_archive_of_several_sources_predicts_and_retrains() {
         rows["fold_ids"] = json!(vec![Value::Null; count]);
         let rows = rows.to_string();
         let answer = with_toys(&[&host], || {
-            let answer = predict_model(&moved.container, rows.as_bytes(), &library(), "run:moved");
+            let answer = predict_model(
+                &moved.container,
+                rows.as_bytes(),
+                "predict",
+                &library(),
+                "run:moved",
+            );
             answer.unwrap().answer_json().unwrap()
         });
         let answer = &answer["outputs"][0]["predictions"][0]["values"];

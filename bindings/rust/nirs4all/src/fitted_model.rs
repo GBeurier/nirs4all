@@ -116,7 +116,8 @@ pub fn retrain_request(
 }
 
 /// Predict new rows with the model of an archive, as `pipeline-predict` does with the one of a
-/// run. `rows` has the record `dataset`, whose rows are all read, or `x` with `sample_ids` and `metadata`.
+/// run. `rows` has the record `dataset`, whose rows are all read without the name of a `partition`,
+/// or `x` with `sample_ids` and `metadata`.
 pub fn predict_rows(
     container: &OwnedN4a,
     rows: &Value,
@@ -126,7 +127,13 @@ pub fn predict_rows(
     let refused = |text: &str| NativeActionError::Record(text.into());
     let fields = rows.as_object();
     let given = |name: &str| fields.is_some_and(|fields| fields.contains_key(name));
+    let mut partition = "predict";
     let record = match (given("dataset"), given("x")) {
+        (true, false) if fields.is_some_and(|fields| fields.len() == 2) && given("partition") => {
+            let name = rows["partition"].as_str();
+            partition = name.ok_or_else(|| refused("`partition` is the name of a partition"))?;
+            rows["dataset"].clone()
+        }
         (true, false) if fields.is_some_and(|fields| fields.len() == 1) => {
             // Every row is new, whatever its partition and its fold.
             let mut record = rows["dataset"].clone();
@@ -142,12 +149,12 @@ pub fn predict_rows(
         }
         (false, true) => matrix_dataset(container, rows)?,
         _ => {
-            let text = "give `dataset`, or `x` with `sample_ids` and `metadata`";
+            let text = "give `dataset`, with or without a `partition`, or `x` with `sample_ids` and `metadata`";
             return Err(refused(text));
         }
     };
     let record = serde_json::to_vec(&record).map_err(FacetRefusal::from)?;
-    let answer = predict_model(container, &record, library, run_id)?.answer_json();
+    let answer = predict_model(container, &record, partition, library, run_id)?.answer_json();
     answer.map_err(|error| refused(&error))
 }
 
@@ -324,10 +331,11 @@ fn matrix_dataset(container: &OwnedN4a, rows: &Value) -> ActionResult<Value> {
     }))
 }
 
-/// Predict the rows of `record` with the model of an archive, scored or not.
+/// Predict the rows of a partition of `record` with the model of an archive, scored or not.
 pub fn predict_model(
     container: &OwnedN4a,
     record: &[u8],
+    partition: &str,
     library: &Path,
     run_id: &str,
 ) -> ActionResult<ModelPrediction> {
@@ -336,7 +344,7 @@ pub fn predict_model(
         entrypoint: "predict-external",
         input: NativeInput::External(record),
         source_id: &stored.source_id,
-        partition: "predict",
+        partition,
         schema_policy: NativeSchemaPolicy::AllowUnavailable,
         request_id: &format!("request:{run_id}"),
         run_id,
