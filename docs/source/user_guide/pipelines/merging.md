@@ -13,6 +13,9 @@ before it, and the pipeline continues with one path.
 | `{"merge": "concat"}` | A `by_metadata` branch | The predictions of all groups, one per sample |
 | `{"merge": {"sources": "concat"}}` | A `by_source` branch | The prepared sources, side by side |
 
+`"all"` gives the columns of each branch in the written order, then one column for each model. A branch that
+holds only a model gives the columns that enter it: two such branches on 5 columns give 5 + 5 + 2.
+
 `"predictions"` and `"all"` need a cross-validation splitter. The model after
 the merge learns from predictions of samples that the branch models did not
 see. A `ResidualModel` without a splitter creates two folds of its own.
