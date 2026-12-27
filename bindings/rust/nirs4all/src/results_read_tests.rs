@@ -232,6 +232,65 @@ fn runs_are_ranked_on_the_rows_that_all_of_them_predict() {
     );
 }
 
+/// The same errors for two targets, where some true values are missing. By hand on the six common
+/// rows: `fat` counts the rows 0 to 3 and `dry` the rows 2 to 5.
+#[test]
+fn each_target_is_ranked_on_its_known_values_among_the_common_rows() {
+    let run = |recipe: &str, missing: usize, score: f64, fat: &[f64], dry: &[f64]| {
+        let mut run = run_with_errors(recipe, missing, fat);
+        let row = &mut run["predictions"][0];
+        row["val_score"] = json!(score);
+        row["scores"]["val"]["rmse"] = json!(score);
+        let cells = fat.iter().zip(dry).flat_map(|(fat, dry)| [*fat, *dry]);
+        row["y_pred"] = cells.collect();
+        row["y_true"] = json!(vec![0.0; 2 * fat.len()]);
+        let known = (0..fat.len()).flat_map(|row| [!(4..6).contains(&row), row > 1]);
+        row["y_true_mask"] = known.collect();
+        for shape in ["y_true_shape", "y_pred_shape"] {
+            row[shape] = json!([fat.len(), 2]);
+        }
+        for row in run["predictions"].as_array_mut().unwrap() {
+            row["target_width"] = json!(2);
+            row["target_names"] = json!(["fat", "dry"]);
+        }
+        run
+    };
+    // The scores that the runs stored count all the rows. The cells of 50 have no true value. Without them, `groups` has 0.2 and 0.3, and `plain` 0.1
+    // and 0.2, but the two last rows are hard for it.
+    let groups = run(
+        "groups",
+        2,
+        0.25,
+        &[0.2, 0.2, 0.2, 0.2, 0.0, 0.0],
+        &[0.0, 0.0, 0.3, 0.3, 0.3, 0.3],
+    );
+    let plain = run(
+        "plain",
+        0,
+        2.3,
+        &[0.1, 0.1, 0.1, 0.1, 50.0, 50.0, 4.0, 4.0],
+        &[50.0, 50.0, 0.2, 0.2, 0.2, 0.2, 4.0, 4.0],
+    );
+    for both in [json!([groups, plain]), json!([plain, groups])] {
+        let ranked = ask(&both, json!({"name": "top"})).unwrap();
+        let names = ranked.iter().map(|row| row["model_name"].as_str().unwrap());
+        assert_eq!(names.collect::<Vec<_>>(), ["plain", "groups"]);
+        let notice = ranked[0]["rank_notice"].as_str().unwrap();
+        assert!(notice.contains("the 6 rows that all of them predict"));
+        assert!(
+            notice.contains("Rows without a value of a target do not count for this target"),
+            "{notice}"
+        );
+    }
+    let views = [&groups, &plain].map(|run| results_view(run).unwrap());
+    let rows = views.each_ref().map(|view| (view, &view.predictions[0]));
+    let compared = results_common_rows::Compared::of(&rows).unwrap();
+    for (place, expected) in [(0, 0.25), (1, 0.15)] {
+        let score = compared.score(place, rows[place], "rmse").unwrap().unwrap();
+        assert!((score - expected).abs() < 1e-12, "{score}");
+    }
+}
+
 /// Three rows of eight are fewer than half: this run leaves, and the two others keep six rows.
 #[test]
 fn a_run_with_too_few_common_rows_is_not_ranked() {

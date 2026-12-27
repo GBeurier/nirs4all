@@ -129,6 +129,9 @@
   predict, in the choice of a run and in the ranking of several runs. Each score still counts every
   row of its recipe, and a notice gives the number of compared rows. A recipe leaves the comparison
   when fewer than half of the rows of the fullest recipe are common: `rank_warning` names it.
+- Recipes for several targets with missing values are ranked on these rows too. Each target counts its own
+  known values, and the score is the mean of those of the targets, as in a run. `rank_notice` says it. The
+  ranking stopped with `a target value is missing`.
 - A source of series of different lengths is read by `n4m:utilities.ragged_summary`, as the first
   step of a recipe or of the steps of this source. New rows and the model file go through the same
   summary. Another first step is refused with its name.
