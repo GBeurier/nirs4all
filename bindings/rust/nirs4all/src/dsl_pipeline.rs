@@ -519,26 +519,33 @@ impl<'a> Operators<'a> {
 type Tried = (String, Vec<Option<Value>>);
 
 /// The sources that the models of a search read, from the operator of each one. Empty, which
-/// means every source, when one of them does not say it, or when they are too many to ask.
+/// means every source, when one of them does not say it. The operator answers for at most 1000
+/// combinations, numbers last. It then answers for each value of the other parameters alone.
 fn sources_of_models(
     method_id: &str,
     role: &'static str,
     params: &BTreeMap<String, Value>,
     tried: &[Tried],
 ) -> Vec<String> {
-    let mut models = vec![params.clone()];
-    for (name, values) in tried {
-        if models.len() * values.len() > 1000 {
-            return Vec::new();
+    let with = |model: &BTreeMap<String, Value>, name: &String, value: &Option<Value>| {
+        let mut model = model.clone();
+        model.extend(value.clone().map(|value| (name.clone(), value)));
+        model
+    };
+    let numbers = |(_, values): &&Tried| values.iter().flatten().all(Value::is_number);
+    let (last, first): (Vec<_>, Vec<_>) = tried.iter().partition(numbers);
+    let (mut models, mut alone) = (vec![params.clone()], Vec::new());
+    for (name, values) in first.into_iter().chain(last) {
+        if !values.is_empty() && models.len() * values.len() > 1000 {
+            alone.extend(values.iter().map(|value| with(params, name, value)));
+            continue;
         }
-        let with = |(model, value): (&BTreeMap<_, _>, &Option<Value>)| {
-            let mut model = model.clone();
-            model.extend(value.clone().map(|value| (name.clone(), value)));
-            model
-        };
         let each = models.iter();
-        let each = each.flat_map(|model| values.iter().map(move |value| (model, value)));
-        models = each.map(with).collect();
+        let each = each.flat_map(|model| values.iter().map(|value| with(model, name, value)));
+        models = each.collect();
+    }
+    if !models.is_empty() {
+        models.extend(alone);
     }
     let mut read = BTreeSet::new();
     for model in &models {
