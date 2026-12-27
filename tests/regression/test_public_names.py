@@ -14,7 +14,7 @@ NAMES = {
     "calibrate", "calibrate_predictions", "conformal_metrics", "explain", "export_onnx_linear", "framework", "generate_variants",
     "get_keyword_registry", "inspect_n4a", "is_gpu_available", "is_tensorflow_available", "load_session", "load_workspace_calibrated_result",
     "load_workspace_robustness_report", "open_experiment", "predict", "predict_calibrated", "retrain", "robustness", "robustness_rows", "run",
-    "run_multimodal", "save_experiment", "save_workspace_calibrated_result", "save_workspace_robustness_report", "session",
+    "run_multimodal", "save_experiment", "save_workspace_calibrated_result", "save_workspace_robustness_report", "session", "transform",
 }
 ARGUMENTS = {
     "run": "pipeline dataset * name session **options",
@@ -22,6 +22,7 @@ ARGUMENTS = {
     "load_session": "path",
     "predict": "model data * sample_ids **options",
     "retrain": "source data * mode new_model **options",
+    "transform": "model data step * sample_ids",
     "explain": "model data * name verbose plots_visible n_samples explainer_type **shap_params",
 }
 RUN_OPTIONS = {
