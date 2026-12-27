@@ -113,9 +113,10 @@ class RunResultTest(unittest.TestCase):
             self.assertTrue(self.result.export(Path(folder) / "best.n4a", source=best).exists())
             with self.assertRaisesRegex(ValueError, "has no final model of its own"):
                 self.result.export(Path(folder) / "other.n4a", source=other)
-            # The same row of another run.
-            with self.assertRaises(ValueError):
-                self.result.export(Path(folder) / "foreign.n4a", source={**best, "run_id": "run:other"})
+            # The same row of another run, and a mapping that is no row of a run.
+            for foreign in ({**best, "run_id": "run:other"}, {"id": "foreign"}):
+                with self.assertRaisesRegex(ValueError, "run"):
+                    self.result.export(Path(folder) / "foreign.n4a", source=foreign)
             self.assertEqual([path.name for path in Path(folder).iterdir()], ["best.n4a"])
 
     def test_several_recipes_on_several_datasets(self):

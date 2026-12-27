@@ -476,7 +476,7 @@ class RunResult:
         A model whose predictions another one reads, as a base model of a stack, keeps the complete recipe and answers alone.
         A row of one fold of several is refused: a run keeps no model of a fold.
         """
-        runs = [run._record for run in self.pipelines if run._record["results"]["manifest"]["run_id"] == row["run_id"]]
+        runs = [run._record for run in self.pipelines if run._record["results"]["manifest"]["run_id"] == row.get("run_id")]
         wanted = {name: row.get(name) for name in ("run_id", "variant_id", "model_id", "model_name", "fold_id")}
         first = self.pipeline
         try:
