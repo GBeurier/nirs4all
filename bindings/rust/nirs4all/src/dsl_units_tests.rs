@@ -216,6 +216,35 @@ fn a_unit_with_several_rows_counts_once_in_the_fits_the_scores_and_the_choice() 
 }
 
 #[test]
+fn a_step_without_weights_needs_as_many_rows_in_each_unit() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let ridge = json!({"model": {"class": RIDGE, "params": {"scale_x": false}}});
+    let mut even = data();
+    for row in 0..12 {
+        let unit = "abcdef".as_bytes()[row / 2] as char;
+        even["dataset"]["independent_unit_ids"][row] = json!(unit.to_string());
+        even["dataset"]["y"]["values"][row] = json!(target(&unit.to_string()));
+        even["fold_ids"][row] = json!(format!("f{}", row / 2 % 3));
+    }
+    let run = run_with(json!([ridge]), &even, json!({})).unwrap();
+    let shown = best(&run["results"])["cv"].take();
+    let error = |unit: usize| {
+        let ids = shown["sample_ids"].as_array().unwrap().iter();
+        let own = ids.zip(shown["y_pred"].as_array().unwrap());
+        let own = own.filter(|(id, _)| row_of(id) / 2 == unit);
+        let own = own
+            .map(|(_, value)| value.as_f64().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(own.len(), 2);
+        (own.iter().sum::<f64>() / 2.0 - target(&"abcdef"[unit..=unit])).powi(2)
+    };
+    let mean = (0..6).map(error).sum::<f64>() / 6.0;
+    close(&shown["rank_score"], mean.sqrt());
+}
+
+#[test]
 fn a_step_that_takes_no_weights_is_refused_by_its_name() {
     if !crate::methods::test_runtime::available() {
         return;
