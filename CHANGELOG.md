@@ -10,6 +10,8 @@
 - A search checks the parameter names declared by a host before the first fit, including those in `train_params`.
 - The notice about an axis without a unit names only the selected source.
 - A run hashes the Methods library once and checks the private copy against the original bytes.
+- A search with extra rows computes the parent of unnamed training rows once.
+- Robustness reports for an outside model compare row numbers only within the same dataset.
 
 - A name given after a matrix prediction counts as a name in calibration, even when it is `predict:3`.
 - An `exclude` on metadata leaves the rows of `score_data` and `calibration_data` intact.

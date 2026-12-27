@@ -121,6 +121,7 @@ fn shared(rows: &Value, other: &Value) -> usize {
 /// the columns that some rows were given without.
 pub(super) fn join(
     dataset: &Value,
+    mut parent: Option<Value>,
     fields: &mut Value,
     warnings: &mut Vec<String>,
 ) -> Result<(Option<Value>, NotGiven), String> {
@@ -142,7 +143,10 @@ pub(super) fn join(
         };
         let label = field.trim_end_matches("_data");
         if known.is_empty() {
-            known.push(("dataset", row_parent(dataset)?));
+            known.push((
+                "dataset",
+                parent.take().map_or_else(|| row_parent(dataset), Ok)?,
+            ));
         }
         let own = row_parent(&rows).map_err(|error| format!("`{label}`: {error}"))?;
         for (other, parent) in &known {

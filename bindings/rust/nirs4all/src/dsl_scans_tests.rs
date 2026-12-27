@@ -583,7 +583,9 @@ fn rows_beside_the_dataset_are_never_its_own() {
     };
     let ask = |mut fields: Value| {
         fields["pipeline"] = json!({"tuning": {}});
-        super::join(&data, &mut fields, &mut Vec::new()).map(|joined| (joined.0.unwrap(), fields))
+        let parent = crate::conformal_rows::RowIdentity::parent_of(&data);
+        super::join(&data, parent, &mut fields, &mut Vec::new())
+            .map(|joined| (joined.0.unwrap(), fields))
     };
     for (fields, named) in [
         (
