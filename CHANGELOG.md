@@ -193,15 +193,16 @@
 - **Core reads the outside of a recipe, for every language.** A recipe is a list of steps, or an object with this list
   under `pipeline` or `steps` and, beside it, `name`, `description`, `random_state`, `refit`, `selection`, `tuning` and
   `generation`. `pipeline-run` takes it as it was written, and `name`, `random_state`, `refit`, `selection` and `tuning`
-  beside it, in the place of those of the recipe. `run_pipelines` of Python has `options`
-  for them.
+  beside it, in the place of those of the recipe; `tuning` replaces the options that it names. `run_pipelines` of Python has `options` for them.
 - `resume` and `study_name` of `tuning` need `storage`, in every language. A `study_name` alone was dropped in Python.
 - New rows without names are `predict:1`, `predict:2`, ... in every answer. Python counted from 0.
 - `retrain_model(model, data, mode, new_model)` of Python replaces `transfer`.
 - With `join: rows`, the warning on a source without rows counts the samples and not their scans, names them, and
   says when every training sample had this source.
 - A full training of a model on other rows checks its listed folds by the names of the samples and of their
-  groups, not by their number. The new rows get folds of their own, with a warning, when none of the samples is known.
+  groups. The new rows get folds of their own, with a warning, when the samples are others or when they are in another
+  order: a listed fold holds numbers of rows.
+- `aggregate` and `repetition` take rows without a target value: the score of a sample reads its rows with a value.
 - **Changed order.** `predict` and `predictCalibrated` of the JavaScript workflow give the rows in the
   order of your query, as every other language. They sorted them by sample name. The field
   `point_predictions` of a calibrated prediction is removed: read `point_prediction.values`.

@@ -159,7 +159,7 @@ pub(crate) fn recipe_for_rows(
         Ok(None) => return Ok((recipe.clone(), None)),
         Ok(Some(mut folds)) => {
             let known = folds.keep_known_rows(&rows_of(rows, &[]));
-            known.and_then(|_| check_same_samples(first, rows))
+            known.and_then(|_| check_same_samples(&folds, first, rows))
         }
         Err(reason) => Err(reason),
     };
@@ -175,42 +175,67 @@ pub(crate) fn recipe_for_rows(
     Ok((json!(left), warning))
 }
 
-/// Refuse rows without any sample of the training whose fold set is `first`. The number of a row
-/// is no name.
-fn check_same_samples(first: &Value, rows: &Value) -> Result<(), String> {
-    let data = &rows["dataset"];
-    let cells = |values: &Value| values.as_array().cloned().unwrap_or_default();
+/// Refuse rows whose samples are not where the listed folds had them in the training whose fold set is
+/// `first`: a fold lists numbers of rows, and the same samples can have another order. A sample is known
+/// by its name or by its group. The number of a row is no name.
+fn check_same_samples(listed: &DslListedFolds, first: &Value, rows: &Value) -> Result<(), String> {
     let text = |value: &Value| match value {
         Value::String(text) => text.clone(),
         value => value.to_string(),
     };
-    let names = |names: Vec<Value>| {
-        let names = names.iter().map(text);
-        names
-            .filter(|name| !is_row_number(name))
-            .collect::<BTreeSet<_>>()
+    let named = |name: &Value| {
+        let name = Some(name).filter(|name| !name.is_null()).map(text);
+        name.filter(|name| !is_row_number(name))
     };
-    let mut before = cells(&first["sample_ids"]);
-    let groups = first["sample_groups"].as_object().into_iter().flatten();
-    before.extend(groups.map(|(_, group)| group.clone()));
-    let new = [
+    let groups = &first["sample_groups"];
+    let names = |ids: &Value| {
+        let ids = ids.as_array().into_iter().flatten();
+        let both = ids.flat_map(|id| [id, &groups[id.as_str().unwrap_or_default()]]);
+        both.filter_map(named).collect::<BTreeSet<_>>()
+    };
+    let all = names(&first["sample_ids"]);
+    let folds = first["folds"].as_array().map_or(&[][..], Vec::as_slice);
+    // One fold can also keep test rows apart: the training then has folds of its own.
+    let places = match (listed.0.as_slice(), folds.len()) {
+        (listed, count) if listed.len() == count => {
+            let folds = folds
+                .iter()
+                .map(|fold| names(&fold["validation_sample_ids"]));
+            listed.iter().map(|(_, held)| held).zip(folds).collect()
+        }
+        ([(train, _)], _) => vec![(train, all.clone())],
+        _ => Vec::new(),
+    };
+    let data = &rows["dataset"];
+    let columns = [
         &data["sample_ids"],
         &data["groups"]["values"],
         &rows["origin_ids"],
     ];
-    let (before, new) = (names(before), names(new.map(cells).concat()));
-    if before.is_empty() || new.is_empty() || !before.is_disjoint(&new) {
+    let (mut same, mut moved, mut other) = (0, 0, BTreeSet::new());
+    for (numbers, held) in &places {
+        for number in *numbers {
+            let row = usize::try_from(*number).unwrap_or(usize::MAX);
+            let now = columns.iter().filter_map(|column| named(&column[row]));
+            let now = now.collect::<Vec<_>>();
+            match now.first() {
+                None => {}
+                Some(_) if now.iter().any(|name| held.contains(name)) => same += 1,
+                Some(_) if now.iter().any(|name| all.contains(name)) => moved += 1,
+                Some(name) => _ = other.insert(name.clone()),
+            }
+        }
+    }
+    if moved > 0 {
+        return Err("the dataset has the samples of the listed folds in another order, and these folds are numbers of rows".into());
+    }
+    if all.is_empty() || other.len() <= same {
         return Ok(());
     }
-    let shown = Vec::from_iter(before.iter().take(5).map(String::as_str));
-    let more = if before.len() > shown.len() {
-        ", ..."
-    } else {
-        ""
-    };
+    let shown = Vec::from_iter(other.iter().take(5).map(String::as_str)).join(", ");
+    let more = if other.len() > 5 { ", ..." } else { "" };
     Err(format!(
-        "the dataset has none of the samples that the listed folds were written for ({}{more})",
-        shown.join(", ")
+        "the dataset has other samples than those that the listed folds were written for ({shown}{more})"
     ))
 }
 

@@ -82,7 +82,7 @@ export async function run(pipeline, data, given) {
   const recipes = !o.tuning && Array.isArray(pipeline) && pipeline.length && pipeline.every(isRecipe) ? pipeline : [pipeline];
   const datasets = Array.isArray(data) && data.length && !isNumeric(data[0]) ? data : [data];
   const texts = await Promise.all(recipes.map(recipeText));
-  const beside = { name: optional(o.name), random_state: optional(o.randomState), refit: exactJson(o.refit === undefined ? true : o.refit ?? false), selection: optional(o.selection),
+  const beside = { name: optional(o.name), random_state: optional(o.randomState), refit: o.refit === undefined ? undefined : exactJson(o.refit ?? false), selection: optional(o.selection),
     tuning: o.tuning && exactJson(tuning) };
   const workspace = saveArtifacts ? await fullPath(o.workspacePath ?? await getActiveWorkspace()) : undefined;
   const extra = {

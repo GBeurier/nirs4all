@@ -420,12 +420,32 @@ fn a_model_with_listed_folds_is_trained_again_on_other_rows() {
                     .join(" "),
             ];
             for told in told {
-                assert!(
-                    told.contains("the dataset has none of the samples"),
-                    "{told}"
-                );
+                assert!(told.contains("the dataset has other samples"), "{told}");
             }
-            assert!(!again(first).contains("the dataset has none"));
+            assert!(!again(first).contains("These folds belong"));
+        }
+        // The same samples in another order of the rows, and one known name among others.
+        let first = run(steps, &named).unwrap();
+        let mut one = others.clone();
+        let mut turned = named.clone();
+        for (rows, last) in [(&mut one, 0), (&mut turned, count - 1)] {
+            let mut names = rows["dataset"]["sample_ids"].as_array().unwrap().clone();
+            names[0] = json!("leaf 0");
+            if last > 0 {
+                names.rotate_left(1);
+            }
+            for place in [
+                "/origin_ids",
+                "/dataset/sample_ids",
+                "/dataset/sources/0/sample_ids",
+            ] {
+                *rows.pointer_mut(place).unwrap() = json!(names);
+            }
+        }
+        for (rows, reason) in [(&one, "other samples than"), (&turned, "in another order")] {
+            let made = retrain_pipeline(&first, rows, None, &library(), "folds-again").unwrap();
+            let told = made["training_outcome"]["warnings"].to_string();
+            assert!(told.contains(reason), "{told}");
         }
         let same = retrain(&archive, &old, RetrainMode::Full)
             .warnings
