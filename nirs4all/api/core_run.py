@@ -184,15 +184,9 @@ def sample_names(data: SpectroDataset) -> tuple[dict[Any, str], bool]:
     return dict(zip(data.index_column("sample"), names, strict=False)), not all(map(is_row_number, names))
 
 
-def training_samples(run: NativePipeline) -> set[str]:
-    """The names of the samples that trained or chose the model of a run."""
-    entries = run._record["training_outcome"]["training_influence"]["entries"]
-    return {name for entry in entries for name in entry["physical_sample_ids"]}
-
-
 def has_unnamed_samples(run: NativePipeline) -> bool:
     """Whether some samples that trained or chose the model have no name but a number, such as `s0`, or `score:s0` in a search."""
-    return any(is_row_number(name.rpartition(":")[2]) for name in training_samples(run))
+    return any(is_row_number(name.rpartition(":")[2]) for name in run.training_samples)
 
 
 def record_of(data: Any) -> dict[str, Any]:

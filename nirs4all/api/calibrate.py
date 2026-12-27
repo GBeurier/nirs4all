@@ -71,13 +71,14 @@ def calibrate(
             if training_ids is not None:
                 raise ValueError("a run of Core knows its training samples: omit training_ids")
             if isinstance(known_rows, LabelledRows):
-                data, unit = known_rows.record(), unit if unit is not None else known_rows.unit
+                data = known_rows.record()
                 if training_unit_ids is None:
-                    training_unit_ids = training_units(known_rows, unit)
+                    training_unit_ids = training_units(known_rows, unit or known_rows.unit)
             return _calibrated(
                 core.calibrate_pipeline, run if archive is None else model, data, host=PythonHost(), coverages=coverages, unit=unit,
                 group_by=names(group_by), multi_target_policy=multi_target_policy, small_sample_policy=small_sample_policy,
-                training_unit_ids=training_unit_ids, archive=archive, same_names=isinstance(known_rows, LabelledRows))
+                training_unit_ids=training_unit_ids, archive=archive, same_names=isinstance(known_rows, LabelledRows),
+                repetition=known_rows.unit if isinstance(known_rows, LabelledRows) else None)
     rows = labelled_rows(data, selector)
     points = predictor(model)(rows, rows.X)
     if points.y_proba is not None or points.class_names is not None or np.asarray(points.y_pred).dtype.kind not in "biuf":

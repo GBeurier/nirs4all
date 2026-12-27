@@ -71,8 +71,8 @@ def robustness(
         if all(part is None or known is not None for part, known in ((data, rows), (cohort, held_out), (training, again))):
             if isinstance(held_out, LabelledRows):
                 chosen_options = cast(dict[str, Any], options)
-                _default_unit(chosen_options, held_out)
-                chosen_options.setdefault("training_unit_ids", training_units(held_out, chosen_options.get("unit")))
+                chosen_options["repetition"] = held_out.unit
+                chosen_options.setdefault("training_unit_ids", training_units(held_out, chosen_options.get("unit") or held_out.unit))
             given = [part.record() if isinstance(part, LabelledRows) else part for part in (rows, held_out, again)]
             return cast(dict[str, Any], core.pipeline_robustness(
                 run, given[0], scenarios, host=PythonHost(), mode=mode, slice_by=slice_by, training=given[2], training_ids=training_ids,
@@ -92,7 +92,7 @@ def robustness(
         rows.learn_task(result)
     records = [rows.record() for rows in cohorts]
     if cohort is not None:
-        _default_unit(cast(dict[str, Any], options), cohorts[1])
+        cast(dict[str, Any], options)["repetition"] = cohorts[1].unit
 
     def changed(scenario: Mapping[str, Any]) -> dict[str, Any]:
         spectra = [_spectra(record) for record in core.change_spectra(records, dict(scenario))]
@@ -106,11 +106,6 @@ def robustness(
         records[0], case(None, unchanged), [changed(scenario) for scenario in scenarios],
         mode=mode, slice_by=slice_by, training_ids=None if training_ids is None else sorted(training_ids),
         calibration=options if cohort is None else {**cast(dict[str, Any], options), "dataset": records[1]}))
-
-
-def _default_unit(options: dict[str, Any], rows: LabelledRows) -> None:
-    if options.get("unit") is None and rows.unit is not None:
-        options["unit"] = rows.unit
 
 
 def _spectra(record: Mapping[str, Any]) -> np.ndarray:

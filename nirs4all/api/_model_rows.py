@@ -18,7 +18,7 @@ from nirs4all.data.inputs import array_rows, names_in_metadata, read_dataset
 
 from .core_model import core_model
 from .core_model import predict as predict_on_core
-from .core_run import bands_in, has_unnamed_samples, in_text, names_in, sample_names, training_samples
+from .core_run import bands_in, has_unnamed_samples, in_text, names_in, sample_names
 from .results import PredictResult
 
 
@@ -131,7 +131,7 @@ def named_rows(run: core.NativePipeline, data: Any, selector: Mapping[str, Any] 
     """
     if isinstance(data, Mapping) and "schema" in data:  # A public dataset record holds the names that its author gave.
         return data
-    rows, trained = labelled_rows(data, selector), training_samples(run)
+    rows, trained = labelled_rows(data, selector), set(run.training_samples)
     if rows.spectro is None:
         shared = any(not is_row_number(name) for name in trained & set(rows.sample_ids))
         return rows if rows.named and (shared or not has_unnamed_samples(run)) else None
