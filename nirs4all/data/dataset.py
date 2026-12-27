@@ -11,6 +11,7 @@ import operator
 import re
 import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from functools import partial
 from typing import Any, Literal
 
 import nirs4all_io as nio
@@ -33,6 +34,10 @@ _COMPARISONS = {">": operator.gt, ">=": operator.ge, "<": operator.lt, "<=": ope
 _NUMBER = r"\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*"
 
 
+def _compared(compare: Callable[[Any, Any], Any], number: float, cell: Any) -> bool:
+    return bool(compare(cell, number))
+
+
 def _condition(wanted: Any) -> Callable[[Any], bool] | None:
     """What a condition as `"> 0.5"`, `"0.3..0.7"`, `"0.3.."` or a function says of one value, or None for a value."""
     if callable(wanted):
@@ -41,8 +46,7 @@ def _condition(wanted: Any) -> Callable[[Any], bool] | None:
         return None
     if match := re.fullmatch(rf"\s*([<>=!]=?|<>){_NUMBER}", wanted):
         sign, number = match.groups()
-        compare = _COMPARISONS.get(sign)
-        return compare and (lambda cell: bool(compare(cell, float(number))))
+        return partial(_compared, _COMPARISONS[sign], float(number)) if sign in _COMPARISONS else None
     if (match := re.fullmatch(rf"(?:{_NUMBER})?\.\.(?:{_NUMBER})?", wanted)) and any(match.groups()):
         low, high = match.groups()
         return lambda cell: (low is None or cell >= float(low)) and (high is None or cell <= float(high))
