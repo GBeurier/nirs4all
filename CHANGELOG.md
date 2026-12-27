@@ -322,6 +322,8 @@
   coverage of the intervals, with `calibration_data`, from which no model learns. The width needs no
   `score_data`. Notices and warnings say which rows chose the parameters, that they cannot calibrate the final
   intervals, and that a metric of the coverage ranks the draw of the score rows.
+- `n_units` of the request `compare` is the count of DAG-ML: rows joined by a group, a repeated sample or a
+  unit are one, also through other rows. A row with a group did not look at its repeated sample.
 - `recipe-variants` lists the variants of a recipe without a run, with what each one changes from the
   first one in words. `recipe-expand` gives these words with `changes: true`.
 - `results-read` has two more questions: `compare` scores pairs of rows on the samples that both

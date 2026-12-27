@@ -343,16 +343,24 @@ fn cut(row: &NativePredictionRow, common: &BTreeSet<&String>) -> NativePredictio
     }
 }
 
-/// The number of independent samples: the rows of one group or repetition count once.
+/// The number of independent samples, which DAG-ML counts: the rows of one group, of one
+/// repeated sample or of one unit count once.
 fn units(view: &NativeResultsView, row: &NativePredictionRow) -> usize {
     let samples = &view.manifest["run"]["samples"];
     let declared = &view.manifest["independent_units"]["unit_by_sample"];
     let ids = row.sample_ids.iter().flatten().zip(&row.sample_indices);
-    let units = ids.map(|(id, at)| {
-        let named = ["group", "repetition"].map(|name| &samples[name][*at as usize]);
-        let mut named = named.into_iter().chain([&declared[id]]);
-        let named = named.find_map(Value::as_str);
-        named.unwrap_or(id).to_string()
+    let labels = ids.map(|(id, at)| {
+        let cell = |name: &str| samples[name][*at as usize].as_str();
+        let named = [
+            ("sample", Some(id.as_str())),
+            ("sample", cell("repetition")),
+            ("group", cell("group")),
+            ("unit", declared[id].as_str()),
+        ];
+        let named = named.into_iter();
+        named
+            .filter_map(|(kind, label)| Some((kind, label?)))
+            .collect()
     });
-    units.collect::<BTreeSet<_>>().len()
+    dag_ml_core::independent_samples(&Vec::from_iter(labels))
 }

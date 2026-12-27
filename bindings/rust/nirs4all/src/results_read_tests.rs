@@ -346,6 +346,21 @@ fn two_rows_compare_on_the_samples_that_both_predict() {
     };
     assert_eq!(whole[0]["better"], better);
 
+    // Two rows of one group, and a third one that repeats the second, are one sample.
+    let places = averages[0]["sample_indices"].as_array().unwrap();
+    assert_eq!(whole[0]["n_units"], places.len());
+    let mut linked = results.clone();
+    let samples = &mut linked["manifest"]["run"]["samples"];
+    for (name, rows) in [("group", [0, 1]), ("repetition", [1, 2])] {
+        samples[name] = json!(vec![Value::Null; 12]);
+        for row in rows {
+            samples[name][places[row].as_u64().unwrap() as usize] = json!("leaf");
+        }
+    }
+    let linked = compared(&linked, both.clone(), json!({})).unwrap();
+    assert_eq!(linked[0]["n_units"], places.len() - 2);
+    assert_eq!(linked[0]["n_rows"], places.len());
+
     // One row has the samples of a fold only: the other one is scored on these samples.
     let fold = rows(&results, json!({"partition": "val", "fold_id": "f0"}));
     let mut held = name(&fold[0]);
