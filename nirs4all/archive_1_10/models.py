@@ -256,6 +256,22 @@ class MergedBranches(FittedStep):
         return np.concatenate(blocks, axis=1)
 
 
+class FilterRouter(FittedStep):
+    """Two branches: a filter chooses the one that reads each row."""
+
+    predicate_: Any
+    branches_: list[list[Any]]
+    width_: int
+
+    def transform(self, X: Any) -> np.ndarray:
+        keep = np.asarray(self.predicate_.get_mask(X), dtype=bool)
+        result = np.empty((len(X), self.width_))
+        for steps, rows in zip(self.branches_, (keep, ~keep), strict=True):
+            if rows.any():
+                result[rows] = _apply(steps, X[rows])
+        return result
+
+
 class LabelTransform(FittedStep):
     """The transform of a target with text labels. The `decoder` gives these labels."""
 
@@ -405,6 +421,7 @@ CLASSES: dict[str, type] = {
     "_FittedXChain": FittedChain,
     "_SourceConcatEstimator": JoinedSources,
     "DuplicationBranchMergeTransformer": MergedBranches,
+    "FilterRouter": FilterRouter,
     "CapturedTargetTransform": LabelTransform,
     "CategoricalTargetTransform": ClassTransform,
     "FlexibleLabelEncoder": LabelEncoder,

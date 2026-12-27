@@ -35,6 +35,8 @@ def test_the_result_its_best_row_and_its_file_give_the_same_predictions(result, 
         np.testing.assert_allclose(answer.y_pred, expected, rtol=1e-10)
     named = nirs4all.predict(path, {"X": new, "sample_ids": list("abcde")})
     assert named.sample_ids == list("abcde")
+    # A name is a text, as in the training.
+    assert nirs4all.predict(path, {"X": new, "sample_ids": [1, 2, 3, 4, "z"]}).sample_ids == ["1", "2", "3", "4", "z"]
 
 
 def test_a_row_of_another_model_says_what_the_run_keeps():

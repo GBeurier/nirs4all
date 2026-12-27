@@ -96,6 +96,8 @@ def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
     names = {}
     if isinstance(data, Mapping):
         names = {key: data[key] for key in ("sample_ids", "metadata") if data.get(key) is not None}
+        if "sample_ids" in names:
+            names["sample_ids"] = [str(name) for name in names["sample_ids"]]
         data = data["X"]
     if isinstance(data, tuple) and data and isinstance(data[0], np.ndarray):
         data = data[0]

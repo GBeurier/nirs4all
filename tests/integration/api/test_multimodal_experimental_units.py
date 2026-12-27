@@ -261,3 +261,29 @@ def test_copies_give_a_unit_no_more_weight(tmp_path: Path) -> None:
                           workspace_path=tmp_path / str(number)) as result:
             scores.append([result.cv_best_score, result.best_score])
     np.testing.assert_allclose(scores[1], scores[0], rtol=1e-10)
+
+
+def test_a_unit_keeps_weight_one_in_a_source_that_some_of_its_scans_lack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """In each fold, in the inner folds of the stack and in the final fit, the scans that have the source share the weight."""
+    full, masked, fits = _cohort(), _cohort(partial=True), []
+    cohort = MultimodalDataset(masked.sources, sample_ids=full.sample_ids, y=full.y, task_type="regression", target_names=["a"], partitions=full.partitions,
+                               groups=full.groups, independent_unit_ids=full.independent_unit_ids, repetition_ids=full.repetition_ids)
+    lanes = {"nir": [StandardScaler(), Ridge(alpha=.2)], "metadata": [StandardScaler(), Ridge(alpha=.3)]}
+    steps = [GroupKFold(3), {"branch": {"by_source": True, "steps": lanes, "missing_source_policy": "zero_with_indicator"}}, {"merge": "predictions"}, Ridge(alpha=.4)]
+    fit = StandardScaler.fit
+
+    def seen(self: Any, X: Any, y: Any = None, sample_weight: Any = None) -> Any:
+        fits.append((np.array(X), np.array(sample_weight)))
+        return fit(self, X, y, sample_weight=sample_weight)
+
+    monkeypatch.setattr(StandardScaler, "fit", seen)
+    nirs4all.run(steps, cohort, random_state=41, save_charts=False, verbose=0, workspace_path=tmp_path).close()
+    sizes = Counter()
+    for values, weights in fits:
+        name, source = next((name, source) for name, source in cohort.sources.items() if source.values.shape[1] == values.shape[1])
+        rows = (np.asarray(source.values)[None] == values[:, None]).all(axis=2).argmax(axis=1)
+        assert source.presence_mask[rows].all() and all(cohort.partitions[row] == "train" for row in rows)
+        np.testing.assert_allclose(weights, _weight_oracle(cohort, [cohort.sample_ids[row] for row in rows]), rtol=1e-12)
+        sizes[name, len(rows)] += 1
+    everything = {name: sum(np.asarray(source.presence_mask) & (np.asarray(cohort.partitions) == "train")) for name, source in cohort.sources.items()}
+    assert all(sizes[name, count] for name, count in everything.items())

@@ -215,6 +215,35 @@ def test_a_compiled_keras_network_keeps_its_optimizer_and_loss(tmp_path):
     assert score(compiled()) == pytest.approx(by_hand, rel=0.05)
 
 
+@pytest.mark.tensorflow
+def test_the_settings_of_a_step_replace_only_those_that_they_name(tmp_path):
+    keras = pytest.importorskip("keras")
+    sgd, labels = keras.optimizers.SGD, np.digitize(Y, np.quantile(Y, [1 / 3, 2 / 3])).astype(int)
+
+    def predicted(network, y, **named):
+        with _run([KFold(3), {"model": network, "train_params": {"epochs": 5, "batch_size": 8, **named}}], tmp_path, (X, y)) as result:
+            answer = nirs4all.predict(result, X)
+            return np.ravel(answer.y_proba if y is labels else answer.y_pred)
+
+    def compiled(rate):
+        return _network(optimizer=sgd(rate, momentum=0.5), loss="mae")
+
+    schedule = keras.optimizers.schedules.ExponentialDecay(0.05, 20, 0.5)
+    by_hand = predicted(compiled(0.02), Y)
+    np.testing.assert_array_equal(predicted(compiled(schedule), Y, learning_rate=0.02), by_hand)
+    assert not np.allclose(by_hand, predicted(compiled(schedule), Y))
+
+    def classes(loss):
+        return predicted(_network(3, "softmax", optimizer=sgd(0.05), loss=loss), labels)
+
+    expected = classes("sparse_categorical_crossentropy")
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*class numbers.*")
+        np.testing.assert_array_equal(classes("categorical_crossentropy"), expected)
+    with pytest.warns(UserWarning, match="trained with 'sparse_categorical_crossentropy'"):
+        np.testing.assert_array_equal(classes(keras.losses.CategoricalCrossentropy(label_smoothing=0.2)), expected)
+
+
 def test_an_unknown_key_at_the_root_of_a_recipe_is_refused(tmp_path):
     with pytest.raises(ValueError, match="random_stat"), _run({"pipeline": [KFold(3), Ridge()], "name": "mine", "random_stat": 3}, tmp_path):
         pass

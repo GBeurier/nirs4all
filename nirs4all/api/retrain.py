@@ -18,7 +18,7 @@ def retrain(source: RunResult | NativePipeline | FittedModel | Mapping[str, Any]
     Args:
         source: The result of :func:`nirs4all.run`, one of its rows, or its ``.n4a`` file.
         data: The new training data, as for :func:`nirs4all.run`.
-        mode: ``"full"`` fits the complete recipe from zero, with its folds and scores. ``"transfer"`` keeps the fitted steps
+        mode: ``"full"`` runs the complete recipe again, with its folds, variants and search. ``"transfer"`` keeps the fitted steps
             before the model, and fits the model on all the rows, without scores.
         new_model: Another model for ``"transfer"``.
         **options: Core has no other option, and refuses the one that you give.
