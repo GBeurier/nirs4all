@@ -1,7 +1,8 @@
 //! A model of a DAG-ML recipe outside its run: what its file holds, its training on new
 //! rows, and its answer in the shape of `pipeline-predict`.
 use super::*;
-use crate::archive_codec::sha256;
+use crate::n4a_native_package::{read_native_package_for_operation, NATIVE_PACKAGE_FEATURE};
+use crate::native_methods_replay::{matrix_request, read_methods_library_identity, replay_matrix};
 use crate::pipeline_workflow::class_names;
 use crate::pipeline_workflow::dsl_cut_target::CUT_POINTS;
 use crate::pipeline_workflow::dsl_sources::{
@@ -136,6 +137,9 @@ pub fn predict_rows(
             record["fold_ids"] = json!(vec![Value::Null; count]);
             record
         }
+        (false, true) if is_package(container.manifest()) => {
+            return predict_package(container, rows, library, run_id);
+        }
         (false, true) => matrix_dataset(container, rows)?,
         _ => {
             let text = "give `dataset`, or `x` with `sample_ids` and `metadata`";
@@ -145,6 +149,33 @@ pub fn predict_rows(
     let record = serde_json::to_vec(&record).map_err(FacetRefusal::from)?;
     let answer = predict_model(container, &record, library, run_id)?.answer_json();
     answer.map_err(|error| refused(&error))
+}
+
+/// Whether the archive is a package of Methods without the recipe and the schema of its rows, as
+/// those of `engine="native"` in release 1.10 of the Python package.
+fn is_package(manifest: &N4aManifest) -> bool {
+    let entries = manifest.entrypoints.iter();
+    let mut features = entries.flat_map(|entry| &entry.required_features);
+    features.any(|feature| feature == NATIVE_PACKAGE_FEATURE)
+}
+
+/// [`predict_rows`] for a matrix and the package of [`is_package`].
+fn predict_package(
+    container: &OwnedN4a,
+    rows: &Value,
+    library: &Path,
+    run_id: &str,
+) -> ActionResult<Value> {
+    let refused = |e: Box<dyn std::error::Error>| NativeActionError::Record(e.to_string());
+    let budget = container.memory_budget();
+    let package = read_native_package_for_operation(container, None, "predict-external", budget)
+        .map_err(NativeActionError::Container)?;
+    let x: Vec<Vec<f64>> = serde_json::from_value(rows["x"].clone()).map_err(FacetRefusal::from)?;
+    let ids = names_of_new_rows(&rows["sample_ids"], x.len());
+    let ids = serde_json::from_value(ids).map_err(FacetRefusal::from)?;
+    let request = matrix_request(&package, ids, x, library, None, run_id, BTreeMap::new());
+    let replay = replay_matrix(&package, request.map_err(refused)?);
+    Ok(json!(replay.map_err(refused)?))
 }
 
 /// The rows of [`predict_rows`] through the fitted steps of the model: see
@@ -322,9 +353,12 @@ fn library_sha256(library: &Path) -> ActionResult<String> {
     if cfg!(target_arch = "wasm32") {
         return Ok(String::new()); // The page has loaded its module, which is no file.
     }
-    let bytes = std::fs::read(library);
-    let bytes = bytes.map_err(|e| NativeActionError::Record(format!("{}: {e}", library.display())));
-    Ok(sha256(&bytes?))
+    let refused = |e: &dyn std::fmt::Display| {
+        NativeActionError::Record(format!("{}: {e}", library.display()))
+    };
+    let library = std::fs::canonicalize(library).map_err(|e| refused(&e))?;
+    let read = read_methods_library_identity(&library).map_err(|e| refused(&e))?;
+    Ok(read.sha256)
 }
 
 impl ModelPrediction {

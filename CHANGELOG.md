@@ -37,6 +37,14 @@
   zeros, for example for a grid in cm-1 on spectra in nm. Give the unit of the grid in `axis_unit`.
 - An augmenter that reads the wavelengths takes them in any order, as in nirs4all 1.10, and gives the copies of the ordered
   spectra. It took a rising or a falling order only.
+- `predict_rows`, and `FittedModel.predict` in Python, read the `.n4a` files of `engine="native"` of the Python package
+  1.10 too.
+- The library of Methods is hashed once for each process and file.
+- A complete retraining with declared folds compares the names of the samples first, then the groups, then the origins.
+  Two samples that changed places kept the folds of each other when the groups had the same places.
+- **The rows of a calibration and of a robustness report are those that you ask for.** `partition` takes a name, several
+  names or `{"partition": ..., "samples": ...}`, and refuses other keys. The name of a row selects this row alone: it also
+  selected the scans of a sample with the same name.
 - `min_samples` of a branch by metadata counts the rows that an `exclude` on the metadata leaves. A group that became
   too small stopped the run; its rows now take no part, with a warning.
 - A run in a folder of the first versions, with `store.duckdb` or `runs/<run>/<pipeline>/manifest.yaml`, stops and leaves
@@ -46,7 +54,8 @@
 - The rows of a residual model have the name that the user gave it. They had the identifier of a node.
 - Python: a splitter of your own with `split(X, y=None)` alone runs in a recipe, without `get_n_splits` and `groups`.
 - **`target_partition` of a transfer method refuses a partition that holds samples of the run**, also when the scans have
-  other row names: the `repetition` of the dataset names the samples. The model had read scans of its test samples.
+  other row names: the `repetition` or the `sample_id` of the dataset names the samples. The model had read scans of its
+  test samples. A sample of the run can have the name `other:0`, which is a row of the reference `other` there.
 - Python: what `calibrate`, `robustness` and the other commands refuse is a `ValueError` too, as the refusals of a run. It
   was only a `RuntimeError`.
 - The scenario `spectral_scale` refuses a severity of -1 or less, which made each spectrum zero or upside down.

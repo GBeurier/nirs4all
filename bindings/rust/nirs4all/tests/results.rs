@@ -179,6 +179,16 @@ fn a_workspace_predicts_with_the_model_of_a_workflow() {
         },
     )
     .unwrap();
+    // The same archive as a model file, with the rows as a host sends them.
+    let bytes = std::fs::read(&archive).unwrap();
+    let file = nirs4all::n4a::open_owned_n4a_bytes(bytes.into(), Default::default()).unwrap();
+    let rows = json!({"x": x, "sample_ids": ids});
+    let read = nirs4all::n4a_owner_native::predict_rows(&file, &rows, &library, "run:rows");
+    let block = read.unwrap()["outputs"][0]["predictions"][0].take();
+    assert_eq!(
+        (&block["sample_ids"], &block["values"]),
+        (&answer["sample_ids"], &answer["y_pred"])
+    );
     assert_eq!(answer["sample_ids"], json!(ids));
     assert_eq!(
         answer["y_pred"],

@@ -541,6 +541,17 @@ fn listed_folds_are_kept_for_the_same_samples_only() {
         row => format!("lot {row}"),
     });
     assert!(told(&named, &swapped).contains("in another order"));
+    // The group of a place says nothing about a sample that is known by its own name.
+    let zoned = |rows: &Value| {
+        let mut rows = rows.clone();
+        let zone = |row| if row < last { row / 2 } else { count };
+        let zones = Vec::from_iter((0..count).map(|row| format!("zone {}", zone(row))));
+        rows["fold_ids"] = json!(vec![Value::Null; count]);
+        rows["dataset"]["groups"] = json!({"dtype": "<U7", "shape": [count], "values": zones});
+        rows
+    };
+    assert!(!told(&zoned(&named), &zoned(&named)).contains("These folds belong"));
+    assert!(told(&zoned(&named), &zoned(&swapped)).contains("in another order"));
     let one = called(&old, &|row| {
         if row == 0 {
             "new".into()

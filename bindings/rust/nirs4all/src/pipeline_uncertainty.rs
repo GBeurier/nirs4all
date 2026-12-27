@@ -37,12 +37,58 @@ pub(crate) struct ModelCalibration {
     pub repetition: Value,
 }
 
-/// The rows of a dataset that a request reads: those of one partition, or `{"samples": names}`.
+/// The rows of a dataset that a request reads: the name of a partition, or an object with
+/// `partition`, one or several, and `samples`, the names of rows or of samples with several rows.
 #[derive(Deserialize)]
-#[serde(untagged)]
-pub(crate) enum Part {
-    Partition(String),
-    Samples { samples: BTreeSet<String> },
+#[serde(try_from = "Value")]
+pub(crate) struct Part {
+    partitions: Option<BTreeSet<String>>,
+    samples: Option<BTreeSet<String>>,
+}
+
+impl TryFrom<Value> for Part {
+    type Error = String;
+
+    fn try_from(value: Value) -> Result<Self, String> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            partition: Option<Value>,
+            samples: Option<BTreeSet<String>>,
+        }
+        let value = match value {
+            Value::String(_) => json!({ "partition": value }),
+            value => value,
+        };
+        let fields = serde_json::from_value::<Fields>(value);
+        let fields = fields.map_err(|error| format!("the rows to read: {error}"))?;
+        let several = |value| match value {
+            Value::String(name) => Ok(BTreeSet::from([name])),
+            value => serde_json::from_value(value).map_err(text),
+        };
+        let partitions = fields.partition.map(several).transpose()?;
+        Ok(Self {
+            partitions: partitions.filter(|names| !names.contains("all")),
+            samples: fields.samples,
+        })
+    }
+}
+
+impl Part {
+    fn has(&self, labelled: &Labelled, row: usize, name: &str) -> bool {
+        let part = labelled.raw["partitions"]["values"][row].as_str();
+        let part = part.unwrap_or_default();
+        let origin = labelled.origins[row].as_str();
+        // The name of a row is this row alone, whatever the samples of the others are named.
+        let is_sample = !labelled.place.contains_key(origin);
+        self.partitions
+            .as_ref()
+            .is_none_or(|names| names.contains(part))
+            && self
+                .samples
+                .as_ref()
+                .is_none_or(|names| names.contains(name) || is_sample && names.contains(origin))
+    }
 }
 
 impl ModelCalibration {
@@ -338,16 +384,7 @@ impl Points {
             let row = labelled.place.get(name.as_str()).copied();
             let row =
                 row.ok_or_else(|| format!("the prediction names an unknown sample {name}"))?;
-            let kept = match partition {
-                Some(Part::Partition(part)) => {
-                    record["dataset"]["partitions"]["values"][row] == part.as_str()
-                }
-                Some(Part::Samples { samples }) => {
-                    samples.contains(name) || samples.contains(&labelled.origins[row])
-                }
-                None => true,
-            };
-            if kept {
+            if partition.is_none_or(|part| part.has(&labelled, row, name)) {
                 at.push(row);
                 rows.sample_ids.push(name.clone());
                 rows.predictions.push(values.clone());
@@ -355,12 +392,18 @@ impl Points {
             }
         }
         if at.is_empty() {
-            return Err(match partition {
-                Some(Part::Partition(part)) => {
-                    format!("the dataset has no row in the partition {part}")
-                }
-                _ => "the dataset has none of these rows".into(),
-            });
+            let known = names(&record["dataset"]["partitions"]["values"]);
+            let list = |names: BTreeSet<String>| Vec::from_iter(names).join(", ");
+            let known = list(known.into_iter().collect());
+            return Err(
+                match partition.map(|part| (&part.partitions, &part.samples)) {
+                    Some((Some(asked), None)) => {
+                        let asked = list(asked.clone());
+                        format!("the dataset has no row in the partition {asked}. Its partitions are: {known}")
+                    }
+                    _ => "the dataset has none of these rows".into(),
+                },
+            );
         }
         rows.origin_ids = Some(at.iter().map(|at| labelled.origins[*at].clone()).collect());
         rows.truth = labelled.truth(&at, &self.targets(record))?;
