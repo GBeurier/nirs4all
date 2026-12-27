@@ -1,7 +1,10 @@
 //! A model of a DAG-ML recipe outside its run: what its file holds, its training on new
 //! rows, and its answer in the shape of `pipeline-predict`.
 use super::*;
-use crate::n4a_native_package::{read_native_package_for_operation, NATIVE_PACKAGE_FEATURE};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::n4a_native_package::read_native_package_for_operation;
+use crate::n4a_native_package::NATIVE_PACKAGE_FEATURE;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::native_methods_replay::{matrix_request, read_methods_library_identity, replay_matrix};
 use crate::pipeline_workflow::class_names;
 use crate::pipeline_workflow::dsl_cut_target::CUT_POINTS;
@@ -166,7 +169,16 @@ fn is_package(manifest: &N4aManifest) -> bool {
     features.any(|feature| feature == NATIVE_PACKAGE_FEATURE)
 }
 
+/// A page reads the package of [`is_package`] in JavaScript.
+#[cfg(target_arch = "wasm32")]
+fn predict_package(_: &OwnedN4a, _: &Value, _: &Path, _: &str) -> ActionResult<Value> {
+    let text =
+        "a page predicts with a native package of nirs4all 1.10 through `replayMethodsArchiveV2`";
+    Err(NativeActionError::Record(text.into()))
+}
+
 /// [`predict_rows`] for a matrix and the package of [`is_package`].
+#[cfg(not(target_arch = "wasm32"))]
 fn predict_package(
     container: &OwnedN4a,
     rows: &Value,
@@ -357,10 +369,14 @@ pub fn predict_model(
     predict_n4a_model(container, request)
 }
 
+/// The page has loaded its module, which is no file.
+#[cfg(target_arch = "wasm32")]
+fn library_sha256(_: &Path) -> ActionResult<String> {
+    Ok(String::new())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn library_sha256(library: &Path) -> ActionResult<String> {
-    if cfg!(target_arch = "wasm32") {
-        return Ok(String::new()); // The page has loaded its module, which is no file.
-    }
     let refused = |e: &dyn std::fmt::Display| {
         NativeActionError::Record(format!("{}: {e}", library.display()))
     };

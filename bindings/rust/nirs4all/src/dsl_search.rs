@@ -71,6 +71,8 @@ impl HostHpoProgress for Progress<'_> {
         if let Some(file) = &self.file {
             file.write(checkpoint)?;
         }
+        // A page has no workspace.
+        #[cfg(not(target_arch = "wasm32"))]
         crate::run_workspace::keep_trials(&checkpoint.trials, &self.names);
         let known = std::mem::replace(&mut self.told, checkpoint.trials.len());
         match known == self.told || crate::run_watch::tell_trials(checkpoint) {
