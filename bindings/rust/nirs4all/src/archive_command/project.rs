@@ -7,8 +7,8 @@ mod robustness_page;
 use super::*;
 use crate::generation::{count_recipe, expand_recipe_json, recipe_warnings};
 use crate::native_workspace::{self, CATALOG, SCHEMA};
-use crate::results_read::read_results;
-use dag_ml_core::{describe_score_metric, lower_nirs4all_compat_pipeline_dsl, MetricObjective};
+use crate::results_read::{read_results, ResultsReader};
+use dag_ml_core::lower_nirs4all_compat_pipeline_dsl;
 use nirs4all_io_crate as io;
 use std::collections::BTreeSet;
 
@@ -510,41 +510,40 @@ fn metrics(experiments: &[Experiment]) -> BTreeSet<String> {
         .collect()
 }
 
-/// One row for each model that has the metric, in the order of each run.
-fn ranked(experiments: &[Experiment], values: &Values, metric: &str) -> Result<Vec<Value>> {
-    let request = json!({
+/// The best rows by a metric, with the options of the command.
+fn top(values: &Values, metric: &str) -> Result<Value> {
+    Ok(json!({
         "name": "top", "metric": metric, "filters": {"dataset": text(values, "dataset")?},
         "partition": text(values, "partition")?.unwrap_or("val"),
         "scope": text(values, "scope")?.unwrap_or("cv"),
-    });
-    let mut ranked = Vec::new();
+    }))
+}
+
+/// One row for each model that has the metric, in the order of each run.
+fn models(experiments: &[Experiment], values: &Values, metric: &str) -> Result<Vec<Value>> {
+    let request = top(values, metric)?;
+    let mut models = Vec::new();
     let mut refusal = None;
-    for (id, results, _) in experiments {
+    for (_, results, _) in experiments {
         match read_results(results, &request) {
-            Ok(mut rows) => {
-                if request["scope"] == "cv" {
-                    final_scores(results, &mut rows)?;
-                }
-                ranked.extend(rows.into_iter().map(|row| with_run(id, row)));
-            }
+            Ok(rows) => models.extend(rows),
             // The other runs can have the metric.
             Err(error) => refusal = Some(error),
         }
     }
-    ranked.retain(|row| !row["rank_score"].is_null());
     match refusal {
-        Some(refusal) if ranked.is_empty() => Err(refusal.into()),
-        _ => Ok(ranked),
+        Some(refusal) if models.is_empty() => Err(refusal.into()),
+        _ => Ok(models),
     }
 }
 
 /// Give each model the test score of its final fit, beside the one of its folds.
-fn final_scores(results: &Value, rows: &mut [Value]) -> Result<()> {
+fn final_scores(results: &ResultsReader, rows: &mut [Value]) -> Result<()> {
     let request = json!({"name": "query", "filters": {"fold_id": "final", "partition": "test"}});
-    let finals = read_results(results, &request)?;
+    let finals = results.read(&request)?;
     for row in rows {
         let mut same = finals.iter().filter(|last| {
-            ["variant_id", "model_id", "output"]
+            ["run_id", "variant_id", "model_id", "output"]
                 .iter()
                 .all(|name| row[*name] == last[*name])
         });
@@ -670,9 +669,8 @@ impl<'a> Workspace<'a> {
                 .ok_or("--count must be a positive number")?,
             None => 10,
         };
-        // Every run stores a few scores only. The predictions give the other ones.
-        let arrays = text(values, "metric")?.is_some();
-        let experiments = self.experiments(values, json!({}), arrays)?;
+        // The predictions say which rows the runs share, and give the scores that no run stores.
+        let experiments = self.experiments(values, json!({}), true)?;
         let used = metrics(&experiments);
         let metric = match (text(values, "metric")?, used.first()) {
             (Some(metric), _) => metric,
@@ -685,27 +683,15 @@ impl<'a> Workspace<'a> {
                 );
             }
         };
-        let mut ranked = ranked(&experiments, values, metric)?;
-        let objective = describe_score_metric(metric).and_then(|metric| metric.objective);
-        let sign = if objective == Some(MetricObjective::Maximize) {
-            -1.0
-        } else {
-            1.0
-        };
-        // The score that ranked the row in its run.
-        let score = |row: &Value| {
-            let own = row.get("rank_score_common").unwrap_or(&row["rank_score"]);
-            sign * own.as_f64().unwrap_or(f64::NAN)
-        };
-        ranked.sort_by(|left, right| score(left).total_cmp(&score(right)));
+        let results = ResultsReader::over(experiments.iter().map(|(_, results, _)| results))?;
+        let mut request = top(values, metric)?;
         // Scores of different datasets are not on the same scale.
-        let mut seen = BTreeMap::<String, usize>::new();
-        ranked.retain_mut(|row| {
-            let rank = seen.entry(row["dataset"].to_string()).or_default();
-            *rank += 1;
-            row["rank"] = json!(rank);
-            *rank <= count
-        });
+        request["group_by"] = json!(["dataset"]);
+        request["n"] = count.into();
+        let mut ranked = results.read(&request)?;
+        if request["scope"] == "cv" {
+            final_scores(&results, &mut ranked)?;
+        }
         Ok(ranked.into())
     }
 
@@ -714,7 +700,7 @@ impl<'a> Workspace<'a> {
         let mut statistics = Vec::new();
         for metric in metrics(&experiments) {
             let mut scores = BTreeMap::<String, Vec<f64>>::new();
-            for row in ranked(&experiments, values, &metric)? {
+            for row in models(&experiments, values, &metric)? {
                 let dataset = row["dataset"].as_str().unwrap_or_default();
                 scores
                     .entry(dataset.into())
@@ -918,6 +904,9 @@ mod tests {
         assert_eq!(ranked[0]["run_id"], "run:good");
         assert_eq!(ranked[0]["rank_score"], json!(scores[1]));
         assert_eq!(ranked[1]["run_id"], "run:weak");
+        // The command has the rule of `top` for all the runs together.
+        let notice = ranked[0]["rank_notice"].as_str().unwrap();
+        assert!(notice.contains("have other true values"), "{notice}");
     }
 
     #[test]

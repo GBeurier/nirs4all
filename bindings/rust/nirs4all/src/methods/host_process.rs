@@ -152,6 +152,8 @@ impl HostProgram {
         let (mut command, scratch) = self.command().map_err(failed)?;
         command
             .args(&self.arguments)
+            // R translates its messages, and `HostError::is_refusal` reads the English ones.
+            .env("LANGUAGE", "en")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

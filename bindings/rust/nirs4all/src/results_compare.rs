@@ -1,5 +1,6 @@
 //! Compare the scores of a result: two rows on the samples that both predict, or groups of rows
 //! by the mean and the spread of their scores.
+use super::results_common_rows::known;
 use super::*;
 
 /// Every pair of these rows, scored again on the samples that both predict.
@@ -71,11 +72,9 @@ impl Summary {
         let mut groups = BTreeMap::<Vec<String>, (Map<String, Value>, Vec<_>)>::new();
         let mut found = Vec::new();
         for view in views {
-            let rows = candidates(view, self.scope, "val", false).into_iter();
+            let rows = candidates(view, self.scope, &self.partition, false).into_iter();
             let rows = rows.filter(|row| {
-                row.scores.contains_key(&self.partition)
-                    && self.filters.matches(view, row)
-                    && model(view, row)["feeds_model"] != true
+                self.filters.matches(view, row) && model(view, row)["feeds_model"] != true
             });
             for row in rows {
                 let value = shown(view, row, false)?;
@@ -87,7 +86,7 @@ impl Summary {
                 }
                 let key = names.values().map(Value::to_string).collect();
                 let group = groups.entry(key).or_insert_with(|| (names, Vec::new()));
-                group.1.push(row);
+                group.1.push(found.len());
                 found.push((view, row));
             }
         }
@@ -99,29 +98,45 @@ impl Summary {
         let metrics = asked.iter().map(|one| directed(one));
         let metrics = metrics.collect::<Result<Vec<_>, _>>()?;
         let (first, ascending) = metrics[0];
+        let compared = Compared::of(&found, &self.partition, true)?;
         let mut lines = Vec::new();
-        for (names, rows) in groups.into_values() {
+        for (names, places) in groups.into_values() {
             let mut line = Value::Object(names);
-            line["count"] = json!(rows.len());
+            line["count"] = json!(places.len());
             line["partition"] = json!(self.partition);
             for (metric, _) in &metrics {
-                let scores = rows.iter();
+                let scores = places.iter().map(|place| found[*place].1);
                 let scores = scores
                     .filter_map(|row| row.scores.get(&self.partition)?.get(*metric)?.as_f64());
                 line["scores"][*metric] = spread(&scores.collect::<Vec<_>>());
             }
-            lines.push(line);
-        }
-        let mean = |line: &Value| line["scores"][first]["mean"].as_f64();
-        lines.sort_by(|left, right| compare(ascending, mean(left), mean(right)));
-        let notice = incomparable(&found);
-        for (place, line) in lines.iter_mut().enumerate() {
-            line["rank"] = json!(place + 1);
-            if let Some(notice) = &notice {
-                line["rank_notice"] = json!(notice);
+            let ranked = places
+                .into_iter()
+                .filter(|place| !compared.left_out[*place]);
+            let ranked = ranked.map(|place| compared.score(place, found[place].1, first));
+            let ranked = ranked.filter_map(Result::transpose);
+            let mean = spread(&ranked.collect::<Result<Vec<_>, _>>()?)["mean"].as_f64();
+            if compared.notice.is_some() {
+                line["rank_score_common"] = json!(mean);
             }
+            lines.push((mean, line));
         }
-        Ok(lines)
+        lines.sort_by(|(left, _), (right, _)| compare(ascending, *left, *right));
+        let notice = compared.other_targets.or(compared.notice);
+        let lines = lines.into_iter().enumerate();
+        let lines = lines.map(|(place, (mean, mut line))| {
+            line["rank"] = json!(mean.map(|_| place + 1));
+            for (name, text) in [
+                ("rank_notice", &notice),
+                ("rank_warning", &compared.warning),
+            ] {
+                if let Some(text) = text {
+                    line[name] = json!(text);
+                }
+            }
+            line
+        });
+        Ok(lines.collect())
     }
 }
 
@@ -217,11 +232,11 @@ impl Comparison {
                 first.1.dataset, second.1.dataset
             ));
         }
-        let ids = |row: Found<'_>| row.1.sample_ids.iter().flatten().cloned().collect();
-        let (own, other): (BTreeSet<String>, BTreeSet<String>) = (ids(first), ids(second));
-        let common = own.intersection(&other).collect::<BTreeSet<_>>();
+        let other = known(second.1).collect::<BTreeSet<_>>();
+        let common = known(first.1).filter(|sample| other.contains(sample));
+        let common = common.map(|(id, _)| id).collect::<BTreeSet<_>>();
         if common.is_empty() {
-            return Err("the two rows predict no common sample".into());
+            return Err("the two rows predict no common sample with a true value".into());
         }
         if let Some(reason) = incomparable(&[first, second]) {
             return Err(reason);
@@ -291,9 +306,14 @@ pub(super) fn score(
         method,
         exclude_outliers: false,
     };
+    // The samples of the run are many, and only a column of them needs them here.
+    let manifest = view.manifest.as_object().into_iter().flatten();
+    let manifest = manifest.filter(|(name, _)| *name != "run" || aggregate.is_some());
     let mut one = NativeResultsView {
-        manifest: view.manifest.clone(),
-        score_set: view.score_set.clone(),
+        manifest: manifest
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect(),
+        score_set: Value::Null,
         predictions: vec![row],
     };
     let scored = match aggregate {
@@ -323,7 +343,7 @@ pub(super) fn cut(row: &NativePredictionRow, common: &BTreeSet<&String>) -> Nati
     let shape = |shape: &[i64]| {
         let mut shape = shape.to_vec();
         if let Some(rows) = shape.first_mut() {
-            *rows = common.len() as i64;
+            *rows = kept.iter().filter(|kept| **kept).count() as i64;
         }
         shape
     };

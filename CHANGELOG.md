@@ -17,6 +17,16 @@
   `GridSearchCV`, the run is refused with what to write instead: this operator learned or predicted without them.
 - **Too little memory stops a run in every language, whatever the type of the error is.** With a `ValueError("out of memory")`
   or the message of PyTorch for the CPU, the run went on without this model and another one could win.
+  Only the class of an error or a clear text counts: "cannot allocate samples to three folds" is an error about the rows,
+  and the run goes on. R gives its messages in English to Core, because the text in another language was not recognised.
+- **Runs that do not predict the same rows are ranked on their common rows, whatever the reason.** With a target value missing
+  for one run alone, `best` compared 23 rows with 24, and another model could win than in `compare`. `best`, `top`, `score_summary`, `report`,
+  `workspace-best` and `compare` now have one rule for the rows and for the target, on each partition. A run that shares fewer than half of the rows
+  is not ranked, and `rank_warning` names it. Results without their arrays are refused when their numbers of rows differ.
+- **`best` compares the target on the partition that ranks.** Another value, or a missing one, in the test rows blocked it.
+  The same target read as float32 and as float64 is one target, and a missing value is no other value.
+- A record of results with a key twice, or with arrays of other lengths, is refused when it is read. The last value of the key
+  chose the winner, and a mask of another length ended in a panic.
 - `FittedModel.predict(dataset=record, partition="test")` predicts the rows of one partition.
 - **A chart by specimen joins the scans with the method that the dataset declares**, and `by_repetition=True` finds the
   declared column. It used the mean, so a run with the median showed another RMSE.

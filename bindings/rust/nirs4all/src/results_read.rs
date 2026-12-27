@@ -21,6 +21,9 @@ use results_compare::{Comparison, Summary};
 #[path = "results_common_rows.rs"]
 mod results_common_rows;
 use results_common_rows::Compared;
+#[path = "results_record.rs"]
+mod results_record;
+use results_record::View;
 
 /// The fields of a row whose size grows with its samples.
 pub(crate) const ARRAYS: [&str; 7] = [
@@ -264,45 +267,6 @@ fn validation() -> String {
     "val".into()
 }
 
-/// The `results` of a run record, or the view of a stored experiment. A view that was
-/// read without arrays has rows without them.
-#[derive(Deserialize)]
-struct View {
-    #[serde(default)]
-    predictions: Option<Vec<ViewRow>>,
-    #[serde(default)]
-    manifest: Value,
-    #[serde(default)]
-    score_set: Value,
-}
-
-/// Only one row at a time is a tree of values, which takes many times the memory of the row.
-struct ViewRow(NativePredictionRow);
-
-impl<'de> Deserialize<'de> for ViewRow {
-    fn deserialize<D: serde::Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
-        let mut row = Value::deserialize(source)?;
-        for name in ["sample_indices", "y_true", "y_pred", "y_proba", "weights"] {
-            if row[name].is_null() {
-                row[name] = json!([]);
-            }
-        }
-        let row = serde_json::from_value(row).map_err(serde::de::Error::custom)?;
-        Ok(Self(row))
-    }
-}
-
-impl From<View> for NativeResultsView {
-    fn from(view: View) -> Self {
-        let rows = view.predictions.into_iter().flatten();
-        Self {
-            predictions: rows.map(|row| row.0).collect(),
-            manifest: view.manifest,
-            score_set: view.score_set,
-        }
-    }
-}
-
 pub(crate) fn results_view(results: &Value) -> Result<NativeResultsView, String> {
     let view = View::deserialize(results).map_err(|e| format!("results: {e}"))?;
     Ok(view.into())
@@ -319,11 +283,15 @@ pub struct ResultsReader(Vec<NativeResultsView>);
 
 impl ResultsReader {
     pub fn new(results: &Value) -> Result<Self, String> {
-        let views = match results.as_array() {
-            Some(results) => results.iter().map(results_view).collect(),
-            None => results_view(results).map(|view| vec![view]),
-        };
-        Self::of(views?)
+        match results.as_array() {
+            Some(results) => Self::over(results),
+            None => Self::over([results]),
+        }
+    }
+
+    pub(crate) fn over<'a>(results: impl IntoIterator<Item = &'a Value>) -> Result<Self, String> {
+        let views = results.into_iter().map(results_view);
+        Self::of(views.collect::<Result<_, _>>()?)
     }
 
     /// The results of several runs, from the JSON text of their list.
@@ -423,12 +391,26 @@ fn named((view, row): Found<'_>) -> String {
     format!("`{}` ({})", recipe.unwrap_or_default(), row.model_name)
 }
 
-/// The classes of a row, and its true values: none where the target has no value. The numbers of
-/// the classes are those of one run, so a class stands here by its place among the sorted names.
-fn target((view, row): Found<'_>) -> (Value, Vec<Option<f64>>) {
+/// The target that a row was scored with.
+struct Target {
+    classes: Value,
+    /// None where the target has no value. The numbers of the classes are those of one run, so a
+    /// class stands here by its place among the sorted names.
+    truth: Vec<Option<f64>>,
+    /// Whether each value is one that float32 has.
+    single: bool,
+}
+
+fn target((view, row): Found<'_>) -> Target {
     let names = class_names(view, row);
     let mut classes = names.clone();
     if let Some(classes) = classes.as_array_mut() {
+        // The classes that only the test rows have are the last names.
+        let axis = view
+            .classification_axis(row)
+            .filter(|_| row.partition != "test");
+        let held_out = axis.and_then(|axis| axis["held_out_label_names"].as_array());
+        classes.truncate(classes.len() - held_out.map_or(0, Vec::len));
         classes.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
     }
     let place = |number: f64| {
@@ -441,12 +423,19 @@ fn target((view, row): Found<'_>) -> (Value, Vec<Option<f64>>) {
         let known = mask.is_none_or(|mask| mask[at]);
         known.then(|| place(*value).map_or(*value, |place| place as f64))
     });
-    let truth = truth.collect();
-    (classes, truth)
+    let truth = truth.collect::<Vec<_>>();
+    let single = |value: &f64| f64::from(*value as f32) == *value;
+    let single = truth.iter().flatten().all(single);
+    Target {
+        classes,
+        truth,
+        single,
+    }
 }
 
 /// Why the scores of these runs do not compare: on one dataset, their target has other classes, or
-/// other true values for the same samples.
+/// other true values for the same samples. A target and its reading as float32 are the same one,
+/// and a missing value is no other value.
 fn incomparable(rows: &[Found<'_>]) -> Option<String> {
     let same_run = |one: Found<'_>, other: Found<'_>| std::ptr::eq(one.0, other.0);
     let mut blocks = rows.to_vec();
@@ -461,8 +450,8 @@ fn incomparable(rows: &[Found<'_>]) -> Option<String> {
     });
     let targets = blocks.iter().map(|one| target(*one)).collect::<Vec<_>>();
     let (mut first, mut known) = (BTreeMap::new(), BTreeMap::new());
-    for (one, (classes, truth)) in blocks.iter().zip(&targets) {
-        let (view, row) = one;
+    for (one, target) in blocks.iter().zip(&targets) {
+        let ((view, row), classes) = (one, &target.classes);
         let cut = &view.manifest["run"][CUT_POINTS];
         let (other, points, others) = first.entry(&row.dataset).or_insert((one, cut, classes));
         let both = |reason: &str| {
@@ -484,18 +473,21 @@ fn incomparable(rows: &[Found<'_>]) -> Option<String> {
                 "have other classes of `{dataset}`, {others} and {classes}"
             ));
         }
-        // Rows without any true value have no score.
-        if truth.iter().all(Option::is_none) {
-            continue;
-        }
-        let truth = truth.chunks(row.target_width.max(1) as usize);
-        for (id, own) in row.sample_ids.iter().flatten().zip(truth) {
-            let (other, seen) = known.entry((dataset, id)).or_insert((one, own));
-            if !same_run(**other, *one) && *seen != own {
+        let width = row.target_width.max(1) as usize;
+        let ids = row.sample_ids.iter().flatten();
+        let cells = ids.flat_map(|id| (0..width).map(move |target| (id, target)));
+        for (cell, own) in cells.zip(&target.truth) {
+            let Some(own) = *own else { continue };
+            let first = known
+                .entry((dataset, cell))
+                .or_insert((one, target.single, own));
+            let (other, single, seen) = *first;
+            let rounded = (single || target.single) && seen as f32 == own as f32;
+            if !same_run(*other, *one) && seen != own && !rounded {
                 return Some(format!(
                     "{} and {} have other true values for the same samples of `{dataset}`, so \
                      their scores do not compare: give each dataset its own name",
-                    named(**other),
+                    named(*other),
                     named(*one)
                 ));
             }
@@ -774,12 +766,6 @@ fn held_out(view: &NativeResultsView) -> bool {
     view.manifest["run"][HELD_OUT] == true
 }
 
-/// The number of training rows that no fold of the run could predict.
-fn unpredicted(view: &NativeResultsView) -> u64 {
-    let rows = &view.manifest["run"][UNPREDICTED_ROWS];
-    rows.as_u64().unwrap_or_default()
-}
-
 /// What to tell when recipes with folds and recipes without them are ranked by scores of
 /// different rows.
 fn other_rows(rows: &[Found<'_>]) -> Option<String> {
@@ -799,31 +785,6 @@ fn other_rows(rows: &[Found<'_>]) -> Option<String> {
     })
 }
 
-/// The notice for runs on one dataset that were validated on other numbers of rows, as with
-/// declared validation rows in one recipe and folds in another.
-fn uneven(rows: &[Found<'_>]) -> Option<String> {
-    let mut runs = BTreeMap::<_, i64>::new();
-    for (view, row) in rows {
-        let count = runs.entry((&row.dataset, std::ptr::from_ref(*view)));
-        let count = count.or_default();
-        *count = row
-            .y_pred_shape
-            .first()
-            .map_or(*count, |own| (*count).max(*own));
-    }
-    runs.keys().find_map(|(dataset, _)| {
-        let own = runs.iter().filter(|((other, _), _)| other == dataset);
-        let counts = own.map(|(_, count)| *count).collect::<BTreeSet<_>>();
-        let (least, most) = (counts.first()?, counts.last()?);
-        (least < most).then(|| {
-            format!(
-                "the recipes on `{dataset}` have from {least} to {most} validation rows, so their \
-                 scores do not compare the models alone: give all of them the same splitter"
-            )
-        })
-    })
-}
-
 fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, String> {
     let mut rows = Vec::new();
     for view in views {
@@ -835,13 +796,11 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
         });
         rows.extend(own.map(|row| (view, row)));
     }
-    // The scores of single folds always read different rows.
-    let of_folds = ranking.partition == "val" && ranking.scope != RankScope::Folds;
-    let mut compared = of_folds.then(|| Compared::of(&rows)).transpose()?;
+    // The single folds never have the same rows.
+    let on_common_rows = ranking.scope != RankScope::Folds;
+    let compared = Compared::of(&rows, &ranking.partition, on_common_rows)?;
     let mut rows = rows.into_iter().enumerate().collect::<Vec<_>>();
-    if let Some(compared) = &compared {
-        rows.retain(|(place, _)| !compared.left_out[*place]);
-    }
+    rows.retain(|(place, _)| !compared.left_out[*place]);
     let metrics: BTreeSet<_> = rows
         .iter()
         .map(|(_, (view, _))| selection_metric(view))
@@ -879,12 +838,8 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
         ));
     }
     let mut order = BTreeMap::new();
-    for (place, found) in &rows {
-        let score = match &compared {
-            Some(compared) => compared.score(*place, *found, name)?,
-            None => score(found.1),
-        };
-        order.insert(*place, score);
+    for (place, (_, row)) in &rows {
+        order.insert(*place, compared.score(*place, row, name)?);
     }
     let datasets = rows.iter().map(|(_, (_, row))| &row.dataset);
     let datasets = datasets.collect::<BTreeSet<_>>().len();
@@ -896,25 +851,19 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
              rank inside each one with `group_by` `dataset`"
         )
     });
-    let found = rows.iter().map(|(_, found)| *found).collect::<Vec<_>>();
-    let other_targets = incomparable(&found);
+    let other_targets = compared.other_targets;
     if let Some(reason) = other_targets.as_ref().filter(|_| ranking.one_winner) {
         return Err(format!(
             "{reason}. Read the result of each run, or all of them with `top`"
         ));
     }
     let notice = notice.or(other_targets);
+    let found = rows.iter().map(|(_, found)| *found).collect::<Vec<_>>();
     let apart = (ranking.partition == "val").then(|| other_rows(&found));
     let apart = apart.flatten();
     let folds_first = apart.is_some();
-    let notice = notice.or(apart);
-    let warning = compared
-        .as_mut()
-        .and_then(|compared| compared.warning.take());
-    let common = compared.and_then(|compared| compared.notice);
-    let on_common_rows = common.is_some();
-    let notice = notice.or(common);
-    let notice = notice.or_else(|| (ranking.scope == RankScope::Cv).then(|| uneven(&found))?);
+    let on_common_rows = compared.notice.is_some();
+    let notice = notice.or(apart).or(compared.notice);
     // A stable sort keeps the order of the run between equal scores.
     rows.sort_by(|(left, (first, _)), (right, (second, _))| {
         let scores = compare(ascending, order[left], order[right]);
@@ -948,7 +897,7 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
         if let Some(notice) = &notice {
             value["rank_notice"] = json!(notice);
         }
-        if let Some(warning) = &warning {
+        if let Some(warning) = &compared.warning {
             value["rank_warning"] = json!(warning);
         }
         best.push(value);
@@ -981,7 +930,7 @@ fn report(views: &[NativeResultsView], naming: Naming) -> Result<Vec<Value>, Str
         objective != Some(MetricObjective::Maximize)
     };
     let found = ranked.iter().copied().flatten().collect::<Vec<_>>();
-    let compared = Compared::of(&found)?;
+    let compared = Compared::of(&found, "val", true)?;
     let mut places = 0..found.len();
     let mut keyed = Vec::with_capacity(rows.len());
     for (line, ranked) in rows.into_iter().zip(ranked) {
@@ -990,7 +939,7 @@ fn report(views: &[NativeResultsView], naming: Naming) -> Result<Vec<Value>, Str
         if let Some((found, place)) = ranked.and_then(|found| Some((found, places.next()?))) {
             key = match compared.left_out[place] {
                 true => (true, key.1),
-                false => (false, compared.score(place, found, &metric)?.or(key.1)),
+                false => (false, compared.score(place, found.1, &metric)?.or(key.1)),
             };
         }
         keyed.push((key, metric, line));

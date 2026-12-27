@@ -310,10 +310,176 @@ fn each_target_is_ranked_on_its_known_values_among_the_common_rows() {
     }
     let views = [&groups, &plain].map(|run| results_view(run).unwrap());
     let rows = views.each_ref().map(|view| (view, &view.predictions[0]));
-    let compared = results_common_rows::Compared::of(&rows).unwrap();
+    let compared = Compared::of(&rows, "val", true).unwrap();
     for (place, expected) in [(0, 0.25), (1, 0.15)] {
-        let score = compared.score(place, rows[place], "rmse").unwrap().unwrap();
+        let score = compared
+            .score(place, rows[place].1, "rmse")
+            .unwrap()
+            .unwrap();
         assert!((score - expected).abs() < 1e-12, "{score}");
+    }
+}
+
+/// The row 5 has no true value for `b` alone, so `b` has no prediction for it. On all its rows `a` has the larger error, and
+/// on the five common ones the smaller one.
+#[test]
+fn a_row_that_one_run_alone_predicts_does_not_choose_the_best_model() {
+    let a = run_with_errors("a", 0, &[0.1, 0.1, 0.1, 0.1, 0.1, 4.0]);
+    let b = run_with_errors("b", 0, &[0.2; 5]);
+    // The same rows, where `b` keeps the row without its true value.
+    let mut masked = run_with_errors("b", 0, &[0.2, 0.2, 0.2, 0.2, 0.2, 0.0]);
+    masked["predictions"][0]["y_true_mask"] = json!([true, true, true, true, true, false]);
+    masked["predictions"][0]["scores"]["val"]["rmse"] = json!(0.2);
+    for other in [b, masked] {
+        let both = json!([other, a]);
+        let best = ask(&both, json!({"name": "best"})).unwrap();
+        for answer in ["cv", "final"] {
+            assert_eq!(best[0][answer]["model_name"], "a", "{answer}");
+        }
+        let summary = json!({"name": "summary", "by": ["model_name"], "scope": "cv"});
+        for request in [json!({"name": "top"}), summary] {
+            let rows = ask(&both, request).unwrap();
+            assert_eq!(rows[0]["model_name"], "a");
+            for (row, common) in rows.iter().zip([0.1, 0.2]) {
+                assert!((row["rank_score_common"].as_f64().unwrap() - common).abs() < 1e-12);
+                let notice = row["rank_notice"].as_str().unwrap();
+                assert!(
+                    notice.contains("the 5 rows that all of them predict"),
+                    "{notice}"
+                );
+            }
+        }
+        let pair = json!([{"model_name": "a"}, {"model_name": "b"}]);
+        let pair = ask(&both, json!({"name": "compare", "rows": pair})).unwrap();
+        assert_eq!(
+            (&pair[0]["better"], &pair[0]["n_rows"]),
+            (&json!("first"), &json!(5))
+        );
+    }
+}
+
+/// The final models have other test rows: a value that changed, one that is missing, or a class
+/// that only the test has. The validation rows, which rank, are the same.
+#[test]
+fn the_target_is_compared_on_the_partition_that_ranks() {
+    let run = |recipe: &str, error: f64, truth: [f64; 2], mask: [bool; 2]| {
+        let mut run = run_with_errors(recipe, 0, &[error; 3]);
+        let last = &mut run["predictions"][1];
+        last["score_links"] = json!({"test": {"purpose": "measurement", "report": {
+            "producer_node": recipe, "producer_port": "oof", "partition": "test",
+            "fold_id": "final", "variant_id": recipe, "level": "sample",
+        }}});
+        last["scores"]["test"] = json!({"rmse": 1.0});
+        (last["sample_ids"], last["sample_indices"]) = (json!(["t0", "t1"]), json!([3, 4]));
+        (last["y_true"], last["y_pred"]) = (json!(truth), json!([0.0, 0.0]));
+        last["y_true_mask"] = json!(mask);
+        run
+    };
+    let known = run("a", 0.1, [1.0, 1.0], [true; 2]);
+    let test = json!({"name": "top", "scope": "refit", "partition": "test"});
+    for (other, notice) in [
+        (run("b", 0.2, [101.0, 1.0], [true; 2]), "other true values"),
+        (
+            run("b", 0.2, [0.0, 1.0], [false, true]),
+            "the 1 rows that all",
+        ),
+    ] {
+        let both = json!([other, known]);
+        assert_eq!(said_of(&both), [None, None, None, None]);
+        let best = ask(&both, json!({"name": "best"})).unwrap();
+        assert_eq!(best[0]["final"]["model_name"], "a");
+        // A ranking by the test scores reads these targets.
+        let tested = ask(&both, test.clone()).unwrap();
+        let said = tested[0]["rank_notice"].as_str().unwrap();
+        assert!(said.contains(notice), "{said}");
+    }
+    let classes = |recipe: &str, held_out: Value| {
+        let mut run = run_with_errors(recipe, 0, &[0.0; 3]);
+        run["manifest"]["classification_axes"] = json!([{"schema_version": 1,
+            "producer_node": recipe, "producer_port": "oof", "variant_id": recipe,
+            "label_type": "str", "label_names": ["dry", "wet"], "held_out_label_names": held_out}]);
+        for row in run["predictions"].as_array_mut().unwrap() {
+            row["task_type"] = json!("classification");
+            row["scores"]["val"] = json!({"accuracy": 1.0});
+        }
+        run["manifest"]["run"]["metric"] = json!("accuracy");
+        run
+    };
+    let both = json!([classes("a", json!(["cold"])), classes("b", json!([]))]);
+    assert_eq!(said_of(&both), [None, None, None, None]);
+}
+
+/// A target and its reading as float32 are one target. Nothing else is: the one of the two runs
+/// must be the exact float32 of every value of the other one, so two float64 targets always
+/// compare digit by digit, however near they are. A tolerance would join these.
+#[test]
+fn a_target_read_as_float32_is_the_same_target() {
+    let run = |recipe: &str, truth: [f64; 3]| {
+        let mut run = run_with_errors(recipe, 0, &[0.1; 3]);
+        run["predictions"][0]["y_true"] = json!(truth);
+        run
+    };
+    let wide = [-1.879_324_93, 0.1, 2.0];
+    let narrow = wide.map(|value| f64::from(value as f32));
+    let near = [-1.879_324_93, 0.100_000_000_1, 2.0];
+    // One value that float32 does not hold makes the whole target a float64 one.
+    let mixed = [narrow[0], 0.1, 2.0];
+    let far = [narrow[0], narrow[1], 2.000_001];
+    for (left, right, same) in [
+        (wide, narrow, true),
+        (narrow, wide, true),
+        (wide, near, false),
+        (wide, mixed, false),
+        (narrow, far, false),
+    ] {
+        for said in said_of(&json!([run("a", left), run("b", right)])) {
+            let other = said.is_some_and(|said| said.contains("other true values"));
+            assert_eq!(other, !same, "{left:?} {right:?}");
+        }
+    }
+}
+
+/// Which of the two values counts would choose the winner.
+#[test]
+fn a_record_with_a_key_twice_or_with_wrong_lengths_is_refused() {
+    let runs = json!([
+        run_with_errors("a", 0, &[1.0; 3]),
+        run_with_errors("b", 0, &[2.0; 3])
+    ]);
+    let read = |text: &str| ResultsReader::from_json(text).map(|_| ()).unwrap_err();
+    let text = runs.to_string();
+    ResultsReader::from_json(&text).unwrap();
+    for (once, twice, key) in [
+        ("\"rmse\":1.0", "\"rmse\":1.0,\"rmse\":99.0", "rmse"),
+        (
+            "\"pipeline\":\"a\"",
+            "\"pipeline\":\"a\",\"pipeline\":\"b\"",
+            "pipeline",
+        ),
+    ] {
+        assert!(text.contains(once), "{text}");
+        let error = read(&text.replacen(once, twice, 1));
+        assert!(error.contains(&format!("duplicate key `{key}`")), "{error}");
+    }
+    for (name, value) in [
+        ("y_true_mask", json!([])),
+        ("y_true_mask", json!([true])),
+        ("y_true", json!([0.0])),
+        ("y_pred", json!([0.0, 0.0])),
+        ("sample_ids", json!(["s0"])),
+    ] {
+        let mut runs = runs.clone();
+        runs[1]["predictions"][0][name] = value;
+        let refused = [
+            read(&runs.to_string()),
+            ask(&runs, json!({"name": "top"})).unwrap_err(),
+        ];
+        for error in refused {
+            assert!(
+                error.contains("a row of `b` has") && error.contains(name),
+                "{error}"
+            );
+        }
     }
 }
 
@@ -329,7 +495,7 @@ fn a_run_with_too_few_common_rows_is_not_ranked() {
     assert_eq!(names.collect::<Vec<_>>(), ["plain", "groups"]);
     let warning = ranked[0]["rank_warning"].as_str().unwrap();
     assert!(
-        warning.starts_with("Not ranked: `few` (few) has no prediction for 5 training rows"),
+        warning.starts_with("Not ranked: `few` (few) has no prediction for 5 rows"),
         "{warning}"
     );
     let notice = ranked[0]["rank_notice"].as_str().unwrap();
@@ -570,9 +736,9 @@ fn each_output_of_a_model_has_its_own_place() {
     }
 }
 
-/// An error on two declared rows and one on the folds of all rows are not one measure.
+/// Without the names of the samples, nobody knows which rows two runs share.
 #[test]
-fn a_ranking_over_other_validation_rows_says_so() {
+fn runs_with_other_numbers_of_rows_need_their_samples() {
     let run = |model, rows: usize| {
         let mut row = average_row(model, Some(0.5));
         row["y_pred_shape"] = json!([rows, 1]);
@@ -586,13 +752,10 @@ fn a_ranking_over_other_validation_rows_says_so() {
         results_view(&results).unwrap()
     };
     let ranking = serde_json::from_value::<Ranking>(json!({})).unwrap();
-    let ranked = |runs: &[NativeResultsView]| top(runs, &ranking).unwrap();
-    let uneven = ranked(&[run("a", 2), run("b", 6)]);
-    assert!(uneven.iter().all(|row| {
-        let notice = row["rank_notice"].as_str().unwrap();
-        notice.contains("have from 2 to 6 validation rows")
-    }));
-    let even = ranked(&[run("a", 6), run("b", 6)]);
+    let ranked = |runs: &[NativeResultsView]| top(runs, &ranking);
+    let uneven = ranked(&[run("a", 2), run("b", 6)]).unwrap_err();
+    assert!(uneven.contains("do not predict the same rows"), "{uneven}");
+    let even = ranked(&[run("a", 6), run("b", 6)]).unwrap();
     assert!(even.iter().all(|row| row.get("rank_notice").is_none()));
 }
 
