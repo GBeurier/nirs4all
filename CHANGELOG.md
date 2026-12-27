@@ -2,6 +2,17 @@
 
 ## [0.11.0] - Unreleased
 
+- **`top(rank_partition="train")` and `"test"` rank the rows of this partition**, and give them, for the averages and for
+  the single folds. They gave the rows of the validation with the score of the other partition. A model without a score there
+  is left out, as in 1.10.
+- **`KeyboardInterrupt` and `SystemExit` raised by an operator reach the caller**, with one worker or several, as a stop of
+  the run. They became a `ValueError`, and the workspace kept a failed run. The error of a step has the exception of its
+  operator as `__cause__`.
+- Python: `Workspace.session(run_id).predict(X)` reads a matrix without names. An operator that cannot be imported because of
+  a missing package of its own gives this error. It was refused as an unknown operator.
+- Python: `top(group_by=None)` and `rank_metric=""` are the default ranking.
+- `refit_context` of a row without one is null; it was an empty text.
+- The title of a chart of spectra in a recipe names the steps before it, such as `spectra after snv`.
 - **`predict` accepts one matrix with the columns of all the sources of a model side by side**, in the order of its
   sources. Core cuts it when the matrix has no source name and has exactly the columns of the training.
 - **Every variant has the training and test rows of its folds**, with their scores, as `train_score` and `test_score`. Only

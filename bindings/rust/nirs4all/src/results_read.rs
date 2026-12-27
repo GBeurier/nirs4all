@@ -322,7 +322,10 @@ impl ResultsReader {
             Request::Top(mut ranking) => {
                 let made = by_sample(views, ranking.aggregate.as_ref())?;
                 ranking.aggregated |= made.is_some();
-                top(made.as_ref().unwrap_or(views), &ranking)
+                let mut rows = top(made.as_ref().unwrap_or(views), &ranking)?;
+                // A row without a score, as the R2 of a fold with one sample, has no rank.
+                rows.retain(|row| !row["rank_score"].is_null());
+                Ok(rows)
             }
             Request::Best { filters, metric } => Ok(vec![best(views, filters, metric)?]),
             Request::Report { naming } => report(views, naming),
@@ -523,6 +526,9 @@ fn shown(
     let fields = value.as_object_mut().expect("a row is an object");
     fields.remove("score_links");
     fields.insert("model_id".into(), json!(node(row)));
+    if row.refit_context.is_empty() {
+        fields.insert("refit_context".into(), Value::Null);
+    }
     let made = model(view, row);
     fields.insert("preprocessings".into(), made["preprocessings"].clone());
     fields.insert("steps".into(), made["steps"].clone());
@@ -572,23 +578,25 @@ fn compare(ascending: bool, left: Option<f64>, right: Option<f64>) -> Ordering {
     }
 }
 
-/// The candidates of a scope, without the variants that the run did not rank. A model without
-/// a CV average has its only fold there.
-fn candidates(
-    view: &NativeResultsView,
+/// The candidates of a scope, without the variants that the run did not rank. Those of the
+/// cross-validation are the rows of `partition`. A model without a CV average has its only fold
+/// there.
+fn candidates<'a>(
+    view: &'a NativeResultsView,
     scope: RankScope,
+    partition: &str,
     aggregated: bool,
-) -> Vec<&NativePredictionRow> {
+) -> Vec<&'a NativePredictionRow> {
     let whole = |row: &NativePredictionRow| ["avg", "macro"].contains(&row.source_fold());
     let of = |row: &NativePredictionRow| (row.variant_id.clone(), node(row).map(str::to_owned));
     let level = |row: &&NativePredictionRow| row.aggregation.is_some() == aggregated;
     let rows = || view.predictions.iter().filter(level);
-    let averaged = rows().filter(|row| whole(row) && row.partition == "val");
+    let averaged = rows().filter(|row| whole(row) && row.partition == partition);
     let averaged: BTreeSet<_> = averaged.map(of).collect();
     let tested = rows().filter(|row| row.source_fold() == REFIT && row.partition == "test");
     let tested: BTreeSet<_> = tested.map(of).collect();
     let single = |row: &NativePredictionRow| {
-        row.partition == "val" && ![REFIT, "w_avg"].contains(&row.source_fold()) && !whole(row)
+        row.partition == partition && ![REFIT, "w_avg"].contains(&row.source_fold()) && !whole(row)
     };
     let unranked = view.score_set["failed_variants"].as_array();
     let unranked = unranked.into_iter().flatten();
@@ -599,7 +607,7 @@ fn candidates(
         .filter(|row| ranks(row))
         .filter(|row| match scope {
             RankScope::Folds => single(row),
-            RankScope::Cv if row.partition != "val" => false,
+            RankScope::Cv if row.partition != partition => false,
             RankScope::Cv => whole(row) || (single(row) && !averaged.contains(&of(row))),
             RankScope::Refit => {
                 row.source_fold() == REFIT
@@ -677,7 +685,8 @@ fn uneven(rows: &[(&NativeResultsView, &NativePredictionRow)]) -> Option<String>
 fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, String> {
     let mut rows = Vec::new();
     for view in views {
-        let own = candidates(view, ranking.scope, ranking.aggregated).into_iter();
+        let part = &ranking.partition;
+        let own = candidates(view, ranking.scope, part, ranking.aggregated).into_iter();
         let own = own.filter(|row| {
             ranking.filters.matches(view, row)
                 && (ranking.stack_inputs || model(view, row)["feeds_model"] != true)
@@ -872,7 +881,7 @@ fn report_rows(
             let first = scores.next()?;
             scores.all(|other| other == first).then_some(first)
         };
-        let average = candidates(view, RankScope::Cv, false);
+        let average = candidates(view, RankScope::Cv, "val", false);
         let average = average.into_iter().find(of);
         // The RMSECV counts the values of all targets together. The mean of the errors of the
         // targets ranks the models.
