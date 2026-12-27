@@ -2,6 +2,7 @@
 
 ## [0.11.0] - Unreleased
 
+- Corrected the workspace and transform examples and the options for explaining predictions in Octave.
 - Chart steps and chart commands accept a host operator as `renderer`. Core calls it only when drawing the picture.
 - Octave and Node.js controllers can split rows, filter them and make training copies. They receive row metadata and the spectral axis.
   Recipes can also name Octave functions and classes, JavaScript functions and models of ml.js.

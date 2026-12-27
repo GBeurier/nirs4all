@@ -183,9 +183,9 @@ The option `workspace` of a run names a folder. Core creates the workspace when 
 none. Each run of a DSL recipe is stored when it ends.
 
 ```python
-from nirs4all_core import native_workspace, run_pipeline
+from nirs4all_core import RunResult, native_workspace, run_pipeline
 
-run_pipeline(dataset, recipe, workspace="fruit")
+run = RunResult(run_pipeline(dataset, recipe, workspace="fruit"))
 native_workspace("fruit", "find_runs", read_only=True)["result"]
 ```
 
@@ -207,7 +207,7 @@ native_workspace("fruit", "save_recipe", recipe_id="snv.pls", pipeline=[
     {"class": "n4m:preprocessing.scatter.snv"},
     {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 10}}},
 ], category="regression", tags=["reference"], description="The first model to try")
-native_workspace("fruit", "save_recipe", recipe_id="best", from_run="run:12")
+native_workspace("fruit", "save_recipe", recipe_id="best", from_run=run.run_id)
 found = native_workspace("fruit", "find_recipes", tags=["reference"])["result"]
 recipe = native_workspace("fruit", "read_recipe", recipe_id=found[0]["recipe_id"])["result"]
 run_pipeline(dataset, recipe["pipeline"], workspace="fruit")
@@ -277,12 +277,12 @@ To link a host result to a run, a retained IO dataset or another record, supply 
 array. Each entry must resolve to the declared digest in the transaction
 that publishes the result. A run reference can select either member of a
 complementary experiment pair. A record reference uses the envelope hash
-from the catalog, including the original spelling of `payload_json`.
+from the catalog, with the original spelling of `payload_json`. Here `run_entry`, `dataset_entry` and `note` are catalog entries.
 
 ```python
 references = [
-    dict(kind="run", run_id=run["run_id"], sha256=run["sha256"]),
-    dict(kind="dataset", dataset_id=data["dataset_id"], sha256=data["sha256"]),
+    dict(kind="run", run_id=run_entry["run_id"], sha256=run_entry["sha256"]),
+    dict(kind="dataset", dataset_id=dataset_entry["dataset_id"], sha256=dataset_entry["sha256"]),
     dict(kind="record", profile=note["profile"], record_id=note["record_id"],
          sha256=note["sha256"]),
 ]
@@ -527,11 +527,11 @@ storage, or provide general cross-run ranking, migration or incremental backups.
 ## Retire a run and compact a copy
 
 Back up the project before retiring a run. Check the workspace identity,
-revision and run ID together. For example, after reviewing the listing
-in `view`, issue the following request.
+revision and run ID together before removing the run.
 
 ```python
-receipt = native_workspace("fruit", "remove_run", run_id="batch.1",
+view = native_workspace("fruit", "list", read_only=True)
+receipt = native_workspace("fruit", "remove_run", run_id="batch.2",
                            workspace_id=view["workspace_id"],
                            expected_revision=view["revision"])
 ```
@@ -572,7 +572,7 @@ this one does not have. The other workspace does not change. Everything that one
 the other workspace holds stays together in one new revision.
 
 ```python
-receipt = native_workspace("fruit", "merge", source="second")["result"]
+receipt = native_workspace("fruit", "merge", source="colleague")["result"]
 receipt["copied"]    # {"run": 3, "recipe": 1}
 receipt["left_out"]  # [{"kind": "recipe", "id": "best", "reason": "this workspace has ..."}]
 ```
@@ -612,14 +612,14 @@ the opened catalog before staging any object and uses that same connection
 to commit. A different project at the same path and revision returns
 `workspace_identity_mismatch`. Keep the project directory in place while
 Core is using it.
-This operation also supports runs whose predictors require different
-hosts. For a Python and R graph with exactly two predictor nodes, supply
-the SHA-256 digests of the respective environment locks.
+For the [example package](https://github.com/GBeurier/nirs4all-core/tree/main/bindings/rust/nirs4all/tests/fixtures/methods/multi_output_target_claims/explain),
+assign both models to Python and the transform to R. Supply the digest of each environment lock.
 
 ```python
 requirements = [
-    dict(node="model:compat.0", runtime="python", lock_sha256=python_lock_sha256),
-    dict(node="model:r", runtime="r", lock_sha256=r_lock_sha256),
+    dict(node="model:base", runtime="python", lock_sha256=python_lock_sha256),
+    dict(node="model:second", runtime="python", lock_sha256=python_lock_sha256),
+    dict(node="transform:snv", runtime="r", lock_sha256=r_lock_sha256),
 ]
 entry = native_workspace("fruit", "import_training", outcome="outcome.json",
                          package="package.json", requirements=requirements)["result"]
@@ -663,8 +663,8 @@ separate `avg` and `w_avg` blocks. It never recalculates a prediction.
 ```python
 view = native_workspace(
     "fruit", "query_observations", read_only=True, run_id=entry["run_id"],
-    producer_node="model:r", partition="validation", fold_id="avg",
-    unit={"level": "sample", "id": "sample.23.13"}, target_name="y",
+    producer_node="model:base", partition="validation", fold_id="avg",
+    unit={"level": "sample", "id": "sample:1"}, target_name="protein",
 )["result"]
 for block in view["blocks"]:
     predictions, truth = block["predictions"], block["y_true"]
@@ -742,7 +742,7 @@ inspection. Neither operation requires a local controller installation.
 
 ### Bind installations before training
 
-Use the original signed DAG request file. Supply a separate, trusted
+Save the [original DAG request](https://github.com/GBeurier/dag-ml/blob/main/crates/dag-ml-core/tests/fixtures/multi_output_target_claims/explain/training-request.json) as `training.json`. Supply a trusted
 `nirs4all.runtime-bind-training.v1` document containing `requirements`
 (one node, runtime and independently approved inventory digest per node)
 and `installations` (one private candidate per distinct runtime and digest).
@@ -778,11 +778,11 @@ the preflight alongside the outcome. Core checks the request fingerprint,
 controller identities and versions, training coverage, inventory digests,
 indices and predictor subset before publishing any objects. This records
 the host's declaration. It cannot attest which processes actually ran.
-Imports without a binding remain readable and make no preflight claim.
+Use another workspace if the run was already imported without a binding.
 
 ```python
-entry = native_workspace(
-    "fruit", "import_training", outcome="outcome.json", package="package.json",
+bound = native_workspace(
+    "second", "import_training", outcome="outcome.json", package="package.json",
     binding=binding, requirements=predictor_requirements,
     inventories=predictor_inventories,
 )["result"]
@@ -808,11 +808,10 @@ architecture if known, retained resolution if any and one status.
 | `unsupported_provider` | The provider is unavailable on this platform. |
 | `approval_required` | The host can review the resolution and supply trusted local inputs. |
 
-Inspection runs no tools and makes no availability claim. For a fully
-managed run, use a separate, explicit `runtime-restore` command. This can
-execute code. Pin the workspace ID, catalog revision and run ID. Approve
-both digests for every installation from independent trusted records.
-Keep local paths and the resulting receipt private.
+Here `entry` must be a managed run with retained resolutions. The first
+import above has only lock digests. Restoration can execute code. Pin the
+workspace ID, revision and run ID. Check both digests for each installation
+against trusted records. Keep the paths and receipt private.
 
 ```python
 from nirs4all_core import native_workspace, restore_runtimes
@@ -883,7 +882,7 @@ immutable. No installation paths are stored.
 checked = native_workspace("fruit", "verify_installations", read_only=True,
                            run_id=entry["run_id"],
                            installations=[r_spec, python_spec])["result"]
-assert checked["installation_indices"] == {"model:compat.0": 1, "model:r": 0}
+assert checked["installation_indices"] == {"model:base": 1, "model:second": 1, "transform:snv": 0}
 ```
 
 Supply one installation per distinct runtime and lock pair. Multiple

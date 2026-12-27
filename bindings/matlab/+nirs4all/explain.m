@@ -2,9 +2,9 @@ function explained = explain(model, data, varargin)
 %EXPLAIN How much each column moves the predictions.
 %   The columns are those of DATA, the rows to explain as in nirs4all.predict: the explanation goes through
 %   every step of the recipe. Nothing is fitted, and no target is read.
-%   The options are method ('auto', 'linear', which is exact when every step is affine, or 'permutation',
-%   sampled for any model) and the other options of Core: nSamples (rows of the background), backgroundIndices
-%   and sampleIndices (from 0), featureNames, groupRanges, baseline.
+%   The method is 'auto', 'linear' (affine steps), 'permutation', 'kernel', 'exact', 'lime' or 'occlusion'.
+%   Options include nBackground (background rows), backgroundIndices and sampleIndices (from 0),
+%   featureNames, groupWidth, groupRanges and baseline.
 %   EXPLAINED has attributions, base_values, and the method and the rows that Core used.
 model = nirs4all.internal.asModel(model);
 if ~strcmp(model.kind, 'run'), error('nirs4all:Argument', 'Only the model of a run has an explanation'); end
