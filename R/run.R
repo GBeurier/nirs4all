@@ -86,7 +86,12 @@ nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_arti
   answer <- .nirs4all_call("pipeline-run", list(source_id = source_id, methods_library = .nirs4all_library(), run_id = .nirs4all_run_id("pipeline")),
                            do.call(.nirs4all_object, request), follow = follow)
   result <- if (single) .nirs4all_run_of(answer) else .nirs4all_runs_of(answer)
-  drawn <- lapply(if (single) list(answer) else answer$runs, .nirs4all_draw, workspace)
+  # The run is complete without its pictures.
+  draw <- function(run) tryCatch(.nirs4all_draw(run, workspace), error = function(error) {
+    warning("The charts are not written: ", conditionMessage(error), call. = FALSE)
+    NULL
+  })
+  drawn <- lapply(if (single) list(answer) else answer$runs, draw)
   result$charts <- unlist(drawn)
   if (!is.null(session)) session$model <- result
   result

@@ -24,6 +24,18 @@ test_that("a run is saved only in a workspace that the user names", {
   expect_true(all(startsWith(made$charts, normalizePath("mine"))))
 })
 
+test_that("a run keeps its result when its charts cannot be written", {
+  skip_without_core()
+  folder <- tempfile("workspace-")
+  dir.create(folder)
+  writeLines("a file with the name of the folder", file.path(folder, "charts"))
+  steps <- list(list(chart_2d = structure(list(), names = character())), list(model = ridge()))
+  told <- capture_warnings(run <- nirs4all_run(steps, data, workspace_path = folder))
+  expect_true(any(startsWith(told, "The charts are not written: ")))
+  expect_null(run$charts)
+  expect_length(nirs4all_results(run, "top", n = 1), 1L)
+})
+
 test_that("a run keeps its scores, its model and its charts, and the workspace moves", {
   skip_without_core()
   folder <- file.path(place, "runs")
