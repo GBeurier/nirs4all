@@ -153,3 +153,19 @@ def test_a_model_of_an_earlier_version_is_refused(tmp_path: Path) -> None:
     (tmp_path / "old.n4a").write_bytes(b"PK")
     with pytest.raises(ValueError, match="1.11 or later"):
         explained(tmp_path / "old.n4a", spectra())
+
+
+def test_several_sources_are_explained_together(tmp_path):
+    first, second = spectra(3), spectra(2, 60)[30:]
+    target = first @ SLOPES[:3] + second @ SLOPES[3:] + 7
+    data = {"X": [first, second], "y": target}
+    model = nirs4all.run([KFold(3), LinearRegression()], data, save_artifacts=False, verbose=0)
+    result = explained(model, {"X": [first, second]}, output_dir=tmp_path)
+    both = np.hstack([first, second])
+    np.testing.assert_allclose(result.values, (both - both.mean(axis=0)) * SLOPES, atol=1e-9)
+    assert result.feature_names == ["source_0:x0", "source_0:x1", "source_0:x2", "source_1:x0", "source_1:x1"]
+    assert (tmp_path / "shap_values.csv").is_file() and not (tmp_path / "input_features.csv").exists()
+    with pytest.raises(ValueError, match="engine='shap' reads one source, and this data has several"):
+        explained(model, data, engine="shap")
+    with pytest.raises(ValueError, match="`visualizations` reads one source"):
+        explained(model, data, visualizations=["spectral"])
