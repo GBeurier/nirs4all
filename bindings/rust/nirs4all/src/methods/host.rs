@@ -132,7 +132,7 @@ pub struct HostRows<'a> {
     pub sample_ids: &'a [SampleId],
     pub target_names: &'a [String],
     pub groups: Option<Vec<i64>>,
-    /// The groups under the names of the dataset, for an operator with `labelled_rows`.
+    /// The groups under the names of the dataset: for a fit, and for an operator with `labelled_rows`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_names: Option<Vec<&'a str>>,
     pub sample_weight: Option<Vec<f64>>,

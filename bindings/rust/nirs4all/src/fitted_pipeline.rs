@@ -1,4 +1,5 @@
 //! The model of a recipe run, checked and opened once, that predicts any number of batches.
+use super::dsl_cut_target::CUT_POINTS;
 use super::dsl_sources::NewRows;
 use super::*;
 use crate::methods::{
@@ -93,6 +94,9 @@ impl FittedPipeline {
         let labels = &self.package().output_bindings[0].class_labels;
         let names = class_names(&answer, &sample_ids, labels)?;
         answer.as_object_mut().unwrap().extend(names);
+        if let Some(points) = self.package().template.campaign.metadata.get(CUT_POINTS) {
+            answer[CUT_POINTS] = points.clone();
+        }
         Ok(answer)
     }
 

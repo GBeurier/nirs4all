@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import math
 import warnings
 from collections.abc import Callable, Mapping
 from enum import Enum
@@ -50,6 +51,8 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
         return value.tolist()
     if isinstance(value, Enum):
         return enum_text(value)
+    if isinstance(value, float) and not math.isfinite(value):  # JSON has no such number.
+        return {"float": str(value)}
     if value is None or isinstance(value, (str, int, float)):
         return value
     if _is_n4m(value):

@@ -32,6 +32,7 @@ pub use crate::n4a_owner_portable::{
     NATIVE_ACTION_FEATURES,
 };
 use crate::native_methods_replay::configure_attested_methods_runtime;
+use crate::pipeline_workflow::dsl_cut_target::CUT_POINTS;
 use crate::pipeline_workflow::{
     fit_unscored_pipeline, retrain_recipe, train_native_pipeline_for_export, NativePipelineRecipe,
     NativePipelineStep,
@@ -282,6 +283,8 @@ pub struct ModelPrediction {
     /// The names of the training classes of each target, by predicted class number. Empty when
     /// the numbers are the classes.
     pub class_labels: Vec<Vec<String>>,
+    /// The points where a step of the model cuts its measured target into classes.
+    pub cut_points: Option<serde_json::Value>,
 }
 
 impl ModelPrediction {
@@ -326,10 +329,15 @@ pub(crate) fn predict_prepared_model(
 ) -> ActionResult<ModelPrediction> {
     let (prepared, replay) = execute(prepared, request_id, run_id, runtime)?;
     let model = &prepared.snapshot.context.owner_proofs[&prepared.root_id];
+    let mut cut_points = None;
     let class_labels = match (model.predictor_package(), model.initial_refit_package()) {
-        (Some(package), _) => package.output_bindings[0].class_labels.clone(),
+        (Some(package), _) => {
+            cut_points = package.template.campaign.metadata.get(CUT_POINTS);
+            package.output_bindings[0].class_labels.clone()
+        }
         (_, Some(package)) => {
             let metadata = &package.effective_plan.campaign.metadata;
+            cut_points = metadata.get(CUT_POINTS);
             let names = metadata.get(CLASS_LABELS_METADATA).cloned();
             serde_json::from_value(names.unwrap_or_else(|| serde_json::json!([])))
                 .map_err(FacetRefusal::from)?
@@ -339,6 +347,7 @@ pub(crate) fn predict_prepared_model(
     Ok(ModelPrediction {
         replay,
         class_labels,
+        cut_points: cut_points.cloned(),
         receipt: prepared.receipt,
         sample_ids: prepared.sample_ids,
     })

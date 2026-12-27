@@ -9,6 +9,7 @@ use crate::methods::{
 use crate::methods_contracts::N4mManifestMethod;
 use dag_ml_core::SampleId;
 use nirs4all_io_core::bands::{band_positions, in_unit};
+use nirs4all_io_core::public_dataset::is_reserved;
 use serde_json::Value;
 use std::borrow::Cow;
 
@@ -798,7 +799,7 @@ impl Layout {
         Some(y)
     }
 
-    /// The metadata columns that have a cell for each of these rows.
+    /// The metadata columns of the user that have a cell for each of these rows.
     pub fn host_metadata<'a>(
         &'a self,
         sample_ids: &[SampleId],
@@ -809,8 +810,7 @@ impl Layout {
         };
         // The names of IO itself say nothing to an operator.
         let metadata = self.data.metadata.iter();
-        let metadata =
-            metadata.filter(|(name, _)| !nirs4all_io_core::public_dataset::is_reserved(name));
+        let metadata = metadata.filter(|(name, _)| !is_reserved(name));
         let metadata =
             metadata.filter_map(|(name, column)| Some((name.as_str(), of_rows(column)?)));
         metadata.collect()
@@ -844,6 +844,9 @@ impl Layout {
             (None, Some(groups)) => Some(groups.to_vec()),
             (None, None) => self.codes(&RowOperand::Relations(true), rows, false).ok(),
         };
+        let own = groups.is_some() && decl.groups.is_none() && split_groups.is_none();
+        let named = own || method.capabilities.contains(LABELLED_ROWS);
+        let names = named.then(|| self.group_names(&rows.sample_ids));
         let weights = decl.sample_weight.as_ref();
         let whole_axis = AxisRef::Source {
             source: true,
@@ -856,9 +859,7 @@ impl Layout {
             sample_ids: &rows.sample_ids,
             target_names: &rows.target_names,
             groups,
-            group_names: (method.capabilities.contains(LABELLED_ROWS))
-                .then(|| self.group_names(&rows.sample_ids))
-                .flatten(),
+            group_names: names.flatten(),
             sample_weight: weights
                 .map(|spec| self.numbers(spec, rows, true))
                 .transpose()?,

@@ -3,6 +3,7 @@
 use super::*;
 use crate::archive_codec::sha256;
 use crate::pipeline_workflow::class_names;
+use crate::pipeline_workflow::dsl_cut_target::CUT_POINTS;
 use crate::pipeline_workflow::dsl_sources::{
     names_of_new_rows, several_repetitions, sources_of_rows, with_unread,
 };
@@ -343,6 +344,9 @@ impl ModelPrediction {
         let fields = answer.as_object_mut().expect("an object");
         fields.extend(names);
         fields.insert("warnings".into(), replay["warnings"].take());
+        if let Some(points) = &self.cut_points {
+            fields.insert(CUT_POINTS.into(), points.clone());
+        }
         Ok(answer)
     }
 
