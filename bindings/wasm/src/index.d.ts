@@ -91,8 +91,12 @@ export interface CalibrationOptions {
 }
 export interface RowNames { unitIds?: Names; groups?: Metadata; originIds?: Names }
 export function calibrate(model: ModelSource, data: Data, options?: CalibrationOptions & { partition?: string; archive?: string }): Promise<Answer>;
+/** With `archive: true`, the bytes of a copy of the `.n4a` file of the model with its calibration. */
+export function calibrate(model: string | Uint8Array, data: Data, options: CalibrationOptions & { partition?: string; archive: true }): Promise<Uint8Array>;
 export function calibratePredictions(yTrue: Targets, yPred: Numbers | Matrix, sampleIds: Names, options?: CalibrationOptions & RowNames & {
-  classes?: readonly (string | number)[]; augmented?: readonly boolean[]; trainingIds?: Names; model?: string; archive?: string }): Promise<Answer>;
+  classes?: readonly (string | number)[]; augmented?: readonly boolean[]; trainingIds?: Names; model?: string | Uint8Array; archive?: string }): Promise<Answer>;
+export function calibratePredictions(yTrue: Targets, yPred: Numbers | Matrix, sampleIds: Names, options: CalibrationOptions & RowNames & {
+  classes?: readonly (string | number)[]; augmented?: readonly boolean[]; trainingIds?: Names; model: string | Uint8Array; archive: true }): Promise<Uint8Array>;
 export function applyCalibration(calibration: Answer | string, yPred: Numbers | Matrix, sampleIds: Names, options?: RowNames & { yTrue?: Targets }): Promise<Answer>;
 export interface Interval { coverage: number; target: number; lower: number[]; upper: number[] }
 export interface CalibratedPrediction extends Prediction { intervals: Interval[]; calibration: Answer | string }
