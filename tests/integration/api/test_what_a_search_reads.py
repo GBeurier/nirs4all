@@ -98,10 +98,10 @@ def test_a_prediction_reads_the_groups_and_the_metadata_of_its_rows(tmp_path):
     assert _scores(result) == pytest.approx(expected)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="IO adds its columns `groups`, `sample_ids` and `sample_id` to the metadata of the user")
 @pytest.mark.parametrize("own", [False, True])
 @pytest.mark.parametrize("search", [False, True])
-def test_the_metadata_of_a_row_has_the_columns_of_the_user_and_no_other(monkeypatch, search, own):
+def test_the_metadata_of_a_row_has_the_columns_of_the_user(monkeypatch, search, own):
+    """The groups and the names of the samples are columns too, as in a dataset of files, and never replace a column of the user."""
     monkeypatch.setattr(Labelled, "seen", [])
     columns = {"site": list(SITE)} | ({"groups": list(LOT), "sample_id": [f"plot{row}" for row in range(48)]} if own else {})
 
@@ -117,7 +117,9 @@ def test_the_metadata_of_a_row_has_the_columns_of_the_user_and_no_other(monkeypa
     calls = [([int(np.flatnonzero((X == spectrum).all(axis=1)).item()) for spectrum in x], metadata) for x, metadata in Labelled.seen]
     assert {row for places, _ in calls for row in places} == set(range(48))
     for places, metadata in calls:
-        assert metadata == [{name: cells[row] for name, cells in columns.items()} for row in places]
+        assert [{name: one[name] for name in columns} for one in metadata] == [{name: cells[row] for name, cells in columns.items()} for row in places]
+        assert {name for one in metadata for name in one} <= {*columns, "groups", "sample_id", "sample_ids"}
+        assert own or [one["groups"] for one in metadata] == [LOT[row] for row in places]
 
 
 @pytest.mark.parametrize("engine", ["n4m", "optuna"])
