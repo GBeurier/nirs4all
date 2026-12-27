@@ -68,6 +68,15 @@ def array_rows(
     }, matrices
 
 
+def names_in_metadata(metadata: Mapping[Any, Any] | pd.DataFrame | None, count: int) -> list[str] | None:
+    """The names of the rows in the metadata column `sample_id`, as a run reads them: None unless each row has another one."""
+    cells = None if metadata is None else metadata.get("sample_id")
+    if cells is None:
+        return None
+    names, _ = nio.name_samples({"sample_id": np.asarray(cells, dtype=object).tolist()}, ["sample_id"], count)
+    return None if all(map(nio.is_row_number, names)) else names
+
+
 def _positions(name: str, rows: Any, count: int) -> int | list[int]:
     """The rows of a partition: a number of first rows, or the positions that a slice, a mask or a list gives."""
     if isinstance(rows, (int, np.integer)) and not isinstance(rows, bool):

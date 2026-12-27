@@ -206,7 +206,7 @@ def names_in(run: NativePipeline, data: SpectroDataset) -> dict[Any, str] | None
     it knows the rows of a dataset with the same content only.
     """
     names, of_the_user = sample_names(data)
-    if all(map(is_row_number, training_samples(run))):
+    if has_unnamed_samples(run):
         rows, _ = name_samples({}, [], len(names))
         try:
             same = run.trained_on(record_of(data))
@@ -226,6 +226,11 @@ def training_samples(run: NativePipeline) -> set[str]:
     """The names of the samples that trained or chose the model of a run."""
     entries = run._record["training_outcome"]["training_influence"]["entries"]
     return {name for entry in entries for name in entry["physical_sample_ids"]}
+
+
+def has_unnamed_samples(run: NativePipeline) -> bool:
+    """Whether some samples that trained or chose the model have no name but a number, such as `s0`, or `score:s0` in a search."""
+    return any(is_row_number(name.rpartition(":")[2]) for name in training_samples(run))
 
 
 def record_of(data: Any) -> dict[str, Any]:

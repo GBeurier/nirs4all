@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tuning` chooses the parameters by the width or the coverage of the intervals: a `metric` such as
   `conformal_mean_width`, `coverage`, and the rows of `calibration_data`. The interval score and the measures
   of the coverage also need `score_data`. A measure of the coverage gives a warning: it cannot rank models.
+- The metadata column `sample_id` names the rows of `tuning` and of `calibrate` too, as in a run. A search lost these
+  names: `calibrate` then found no overlap on the rows that chose the parameters. When some rows of the search have
+  no name, it says `not checked`, unless a name is in both.
 - `result.score_summary()` gives the count, mean and spread of the scores of each branch, and
   `result.compare({"branch_name": "a"}, {"branch_name": "b"})` the difference of two rows on the samples that both
   predict.
