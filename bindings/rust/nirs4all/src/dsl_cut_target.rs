@@ -82,6 +82,15 @@ impl<'a> Cut<'a> {
             if learned.is_empty() {
                 return Err("`y_processing` finds one interval in the target of the training rows: write the points of the cut in `edges` of `range_discretizer`".into());
             }
+            let asked = self.params.get("n_bins").and_then(Value::as_u64);
+            if let Some(asked) = asked.filter(|asked| *asked > learned.len() as u64 + 1) {
+                return Err(format!(
+                    "`y_processing` asks for {asked} classes, and the repeated values of the \
+                     target leave {}: write a lower `n_bins`, or the points of the cut in `edges` \
+                     of `range_discretizer`",
+                    learned.len() + 1
+                ));
+            }
             let name = data["target_names"][column].as_str();
             let name = name.filter(|_| width > 1);
             let name = name.map_or(String::new(), |name| format!(" of `{name}`"));
