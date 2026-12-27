@@ -19,6 +19,10 @@ from . import _states
 from ._dataset import dataset
 
 
+class CommandRefused(RuntimeError, ValueError):
+    """What a command of Core refuses: a `ValueError`, as from a run, and the `RuntimeError` of each command."""
+
+
 def _command(cli: str | Path | None) -> str:
     value = str(cli or os.environ.get("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"))
     if not Path(value).is_file() and shutil.which(value) is None:
@@ -56,7 +60,7 @@ def _invoke(cli: str | Path | None, operation: str, record: Any, *, hosts: Seque
         else:
             completed = subprocess.run([_command(cli), *args], capture_output=True, text=True, check=False)
             if completed.returncode:
-                raise RuntimeError(completed.stderr.strip() or completed.stdout.strip() or "Native workflow failed")
+                raise CommandRefused(completed.stderr.strip() or completed.stdout.strip() or "Native workflow failed")
         result = json.loads(output.read_text(encoding="utf-8"))
         if not isinstance(result, dict):
             raise TypeError("Native workflow returned a non-object result")

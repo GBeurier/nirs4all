@@ -7,11 +7,10 @@ use dag_ml_core::{NumericMatrix, StateBytes};
 use nirs4all::methods::host::{with_hosts, Host, HostAnswer, HostCall, HostError};
 use nirs4all::methods::host_process::HostProgram;
 use nirs4all::runs::{watch, RunError, RunEvent, RunWatcher};
-use pyo3::exceptions::{PyException, PyRuntimeError, PyValueError};
+use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedBytes;
-use pyo3::sync::PyOnceLock;
-use pyo3::types::{IntoPyDict, PyByteArray, PyBytes, PyDict, PyType};
+use pyo3::types::{PyByteArray, PyBytes, PyDict};
 
 pyo3::create_exception!(
     nirs4all_core,
@@ -266,21 +265,12 @@ pub(crate) fn run_watched<T: Send>(
     }
 }
 
-/// What a command refused: a `ValueError`, as from a run, and the `RuntimeError` of each command.
+/// `CommandRefused` of the package, with the message of a command.
 pub(crate) fn command_refused(py: Python<'_>, message: String) -> PyErr {
-    static KIND: PyOnceLock<Py<PyType>> = PyOnceLock::new();
-    let kind = KIND.get_or_try_init(py, || {
-        let bases = (
-            py.get_type::<PyRuntimeError>(),
-            py.get_type::<PyValueError>(),
-        );
-        let fields = [("__module__", "nirs4all_core")].into_py_dict(py)?;
-        let kind = py.get_type::<PyType>();
-        let kind = kind.call1(("CommandRefused", bases, fields))?;
-        Ok(kind.cast_into::<PyType>()?.unbind())
-    });
-    match kind {
-        Ok(kind) => PyErr::from_type(kind.bind(py).clone(), message),
+    let kind = py.import("nirs4all_core._workflow");
+    let kind = kind.and_then(|module| module.getattr("CommandRefused"));
+    match kind.and_then(|kind| kind.call1((message,))) {
+        Ok(error) => PyErr::from_value(error),
         Err(error) => error,
     }
 }
