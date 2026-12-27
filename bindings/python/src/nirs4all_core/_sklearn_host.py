@@ -317,20 +317,19 @@ class SklearnHost:
             outer, _, inner = key.partition("__")
             held = made.get_params(deep=False).get(outer) if inner else None
             if inner and key not in made.get_params() and not hasattr(held, "set_params"):
-                if held is not None and not isinstance(held, dict):
-                    raise ValueError(f"`{key}` is a setting inside `{outer}`, and `{outer}` is {held!r}: remove one of the two")
-                held = place = copy.deepcopy(held or {})
                 *path, last = inner.split("__")
+                if held is not None and not isinstance(held, dict):  # An object of the user without parameters: `made` has its own copy.
+                    place = held
+                    for part in path:
+                        place = getattr(place, part, None)
+                    if not hasattr(place, last):
+                        raise ValueError(f"`{key}` is a setting inside `{outer}`, and `{outer}` is {held!r}: remove one of the two")
+                    setattr(place, last, item)
+                    continue
+                held = place = copy.deepcopy(held or {})
                 for part in path:
                     place = place.setdefault(part, {})
                 key, place[last], item = outer, item, held
-            elif held is not None and not hasattr(held, "set_params"):  # An object of the user without parameters: `made` has its own copy.
-                *path, last = inner.split("__")
-                for part in path:
-                    held = getattr(held, part)
-                getattr(held, last)  # An AttributeError names a wrong one.
-                setattr(held, last, item)
-                continue
             made.set_params(**{key: item})
         return made
 
