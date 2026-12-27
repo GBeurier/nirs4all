@@ -1,7 +1,7 @@
 //! The rows of a dataset record, as DAG-ML reads them to decide on its folds. DAG-ML decides, and
 //! IO writes the record.
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
@@ -48,16 +48,28 @@ pub(crate) fn rows_of<'a>(record: &'a Value, group_columns: &'a [String]) -> Dsl
     }
 }
 
+/// `excluded` are the training rows that an `exclude` removed before, with the reason: they
+/// count in no group.
 pub(crate) fn unplaced_rows(
     record: &Value,
     recipe: &DslTrainingRecipe,
+    excluded: &BTreeMap<String, String>,
 ) -> Result<UnplacedRows, String> {
     let cells = |column: &str| {
         let cells = record["dataset"]["metadata"][column].as_array();
         cells.map(Vec::as_slice)
     };
-    let unplaced = recipe.unplaced_rows(&rows_of(record, &[]), &cells);
-    unplaced.map_err(|e| e.to_string())
+    let mut rows = rows_of(record, &[]);
+    rows.partitions.resize(rows.ids.len(), "train");
+    for (id, partition) in rows.ids.iter().zip(&mut rows.partitions) {
+        if excluded.contains_key(*id) {
+            *partition = "excluded";
+        }
+    }
+    let unplaced = recipe.unplaced_rows(&rows, &cells);
+    let mut unplaced = unplaced.map_err(|e| e.to_string())?;
+    unplaced.training.extend(excluded.clone());
+    Ok(unplaced)
 }
 
 /// The dataset that the recipe trains on: the rows that it keeps for the validation (partition

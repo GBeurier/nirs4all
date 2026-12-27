@@ -54,6 +54,28 @@ class WorkspaceRunsTest(unittest.TestCase):
         files = [len(list((root_ / "objects").iterdir())) for root_ in (root, copy)]
         self.assertLess(files[1], files[0])
 
+    def test_reading_leaves_the_folder_as_it_was(self):
+        def state(folder):
+            return {path: (path.stat().st_mtime_ns, path.is_file() and path.read_bytes()) for path in folder.rglob("*")}
+
+        root = self.folder / "project"
+        memory = RunResult([run_pipeline(data(), recipe("one", 0.1), run_id="run:one", workspace=root)])
+        before = state(root)
+        with open_workspace(root) as workspace:
+            workspace.find_runs()
+            stored = [row["y_pred"] for row in workspace.predictions().filter_predictions()]
+        for own, row in zip(stored, memory.predictions.filter_predictions(), strict=True):
+            np.testing.assert_array_equal(own, row["y_pred"])
+        self.assertEqual(state(root), before)
+
+        # A history that does not exist is not an empty one.
+        empty, absent = self.folder / "empty", self.folder / "absent"
+        empty.mkdir()
+        for path in (empty, absent):
+            with self.assertRaisesRegex(FileNotFoundError, "holds no workspace"):
+                open_workspace(path)
+        self.assertEqual((list(empty.iterdir()), absent.exists()), ([], False))
+
     def test_several_processes_train_in_one_workspace_at_once(self):
         root = self.folder / "project"
         create_workspace(root).close()

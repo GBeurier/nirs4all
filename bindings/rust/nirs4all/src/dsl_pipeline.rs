@@ -1200,7 +1200,7 @@ fn fit_dsl_fields(
                 repetitions = one_row_per_sample(&given, &dsl, source_id, None)?;
                 warnings.extend(repetitions.iter().flat_map(|made| made.warnings.clone()));
                 let made = repetitions.as_ref().map(|made| &made.record);
-                unplaced = unplaced_rows(made.unwrap_or(&given), &input.pipeline)?;
+                unplaced = unplaced_rows(made.unwrap_or(&given), &input.pipeline, &excluded)?;
                 if !input.pipeline.charts.is_empty() {
                     drawn_rows = Some(crate::charts::Rows::new(&given, made));
                 }
@@ -1217,10 +1217,7 @@ fn fit_dsl_fields(
                     }
                     applied_steps.push(step);
                 }
-                for (id, reason) in &excluded {
-                    let known = unplaced.training.entry(id.clone());
-                    known.or_insert_with(|| reason.clone());
-                }
+                unplaced = unplaced_rows(made.unwrap_or(&given), &input.pipeline, &excluded)?;
             }
             DslDatasetRule::CutTarget => {
                 let cut = needs.target.as_ref();
