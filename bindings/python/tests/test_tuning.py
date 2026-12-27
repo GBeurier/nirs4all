@@ -9,6 +9,7 @@ import zipfile
 from pathlib import Path
 
 from nirs4all_core._tuning import generate, load_tuning, tune
+from test_workflow_native import fixture
 
 
 @unittest.skipUnless(os.environ.get("NIRS4ALL_CORE_CLI"), "requires the native Core CLI")
@@ -27,11 +28,10 @@ class GenerationTest(unittest.TestCase):
             generate(choices, strategy="random", count=4, constraints=constraints)
 
 
-@unittest.skipUnless(os.environ.get("NIRS4ALL_TUNING_DATASET") and os.environ.get("N4M_LIBRARY_PATH"),
-                     "requires a native dense dataset and Methods runtime")
+@unittest.skipUnless(os.environ.get("N4M_LIBRARY_PATH"), "requires the Methods runtime")
 class TuningTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.data = json.loads(Path(os.environ["NIRS4ALL_TUNING_DATASET"]).read_text())
+        self.data = fixture()
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.path = Path(self.temporary.name)

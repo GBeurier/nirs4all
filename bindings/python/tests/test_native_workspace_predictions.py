@@ -4,9 +4,10 @@ import json
 import os
 
 import pytest
-from nirs4all_core import native_workspace, open_workspace
+from nirs4all_core import SklearnHost, native_workspace, open_workspace, run_pipeline
 from nirs4all_core._results import save_experiment
 from nirs4all_core._workflow import run
+from test_run_result import data
 from test_workflow_native import fixture
 
 pytestmark = pytest.mark.skipif(
@@ -144,27 +145,18 @@ def test_query_refuses_cursor_drift_and_corruption(tmp_path):
 
 
 def test_pages_preserve_scalar_sdk_host_predictions(tmp_path):
-    sdk = pytest.importorskip("nirs4all")
-    np = pytest.importorskip("numpy")
     from sklearn.linear_model import Ridge
     from sklearn.model_selection import KFold
     from sklearn.preprocessing import StandardScaler
 
     workspace = tmp_path / "workspace"
-    native_workspace(workspace, "create", project_id="sdk-predictions")
-    x = np.random.default_rng(42).normal(size=(24, 3)).astype(np.float32)
-    y = (x[:, 0] + x[:, 1] ** 2).astype(np.float32)
-    with sdk.run(
-        [StandardScaler(), KFold(3), Ridge()],
-        (x, y, {"train": 18}),
-        workspace_path=workspace,
-        engine="dag-ml",
-        save_artifacts=True,
-        save_charts=False,
-        verbose=0,
-    ) as result:
-        metadata, = result.per_dataset.values()
-        run_id = metadata["run_id"]
+    record = data()
+    record["fold_ids"] = [None] * 24
+    train = [i for i, name in enumerate(record["dataset"]["partitions"]["values"]) if name == "train"]
+    y = [record["dataset"]["y"]["values"][i] for i in train]
+    run_pipeline(record, [StandardScaler(), KFold(3), Ridge()], host=SklearnHost(), workspace=workspace)
+    (entry,) = native_workspace(workspace, "list", read_only=True)["result"]["runs"]
+    run_id = entry["run_id"]
 
     stored = native_workspace(workspace, "query", read_only=True, run_id=run_id)
     expected = stored["result"]["predictions"]
@@ -174,19 +166,18 @@ def test_pages_preserve_scalar_sdk_host_predictions(tmp_path):
         assert summary["cv_fold_count"] == 3
         by_scope = {(r["partition"], r["fold_id"]): r for r in expected}
         for partition in ("train", "val", "test"):
-            fold_scores = [by_scope[partition, str(i)]["scores"][partition]["rmse"] for i in range(3)]
+            fold_scores = [by_scope[partition, f"fold{i}"]["scores"][partition]["rmse"] for i in range(3)]
             assert summary["cv_scores"][partition]["rmse"] == pytest.approx(sum(fold_scores) / 3)
         assert summary["final_scores"]["test"] == by_scope["test", "final"]["scores"]["test"]
         assert "val" not in summary["final_scores"]
     first_validation_index = next(
-        i for i, row in enumerate(expected) if (row["partition"], row["fold_id"]) == ("val", "0")
+        i for i, row in enumerate(expected) if (row["partition"], row["fold_id"]) == ("val", "fold0")
     )
     validation = expected[first_validation_index]
-    assert validation["sample_indices"] == list(range(6))
-    assert len(set(validation["sample_ids"])) == 6
-    assert validation["target_names"] == ["y"]
-    assert validation["y_true_shape"] == validation["y_pred_shape"] == [6]
-    np.testing.assert_array_equal(validation["y_true"], y[:6])
+    assert validation["sample_ids"] == [f"s{i}" for i in train[:7]]
+    assert validation["target_names"] == ["protein"]
+    assert validation["y_true_shape"] == validation["y_pred_shape"] == [7, 1]
+    assert validation["y_true"] == y[:7]
 
     page = query(workspace, [run_id], limit=first_validation_index + 1)["result"]
     rest = query(workspace, [run_id], limit=len(expected), cursor=page["next_cursor"])["result"]
@@ -200,9 +191,9 @@ def test_pages_preserve_scalar_sdk_host_predictions(tmp_path):
         [run_id],
         filters={
             "partition": "val",
-            "fold_id": "0",
+            "fold_id": "fold0",
             "sample_id": validation["sample_ids"][-1],
-            "target_name": "y",
+            "target_name": "protein",
         },
     )
     assert filtered["result"] == {"rows": [page["rows"][-1]], "next_cursor": None}

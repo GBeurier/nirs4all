@@ -53,7 +53,6 @@ scoring and replay orchestration in DAG.
 | Generic native CPU pipeline | Python `run_pipeline` / `NativePipeline`; R `nirs4all_run`; Node and MATLAB/Octave `run`, `loadModel`, `predict` | Finite raw PLS and StandardScale → Ridge regression profiles, complete multiple targets and explicit grouped folds; persisted N4ME state replays without FIT. See [native pipeline contract](native_pipeline_contract.md). |
 | Generic native browser pipeline | `run`, `loadModel`, `predict` of the JavaScript package on a page | StandardScale → Ridge with multiple regression targets and grouped folds; binary PLS-LDA label prediction. CPU/browser consumers share the exact native pipeline JSON envelope, distinct from Archive V2. See [browser pipeline contract](browser-native-pipeline.md). |
 | Native CPU multimodal workflow | Python `run_multimodal` / `NativeMultimodal`; R `nirs4all_run_multimodal`, `nirs4all_export`, `nirs4all_load_model`; Node and MATLAB/Octave `runMultimodal`, `loadModel`, `predict` | Dense identity plus native ragged summary, explicit missing-source policies, observed target masks and one regressor/classifier per target. This is separate from legacy `MultimodalPredictor`. See [native multimodal contract](native_multimodal_contract.md). |
-| Browser tuning state consumed on CPU | Python `load_browser_tuning(...).predict(...)` | Bounded SNV/Savitzky–Golay/PLS initial-full-refit package; native request/search/checkpoint validation and frozen Methods replay without FIT. CPU optimizer continuation is outside this profile. See [browser transport](WORKSPACE_BROWSER_TRANSPORT.md). |
 | CPU archive calibrated in browser | JavaScript `calibrate(cpuArchiveBytes, labelledDataset, options)` | Published dense C-native N4MM/Methods PLS Archive V2 profile with disjoint labelled calibration inputs; frozen predictor replay and DAG calibrator fitting. See [transport and calibration contract](WORKSPACE_BROWSER_TRANSPORT.md). |
 
 IO's opt-in masked matrix projection accepts multiple int64 classification
@@ -95,7 +94,7 @@ not the general SDK pipeline parser. Raw multimodal state transport is a
 separate four-source profile; it does not qualify arbitrary ragged inputs,
 missing modalities, multiple targets or portable host-model weights.
 
-Browser HPO uses its native initial-full-refit package. CPU-produced archives
+CPU-produced archives
 and browser-produced role states have different transport contracts. Consuming
 a supported CPU archive that is already calibrated is distinct from calibrating
 that CPU archive in the browser, which remains refused. These historical result views represent individual

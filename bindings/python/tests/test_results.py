@@ -14,6 +14,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from nirs4all_core._results import open_experiment, save_experiment
+from nirs4all_core._workflow import run
+from test_workflow_native import fixture
 
 
 @unittest.skipUnless(importlib.util.find_spec("dag_ml") and importlib.util.find_spec("nirs4all_core._native"),
@@ -60,6 +62,12 @@ class ExperimentTest(unittest.TestCase):
             "test_score": None, "train_score": None, "scores": {}, "metric": "rmse",
             "task_type": "regression", "target_width": 1, "target_names": ["y"],
         }
+
+    def _trained(self) -> tuple[Path, Path]:
+        """The result files and the model of one run."""
+        native, archive = self.root / "trained", self.root / "trained.n4a"
+        run(fixture(), archive=archive, results_directory=native, run_id="run:trained")
+        return native, archive
 
     def test_reopen_preserves_native_scores_and_sample_identities(self) -> None:
         experiment = save_experiment(
@@ -132,11 +140,9 @@ class ExperimentTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "manifest run_id"):
             open_experiment(saved.path)
 
-    @unittest.skipUnless(os.environ.get("NIRS4ALL_NATIVE_RESULTS_FIXTURE") and os.environ.get("NIRS4ALL_MODEL_FIXTURE"),
-                         "requires real native workflow result and selected Archive V2")
+    @unittest.skipUnless(os.environ.get("N4M_LIBRARY_PATH"), "requires the Methods runtime")
     def test_real_model_closure_and_mismatched_training_refusal(self) -> None:
-        native = Path(os.environ["NIRS4ALL_NATIVE_RESULTS_FIXTURE"])
-        archive = Path(os.environ["NIRS4ALL_MODEL_FIXTURE"])
+        native, archive = self._trained()
         manifest = json.loads((native / "manifest.json").read_text())
         saved = save_experiment(native, self.root / "model", run_id=manifest["run_id"],
                                 winner_variant_id=manifest["selected_variant_id"], model_archive=archive)
@@ -146,7 +152,7 @@ class ExperimentTest(unittest.TestCase):
         manifest["training_outcome_fingerprint"] = "f" * 64
         (altered / "manifest.json").write_text(json.dumps(manifest))
         rejected = self.root / "rejected"
-        with self.assertRaisesRegex(ValueError, "matching training outcome"):
+        with self.assertRaisesRegex(ValueError, "does not close over experiment winner"):
             save_experiment(altered, rejected, run_id=manifest["run_id"],
                             winner_variant_id=manifest["selected_variant_id"], model_archive=archive)
         self.assertFalse(rejected.exists())
@@ -161,17 +167,15 @@ class ExperimentTest(unittest.TestCase):
         other_scores = self.root / "other_scores"
         other_scores.mkdir()
         dag_ml.write_native_results_v2(other_scores, view["manifest"], view["score_set"], view["predictions"])
-        with self.assertRaisesRegex(ValueError, "scores differ"):
+        with self.assertRaisesRegex(ValueError, "does not close over experiment winner"):
             save_experiment(other_scores, self.root / "wrong_scores", run_id=manifest["run_id"],
                             winner_variant_id=manifest["selected_variant_id"], model_archive=archive)
         self.assertFalse((self.root / "wrong_scores").exists())
 
-    @unittest.skipUnless(os.environ.get("NIRS4ALL_NATIVE_RESULTS_FIXTURE") and os.environ.get("NIRS4ALL_MODEL_FIXTURE"),
-                         "requires native workflow result and selected Archive V2")
+    @unittest.skipUnless(os.environ.get("N4M_LIBRARY_PATH"), "requires the Methods runtime")
     def test_rehashed_prediction_forgery_is_refused_on_save_and_open(self) -> None:
         import dag_ml
-        native = Path(os.environ["NIRS4ALL_NATIVE_RESULTS_FIXTURE"])
-        archive = Path(os.environ["NIRS4ALL_MODEL_FIXTURE"])
+        native, archive = self._trained()
         original = dag_ml.read_native_results_v2(native)
         manifest = original["manifest"]
         for field in ("y_pred", "y_true", "sample_ids", "sample_indices", "target_names", "refit_context"):
@@ -205,12 +209,10 @@ class ExperimentTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "predictions differ"):
                     open_experiment(plain.path)
 
-    @unittest.skipUnless(os.environ.get("NIRS4ALL_NATIVE_RESULTS_FIXTURE") and os.environ.get("NIRS4ALL_MODEL_FIXTURE"),
-                         "requires native model closure")
+    @unittest.skipUnless(os.environ.get("N4M_LIBRARY_PATH"), "requires the Methods runtime")
     def test_changed_copy_is_verified_before_publication(self) -> None:
         import dag_ml
-        native = Path(os.environ["NIRS4ALL_NATIVE_RESULTS_FIXTURE"])
-        archive = Path(os.environ["NIRS4ALL_MODEL_FIXTURE"])
+        native, archive = self._trained()
         forged = dag_ml.read_native_results_v2(native)
         forged["predictions"][0]["y_pred"][0] += 1000.0
         modified = self.root / "modified-copy"

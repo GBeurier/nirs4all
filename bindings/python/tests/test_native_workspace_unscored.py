@@ -5,73 +5,110 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import dag_ml
 import pytest
-from nirs4all_core import native_workspace, open_workspace, save_experiment
+from nirs4all_core import (
+    RunResult,
+    native_workspace,
+    open_workspace,
+    run_pipeline,
+    save_experiment,
+)
+from test_run_result import data
 
 pytestmark = pytest.mark.skipif(
-    not os.environ.get("NIRS4ALL_CORE_CLI"), reason="native CLI required"
+    not os.environ.get("NIRS4ALL_CORE_CLI") or not os.environ.get("N4M_LIBRARY_PATH"),
+    reason="native CLI and Methods required",
 )
+
+
+def _ridge(alpha=1.0):
+    return {"model": {"class": "n4m:models.regularized.ridge", "params": {"alpha": alpha}}}
+
+
+def _results(root, steps, *, test_rows=True, **options):
+    """The result files of a run on 24 rows, 4 of them test rows unless there are none."""
+    record = data()
+    record["fold_ids"] = [None] * 24
+    if not test_rows:
+        record["dataset"]["partitions"]["values"] = ["train"] * 24
+    recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": {"root_seed": 5, "pipeline": steps}, **options}
+    return Path(RunResult(run_pipeline(record, recipe)).save(root / "run")["path"]) / "results"
+
+
+def _digest(artifact):
+    return hashlib.sha256((artifact / "experiment.json").read_bytes()).hexdigest()
+
+
+def _host_state(workspace, root, results, producer):
+    """Declare in the results the model of a host, and return its bytes."""
+    state = b"the model of a host"
+    program = root / "controller"
+    program.write_bytes(state)
+    installation = {
+        "runtime": "python",
+        "executable": os.path.realpath(sys.executable),
+        "components": [{"id": "controller", "path": str(program)}],
+    }
+    lock = native_workspace(workspace, "runtime_inventory", installation=installation)["result"]
+    manifest = json.loads((results / "manifest.json").read_bytes())
+    manifest["host_refit"] = {
+        "sha256": hashlib.sha256(state).hexdigest(),
+        "codec": "fixture",
+        "controller_id": "fixture:controller",
+        "controller_version": "1.0.0",
+        "requirement": {"node": producer, "runtime": "python", "lock_sha256": lock["lock_sha256"]},
+    }
+    (results / "manifest.json").write_text(json.dumps(manifest))
+    return state
 
 
 @pytest.fixture(scope="module", params=[False, True], ids=["results-only", "retained"])
 def experiment(request, tmp_path_factory):
-    sdk = pytest.importorskip("nirs4all")
-    np = pytest.importorskip("numpy")
-    from sklearn.linear_model import Ridge
-    from sklearn.model_selection import KFold
-
     root = tmp_path_factory.mktemp("unscored-experiment")
     original, artifact = root / "original", root / "experiment"
-    native_workspace(original, "create", project_id="unscored-original")
-    rng = np.random.default_rng(42)
-    X = rng.normal(size=(24, 3)).astype(np.float32)
-    y = (X[:, 0] + X[:, 1] ** 2).astype(np.float32)
-    inference = np.array([[2.0, -0.5, 1.0], [-4.0, 0.25, 3.0]], dtype=np.float32)
-    points = Ridge().fit(X[:18], y[:18]).predict(inference).reshape(-1, 1).tolist()
-    with sdk.run(
-        [KFold(3), Ridge()],
-        (X, y, {"train": 18}),
-        workspace_path=original,
-        engine="dag-ml",
-        save_artifacts=request.param,
-        save_charts=False,
-        verbose=0,
-    ):
-        (entry,) = native_workspace(original, "list", read_only=True)["result"]["runs"]
-    run_id = entry["run_id"]
+    workspace_id = native_workspace(original, "create", project_id="unscored-original")["workspace_id"]
+    results = _results(root, [{"split": "kfold", "params": {"n_splits": 3}}, _ridge()])
+    view = dag_ml.read_native_results_v2(results)
+    run_id = view["manifest"]["run_id"]
+    (refit,) = [
+        row
+        for row in view["predictions"]
+        if row["partition"] == "train" and row["fold_id"] == "final"
+    ]
+    report = refit["score_links"]["train"]["report"]
+    assert report["partition"] == "final"
+    if request.param:
+        state = _host_state(original, root, results, report["producer_node"])
+    save_experiment(results, artifact, run_id=run_id, winner_variant_id=refit["variant_id"])
+    if request.param:
+        (artifact / "host_state").write_bytes(state)
+        native_workspace(original, "import_host_experiment", artifact=str(artifact), workspace_id=workspace_id)
+    else:
+        native_workspace(original, "import_experiment", artifact=str(artifact))
+    (entry,) = native_workspace(original, "list", read_only=True)["result"]["runs"]
     assert entry["model_retained"] is request.param
-    native_workspace(
-        original, "export_run", read_only=True, run_id=run_id, destination=str(artifact)
-    )
     measured = native_workspace(original, "query", read_only=True, run_id=run_id)[
         "result"
     ]["predictions"]
     summaries = native_workspace(
         original, "query_score_summaries", read_only=True, run_id=run_id
     )["result"]
-    (refit,) = [
-        row
-        for row in measured
-        if row["partition"] == "train" and row["fold_id"] == "final"
-    ]
-    report = refit["score_links"]["train"]["report"]
-    assert report["partition"] == "final" and summaries[0]["cv_fold_count"] == 3
+    assert summaries[0]["cv_fold_count"] == 3
     return {
         "artifact": str(artifact),
         "run_id": run_id,
-        "digest": hashlib.sha256(
-            (artifact / "experiment.json").read_bytes()
-        ).hexdigest(),
+        "digest": _digest(artifact),
         "retained": request.param,
         "measured": measured,
         "summaries": summaries,
         "observed_id": next(
             sample
             for row in measured
-            if row["fold_id"] == "0" and row["partition"] == "test"
+            if row["fold_id"] == "fold0" and row["partition"] == "test"
             for sample in row["sample_ids"]
         ),
         "supplement": {
@@ -80,7 +117,7 @@ def experiment(request, tmp_path_factory):
             "producer_port": report.get("producer_port"),
             "prediction": {
                 "schema_version": 1,
-                "points": points,
+                "points": [[3.25], [-0.1]],
                 "sample_labels": ["lot.Z", "Thé vert n° 8"],
                 "target_names": refit["target_names"],
             },
@@ -306,7 +343,7 @@ def _rewrite_experiment(tmp_path, experiment, view):
     return {
         **experiment,
         "artifact": str(artifact),
-        "digest": hashlib.sha256((artifact / "experiment.json").read_bytes()).hexdigest(),
+        "digest": _digest(artifact),
     }
 
 
@@ -321,8 +358,8 @@ def _without_measurement_arrays(row):
     ("fold", "omit_row", "refusal"),
     [
         ("final", False, "unscored_prediction_measurement_ids_required"),
-        ("0", False, "unscored_prediction_measurement_ids_required"),
-        ("0", True, "unscored_prediction_measurement_ids_required"),
+        ("fold0", False, "unscored_prediction_measurement_ids_required"),
+        ("fold0", True, "unscored_prediction_measurement_ids_required"),
         ("final", True, "unscored_prediction_producer_mismatch"),
     ],
 )
@@ -389,38 +426,25 @@ def test_unscored_checks_other_output_identities_when_present(tmp_path, experime
 
 
 def _run_of_a_stack_or_a_ridge(root, *, stack=True, test_rows=False, splits=3):
-    """Export a stack, or a Ridge without a refit."""
-    import nirs4all as sdk
-    import numpy as np
-    from sklearn.linear_model import Ridge
-    from sklearn.model_selection import KFold, ShuffleSplit
-
+    """Save a stack, or a Ridge without a refit."""
     root.mkdir()
-    rng = np.random.default_rng(42)
-    X = rng.normal(size=(24, 3)).astype(np.float32)
-    y = (X[:, 0] + X[:, 1] ** 2).astype(np.float32)
-    data = (X, y, {"train": 18}) if test_rows else (X, y)
-    splitter = KFold(splits) if splits > 1 else ShuffleSplit(1, test_size=0.25, random_state=0)
-    base = [{"branch": [[Ridge()], [Ridge(10.0)]]}, {"merge": "predictions"}] if stack else []
-    steps = [splitter, *base, Ridge()]
-    with sdk.run(steps, data, workspace_path=root / "original", engine="dag-ml", save_artifacts=False,
-                 save_charts=False, verbose=0, refit=stack):
-        (entry,) = native_workspace(root / "original", "list", read_only=True)["result"]["runs"]
-    run_id, artifact = entry["run_id"], root / "experiment"
-    native_workspace(root / "original", "export_run", read_only=True, run_id=run_id, destination=str(artifact))
+    split = {"split": "kfold", "params": {"n_splits": splits}}
+    if splits == 1:
+        split = {"split": "shuffle_split", "params": {"n_splits": 1, "test_size": 0.25}}
+    base = [{"branch": [[_ridge()], [_ridge(10.0)]]}, {"merge": "predictions"}] if stack else []
+    artifact = _results(root, [split, *base, _ridge()], test_rows=test_rows, refit=stack).parent
+    run_id = json.loads((artifact / "experiment.json").read_bytes())["run_id"]
     view = dag_ml.read_native_results_v2(artifact / "results")
-    folds = [row for row in view["predictions"] if row["partition"] == "val" and row["fold_id"] == "0"]
-    # The base models of the stack. The other producer is the stack, or the Ridge without a refit.
-    base_nodes = {r["producer_node"] for r in view["score_set"]["reports"] if r["producer_node"].startswith("branch:")}
-    (row,) = [row for row in folds if row["score_links"]["val"]["report"]["producer_node"] not in base_nodes]
+    folds = [row for row in view["predictions"] if row["partition"] == "val" and row["fold_id"] == "fold0"]
+    # The last producer is the final model of the stack, or the Ridge without a refit.
+    row = max(folds, key=lambda row: row["score_links"]["val"]["report"]["producer_node"])
     report = row["score_links"]["val"]["report"]
     return {
         "artifact": str(artifact),
         "run_id": run_id,
-        "digest": hashlib.sha256((artifact / "experiment.json").read_bytes()).hexdigest(),
+        "digest": _digest(artifact),
         "retained": False,
         "variant_id": row["variant_id"],
-        "base_nodes": sorted(base_nodes),
         "observed_id": row["sample_ids"][0],
         "supplement": {
             "prediction_id": "unscored.stack",
@@ -432,10 +456,35 @@ def _run_of_a_stack_or_a_ridge(root, *, stack=True, test_rows=False, splits=3):
     }
 
 
+def _without_the_refit_on_the_training_rows(tmp_path, experiment):
+    """The same results, from a host that does not score the final model on the rows it learned from."""
+    view, node = dag_ml.read_native_results_v2(Path(experiment["artifact"]) / "results"), experiment["supplement"]["producer_node"]
+
+    def kept(report):
+        return report["producer_node"] != node or report["partition"] != "final"
+
+    view["predictions"] = [
+        row for row in view["predictions"]
+        if row["fold_id"] != "final" or row["partition"] != "train" or kept(row["score_links"]["train"]["report"])
+    ]
+    for row in view["predictions"]:
+        links = row["score_links"]
+        for name in [name for name, link in links.items() if link and not kept(link["report"])]:
+            links[name] = row[f"{name}_score"] = None
+            del row["scores"][name]
+    scores = view["score_set"]
+    scores["reports"] = [report for report in scores["reports"] if kept(report)]
+    canonical = json.dumps(scores, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    view["manifest"]["score_set_hash"] = hashlib.sha256(canonical.encode()).hexdigest()
+    return _rewrite_experiment(tmp_path, experiment, view)
+
+
+@pytest.mark.parametrize("scored", [True, False], ids=["scored-refit", "unscored-refit"])
 @pytest.mark.parametrize("case", [{"test_rows": True}, {}, {"splits": 1}], ids=["test-rows", "folds-only", "single-split"])
-def test_a_stack_with_a_missing_target_is_stored(tmp_path, case):
-    pytest.importorskip("nirs4all")
+def test_a_stack_with_a_missing_target_is_stored(tmp_path, case, scored):
     experiment = _run_of_a_stack_or_a_ridge(tmp_path / "run", **case)
+    if not scored:
+        experiment = _without_the_refit_on_the_training_rows(tmp_path, experiment)
     supplement, project = experiment["supplement"], _project(tmp_path)
     before = _list(project)
 
@@ -445,8 +494,7 @@ def test_a_stack_with_a_missing_target_is_stored(tmp_path, case):
         assert _list(project) == before
 
     points = supplement["prediction"]
-    for node in ("model:other", *experiment["base_nodes"]):
-        refused({**supplement, "producer_node": node}, "unscored_prediction_producer_mismatch")
+    refused({**supplement, "producer_node": "model:other"}, "unscored_prediction_producer_mismatch")
     refused({**supplement, "producer_port": "other:port"}, "unscored_prediction_producer_mismatch")
     refused({**supplement, "prediction": {**points, "sample_labels": [experiment["observed_id"]]}},
             "unscored_prediction_sample_overlap")
@@ -454,6 +502,8 @@ def test_a_stack_with_a_missing_target_is_stored(tmp_path, case):
             "unscored_prediction_target_mismatch")
 
     assert _import(project, experiment, supplement)["revision"] == 1
+    summaries = native_workspace(project, "query_score_summaries", read_only=True, run_id=experiment["run_id"])["result"]
+    assert [summary["cv_fold_count"] for summary in summaries] == [case.get("splits", 3)] * 3
     (stored,) = _list(project)["result"]["predictions"]
     assert stored["experiment_output"]["producer_node"] == supplement["producer_node"]
     read = native_workspace(project, "read_prediction", read_only=True, prediction_id="unscored.stack")["result"]
@@ -462,7 +512,6 @@ def test_a_stack_with_a_missing_target_is_stored(tmp_path, case):
 
 
 def test_a_run_without_a_refit_has_no_final_output_to_store(tmp_path):
-    pytest.importorskip("nirs4all")
     experiment = _run_of_a_stack_or_a_ridge(tmp_path / "run", stack=False)
     project = _project(tmp_path)
     before = _list(project)

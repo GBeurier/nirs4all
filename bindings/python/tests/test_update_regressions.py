@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from nirs4all_core._conformal import CalibratedWorkflow, export_calibrated
 from nirs4all_core._tuning import TuningResult, generate
+from test_workflow_native import fixture
 
 
 class CalibratedExportTest(unittest.TestCase):
@@ -58,11 +59,10 @@ class InstalledNativeTest(unittest.TestCase):
                 model.export(target)
             self.assertFalse(target.exists())
 
-    @unittest.skipUnless(os.environ.get('NIRS4ALL_TUNING_DATASET') and os.environ.get('N4M_LIBRARY_PATH'),
-                         'native dataset and Methods runtime required')
+    @unittest.skipUnless(os.environ.get('N4M_LIBRARY_PATH'), 'Methods runtime required')
     def test_tuned_winner_calibrates_and_replays_frozen_uncertainty(self):
         from nirs4all_core import tune, calibrate, predict_calibrated, robustness
-        training = json.loads(Path(os.environ['NIRS4ALL_TUNING_DATASET']).read_text())
+        training = fixture()
         heldout = json.loads(json.dumps(training))
         ids = ['cal.' + sample for sample in training['dataset']['sample_ids']]
         heldout['origin_ids'] = ids
