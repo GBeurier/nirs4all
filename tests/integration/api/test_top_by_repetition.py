@@ -12,6 +12,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.workspace import open_workspace
 
 SPECIMENS, SCANS, TRAIN_ROWS = 14, 3, 30
 
@@ -51,6 +52,15 @@ def test_top_aggregate_scores_specimens(scans: tuple[Any, np.ndarray, np.ndarray
     top = _top(result, by_repetition="sid", repetition_method=method)
     assert len(np.ravel(top["y_pred"])) == len(truth)
     assert top["test_score"] == pytest.approx(expected, abs=1e-6)
+
+
+def test_the_declared_column_needs_no_name(scans: tuple[Any, np.ndarray, np.ndarray]) -> None:
+    result, truth, prediction = scans
+    with open_workspace(result.artifacts_path) as workspace:
+        for answer in (result, workspace.predictions()):
+            top = _top(answer, by_repetition=True)
+            assert len(np.ravel(top["y_pred"])) == len(truth)
+            assert top["test_score"] == pytest.approx(_rmse(truth.mean(axis=1), prediction.mean(axis=1)), abs=1e-6)
 
 
 def test_top_without_aggregation_scores_scans(scans: tuple[Any, np.ndarray, np.ndarray]) -> None:
