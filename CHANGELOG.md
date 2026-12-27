@@ -2,6 +2,9 @@
 
 ## [0.11.0] - Unreleased
 
+- The shared scenarios now check residual models and grouped topology searches in all five SDKs, and repeated
+  cross-validation and aggregation of scans from arrays in Rust.
+
 - **Two float64 targets with another value are two targets for `best`, `top`, `compare`, `score_summary` and `report`.** 99,999,992 beside
   99,999,995 gave a winner, because float32 has all values of the first target. A run now records the type of its target in
   `target_dtype`, and only a target that the user gave in float32 is compared as float32.
