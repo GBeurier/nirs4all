@@ -108,6 +108,7 @@ def test_test_rows_change_no_trial():
         options = {"engine": engine, "n_trials": 12, "model_params": {"alpha": (0.01, 10.0)}}
         (_, one), (_, other) = searched(Ridge(), options), searched(Ridge(), options, record=record)
         for search in [*one, *other]:
+            del search["run_id"]
             for trial in search["trials"]:
                 del trial["elapsed_ns"]
         assert one == other
