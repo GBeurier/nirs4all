@@ -312,10 +312,10 @@ the result is null and the revision identifies the run entry.
 The same requests accept `unscored_prediction`, for rows whose target is
 missing. It names the output of the refitted model by `producer_node` and
 `producer_port`. Core refuses another output, a run without a refit, and a
-sample that a stored row already names. DAG-ML does not score the refit of
-a stack on its training rows. With a single split, the fold rows name only
-some of the training samples, so Core cannot detect an overlap with the
-others.
+sample that a stored row already names. When the results have no row of the
+refitted model on its training rows, the fold rows stand in. With a single
+split, they name only some of the training samples, so Core cannot detect an
+overlap with the others.
 
 Use Core 0.11 or later for a new project or a project containing host
 records. The private catalog layout in new projects permits a run and a

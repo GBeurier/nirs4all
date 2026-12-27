@@ -143,7 +143,7 @@ Dynamic tests that use the native library need a regular, non-symlink file:
 lib=/path/to/libn4m.so.2.32.0
 NIRS4ALL_METHODS_LIB=$lib N4M_LIBRARY_PATH=$lib N4M_LIB_PATH=$lib \
 N4M_EXPECTED_LIBRARY_SHA256=$(sha256sum "$lib" | cut -d' ' -f1) \
-NIRS4ALL_CORE_REQUIRE_METHODS_PARITY=1 CORE_F10_EXECUTION_SCRATCH=$(mktemp -d) \
+NIRS4ALL_CORE_REQUIRE_METHODS_PARITY=1 \
   cargo test -p nirs4all --no-default-features --features methods-dynamic
 ```
 

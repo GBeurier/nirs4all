@@ -377,9 +377,7 @@ cargo +1.88 --config "$CORE_COHORT_CONFIG" test --locked --offline --workspace -
 cargo +1.88 --config "$CORE_COHORT_CONFIG" check --locked --offline --manifest-path bindings/wasm-native/Cargo.toml --target wasm32-unknown-unknown --lib
 ```
 
-`CORE_F10_EXECUTION_SCRATCH` is mandatory for process evidence. Keep TMPDIR
-within controller-admitted scratch when executing the existing runtime snapshot
-mechanism. G1–G5, the 17 owner checks, all 13 reviewed adversarial controls,
+G1–G5, the 17 owner checks, all 13 reviewed adversarial controls,
 native F64/mask captures, independent scientific references, selector-family
 qualification, direct-owner replay comparison, byte-identical legacy transport,
 package inclusion, and independent Core/DAG WORK remain mandatory controller

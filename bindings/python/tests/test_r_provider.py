@@ -79,7 +79,7 @@ def test_wrong_distribution_never_starts_r(tmp_path: Path):
 
 @pytest.mark.skipif(
     os.environ.get("NIRS4ALL_TEST_R_PROVIDER") != "1",
-    reason="requires an explicitly approved private R distribution and lock",
+    reason="needs NIRS4ALL_TEST_R_PROVIDER=1, NIRS4ALL_R_BUNDLE (a folder with its own R) and NIRS4ALL_R_LOCK",
 )
 def test_private_library_restore(tmp_path: Path):
     bundle = Path(os.environ["NIRS4ALL_R_BUNDLE"])
