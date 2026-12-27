@@ -73,7 +73,8 @@ def run_on_core(
     beside = {"name": name, "random_state": random_state, "refit": refit, "selection": options.pop("selection", None)}
     computing = {key: options.pop(key, None) for key in ("n_jobs", "checkpoint", "progress")}
     if asked := [option for option, value in options.items() if value is not None]:
-        raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run`.")
+        files = " Call `nirs4all.core.logging.configure_logging(log_file=\"run.log\")` before the runs." if asked[0].startswith("log_") else ""
+        raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run`.{files}")
     search = None
     if any(isinstance(data, DataProvider) and data._generate_view is not None for data in datasets):
         raise UnsupportedRecipe("Core reads the rows that a `DataProvider` makes once, and not other rows in each fold: remove `generate_view`.")
