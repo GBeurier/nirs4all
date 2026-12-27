@@ -5,7 +5,10 @@ import datetime
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
 
+import nirs4all
 from nirs4all.api.core_run import record_of
 from nirs4all.data import SignalType, SpectroDataset, detect_signal_type, normalize_signal_type
 
@@ -303,6 +306,23 @@ def test_the_record_has_what_the_view_shows(dataset):
     assert record["independent_unit_ids"] == ["A", "A", "B", "B", "C", "D"]
     with pytest.raises(ValueError, match="Unknown metadata column 'farm' for the independent units"):
         dataset.set_independent_unit_ids("farm")
+
+
+def test_a_subclass_gives_its_own_targets_to_a_run():
+    class InPercent(SpectroDataset):
+        def y(self, selector=None, include_augmented=True):
+            return 100 * super().y(selector, include_augmented)
+
+    x, y = np.random.default_rng(1).normal(size=(20, 3)), np.arange(20) / 20
+    data = InPercent("wheat")
+    data.add_samples(x, {"partition": "train"})
+    data.add_targets(y)
+    result = nirs4all.run([KFold(2), Ridge()], data, save_artifacts=False)
+    row, = result.filter(partition="val", fold_id="avg")
+    np.testing.assert_allclose(np.ravel(row["y_true"]), 100 * y[row["sample_indices"]])
+    train, held = next(KFold(2).split(x))
+    first, = result.filter(partition="val", fold_id="fold0")
+    np.testing.assert_allclose(np.ravel(first["y_pred"]), Ridge().fit(x[train], 100 * y[train]).predict(x[held])[np.argsort(np.argsort(first["sample_indices"]))])
 
 
 def test_repetitions_and_identities(dataset):
