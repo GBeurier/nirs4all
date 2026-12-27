@@ -1,9 +1,9 @@
 // Both real WASM hosts run the same actions, fit traps and refusal probes.
-export async function exchange(job, { methods, adapter, actions, loadArchiveV2Native, read, writeArchive }) {
+export async function exchange(job, { methods, actions, loadArchiveV2Native, read, writeArchive }) {
   const { inspectN4aBytes, predictN4aNative, produceN4aNative, retrainN4aNative } = actions;
   const text = path => new TextDecoder('utf-8', { fatal: true }).decode(read(path));
 
-  const runtime = { methods, estimatorAdapter: adapter };
+  const runtime = { methods };
 
   // Replay must never fit: any native FIT entry point aborts the call.
   async function noFit(action) {

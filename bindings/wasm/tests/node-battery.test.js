@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { produceN4aNative, runBrowserPipeline } from '../src/index.js';
+import * as n4a from '../src/index.js';
 import { batteryRuntime } from './node-battery-runtime.mjs';
 import { differences, directCalls, fixture, pack, pipelineCase, read, record, reported } from './node-battery-cases.mjs';
 
@@ -24,10 +24,12 @@ const cases = (declaration?.nodes ?? []).flatMap((node) => node.cases.map((item)
 const toleranceOf = (item) => host.tolerances[item.id] ?? host.tolerances[`role:${item.role}`];
 const outcomes = new Map();
 let runtime, direct, directory;
+const trained = async (record, recipe, { operands, predictionNames } = {}) => n4a.run(recipe, await n4a.dataset(record, undefined, { operands }), { predictionNames });
 
 before(async () => {
   if (skip) return;
   runtime = await batteryRuntime();
+  n4a.useWasm({ methods: runtime.methods });
   direct = directCalls(runtime.methods, downstream);
   directory = mkdtempSync(join(tmpdir(), 'node-battery-'));
 });
@@ -58,7 +60,7 @@ async function runCase({ node, item }, prefix) {
   const { recipe, options } = pipelineCase(node, item, downstream), training = record(item, 'train');
   let model;
   try {
-    model = await runBrowserPipeline(training, { ...runtime, ...options, pipeline: recipe });
+    model = await trained(training, recipe, options);
   } catch (error) {
     const same = refused && message(error).includes(item.direct.detail);
     return same ? { refused: true } : { stage: 'pipeline', message: message(error) };
@@ -71,10 +73,10 @@ async function runCase({ node, item }, prefix) {
   const failure = compare('pipeline', oof, expected.oof, tolerance);
   writeFileSync(`${prefix}.test.json`, JSON.stringify(record(item, 'test')));
   if (model.blocks) writeFileSync(`${prefix}.fitted.json`, JSON.stringify(model.blocks.at(-1).fitted));
-  else writeFileSync(`${prefix}.pipeline.json`, model.export());
+  else writeFileSync(`${prefix}.pipeline.json`, n4a.nativeJSON(model));
   let archive;
   try {
-    const { archiveBytes } = await produceN4aNative(new TextEncoder().encode(JSON.stringify(training)),
+    const { archiveBytes } = await n4a.produceN4aNative(new TextEncoder().encode(JSON.stringify(training)),
       { ...runtime, recipe, sourceId: 'spectra', predictionNames: options.predictionNames });
     writeFileSync(`${prefix}.n4a`, archiveBytes);
   } catch (error) { archive = message(error); }
@@ -141,7 +143,7 @@ test('Methods names the missing input or parameter of each node', { skip }, () =
 test('the comparison detects a leak, shuffled rows, another parameter and another state', { skip }, async () => {
   const node = declaration.nodes.find(({ id }) => id === 'models.pls.pls_regression'), [item] = node.cases;
   const expected = direct(node, item), { recipe } = pipelineCase(node, item, downstream);
-  const model = await runBrowserPipeline(record(item, 'train'), { ...runtime, pipeline: recipe });
+  const model = await trained(record(item, 'train'), recipe);
   const { oof } = reported(model), all = fixture(item.fixture).train.length;
   assert.deepEqual(differences(oof, expected.oof), []);
   assert.equal(differences(oof, direct(node, item, { leak: true }).oof).length, all);
@@ -149,7 +151,7 @@ test('the comparison detects a leak, shuffled rows, another parameter and anothe
   assert.equal(differences(Object.fromEntries(shifted), expected.oof).length, all);
   const other = direct(node, item, { change: { n_components: 1 } });
   assert.equal(differences(oof, other.oof).length, all);
-  const [block] = (await model.predict(record(item, 'test'), runtime)).outputs[0].predictions;
+  const [block] = (await n4a.predict(model, record(item, 'test'))).outputs[0].predictions;
   const replay = Object.fromEntries(block.sample_ids.map((id, i) => [id, block.values[i]]));
   assert.deepEqual(differences(replay, expected.test), []);
   assert.equal(differences(replay, other.test).length, Object.keys(replay).length);

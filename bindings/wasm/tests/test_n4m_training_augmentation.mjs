@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { requireMethodsArtifact } from './methods-artifact.js';
-import { runBrowserPipeline } from 'nirs4all';
+import { run, useWasm } from '../src/index.js';
 import { Dataset } from '@nirs4all/io-wasm/public-dataset';
 
 test('Execute fold-local Methods augmentation through the WASM DAG scheduler.', async (t) => {
@@ -27,7 +27,6 @@ test('Execute fold-local Methods augmentation through the WASM DAG scheduler.', 
   );
   const { sample_ids: sampleIds, x: X, y: Y } = shared;
   const targetNames = ['y'],
-    sourceId = 'spectra',
     seed = 19;
   const index = new Map(sampleIds.map((id, i) => [id, i]));
   const dense = (values) => ({
@@ -59,13 +58,8 @@ test('Execute fold-local Methods augmentation through the WASM DAG scheduler.', 
     candidates: [{}],
   };
   const modelParams = shared.learner.params;
-  const result = await runBrowserPipeline(input, {
-    methods,
-    pipeline,
-    sourceId,
-    seed,
-    onTrainingAugmentation: (r) => receipts.push(r),
-  });
+  useWasm({ methods, onTrainingAugmentation: (r) => receipts.push(r) });
+  const result = await run({ ...pipeline, seed }, input);
   const oof = result.outcome.oof_averages[0].predictions;
   const predictions = new Map(oof.unit_ids.map(({ id }, i) => [id, oof.values[i]]));
   assert.equal(receipts.length, 4);

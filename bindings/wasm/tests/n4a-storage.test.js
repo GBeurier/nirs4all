@@ -313,7 +313,6 @@ test('readable is not executable: the native predict plan refuses the host entry
 // Counts every touch of the Methods/DAG-ML side. A refusal must leave it empty.
 function stubRuntime() {
   const calls = [];
-  class Controller { constructor() { calls.push('controller.new'); } }
   return {
     calls,
     options: {
@@ -322,11 +321,10 @@ function stubRuntime() {
         execute_training_json() { calls.push('dag.execute'); },
         replay_training_package_json() { calls.push('dag.replay'); },
       },
-      estimatorAdapter: { N4mWasmEstimatorControllers: Controller },
     },
   };
 }
-const RUNTIME_TEXT = /not installed|runtime is unavailable|does not expose the canonical/;
+const RUNTIME_TEXT = /not installed|runtime is unavailable/;
 
 test('public predictN4aNative refuses the opaque host container before loading Methods', async () => {
   const fixture = loadFixture();
@@ -369,11 +367,11 @@ test('public retrainN4aNative refuses the opaque host container before loading M
 const dataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 async function loadWithFakeBridge() {
   const original = fs.readFileSync(new URL('../src/n4a.js', import.meta.url), 'utf8');
-  const bridge = "from './archive-v2.js'", index = "from './index.js'";
+  const bridge = "from './archive-v2.js'", index = "from './page.js'";
   assert.ok(original.includes(bridge) && original.includes(index), 'n4a.js imports changed; update this harness');
   const source = original
     .replace(bridge, `from '${dataUrl('export const loadArchiveV2Native = async () => globalThis.__n4aFake.native;')}'`)
-    .replace(index, `from '${dataUrl('export const loadDagMlWasm = async () => globalThis.__n4aFake.dag; export const loadMethodsWasm = async () => globalThis.__n4aFake.methods;')}'`);
+    .replace(index, `from '${dataUrl('export const methodsHost = () => globalThis.__n4aFake.methods.loadModule();')}'`);
   return import(dataUrl(source));
 }
 
@@ -398,7 +396,7 @@ async function withFakeBridge(setup, action) {
   globalThis.__n4aFake = fake;
   try {
     const n4a = await loadWithFakeBridge();
-    return await action(n4a, log, { estimatorAdapter: { N4mWasmEstimatorControllers: class {} } });
+    return await action(n4a, log);
   } finally {
     if (previous === undefined) delete globalThis.__n4aFake; else globalThis.__n4aFake = previous;
   }
@@ -408,18 +406,13 @@ const PREDICT = { entrypoint: 'e', sourceId: 's' };
 const BYTES = new Uint8Array([1]);
 
 test('the predict plan is built before the runtime loads and is freed when the runtime rejects', async () => {
-  // dagMl lacks the DAG entry points, so runtime() rejects after Methods loaded.
-  await withFakeBridge({}, async (n4a, log, runtime) => {
-    await assert.rejects(n4a.predictN4aNative(BYTES, { ...PREDICT, ...runtime }), /does not expose the canonical/);
-    assert.deepEqual(log, ['plan.new', 'methods.loadModule', 'plan.free']);
-  });
-  await withFakeBridge({ loadFails: true }, async (n4a, log, runtime) => {
-    await assert.rejects(n4a.predictN4aNative(BYTES, { ...PREDICT, ...runtime }), /methods load failed/);
+  await withFakeBridge({ loadFails: true }, async (n4a, log) => {
+    await assert.rejects(n4a.predictN4aNative(BYTES, PREDICT), /methods load failed/);
     assert.deepEqual(log, ['plan.new', 'methods.loadModule', 'plan.free']);
   });
   // A Core refusal ends the call before any runtime object is touched, and surfaces as an Error.
-  await withFakeBridge({ core: { refuse: true } }, async (n4a, log, runtime) => {
-    await assert.rejects(n4a.predictN4aNative(BYTES, { ...PREDICT, ...runtime }), (error) => {
+  await withFakeBridge({ core: { refuse: true } }, async (n4a, log) => {
+    await assert.rejects(n4a.predictN4aNative(BYTES, PREDICT), (error) => {
       assert.ok(error instanceof Error);
       assert.match(error.message, /fake owner refusal/);
       return true;
@@ -429,16 +422,12 @@ test('the predict plan is built before the runtime loads and is freed when the r
 });
 
 test('the retrain facts are read before the runtime loads and are freed when the runtime rejects', async () => {
-  await withFakeBridge({}, async (n4a, log, runtime) => {
-    await assert.rejects(n4a.retrainN4aNative(BYTES, BYTES, runtime), /does not expose the canonical/);
-    assert.deepEqual(log, ['facts.new', 'methods.loadModule', 'facts.free'], 'the facts are never planned without a runtime');
-  });
-  await withFakeBridge({ loadFails: true }, async (n4a, log, runtime) => {
-    await assert.rejects(n4a.retrainN4aNative(BYTES, BYTES, runtime), /methods load failed/);
+  await withFakeBridge({ loadFails: true }, async (n4a, log) => {
+    await assert.rejects(n4a.retrainN4aNative(BYTES, BYTES), /methods load failed/);
     assert.deepEqual(log, ['facts.new', 'methods.loadModule', 'facts.free']);
   });
-  await withFakeBridge({ core: { refuse: true } }, async (n4a, log, runtime) => {
-    await assert.rejects(n4a.retrainN4aNative(BYTES, BYTES, runtime), /fake owner refusal/);
+  await withFakeBridge({ core: { refuse: true } }, async (n4a, log) => {
+    await assert.rejects(n4a.retrainN4aNative(BYTES, BYTES), /fake owner refusal/);
     assert.deepEqual(log, ['facts.new']);
   });
 });

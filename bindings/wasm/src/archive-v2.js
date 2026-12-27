@@ -1,6 +1,5 @@
-import { loadMethodsWasm } from './index.js';
+import { loadMethodsWasm } from './upstreams.js';
 import { numericCells } from './host-options.js';
-import { nativeResultView } from './result-view.js';
 
 let archiveNativePromise = null;
 
@@ -67,70 +66,6 @@ export async function readPortableArchiveV2(archiveBytes, options = {}) {
   } finally {
     archive.free();
   }
-}
-
-/** Reports and predictions of the training outcome that an archive retains. */
-export async function archivedResultView(archiveBytes) {
-  const { trainingOutcome } = await readPortableArchiveV2(archiveBytes);
-  return nativeResultView(new TextDecoder('utf-8', { fatal: true }).decode(trainingOutcome), await loadArchiveV2Native());
-}
-
-/**
- * Build a NEW native Package V2 container (owner-neutral Core V1 bytes) from the
- * exact TrainingOutcome and PortablePredictorPackage V2 JSON bytes. Core builds
- * the native scientific closure through DAG-ML.
- */
-export async function writeNativePredictorPackage(containerId, outcomeBytes, packageBytes, options = {}) {
-  const native = await loadArchiveV2Native();
-  if (typeof native?.write_native_predictor_package_bytes !== 'function') {
-    throw new TypeError('Core lacks the native Package V2 writer bridge.');
-  }
-  return native.write_native_predictor_package_bytes(
-    containerIdText(containerId),
-    bytesView(outcomeBytes, 'TrainingOutcome JSON'),
-    bytesView(packageBytes, 'Package V2 JSON'),
-    budgetOption(options),
-  );
-}
-
-/**
- * Calibrate by immutable-base carry: Core admits `calibrate-external` on the verified original
- * container `baseBytes` (the optional `entrypoint` names a calibration entrypoint, never a predict
- * one; omitted, Core selects the unique calibration operation), keeps every unrelated byte,
- * identity, link and entrypoint, and refuses rebinding of a retained reference or any fitted-state
- * change. `outcomeBytes`/`packageBytes` are the exact UTF-8 JSON of the calibrated outcome and package.
- * Never a fresh writer.
- */
-export async function calibrateNativePackage(baseBytes, outcomeBytes, packageBytes, containerId, options = {}) {
-  const native = await loadArchiveV2Native();
-  if (typeof native?.calibrate_native_package_bytes !== 'function') {
-    throw new TypeError('Core lacks the native package calibration carry bridge.');
-  }
-  return native.calibrate_native_package_bytes(
-    bytesView(baseBytes, 'base native package container'),
-    entrypointOption(options),
-    bytesView(outcomeBytes, 'calibrated TrainingOutcome JSON'),
-    bytesView(packageBytes, 'calibrated Package V2 JSON'),
-    containerIdText(containerId),
-    budgetOption(options),
-  );
-}
-
-/**
- * Build a NEW native Package V3 container (storage and inspection only; WASM
- * execution of Package V3 is refused) from the exact PortableRefitPackage V3 JSON
- * bytes. No parent outcome, refit-of link or score is invented.
- */
-export async function writeNativeRefitPackage(containerId, packageBytes, options = {}) {
-  const native = await loadArchiveV2Native();
-  if (typeof native?.write_native_refit_package_bytes !== 'function') {
-    throw new TypeError('Core lacks the native Package V3 writer bridge.');
-  }
-  return native.write_native_refit_package_bytes(
-    containerIdText(containerId),
-    bytesView(packageBytes, 'Package V3 JSON'),
-    budgetOption(options),
-  );
 }
 
 /**

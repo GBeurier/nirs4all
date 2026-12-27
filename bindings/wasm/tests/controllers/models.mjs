@@ -1,0 +1,53 @@
+// Models of JavaScript for the tests: plain objects, with the names that `controller` of nirs4all takes.
+const mean = (values, weights) => values.reduce((sum, value, i) => sum + value * weights[i], 0);
+
+/** One slope for each column alone, for one or several targets and with weights. */
+export const line = {
+  fit(x, y, { alpha }, { weights }) {
+    console.log('printed by a library');
+    let w = weights ?? Array(x.rows).fill(1);
+    const total = w.reduce((a, b) => a + b, 0);
+    w = Array.from(w, (value) => value / total);
+    const column = (m, c) => Array.from({ length: m.rows }, (_, row) => m.values[row * m.cols + c]);
+    const xs = Array.from({ length: x.cols }, (_, c) => column(x, c)), centers = xs.map((values) => mean(values, w));
+    return Array.from({ length: y.cols }, (_, t) => {
+      const target = column(y, t), level = mean(target, w);
+      return { level, centers, slopes: xs.map((values, c) => {
+        const moved = values.map((value) => value - centers[c]);
+        return mean(moved.map((value, i) => value * (target[i] - level)), w) / (mean(moved.map((value) => value * value), w) + alpha) / x.cols;
+      }) };
+    });
+  },
+  predict: (state, x) => Array.from({ length: x.rows }, (_, row) => state.map(({ level, centers, slopes }) =>
+    slopes.reduce((sum, slope, c) => sum + slope * (x.values[row * x.cols + c] - centers[c]), level))),
+  multiOutput: true, weights: true, params: { alpha: 1 },
+};
+
+/** Classes by the distance to their mean, with probabilities. `noise` moves the means with the seed. */
+export const nearMean = {
+  fit(x, y, { noise }, { classes, seed }) {
+    let state = seed % 2147483646 + 1;
+    const draw = () => (state = state * 16807 % 2147483647) / 2147483647;
+    return classes.map((name) => Array.from({ length: x.cols }, (_, c) => {
+      const rows = [...y.values.keys()].filter((row) => y.values[row] === name);
+      return rows.reduce((sum, row) => sum + x.values[row * x.cols + c], 0) / rows.length + noise * draw();
+    }));
+  },
+  predictProba: (means, x) => Array.from({ length: x.rows }, (_, row) => {
+    const found = means.map((center) => Math.exp(-center.reduce((sum, value, c) => sum + (x.values[row * x.cols + c] - value) ** 2, 0)));
+    return found.map((value) => value / found.reduce((a, b) => a + b, 0));
+  }),
+  task: 'classification', params: { noise: 0 },
+};
+
+/** Columns between 0 and 1 on the training rows. */
+export const unitRange = {
+  fit: (x) => Array.from({ length: x.cols }, (_, c) => {
+    const values = Array.from({ length: x.rows }, (_, row) => x.values[row * x.cols + c]);
+    return [Math.min(...values), Math.max(...values)];
+  }),
+  transform: (state, x) => Array.from({ length: x.rows }, (_, row) => state.map(([low, high], c) => (x.values[row * x.cols + c] - low) / (high - low))),
+};
+
+/** A stateless step, which a recipe can also place before the folds. */
+export const half = { transform: (_, x) => Array.from({ length: x.rows }, (_, row) => Array.from(x.values.slice(row * x.cols, (row + 1) * x.cols), (value) => value / 2)) };

@@ -1,0 +1,43 @@
+// Every command of Core, its charts and its runtimes.
+import { ask, call, fullPath, isPath, needsNode } from './core.js';
+import { datasetText } from './dataset.js';
+import { answered, exactJson, optional, snake, textOf } from './json.js';
+import { Model, asModel, nativeJSON } from './model.js';
+
+/** Run a command of Core by its name: `console.log(await command('help'))` lists them. The options `{ runId: 'a' }`
+ * are `--run-id a`. `record` is what the command reads in `--input`: a value, or JSON text. */
+export async function command(name, given = {}, record) {
+  const request = record === undefined || typeof record === 'string' ? record : exactJson(record, true);
+  const { archive, ...flags } = snake(given), { text } = await ask(name, request, { archive, flags });
+  return /^\s*[\[{"0-9tfn-]/.test(text) ? answered(text) : text;
+}
+
+/** A chart of a result or of a dataset, drawn by Core. `name` is the name of a chart, as `top_k`, or a
+ * description that this function gave. The options are `result`, `dataset`, `file` (a .svg or .png path) and
+ * those of the chart. Without `file`, the answer is the description. */
+export async function chart(name, { result, dataset, file, ...rest } = {}) {
+  needsNode('a chart');
+  const isName = typeof dataset === 'string' && isPath(dataset) && !(await import('node:fs')).existsSync(dataset);
+  const request = typeof name !== 'string' ? textOf(name) : {
+    chart: optional(name), options: exactJson(snake(isName ? { ...rest, dataset } : rest), true),
+    result: result && (isPath(result) || !(result instanceof Model) && result.kind === undefined ? (await asModel(result)).text : nativeJSON(result)),
+    dataset: dataset === undefined || isName ? undefined : await datasetText(dataset),
+  };
+  if (!file) return call('chart', request);
+  const output = await fullPath(file);
+  await ask('chart', request, { output, flags: { format: /[^.]*$/.exec(output)[0].toLowerCase() } });
+  return output;
+}
+
+/** Lock the packages of a Python, or of an R, for a recipe. */
+export const resolvePythonRuntime = (requirements, python, uv, wheelhouse) => command('runtime-resolve-python', { python, uv, wheelhouse }, requirements);
+export const resolveRRuntime = (requirements, bundle) => command('runtime-resolve-r', { bundle }, requirements);
+/** Install them in a new folder, without the network. */
+export const preparePythonRuntime = (lock, destination, python, uv, wheelhouse, restoreInventorySha256) =>
+  command('runtime-prepare-python', { destination, python, uv, wheelhouse, restoreInventorySha256 }, lock);
+export const prepareRRuntime = (lock, destination, bundle, restoreInventorySha256) =>
+  command('runtime-prepare-r', { destination, bundle, restoreInventorySha256 }, lock);
+/** Name the prepared runtimes of a training in its request. */
+export const bindTrainingRuntimes = (trainingRequest, request) => command('runtime-bind-training', { trainingRequest }, request);
+/** Install again the runtimes that a workspace names. */
+export const restoreRuntimes = (workspace, request, destination) => command('runtime-restore', { workspace, destination }, request);

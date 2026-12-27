@@ -1,29 +1,6 @@
-import { ownerCoordinates } from '../n4m-role-spectra.js';
-import { nameFormerDefaults, roleEnvelope } from '../n4m-roles.js';
-import { wireOutputs, n4mProcedureOutputsJson } from './n4m_procedure_chart.mjs';
+import { exactJson, parseExact } from '../json.js';
 import { analysis } from './browser-analysis.mjs';
 import { transferOperations } from './browser-transfer.mjs';
-
-export const parseExact = (text) =>
-  JSON.parse(text, (_, value, context) =>
-    typeof value === 'number' &&
-    Number.isInteger(value) &&
-    !Number.isSafeInteger(value) &&
-    /^-?\d+$/.test(context?.source)
-      ? BigInt(context.source)
-      : value,
-  );
-
-export function exactJson(value, requireExactIntegers = false) {
-  return JSON.stringify(value, (_, v) => {
-    if (typeof v === 'bigint') return JSON.rawJSON(v.toString());
-    if (ArrayBuffer.isView(v)) return Array.from(v);
-    if (requireExactIntegers && Number.isInteger(v) && !Number.isSafeInteger(v))
-      throw new TypeError('Unsafe integer parameter type. Supply a BigInt for exact transport');
-    if (typeof v === 'number' && !Number.isFinite(v)) throw new TypeError('Expected finite JSON numbers');
-    return v;
-  });
-}
 
 // The stack controller calls the Ridge ABI with a single supplied penalty.
 // Keep both views and the penalty alive until Methods copies the result.
@@ -113,6 +90,102 @@ function refitEnvelope(methods, digest, text, bytes) {
   }
 }
 
+/** The unit and the positions of the columns that a fitted step gives, when it says them. */
+function outputAxis(result) {
+  const axis = result?.axis?.data;
+  return axis === undefined ? null : [result.axis_unit?.[0], axis];
+}
+
+/** Wire form of the typed entries of `NativeProcedure.runTyped`, in native order. */
+function wireOutputs(entries) {
+  return entries.map(({ name, kind, value }) => {
+    if (kind === "double_matrix") {
+      const { data, rows, cols } = value;
+      return { kind, name, rows, cols, values: Array.from({ length: rows },
+        (_, row) => Array.from(data.subarray(row * cols, (row + 1) * cols))) };
+    }
+    if (kind === "scalar") return { kind, name, value };
+    if (kind === "int_vector" || kind === "int64_vector" || kind === "string_vector") {
+      return { kind, name, values: Array.from(value) };
+    }
+    throw new Error(`Methods result entry '${name}' has no typed procedure kind`);
+  });
+}
+
+function f64Json(value) {
+  if (Number.isNaN(value)) return "\"NaN\"";
+  if (value === Infinity) return "\"Infinity\"";
+  if (value === -Infinity) return "\"-Infinity\"";
+  return Object.is(value, -0) ? "-0.0" : JSON.stringify(value);
+}
+
+/** Exact NodeResult wire text of typed outputs: `-0.0`, NaN/Infinity tokens, int64 beyond 2^53 - 1 as text. */
+function n4mProcedureOutputsJson(outputs) {
+  return "[" + outputs.map(output => {
+    const head = `{"kind":${JSON.stringify(output.kind)},"name":${JSON.stringify(output.name)}`;
+    if (output.kind === "scalar") return `${head},"value":${f64Json(output.value)}}`;
+    if (output.kind === "double_matrix") {
+      return `${head},"rows":${output.rows},"cols":${output.cols},"values":[` +
+        output.values.map(row => "[" + row.map(f64Json).join(",") + "]").join(",") + "]}";
+    }
+    if (output.kind === "int64_vector") {
+      return `${head},"values":[` + output.values.map(value => Number.isSafeInteger(Number(value)) ? String(value) : JSON.stringify(String(value))).join(",") + "]}";
+    }
+    return `${head},"values":${JSON.stringify(output.values)}}`;
+  }).join(",") + "]";
+}
+
+function roleEnvelope({pipeline, recipe, nFeatures, featureNames}, allowTrainingRows, digest) {
+  const states = pipeline.exportStates({ allowTrainingRows }).map((state) => {
+    const n4meBase64 = bytesToBase64(state.n4me);
+    return {
+      method_id: state.methodId,
+      n4me_base64: n4meBase64,
+      sha256: digest(state.n4me, n4meBase64),
+      contains_training_rows: state.containsTrainingRows,
+    };
+  });
+  // Classifier label names (N4ME holds integer class ids only): the facade's label table.
+  const classNames = pipeline.labelNames();
+  if (classNames !== undefined) states.at(-1).class_names = [...classNames];
+  const envelope = { schema: 'nirs4all.n4m.trained_pipeline.v8', recipe, n_features: nFeatures };
+  if (featureNames !== undefined) envelope.feature_names = featureNames;
+  envelope.states = states;
+  return envelope;
+}
+
+/** The rule of `name_former_defaults` in the Rust sources of Core, for a recipe step and its N4ME state. */
+function nameFormerDefaults(methods, token, bytes) {
+  let state;
+  try { state = methods.NativeEstimator.fromN4me(bytes); } catch { return token; }
+  try {
+    const present = new (methods.methodClass((token.class ?? token).slice('n4m:'.length)))(token.params ?? {}).getParams();
+    const former = Object.entries(state.getParams())
+      .filter(([name, value]) => JSON.stringify(value) !== JSON.stringify(present[name]));
+    if (former.length === 0) return token;
+    return { class: token.class ?? token, params: { ...token.params, ...Object.fromEntries(former) } };
+  } finally { state.dispose(); }
+}
+
+/** The fitted pipeline of an envelope that `roleEnvelope` wrote. */
+function loadFitted(methods, digest, { schema, recipe, states, feature_names: featureNames }) {
+  if (schema !== 'nirs4all.n4m.trained_pipeline.v8') throw new Error('The fitted model must be a nirs4all.n4m.trained_pipeline.v8');
+  const bytes = states.map(({ n4me_base64: text, sha256, method_id: id }) => {
+    const state = Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+    if (digest(state) !== sha256) throw new Error(`The state of ${id} fails its checksum`);
+    return state;
+  });
+  return methods.RolePipeline.fromStates(recipe.pipeline, bytes, { featureNames, classNames: states.at(-1).class_names });
+}
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
 // The synchronous callback handles Methods objects only. Core owns the task,
 // selected rows, projection and state lifetime. DAG owns every phase and fold.
 export function bindOperations(methods, native, options, inspectState) {
@@ -147,7 +220,6 @@ export function bindOperations(methods, native, options, inspectState) {
       if (!catalog.has(id)) throw new TypeError('Unknown Methods method ' + id);
       return JSON.stringify(catalog.get(id));
     },
-    options: () => exactJson({ seed: options.seed, folds: options.folds, schema: options.schema }),
     observing: () => typeof options.onTrainingAugmentation === 'function',
     augmentation: (...args) => options.onTrainingAugmentation(receipt(...args)),
     create,
@@ -160,10 +232,7 @@ export function bindOperations(methods, native, options, inspectState) {
     classes: (model) => JSON.stringify(model.classes()),
     probabilities: (model, x) => model.predictProba(x),
     mask: (model, x, y) => JSON.stringify(model.getMask(x, y?.data)),
-    outputAxis: (model, label, width) => {
-      const { axis, axisUnit } = ownerCoordinates(model.fitResult(), label, width);
-      return exactJson(axis ? [axisUnit, axis] : null);
-    },
+    outputAxis: (model) => exactJson(outputAxis(model.fitResult())),
     fitResult: (model) => {
       const found = model.fitResult();
       return found && Object.entries(found).map(([name, value]) => ({ name, value }));
@@ -216,7 +285,11 @@ export function bindOperations(methods, native, options, inspectState) {
       contexts.get(model).destroy();
     },
     ...transferOperations(methods),
-    analysis: (operation, x) => analysis(methods, options.explainedModel, parseExact(operation), x),
+    analysis: (text, x) => {
+      const operation = parseExact(text), fitted = operation.fitted ?? operation.model?.fitted;
+      const model = fitted && loadFitted(methods, native.sha256_bytes, fitted);
+      try { return analysis(methods, model, operation, x); } finally { model?.dispose(); }
+    },
   };
   return (name, ...args) => ops[name](...args);
 }

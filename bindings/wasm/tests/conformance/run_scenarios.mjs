@@ -1,14 +1,12 @@
-// Run the shared nirs4all scenarios through the public API of the npm package.
+// Run the shared nirs4all scenarios through the public functions of the npm package.
 //
 //   node run_scenarios.mjs <output-dir>
 //
-// Reads each <output-dir>/<id>/plan.json and writes the observation next to it.
-// The owner JSON goes into the observation unchanged whenever the API exposes
-// it. Nothing is judged here: the verifier of the pack does that. Recipe
-// numbers keep their plan tokens (4.0 stays 4.0) through JSON.rawJSON.
-// Start it with run.sh. NODE_CLIENT is the folder whose node_modules holds
-// nirs4all, @nirs4all/methods and dag-ml-wasm. The Core CLI and the Methods
-// library come from their usual environment variables.
+// Reads each <output-dir>/<id>/plan.json and writes the observation next to it. The JSON of Core goes into the
+// observation unchanged, and a complete recipe is the exact JSON text of the plan. Nothing is judged here:
+// the verifier of the pack does that. Start it with run.sh. NODE_CLIENT is the folder whose node_modules
+// holds nirs4all and @nirs4all/methods. The program of Core and the library of Methods come from their
+// usual environment variables; the route `browser` uses neither.
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -16,354 +14,191 @@ import { pathToFileURL } from 'node:url';
 const host = process.env.NIRS4ALL_JS_ROUTE === 'browser' ? 'browser' : 'node';
 if (!process.env.NODE_CLIENT) throw new Error('NODE_CLIENT must name the folder whose node_modules holds nirs4all');
 const modules = join(resolve(process.env.NODE_CLIENT), 'node_modules');
-const entry = join(modules, 'nirs4all', 'src', 'index.js');
-const core = await import(pathToFileURL(entry).href);
-const methods = await import(pathToFileURL(join(modules, '@nirs4all', 'methods', 'dist', 'index.js')).href);
+const n4a = await import(pathToFileURL(join(modules, 'nirs4all', 'src', 'index.js')).href);
 const version = JSON.parse(readFileSync(join(modules, 'nirs4all', 'package.json'), 'utf8')).version;
+if (host === 'browser') n4a.useWasm({ methods: await import(pathToFileURL(join(modules, '@nirs4all', 'methods', 'dist', 'index.js')).href) });
 
-const exactTokens = text => JSON.parse(text, (_, value, context) =>
-  typeof value === 'number' ? JSON.rawJSON(context.source) : value);
-// JSON.stringify writes shortest round-trip doubles; BigInt keeps its digits.
-const encode = value => JSON.stringify(value, (_, v) => (typeof v === 'bigint' ? JSON.rawJSON(v.toString()) : v));
-const read = path => readFileSync(path, 'utf8');
+// The numbers of a recipe keep their text: 4.0 stays 4.0.
+const exact = (text) => JSON.parse(text, (_, value, context) => (typeof value === 'number' ? JSON.rawJSON(context.source) : value));
+const encode = (value) => JSON.stringify(value, (_, v) => (typeof v === 'bigint' ? JSON.rawJSON(v.toString()) : v));
+const read = (path) => readFileSync(path, 'utf8');
+const json = (path) => JSON.parse(read(path));
+const owner = (answer) => exact(n4a.nativeJSON(answer));
+const library = () => ({ methodsLibrary: process.env.N4M_LIBRARY_PATH });
+const camel = (given) => Object.fromEntries(Object.entries(given).map(([name, value]) => [name.replace(/_(.)/g, (_, letter) => letter.toUpperCase()), value]));
 
-/** Cross-validate on a given fold set and refit, with a Methods model as a JavaScript controller. */
-async function foldCv(plan) {
-  const dagMl = await import(pathToFileURL(join(modules, 'dag-ml-wasm', 'dag_ml_wasm.js')).href);
-  dagMl.initSync({ module: readFileSync(join(modules, 'dag-ml-wasm', 'dag_ml_wasm_bg.wasm')) });
-  await methods.loadModule();
-  const { recipe } = plan;
-  const { sample_ids: sampleIds, x: X, y } = JSON.parse(read(plan.data));
-  const foldSet = JSON.parse(read(plan.folds));
-  const matrix = rows => ({ data: Float64Array.from(rows.flat()), rows: rows.length, cols: rows[0].length });
-  const controller = core.createJsEstimatorController({
-    dagMl, controllerId: 'controller:conformance', foldSet, dataset: { sampleIds, X, y },
-    createEstimator() {
-      const model = new (methods.methodClass(recipe.method_id))(recipe.params);
-      return {
-        fit(rows, targets) { model.fit(matrix(rows), matrix(targets.map(value => [value]))); },
-        predict(rows) { return [...model.predict(matrix(rows)).data]; },
-      };
-    },
-  });
-  // The model is the controller; the graph only needs one model node and its split.
-  const artifact = JSON.parse(dagMl.compile_pipeline_dsl_artifact_json(JSON.stringify({
-    id: 'conformance',
-    pipeline: [{ sources: ['x'] }, { split: { type: 'KFold', n_splits: 3 } },
-      { model: 'PLSRegression', params: { n_components: recipe.params.n_components } }],
-    root_seed: 0,
-  })));
-  artifact.campaign_template.split_invocation.fold_set = foldSet;
-  const manifest = JSON.stringify([controller.manifest]);
-  const graph = dagMl.build_execution_plan_json('plan:conformance', JSON.stringify(artifact.graph),
-    JSON.stringify(artifact.campaign_template), manifest);
-  const execute = phase => JSON.parse(dagMl.execute_execution_plan_phase_json(graph, manifest,
-    'run:conformance', 0, phase, controller.invoke));
-  const block = ({ sample_ids, values }) => ({ sample_ids, values: values.flat() });
-  const folds = execute('FIT_CV').map(result => ({ fold_id: result.lineage.fold_id, ...block(result.predictions[0]) }));
-  let replay = null;
-  if (plan.operations.includes('predict')) {
-    const query = JSON.parse(read(plan.query));
-    execute('REFIT');
-    controller.setPredictionDataset({ sampleIds: query.sample_ids, X: query.x });
-    replay = block(execute('PREDICT')[0].predictions[0]);
-  }
-  // This route returns no average over the visits and no score.
-  return { fit: encode({ folds, average: null, rmse: null }), replay: encode(replay) };
-}
-
-/** The dataset record of `{ sample_ids, x, y }` as bytes; `folds` validates each row once. */
-function recordBytes({ sample_ids: ids, x, y }, partition, folds = []) {
-  const fold = id => folds.find(({ validation_sample_ids: held }) => held.includes(id))?.fold_id ?? null;
-  return new TextEncoder().encode(encode({
-    schema: 'nirs4all.dataset.v1', schema_version: 1, origin_ids: ids, fold_ids: ids.map(fold),
-    dataset: {
-      schema: 'nirs4all.multimodal-dataset', schema_version: 1, name: 'scenario', sample_ids: ids, groups: null,
-      sources: [{ name: 'spectra', sample_ids: ids, representation_id: 'tabular_numeric', axes: ['sample', 'feature'],
-        feature_names: null, axis_units: {}, axis_coordinates: {},
-        array: { dtype: 'float64', shape: [ids.length, x[0].length], values: x } }],
-      target_names: y ? ['y'] : [], y: y ? { dtype: 'float64', shape: [ids.length], values: y } : null,
-      partitions: { dtype: '<U5', shape: [ids.length], values: ids.map(() => partition) },
-    },
-  }));
-}
-
-/**
- * A saved model that is retrained: `{ pipeline: [...], retrain: options }`, with a list of
- * options for several retrains in a row.
- */
-async function retrained(plan, recipe) {
-  const refusal = 'the JavaScript SDK has no public function for this recipe';
-  const step = (role, token) => {
-    if (!token.class?.startsWith('n4m:')) throw new Error(refusal);
-    return { method_id: token.class.slice(4), role, params: token.params ?? {} };
-  };
-  if (!recipe.retrain) throw new Error(refusal);
-  const steps = recipe.pipeline.map(token => (token.model ? step('regressor', token.model) : step('transformer', token)));
-  const { folds } = JSON.parse(read(plan.folds));
-  const options = { methods, embedTrainingRecord: false };
-  const first = await core.produceN4aNative(recordBytes(JSON.parse(read(plan.data)), 'train', folds),
-    { ...options, sourceId: 'spectra', recipe: encode({ steps, candidates: [{}] }) });
-  const { oof_averages: [{ predictions }], execution_bundle: bundle } = first.view.training.outcome;
-  // Each row is validated once, so its average is the value of its fold.
-  const block = held => {
-    const rows = predictions.unit_ids.map(({ id }, row) => [id, predictions.values[row][0]]).filter(([id]) => held?.includes(id) ?? true);
-    return { sample_ids: rows.map(([id]) => id), values: rows.map(([, value]) => value) };
-  };
-  const fit = { average: block(), rmse: bundle.selections['selection:rmse'].selected_score,
-    folds: folds.map(fold => ({ fold_id: fold.fold_id, ...block(fold.validation_sample_ids) })) };
-
-  const data = recordBytes(JSON.parse(read(plan.retrain_data)), 'train');
-  let archive = first.archiveBytes;
-  for (const { mode, new_model: model } of [recipe.retrain].flat()) {
-    const newModel = model && encode(step('regressor', model));
-    archive = (await core.retrainN4aNative(archive, data, { ...options, mode, newModel })).archiveBytes;
-  }
-  const { replay, sampleIds: ids } = await core.predictN4aNative(archive, { methods, entrypoint: 'predict-external',
-    sourceId: 'spectra', partition: 'test', record: recordBytes(JSON.parse(read(plan.query)), 'test') });
-  const { prediction, predictions: blocks } = replay.outputs[0];
-  const { sample_ids: rows, values } = prediction ?? blocks[0];
-  return { fit: encode(fit), replay: encode({ sample_ids: ids, values: ids.map(id => values[rows.indexOf(id)][0]) }) };
-}
-
-/** Open, predict and retrain a file of an earlier release; each operation answers or refuses. */
+/** A file of an earlier release: each operation answers or refuses. */
 async function savedFile(plan, work) {
   const fit = {};
   for (const name of plan.operations) {
     try {
       fit[name] = { status: 'ok', value: await savedOperation(name, plan, work) };
-    } catch (error) { // A public API refusal is an observation.
+    } catch (error) {
       fit[name] = { status: 'refused', message: String(error?.message ?? error) };
     }
   }
-  return { fit: encode(fit), replay: 'null' };
+  return { fit };
 }
 
-async function savedOperation(name, plan, work) {
-  const { kind, file } = plan;
-  const json = path => JSON.parse(read(path));
-  const bytes = path => new Uint8Array(readFileSync(path));
+async function savedOperation(name, { kind, file, data, query, run_id: runId, interrupted_run_id: interrupted }, work) {
+  const path = (suffix) => join(work, `${host}.${suffix}`);
   if (['recipe', 'canonical', 'host'].includes(kind)) {
-    if (name === 'open' || kind === 'recipe') {
-      const container = await core.openN4aContainer(bytes(file));
-      try {
-        if (name === 'open') return container.view();
-        const recipe = new TextDecoder().decode(container.member('recipe.json'));
-        return await core.runBrowserPortablePipeline(recipe, json(plan.data), { methods });
-      } finally {
-        container.close();
-      }
+    if (name === 'open') return owner(await n4a.inspectN4a(file));
+    if (kind === 'recipe') {
+      await n4a.command('n4a-read', { archive: file, destination: path('members'), artifact: 'recipe' });
+      const [member] = readdirSync(path('members')).filter((one) => one.startsWith('member'));
+      return portable(exact(read(join(path('members'), member))), exact(read(data)));
     }
-    let archive = bytes(file), model = null;
+    const native = { ...library(), methodsLibrarySha256: process.env.N4M_EXPECTED_LIBRARY_SHA256 };
+    let archive = file, model = null;
     if (name === 'retrain') {
-      const fresh = await core.retrainN4aNative(archive, bytes(plan.data), { methods, embedTrainingRecord: false });
-      archive = fresh.archiveBytes;
-      model = fresh.view;
+      archive = path('retrained.n4a');
+      model = owner(await n4a.command('n4a-retrain', { ...native, archive: file, input: data, destination: archive, runId: 'run:retrain', containerId: 'retrain' }));
     }
-    const prediction = await core.predictN4aNative(archive, {
-      methods, record: bytes(plan.query), entrypoint: 'predict-external', sourceId: 'spectra', partition: 'test',
-    });
-    return { model, prediction };
+    return { model, prediction: owner(await n4a.command('n4a-predict', { ...native, archive, entrypoint: 'predict-external', input: query,
+      sourceId: 'spectra', partition: 'test', requestId: 'request', runId: 'run:predict' })) };
   }
   if (kind === 'pipeline' || kind === 'multimodal') {
-    let model = await (kind === 'pipeline' ? core.NativePipeline : core.NativeMultimodal).load(read(file));
-    if (name === 'retrain') model = await model.retrain(json(plan.data));
-    const record = JSON.parse(model.toNativeJSON());
-    if (name === 'open') return record;
-    const query = json(plan.query);
-    const prediction = kind === 'pipeline' ? model.predict(query.x, { sampleIds: query.sample_ids }) : model.predict(query);
-    return { model: record, prediction: await prediction };
+    let model = await n4a.loadModel(file);
+    if (name === 'open') return owner(model);
+    if (name === 'retrain') model = await n4a.retrain(model, read(data));
+    const { x, sample_ids: sampleIds } = json(query);
+    return { model: owner(model), prediction: owner(await n4a.predict(model, x ? { X: x, sampleIds } : read(query))) };
   }
   if (kind === 'roles') {
-    const rows = document => ({ X: document.x, rows: document.x.length, cols: document.x[0].length });
-    let model = await core.N4mRolePipeline.fromJSON(read(file), { methods });
-    if (name === 'open') return model.toJSON();
-    if (name === 'retrain') {
-      const data = json(plan.data);
-      model = await model.retrain({ ...rows(data), y: data.y }, { methods });
-    }
-    const query = json(plan.query);
-    return { sample_ids: query.sample_ids, values: model.predict(rows(query)).labels };
+    let fitted = exact(read(file));
+    if (name === 'open') return { envelope: fitted, loaded: owner(await n4a.command('role-apply', library(), { fitted })) };
+    const { x, sample_ids } = exact(read(query)), rows = name === 'retrain' && exact(read(data));
+    if (rows) fitted = owner(await n4a.command('role-fit', library(), { recipe: fitted.recipe, sample_ids: rows.sample_ids, x: rows.x, labels: rows.y }));
+    return { model: null, prediction: { sample_ids, values: owner(await n4a.command('role-apply', library(), { fitted, x })).values } };
   }
-  if (kind === 'experiment') {
-    const members = Object.fromEntries(['manifest.json', 'score_set.json', 'predictions.parquet']
-      .map(member => [`results/${member}`, bytes(join(file, 'results', member))]));
-    const experiment = await core.openExperiment(bytes(join(file, 'experiment.json')), members);
-    return { scores: experiment.compare(), predictions: experiment.predictions() };
-  }
-  if (name === 'retrain') throw new Error('the JavaScript SDK has no function that retrains a model of a workspace');
-  if (name === 'predict') {
-    const { x, sample_ids } = json(plan.query);
-    return core.nativeWorkspace(file, { name: 'predict_matrix', run_id: plan.run_id, x, sample_ids },
-      { methodsLibrary: process.env.N4M_LIBRARY_PATH });
-  }
-  const group = { name: 'read_record', profile: 'nirs4all.python.run-group.v1', record_id: plan.interrupted_run_id };
-  return {
-    runs: (await core.nativeWorkspace(file, { name: 'list' })).result.runs,
-    run: (await core.nativeWorkspace(file, { name: 'query', run_id: plan.run_id })).result,
-    interrupted: (await core.nativeWorkspace(file, group)).result,
+  if (kind === 'experiment') return owner(await n4a.openExperiment(file));
+  if (kind !== 'workspace') throw new Error('this file is of an engine that JavaScript does not have any more');
+  const space = await n4a.openWorkspace(file);
+  if (name === 'open') return {
+    run: owner(await n4a.workspace(space, 'query', { runId, readOnly: true })),
+    interrupted: owner(await n4a.workspace(space, 'read_record', { profile: 'nirs4all.python.run-group.v1', recordId: interrupted, readOnly: true })),
   };
+  let model = await n4a.model(space, runId);
+  if (name === 'retrain') model = await n4a.retrain(model, read(data));
+  const { x: X, sample_ids: sampleIds } = json(query);
+  return { model: null, prediction: owner(await n4a.predict(model, { X, sampleIds })) };
+}
+
+/** A holdout recipe goes to its own command of Core, as in the other languages. */
+async function portable(definition, dataset) {
+  const { profile } = await n4a.command('portable-pipeline-plan', {}, { schema_version: 1, definition });
+  return owner(await n4a.command('portable-pipeline-run', host === 'browser' ? {} : library(), { schema_version: 1, definition, profile, dataset }));
+}
+
+/** The rows of a document `{ x, y, sample_ids }`, with the partition of each one. */
+function rowsOf(path) {
+  const { x: X, y, sample_ids: sampleIds, metadata, train_rows: trained } = json(path);
+  return { X, y, sampleIds, metadata, partition: trained === undefined ? undefined : sampleIds.map((_, row) => (row < trained ? 'train' : 'test')) };
+}
+
+const block = ({ sample_ids, y_pred }) => ({ sample_ids, values: y_pred });
+
+/** A recipe of the user: `{ pipeline: [...], run: options, retrain: options }`, where a list of options is for
+ * several retrains in a row; or one model on declared folds. */
+async function userRun(plan, recipe, work) {
+  if (encode(recipe).includes('"sklearn.')) throw new Error('the JavaScript SDK has no public function for this recipe');
+  const { folds } = json(plan.folds), steps = recipe.method_id ? [{ model: { class: `n4m:${recipe.method_id}`, params: recipe.params } }] : recipe.pipeline;
+  const data = { ...rowsOf(plan.data), folds: steps.some((step) => step?.split) ? undefined : folds };
+  const made = await n4a.run(steps, data, { ...host === 'node' && { saveArtifacts: false }, ...camel(recipe.run ?? {}) });
+  const { cv } = await n4a.results(made, 'best');
+  const found = await n4a.results(made, 'query', { filters: { partition: 'val', variant_id: cv.variant_id } });
+  const of = (name) => found.find(({ fold_id: fold }) => fold === name), average = of('avg');
+  const fit = { folds: folds.map(({ fold_id }) => ({ fold_id, ...block(of(fold_id)) })), average: block(average), rmse: average.val_score };
+  if (!plan.operations.includes('predict')) return { fit };
+  let file = await n4a.export(made, join(work, `${host}.n4a`));
+  for (const [turn, options] of [recipe.retrain ?? []].flat().entries())
+    file = await n4a.export(await n4a.retrain(file, rowsOf(plan.retrain_data), camel(options)), join(work, `${host}.retrained.${turn}.n4a`));
+  const { x, sample_ids: sampleIds } = json(plan.query);
+  return { fit, replay: block(await n4a.predict(file, x, { sampleIds })) };
 }
 
 async function observe(plan, recipe, work) {
-  if (plan.route === 'archive') return savedFile(plan, work);
-  if (plan.route === 'fold-cv') return foldCv(plan);
-  if (plan.route === 'host') return retrained(plan, recipe);
-  const operands = plan.operands ? JSON.parse(read(plan.operands)) : undefined;
-  const query = plan.query ? JSON.parse(read(plan.query)) : undefined;
-  if (plan.route === 'portable') {
-    // The Node portable route runs in process on Methods WASM and returns a
-    // decoded result; it carries no owner JSON text.
-    const source = plan.recipe_file ? read(plan.recipe_file) : encode(recipe);
-    const result = await core.runBrowserPortablePipeline(source, JSON.parse(read(plan.data)), { methods });
-    return { fit: encode(result), replay: 'null' };
+  const asks = (name) => plan.operations.includes(name), { route } = plan;
+  if (route === 'archive') return savedFile(plan, work);
+  if (route === 'host' || route === 'fold-cv') return userRun(plan, recipe, work);
+  if (route === 'portable') {
+    const given = plan.recipe_file ? owner(await n4a.command('recipe-read', { input: plan.recipe_file })) : recipe;
+    return { fit: await portable(given, exact(read(plan.data))) };
   }
-  if (plan.route === 'conformal-rows') {
-    const { calibration: rows, query: newRows } = JSON.parse(read(plan.data));
-    const calibration = await core.calibratePredictions(rows, JSON.parse(encode(recipe)));
-    return { fit: encode(calibration), replay: encode(await core.applyCalibration(calibration, newRows)) };
+  if (route === 'conformal-rows') {
+    const { calibration: rows, query } = json(plan.data), names = ({ unit_ids: unitIds, origin_ids: originIds, groups }) => ({ unitIds, originIds, groups });
+    const calibration = await n4a.calibratePredictions(rows.truth, rows.predictions, rows.sample_ids, { ...names(rows), augmented: rows.augmented, ...camel(JSON.parse(encode(recipe))) });
+    return { fit: owner(calibration), replay: owner(await n4a.applyCalibration(calibration, query.predictions, query.sample_ids, { ...names(query), yTrue: query.truth })) };
   }
-  if (plan.route === 'native-conformal') {
-    const { components, preprocessing, coverages, small_sample_policy: smallSamplePolicy } = JSON.parse(encode(recipe));
-    const workflow = await core.run(JSON.parse(read(plan.data)), { methods, components, preprocessing });
-    let model = await core.calibrate(workflow, JSON.parse(read(plan.calibration)), { methods, coverages, smallSamplePolicy });
-    const fit = { calibration: model.calibration };
-    if (plan.operations.includes('predict')) {
-      model = await core.loadCalibrated(core.exportCalibrated(model));
-      // The calibrated prediction takes an IO record, not a matrix and IDs.
-      fit.prediction = await core.predictCalibrated(model, JSON.parse(read(plan.query_record)), { methods });
-    }
-    if (plan.operations.includes('metrics')) {
-      // The truth follows the rows of the prediction, by sample ID (src/conformal.d.ts).
-      const { sample_ids } = fit.prediction, labels = new Map(query.sample_ids.map((id, i) => [id, query.y[i]]));
-      const truth = { sample_ids, values: sample_ids.map(id => [labels.get(id)]) };
-      fit.metrics = await core.conformalMetrics(model, fit.prediction, truth);
-      fit.reversed_truth_refusal = await core.conformalMetrics(model, fit.prediction,
-        { ...truth, sample_ids: [...truth.sample_ids].reverse() }).then(() => 'accepted', error => String(error?.message ?? error));
-    }
-    return { fit: encode(fit), replay: 'null' };
+  if (route === 'native-conformal') return conformal(plan, recipe, work, asks);
+  if (route === 'native-tune') {
+    const archive = join(work, `${host}.n4a`), { trials, seed, metric } = recipe;
+    const fit = owner(await n4a.command('tuning-run', { ...library(), archive, sourceId: 'spectra', runId: 'run:tuning', sampler: 'random', trials: encode(trials), seed: encode(seed), metric }, read(plan.data)));
+    if (!asks('predict')) return { fit };
+    const { x, sample_ids } = exact(read(plan.query));
+    return { fit, replay: owner(await n4a.command('workflow-predict', { ...library(), archive, runId: 'run:predict' }, { x, sample_ids })) };
   }
-  if (plan.route === 'native-tune') {
-    const { trials, seed, metric } = JSON.parse(encode(recipe));
-    const model = await core.tune(JSON.parse(read(plan.data)), {
-      trials, seed, metric, methodsLibrary: process.env.N4M_LIBRARY_PATH, archive: join(work, `${host}.n4a`),
-    });
-    let replay = 'null';
-    if (plan.operations.includes('predict')) {
-      replay = encode(await model.predict(query.x, { sampleIds: query.sample_ids }));
-    }
-    return { fit: encode(model.outcome), replay };
+  const operands = plan.operands && json(plan.operands), folder = join(work, `${host}.workspace`);
+  let model;
+  if (route === 'native-multimodal') model = await n4a.runMultimodal(read(plan.data), recipe.pipeline, recipe.source_policies);
+  else if (route === 'native' || route === 'native-stack') {
+    const data = await n4a.dataset(read(plan.data), undefined, { operands, folds: plan.folds && json(plan.folds).folds });
+    model = await n4a.run(recipe, data, host === 'browser' && !asks('workspace') ? {} : { saveCharts: false, ...asks('workspace') ? { workspacePath: folder } : { saveArtifacts: false } });
+  } else throw new Error(`unknown route ${route}`);
+  const answer = { fit: owner(model) };
+  if (asks('workspace')) {
+    await n4a.workspace(folder, 'save_recipe', { recipeId: 'shared', pipeline: recipe });
+    const found = readdirSync(work).filter((name) => name.endsWith('.workspace'));
+    answer.replay = Object.fromEntries(await Promise.all(found.map(async (name) => [name.slice(0, -'.workspace'.length), await stored(join(work, name))])));
+    return answer;
   }
-  if (plan.route === 'native-multimodal') {
-    // The pipeline is passed as text so that the client keeps its number tokens.
-    let model = await core.runMultimodal(JSON.parse(read(plan.data)), encode(recipe.pipeline), recipe.source_policies);
-    const fit = model.toNativeJSON();
-    if (plan.operations.includes('export')) {
-      const archive = join(work, `${host}.model.json`);
-      await model.export(archive);
-      model = await core.NativeMultimodal.load(read(archive));
-    }
-    let retrain = 'null';
-    if (plan.operations.includes('retrain')) {
-      retrain = (await model.retrain(JSON.parse(read(plan.retrain_data)))).toNativeJSON();
-    }
-    let replay = 'null';
-    if (plan.operations.includes('predict')) replay = encode(await model.predict(JSON.parse(read(plan.query_record))));
-    return { fit, replay, retrain };
+  if (asks('export')) model = await n4a.loadModel(host === 'browser' ? n4a.nativeJSON(model) : await n4a.export(model, join(work, `${host}.model.json`)));
+  if (asks('retrain')) answer.retrain = owner(await n4a.retrain(model, await n4a.dataset(read(plan.retrain_data), undefined, { operands })));
+  if (asks('predict')) {
+    const { x: X, sample_ids: sampleIds, metadata } = plan.query_record ? {} : json(plan.query);
+    answer.replay = owner(await n4a.predict(model, plan.query_record ? read(plan.query_record) : { X, sampleIds, metadata }));
   }
-  if (plan.route !== 'native' && plan.route !== 'native-stack') throw new Error(`unknown route ${plan.route}`);
-  const request = plan.route === 'native-stack' ? { stack: recipe } : recipe;
-  const options = operands ? { operands } : {};
-  if (plan.folds) options.folds = JSON.parse(read(plan.folds)).folds;
-  const shared = plan.operations.includes('workspace');
-  if (host === 'browser') {
-    if (shared) throw new Error('a web page has no workspace folder');
-    return browserPipeline(plan, request, options, query);
+  return answer;
+}
+
+async function conformal(plan, { preprocessing, components, coverages, small_sample_policy: smallSamplePolicy }, work, asks) {
+  const model = join(work, `${host}.n4a`), archive = join(work, `${host}.calibrated.n4a`);
+  await n4a.command('workflow-run', { ...library(), archive: model, sourceId: 'spectra', runId: 'run:workflow', preprocessing, components: encode(components),
+    resultsDirectory: join(work, `${host}.results`) }, read(plan.data));
+  const receipt = await n4a.command('conformal-calibrate', { ...library(), archive: model, destination: archive, sourceId: 'spectra', runId: 'run:calibrate',
+    coverages: encode(coverages), smallSamplePolicy: encode(smallSamplePolicy) }, read(plan.calibration));
+  const fit = { calibration: owner(receipt) };
+  if (!asks('predict')) return { fit };
+  const { x, sample_ids, y } = exact(read(plan.query));
+  const loaded = n4a.nativeJSON(await n4a.command('conformal-load', { archive }));
+  const prediction = await n4a.command('conformal-predict', { ...library(), archive, runId: 'run:predict' }, { x, sample_ids });
+  fit.prediction = owner(prediction);
+  if (asks('metrics')) {
+    const measure = (ids) => n4a.command('conformal-metrics', {}, { calibration_json: loaded, prediction_json: n4a.nativeJSON(prediction),
+      truth: { sample_ids: ids, values: y.map((value) => [value].flat()) } });
+    fit.metrics = owner(await measure(sample_ids));
+    fit.reversed_truth_refusal = await measure([...sample_ids].reverse()).then(() => 'accepted', (error) => error.message);
   }
-  if (shared) options.workspace = join(work, `${host}.workspace`);
-  let model = await core.runPipeline(JSON.parse(read(plan.data)), request, options);
-  const fit = model.toNativeJSON();
-  if (shared) {
-    await core.nativeWorkspace(options.workspace, { name: 'save_recipe', recipe_id: 'shared', pipeline: recipe }, { readOnly: false });
-    const found = readdirSync(work).filter(name => name.endsWith('.workspace'));
-    const read = await Promise.all(found.map(async name => [name.slice(0, -10), await readWorkspace(join(work, name))]));
-    return { fit, replay: encode(Object.fromEntries(read)) };
-  }
-  if (plan.operations.includes('export')) {
-    const archive = join(work, `${host}.model.json`);
-    await model.export(archive);
-    model = await core.NativePipeline.load(read(archive));
-  }
-  let retrain = 'null';
-  if (plan.operations.includes('retrain')) {
-    const retrained = await model.retrain(JSON.parse(read(plan.retrain_data)), operands ? { operands } : {});
-    retrain = retrained.toNativeJSON();
-  }
-  let replay = 'null';
-  if (plan.operations.includes('predict')) {
-    replay = encode(await (plan.query_record ? model.predict(JSON.parse(read(plan.query_record)))
-      : model.predict(query.x, { sampleIds: query.sample_ids, metadata: query.metadata })));
-  }
-  return { fit, replay, retrain };
+  return { fit };
 }
 
 /** What a workspace holds, whichever language wrote it: its catalog, its run and its recipe. */
-async function readWorkspace(folder) {
-  const ask = async operation => (await core.nativeWorkspace(folder, operation)).result;
-  const catalog = await ask({ name: 'list' });
-  return {
-    catalog, results: await ask({ name: 'query', run_id: catalog.runs[0].run_id }),
-    recipe: await ask({ name: 'read_recipe', recipe_id: 'shared' }),
-  };
-}
-
-/** The native recipes on the engine compiled to WebAssembly, which a web page uses. */
-async function browserPipeline(plan, request, options, query) {
-  const { parseExact } = await import(pathToFileURL(join(modules, 'nirs4all', 'src', 'methods', 'browser-operations.mjs')).href);
-  const recipe = parseExact(encode(request)), record = file => JSON.parse(read(file));
-  let model = await core.runBrowserPipeline(record(plan.data), {
-    methods, ...options, ...(plan.route === 'native-stack' ? recipe : { pipeline: recipe }),
-  });
-  const fit = model.toNativeJSON();
-  if (plan.operations.includes('export')) model = await core.loadBrowserPipeline(model.export());
-  let retrain = 'null';
-  if (plan.operations.includes('retrain')) {
-    const { operands } = options;
-    retrain = (await model.retrain(record(plan.retrain_data), { methods, ...(operands ? { operands } : {}) })).export();
-  }
-  let replay = 'null';
-  if (plan.operations.includes('predict')) {
-    const rows = plan.query_record ? record(plan.query_record) : queryRecord(record(plan.data), query);
-    replay = encode(await model.predict(rows, { methods }));
-  }
-  return { fit, replay, retrain };
-}
-
-/** `predictBrowserPipeline` takes an IO record: the training record with the rows of the query and no labels. */
-function queryRecord(data, { sample_ids: ids, x, metadata }) {
-  const repeat = value => ids.map(() => value), { dataset } = data, [source] = dataset.sources;
-  for (const key of ['independent_unit_ids', 'repetition_ids', 'metadata', 'target_mask']) delete dataset[key];
-  Object.assign(source, { sample_ids: ids, array: { ...source.array, shape: [ids.length, x[0].length], values: x } });
-  if (source.presence_mask) Object.assign(source.presence_mask, { shape: [ids.length], values: repeat(true) });
-  Object.assign(dataset, { sample_ids: ids, y: null, groups: null,
-    partitions: { dtype: '<U7', shape: [ids.length], values: repeat('predict') } }, metadata && { metadata });
-  return Object.assign(data, { origin_ids: ids, fold_ids: repeat(null) });
+async function stored(folder) {
+  const ask = (operation, fields) => n4a.workspace(folder, operation, { ...fields, readOnly: true }), catalog = await ask('list');
+  return { catalog: owner(catalog), results: owner(await ask('query', { runId: catalog.runs[0].run_id })), recipe: owner(await ask('read_recipe', { recipeId: 'shared' })) };
 }
 
 const output = resolve(process.argv[2]);
-for (const work of readdirSync(output).sort().map(id => join(output, id))) {
+for (const work of readdirSync(output).sort().map((id) => join(output, id))) {
   if (!existsSync(join(work, 'plan.json'))) continue;
-  const planText = read(join(work, 'plan.json'));
-  const plan = JSON.parse(planText);
-  let result;
+  const text = read(join(work, 'plan.json')), plan = JSON.parse(text);
+  let status = 'ok', message = '', seen = {};
   try {
-    result = { status: 'ok', message: '', ...(await observe(plan, exactTokens(planText).recipe, work)) };
-  } catch (error) { // A public API refusal is an observation.
-    result = { status: 'refused', message: String(error?.message ?? error), fit: 'null', replay: 'null', retrain: 'null' };
+    seen = await observe(plan, exact(text).recipe, work);
+  } catch (error) { // A refusal of a public function is an observation.
+    status = 'refused'; message = String(error?.message ?? error);
   }
-  const observation = `{"schema":"nirs4all.test-observation.v0","scenario":${JSON.stringify(plan.id)}`
-    + `,"host":${JSON.stringify(host)},"versions":${JSON.stringify({ nirs4all: version, node: process.version })}`
-    + `,"status":${JSON.stringify(result.status)},"message":${JSON.stringify(result.message)}`
-    + `,"fit":${result.fit},"replay":${result.replay},"retrain":${result.retrain ?? 'null'}}`;
-  writeFileSync(join(work, `${host}.observation.json`), observation);
+  writeFileSync(join(work, `${host}.observation.json`), encode({ schema: 'nirs4all.test-observation.v0', scenario: plan.id, host,
+    versions: { nirs4all: version, node: process.version }, status, message, fit: seen.fit ?? null, replay: seen.replay ?? null, retrain: seen.retrain ?? null }));
 }

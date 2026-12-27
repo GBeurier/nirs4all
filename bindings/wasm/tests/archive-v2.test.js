@@ -4,16 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { resolveMethodsArtifact } from './methods-artifact.js';
-import { MultimodalPredictor } from '../src/multimodal.js';
 
 import {
   inspectMethodsArchiveV2Predictors,
   loadArchiveV2Native,
-  calibrateNativePackage,
   readPortableArchiveV2,
   writeN4aContainer,
-  writeNativePredictorPackage,
-  writeNativeRefitPackage,
   replayMethodsArchiveV2,
 } from '../src/index.js';
 
@@ -50,21 +46,6 @@ test('neutral V1 writer preserves traversal, duplicate and missing member refusa
   await assert.rejects(writeN4aContainer(manifest, [{ ...members[0], path: '../escape.json' }, ...members.slice(1)]),
     /manifest refusal|physical refusal|unsafe/);
   await assert.rejects(writeN4aContainer(manifest, members.slice(1)), /manifest refusal/);
-});
-
-test('native package writers refuse malformed host inputs before Core is called', async () => {
-  const bytes = new Uint8Array([123, 125]);
-  await assert.rejects(writeNativePredictorPackage('', bytes, bytes), /container id/);
-  await assert.rejects(writeNativePredictorPackage('archive:test', '{}', bytes), /must be an ArrayBuffer or byte view/);
-  await assert.rejects(writeNativeRefitPackage('archive:test', '{}'), /must be an ArrayBuffer or byte view/);
-  await assert.rejects(writeNativeRefitPackage('archive:test', bytes, { memoryBudgetBytes: -1 }), /memoryBudgetBytes/);
-});
-
-test('calibration carry refuses malformed host inputs before Core is called', async () => {
-  const bytes = new Uint8Array([123, 125]);
-  await assert.rejects(calibrateNativePackage(bytes, bytes, bytes, ''), /container id/);
-  await assert.rejects(calibrateNativePackage('base', bytes, bytes, 'archive:test'), /must be an ArrayBuffer or byte view/);
-  await assert.rejects(calibrateNativePackage(bytes, bytes, bytes, 'archive:test', { entrypoint: '' }), /entrypoint/);
 });
 
 test('native package reader keeps Core-first refusal for an old physical ZIP', async () => {
@@ -243,14 +224,3 @@ test('real Package2 replay preserves target names longer than 128 characters', a
   });
 });
 
-test('multimodal load retains empty-state and byte-integrity refusals', async () => {
-  const methods = { MultimodalPipeline: { fromState() {
-    assert.fail('invalid envelope must refuse before the owner state importer');
-  } } };
-  for (const state of [[], [256], [-1], [0.5], [NaN], [Infinity]]) {
-    await assert.rejects(MultimodalPredictor.load({
-      schema: 'nirs4all.multimodal-predictor.v1', schema_version: 1,
-      recipe: {}, source_schemas: {}, target_names: ['target'], state,
-    }, { io: {}, methods }), /Invalid multimodal predictor envelope or native byte state/);
-  }
-});

@@ -7,10 +7,7 @@ import {
   createDagMlNodeResult,
   createAsyncJsEstimatorController,
   createJsEstimatorController,
-  createN4mModelController,
-  createRandomForestController,
 } from '../src/index.js';
-import { requireMethodsArtifact } from './methods-artifact.js';
 
 dagMl.initSync({ module: readFileSync(fileURLToPath(
   new URL('../node_modules/dag-ml-wasm/dag_ml_wasm_bg.wasm', import.meta.url),
@@ -132,81 +129,6 @@ test('async host controller awaits fit and predict without leaking validation ro
   });
   await restored.importModel(await controller.exportModel());
   assert.deepEqual(await restored.predict(future), expected);
-});
-
-test('random forest regression is reproducible and its model reloads', async () => {
-  const { foldSet, artifact } = fixture();
-  const options = { dagMl, foldSet, dataset: { sampleIds: ids, X, y } };
-  const first = await createRandomForestController(options);
-  const second = await createRandomForestController(options);
-  const a = planFor(first, artifact);
-  const b = planFor(second, artifact);
-  const cvA = execute(first, a.plan, a.manifest, 'FIT_CV');
-  const cvB = execute(second, b.plan, b.manifest, 'FIT_CV');
-  assert.deepEqual(cvA.map((result) => result.predictions), cvB.map((result) => result.predictions));
-  execute(first, a.plan, a.manifest, 'REFIT');
-  const future = { sampleIds: ['f0', 'f1'], X: [[3, 0], [9, 0]] };
-  const prediction = first.predict(future);
-  assert.equal(prediction.length, 2);
-  assert.ok(prediction.every(Number.isFinite));
-  second.importModel(JSON.parse(JSON.stringify(first.exportModel())));
-  assert.deepEqual(second.predict(future), prediction);
-  assert.throws(() => second.predict({ sampleIds: ['f'], X: [[1]] }), /feature count/);
-});
-
-test('a random forest of few trees fits when every tree uses some row', async () => {
-  const { foldSet } = fixture();
-  const controller = await createRandomForestController({ dagMl, foldSet, dataset: { sampleIds: ids, X, y } });
-  controller.fitFull({ n_estimators: 1 }, '42');
-  assert.ok(controller.predict({ sampleIds: ['f0'], X: [[3, 0]] }).every(Number.isFinite));
-});
-
-test('random forest classification yields numeric class predictions', async () => {
-  const { foldSet } = fixture();
-  const controller = await createRandomForestController({
-    dagMl, foldSet, task: 'classification',
-    dataset: { sampleIds: ids, X, y: ids.map((_, index) => Number(index >= 6)) },
-  });
-  controller.fitFull({ n_estimators: 8 }, '123456789123456789');
-  const result = controller.predict({ sampleIds: ['f0', 'f1'], X: [[0, 0], [11, 2]] });
-  assert.ok(result.every((value) => value === 0 || value === 1));
-});
-
-test('n4m controller preserves direct Methods WASM model predictions per DAG-ML fold', async (t) => {
-  const artifactPath = requireMethodsArtifact(t);
-  if (!artifactPath) return;
-  const methods = await import(artifactPath.indexUrl.href);
-  await methods.loadModule();
-  const { foldSet, artifact } = fixture();
-  const controller = createN4mModelController({
-    dagMl, methods, modelType: 'PLSRegression', foldSet,
-    dataset: { sampleIds: ids, X, y },
-  });
-  const { plan, manifest } = planFor(controller, artifact);
-  const results = execute(controller, plan, manifest, 'FIT_CV');
-  for (const result of results) {
-    const fold = foldSet.folds.find((entry) => entry.fold_id === result.lineage.fold_id);
-    const train = fold.train_sample_ids.map((id) => Number(id.slice(1)));
-    const validation = fold.validation_sample_ids.map((id) => Number(id.slice(1)));
-    const matrix = (indices) => ({
-      data: Float64Array.from(indices.flatMap((index) => X[index])),
-      rows: indices.length, cols: X[0].length,
-    });
-    const direct = methods.fitModel('PLSRegression', matrix(train), {
-      data: Float64Array.from(train.map((index) => y[index])), rows: train.length, cols: 1,
-    }, 1, []);
-    const expected = methods.predictModel(direct, matrix(validation));
-    const actual = result.predictions[0].values.map((row) => row[0]);
-    assert.ok(actual.every((value, index) => Math.abs(value - expected.data[index]) < 1e-12));
-  }
-  execute(controller, plan, manifest, 'REFIT');
-  const restored = createN4mModelController({
-    dagMl, methods, modelType: 'PLSRegression', foldSet,
-    dataset: { sampleIds: ids, X, y },
-  });
-  restored.importModel(JSON.parse(JSON.stringify(controller.exportModel())));
-  assert.deepEqual(restored.predict({ sampleIds: ['future'], X: [[13, 1]] }),
-    controller.predict({ sampleIds: ['future'], X: [[13, 1]] }));
 });
 
 test('rejects a FoldSet that does not match the dataset', () => {
