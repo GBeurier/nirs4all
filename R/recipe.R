@@ -110,8 +110,11 @@ nirs4all_expand_recipe <- function(recipe, seed = NULL, sample = NULL, start = 0
 #' @export
 nirs4all_pipeline_columns <- function(recipe, dataset, source_id = NULL) {
   counted <- is.numeric(dataset) && is.null(dim(dataset)) || is.list(dataset) && length(dataset) > 0L && all(vapply(dataset, is.numeric, NA) & lengths(dataset) == 1L)
+  # As an integer, 2e+05 is written 200000. Core refuses a number that is not whole.
+  whole <- function(n) if (isTRUE(n == trunc(n)) && abs(n) <= .Machine$integer.max) as.integer(n) else n
+  widths <- lapply(as.list(dataset)[counted], whole)
   given <- if (!counted) .nirs4all_dataset_members(dataset) else
-    list(columns = .nirs4all_json(if (is.null(names(dataset))) as.integer(dataset) else lapply(as.list(dataset), as.integer)))
+    list(columns = .nirs4all_json(if (is.null(names(dataset))) unlist(widths) else widths))
   .nirs4all_call("pipeline-columns", list(source_id = source_id, methods_library = .nirs4all_library()),
                  do.call(.nirs4all_object, c(given, list(pipeline = as.vector(.nirs4all_recipe(recipe))))))
 }
