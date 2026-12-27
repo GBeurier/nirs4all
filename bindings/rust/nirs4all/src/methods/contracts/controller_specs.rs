@@ -313,6 +313,14 @@ impl N4mManifestMethod {
             .collect()
     }
 
+    /// Whether `value` is the default of the parameter `name`, in the type of the parameter.
+    pub(crate) fn is_default(&self, name: &str, value: &serde_json::Value) -> bool {
+        let typed =
+            |value: &serde_json::Value| self.typed_params(&[(name.into(), value.clone())].into());
+        let default = self.param(name).and_then(|param| param.default.as_ref());
+        default.is_some_and(|default| typed(default) == typed(value))
+    }
+
     /// Bind defaults for admission without materializing omitted optional values
     /// into the recipe, or converting integer seeds through floating point.
     pub fn resolve(

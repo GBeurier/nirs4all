@@ -420,6 +420,8 @@ impl<'a> Operators<'a> {
         let tuned = operator.searched.iter().any(tuned);
         if searched {
             let method = self.catalog.method(method_id)?;
+            // A search continues its trials whether the recipe writes a default or leaves it out.
+            params.retain(|name, value| !method.is_default(name, value));
             write_searched(operator.searched, method, params)?;
         }
         // Every operator but some networks receives a table without the option.
