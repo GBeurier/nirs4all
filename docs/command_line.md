@@ -3,18 +3,19 @@
 Core has one command line for all languages: the program `nirs4all-core-archive`, and
 `nirs4all` of the Python package `nirs4all`, which starts the same commands. A command has
 named options only and gives JSON on the standard output, or in the new file that
-`--output` names. A refused command writes its reason on the standard error and ends with
+`--output` names, whose folder is made when it is missing. A refused command writes its reason on the standard error and ends with
 the status 1.
 
 ```sh
 nirs4all help
+nirs4all workspace-best --help
 ```
 
 ## Before a run
 
 | Command | What it does |
 | --- | --- |
-| `recipe-check --input recipe.yaml` | Reads a recipe in JSON or YAML with DAG-ML: number of steps, number of variants and warnings. Nothing is fitted and no operator is created, so an unknown class or parameter is found by the run. |
+| `recipe-check --input recipe.yaml` | Reads a recipe in JSON or YAML with DAG-ML: number of steps, number of variants and warnings. A name in `_mutex_`, `_requires_` or `_exclude_` that no choice has is one of the warnings. Nothing is fitted and no operator is created, so an unknown class or parameter is found by the run. |
 | `recipe-read --input recipe.yaml` | Shows a recipe in JSON or YAML as JSON, with every digit of its numbers |
 | `recipe-variants --input recipe.yaml` | Lists the variants: the steps of the first one, and what each one changes from it, such as `step 2 (ridge): alpha 10, was 0.1`. `--count` limits the list and `--seed` fixes the draws. |
 | `recipe-expand`, `generate` | Give the variants themselves. `"changes": true` in the request of `recipe-expand` adds the same words. |
@@ -63,6 +64,7 @@ Every command takes `--workspace DIR`.
 | `workspace-best` | Ranks the models of all runs. |
 | `workspace-predictions` | Lists the predictions with their scores, without their values. Options: `--run-id`, `--dataset`, `--model`, `--partition`, `--fold`, and `--min-score` and `--max-score`, which act on the metric that selected the model. |
 | `workspace-statistics` | Counts the models of each dataset and gives the mean, lowest and highest score. |
+| `workspace-searches` | Lists the parameter searches (`finetune_params`, `tuning`) of the runs: the model, the best parameters and score, and the number of trials. `--run-id` shows those of one run with their trials, and `--dataset` keeps one dataset. |
 | `workspace-records` | Lists the saved tuning, conformal and robustness results. `--profile` keeps one kind. |
 | `robustness-report --input report.json` | Writes a robustness report as a page: one row for each scenario, slice, target and coverage. `--format` is `markdown`, `html`, or `json` for the rows with every metric. `--workspace trial --record-id leaves` reads a report of a workspace instead. |
 | `workspace-record` | Shows one of them: `--profile` and `--record-id`. |

@@ -2,6 +2,18 @@
 
 ## [0.11.0] - Unreleased
 
+- **The RMSECV of a report on several targets counts all their values together**, as in 1.10: `cv_score` was the mean of
+  the RMSECV of each target, 3.56 in place of 4.79 in one example. The rank of the models still uses the mean over the
+  targets, `cv_best_score`.
+- The test and ensemble scores of a report are those of the same output as its RMSECV, in any order of the rows.
+- The probabilities of a prediction follow the names of its samples: a test row could lose its probabilities and their
+  scores when a model gave the samples in another order.
+- New command `workspace-searches`: the parameter searches of the runs, with the best parameters and the trials.
+- `filter_predictions(task_type=...)` keeps the rows of a task: `regression`, `classification`, `binary` or `multiclass`.
+- `recipe-check` warns about a name in `_mutex_`, `_requires_` or `_exclude_` that no choice has. It no longer says that
+  a choice with `pick` cannot run.
+- A command answers to `--help`, and makes the folder of the file `--output`.
+- A workspace also opens by the path of its file `catalog.sqlite`.
 - `min_samples` of a branch by metadata counts the rows that an `exclude` on the metadata leaves. A group that became
   too small stopped the run; its rows now take no part, with a warning.
 - A run in a folder of the first versions, with `store.duckdb` or `runs/<run>/<pipeline>/manifest.yaml`, stops and leaves
