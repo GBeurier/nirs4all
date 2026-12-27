@@ -68,6 +68,10 @@ def test_sources_with_sample_ids_are_joined_by_these_ids(tmp_path):
             predicted = nirs4all.predict(model, asked())
             np.testing.assert_allclose(np.ravel(predicted.y_pred), np.mean(each, axis=0))
             assert list(predicted.sample_ids) == names
+            labels = {"groups": list("aabbccdd"), "metadata": {"site": range(8)}}
+            np.testing.assert_array_equal(nirs4all.predict(model, {**asked(), **labels}).y_pred, predicted.y_pred)
+        with pytest.raises(ValueError, match="not in both"):
+            nirs4all.predict(result, asked(), sample_ids=names)
         with pytest.raises(ValueError, match="lacks 1 band.* 1200"):
             nirs4all.predict(result, asked((1000, 1100, 1250)))
     with nirs4all.run([KFold(3), {"branch": {"by_source": True, "steps": [Ridge(alpha=1.7)]}}], data, verbose=0, save_artifacts=False) as result:
