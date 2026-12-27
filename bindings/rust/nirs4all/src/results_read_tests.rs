@@ -630,6 +630,9 @@ fn a_classifier_shows_its_classes_and_probabilities() {
         ),
     ] {
         let results = stored(&run(model.clone(), &classes(labels))["results"]);
+        let count = |task: &str| rows(&results, json!({"task_type": task})).len();
+        assert_eq!(count("multiclass"), rows(&results, json!({})).len());
+        assert_eq!(count("binary"), 0);
         for row in rows(&results, json!({})) {
             let partition = row["partition"].as_str().unwrap();
             let (truth, predicted) = (numbers(&row["y_true"]), numbers(&row["y_pred"]));
@@ -652,6 +655,32 @@ fn a_classifier_shows_its_classes_and_probabilities() {
 }
 
 #[test]
+fn a_filter_by_task_reads_the_number_of_classes() {
+    let results = |task: &str, names: Value| {
+        let mut row = average_row("a", Some(0.5));
+        row["task_type"] = json!(task);
+        json!({"manifest": {"run": {"metric": "rmse", "target_class_names": names}},
+            "score_set": {}, "predictions": [row]})
+    };
+    let two = results("classification", json!([["a", "b"], ["c", "d"]]));
+    let three = results("classification", json!([["a", "b"], ["c", "d", "e"]]));
+    let numbers = results("regression", Value::Null);
+    for (wanted, expected) in [
+        ("reg", [false, false, true]),
+        ("Regression", [false, false, true]),
+        ("clf", [true, true, false]),
+        ("CLASSIFICATION", [true, true, false]),
+        ("binary", [true, false, false]),
+        ("multiclass_classification", [false, true, false]),
+        ("clustering", [false; 3]),
+    ] {
+        let found = [&two, &three, &numbers]
+            .map(|results| !rows(results, json!({"task_type": wanted})).is_empty());
+        assert_eq!(found, expected, "{wanted}");
+    }
+}
+
+#[test]
 fn the_report_names_its_scores_for_two_audiences() {
     let title = |naming, metric, field: &str| names(naming, metric)[field].clone();
     for (naming, metric, cv, test) in [
@@ -670,6 +699,96 @@ fn the_report_names_its_scores_for_two_audiences() {
         assert_eq!(title(naming, metric, "cv_score"), cv);
         assert_eq!(title(naming, metric, "test_score"), test);
     }
+    for (naming, mean, average, weighted) in [
+        (Naming::Nirs, "MF_Val", "Ens_Test", "W_Ens_Test"),
+        (Naming::Ml, "MF_CV", "Ens_Test_Score", "W_Ens_Test_Score"),
+    ] {
+        assert_eq!(title(naming, "rmse", "cv_fold_mean"), mean);
+        assert_eq!(title(naming, "rmse", "test_average"), average);
+        assert_eq!(title(naming, "rmse", "test_weighted_average"), weighted);
+    }
+}
+
+/// A scored row of one output of the model `variant`, with one line of `errors` for each sample.
+fn output_row(variant: &str, port: &str, fold: &str, score: f64, errors: &[[f64; 2]]) -> Value {
+    let mut row = average_row(variant, None);
+    let (role, partition) = match errors {
+        [] => ("test", "test"),
+        _ => ("val", "validation"),
+    };
+    (row["partition"], row["fold_id"]) = (json!(role), json!(fold));
+    row["score_links"] = json!({role: {"purpose": "measurement", "report": {
+        "producer_node": "model", "producer_port": port, "partition": partition,
+        "fold_id": fold, "variant_id": variant, "level": "sample",
+    }}});
+    row[format!("{role}_score")] = json!(score);
+    row["scores"] = json!({role: {"rmse": score}});
+    row["sample_ids"] = (0..errors.len()).map(|at| format!("s{at}")).collect();
+    row["sample_indices"] = (0..errors.len()).collect();
+    row["y_true"] = json!(vec![0.0; 2 * errors.len()]);
+    row["y_pred"] = json!(errors.concat());
+    row["y_true_shape"] = json!([errors.len(), 2]);
+    row["y_pred_shape"] = json!([errors.len(), 2]);
+    (row["target_width"], row["target_names"]) = (json!(2), json!(["fat", "dry"]));
+    row
+}
+
+fn report_of(rows: impl Iterator<Item = Value>) -> Vec<Value> {
+    let results = json!({
+        "manifest": {"score_links": "dag-ml.native-score-links.v1", "run": {"metric": "rmse"}},
+        "score_set": {}, "predictions": rows.collect::<Vec<_>>(),
+    });
+    ask(&results, json!({"name": "report"})).unwrap()
+}
+
+/// `a` has the errors 1 and 5 on its two targets, and `b` has 3.2 on both.
+#[test]
+fn the_rmsecv_of_several_targets_counts_all_their_values_and_does_not_rank() {
+    let rows = [
+        output_row("b", "oof", "avg", 3.2, &[[3.2, 3.2], [3.2, 3.2]]),
+        output_row("a", "oof", "avg", 3.0, &[[1.0, 5.0], [1.0, 5.0]]),
+    ];
+    let forward = report_of(rows.iter().cloned());
+    assert_eq!(forward, report_of(rows.iter().rev().cloned()));
+    // The mean of the errors of the targets ranks, as in `top`.
+    let scores = forward
+        .iter()
+        .map(|row| (&row["variant_id"], row["cv_score"].as_f64().unwrap()));
+    let [(first, rmsecv), (_, other)] = scores.collect::<Vec<_>>()[..] else {
+        panic!("one line for each model")
+    };
+    assert_eq!(first, "a");
+    assert!((rmsecv - 13.0_f64.sqrt()).abs() < 1e-12, "{rmsecv}");
+    assert!((other - 3.2).abs() < 1e-12, "{other}");
+}
+
+#[test]
+fn each_output_of_a_model_keeps_its_scores_in_any_order_of_the_rows() {
+    let output = |port, cv, test| {
+        let averages = [("avg", test), ("w_avg", test + 0.25)];
+        let tests = averages.map(|(fold, score)| output_row("v", port, fold, score, &[]));
+        let errors = [[cv, cv]];
+        [
+            vec![output_row("v", port, "avg", cv, &errors)],
+            tests.into(),
+        ]
+        .concat()
+    };
+    let mut rows = [output("oof", 0.5, 1.0), output("second", 0.75, 2.0)].concat();
+    // Another score for the same average of the second output.
+    rows.push(output_row("v", "second", "w_avg", 9.0, &[]));
+    let forward = report_of(rows.iter().cloned());
+    assert_eq!(forward, report_of(rows.iter().rev().cloned()));
+    let scores = forward.iter().map(|row| {
+        ["cv_score", "test_average", "test_weighted_average"].map(|name| row[name].as_f64())
+    });
+    assert_eq!(
+        scores.collect::<Vec<_>>(),
+        [
+            [Some(0.5), Some(1.0), Some(1.25)],
+            [Some(0.75), Some(2.0), None]
+        ]
+    );
 }
 
 #[test]

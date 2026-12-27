@@ -5,7 +5,7 @@ mod change;
 #[path = "robustness_page.rs"]
 mod robustness_page;
 use super::*;
-use crate::generation::{count_recipe, expand_recipe_json};
+use crate::generation::{count_recipe, expand_recipe_json, recipe_warnings};
 use crate::native_workspace::{self, CATALOG, SCHEMA};
 use crate::results_read::read_results;
 use dag_ml_core::{describe_score_metric, lower_nirs4all_compat_pipeline_dsl, MetricObjective};
@@ -13,6 +13,9 @@ use nirs4all_io_crate as io;
 use std::collections::BTreeSet;
 
 type Values = BTreeMap<String, OsString>;
+
+/// The number of variants that `recipe-check` reads at most.
+const CHECKED_VARIANTS: usize = 1000;
 
 /// The name, the options and the purpose of each command.
 const COMMANDS: &[(&str, &[&str], &str)] = &[
@@ -89,6 +92,11 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
         "workspace-statistics",
         &["workspace", "dataset", "partition", "scope", "output"],
         "Count the models of each dataset, with the mean, lowest and highest score",
+    ),
+    (
+        "workspace-searches",
+        &["workspace", "dataset", "run-id", "output"],
+        "List the parameter searches of the runs with their best parameters, or those of one run with their trials",
     ),
     (
         "workspace-records",
@@ -225,7 +233,10 @@ pub(super) fn options(command: &str) -> Option<&'static [&'static str]> {
 
 pub(super) fn execute(command: &str, values: &Values) -> Result<()> {
     let result = match command {
-        "help" => return emit_bytes(values, help().as_bytes()),
+        "help" => {
+            let usage = text(values, "usage")?.map(str::to_owned);
+            return emit_bytes(values, usage.unwrap_or_else(help).as_bytes());
+        }
         "recipe-check" => check_recipe(Path::new(required(values, "input")?))?,
         "recipe-read" => document(Path::new(required(values, "input")?))?,
         "recipe-variants" => list_variants(values)?,
@@ -260,6 +271,7 @@ pub(super) fn execute(command: &str, values: &Values) -> Result<()> {
                 "workspace-best" => workspace.best(values)?,
                 "workspace-predictions" => workspace.predictions(values)?,
                 "workspace-statistics" => workspace.statistics(values)?,
+                "workspace-searches" => workspace.searches(values)?,
                 "workspace-records" => workspace.records(values)?,
                 "workspace-record" => workspace.record(values)?,
                 _ => workspace.change(command, values)?,
@@ -287,6 +299,19 @@ fn help() -> String {
         }
     }
     text
+}
+
+/// The purpose and the options of one command.
+pub(super) fn usage(command: &str, options: &[&str]) -> String {
+    let own = COMMANDS.iter().map(|(name, _, purpose)| (name, purpose));
+    let mut all = own.chain(OTHERS.iter().map(|(name, purpose)| (name, purpose)));
+    let purpose = all.find(|(name, _)| **name == command);
+    let purpose = purpose.map_or(String::new(), |(_, purpose)| format!("{purpose}\n\n"));
+    let options = options.iter().map(|option| format!(" --{option}"));
+    format!(
+        "Usage: {command} --option value ...\n\n{purpose}Options:{}\n",
+        options.collect::<String>()
+    )
 }
 
 fn text<'a>(values: &'a Values, key: &str) -> Result<Option<&'a str>> {
@@ -337,22 +362,37 @@ fn check_recipe(path: &Path) -> Result<Value> {
     let Some(count) = steps.as_array().map(Vec::len).filter(|count| *count > 0) else {
         return Err("`pipeline` must be a list with at least one step".into());
     };
-    let request = json!({"template": steps, "recipe": true, "stop": 0});
-    let mut expanded: Value = serde_json::from_str(&expand_recipe_json(&request.to_string())?)?;
+    let expand = |count: usize| -> Result<Value> {
+        let request = json!({"template": steps, "recipe": true, "stop": count});
+        Ok(serde_json::from_str(&expand_recipe_json(
+            &request.to_string(),
+        )?)?)
+    };
     // Core replaces a transfer search by the steps that it chooses, before DAG-ML reads them.
-    let read = steps.as_array().into_iter().flatten();
-    let read = Vec::from_iter(read.filter(|step| step.get("auto_transfer_preproc").is_none()));
-    let dsl = json!({"id": "recipe", "pipeline": read});
-    if let Err(refusal) = lower_nirs4all_compat_pipeline_dsl(&dsl) {
-        let warnings = expanded["warnings"].as_array_mut();
-        warnings.expect("a list of texts").push(json!(format!(
-            "DAG-ML does not read this recipe, so only a package with its own controllers for \
-             these steps can run it: {refusal}"
-        )));
+    let lowered = |steps: &Value| {
+        let read = steps.as_array().into_iter().flatten();
+        let read = read.filter(|step| step.get("auto_transfer_preproc").is_none());
+        let read = read.collect::<Vec<_>>();
+        lower_nirs4all_compat_pipeline_dsl(&json!({"id": "recipe", "pipeline": read}))
+    };
+    let mut warnings = recipe_warnings(&steps.to_string())?;
+    let drawn = expand(0)?["warnings"].take();
+    warnings.extend(serde_json::from_value::<Vec<String>>(drawn)?);
+    if lowered(&steps).is_err() {
+        // Some choices are read only in the variants, as a run reads them.
+        let mut expanded = expand(CHECKED_VARIANTS)?;
+        let variants = expanded["variants"].as_array_mut().into_iter().flatten();
+        let mut refusals = variants.filter_map(|one| lowered(&one["value"]).err());
+        if let Some(refusal) = refusals.next() {
+            warnings.push(format!(
+                "DAG-ML does not read this recipe, so only a package with its own controllers for \
+                 these steps can run it: {refusal}"
+            ));
+        }
     }
     Ok(json!({
         "steps": count, "variants": count_recipe(&steps.to_string(), true)?,
-        "warnings": expanded["warnings"],
+        "warnings": warnings,
     }))
 }
 
@@ -496,6 +536,19 @@ fn ranked(experiments: &[Experiment], values: &Values, metric: &str) -> Result<V
 fn with_run(id: &Value, mut row: Value) -> Value {
     row["run_id"] = id.clone();
     row
+}
+
+/// Whether the score of the rows that were predicted, with the metric that selected the model, is
+/// between the limits. A row without a score is between no limits.
+fn within(row: &Value, low: Option<f64>, high: Option<f64>) -> bool {
+    if low.is_none() && high.is_none() {
+        return true;
+    }
+    let partition = row["partition"].as_str().unwrap_or_default();
+    let score = row[format!("{partition}_score")].as_f64();
+    score.is_some_and(|score| {
+        low.is_none_or(|low| score >= low) && high.is_none_or(|high| score <= high)
+    })
 }
 
 /// The catalog of a workspace at one revision.
@@ -664,22 +717,27 @@ impl<'a> Workspace<'a> {
             Ok(limit.map_err(|_| format!("--{name} must be a number"))?)
         };
         let (low, high) = (limit("min-score")?, limit("max-score")?);
-        // The score of the rows that were predicted, with the metric that selected the model.
-        let kept = |row: &Value| {
-            if low.is_none() && high.is_none() {
-                return true;
-            }
-            let partition = row["partition"].as_str().unwrap_or_default();
-            let score = row[format!("{partition}_score")].as_f64();
-            score.is_some_and(|score| {
-                low.is_none_or(|low| score >= low) && high.is_none_or(|high| score <= high)
-            })
-        };
         let experiments = self.experiments(values, filters, false)?.into_iter();
         let rows = experiments
             .flat_map(|(id, _, rows)| rows.into_iter().map(move |row| with_run(&id, row)))
-            .filter(kept);
+            .filter(|row| within(row, low, high));
         Ok(rows.collect())
+    }
+
+    /// The searches of the runs. Without `run-id`, `trials` is the number of trials.
+    fn searches(&self, values: &Values) -> Result<Value> {
+        let one_run = values.contains_key("run-id");
+        let mut found = Vec::new();
+        for (id, results, _) in self.experiments(values, json!({}), false)? {
+            let searches = results["manifest"]["run"]["searches"].as_array();
+            for mut search in searches.into_iter().flatten().cloned() {
+                if let Some(trials) = search["trials"].as_array().filter(|_| !one_run) {
+                    search["trials"] = trials.len().into();
+                }
+                found.push(with_run(&id, search));
+            }
+        }
+        Ok(found.into())
     }
 
     fn records(&self, values: &Values) -> Result<Value> {
@@ -743,6 +801,123 @@ mod tests {
     }
 
     #[test]
+    fn a_command_tells_its_options_and_makes_the_folder_of_its_output() {
+        for command in ["robustness-report", "workspace-best", "recipe-keywords"] {
+            let (name, values) = super::super::options([command.into(), "--help".into()]).unwrap();
+            assert_eq!(name, "help");
+            let usage = values["usage"].to_str().unwrap();
+            assert!(usage.starts_with(&format!("Usage: {command}")), "{usage}");
+            assert!(usage.contains(" --output"), "{usage}");
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let output = folder.path().join("artifact/new/words.json");
+        let command = [
+            "recipe-keywords".into(),
+            "--output".into(),
+            output.clone().into(),
+        ];
+        execute_archive_command(command).unwrap();
+        let words: Value = serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap();
+        assert!(words.as_array().is_some_and(|words| !words.is_empty()));
+    }
+
+    #[test]
+    fn a_workspace_needs_a_folder_and_leaves_a_file_as_it_was() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = |name: &str| folder.path().join(name);
+        std::fs::write(place("file"), "text").unwrap();
+        for root in [place("absent/trial"), place("file")] {
+            assert!(run("workspace-create", &[("workspace", &root)]).is_err());
+        }
+        assert!(!place("absent").exists());
+        assert_eq!(std::fs::read_to_string(place("file")).unwrap(), "text");
+    }
+
+    #[test]
+    fn a_missing_score_is_between_no_limits() {
+        let row = |score: Value| json!({"partition": "val", "val_score": score, "test_score": 5});
+        assert!(within(&row(json!(0.0)), Some(0.0), None));
+        assert!(!within(&row(Value::Null), Some(0.0), None));
+        assert!(!within(&row(Value::Null), None, Some(1.0)));
+        assert!(within(&row(Value::Null), None, None));
+    }
+
+    /// A classifier of high targets, and one of labels that the spectra do not explain.
+    #[test]
+    fn the_highest_balanced_accuracy_of_all_runs_is_the_best() {
+        if !crate::methods::test_runtime::available() {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        run("workspace-create", &[("workspace", &root)]).unwrap();
+        let mut data = fitted::data();
+        let y = fitted::numbers(&data["dataset"]["y"]["values"]);
+        data["dataset"]["y"]["dtype"] = json!("int64");
+        data["dataset"]["task_type"] = json!("classification");
+        let model = json!([{"model": {"class": "n4m:models.classification.pls_logistic",
+            "params": {"n_components": 1}}}]);
+        let high = y.iter().map(|y| i32::from(*y > 1.0)).collect::<Vec<_>>();
+        let mixed = (0..y.len()).map(|row| (row / 2 % 2) as i32).collect();
+        let mut scores = Vec::new();
+        for (name, labels) in [("run:weak", mixed), ("run:good", high)] {
+            data["dataset"]["y"]["values"] = json!(labels);
+            let record = fitted::run_as(name, model.clone(), &data);
+            let folder = temp.path().join(name.replace(':', "-"));
+            crate::results::save_run(&record, &folder).unwrap();
+            call(
+                &root,
+                None,
+                json!({"name": "import_experiment", "artifact": folder}),
+            )
+            .unwrap();
+            let best = read_results(&record["results"], &json!({"name": "best"})).unwrap();
+            scores.push(best[0]["cv"]["val_score"].as_f64().unwrap());
+        }
+        assert!(scores[0] < scores[1], "{scores:?}");
+        let ranked = run("workspace-best", &[("workspace", &root)]).unwrap();
+        assert_eq!(ranked[0]["metric"], "balanced_accuracy");
+        assert_eq!(ranked[0]["run_id"], "run:good");
+        assert_eq!(ranked[0]["rank_score"], json!(scores[1]));
+        assert_eq!(ranked[1]["run_id"], "run:weak");
+    }
+
+    #[test]
+    fn the_searches_of_the_runs_are_listed() {
+        if !crate::methods::test_runtime::available() {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        run("workspace-create", &[("workspace", &root)]).unwrap();
+        let ridge = json!({"model": {"class": "n4m:models.regularized.ridge"}, "finetune_params":
+            {"engine": "n4m", "n_trials": 2, "sampler": "grid", "model_params": {"alpha": [0.1, 100.0]}}});
+        let record = fitted::run(json!([ridge]), &fitted::data());
+        let folder = temp.path().join("experiment");
+        crate::results::save_run(&record, &folder).unwrap();
+        call(
+            &root,
+            None,
+            json!({"name": "import_experiment", "artifact": folder}),
+        )
+        .unwrap();
+        let known = record["results"]["manifest"]["run"]["searches"]
+            .as_array()
+            .unwrap();
+        assert!(!known.is_empty());
+        let given = [("workspace", root.as_path())];
+        let listed = run("workspace-searches", &given).unwrap();
+        assert_eq!(listed.as_array().unwrap().len(), known.len());
+        assert_eq!(listed[0]["params"], known[0]["params"]);
+        assert_eq!(listed[0]["trials"], 2);
+        let id = record["results"]["manifest"]["run_id"].as_str().unwrap();
+        let one = [given[0], ("run-id", Path::new(id))];
+        let shown = run("workspace-searches", &one).unwrap();
+        assert_eq!(shown[0]["run_id"], id);
+        assert_eq!(shown[0]["trials"], known[0]["trials"]);
+    }
+
+    #[test]
     fn a_recipe_is_checked_before_a_run() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("recipe.yaml");
@@ -777,6 +952,30 @@ mod tests {
             "[{{auto_transfer_preproc: {{top_k: 2}}}}, {model}]"
         ));
         assert_eq!(report.unwrap()["warnings"], json!([]));
+        // The variants of a choice of two steps can be run, and a wrong name in a constraint is told.
+        let snv = "{class: n4m:preprocessing.scatter.snv}";
+        let msc = "{class: n4m:preprocessing.scatter.msc}";
+        let both = check(&format!("[{{_or_: [{snv}, {msc}], pick: 2}}, {model}]")).unwrap();
+        assert_eq!(both["warnings"], json!([]));
+        for rule in ["_mutex_", "_requires_", "_exclude_"] {
+            let choice = format!("{{_or_: [a, b], pick: 2, {rule}: [[a, StandardScalr]]}}");
+            let nested = format!("[{{branch: {{one: [{choice}]}}}}, {model}]");
+            let report = check(&nested).unwrap();
+            let warning = report["warnings"][0].as_str().unwrap();
+            assert!(
+                warning.contains("'StandardScalr' not in choices"),
+                "{warning}"
+            );
+            assert!(warning.contains("Possible members: a, b"), "{warning}");
+        }
+        for recipe in [
+            format!("[{{_or_: [{snv}, {{modell: 1}}]}}, {model}]"),
+            format!("[{snv}, {{branch: {{a: [{{modell: 1}}], b: [{snv}]}}}}, {model}]"),
+        ] {
+            let report = check(&recipe).unwrap();
+            let warning = report["warnings"][0].as_str().unwrap();
+            assert!(warning.contains("modell"), "{warning}");
+        }
         let report = check(&format!("[{{chart_2d: {{}}}}, {model}]")).unwrap();
         let warning = report["warnings"][0].as_str().unwrap();
         assert!(warning.contains("pipeline[0]"), "{warning}");

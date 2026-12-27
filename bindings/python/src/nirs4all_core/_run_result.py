@@ -102,7 +102,8 @@ class Predictions:
         """Rows that have every given value.
 
         The names are `dataset`, `variant_id`, `model_name`, `branch_name`, `partition`,
-        `fold_id`, `refit_context`, `sample_id` and `target_name`.
+        `fold_id`, `refit_context`, `sample_id`, `target_name` and `task_type`: `regression`,
+        `classification`, `binary` or `multiclass`.
         """
         return self._ask("query", filters=filters, arrays=load_arrays)
 

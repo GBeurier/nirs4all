@@ -44,6 +44,8 @@ pub(crate) struct Filters {
     refit_context: Option<String>,
     sample_id: Option<String>,
     target_name: Option<String>,
+    /// `regression`, `classification`, `binary` or `multiclass`, in any case.
+    task_type: Option<String>,
 }
 
 impl Filters {
@@ -66,6 +68,28 @@ impl Filters {
                 row.sample_ids.as_deref().unwrap_or_default(),
             )
             && listed(&self.target_name, &row.target_names)
+            && (self.task_type.as_ref()).is_none_or(|wanted| has_task(view, row, wanted))
+    }
+}
+
+/// Whether a row is of the task `wanted`. A task with two classes for each target is binary.
+fn has_task(view: &NativeResultsView, row: &NativePredictionRow, wanted: &str) -> bool {
+    let several = || {
+        let names = class_names(view, row);
+        let names = names.as_array().map(Vec::as_slice).unwrap_or_default();
+        names.len() > 2 && !names[0].is_array()
+            || names
+                .iter()
+                .filter_map(Value::as_array)
+                .any(|names| names.len() > 2)
+    };
+    let classes = row.task_type == "classification";
+    match wanted.to_lowercase().as_str() {
+        "regression" | "reg" => row.task_type == "regression",
+        "classification" | "clf" => classes,
+        "binary" | "binary_classification" => classes && !several(),
+        "multiclass" | "multiclass_classification" => classes && several(),
+        _ => false,
     }
 }
 
@@ -420,16 +444,33 @@ fn validate(views: &[NativeResultsView]) -> Value {
     })
 }
 
-/// The node of the model that gave the row.
-pub(crate) fn node(row: &NativePredictionRow) -> Option<&str> {
+/// The node of the model that gave the row, and the name of its output.
+fn output(row: &NativePredictionRow) -> Option<(&str, Option<&str>)> {
     let links = row.score_links.as_ref()?;
     let link = [&links.val, &links.train, &links.test];
-    let link = link.into_iter().flatten().next()?;
-    Some(link.report.producer_node.as_str())
+    let report = &link.into_iter().flatten().next()?.report;
+    Some((
+        report.producer_node.as_str(),
+        report.producer_port.as_deref(),
+    ))
+}
+
+pub(crate) fn node(row: &NativePredictionRow) -> Option<&str> {
+    Some(output(row)?.0)
 }
 
 pub(crate) fn model<'a>(view: &'a NativeResultsView, row: &NativePredictionRow) -> &'a Value {
     &view.manifest["run"]["models"][node(row).unwrap_or_default()]
+}
+
+/// The classes of the row, or one list for each target.
+fn class_names(view: &NativeResultsView, row: &NativePredictionRow) -> Value {
+    let Some(axis) = view.classification_axis(row) else {
+        return view.manifest["run"][TARGET_CLASS_NAMES].clone();
+    };
+    let held_out = axis["held_out_label_names"].as_array();
+    let names = axis["label_names"].as_array().into_iter().chain(held_out);
+    names.flatten().cloned().collect()
 }
 
 /// The columns that the model of the row read. `null` for a join of models, which reads their
@@ -503,15 +544,7 @@ fn shown(
     fields.insert("weights".into(), weights.unwrap_or_default());
     let recipe = view.manifest["run"]["pipeline"].clone();
     fields.insert("pipeline".into(), recipe);
-    let axis = view.classification_axis(row);
-    let names = axis.map(|axis| {
-        let held_out = axis["held_out_label_names"].as_array();
-        let names = axis["label_names"].as_array().into_iter().chain(held_out);
-        names.flatten().cloned().collect::<Vec<_>>()
-    });
-    let by_target = &view.manifest["run"][TARGET_CLASS_NAMES];
-    let names = names.map_or_else(|| by_target.clone(), |names| json!(names));
-    fields.insert("class_names".into(), names);
+    fields.insert("class_names".into(), class_names(view, row));
     if !arrays {
         fields.retain(|name, _| !ARRAYS.contains(&name.as_str()));
         return Ok(value);
@@ -772,36 +805,28 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
 fn report(views: &[NativeResultsView], naming: Naming) -> Result<Vec<Value>, String> {
     let mut metrics: Vec<&str> = Vec::new();
     let mut rows = Vec::new();
+    // The averages over the folds that give the order. A pipeline that its run did not rank has
+    // none.
+    let mut ranked = Vec::new();
     for view in views {
         let metric = selection_metric(view);
         if !metrics.contains(&metric) {
             metrics.push(metric);
         }
-        rows.extend(
-            report_rows(view, naming)?
-                .into_iter()
-                .map(|row| (view, row)),
-        );
+        for (line, average) in report_rows(view, naming)? {
+            rows.push(line);
+            ranked.push(average.map(|row| (view, row)));
+        }
     }
     let minimizes = |metric: &str| {
         let objective = describe_score_metric(metric).and_then(|metric| metric.objective);
         objective != Some(MetricObjective::Maximize)
     };
-    // The averages over the folds that give the order. A pipeline that its run did not rank has
-    // none.
-    let ranked = rows.iter().map(|(view, line)| {
-        let mut own = candidates(view, RankScope::Cv, false).into_iter();
-        let own = own.find(|row| {
-            line["variant_id"] == row.variant_id && line["model_id"].as_str() == node(row)
-        });
-        own.map(|row| (*view, row))
-    });
-    let ranked = ranked.collect::<Vec<_>>();
     let found = ranked.iter().copied().flatten().collect::<Vec<_>>();
     let compared = Compared::of(&found)?;
     let mut places = 0..found.len();
     let mut keyed = Vec::with_capacity(rows.len());
-    for ((_, line), ranked) in rows.into_iter().zip(ranked) {
+    for (line, ranked) in rows.into_iter().zip(ranked) {
         let metric = line["metric"].as_str().unwrap_or_default().to_string();
         let mut key = (true, line["cv_score"].as_f64());
         if let Some((found, place)) = ranked.and_then(|found| Some((found, places.next()?))) {
@@ -825,18 +850,35 @@ fn report(views: &[NativeResultsView], naming: Naming) -> Result<Vec<Value>, Str
     Ok(keyed.into_iter().map(|(_, _, line)| line).collect())
 }
 
-fn report_rows(view: &NativeResultsView, naming: Naming) -> Result<Vec<Value>, String> {
+/// The line of each model, with the row whose validation score ranks it.
+fn report_rows(
+    view: &NativeResultsView,
+    naming: Naming,
+) -> Result<Vec<(Value, Option<&NativePredictionRow>)>, String> {
     let summaries = view.linked_score_summaries().map_err(|e| e.to_string())?;
     let mut rows = Vec::new();
     for summary in summaries {
         let of = |row: &&NativePredictionRow| {
-            row.variant_id == summary.variant_id && node(row) == Some(&summary.producer_node)
+            let port = summary.producer_port.as_deref();
+            row.variant_id == summary.variant_id
+                && output(row) == Some((&summary.producer_node, port))
         };
         let own = view.predictions.iter().filter(of).collect::<Vec<_>>();
         let first = own[0];
+        // Two scores of one average do not say which one is right.
         let score = |fold: &str| {
-            let mut rows = own.iter().filter(|row| row.fold_id == fold);
-            rows.find_map(|row| row.test_score)
+            let rows = own.iter().filter(|row| row.fold_id == fold);
+            let mut scores = rows.filter_map(|row| row.test_score);
+            let first = scores.next()?;
+            scores.all(|other| other == first).then_some(first)
+        };
+        let average = candidates(view, RankScope::Cv, false);
+        let average = average.into_iter().find(of);
+        // The RMSECV counts the values of all targets together. The mean of the errors of the
+        // targets ranks the models.
+        let cv_score = match summary.metric.as_str() {
+            "rmse" if first.target_width > 1 => average.and_then(|row| row.pooled_rmse()),
+            _ => summary.selection_val_score,
         };
         let shown = own.iter().filter(|row| {
             row.arrays_present && row.fold_id == if row.partition == "val" { "avg" } else { REFIT }
@@ -846,7 +888,7 @@ fn report_rows(view: &NativeResultsView, naming: Naming) -> Result<Vec<Value>, S
                 "statistics": statistics(row)})
         });
         let mean = summary.cv_scores.get("val");
-        rows.push(json!({
+        let line = json!({
             "dataset": first.dataset, "run_id": view.manifest["run_id"],
             "pipeline": view.manifest["run"]["pipeline"],
             "task_type": summary.task_type, "metric": summary.metric,
@@ -854,13 +896,14 @@ fn report_rows(view: &NativeResultsView, naming: Naming) -> Result<Vec<Value>, S
             "model_name": first.model_name, "steps": model(view, first)["steps"],
             "feature_count": view.manifest["run"]["feature_count"],
             "refit": !summary.final_scores.is_empty(), "held_out": held_out(view),
-            "cv_score": summary.selection_val_score, "cv_basis": summary.selection_basis,
+            "cv_score": cv_score, "cv_basis": summary.selection_basis,
             "cv_fold_mean": mean.and_then(|scores| scores.get(&summary.metric)),
             "test_score": score(REFIT), "test_average": score("avg"),
             "test_weighted_average": score("w_avg"),
             "names": names(naming, &summary.metric),
             "partitions": partitions.collect::<Vec<_>>(),
-        }));
+        });
+        rows.push((line, average));
     }
     Ok(rows)
 }

@@ -111,6 +111,12 @@ fn hidden(masks: &Option<Vec<Vec<bool>>>) -> Option<&[Vec<bool>]> {
     masks.concat().contains(&false).then_some(masks)
 }
 
+/// Whether the probabilities are those of the predicted samples, in any order.
+fn same_samples(probabilities: &ClassificationProbabilityBlock, block: &PredictionBlock) -> bool {
+    let [own, others] = [&probabilities.sample_ids, &block.sample_ids];
+    own == others || BTreeSet::from_iter(own) == BTreeSet::from_iter(others)
+}
+
 /// Predictions of one model for test rows that have no target to score.
 struct UnscoredTest<'a> {
     key: ScoreReportKey,
@@ -166,7 +172,7 @@ fn unscored_tests<'a>(
                         p.producer_node == block.producer_node
                             && p.partition == block.partition
                             && p.fold_id == block.fold_id
-                            && p.sample_ids == block.sample_ids
+                            && same_samples(p, block)
                     }),
                     model,
                     truth: vec![vec![0.0; width]; rows],
@@ -202,7 +208,7 @@ fn scored_arrays(outcome: &TrainingOutcome) -> BTreeMap<ScoreReportKey, Arrays<'
                         && p.producer_port == block.producer_port
                         && p.partition == block.partition
                         && p.fold_id == block.fold_id
-                        && p.sample_ids == block.sample_ids
+                        && same_samples(p, block)
                 }),
             };
             found.insert(key, arrays);
@@ -303,11 +309,13 @@ impl<'a> Classes<'a> {
             .ok_or_else(|| format!("the model answers {label}, which is no class of the target: the run reads the target as classes. If it holds measured values, declare the task `regression` in the dataset"))
     }
 
-    /// The probabilities of `block` in the order of the trained classes.
-    fn columns(&self, block: &ClassificationProbabilityBlock, order: &[(i64, usize)]) -> Vec<f64> {
+    /// The probabilities of `samples`, with the trained classes in their order.
+    fn columns(&self, block: &ClassificationProbabilityBlock, samples: &[String]) -> Vec<f64> {
+        let rows = block.sample_ids.iter().map(|id| id.as_str());
+        let rows = rows.zip(&block.values).collect::<BTreeMap<_, _>>();
         let mut found = Vec::new();
-        for (_, at) in order {
-            let row = &block.values[*at];
+        for sample in samples {
+            let row = rows[sample.as_str()];
             for label in &self.values[..self.trained] {
                 let column = block.class_labels.iter().position(|other| other == label);
                 found.push(column.map_or(0.0, |column| row[column]));
@@ -624,7 +632,7 @@ pub(crate) fn run_results(
             let shape = vec![order.len() as i64, row.target_width];
             row.arrays_present = true;
             let ids = order.iter().map(|(_, at)| rows.samples[*at].to_owned());
-            row.sample_ids = Some(ids.collect());
+            let ids = ids.collect::<Vec<_>>();
             row.sample_indices = order.iter().map(|(index, _)| *index).collect();
             row.y_pred = numbers(rows.predicted, None)?;
             row.y_true = numbers(rows.truth, rows.observed)?;
@@ -637,10 +645,11 @@ pub(crate) fn run_results(
             row.y_true_mask = rows.observed.map(mask);
             if let Some((classes, block)) = classes.as_ref().zip(rows.probabilities) {
                 if classes.soft.contains(&scope(key)) {
-                    row.y_proba = classes.columns(block, &order);
+                    row.y_proba = classes.columns(block, &ids);
                     row.y_proba_shape = vec![order.len() as i64, classes.trained as i64];
                 }
             }
+            row.sample_ids = Some(ids);
         }
         link_scores(&mut row, key, &reports);
         rows.push(row);

@@ -23,6 +23,10 @@ pub(crate) fn ridges() -> Value {
 }
 
 pub(crate) fn run(dsl: Value, data: &Value) -> Value {
+    run_as("run:result-test", dsl, data)
+}
+
+pub(crate) fn run_as(run_id: &str, dsl: Value, data: &Value) -> Value {
     let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl});
     let row = |i: usize| (!TEST.contains(&i)).then_some(i % 3);
@@ -33,7 +37,7 @@ pub(crate) fn run(dsl: Value, data: &Value) -> Value {
             "validation_sample_ids": ids(true).map(name).collect::<Vec<_>>()})
     };
     let record = json!({"dataset": data, "pipeline": recipe, "folds": [fold(0), fold(1), fold(2)]});
-    run_pipeline(&record, "spectra", library.as_ref(), "run:result-test").unwrap()
+    run_pipeline(&record, "spectra", library.as_ref(), run_id).unwrap()
 }
 
 /// The stored rows with these values.
@@ -177,6 +181,35 @@ fn a_run_of_one_fold_without_a_refit_has_the_test_score_of_its_model() {
         assert_eq!(row["test_score"], json!(tested), "{}", row["fold_id"]);
         assert_eq!(row["scores"]["test"]["rmse"], json!(tested));
     }
+}
+
+/// The labels are in the order a to d, and the probabilities in the order d to a with the class 7
+/// first.
+#[test]
+fn the_probabilities_follow_their_sample_and_their_class() {
+    let block = |order: [&str; 4]| -> PredictionBlock {
+        let block = json!({"producer_node": "model", "partition": "test", "fold_id": null,
+            "sample_ids": order, "values": [[3.0], [3.0], [7.0], [3.0]], "target_names": ["y"]});
+        serde_json::from_value(block).unwrap()
+    };
+    let probabilities = json!({"producer_node": "model", "partition": "test", "fold_id": null,
+        "sample_ids": ["d", "c", "b", "a"], "class_labels": [7.0, 3.0],
+        "values": [[0.4, 0.6], [0.9, 0.1], [0.2, 0.8], [0.1, 0.9]], "point_is_class_label": true});
+    let probabilities = serde_json::from_value(probabilities).unwrap();
+    assert!(same_samples(&probabilities, &block(["a", "b", "c", "d"])));
+    assert!(!same_samples(&probabilities, &block(["a", "b", "c", "e"])));
+    let classes = Classes {
+        values: vec![3.0, 7.0],
+        trained: 2,
+        soft: BTreeSet::new(),
+    };
+    let columns = |samples: &[&str]| {
+        let samples = samples.iter().map(|id| id.to_string());
+        classes.columns(&probabilities, &samples.collect::<Vec<_>>())
+    };
+    let expected = [0.9, 0.1, 0.8, 0.2, 0.1, 0.9, 0.6, 0.4];
+    assert_eq!(columns(&["a", "b", "c", "d"]), expected);
+    assert_eq!(columns(&["b", "d"]), [0.8, 0.2, 0.6, 0.4]);
 }
 
 #[test]

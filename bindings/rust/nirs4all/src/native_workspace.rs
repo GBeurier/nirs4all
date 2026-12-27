@@ -1044,6 +1044,11 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
     {
         return Err("revision_not_applicable".into());
     }
+    // The file of the catalog names its folder.
+    let root = match root.parent() {
+        Some(folder) if root.ends_with(CATALOG) && root.is_file() => folder,
+        _ => root,
+    };
     refuse_old_workspace(root)?;
     match &request.operation {
         Create {
@@ -1579,6 +1584,11 @@ mod tests {
         assert!(none.ends_with("holds no workspace"), "{none}");
         assert_eq!(fs::read_dir(first.path())?.count(), 1);
         execute(first.path(), &create, None)?;
+        let by_folder = execute(first.path(), &list, None)?;
+        assert_eq!(
+            execute(&first.path().join(CATALOG), &list, None)?,
+            by_folder
+        );
         // The `sqlite3` command leaves an empty file, which holds no run.
         fs::write(root.join("store.sqlite"), "")?;
         execute(root, &create, None)?;

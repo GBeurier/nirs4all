@@ -19,10 +19,20 @@
 - `verbose` of `train_params` and `finetune_params` reaches a network again. The other models have no such option.
 - The predictions of a host operator with the capability `labelled_rows` receive the groups and the metadata of their
   rows. In Python it is a model whose `predict` has an argument `groups` or `metadata`, one mapping for each row.
-- A model of several sources predicts a matrix with the columns of all of them side by side, in the order of the training.
-  It asked for a dataset. Another number of columns is refused, with the sources and their total.
 - Python: a dictionary in the parameters of an object keeps its written order. A recipe sorts the keys of an object, so the
   blocks of a fusion of sources reached its model in the order of their names.
+- **The RMSECV of a report on several targets counts all their values together**, as in 1.10: `cv_score` was the mean of
+  the RMSECV of each target, 3.56 in place of 4.79 in one example. The rank of the models still uses the mean over the
+  targets, `cv_best_score`.
+- The test and ensemble scores of a report are those of the same output as its RMSECV, in any order of the rows.
+- The probabilities of a prediction follow the names of its samples: a test row could lose its probabilities and their
+  scores when a model gave the samples in another order.
+- New command `workspace-searches`: the parameter searches of the runs, with the best parameters and the trials.
+- `filter_predictions(task_type=...)` keeps the rows of a task: `regression`, `classification`, `binary` or `multiclass`.
+- `recipe-check` warns about a name in `_mutex_`, `_requires_` or `_exclude_` that no choice has. It no longer says that
+  a choice with `pick` cannot run.
+- A command answers to `--help`, and makes the folder of the file `--output`.
+- A workspace also opens by the path of its file `catalog.sqlite`.
 - `min_samples` of a branch by metadata counts the rows that an `exclude` on the metadata leaves. A group that became
   too small stopped the run; its rows now take no part, with a warning.
 - A run in a folder of the first versions, with `store.duckdb` or `runs/<run>/<pipeline>/manifest.yaml`, stops and leaves
