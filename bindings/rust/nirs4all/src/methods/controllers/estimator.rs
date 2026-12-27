@@ -2320,8 +2320,8 @@ impl MethodsEstimatorController {
                 }
                 if !keep.contains(&true) {
                     return Err(DagMlError::RuntimeValidation(format!(
-                        "native Methods sample filter `{}` removed every training row",
-                        task.node_plan.node_id
+                        "the filter `{}` of `exclude` removed every training row: choose another threshold",
+                        method.method_id
                     )));
                 }
                 let measured_keep = keep.clone();
