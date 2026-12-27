@@ -62,6 +62,21 @@ def double(monkeypatch):
     TabularPredictor.fits.clear()
 
 
+def test_a_run_names_the_library_without_its_version():
+    """The double has no version, as AutoGluon from its source code."""
+    result = run_pipeline(data(), [{"framework": "autogluon"}], host=PythonHost())
+    libraries = [step["library"] for step in _steps(result.to_dict()) if "library" in step]
+    assert "autogluon.tabular" in libraries
+
+
+def _steps(value):
+    """Every mapping inside a record."""
+    if isinstance(value, dict):
+        yield value
+    for item in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+        yield from _steps(item)
+
+
 @pytest.mark.parametrize("step", [
     {"framework": "autogluon", "params": {"time_limit": 3, "random_state": 9}},
     {"model": {"framework": "autogluon"}, "params": {"time_limit": 3, "random_state": 9}},

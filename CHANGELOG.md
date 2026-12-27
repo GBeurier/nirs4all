@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Numbers and rows that are checked
 
+- A run with AutoGluon names its library as `autogluon.tabular` when the package has no version. It was `None`.
 - `procedure_outputs` takes `sample_ids` and `target_ids` again: `paired=True` compares the rows of the same samples.
 - Ctrl+C stops a command of `nirs4all`, with the status 130. A command of Core did not stop.
 - `MultimodalRegressor` and `MultimodalClassifier` refuse `source_masks` that leave a source out, or that are no list of
@@ -566,8 +567,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to one fold: 0.650 and 1.049 in a test, where they are 0.764 and 0.893 now.
 - `run(..., random_state=...)` now fixes the draws of `_sample_` and `_or_`
   with `count`. In SDK 1.10.0 they changed at every run. A random model without
-  a seed in a named branch continues the random numbers of the branch before
-  it, as in SDK 1.10.0.
+  a seed has its own seed in each fit, which comes from that of the run. In SDK
+  1.10.0 a named branch continued the random numbers of the branch before it.
 - **Recheck runs on a `SpectroDataset` that you filled yourself, when
   `add_metadata` got more or fewer rows than the samples.** Rows are paired by
   position, so SDK 1.10.0 gave the next partition the groups and values of other
