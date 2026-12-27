@@ -73,8 +73,7 @@ nirs4all_load_model <- function(path) {
   }
   kind <- .nirs4all_call("model-file", list(archive = path))$kind
   if (identical(kind, "run")) return(.nirs4all_run_of(.nirs4all_call("pipeline-load", list(archive = path))))
-  if (identical(kind, "fit")) return(.nirs4all_fitted_of(path))
-  stop("`", path, "` holds no model of a run: nirs4all_inspect_n4a() lists what a .n4a file has", call. = FALSE)
+  .nirs4all_fitted_of(path)
 }
 
 # The new rows of a request: a matrix with the names of its rows, or a dataset.

@@ -4,7 +4,7 @@ The package is now a thin form of nirs4all Core for R: the same functions as in 
 and the controllers of the R packages. The engine that was written in R is gone, with its functions and its files.
 
 **Breaking.** A model saved by an earlier version (`nirs4all_save()`, `.rds`, the envelopes and the archives
-of the DAG functions) cannot be read. Train its recipe again, or keep version 0.11.1 for it.
+of the DAG functions) cannot be read. Train its recipe again or predict with the version that wrote it.
 
 The scans of one sample are one unit of a calibration: `repetition` of the data is the default `unit` of `nirs4all_calibrate()` and
 of the `calibration` of `nirs4all_robustness()`.
