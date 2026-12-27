@@ -52,6 +52,8 @@ nirs4all_operator <- function(name, ...) {
 #'   validation rows, or `list(train =, validation =)`. One fold is a list too: `list(list(train =, validation =))`. It can also have the arguments `y`, `groups`, a number for each row, and `seed`.
 #' @param task `"regression"`, `"classification"`, or both, for a model.
 #' @param multi_output Whether the model learns several targets together.
+#' @param columns For a transformation, how many columns it gives, for [nirs4all_pipeline_columns()]: `list(form = "exact")` for
+#'   as many as it receives, `list(form = "exact", columns = 5)`, or `list(form = "at_most", columns = 5)`.
 #' @return The operator, for a step of a recipe.
 #' @examples
 #' ridge <- nirs4all_controller(
@@ -67,7 +69,7 @@ nirs4all_operator <- function(name, ...) {
 #' recipe <- list(list(split = last_quarter), list(model = ridge))
 #' @export
 nirs4all_controller <- function(fit = NULL, predict = NULL, predict_proba = NULL, transform = NULL,
-                                task = "regression", multi_output = FALSE, keep = NULL, split = NULL) {
+                                task = "regression", multi_output = FALSE, keep = NULL, split = NULL, columns = NULL) {
   task <- match.arg(task, c("regression", "classification"), several.ok = TRUE)
   given <- list(fit = fit, predict = predict, predict_proba = predict_proba, transform = transform, keep = keep, split = split)
   for (name in names(given)) if (!is.null(given[[name]]) && !is.function(given[[name]]))
@@ -77,7 +79,7 @@ nirs4all_controller <- function(fit = NULL, predict = NULL, predict_proba = NULL
     stop("a model needs `fit`, and `predict` or `predict_proba`; a transformation needs `transform`, a filter `keep`, and folds `split`", call. = FALSE)
   if (!is.null(keep) && "metadata" %in% names(formals(keep)) && (length(formals(keep)) > 1L || !is.null(fit)))
     stop("a filter reads `X`, or `metadata` alone: write two filters", call. = FALSE)
-  structure(c(given, list(task = task, multi_output = multi_output)), class = "nirs4all_controller")
+  structure(c(given, list(task = task, multi_output = multi_output, columns = columns)), class = "nirs4all_controller")
 }
 
 #' A transformation with the steps of the package recipes

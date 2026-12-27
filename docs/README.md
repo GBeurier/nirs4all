@@ -14,6 +14,7 @@
 | Train | `nirs4all_run()`, `nirs4all_session()`, `nirs4all_retrain()`, `nirs4all_run_multimodal()` |
 | Describe the data | `nirs4all_dataset()` |
 | Write a recipe | `nirs4all_operator()`, `nirs4all_controller()`, `nirs4all_recipes()`, `nirs4all_torch()` |
+| See its columns after each step | `nirs4all_pipeline_columns()` |
 | See its variants | `nirs4all_expand_recipe()`, `nirs4all_generate_variants()`, `nirs4all_get_keyword_registry()` |
 | Read the scores | `nirs4all_results()`, `nirs4all_chart()` |
 | Use a model | `nirs4all_model()`, `nirs4all_predict()`, `nirs4all_transform()`, `nirs4all_export()`, `nirs4all_load_model()`, `nirs4all_inspect_n4a()` |

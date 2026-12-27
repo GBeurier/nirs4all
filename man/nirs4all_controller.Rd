@@ -12,7 +12,8 @@ nirs4all_controller(
   task = "regression",
   multi_output = FALSE,
   keep = NULL,
-  split = NULL
+  split = NULL,
+  columns = NULL
 )
 }
 \arguments{
@@ -40,6 +41,9 @@ list of columns: its rows then leave the run before the folds.}
 
 \item{split}{For the folds of a run: a function of \code{X} that returns a list with one entry for each fold, the numbers of its
 validation rows, or \code{list(train =, validation =)}. One fold is a list too: \code{list(list(train =, validation =))}. It can also have the arguments \code{y}, \code{groups}, a number for each row, and \code{seed}.}
+
+\item{columns}{For a transformation, how many columns it gives, for \code{\link[=nirs4all_pipeline_columns]{nirs4all_pipeline_columns()}}: \code{list(form = "exact")} for
+as many as it receives, \code{list(form = "exact", columns = 5)}, or \code{list(form = "at_most", columns = 5)}.}
 }
 \value{
 The operator, for a step of a recipe.

@@ -154,6 +154,8 @@ observe <- function(plan, work) {
   if (identical(plan$route, "archive")) return(saved_file(plan, work))
   if (plan$route %in% c("host", "fold-cv")) return(user_run(plan, work))
   if (identical(plan$route, "dataset")) return(user_table(plan))
+  if (identical(plan$route, "columns"))
+    return(list(fit = owner(nirs4all_pipeline_columns(as.character(to_json(plan$recipe$pipeline)), plan$recipe$columns)), replay = raw("null")))
   data_text <- dataset_text(plan)
   operands <- if (!is.null(plan$operands)) json_of(plan$operands)
   query <- if (!is.null(plan$query)) json_of(plan$query)
