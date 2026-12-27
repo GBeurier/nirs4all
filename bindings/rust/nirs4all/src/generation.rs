@@ -83,30 +83,22 @@ pub fn generate_variants_json(input: &str) -> Result<String, String> {
 /// the run gets too.
 const DEFAULT_SEED: u64 = dag_ml_core::DEFAULT_ROOT_SEED;
 
-fn default_seed_text(seed: u64) -> String {
-    format!(
-        "A generator draws at random and has no seed, so the seed {seed} is used: the same recipe \
-         gives the same choices again. Give a seed, or write `_seed_` beside the generator, for \
-         other choices."
-    )
-}
-
 /// Give a recipe with an unseeded draw the seed of its run, or else the default one. The
-/// request signs it. Returns the text for the user when nobody gave a seed.
-pub(crate) fn seed_draws(recipe: &mut DslTrainingRecipe) -> Result<Option<String>, String> {
+/// request signs it, and the notice of the run names it.
+pub(crate) fn seed_draws(recipe: &mut DslTrainingRecipe) -> Result<(), String> {
     let unseeded = |recipe: &DslTrainingRecipe| recipe.draws_unseeded().map_err(|e| e.to_string());
     if recipe.generation.entropy.is_some() || !unseeded(recipe)? {
-        return Ok(None);
+        return Ok(());
     }
     let dsl = serde_json::to_value(&recipe.dsl).map_err(|e| e.to_string())?;
     let run = dsl.get("root_seed").and_then(Value::as_u64);
     let seed = recipe.generation.seed.or(run).unwrap_or(DEFAULT_SEED);
-    let given = recipe.generation.seed.replace(seed).or(run).is_some();
+    recipe.generation.seed = Some(seed);
     // `_seed_: null` refuses the seed of the run.
     if unseeded(recipe)? {
         recipe.generation.entropy = Some(seed);
     }
-    Ok((!given).then(|| default_seed_text(seed)))
+    Ok(())
 }
 
 /// A template to expand. `recipe` applies the rules of a run, see
@@ -185,7 +177,13 @@ impl RecipeExpansion {
             expanded = compile(Some(DEFAULT_SEED))?;
         }
         let sample = request.sample.map(|count| expanded.reservoir(count));
-        let warnings = unseeded.then(|| default_seed_text(DEFAULT_SEED));
+        let warnings = unseeded.then(|| {
+            format!(
+                "A generator draws at random and has no seed, so the seed {DEFAULT_SEED} is used: \
+                 the same recipe gives the same choices again. Give a seed, or write `_seed_` \
+                 beside the generator, for other choices."
+            )
+        });
         Ok(Self {
             template: expanded,
             sample,
@@ -365,14 +363,14 @@ mod tests {
         let draw = r#"[{"_or_":["a","b","c"],"count":1}]"#;
         let run = r#"{"root_seed":7,"pipeline":[{"_or_":["a","b","c"],"count":1}]}"#;
         let own = r#"[{"_or_":["a","b","c"],"count":1,"_seed_":null}]"#;
-        for (mut recipe, seeds, told) in [
-            (recipe("", draw), (Some(91), None), true),
-            (recipe("", run), (Some(7), None), false),
-            (recipe(r#","seed":3"#, draw), (Some(3), None), false),
-            (recipe(r#","seed":3"#, own), (Some(3), Some(3)), false),
-            (recipe("", r#"[{"_or_":["a","b"]}]"#), (None, None), false),
+        for (mut recipe, seeds) in [
+            (recipe("", draw), (Some(91), None)),
+            (recipe("", run), (Some(7), None)),
+            (recipe(r#","seed":3"#, draw), (Some(3), None)),
+            (recipe(r#","seed":3"#, own), (Some(3), Some(3))),
+            (recipe("", r#"[{"_or_":["a","b"]}]"#), (None, None)),
         ] {
-            assert_eq!(seed_draws(&mut recipe).unwrap().is_some(), told);
+            seed_draws(&mut recipe).unwrap();
             let generation = &recipe.generation;
             assert_eq!((generation.seed, generation.entropy), seeds);
         }

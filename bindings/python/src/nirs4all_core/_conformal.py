@@ -163,8 +163,8 @@ def _options(coverages: Any = (0.9,), unit: str | None = None, group_by: Any = (
 def calibrate_pipeline(model: NativePipeline | RunResult | str | Path, data: Any, *, coverages: Any = (0.9,),
                        multi_target_policy: str = "marginal", small_sample_policy: str = "error",
                        unit: str | None = None, group_by: Any = (), partition: str | None = None,
-                       training_unit_ids: Any = None, archive: str | Path | None = None, host: Any = None,
-                       methods_library_path: str | Path | None = None,
+                       training_unit_ids: Any = None, archive: str | Path | None = None, same_names: bool = False,
+                       host: Any = None, methods_library_path: str | Path | None = None,
                        cli: str | Path | None = None) -> dict[str, Any]:
     """Calibrate the model of a recipe run on a labelled dataset that it never saw.
 
@@ -173,9 +173,12 @@ def calibrate_pipeline(model: NativePipeline | RunResult | str | Path, data: Any
     ``"test"``. The samples that fitted or selected the model invalidate the guarantee when
     they are calibration rows too. When ``model`` is a ``.n4a`` file, ``archive`` names the
     new file that holds the model and its calibration.
+
+    Rows without names have numbers, which Core compares with those of the training rows when ``data``
+    is the whole dataset of the run. ``same_names`` says that ``data`` is a part of this dataset.
     """
     options = _options(coverages, unit, group_by, multi_target_policy, small_sample_policy, training_unit_ids)
-    return _on_dataset(model, data, partition, host, cli, methods_library_path, archive, options=options)
+    return _on_dataset(model, data, partition, host, cli, methods_library_path, archive, options=options, same_names=same_names)
 
 
 def predict_intervals(model: NativePipeline | RunResult | str | Path, data: Any, calibration: dict[str, Any] | None = None, *,

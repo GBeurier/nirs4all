@@ -321,6 +321,8 @@ class SklearnHost:
         if not isinstance(item, dict):
             return item
         if isinstance(item.get("class"), str):
+            if unread := [key for key in item if key not in ("class", "params")]:
+                raise ValueError(f"`{unread[0]}` has no effect beside `class: {item['class']}`: write the parameters of this object under `params`")
             return self._make(item["class"].removeprefix("python:"), item.get("params") or {})
         if item.keys() == {"tuple"}:
             return tuple(self._read(item["tuple"]))

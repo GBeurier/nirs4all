@@ -1310,10 +1310,12 @@ fn a_run_records_the_default_seed_and_the_constraints_without_effect() {
         }
         json!([choice, {"model": {"class": RIDGE, "params": {"scale_x": false}}}])
     };
-    let told = warnings(&run(steps(json!({"_mutex_": [["snw", "msc"]]})), &data()).unwrap());
+    let drawn = run(steps(json!({"_mutex_": [["snw", "msc"]]})), &data()).unwrap();
+    let told = warnings(&drawn);
     let has = |text: &str| told.iter().any(|warning| warning.contains(text));
-    assert!(has("the seed 91 is used"), "{told:?}");
     assert!(has("_mutex_[0][0]: 'snw' not in choices"), "{told:?}");
-    let seeded = warnings(&run(steps(json!({"_seed_": 4})), &data()).unwrap());
-    assert!(!seeded.iter().any(|warning| warning.contains("seed")));
+    // One notice for the seed of the run, which the choice took too.
+    assert!(!has("seed"), "{told:?}");
+    let notices = drawn["results"]["manifest"]["run"]["notices"].to_string();
+    assert_eq!(notices.matches("Core set it to 91").count(), 1, "{notices}");
 }

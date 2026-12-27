@@ -412,7 +412,7 @@ fn produce_inspect_and_predict_keep_physical_row_order_and_target_axes() {
     assert_eq!(readability["training_view"]["status"], "readable");
     // The legacy loader must not claim a canonical container.
     let legacy = directory.path().join("legacy.json");
-    refuses(
+    let message = refuses(
         &[
             "inspect",
             "--archive",
@@ -422,6 +422,7 @@ fn produce_inspect_and_predict_keep_physical_row_order_and_target_axes() {
         ],
         &legacy,
     );
+    assert!(message.contains("keeps the rows of its training: `n4a-predict` reads it"));
 
     // External prediction, original and permuted physical row order.
     let future = write_json(directory.path(), "future.json", &fixtures.future);

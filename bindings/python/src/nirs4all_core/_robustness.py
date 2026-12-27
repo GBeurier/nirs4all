@@ -46,8 +46,8 @@ def _audit(calibration: Any, slice_by: Any, training_ids: Any) -> dict[str, Any]
 def pipeline_robustness(model: NativePipeline | RunResult | str | Path, data: Any, scenarios: Any, *,
                         mode: str = "clean_frozen", partition: str | None = None, slice_by: Any = (),
                         calibration: dict[str, Any] | None = None, training: Any = None, sources: Any = None,
-                        training_ids: Any = None, operands: dict[str, Any] | None = None, host: Any = None,
-                        methods_library_path: str | Path | None = None,
+                        training_ids: Any = None, operands: dict[str, Any] | None = None, same_names: bool = False,
+                        host: Any = None, methods_library_path: str | Path | None = None,
                         cli: str | Path | None = None) -> dict[str, Any]:
     """Errors of the model of a recipe run on a labelled dataset, as it is and after each scenario.
 
@@ -62,10 +62,10 @@ def pipeline_robustness(model: NativePipeline | RunResult | str | Path, data: An
     can also be a calibration that exists. ``matched_recalibration`` calibrates again on the
     changed spectra. ``structural_refit`` fits the recipe again on ``training`` after the change,
     then calibrates on changed spectra. ``slice_by`` names metadata columns whose values have
-    their own results.
+    their own results. ``same_names`` is the one of ``calibrate_pipeline``, for all the datasets.
     """
     request = _audit(calibration, slice_by, training_ids) | {
-        "mode": mode, "scenarios": _column(list(scenarios)), "sources": sources, "operands": operands,
+        "mode": mode, "scenarios": _column(list(scenarios)), "sources": sources, "operands": operands, "same_names": same_names,
         "training": None if training is None else dataset(training).to_dict()}
     return _on_dataset(model, data, partition, host, cli, methods_library_path, command="robustness-pipeline", **request)
 

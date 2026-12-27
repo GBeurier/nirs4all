@@ -552,6 +552,12 @@ def test_a_dictionary_keeps_the_type_of_its_keys():
     assert SklearnHost()._make("sklearn.linear_model.LogisticRegression", params).class_weight == {0: 1.0, 1: 40.0}
 
 
+def test_a_key_beside_the_class_of_an_object_is_refused():
+    inner = {"class": "python:sklearn.linear_model.Ridge", "alpha": 5.0}
+    with pytest.raises(ValueError, match="`alpha` has no effect beside `class: python:sklearn.linear_model.Ridge`"):
+        SklearnHost()._make("sklearn.feature_selection.SelectFromModel", {"estimator": inner})
+
+
 def test_an_infinite_parameter_is_written():
     selector = SelectFromModel(Ridge(), threshold=-np.inf, max_features=2)
     written = json.loads(json.dumps(SklearnHost().reference(selector), allow_nan=False))

@@ -392,7 +392,15 @@
 - `validation_split` and `patience` of a network use training rows that DAG-ML draws: with the
   seed of the fit, by class for a classifier, and with the rows of one sample or group on the
   same side. The host receives them with the fit, as `watch`.
-- The notice of the seeds is one sentence. `random_state.fits` has them all.
+- `calibrate` and `robustness` compare the numbers of rows without names in one dataset only. On another dataset whose
+  rows have no names, R, Octave, JavaScript and Rust said that every calibration row trained the model. The overlap is now
+  "not checked", and names of the user are still compared. `same_names` says that the rows are those of the training.
+- A file that keeps the rows of its training, as `n4a-retrain` writes it, says why `predict` does not open it: the
+  message names `n4a-predict` and `embed_training_record`.
+- Python: an object inside the parameters of an operator, written as `{"class": ..., "params": ...}`, refuses another
+  key beside them. It had no effect.
+- The notice of the seeds is one sentence, and the only one: a draw of the recipe without a seed has no notice of its
+  own any more. `random_state.fits` has the seeds of the steps and of the operators of a host.
 - An operator that a recipe writes alone in a list of steps has the step of its role:
   `split` for a splitter, `model` for a regressor or a classifier, also when it can
   transform. This holds for the methods of Methods and for the operators of a host.
