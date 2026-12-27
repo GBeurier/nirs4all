@@ -196,7 +196,13 @@ fn a_transfer_does_not_learn_from_the_validation_rows() {
     };
     let predicted = |model: &crate::n4a_owner_native::NativeRetrained| {
         let rows = bytes(&dataset(&[(0, "predict"), (5, "predict")]));
-        let answer = predict_model(&model.container, &rows, "predict", &library(), "run:predict");
+        let answer = predict_model(
+            &model.container,
+            &rows,
+            "predict",
+            &library(),
+            "run:predict",
+        );
         let answer = answer.unwrap().answer_json().unwrap();
         answer["outputs"][0]["predictions"][0]["values"].clone()
     };

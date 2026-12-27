@@ -61,7 +61,8 @@
 - Python: `Workspace.session(run_id).predict(X)` reads a matrix without names. An operator that cannot be imported because of
   a missing package of its own gives this error. It was refused as an unknown operator.
 - Python: `top(group_by=None)` and `rank_metric=""` are the default ranking.
-- The title of a chart of spectra in a recipe names the steps before it, such as `spectra after snv`.
+- The title of a chart of spectra in a recipe names the steps before it, such as `spectra after snv`, without the augmentations: they leave
+  the measured spectra as they are.
 - **`predict` accepts one matrix with the columns of all the sources of a model side by side**, in the order of its
   sources. Core cuts it when the matrix has no source name and has exactly the columns of the training.
 - **Every variant has the training and test rows of its folds**, with their scores, as `train_score` and `test_score`. Only
