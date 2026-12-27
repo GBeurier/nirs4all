@@ -10,6 +10,10 @@ use dag_ml_core::{ConformalMultiTargetPolicy, ConformalRadius, ConformalSmallSam
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::n4a::{ArtifactKind, N4aManifest, N4aMemberBytes};
+
+pub(crate) const CALIBRATION_MEMBER: &str = "conformal/calibration.json";
+
 pub const PREDICTION_CALIBRATION_SCHEMA: &str = "nirs4all.conformal.v1";
 
 /// Predictions of one model. Every column has one entry per row.
@@ -345,7 +349,28 @@ pub fn calibrate_predictions(
     })
 }
 
+/// Identity of each model of a file: a calibration belongs to these models only.
+pub(crate) fn model_identities(manifest: &N4aManifest) -> BTreeMap<String, String> {
+    let models = manifest.artifacts.iter();
+    let models = models.filter(|a| matches!(a.kind, ArtifactKind::Model | ArtifactKind::FullRefit));
+    models
+        .map(|a| (a.id.clone(), a.identity.fingerprint.clone()))
+        .collect()
+}
+
 impl PredictionCalibration {
+    /// Read the calibration of a `.n4a`, for the models that it was made with.
+    pub(crate) fn of_file<C: N4aMemberBytes>(file: &C) -> Result<Self, String> {
+        let bytes = file
+            .member_bytes(CALIBRATION_MEMBER)
+            .map_err(|e| format!("the file has no readable calibration of predictions: {e}"))?;
+        let read = Self::from_value(serde_json::from_slice(&bytes).map_err(text)?)?;
+        if read.models != model_identities(file.metadata().manifest()) {
+            return Err("the models of the file changed after their calibration".into());
+        }
+        Ok(read)
+    }
+
     /// Read a calibration that this version wrote.
     pub fn from_value(value: Value) -> Result<Self, String> {
         let read: Self = serde_json::from_value(value).map_err(text)?;

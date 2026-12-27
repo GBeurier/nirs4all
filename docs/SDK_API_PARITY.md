@@ -78,10 +78,10 @@ Limits of the shared functions:
 - `run` of a model has the warnings, the notices, the seeds and, in `operators`, the library and the
   version that ran each step of another language (`core.RunResult.operators` in Python).
 - On a page, the functions of this table, of the intervals and of the robustness run in the
-  WebAssembly engine. A page reads and writes the bytes of a `.n4a` file. It refuses `workspace`,
-  `checkpoint`, `nJobs` and `saveExperiment`, which need folders or processes, `tuning` and
-  `finetune_params`, the calibration that a `.n4a` file holds, and `explain`, whose explainers of
-  Methods have no JavaScript carrier in Core.
+  WebAssembly engine, with the searches, the explanations and the charts as SVG. A page reads and
+  writes the bytes of a `.n4a` file, and reads the calibration that a file holds. It refuses
+  `workspace`, `checkpoint`, `nJobs`, `saveExperiment` and the `storage` of a search, which need
+  folders or processes, and it writes no calibration into a file.
 
 ## Predict and retrain
 
@@ -97,8 +97,8 @@ Limits of the shared functions:
 
 | Task | Python | R | MATLAB/Octave | JavaScript |
 | --- | --- | --- | --- | --- |
-| Search the pipelines and the parameters of their models | `nirs4all.run` with `tuning`, `core.run_pipeline` with `tuning` in the recipe | `nirs4all_run` with `tuning` | `run` with `tuning` in the recipe | `run` with `tuning` in the recipe in Node.js |
-| Search the parameters inside each training fold | `nirs4all.run` with `finetune_params`, `core.run_pipeline` with `finetune_params` in the model step | `nirs4all_run` with `finetune_params` in the model step | `run` with `finetune_params` in the model step | `run` with `finetune_params` in the model step in Node.js |
+| Search the pipelines and the parameters of their models | `nirs4all.run` with `tuning`, `core.run_pipeline` with `tuning` in the recipe | `nirs4all_run` with `tuning` | `run` with `tuning` in the recipe | `run` with `tuning` |
+| Search the parameters inside each training fold | `nirs4all.run` with `finetune_params`, `core.run_pipeline` with `finetune_params` in the model step | `nirs4all_run` with `finetune_params` in the model step | `run` with `finetune_params` in the model step | `run` with `finetune_params` in the model step |
 | Native search | `core.tune` | `nirs4all_run` with `tuning` | `command('tuning-run', ...)` | `command('tuning-run', ...)` in Node.js |
 | Resume a study | `core.resume_tuning` | `nirs4all_run` with `tuning = list(storage = , resume = TRUE)` | `command('tuning-run', ...)` with the stored study | `command('tuning-run', ...)` with the stored study in Node.js |
 | Make a list of parameter combinations | `core.generate` | `nirs4all_generate_variants` | `generateVariants` | `generateVariants` |
@@ -147,7 +147,7 @@ its intervals is marked `invalidated`: the coverage is then a measure, not a pro
 | Task | Python | R | MATLAB/Octave | JavaScript |
 | --- | --- | --- | --- | --- |
 | New rows after the fitted steps of a pipeline or an archive (command `pipeline-transform`) | `nirs4all.transform`, `core.NativePipeline.transform` | `nirs4all_transform` | `transform` | `transform` |
-| SHAP values of the predictions of a pipeline or an archive (command `pipeline-explain`) | `nirs4all.explain`, `core.NativePipeline.explain` | `nirs4all_explain` | `explain` | `explain` in Node.js |
+| SHAP values of the predictions of a pipeline or an archive (command `pipeline-explain`) | `nirs4all.explain`, `core.NativePipeline.explain` | `nirs4all_explain` | `explain` | `explain` |
 | Linear SHAP values from the coefficients of a model (`diagnostics.explain.linear_shap`) | `nirs4all.explain` | `nirs4all_command("numerical-procedure-run", ...)` | `command('numerical-procedure-run', ...)` | `command('numerical-procedure-run', ...)` |
 
 The JavaScript package `@nirs4all/methods` has explanation functions for its own

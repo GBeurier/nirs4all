@@ -1414,6 +1414,10 @@ mod bridge;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use bridge::*;
 #[cfg(target_arch = "wasm32")]
+#[allow(dead_code, unused_imports)] // The comparison of preprocessings has no command.
+#[path = "../../rust/nirs4all/src/charts.rs"]
+mod charts;
+#[cfg(target_arch = "wasm32")]
 mod commands;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/conformal_rows.rs"]
@@ -1433,6 +1437,10 @@ mod procedure_page;
 #[path = "../../rust/nirs4all/src/read_run.rs"]
 mod read_run;
 #[cfg(target_arch = "wasm32")]
+#[allow(dead_code)]
+#[path = "../../rust/nirs4all/src/result_projection.rs"]
+mod result_projection;
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/results_read.rs"]
 mod results_read;
 #[cfg(target_arch = "wasm32")]
@@ -1445,6 +1453,9 @@ mod run_options;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/run_result.rs"]
 mod run_result;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/run_watch.rs"]
+mod run_watch;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/runs.rs"]
 mod runs;
@@ -1463,11 +1474,10 @@ pub(crate) mod n4a_file {
 }
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod conformal {
+    pub(crate) use super::conformal_rows::CALIBRATION_MEMBER;
     use super::conformal_rows::{ConformalOptions, ConformalRows, PredictionCalibration};
     use super::n4a::N4aMemoryBudget;
     use std::path::Path;
-
-    pub(crate) const CALIBRATION_MEMBER: &str = "conformal/calibration.json";
 
     pub(crate) fn calibrate_n4a_predictions(
         path: &Path,

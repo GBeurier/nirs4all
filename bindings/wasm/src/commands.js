@@ -1,5 +1,5 @@
 // Every command of Core, its charts and its runtimes.
-import { ask, call, fullPath, isPath, needsNode } from './core.js';
+import { ask, call, fullPath, isPath, onPage } from './core.js';
 import { datasetText } from './dataset.js';
 import { answered, exactJson, optional, snake, textOf } from './json.js';
 import { Model, asModel, nativeJSON } from './model.js';
@@ -13,16 +13,19 @@ export async function command(name, given = {}, record) {
 }
 
 /** A chart of a result or of a dataset, drawn by Core. `name` is the name of a chart, as `top_k`, or a
- * description that this function gave. The options are `result`, `dataset`, `file` (a .svg or .png path) and
- * those of the chart. Without `file`, the answer is the description. */
-export async function chart(name, { result, dataset, file, ...rest } = {}) {
-  needsNode('a chart');
-  const isName = typeof dataset === 'string' && isPath(dataset) && !(await import('node:fs')).existsSync(dataset);
+ * description that this function gave. The options are `result`, `dataset`, `file` (a .svg or .png path),
+ * `format: 'svg'` and those of the chart. The answer is the path, the text of the SVG, or without both the
+ * description. A page writes no file. */
+export async function chart(name, { result, dataset, file, format, ...rest } = {}) {
+  if (file && onPage()) throw new TypeError("A page writes no file: leave out `file`, and `format: 'svg'` gives the text of the picture");
+  if (format !== undefined && (file || format !== 'svg')) throw new TypeError("`format` is 'svg', the text of the picture; for a picture file, give the path in `file` alone");
+  const isName = typeof dataset === 'string' && isPath(dataset) && (onPage() || !(await import('node:fs')).existsSync(dataset));
   const request = typeof name !== 'string' ? textOf(name) : {
     chart: optional(name), options: exactJson(snake(isName ? { ...rest, dataset } : rest), true),
     result: result && (isPath(result) || !(result instanceof Model) && result.kind === undefined ? (await asModel(result)).text : nativeJSON(result)),
     dataset: dataset === undefined || isName ? undefined : await datasetText(dataset),
   };
+  if (format) return (await ask('chart', request, { flags: { format } })).text;
   if (!file) return call('chart', request);
   const output = await fullPath(file);
   await ask('chart', request, { output, flags: { format: /[^.]*$/.exec(output)[0].toLowerCase() } });

@@ -165,7 +165,8 @@ useWasm(false);
 ```
 
 A page has no folders and starts no program. These need Node.js, and the message says so: workspaces, paths of
-files, charts, `explain`, `runMultimodal`, `finetune_params` and `tuning`, and your own models named in a recipe.
+files, `runMultimodal`, and your own models named in a recipe. `chart(name, { result, format: 'svg' })` gives the
+text of a picture.
 [Pipelines in a web page](https://github.com/GBeurier/nirs4all-core/blob/main/docs/browser-native-pipeline.md)
 has more.
 

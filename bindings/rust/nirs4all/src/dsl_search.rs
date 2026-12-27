@@ -154,6 +154,12 @@ impl CheckpointFile<'_> {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn write(&self, _: &HostHpoCheckpoint) -> dag_ml_core::Result<()> {
+        Err(self.error("a page has no file"))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn write(&self, checkpoint: &HostHpoCheckpoint) -> dag_ml_core::Result<()> {
         // A stop during the write leaves the file of the trial before.
         let parent = self

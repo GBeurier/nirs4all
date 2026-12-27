@@ -78,6 +78,11 @@ pub(crate) mod methods {
         },
         role_pipeline::*,
     };
+    pub(crate) mod controllers {
+        pub(crate) mod hpo {
+            pub(crate) use super::super::super::optimizer::{create_options, create_space};
+        }
+    }
     #[derive(Clone)]
     pub(crate) struct MethodsRuntime(u32, u32);
     pub(crate) fn configure_methods_runtime_for_source(
@@ -461,6 +466,15 @@ pub(crate) struct Matrix {
     pub rows: usize,
     pub cols: usize,
 }
+impl Matrix {
+    pub fn as_ref(&self) -> MatrixRef<'_> {
+        MatrixRef {
+            data: &self.data,
+            rows: self.rows,
+            cols: self.cols,
+        }
+    }
+}
 fn matrix(v: JsValue) -> Transport<Matrix> {
     let get = |key: &str| Reflect::get(&v, &key.into()).map_err(exception);
     Ok(Matrix {
@@ -543,7 +557,11 @@ pub(crate) mod n4m_roles {
             Some(values) => serde_json::from_value(values.clone())
                 .map_err(|_| format!("{id}: params must be a mapping, got {values}"))?,
         };
-        let method = roles::method_info(id)?;
+        let mut method = roles::method_info(id)?;
+        // The caller can add a parameter of the data to these: Methods refuses one that is absent.
+        for parameter in &mut method.params {
+            parameter.required = false;
+        }
         method.resolve(&values).map_err(|e| e.to_string())?;
         Ok((id.into(), roles::Params(values)))
     }
@@ -597,6 +615,13 @@ pub(crate) fn procedure_chart_runtime() -> Transport<procedure_charts::Procedure
 pub(crate) fn procedure_outputs(result: &roles::MethodResult) -> Transport<Vec<ProcedureOutput>> {
     decode(call("outputs", std::slice::from_ref(&result.0))?)
 }
+#[path = "explain.rs"]
+pub(crate) mod explain;
+#[path = "optimizer.rs"]
+mod optimizer;
+pub(crate) use optimizer::{ConstraintKind, Optimizer, TrialError, TrialStatus};
+#[path = "preflight.rs"]
+pub(crate) mod preflight;
 #[path = "role_transport.rs"]
 pub(crate) mod roles;
 #[path = "transfer.rs"]

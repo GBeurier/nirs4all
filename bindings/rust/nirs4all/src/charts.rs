@@ -26,7 +26,9 @@ mod scores;
 #[path = "charts/steps.rs"]
 mod steps;
 
-pub use draw::{draw_png, draw_svg};
+#[cfg(not(target_arch = "wasm32"))]
+pub use draw::draw_png;
+pub use draw::draw_svg;
 pub use preprocessings::{
     compare_preprocessings, DatasetDistances, PreprocessingComparison, PreprocessingMeasures,
     PreprocessingPlane, PreprocessingSets,
@@ -260,7 +262,10 @@ pub fn chart_json(input: &str, format: &str) -> Result<Vec<u8>> {
     match format {
         "description" => serde_json::to_vec(&chart).map_err(json),
         "svg" => draw_svg(&chart).map(String::into_bytes),
+        #[cfg(not(target_arch = "wasm32"))]
         "png" => draw_png(&chart),
+        #[cfg(target_arch = "wasm32")]
+        "png" => Err("a page draws svg, which every browser shows: use svg, or Node.js".into()),
         _ => Err(format!(
             "unknown format `{format}`; use description, svg or png"
         )),
