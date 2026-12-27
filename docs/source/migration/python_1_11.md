@@ -603,6 +603,9 @@ The commands are those of Core. They have named options and print JSON. {doc}`/r
 | `NIRS4ALL_ASCII_ONLY`, `use_unicode`, `NIRS4ALL_LOG_LEVEL=TRACE` | Remove the first two. Use `DEBUG` for the last one |
 | `ProgressBar`, `spinner`, `LogContext` and the other tools of `nirs4all.core.logging` | Removed. Use a package such as `tqdm` for a progress bar |
 | `nirs4all.config.validate_pipeline_config`, `validate_dataset_config`, `validate_config_file` | `nirs4all recipe-check`, `nirs4all dataset-check` |
+| A session refused to predict after its `.n4a` file was replaced | It keeps the model that it read. Call `load_session` again to read the new file |
+| A copy of an augmentation in a training of `MultimodalRegressor` or `MultimodalClassifier` was refused | It is trained, and the copies and scans of a sample weigh together as one sample |
+| A `.n4a` file whose Python class has other code now predicted without a message | It predicts with the present code, and a warning names the class |
 
 ### Recipes and data that are now refused
 
