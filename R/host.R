@@ -28,13 +28,15 @@
   roles_of <- function(tasks) both[match(tasks, c("regression", "classification"))]
   changes <- c("transformer", "augmenter")
   kinds <- list(transformation = changes, filter = "sample_filter", splitter = "splitter")
-  describe <- function(roles, params = list(), open = FALSE, stateless = FALSE) list(
-    roles = as.list(roles), capabilities = as.list(c(if (open) "open_params", if (stateless) "stateless")),
+  # Core asks for the capabilities of a name before it sends the object or the parameters.
+  describe <- function(roles, params = list(), open = FALSE, stateless = FALSE, labels = FALSE) list(
+    roles = as.list(roles), capabilities = as.list(c(if (open) "open_params", if (stateless) "stateless", if (labels) "labelled_rows")),
     inputs = .nirs4all_host_inputs(roles, made), columns = made$columns, params = params, library = paste(package, utils::packageVersion(package)))
   if (operator %in% .nirs4all_saved) {
     kind <- names(.nirs4all_saved)[.nirs4all_saved == operator]
     roles <- if (kind != "model") kinds[[kind]] else if (is.null(made)) both else roles_of(made$task)
-    return(describe(roles, list(list(name = "object", type = "any")), stateless = !is.null(made$transform) && is.null(made$fit)))
+    return(describe(roles, list(list(name = "object", type = "any")), stateless = !is.null(made$transform) && is.null(made$fit),
+                    labels = kind %in% c("model", "transformation")))
   }
   found <- .nirs4all_host_function(operator)
   if (is.null(found)) return(NULL)
@@ -50,7 +52,7 @@
   })
   roles <- if (rows) changes else if (is.null(known)) c(both, unlist(kinds, use.names = FALSE)) else
     if (is.null(known$task)) both else roles_of(known$task)
-  describe(roles, params, open = isTRUE(known$open) || "..." %in% names(parameters), stateless = rows)
+  describe(roles, params, open = isTRUE(known$open) || "..." %in% names(parameters), stateless = rows, labels = is.null(known) && !rows)
 }
 
 # What the functions of an operator read beside the rows. Before its parameters are known, it may read all of it.
@@ -64,7 +66,7 @@
     return(list(y = if (fitted) "required" else reads("y"), sample_weight = if (is.null(made$fit)) "none" else "optional"))
   }
   if (identical(roles, "splitter")) return(list(y = reads("y"), groups = reads("groups")))
-  list(y = if ("transformer" %in% roles) "optional" else "required", sample_weight = "optional")
+  list(y = if ("transformer" %in% roles) "optional" else "required", groups = "optional", sample_weight = "optional")
 }
 
 # The controller of one step.
@@ -126,7 +128,7 @@
       y <- as.numeric(y)
     } else if (.nirs4all_kind(made) == "model" && !made$multi_output)
       stop("`", operator, "` learns one target, and the dataset has ", ncol(y), ": name one with `fit_inputs`")
-    if (length(asks) > 1L) arguments$y <- y
+    if ("y" %in% asks || "..." %in% asks) arguments$y <- y
   }
   weights <- unlist(call$rows$sample_weight)
   if ("weights" %in% asks) arguments["weights"] <- list(weights) else
@@ -135,7 +137,7 @@
   drew <- FALSE
   state <- if (!is.null(made$fit)) .nirs4all_seeded(seed, {
     before <- .Random.seed
-    fitted <- do.call(made$fit, arguments)
+    fitted <- .nirs4all_asked(made$fit, arguments, rows = call$rows)
     drew <- !identical(before, get0(".Random.seed", envir = globalenv()))
     fitted
   })
@@ -152,7 +154,16 @@
 }
 
 # Call `ask` with the arguments that it has among these.
-.nirs4all_asked <- function(ask, first, others) do.call(ask, c(first, others[intersect(names(others), names(formals(ask)))]))
+.nirs4all_asked <- function(ask, first, others = list(), rows = NULL) {
+  wants <- names(formals(ask))
+  if (!is.null(rows)) {
+    if ("metadata" %in% wants) first$metadata <- .nirs4all_metadata(rows)
+    if ("sample_ids" %in% wants) first$sample_ids <- unlist(rows$sample_ids)
+    if ("groups" %in% wants) first["groups"] <- list(unlist(if (is.null(rows$group_names)) rows$groups else rows$group_names))
+    if ("axis" %in% wants) first["axis"] <- list(if (!is.null(rows$axis)) list(unit = rows$axis[[1L]], values = unlist(rows$axis[[2L]])))
+  }
+  do.call(ask, c(first, others[intersect(names(others), wants)]))
+}
 
 .nirs4all_metadata <- function(rows) lapply(rows$metadata, function(cells) unlist(lapply(cells, function(cell) if (is.null(cell)) NA else cell)))
 
@@ -202,7 +213,8 @@
     handle <- if (!is.null(call$handle)) format(call$handle, scientific = FALSE)
     model <- if (!is.null(handle)) get0(handle, envir = fitted, inherits = FALSE)
     made <- model$controller
-    ask <- function(f) .nirs4all_seeded(model$seed, if (is.null(made$fit)) f(x) else f(model$state, x))
+    ask <- function(f) .nirs4all_seeded(model$seed, .nirs4all_asked(f,
+      if (is.null(made$fit)) list(x) else list(model$state, x), rows = call$rows))
     scores <- function() {
       found <- ask(made$predict_proba)
       found[, as.character(model$classes), drop = FALSE]

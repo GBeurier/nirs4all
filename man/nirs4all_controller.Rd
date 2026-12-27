@@ -52,6 +52,9 @@ The operator, for a step of a recipe.
 \description{
 Core calls these functions for each fold, and for the final model. They see the rows of their
 own fit only. The fitted model goes in the model file as R bytes: open only a file that you trust.
+A fit can also ask for \code{axis}, a list with \code{unit} and \code{values}, or \code{NULL} without a known axis.
+In \code{fit}, \code{transform}, \code{predict} and \code{predict_proba}, name \code{sample_ids}, \code{groups} or \code{metadata}
+to receive the names of the rows, their groups or a list of columns for that call.
 }
 \examples{
 ridge <- nirs4all_controller(
