@@ -203,15 +203,19 @@ def test_an_optuna_study_proposes_and_core_scores(sampler):
         assert [trial["params"] for trial in search["trials"]] == [trial.params for trial in study.trials]
 
 
-def test_an_optuna_study_has_phases_a_first_trial_and_a_pruner():
+@pytest.mark.parametrize("pruner, alone", [
+    ("median", "MedianPruner"), ("successive_halving", "SuccessiveHalvingPruner"), ("hyperband", "HyperbandPruner"),
+])
+def test_an_optuna_study_has_phases_a_first_trial_and_a_pruner(pruner, alone):
     optuna = pytest.importorskip("optuna")
-    options = {"engine": "optuna", "seed": 1, "pruner": "median", "force_params": {"alpha": 3.0, "solver": "svd"}}
+    options = {"engine": "optuna", "seed": 1, "pruner": pruner, "force_params": {"alpha": 3.0, "solver": "svd"}}
     options |= {"phases": [{"n_trials": 8, "sampler": "random"}, {"n_trials": 6, "sampler": "tpe"}]}
     options |= {"model_params": {"alpha": (0.01, 10.0), "solver": ["cholesky", "svd"]}}
     _, searches = searched(Ridge(), options)
     trials = searches[-1]["trials"]
     assert len(trials) == 14 and trials[0]["params"] == {"alpha": 3.0, "solver": "svd"}
-    study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=1), pruner=optuna.pruners.MedianPruner())
+    # Hyperband places a trial by the name of the study, which is always the same.
+    study = optuna.create_study(study_name="nirs4all", sampler=optuna.samplers.RandomSampler(seed=1), pruner=getattr(optuna.pruners, alone)())
     study.enqueue_trial({"alpha": 3.0, "solver": 1})
     for index, found in enumerate(trials):
         if index == 8:
@@ -312,7 +316,102 @@ def test_a_refusal_says_what_to_write():
         ({"engine": "skopt", "model_params": {"alpha": [1.0]}}, "unknown variant `skopt`"),
         ({"n_jobs": 2, "model_params": {"alpha": [1.0]}}, "`n_jobs`: write `n_jobs` in the options of the run"),
         ({"engine": "optuna", "sampler": "sobol", "model_params": {"alpha": [1.0]}}, "`optuna` has no `sobol`"),
-        ({"engine": "optuna", "sampler": "grid", "model_params": {"alpha": (0.1, 1.0)}}, "takes lists of values"),
+        ({"engine": "optuna", "sampler": "grid", "model_params": {"alpha": (0.1, 1.0)}}, "a grid needs the `step`"),
+        ({"model_params": {"alpha": [1.0]}, "force_params": {"beta": 1}}, "beta"),
+        ({"model_params": {"alpha": [1.0]}, "direction": "up"}, "minimize.*maximize"),
+        ({"engine": "optuna", "model_params": {"alpha": [1.0]}, "phases": {"n_trials": 2}}, "expected a sequence"),
+        ({"engine": "optuna", "model_params": {"alpha": [1.0]}, "phases": [{"n_trials": 1}, {"sampler": "tpe"}]}, "n_trials"),
+        ({"model_params": {"solver": ["svd"], "alpha": {"type": "float", "low": 0.1, "high": 1.0, "when": {"solver": []}}}}, "solver"),
     ]:
         with pytest.raises(ValueError, match=words):
             searched(Ridge(), options)
+
+
+class Recorder(RegressorMixin, BaseEstimator):
+    """A model that says what each fit received."""
+
+    seen: list = []
+
+    def __init__(self, cfg=None, alpha=1.0, epochs=1, rate=0.1, batch=8):
+        self.cfg, self.alpha, self.epochs, self.rate, self.batch = cfg, alpha, epochs, rate, batch
+
+    def fit(self, X, y):
+        Recorder.seen.append(copy.deepcopy(self.get_params(deep=False)))
+        self.mean_ = np.mean(y) + self.alpha
+        return self
+
+    def predict(self, X):
+        return np.full(len(X), self.mean_)
+
+
+@pytest.mark.parametrize("engine", ["n4m", "optuna"])
+def test_the_values_of_a_trial_reach_the_fits(engine):
+    pytest.importorskip("optuna")
+    options = {"engine": engine, "n_trials": 6, "seed": 3}
+    train = {"epochs": {"type": "int", "min": 5, "max": 20, "step": 5}, "rate": ("float_log", 1e-4, 1e-1), "batch": [16, 32]}
+    nested = {"cfg": {"mode": "x", "sub": {"depth": (1, 5), "kind": ["a", "b"]}, "none": {}}, "alpha": (0.1, 2.0)}
+    for model, space in [(Recorder(), nested), (Recorder({"kept": 1}), nested), (Recorder(), None)]:
+        Recorder.seen.clear()
+        _, searches = searched(model, options | {"train_params": train} | ({"model_params": space} if space else {}))
+        seen = {json.dumps(one, sort_keys=True) for one in Recorder.seen}
+        trials = [trial["params"] for search in searches for trial in search["trials"]]
+        assert len(trials) == 24 and len({params["rate"] for params in trials}) >= 6
+        for params in trials:
+            assert params["epochs"] in (5, 10, 15, 20) and params["batch"] in (16, 32) and 1e-4 <= params["rate"] <= 1e-1
+            given = {"cfg": model.cfg, "alpha": params.get("alpha", 1.0)} | {name: params[name] for name in train}
+            if space:
+                depth, kind = params["cfg__sub__depth"], params["cfg__sub__kind"]
+                assert depth in range(1, 6) and kind in ("a", "b")
+                given["cfg"] = (model.cfg or {}) | {"mode": "x", "sub": {"depth": depth, "kind": kind}}
+            assert json.dumps(given, sort_keys=True) in seen
+
+
+def test_a_search_takes_a_sorted_tuple_and_a_first_trial():
+    kind = {"type": "sorted_tuple", "length": 3, "min": 0, "max": 9, "element_type": "int"}
+    _, searches = searched(Recorder(), {"n_trials": 4, "seed": 1, "model_params": {"cfg": kind, "alpha": (0.1, 2.0)}, "force_params": {"alpha": 0.5}})
+    trials = [trial["params"] for search in searches for trial in search["trials"]]
+    assert {len(trial["cfg"]) for trial in trials} == {3} and all(sorted(trial["cfg"]) == list(trial["cfg"]) for trial in trials)
+    assert [search["trials"][0]["params"]["alpha"] for search in searches] == [0.5] * 4
+    # A value out of its range stops the search before any fit.
+    Recorder.seen.clear()
+    with pytest.raises(ValueError):
+        searched(Recorder(), {"n_trials": 2, "model_params": {"alpha": (0.1, 2.0)}, "force_params": {"alpha": 5.0}})
+    assert Recorder.seen == []
+
+
+def test_the_grid_of_auto_and_the_phases_that_follow_a_grid():
+    pytest.importorskip("optuna")
+    optuna = {"engine": "optuna", "sampler": "auto", "n_trials": 4, "seed": 2}
+    lists = optuna | {"model_params": {"alpha": [0.1, 1.0]}, "train_params": {"epochs": [2, 4]}}
+    _, searches = searched(Recorder(), lists)
+    assert {search["sampler"] for search in searches} == {"grid"}
+    assert {len({json.dumps(trial["params"]) for trial in search["trials"]}) for search in searches} == {4}
+    _, searches = searched(Recorder(), lists | {"train_params": {"epochs": ("int", 2, 4)}})
+    assert {search["sampler"] for search in searches} == {"tpe"}
+    # A grid on whole numbers, then the trials of the next phase.
+    phases = [{"n_trials": 3, "sampler": "grid"}, {"n_trials": 2, "sampler": "random"}]
+    _, searches = searched(Recorder(), {"engine": "optuna", "seed": 2, "phases": phases, "model_params": {"alpha": ("int", 1, 3)}})
+    for search in searches:
+        assert sorted(trial["params"]["alpha"] for trial in search["trials"][:3]) == [1, 2, 3] and len(search["trials"]) == 5
+
+
+def test_both_engines_find_the_best_number_of_components():
+    """The optimum is that of a complete search with scikit-learn."""
+    pytest.importorskip("optuna")
+    rng = np.random.default_rng(42)
+    x = rng.normal(size=(80, 5)) @ rng.normal(size=(5, 30)) + 0.05 * rng.normal(size=(80, 30))
+    y = x @ rng.normal(size=30) + 0.2 * rng.normal(size=80)
+    from nirs4all_core import dataset
+
+    record = dataset({"nir": x}, y=y, sample_ids=[f"s{row}" for row in range(80)]).to_dict()
+    record["fold_ids"] = [f"f{row % 4}" for row in range(80)]
+    folds = [(np.arange(80) % 4 != fold, np.arange(80) % 4 == fold) for fold in range(4)]
+
+    def error(count):
+        parts = [np.ravel(PLSRegression(count).fit(x[train], y[train]).predict(x[held])) - y[held] for train, held in folds]
+        return np.mean([np.sqrt(np.mean(part**2)) for part in parts])
+
+    best = min(range(1, 13), key=error)
+    for engine in ("n4m", "optuna"):
+        _, searches = searched(PLSRegression(), {"engine": engine, "sampler": "tpe", "n_trials": 30, "seed": 5, "model_params": {"n_components": ("int", 1, 12)}}, record=record)
+        assert searches[-1]["params"] == {"n_components": best}

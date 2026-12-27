@@ -661,6 +661,13 @@ fn a_preprocessing_is_compared_with_the_raw_spectra_and_between_datasets() {
         );
     }
 
+    // Eight columns hold no more than eight components.
+    let mut many = sets.clone();
+    many["components"] = json!(10);
+    let measures = run(&many).unwrap().measures;
+    let used = measures.iter().map(|row| row.components);
+    assert_eq!(used.collect::<Vec<_>>(), [10, 10, 8, 8]);
+
     let mut few = sets.clone();
     few["neighbors"] = json!(10);
     assert!(run(&few)

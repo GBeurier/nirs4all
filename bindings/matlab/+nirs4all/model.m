@@ -13,7 +13,7 @@ if isstruct(object) && isfield(object, 'kind') && strcmp(object.kind, 'workspace
 end
 if isa(object, 'nirs4all.internal.Session'), object = object.model; end
 if ~isa(object, 'nirs4all.internal.Model'), error('nirs4all:Argument', 'model reads the result of nirs4all.run'); end
-row = rmfield(row, setdiff(fieldnames(row), {'run_id', 'variant_id', 'model_id', 'model_name'})); place = '';
+row = rmfield(row, setdiff(fieldnames(row), {'run_id', 'variant_id', 'model_id', 'model_name', 'fold_id'})); place = '';
 if ~isempty(fieldnames(row)), place = nirs4all.internal.toJSON(row); end
 made = nirs4all.internal.Model('run', nirs4all.internal.call('pipeline-model', struct(), nirs4all.internal.object('model', object.native_json, 'row', place)));
 end

@@ -313,8 +313,10 @@ class SklearnHost:
             # `cfg__depth` is a parameter of the object `cfg`, or an entry of this dictionary.
             outer, _, inner = key.partition("__")
             held = made.get_params(deep=False).get(outer) if inner else None
-            if isinstance(held, dict) and key not in made.get_params():
-                held = place = copy.deepcopy(held)
+            if inner and key not in made.get_params() and not hasattr(held, "set_params"):
+                if held is not None and not isinstance(held, dict):
+                    raise ValueError(f"`{key}` is a setting inside `{outer}`, and `{outer}` is {held!r}: remove one of the two")
+                held = place = copy.deepcopy(held or {})
                 *path, last = inner.split("__")
                 for part in path:
                     place = place.setdefault(part, {})

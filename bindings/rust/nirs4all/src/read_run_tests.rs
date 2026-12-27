@@ -98,6 +98,14 @@ fn a_row_names_its_final_model_and_the_notes_name_the_failed_recipe() {
         assert_eq!(variant(&model), row["variant_id"]);
         assert!(model.get("other_refits").is_none());
     }
+    // No model of a fold is kept: the final one, of all the rows, does not answer for it.
+    let folds = read_run(&runs, &json!({"name": "top", "scope": "folds"})).unwrap();
+    let refused = final_model(&runs, Some(&folds[0])).unwrap_err();
+    let fold = folds[0]["fold_id"].as_str().unwrap();
+    assert!(
+        refused.contains(&format!("the model of the fold `{fold}` alone")),
+        "{refused}"
+    );
     let best = final_model(&runs, None).unwrap();
     assert_eq!(best, runs["runs"][0]);
     assert_eq!(variant(&best), rows[0]["variant_id"]);

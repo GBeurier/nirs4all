@@ -141,6 +141,9 @@ def n4m_reference(value: Any) -> Any:
 
     cls = value if isinstance(value, type) else type(value)
     method = getattr(cls, "_method_id", None)
+    if cls is not value and cls.__name__ == "Selector" and "." in value.method:  # It holds the id of its method.
+        method, params = value._arguments(0)
+        return {"class": f"n4m:{method}", "params": params} if params else f"n4m:{method}"
     if not method:
         raise UnsupportedRecipe(f"`{cls.__qualname__}` of n4m has no name in a recipe. Use the class of `n4m.roles` with the same method.")
     if cls is value:

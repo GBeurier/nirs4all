@@ -226,7 +226,10 @@ fn outcome<T>(done: Result<T, RunError>) -> PyResult<T> {
 pub(crate) fn command_refused(py: Python<'_>, message: String) -> PyErr {
     static KIND: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     let kind = KIND.get_or_try_init(py, || {
-        let bases = (py.get_type::<PyRuntimeError>(), py.get_type::<PyValueError>());
+        let bases = (
+            py.get_type::<PyRuntimeError>(),
+            py.get_type::<PyValueError>(),
+        );
         let fields = [("__module__", "nirs4all_core")].into_py_dict(py)?;
         let kind = py.get_type::<PyType>();
         let kind = kind.call1(("CommandRefused", bases, fields))?;

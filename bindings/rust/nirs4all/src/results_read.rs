@@ -123,7 +123,7 @@ enum Request {
 #[serde(deny_unknown_fields)]
 pub struct BySample {
     /// The metadata column that names the sample of each row. Without it, the repetitions
-    /// that the dataset declares.
+    /// that the dataset declares, then the column of the `_agg` rows of the run.
     column: Option<String>,
     /// Without it, the method that the run declares in `aggregate`, or the mean.
     method: Option<RowReduction>,
@@ -136,7 +136,12 @@ impl BySample {
     pub(crate) fn view(&self, view: &NativeResultsView) -> Result<NativeResultsView, String> {
         let invalid = |reason: &str| format!("`aggregate`: {reason}");
         let samples = &view.manifest["run"]["samples"];
-        let (by, cells) = match &self.column {
+        let declared = view.predictions.iter();
+        let declared = declared.filter_map(|row| row.aggregation.as_ref()).next();
+        let of_run = declared.map(|declared| &declared.by);
+        let of_run = of_run.filter(|_| samples["repetition"].is_null());
+        let column = self.column.as_ref().or(of_run);
+        let (by, cells) = match column {
             Some(column) => (column.as_str(), &samples["metadata"][column]),
             None => ("repetition", &samples["repetition"]),
         };
@@ -152,10 +157,8 @@ impl BySample {
                 }
             ))
         })?;
-        let declared = view.predictions.iter();
-        let declared = declared.filter_map(|row| row.aggregation.as_ref());
-        let mut declared = declared.map(|by| (by.method, by.exclude_outliers));
-        let (method, exclude_outliers) = declared.next().unwrap_or_default();
+        let declared = declared.map(|by| (by.method, by.exclude_outliers));
+        let (method, exclude_outliers) = declared.unwrap_or_default();
         let mut view = view.clone();
         view.predictions.retain(|row| row.aggregation.is_none());
         let mut unit_by_sample = BTreeMap::new();
@@ -165,7 +168,7 @@ impl BySample {
             }
             for (id, at) in row.sample_ids.iter().flatten().zip(&row.sample_indices) {
                 let unit = cells.get(*at as usize).and_then(metadata_text);
-                let unit = unit.unwrap_or_else(|| match &self.column {
+                let unit = unit.unwrap_or_else(|| match column {
                     Some(_) => alone(id, by),
                     None => id.clone(),
                 });
