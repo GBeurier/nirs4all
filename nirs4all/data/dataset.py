@@ -691,6 +691,14 @@ class SpectroDataset:
             logger.info(line)
 
 
+def view(rows: dict[str, Any], matrices: list[np.ndarray]) -> SpectroDataset:
+    """These rows of IO as a `SpectroDataset`, partition by partition."""
+    rows, order = nio.place_rows(rows)
+    dataset: SpectroDataset = nio.fill(SpectroDataset(rows["name"]), rows, matrices if order is None else [matrix[order] for matrix in matrices])
+    dataset._groups_column = rows["groups"]
+    return dataset
+
+
 def _column(cells: pd.Series) -> pd.Series:
     """One kind of cells for a column: numbers, truth values, dates or text. A missing text is None. Numbers beside a text are text."""
     if cells.dtype.kind in "biufMm":

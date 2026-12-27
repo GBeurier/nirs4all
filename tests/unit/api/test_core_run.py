@@ -233,6 +233,14 @@ def test_the_charts_of_the_rows_go_to_the_workspace(tmp_path):
     assert sorted(file.name for file in folder.iterdir()) == ["01_chart_2d.png", "02_fold_lot.png", "03_y_chart.png"]
 
 
+@pytest.mark.parametrize("keyword", ["chart_2d", "chart_3d"])
+def test_a_run_keeps_its_result_when_its_charts_cannot_be_written(tmp_path, keyword):
+    (tmp_path / "charts").write_text("a file with the name of the folder")
+    with pytest.warns(UserWarning, match="The charts are not written: "):
+        result = nirs4all.run([keyword, KFold(3), {"model": Ridge()}], dataset(), workspace_path=tmp_path)
+    assert result.final is not None
+
+
 def test_a_chart_shows_what_the_filters_and_the_scaler_of_python_leave(tmp_path):
     steps = [{"exclude": MetadataFilter("lot", values_to_exclude=[2])}, StandardScaler(),
              "chart_2d", {"chart_3d": {}}, KFold(3), {"model": Ridge()}]

@@ -15,8 +15,7 @@ import numpy as np
 import pandas as pd
 
 from .config import DatasetConfigs
-from .dataset import Rows, SpectroDataset, matrices_of
-from .reading import view
+from .dataset import Rows, SpectroDataset, matrices_of, view
 
 
 @runtime_checkable
@@ -60,7 +59,7 @@ def _configs(data: Any) -> DatasetConfigs:
 
 def array_rows(
     x: Any, y: Any = None, partitions: Mapping[str, Any] | None = None, *, groups: Any = None, metadata: Mapping[Any, Any] | None = None, sample_ids: Any = None,
-    name: str = "array_dataset",
+    name: str | None = None,
 ) -> Rows:
     """Rows from arrays. `x` can be a list with one matrix for each source. Without partitions, all the rows train."""
     matrices = matrices_of(x)
@@ -70,11 +69,11 @@ def array_rows(
         if np.shape(groups) != (count,):
             raise ValueError(f"'groups' must hold one label for each of the {count} rows of X, got shape {np.shape(groups)}")
         columns |= nio.metadata_columns({"groups": groups})
-    return {
-        "name": name, "sources": [nio.source_rows(matrix) for matrix in matrices], "partitions": {part: _positions(part, rows, count) for part, rows in (partitions or {}).items()},
-        "targets": [] if y is None else nio.target_columns(y), "metadata": columns, "groups": None if groups is None else "groups",
-        "sample_ids": None if sample_ids is None else [str(one) for one in sample_ids],
-    }, matrices
+    declared: Rows = nio.load_rows(name=name, matrices=matrices, rows={
+        "partitions": {part: _positions(part, rows, count) for part, rows in (partitions or {}).items()}, "targets": [] if y is None else nio.target_columns(y),
+        "metadata": columns, "groups": None if groups is None else "groups", "sample_ids": None if sample_ids is None else [str(one) for one in sample_ids],
+    })
+    return declared
 
 
 def names_in_metadata(metadata: Mapping[Any, Any] | pd.DataFrame | None, count: int) -> list[str] | None:
