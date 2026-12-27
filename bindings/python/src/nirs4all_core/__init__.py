@@ -20,7 +20,6 @@ from ._archive import (
     write_native_predictor_package,
     write_native_refit_package,
 )
-from ._browser_tuning import BrowserTuningResult, load_browser_tuning
 from ._capabilities import (
     capability_manifest,
     execution_profiles,
@@ -128,7 +127,6 @@ __all__ = [
     "N4M_ROLE_PREFIX",
     "N4M_TRAINED_PIPELINE_SCHEMA",
     "TOPOLOGY_EXPORTS",
-    "BrowserTuningResult",
     "CalibratedWorkflow",
     "Dataset",
     "Experiment",
@@ -187,7 +185,6 @@ __all__ = [
     "inspect_onnx_linear",
     "io",
     "load",
-    "load_browser_tuning",
     "load_calibrated",
     "load_model",
     "load_pipeline_definition",

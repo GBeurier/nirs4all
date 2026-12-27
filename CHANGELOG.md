@@ -45,6 +45,8 @@
   measured values only. They were refused: "dense result projection cannot represent masked targets".
 - A workspace gives the scores of a stack with a single split. They were refused: "primary metric must cover the same
   folds in every partition".
+- `load_browser_tuning` and `BrowserTuningResult` leave Python with the file that they read: `tuneBrowser` of
+  JavaScript wrote it.
 - `merge: all` after branches that hold only a model gives the next step the columns of each branch, then the
   predictions, as nirs4all 1.10.0 does. The columns came once, or three times with a step between the
   merge and the model. These recipes give other numbers.
