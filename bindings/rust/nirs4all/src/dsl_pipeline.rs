@@ -8,7 +8,7 @@ use dag_ml_core::{
     DslDatasetRule, DslHostNeeds, DslOperatorBinding, DslSearchedParameter, DslTrainingRecipe,
     DslTuningDomain, DslTuningRangeKind, GraphSpec, NodeKind, PortKind, RecipeTask,
     SampleAugmentation, SampleId, SampleRelation, SplitFoldIndices, TrainingDataFacts,
-    TrainingRecipeRefusal, TrainingTargetFacts, TrainingTask, UnplacedRows,
+    TrainingRecipeRefusal, TrainingTargetFacts, TrainingTask, UnplacedRows, VariationScope,
     DSL_SURVIVORS_METADATA_KEY, DSL_TRAINING_RECIPE_METADATA_KEY, SPLIT_STEPS_PARAM,
     TARGET_UNITS_LEFT_OUT, TEST_SPLIT_UNUSED,
 };
@@ -601,6 +601,9 @@ fn check_augmentations(
             let alone = step.augmenters.is_empty() && step.balance.is_none();
             if !alone && method.makes_targets() {
                 return Err(refused(&format!("`{id}` mixes the targets of two rows; use it alone in its step and without `balance`")).into());
+            }
+            if method.makes_targets() && step.variation_scope == Some(VariationScope::Sample) {
+                return Err(refused(&format!("`{id}` mixes two rows, so it needs all of them in one call; leave `variation_scope: sample` out")).into());
             }
             if weigh_units && method.makes_targets() {
                 return Err(refused(&format!("`{id}` mixes the targets of two rows, which can be of two independent units, and each unit counts once: use an augmenter that changes the spectra only")).into());

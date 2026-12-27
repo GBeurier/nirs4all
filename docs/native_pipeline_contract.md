@@ -137,7 +137,7 @@ This recipe adds two copies of each row, each from one of the two augmenters:
 | `balance` | `y`, for classes or for intervals of a numeric target, or a text column of `metadata`. The small groups get copies, up to the size of the largest one in the fit; `count` is not read |
 | `target_size`, `max_factor`, `ref_percentage` | One of them, with `balance`: the rows of each group, the largest growth of a group, or a part of the largest group |
 | `bins`, `binning_strategy` | With `balance: y` and a numeric target: the number of intervals, 10 by default, of `equal_width` or by `quantile`. Methods computes them from the training rows of each fit |
-| `variation_scope` | For each augmenter that does not write it: `sample` draws for each row, `batch` once for all the rows of a copy |
+| `variation_scope` | For each augmenter that does not write it: `sample` calls it for each row, with a seed of the row, `batch` once for all the rows. In one call, an augmenter with this parameter changes all the rows alike, and another one can still draw for each. Without the option, only an augmenter that reads several rows and an operator of a host library get one call |
 | `bin_balancing` | `sample`, the default, shares the copies of an interval between its rows. `value` shares them between its distinct targets first |
 
 Example: a fit with 7 rows of class A and 5 of class B gets 2 copies of class B with

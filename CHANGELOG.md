@@ -217,6 +217,8 @@
   validates a model that learned from another row of it.
 - `fit_inputs: {"target_partition": "<name>"}` gives the rows of a partition with a name of the user to a
   transfer method. They are in no fold and in no score.
+- `variation_scope` of `sample_augmentation` applies to every augmenter, also to one without this parameter, such as
+  a linear drift, and to an operator of a host library. The step was refused, even with `sample`.
 - A transfer on a file of several sources predicts. It stopped with `facet mismatch`.
 - A classifier whose probabilities are not finite in one partition keeps none, with a warning.
 - A merge of sources can stack them: a host operator reads an array of sources x columns.
