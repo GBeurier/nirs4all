@@ -17,7 +17,7 @@ use crate::n4a_file::open_n4a_file;
 use crate::n4a_owner_native::recipe_record;
 use crate::pipeline_workflow::dsl_repetitions::one_row_per_sample;
 use crate::pipeline_workflow::dsl_sources::{new_rows, with_unread};
-use crate::pipeline_workflow::FittedPipeline;
+use crate::pipeline_workflow::{content_of, FittedPipeline};
 
 /// Calibrate the model of a run on the rows of `dataset`, or apply `calibration` to them.
 #[derive(Deserialize)]
@@ -32,6 +32,10 @@ pub(crate) struct ModelCalibration {
     /// The metadata columns are `unit` and `group_by`; the model gives `classes`.
     pub options: Option<ConformalOptions>,
     pub calibration: Option<Value>,
+    /// The host found the rows of `dataset` in the dataset of the run: equal names are the
+    /// same rows. Without it, see [`known_samples`].
+    #[serde(default)]
+    pub same_names: bool,
 }
 
 impl ModelCalibration {
@@ -45,8 +49,19 @@ impl ModelCalibration {
         let mut options = options.ok_or("a calibration needs `options`")?;
         let mut pipeline = FittedPipeline::open(model, library, run_id)?;
         let rows = self.rows(model, &mut pipeline, &mut options, run_id)?;
-        let known = options.training_ids.get_or_insert_with(BTreeSet::new);
-        known.extend(training_samples(model, pipeline.package()));
+        let same = self.same_names || {
+            let given = io::labelled_dataset_content_identity(&self.dataset).ok();
+            given.is_some() && given.as_ref() == content_of(model)
+        };
+        let names = rows
+            .sample_ids
+            .iter()
+            .chain(rows.origin_ids.iter().flatten());
+        let trained = training_samples(model, pipeline.package());
+        if let Some(known) = known_samples(trained, names, same) {
+            let ids = options.training_ids.get_or_insert_with(BTreeSet::new);
+            ids.extend(known);
+        }
         Ok((rows, options))
     }
 
@@ -147,6 +162,24 @@ pub(crate) fn training_samples(
         samples.extend(ids.chain(&entry.origin_sample_ids).map(ToString::to_string));
     }
     samples
+}
+
+/// The samples of `trained` that the `names` of other rows can be compared with, or `None` when
+/// nobody can know whether the model has seen these rows. A row without a name has its number,
+/// as `s0`, which is the same row in the `same` dataset alone. A name that is in both is one
+/// sample in every dataset.
+pub(crate) fn known_samples<'a>(
+    mut trained: BTreeSet<String>,
+    mut names: impl Iterator<Item = &'a String> + Clone,
+    same: bool,
+) -> Option<BTreeSet<String>> {
+    // The rows apart of a search have their part before the number: `score:s0`.
+    let numbered = |name: &String| io::is_row_number(name.rsplit(':').next().unwrap_or(name));
+    if same || !trained.iter().any(numbered) && !names.clone().any(numbered) {
+        return Some(trained);
+    }
+    trained.retain(|name| !numbered(name));
+    names.any(|name| trained.contains(name)).then_some(trained)
 }
 
 /// What a model predicts for the rows of a dataset.
@@ -307,6 +340,13 @@ impl Points {
             others: columns(others)?,
             labels: seen,
         })
+    }
+
+    /// The names of the predicted rows, and the origins of all the rows of the dataset.
+    pub(crate) fn every_name(&self, record: &Value) -> Vec<String> {
+        let mut every = names(&record["origin_ids"]);
+        every.extend(self.sample_ids.iter().cloned());
+        every
     }
 
     pub(crate) fn targets(&self, record: &Value) -> Vec<String> {

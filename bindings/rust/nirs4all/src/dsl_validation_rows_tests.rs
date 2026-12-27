@@ -255,6 +255,68 @@ fn a_model_and_its_file_know_the_dataset_that_trained_them() {
     assert!(error.contains("the record of a run"), "{error}");
 }
 
+/// The rows of the fixture have numbers for names, as `s03`: another dataset has them too.
+#[test]
+fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
+    use crate::pipeline_robustness::robustness_pipeline;
+    use crate::pipeline_uncertainty::conformal_pipeline;
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let budget = crate::n4a::N4aMemoryBudget::host_allocator;
+    let mut other = data();
+    other["dataset"]["y"]["values"][0] = json!(0.5);
+    let named = |mut data: Value| {
+        let ids = (0..12).map(|row| json!(format!("leaf {row}")));
+        let ids = Value::from_iter(ids);
+        data["origin_ids"] = ids.clone();
+        data["dataset"]["sample_ids"] = ids.clone();
+        data["dataset"]["sources"][0]["sample_ids"] = ids;
+        data
+    };
+    let numbers = run(json!([ridge()]), &data()).unwrap();
+    let names = run(json!([ridge()]), &named(data())).unwrap();
+    let (same, part) = (json!({}), json!({"same_names": true}));
+    for (model, rows, more, overlap, trained) in [
+        (&numbers, data(), &same, "12 of 12", json!(12)),
+        (&numbers, other.clone(), &same, "not checked", Value::Null),
+        (&numbers, other.clone(), &part, "12 of 12", json!(12)),
+        (
+            &numbers,
+            named(other.clone()),
+            &same,
+            "not checked",
+            Value::Null,
+        ),
+        (&names, named(other.clone()), &same, "12 of 12", json!(12)),
+        (&names, other.clone(), &same, "not checked", Value::Null),
+    ] {
+        let mut asked = json!({"model": model, "dataset": rows});
+        for (key, value) in more.as_object().unwrap() {
+            asked[key] = value.clone();
+        }
+        let mut audit = asked.clone();
+        asked["options"] = json!({"coverages": [0.5], "multi_target_policy": "marginal", "small_sample_policy": "error"});
+        let asked = asked.to_string();
+        let made = conformal_pipeline(&asked, None, None, &library(), "calibration", budget());
+        let told = made.unwrap()["training_overlap"].to_string();
+        assert!(told.contains(overlap), "{told}");
+        audit["scenarios"] = json!([{"kind": "spectral_offset", "severity": 0.1}]);
+        let refit = {
+            let mut refit = audit.clone();
+            refit["mode"] = json!("structural_refit");
+            refit["training"] = refit["dataset"].clone();
+            refit
+        };
+        for (asked, after) in [(audit, &trained), (refit, &json!(12))] {
+            let asked = asked.to_string();
+            let report = robustness_pipeline(&asked, None, &library(), "report", budget()).unwrap();
+            assert_eq!(report["reference"]["trained_samples"], trained);
+            assert_eq!(report["scenarios"][0]["trained_samples"], *after);
+        }
+    }
+}
+
 /// A source can have series of different lengths and fewer samples than the dataset.
 #[test]
 fn the_rows_left_out_leave_every_field_of_the_record() {
