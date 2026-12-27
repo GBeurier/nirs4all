@@ -40,4 +40,4 @@ expect:
     numeric_atol: 0.0
 hosts:
   browser:
-    pending: {refused: "the browser engine does not search yet; use Node.js", gap: "The WebAssembly engine has no search; the Node.js functions run it"}
+    pending: {refused: "a page does not search with trials", gap: "The WebAssembly engine has no search; the Node.js functions run it"}

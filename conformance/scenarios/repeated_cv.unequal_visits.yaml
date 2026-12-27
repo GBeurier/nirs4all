@@ -17,14 +17,6 @@ expect:
   repeated_cv: {atol: 1.0e-12}
   cross_host: {numeric_atol: 1.0e-12}
 hosts:
-  octave:
-    pending:
-      refused: "argument 'foldSet' is not a declared parameter"
-      gap: "The Octave SDK has no route for models of the host; runPipeline takes a fold list (native.repeated_cv.unequal_visits)"
-  node:
-    pending:
-      failing: [average., score.]
-      gap: "The JavaScript controller route returns the predictions of each fold; no public function averages them over the visits"
   rust:
     pending:
       refused: "the Rust SDK has no public function for a model of the host"
