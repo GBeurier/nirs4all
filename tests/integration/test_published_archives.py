@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from zipfile import ZipFile
 
+import nirs4all_core as core
 import numpy as np
 import pytest
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
@@ -95,16 +96,28 @@ def test_the_files_of_the_native_engine_of_1_10_predict_the_same_values() -> Non
     result = nirs4all.predict(ROOT / "1.10.0" / "canonical.n4a", {"record": make.record(rows, None, "predict"), "partition": "predict"})
     _assert_same(result.y_pred, _expected("1.10.0", "canonical/y_pred").ravel())
     assert result.sample_ids == [f"predict{at}" for at in range(make.NEW)]
+    # The partition chooses rows among others.
+    record = make.record(np.vstack([rows[::-1], rows]), None, "predict")
+    record["dataset"]["partitions"]["values"][make.NEW:] = ["test"] * make.NEW
+    result = nirs4all.predict(ROOT / "1.10.0" / "canonical.n4a", {"record": record, "partition": "test"})
+    _assert_same(result.y_pred, _expected("1.10.0", "canonical/y_pred").ravel())
+    assert result.sample_ids == [f"predict{at}" for at in range(make.NEW, 2 * make.NEW)]
+    with pytest.raises(ValueError, match="unknown partition `train`"):
+        nirs4all.predict(ROOT / "1.10.0" / "canonical.n4a", {"record": record, "partition": "train"})
 
 
 @pytest.mark.parametrize("name", ["preprocessing", "native_engine"])
-def test_a_session_of_a_1_10_archive_keeps_what_it_read(name: str, tmp_path: Path) -> None:
+def test_a_session_of_a_1_10_archive_keeps_what_it_read(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "model.n4a"
     path.write_bytes((ROOT / "1.10.0" / f"{name}.n4a").read_bytes())
     session = nirs4all.load_session(path)
     path.write_bytes(b"another file")
     rows = make.new_rows({})
-    _assert_same(session.predict(rows).y_pred, _expected("1.10.0", f"{name}/y_pred").ravel())
+    models, start = [], core.FittedModel.__init__
+    monkeypatch.setattr(core.FittedModel, "__init__", lambda self, *given: models.append(self) or start(self, *given))
+    for _ in range(2):
+        _assert_same(session.predict(rows).y_pred, _expected("1.10.0", f"{name}/y_pred").ravel())
+    assert len(models) == (name == "native_engine")
     _assert_same(nirs4all.predict(session.save(tmp_path / "copy.n4a"), rows).y_pred, _expected("1.10.0", f"{name}/y_pred").ravel())
     with pytest.raises(ValueError, match="not a model"):
         nirs4all.load_session(path)
