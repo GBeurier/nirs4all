@@ -602,6 +602,7 @@ pub(crate) fn run_results(
             y_proba_shape: Vec::new(),
             weights: Vec::new(),
             arrays_present: false,
+            scored_rows: None,
             val_score: None,
             test_score: None,
             train_score: None,

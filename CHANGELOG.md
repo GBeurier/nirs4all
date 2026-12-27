@@ -26,6 +26,14 @@
   or the message of PyTorch for the CPU, the run went on without this model and another one could win.
   Only the class of an error or a clear text counts: "cannot allocate samples to three folds" is an error about the rows,
   and the run goes on. R gives its messages in English to Core, because the text in another language was not recognised.
+- **`best`, `top`, `score_summary`, `report` and `workspace-best` give one order for the same runs.** `score_summary` put a
+  recipe scored on held-out rows before the recipes with folds: it now ranks after them, and `report` gives `rank_notice` and
+  `rank_warning` too. Groups with equal scores keep the order of the runs.
+- Runs of a workspace that are read without arrays rank only when they have the same rows with the same true values. Two runs that
+  miss different rows have the same number of rows, and could rank in the wrong order. The refusal says to read the arrays.
+  `best` and `top` failed in Python on every such result.
+- Whether two runs compare no longer depends on the order of the runs. A copy of the target in float32, or a regression beside
+  two classifications, could hide that two others have different true values or classes.
 - **Runs that do not predict the same rows are ranked on their common rows, whatever the reason.** With a target value missing
   for one run alone, `best` compared 23 rows with 24, and another model could win than in `compare`. `best`, `top`, `score_summary`, `report`,
   `workspace-best` and `compare` now have one rule for the rows and for the target, on each partition. A run that shares fewer than half of the rows
