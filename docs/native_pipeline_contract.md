@@ -228,8 +228,8 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
 - `search_checkpoint` beside `pipeline`, the option `search_checkpoint` of the Python `run_pipeline`,
   names a file that keeps the finished trials of
   `tuning`. A run that finds the file does not fit these trials again and tries the rest of
-  `n_trials`: it has the result of a run without a stop. Other data, folds, steps or options
-  are refused. `{"storage": <folder>, "study_name": <name>, "resume": true}` names the file by
+  `n_trials`: it has the result of a run without a stop. Other data, folds, steps or options,
+  even one more value in a list of `space`, are refused before any fit. `{"storage": <folder>, "study_name": <name>, "resume": true}` names the file by
   its study, and a search without `resume` starts the file again.
 - A parameter of `space` has the name of its step, `ridge__alpha` or `ridge.alpha`, or is a
   parameter of the model, as `alpha`. The results keep the written name.
@@ -697,6 +697,11 @@ another one with a better `rank_score`. The other rankings have no `rank_score_c
 
 The test scores take no part in `best`. Runs with different selection metrics have no common
 ranking: give `metric`, or the `dataset` to rank.
+
+Runs on one dataset name compare when their target is the same: the same classes, the same cut points or
+none, and the same true values for the samples that they share. If not, `best` and `compare` refuse with the
+reason, and `top` and `summary` give it in `rank_notice`. A target that one run cuts and that another one reads
+as classes counts as two targets.
 
 A request with `model`, the answer of `pipeline-run`, in place of `results` reads the runs that it
 holds, one or several. `notes` needs it. `pipeline-model` takes the same `model`, and a `row` of

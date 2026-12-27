@@ -1185,6 +1185,34 @@ fn an_operator_that_no_library_has_is_refused() {
 }
 
 /// Every operator of every pipeline is made before the first fit.
+/// A machine with too little memory is no answer about the rows, in any language.
+#[test]
+fn too_little_memory_is_no_refusal() {
+    let refuses = |message: &str, pruned| {
+        let error = HostError {
+            message: message.into(),
+            refused: true,
+            pruned,
+        };
+        error.is_refusal()
+    };
+    for message in [
+        "MemoryError: Unable to allocate 3.00 GiB for an array with shape (20000, 20000)",
+        "RuntimeError: [enforce fail at alloc_cpu.cpp:114] DefaultCPUAllocator: can't allocate memory",
+        "RuntimeError: CUDA error: out of memory",
+        "InternalError: failed to allocate memory",
+        "XlaRuntimeError: RESOURCE_EXHAUSTED: Failed to allocate request for 2.0GiB",
+        "cannot allocate vector of size 7.5 Gb",
+        "RangeError: Array buffer allocation failed",
+        "RuntimeError: std::bad_alloc",
+        "ValueError: [Errno 12] Cannot allocate memory",
+    ] {
+        assert!(!refuses(message, false), "{message}");
+        assert!(refuses(message, true), "{message}");
+    }
+    assert!(refuses("ValueError: too few rows", false));
+}
+
 #[test]
 fn a_wrong_choice_is_refused_before_any_fit() {
     let data = data();

@@ -233,8 +233,12 @@ impl StepCharts<'_> {
             let mut made = table_of(table, &rows, &copies);
             let own = graph.nodes.iter().find(|own| own.id == *node);
             if let Some(own) = own {
-                let name =
-                    |node: &NodeSpec| Some(described(node, &json!(0))?["name"].as_str()?.into());
+                // An augmentation adds rows and leaves the measured spectra as they are.
+                let name = |node: &NodeSpec| {
+                    let transforms = node.kind != NodeKind::Augmentation;
+                    let step = transforms.then(|| described(node, &json!(0)))??;
+                    Some(step["name"].as_str()?.into())
+                };
                 let before = step_text(graph, own, &BTreeSet::new(), &name);
                 let steps = [Some(before), name(own)].into_iter().flatten();
                 let steps = steps.filter(|step: &String| !step.is_empty());

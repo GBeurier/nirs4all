@@ -615,7 +615,7 @@ fn a_model_outside_its_run_is_trained_again_and_predicts_as_the_run() {
         .reverse();
     let new_bytes = serde_json::to_vec(&new).unwrap();
     let answer = with_toys(&[&host], || {
-        predict_model(&made, &new_bytes, &library(), "run:predict")
+        predict_model(&made, &new_bytes, "predict", &library(), "run:predict")
     });
     let answer = answer
         .unwrap_or_else(|error| panic!("{error}"))
@@ -914,6 +914,36 @@ fn a_search_with_score_rows_trains_again_on_the_folds_of_new_rows() {
     let error = again(&sealed(&run), &folded, RetrainMode::Full).err();
     let error = format!("{error:?}");
     assert!(error.contains("with the mode `transfer`"), "{error}");
+}
+
+/// A prediction reads the rows of one partition of a record, and every row without its name.
+#[test]
+fn a_prediction_reads_one_partition() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let archive = sealed(&run(json!([RIDGE]), &data()).unwrap());
+    let mut new = data();
+    for row in [3, 7] {
+        new["dataset"]["partitions"]["values"][row] = json!("test");
+        new["fold_ids"][row] = Value::Null;
+    }
+    let ask = |rows: Value| predict_rows(&archive, &rows, &library(), "run:rows");
+    let cells = |answer: &Value| {
+        let block = &answer["outputs"][0]["predictions"][0];
+        let ids = block["sample_ids"].as_array().unwrap().iter().cloned();
+        Vec::from_iter(ids.zip(block["values"].as_array().unwrap().iter().cloned()))
+    };
+    let every = cells(&ask(json!({"dataset": new})).unwrap());
+    let partitions = &new["dataset"]["partitions"]["values"];
+    for name in ["train", "test"] {
+        let asked = cells(&ask(json!({"dataset": new, "partition": name})).unwrap());
+        let given = every.iter().zip(partitions.as_array().unwrap());
+        let given = given.filter(|(_, partition)| *partition == name);
+        assert_eq!(asked, Vec::from_iter(given.map(|(row, _)| row.clone())));
+        assert!(!asked.is_empty());
+    }
+    assert!(ask(json!({"dataset": new, "partition": "other"})).is_err());
 }
 
 /// New rows without names have their numbers from 1, in the answer of a run and of its file.

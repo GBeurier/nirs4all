@@ -2474,6 +2474,16 @@ where
     .map_err(py_core_error)
 }
 
+/// [`parse_strict_json`] of a record that stays JSON. The record of a run is large, and has no
+/// second form to compare with.
+fn parse_strict_value(json: &str, label: &str) -> PyResult<serde_json::Value> {
+    dag_ml_core::canonical::parse_typed_json(json).map_err(|error| {
+        let refusal = format!("{label} is not a strict TCV1 JSON document: {error}");
+        py_core_error(dag_ml_core::DagMlError::CampaignValidation(refusal))
+    })?;
+    serde_json::from_str(json).map_err(py_serde_error)
+}
+
 fn serialize_json<T: Serialize>(value: &T) -> PyResult<String> {
     serde_json::to_string(value).map_err(py_serde_error)
 }
@@ -2981,14 +2991,29 @@ fn run_pipeline_json<'py>(
     trials: Option<Py<PyAny>>,
     states: Vec<PyBackedBytes>,
 ) -> PyResult<crate::host::Answer<'py>> {
-    let mut record = parse_strict_json(request, "pipeline request")?;
+    let mut record = parse_strict_value(request, "pipeline request")?;
     fill_matrices(py, &mut record, &matrices)?;
-    crate::host::beside(py, states, || {
+    let answer = crate::host::beside(py, states, || {
         let output = crate::host::run_watched(py, hosts, progress, trials, || {
             nirs4all::pipeline_workflow::run_pipeline(&record, source_id, library.as_ref(), run_id)
         })?;
         serialize_json(&output)
-    })
+    });
+    release_freed_memory();
+    answer
+}
+
+/// Give the memory of a finished run back to the system. Its record was millions of small
+/// values, whose pages glibc keeps although Python, with its own allocator, cannot use them.
+fn release_freed_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        extern "C" {
+            fn malloc_trim(pad: usize) -> std::ffi::c_int;
+        }
+        // SAFETY: a function of glibc without a condition on its caller.
+        unsafe { malloc_trim(0) };
+    }
 }
 
 /// The results of one or several runs. It answers the requests of `results-read`.
@@ -2999,9 +3024,7 @@ struct ResultsReader(nirs4all::results::ResultsReader);
 impl ResultsReader {
     #[new]
     fn new(results: &str) -> PyResult<Self> {
-        let results = parse_strict_json(results, "results")?;
-        let reader = nirs4all::results::ResultsReader::new(&results);
-        reader
+        nirs4all::results::ResultsReader::from_json(results)
             .map(Self)
             .map_err(pyo3::exceptions::PyValueError::new_err)
     }
@@ -3071,7 +3094,7 @@ fn on_rows(
         + Send,
 ) -> PyResult<String> {
     let invalid = pyo3::exceptions::PyValueError::new_err::<&str>;
-    let record: serde_json::Value = parse_strict_json(request, "rows for a pipeline")?;
+    let record = parse_strict_value(request, "rows for a pipeline")?;
     let mut given = None;
     if let Some(number) = record["x"]["matrix"].as_u64() {
         let matrix = matrices.get(number as usize);
@@ -3101,7 +3124,7 @@ fn explain_pipeline_json(
     hosts: Vec<Bound<'_, PyAny>>,
     states: Vec<PyBackedBytes>,
 ) -> PyResult<String> {
-    let record = parse_strict_json(request, "pipeline explanation")?;
+    let record = parse_strict_value(request, "pipeline explanation")?;
     let (answer, _) = crate::host::beside(py, states, || {
         let output = crate::host::run_with(py, hosts, || {
             use nirs4all::pipeline_workflow::explain_pipeline;

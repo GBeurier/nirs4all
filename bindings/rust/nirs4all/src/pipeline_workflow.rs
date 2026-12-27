@@ -1437,6 +1437,37 @@ mod operand_tests {
         );
     }
 
+    /// IO keeps the identity of every row for each handle. A handle for each fold of each
+    /// candidate took 10 GB for 200 candidates on 500 rows.
+    #[test]
+    fn more_candidates_need_no_more_handles_of_the_same_rows() {
+        if !crate::methods::test_runtime::available() {
+            return;
+        }
+        let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+        let library = Path::new(&library);
+        let data = crate::test_fixture::dense_training_record();
+        let handles = |alphas: &[f64]| {
+            let candidates = alphas.iter().map(|alpha| json!({"alpha": alpha}));
+            let recipe = json!({"steps": ridge(), "candidates": candidates.collect::<Vec<_>>()});
+            let recipe: NativePipelineRecipe = serde_json::from_value(recipe).unwrap();
+            let assembled = canonical_export_training_request(
+                &data,
+                "spectra",
+                &recipe,
+                |dataset, provider| provider_training_request(dataset, provider, &recipe, library),
+            );
+            let (_, provider, request) = assembled.unwrap();
+            let (outcome, _) =
+                execute_provider_training(&provider, library, "handles", &request).unwrap();
+            assert_eq!(outcome.effective_plan.variants.len(), alphas.len());
+            provider.views()
+        };
+        let two = handles(&[0.1, 1.0]);
+        assert!(!two.is_empty());
+        assert_eq!(handles(&[0.1, 0.5, 1.0, 5.0, 10.0]), two);
+    }
+
     /// Rows 1 and 7 are the declared test rows, row 4 waits for a prediction.
     /// Lexicographic order (s0, s1, s10, s11, s2...) differs from row order.
     #[test]

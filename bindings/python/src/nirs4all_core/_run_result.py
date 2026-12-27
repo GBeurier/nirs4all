@@ -196,7 +196,8 @@ class Predictions:
 
         `by` names the row fields that make a group. `scores` of each answer has the `count`,
         `mean`, `sd` (the population value), `min` and `max` of each metric over the rows of the group: the
-        single folds, or those of another `score_scope`. The first metric ranks.
+        single folds, or those of another `score_scope`. The first metric ranks. `rank_notice` says when
+        the runs have another target, whose scores do not compare.
         """
         by = [by] if isinstance(by, str) else list(by)
         return self._answers("summary", by=by, metrics=[metrics] if isinstance(metrics, str) else list(metrics), partition=partition, scope=score_scope, filters=filters)
@@ -342,6 +343,14 @@ class RunResult:
     def best(self) -> dict[str, Any]:
         return self.final or self.cv_best
 
+    @property
+    def _shown(self) -> dict[str, Any]:
+        """`best` for a text, and an empty row when the scores of the runs do not compare."""
+        try:
+            return self.best
+        except ValueError:
+            return {}
+
     @staticmethod
     def _number(value: float | None) -> float:
         return math.nan if value is None else value
@@ -445,9 +454,9 @@ class RunResult:
         lines = [f"RunResult: {self.num_predictions} predictions"]
         lines += [f"  Workspace: {self.artifacts_path}"] if self.artifacts_path else []
         lines += [f"  {title}: {', '.join(values)}" for title, values in names.items()]
-        if self.best:
-            scores = self.best["scores"].get("test") or self.best["scores"].get("val") or {}
-            lines.append(f"  Best: {self.best['model_name']}")
+        if best := self._shown:
+            scores = best["scores"].get("test") or best["scores"].get("val") or {}
+            lines.append(f"  Best: {best['model_name']}")
             lines += [f"    {name}: {score:.4f}" for name, score in scores.items() if score is not None]
         return "\n".join(lines)
 
@@ -455,7 +464,7 @@ class RunResult:
         return self.summary()
 
     def __repr__(self) -> str:
-        return f"RunResult(predictions={self.num_predictions}, best_score={self.best_score:.4f})"
+        return f"RunResult(predictions={self.num_predictions}, best_score={self._number(self._shown.get('test_score')):.4f})"
 
     def predict(self, x: Any = None, **options: Any) -> dict[str, Any]:
         return self.pipeline.predict(x, **options)
