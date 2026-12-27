@@ -79,6 +79,11 @@ found <- nirs4all_run(list(folds, list(model = nirs4all_operator("n4m:models.reg
 found$run$searches[[1]]$params
 ```
 
+A trial scores each fold and takes the mean. To continue a search, use the same
+`storage` file and set `resume = TRUE` in `tuning`. In the report from
+`nirs4all_robustness`, the reference and each scenario include `sample_ids`,
+`point_predictions` and `intervals`.
+
 ## Models of R packages, and your functions
 
 A step can name a function of an R package. `?nirs4all_operator` lists those that learn: `stats::lm`,
