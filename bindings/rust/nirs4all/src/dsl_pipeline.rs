@@ -28,7 +28,7 @@ use super::dsl_rows::{
     EXCLUDED_ROWS,
 };
 use super::dsl_series::{has_series, summarized};
-use super::dsl_sources::Features;
+use super::dsl_sources::{beside_reference, Features};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -243,6 +243,8 @@ struct Operators<'a> {
     target_step: bool,
     /// A unit has several training rows and counts once: a step that learns needs weights.
     weigh_units: bool,
+    /// The dataset has several sources.
+    several_sources: bool,
     /// The operators of a host that make folds of their own from the rows of a fit.
     inner_folds: BTreeSet<String>,
 }
@@ -260,6 +262,7 @@ impl<'a> Operators<'a> {
             },
             target_step: false,
             weigh_units: false,
+            several_sources: false,
             inner_folds: BTreeSet::new(),
         }
     }
@@ -390,13 +393,15 @@ impl<'a> Operators<'a> {
                 }
             }
         }
-        // A model of several blocks reads one block from each source.
+        // A model of several blocks reads one block from each source. A network that can do
+        // without blocks reads them when there are several sources.
         let method = self.catalog.method(method_id)?;
-        if method
-            .inputs
-            .get("blocks")
-            .is_some_and(|need| need == "required")
-        {
+        let reads_blocks = match method.inputs.get("blocks").map(String::as_str) {
+            Some("required") => true,
+            Some("optional") => self.several_sources,
+            _ => false,
+        };
+        if reads_blocks {
             let inputs = params.entry(FIT_INPUTS.into()).or_insert_with(|| json!({}));
             if let Value::Object(inputs) = inputs {
                 inputs
@@ -931,6 +936,12 @@ fn fit_dsl_fields(
         );
     }
     manifest.methods.extend(hosted.into_values());
+    let beside = needs
+        .target_source
+        .as_ref()
+        .filter(|_| source_id.is_empty());
+    let beside = beside.and_then(|reference| beside_reference(dataset, reference));
+    let source_id = beside.unwrap_or(source_id);
 
     let mut given = Cow::Borrowed(dataset);
     let (mut applied_steps, mut notices) = (Vec::new(), Vec::new());
@@ -1108,8 +1119,8 @@ fn fit_dsl_fields(
     let dataset = repetitions.as_ref().map_or(&*given, |made| &made.record);
     let features = Features::of(dataset, read, needs.fills_missing_sources)?;
     warnings.extend(features.warnings.clone());
-    if !features.columns.is_empty() && needs.reads_target_source {
-        return Err("a step with `target_source` reads one source and fits against the other; name the source to read with `source_id`".into());
+    if !features.columns.is_empty() && needs.target_source.is_some() {
+        return Err("`target_source` is the position, 0 or 1, of the source that a step fits against, in a dataset with exactly two sources; the steps read the other source".into());
     }
     let asked_source_id = source_id;
     let source_id = features.source_id.as_str();
@@ -1166,6 +1177,7 @@ fn fit_dsl_fields(
         if let (true, [target]) = (chosen.nearest_class, targets) {
             operators.classes = provider.class_numbers(target);
         }
+        operators.several_sources = joined.len() > 1;
         operators.weigh_units = units.is_none() && super::dsl_units::weigh_fits(provider);
         let mut data = data_facts(facts, task, targets)?;
         if joined.len() > 1 {

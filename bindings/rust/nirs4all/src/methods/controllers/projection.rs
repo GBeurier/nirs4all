@@ -951,7 +951,22 @@ impl Layout {
         let blocks = match &decl.blocks {
             Some(Columns::Sizes(v)) => Some(v.clone()),
             Some(Columns::Source { source: true }) => {
-                Some(self.blocks.clone().ok_or_else(|| {
+                let alone = self.sources.len() == 1;
+                let joins = method.roles.contains(&N4mRole::Transformer)
+                    && method
+                        .inputs
+                        .get("blocks")
+                        .is_some_and(|need| need == "required");
+                if alone && joins && self.data.sources.len() > 1 {
+                    return Err(invalid(format!(
+                        "{} reads the blocks of several sources together, and a step reads each \
+                         source alone: write {{\"merge\": {{\"sources\": \"concat\"}}}} before it",
+                        method.method_id
+                    )));
+                }
+                // All the columns that come from one source are its block.
+                let one = alone.then(|| vec![rows.x.cols as i64]);
+                Some(self.blocks.clone().or(one).ok_or_else(|| {
                     invalid(format!(
                         "{} reads one block of columns for each source, and a step before it \
                              made other columns from all of them: apply the step to each source, \
