@@ -5,7 +5,9 @@ packages. ``expected.npz`` holds the predictions of the exporting version. Never
 values of the current version: a difference here is a regression.
 """
 
+import hashlib
 import importlib.util
+import json
 import zlib
 from pathlib import Path
 from typing import Any
@@ -13,6 +15,7 @@ from zipfile import ZipFile
 
 import numpy as np
 import pytest
+from nirs4all_core import write_n4a_file
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
@@ -50,6 +53,14 @@ def _assert_same(actual: Any, expected: np.ndarray) -> None:
 def test_archives_of_1_10_predict_the_same_values(name: str) -> None:
     rows = make.new_rows(make.DAG[name][1])
     _assert_same(nirs4all.predict(ROOT / "1.10.0" / f"{name}.n4a", rows).y_pred, _expected("1.10.0", f"{name}/y_pred"))
+
+
+@pytest.mark.parametrize("name", ["learned_target_bins", "native_target_bins"])
+def test_new_measurements_have_the_classes_of_1_10(name: str) -> None:
+    result = nirs4all.predict(ROOT / "1.10.0" / f"{name}.n4a", make.new_rows({}))
+    scoring = result.scoring_targets(make.MEASURED)
+    np.testing.assert_array_equal(scoring["values"], _expected("1.10.0", f"{name}/scoring"))
+    assert scoring["task_type"] == "multiclass_classification" and set(scoring["values"][scoring["validity_mask"]]) == {0, 1, 2}
 
 
 def test_a_transferred_model_of_1_10_predicts_the_same_values() -> None:
@@ -118,7 +129,8 @@ def test_a_missing_metadata_column_is_named() -> None:
         nirs4all.predict(ROOT / "1.10.0" / "model_per_site.n4a", make.new_rows({}))
 
 
-def test_a_changed_model_of_1_10_is_refused(tmp_path: Path) -> None:
+def test_a_changed_model_of_1_10_is_refused_before_it_is_loaded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("nirs4all.archive_1_10._Reader", None)
     changed = tmp_path / "changed.n4a"
     with ZipFile(ROOT / "1.10.0" / "scaled_target.n4a") as source, ZipFile(changed, "w") as target:
         for name in source.namelist():
@@ -126,3 +138,38 @@ def test_a_changed_model_of_1_10_is_refused(tmp_path: Path) -> None:
             target.writestr(name, zlib.compress(zlib.decompress(content), 1) if name.endswith(".joblib") and content[:1] == b"x" else content + b" " * name.endswith(".joblib"))
     with pytest.raises(ValueError, match="is not the one that nirs4all wrote"):
         nirs4all.predict(changed, np.zeros((2, 5)))
+
+
+def test_a_large_description_of_a_1_10_model_is_read(tmp_path: Path) -> None:
+    """1.10 wrote the wavelengths and the metadata of a dataset in the description: more than 1 MiB for a large one."""
+    member, large = "host/bundle_manifest.json", tmp_path / "large.n4a"
+    with ZipFile(ROOT / "1.10.0" / "scaled_target.n4a") as source, ZipFile(large, "w") as target:
+        described = json.dumps(json.loads(source.read(member)) | {"padding": "x" * 2**20}).encode()
+        container = json.loads(source.read("manifest.json"))
+        for entry in container["members"]:
+            if entry["path"] == member:
+                entry |= {"byte_length": len(described), "sha256": hashlib.sha256(described).hexdigest()}
+        for name in source.namelist():
+            target.writestr(name, {"manifest.json": json.dumps(container), member: described}.get(name) or source.read(name))
+    _assert_same(nirs4all.predict(large, make.new_rows({})).y_pred, _expected("1.10.0", "scaled_target/y_pred"))
+
+
+@pytest.mark.parametrize("use", [
+    lambda path: nirs4all.predict(path, np.zeros((2, 4))), nirs4all.load_session,
+    lambda path: nirs4all.retrain(path, (np.zeros((6, 4)), np.arange(6.0))), nirs4all.inspect_n4a,
+], ids=["predict", "load_session", "retrain", "inspect"])
+def test_a_model_of_web_says_that_it_opens_only_there(tmp_path: Path, use: Any) -> None:
+    path, payload, member, feature = tmp_path / "web.n4a", b'{"format": "nirs4all-web/n4a"}', "host/bundle.json", "nirs4all-web-host@1"
+    digest, owner, kind = hashlib.sha256(payload).hexdigest(), "nirs4all.web-host", "nirs4all.web-host.bundle"
+    identity = {"owner": owner, "schema": kind, "schema_version": 1, "fingerprint_profile": "sha256.raw.v1", "fingerprint": digest}
+    write_n4a_file(path, json.dumps({
+        "schema": "nirs4all.n4a.container.v1", "schema_version": 1, "minimum_reader_version": 1, "container_id": "container:nirs4all.web-host.1",
+        "required_features": [feature], "physical_profile": "zip-stored.v1", "links": [],
+        "members": [{"path": member, "byte_length": len(payload), "sha256": digest}],
+        "artifacts": [{"id": member, "kind": "model", "owner": owner, "content_type": {"id": kind, "version": 1}, "identity": identity,
+                       "storage": {"kind": "embedded", "root_member": member, "member_paths": [member]}, "requirements": None}],
+        "entrypoints": [{"id": "host-predict", "owner": owner, "operation": "host.predict", "root_artifact": member, "input_artifacts": [],
+                         "required_features": [feature], "requirements": None}],
+    }), [(member, payload)])
+    with pytest.raises(ValueError, match=r"web\.n4a` was saved by nirs4all Web and opens only there"):
+        use(path)

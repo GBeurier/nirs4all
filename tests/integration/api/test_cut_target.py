@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from n4m import roles
-from sklearn.linear_model import LogisticRegression
+from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold
 from sklearn.naive_bayes import GaussianNB
 from sklearn.preprocessing import KBinsDiscretizer
@@ -47,6 +47,24 @@ def test_archive_returns_the_probability_of_each_bin(tmp_path: Path, case: str) 
     np.testing.assert_array_equal(np.ravel(prediction.y_pred), model.predict(X[90:]))
     assert prediction.class_names == model.classes_.tolist()  # As in scikit-learn, a bin without rows has no column.
     np.testing.assert_allclose(prediction.y_proba, expected, atol=1e-5)
+
+
+@pytest.mark.parametrize("cut", [_learned(), roles.RangeDiscretizer(edges=[9.0, 11.0])], ids=["learned", "written"])
+def test_new_measurements_are_scored_with_the_classes_of_the_training(tmp_path: Path, cut: object) -> None:
+    points = _learned().fit(CONTENT[:90, None]).bin_edges_[0][1:-1] if isinstance(cut, KBinsDiscretizer) else [9.0, 11.0]
+    with nirs4all.run([{"y_processing": cut}, {"model": LogisticRegression()}], _dataset(), verbose=0, save_charts=False) as result:
+        archive = result.export(tmp_path / "model.n4a")
+        predictions = [nirs4all.predict(result, X[90:]), nirs4all.predict(archive, X[90:])]
+    measured = CONTENT[90:].copy()
+    measured[3] = np.nan  # Not measured: no class.
+    known = np.arange(30) != 3
+    for prediction in predictions:
+        scoring = prediction.scoring_targets(measured)
+        assert scoring["task_type"] == "multiclass_classification"
+        np.testing.assert_array_equal(np.ravel(scoring["validity_mask"]), known)
+        np.testing.assert_array_equal(np.ravel(scoring["values"])[known], np.digitize(measured[known], points))
+    plain = nirs4all.run([Ridge()], (X[:90], CONTENT[:90]), verbose=0, save_charts=False)
+    assert nirs4all.predict(plain, X[90:]).scoring_targets(measured) is None
 
 
 @pytest.mark.parametrize("strategy", ["uniform", "quantile"])
