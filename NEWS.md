@@ -65,6 +65,7 @@ of the `calibration` of `nirs4all_robustness()`.
 - `nirs4all_expand_recipe(changes = TRUE)` says what each variant changes.
 - `nirs4all_pipeline_columns()` gives the number of columns after each step of a recipe, without a fit. A recipe that asks for
   more components than it has columns is refused before the first fit. `nirs4all_controller(columns = )` declares the number.
+  A number of columns that is not whole, as 2.5, is refused.
 - `nirs4all_operator()` names a function of an R package, and a search can change its parameters. `mixOmics`
   and `pls` have controllers. A model of R receives the weights of the rows, and several targets.
 - A target may be a factor or text. Core orders the classes by name, whatever the order of the levels.

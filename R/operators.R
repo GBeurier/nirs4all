@@ -53,7 +53,8 @@ nirs4all_operator <- function(name, ...) {
 #' @param task `"regression"`, `"classification"`, or both, for a model.
 #' @param multi_output Whether the model learns several targets together.
 #' @param columns For a transformation, how many columns it gives, for [nirs4all_pipeline_columns()]: `list(form = "exact")` for
-#'   as many as it receives, `list(form = "exact", columns = 5)`, or `list(form = "at_most", columns = 5)`.
+#'   as many as it receives, `list(form = "exact", columns = 5)`, or `list(form = "at_most", columns = 5)`. `"exact"` is
+#'   a promise for every fit: a recipe that needs more columns is refused before the first one.
 #' @return The operator, for a step of a recipe.
 #' @examples
 #' ridge <- nirs4all_controller(
