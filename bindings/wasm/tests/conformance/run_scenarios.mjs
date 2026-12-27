@@ -102,12 +102,11 @@ const block = ({ sample_ids, y_pred }) => ({ sample_ids, values: y_pred });
 /** A recipe of the user: `{ pipeline: [...], run: options, retrain: options }`, where a list of options is for
  * several retrains in a row; or one model on declared folds. */
 async function userRun(plan, recipe, work) {
-  if (encode(recipe).includes('"sklearn.')) throw new Error('the JavaScript SDK has no public function for this recipe');
   const { folds } = json(plan.folds), steps = recipe.method_id ? [{ model: { class: `n4m:${recipe.method_id}`, params: recipe.params } }] : recipe.pipeline;
   const data = { ...rowsOf(plan.data), folds: steps.some((step) => step?.split) ? undefined : folds };
   const made = await n4a.run(steps, data, { ...host === 'node' && { saveArtifacts: false }, ...camel(recipe.run ?? {}) });
   const { cv } = await n4a.results(made, 'best');
-  const found = await n4a.results(made, 'query', { filters: { partition: 'val', variant_id: cv.variant_id } });
+  const found = await n4a.results(made, 'query', { filters: { partition: 'val', variant_id: cv.variant_id, model_name: cv.model_name } });
   const of = (name) => found.find(({ fold_id: fold }) => fold === name), average = of('avg');
   const fit = { folds: folds.map(({ fold_id }) => ({ fold_id, ...block(of(fold_id)) })), average: block(average), rmse: average.val_score };
   if (!plan.operations.includes('predict')) return { fit };
