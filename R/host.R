@@ -26,13 +26,15 @@
   package <- sub("::.*", "", operator)
   both <- c("regressor", "classifier")
   roles_of <- function(tasks) both[match(tasks, c("regression", "classification"))]
-  describe <- function(roles, params = list(), open = FALSE, stateless = FALSE, weights = TRUE) list(
+  changes <- c("transformer", "augmenter")
+  kinds <- list(transformation = changes, filter = "sample_filter", splitter = "splitter")
+  describe <- function(roles, params = list(), open = FALSE, stateless = FALSE) list(
     roles = as.list(roles), capabilities = as.list(c(if (open) "open_params", if (stateless) "stateless")),
-    inputs = list(y = if (identical(roles, "transformer")) "optional" else "required", sample_weight = if (weights) "optional" else "none"),
-    params = params, library = paste(package, utils::packageVersion(package)))
+    inputs = .nirs4all_host_inputs(roles, made), params = params, library = paste(package, utils::packageVersion(package)))
   if (operator %in% .nirs4all_saved) {
-    roles <- if (operator == .nirs4all_saved[["transformation"]]) "transformer" else if (is.null(made)) both else roles_of(made$task)
-    return(describe(roles, list(list(name = "object", type = "any")), stateless = !is.null(made) && is.null(made$fit)))
+    kind <- names(.nirs4all_saved)[.nirs4all_saved == operator]
+    roles <- if (kind != "model") kinds[[kind]] else if (is.null(made)) both else roles_of(made$task)
+    return(describe(roles, list(list(name = "object", type = "any")), stateless = !is.null(made$transform) && is.null(made$fit)))
   }
   found <- .nirs4all_host_function(operator)
   if (is.null(found)) return(NULL)
@@ -46,9 +48,23 @@
     plain <- !missing(default) && is.atomic(default) && length(default) == 1L && !is.na(default)
     list(name = name, type = "any", default = if (plain) default)
   })
-  roles <- if (rows) "transformer" else if (is.null(known)) c(both, "transformer") else
+  roles <- if (rows) changes else if (is.null(known)) c(both, unlist(kinds, use.names = FALSE)) else
     if (is.null(known$task)) both else roles_of(known$task)
   describe(roles, params, open = isTRUE(known$open) || "..." %in% names(parameters), stateless = rows)
+}
+
+# What the functions of an operator read beside the rows. Before its parameters are known, it may read all of it.
+.nirs4all_host_inputs <- function(roles, made) {
+  read <- if (is.null(made$split)) made$keep else made$split
+  reads <- function(name) if (is.null(read)) "optional" else if (!name %in% names(formals(read))) "none" else
+    if (nzchar(paste(deparse(formals(read)[[name]]), collapse = ""))) "optional" else "required"
+  if (identical(roles, "sample_filter")) {
+    if (identical(reads("metadata"), "required")) return(list(x = "none", y = "none", metadata = "required"))
+    fitted <- !is.null(made$fit) && "y" %in% names(formals(made$fit))
+    return(list(y = if (fitted) "required" else reads("y"), sample_weight = if (is.null(made$fit)) "none" else "optional"))
+  }
+  if (identical(roles, "splitter")) return(list(y = reads("y"), groups = reads("groups")))
+  list(y = if ("transformer" %in% roles) "optional" else "required", sample_weight = "optional")
 }
 
 # The controller of one step.
@@ -76,11 +92,14 @@
   }
   if (!inherits(made, "nirs4all_controller"))
     stop("`", operator, "` returns no nirs4all_controller(): write a function that returns one, or use `mlr3::lrn`")
-  if (identical(call$task$role, "transformer")) {
-    if (is.null(made$transform)) stop("`", operator, "` is a model: write it under `model`")
-  } else if (!is.null(call$task$role)) {
+  place <- c(model = "model", transformation = "preprocessing", filter = "exclude", splitter = "split")
+  asked <- c(transformer = "transformation", augmenter = "transformation", sample_filter = "filter", splitter = "splitter")
+  if (!is.null(call$task$role)) {
+    kind <- if (call$task$role %in% names(asked)) asked[[call$task$role]] else "model"
+    if (.nirs4all_kind(made) != kind) stop("`", operator, "` is a ", .nirs4all_kind(made), ": write it under `", place[[.nirs4all_kind(made)]], "`")
+  }
+  if (isTRUE(call$task$role %in% c("regressor", "classifier"))) {
     task <- if (classifies) "classification" else "regression"
-    if (is.null(made$predict) && is.null(made$predict_proba)) stop("`", operator, "` is a transformation: write it under `preprocessing`")
     if (!task %in% made$task) stop("`", operator, "` is for ", made$task, ", and this step is a ", call$task$role)
   }
   made
@@ -96,7 +115,7 @@
 .nirs4all_fit <- function(call, made, x, y) {
   operator <- call$operator
   seed <- if (is.null(call$task$seed)) 0L else as.integer(call$task$seed)
-  asks <- names(formals(made$fit))
+  asks <- if (!is.null(made$fit)) names(formals(made$fit))
   arguments <- list(x)
   classes <- NULL
   if (!is.null(y)) {
@@ -105,7 +124,7 @@
       y <- factor(as.integer(y), levels = classes)
     } else if (ncol(y) == 1L) {
       y <- as.numeric(y)
-    } else if (is.null(made$transform) && !made$multi_output)
+    } else if (.nirs4all_kind(made) == "model" && !made$multi_output)
       stop("`", operator, "` learns one target, and the dataset has ", ncol(y), ": name one with `fit_inputs`")
     if (length(asks) > 1L) arguments$y <- y
   }
@@ -130,6 +149,41 @@
   if (is.factor(values)) values <- as.character(values)
   if (NROW(values) != nrow(x)) stop("`", operator, "` gives ", NROW(values), " rows for ", nrow(x))
   list(matrix = matrix(as.numeric(values), nrow(x)))
+}
+
+# Call `ask` with the arguments that it has among these.
+.nirs4all_asked <- function(ask, first, others) do.call(ask, c(first, others[intersect(names(others), names(formals(ask)))]))
+
+.nirs4all_metadata <- function(rows) lapply(rows$metadata, function(cells) unlist(lapply(cells, function(cell) if (is.null(cell)) NA else cell)))
+
+# The folds of a splitter of R, whose rows Core counts from 0.
+.nirs4all_host_folds <- function(call, x, y) {
+  made <- .nirs4all_host_controller(call)
+  seed <- if (is.null(call$task$seed)) 0L else as.integer(call$task$seed)
+  given <- list(y = if (!is.null(y) && ncol(y) == 1L) as.numeric(y) else y, groups = unlist(call$rows$groups), seed = seed)
+  drew <- FALSE
+  folds <- .nirs4all_seeded(seed, {
+    before <- .Random.seed
+    found <- .nirs4all_asked(made$split, list(x), given)
+    drew <- !identical(before, get0(".Random.seed", envir = globalenv()))
+    found
+  })
+  rows <- seq_len(nrow(x))
+  folds <- lapply(unname(folds), function(fold) {
+    held <- if (is.list(fold)) fold$validation else fold
+    train <- if (is.list(fold)) fold$train else setdiff(rows, held)
+    if (!length(held) || !all(c(held, train) %in% rows)) stop("`", call$operator, "` gives for each fold the numbers of its validation rows, from 1 to ", nrow(x))
+    list(train = as.list(as.integer(train) - 1L), validation = as.list(as.integer(held) - 1L))
+  })
+  list(fields = list(folds = folds, seeded = as.list(c(if ("seed" %in% names(formals(made$split))) "seed", if (drew) "set.seed"))))
+}
+
+# The rows that a filter keeps, as 1 and 0.
+.nirs4all_host_mask <- function(call, made, model, x, y) {
+  kept <- if ("metadata" %in% names(formals(made$keep))) made$keep(.nirs4all_metadata(call$rows)) else
+    .nirs4all_asked(made$keep, if (is.null(made$fit)) list(x) else list(model$state, x), list(y = if (!is.null(y) && ncol(y) == 1L) as.numeric(y) else y))
+  if (!is.logical(kept) || anyNA(kept)) stop("`", call$operator, "` must say TRUE or FALSE for each row")
+  .nirs4all_host_numbers(kept, x, call$operator)
 }
 
 # The host of one process: its fitted models, by handle.
@@ -162,7 +216,13 @@
       predict = .nirs4all_host_numbers(if (is.null(made$predict))
         model$classes[max.col(scores(), ties.method = "first")] else ask(made$predict), x, call$operator),
       predict_proba = if (is.null(made$predict_proba)) list() else .nirs4all_host_numbers(scores(), x, call$operator),
-      transform = .nirs4all_host_numbers(ask(made$transform), x, call$operator),
+      transform = {
+        # Each copy of an augmenter has its own seed.
+        if (identical(call$task$role, "augmenter") && !is.null(call$task$seed)) model$seed <- as.integer(call$task$seed)
+        .nirs4all_host_numbers(ask(made$transform), x, call$operator)
+      },
+      split = .nirs4all_host_folds(call, x, y),
+      mask = .nirs4all_host_mask(call, made, model, x, y),
       # The controller comes from the recipe again, so the state is what the library made.
       export = list(block = serialize(model[c("classes", "state", "seed")], NULL)),
       load = {

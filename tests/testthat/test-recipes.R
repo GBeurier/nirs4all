@@ -5,6 +5,8 @@ own <- nirs4all_controller(
   fit = function(X, y, weights = NULL) stats::lm.fit(cbind(1, X), y)$coefficients,
   predict = function(model, X) cbind(1, X) %*% model)
 
+own_ridge <- nirs4all_operator("n4m:models.regularized.ridge", alpha = 1, scale_x = FALSE)
+
 test_that("a controller says what is wrong", {
   expect_error(nirs4all_controller(fit = 1), "`fit` must be a function")
   expect_error(nirs4all_controller(fit = function(X, y) 1), "a model needs")
@@ -149,6 +151,8 @@ test_that("generators give the variants", {
   variants <- nirs4all_generate_variants(recipe)
   expect_length(variants, 3L)
   expect_length(nirs4all_generate_variants(recipe, seed = 1L, sample = 2L), 2L)
+  changed <- nirs4all_expand_recipe(recipe, changes = TRUE)
+  expect_match(vapply(changed$variants[-1L], function(variant) paste(unlist(variant$changes), collapse = " "), ""), "alpha")
   expect_true("finetune_params" %in% nirs4all_get_keyword_registry()$name)
 })
 
@@ -184,6 +188,69 @@ test_that("a session keeps its options and its last model", {
   expect_error(nirs4all_session(verbose = 1), "no option `verbose`")
 })
 
+test_that("your own folds, filter and augmenter run in Core", {
+  skip_without_core()
+  plot <- rep(1:12, each = 3L)
+  metadata <- data.frame(plot = plot, dry = rep(c(TRUE, TRUE, TRUE, FALSE), 9L))
+  data <- nirs4all_dataset(example$X, example$y, example$ids, metadata, groups = "plot")
+  held <- function(run) lapply(run$outcome$effective_plan$fold_set$folds, function(fold) unlist(fold$validation_sample_ids))
+  thirds <- nirs4all_controller(split = function(X, y, groups) lapply(1:3, function(k) which(match(groups, unique(groups)) %% 3L == k - 1L)))
+  run <- quiet_run(list(thirds, list(model = ridge())), data)
+  expect_identical(held(run), lapply(1:3, function(k) example$ids[plot %% 3L == k - 1L]))
+  # Folds that draw have the seed of the run.
+  drawn <- nirs4all_controller(split = function(X) { held <- sample(nrow(X), 9L); list(list(train = setdiff(seq_len(nrow(X)), held), validation = held)) })
+  plain <- nirs4all_dataset(example$X, example$y, example$ids)
+  draw <- function(seed) held(quiet_run(list(list(split = drawn), list(model = ridge())), plain, random_state = seed))
+  expect_identical(draw(3L), draw(3L))
+  expect_false(identical(draw(3L), draw(4L)))
+  lost <- nirs4all_controller(split = function(X) list(99L))
+  expect_error(quiet_run(list(lost, list(model = ridge())), plain), "from 1 to 36")
+
+  # A filter that is fitted sees the training rows of its fold only.
+  low <- nirs4all_controller(fit = function(X) stats::quantile(X[, 1L], 0.8), keep = function(model, X) X[, 1L] <= model)
+  scores <- function(step) nirs4all_results(quiet_run(c(step, list(list(model = own))), nirs4all_dataset(example$X, example$y, example$ids, folds = example_folds)), "query", filters = list(partition = "val"))
+  found <- scores(list(list(exclude = low)))[[1L]]
+  train <- match(example_folds[[1L]]$train_sample_ids, example$ids)
+  train <- train[example$X[train, 1L] <= stats::quantile(example$X[train, 1L], 0.8)]
+  model <- stats::lm.fit(cbind(1, example$X[train, ]), example$y[train])$coefficients
+  rows <- match(found$sample_ids, example$ids)
+  expect_equal(found$y_pred, as.vector(cbind(1, example$X[rows, ]) %*% model), tolerance = 1e-10)
+  wet <- nirs4all_controller(keep = function(metadata) metadata$dry)
+  dry <- quiet_run(list(list(exclude = wet), list(split = "kfold", params = list(n_splits = 3L)), list(model = ridge())), nirs4all_dataset(example$X, example$y, example$ids, metadata))
+  expect_setequal(unlist(held(dry)), example$ids[metadata$dry])
+
+  noise <- function(X) X + stats::rnorm(length(X), sd = 0.5)
+  grown <- function(seed) best(quiet_run(list(list(sample_augmentation = list(transformers = list(noise), count = 2L)), list(model = own)),
+    nirs4all_dataset(example$X, example$y, example$ids, folds = example_folds), random_state = seed))$cv$val_score
+  expect_identical(grown(3L), grown(3L))
+  expect_false(identical(grown(3L), grown(4L)))
+  expect_error(quiet_run(list(list(split = ridge()), list(model = low)), plain), "filter|splitter")
+  expect_error(nirs4all_controller(keep = function(X, metadata) TRUE), "write two filters")
+  expect_error(nirs4all_controller(keep = function(X) TRUE, split = function(X) list()), "a model needs")
+})
+
+test_that("a run tells its tasks, and a search stops when its function says so", {
+  skip_without_core()
+  data <- nirs4all_dataset(example$X, example$y, example$ids, folds = example_folds)
+  phases <- character()
+  silent <- quiet_run(list(list(model = ridge())), data, random_state = 1L)
+  told <- quiet_run(list(list(model = ridge())), data, random_state = 1L, progress = function(task) phases <<- c(phases, task$phase))
+  expect_gte(length(phases), 4L)
+  expect_identical(best(told)$cv$y_pred, best(silent)$cv$y_pred)
+  expect_error(quiet_run(list(list(model = ridge())), data, progress = function(task) stop("enough")), "enough")
+  expect_error(quiet_run(list(list(model = ridge())), data, progress = 1), "are functions")
+  folder <- tempfile("study-")
+  on.exit(unlink(folder, recursive = TRUE))
+  count <- 0L
+  search <- function(trials, ...) quiet_run(list(list(model = ridge())), data, tuning = list(n_trials = trials, sampler = "random", seed = 5L,
+    space = list(model.alpha = list(type = "float", low = 0.01, high = 10)), storage = folder, ...))
+  expect_error(search(500L, progress_callback = function(told) { count <<- length(told$checkpoint$trials); count < 3L }), "cancelled|stopped")
+  expect_identical(count, 3L)
+  expect_length(list.files(folder), 1L)
+  kept <- search(20L, resume = TRUE)$run$searches[[1L]]$trials
+  expect_gte(length(kept), 20L)
+})
+
 test_that("a search keeps its trials, and goes on with them", {
   skip_without_core()
   folder <- tempfile("study-")
@@ -199,6 +266,25 @@ test_that("a search keeps its trials, and goes on with them", {
   expect_length(list.files(folder), 1L)
   expect_identical(search(6L, storage = folder, resume = TRUE), whole)
   expect_error(search(6L, resume = TRUE), "need `storage`")
+})
+
+test_that("rows apart score the trials, and a recipe can read one source", {
+  skip_without_core()
+  part <- function(rows) nirs4all_dataset(example$X[rows, ], example$y[rows], example$ids[rows])
+  run <- quiet_run(list(list(model = own_ridge)), part(1:24), refit = FALSE, tuning = list(n_trials = 2L, sampler = "random", seed = 5L,
+    space = list(model.alpha = list(type = "float", low = 0.01, high = 10)), score_data = part(25:36)))
+  # Each score is that of a ridge on the 24 rows, on the 12 others.
+  for (trial in run$run$searches[[1L]]$trials) {
+    X <- example$X[1:24, ]
+    centre <- colMeans(X)
+    beta <- solve(crossprod(sweep(X, 2L, centre)) + diag(trial$params$model.alpha, 5L), crossprod(sweep(X, 2L, centre), example$y[1:24]))
+    found <- mean(example$y[1:24]) + sweep(example$X[25:36, ], 2L, centre) %*% beta
+    expect_equal(trial$score, sqrt(mean((found - example$y[25:36])^2)), tolerance = 1e-9)
+  }
+  two <- nirs4all_dataset(list(a = example$X, b = example$X[, 1:2]), example$y, example$ids, folds = example_folds)
+  alone <- nirs4all_dataset(example$X[, 1:2], example$y, example$ids, folds = example_folds)
+  score <- function(data, ...) best(quiet_run(list(list(model = ridge())), data, ...))$cv$val_score
+  expect_equal(score(two, source_id = "b"), score(alone), tolerance = 1e-12)
 })
 
 test_that("a run goes on without a variant whose R model fails", {
