@@ -32,6 +32,16 @@ to change. No other engine tries it.
 | `repetition_spec`, `relations` and `representations` in a configuration, `RawMultiSourceDataset`, `{"rep_fusion": ...}` | `repetitions: {sample: ..., repetition: ..., join: ...}` in the file, or in `MultimodalDataset`: see {doc}`/user_guide/data/repetitions_by_source`. `nirs4all.run` of 1.10 refused them |
 | The class `ResidualModel` in a JSON or YAML recipe | The step `{"residual": {"base": ..., "learner": ...}}`. The class stays in Python |
 | `StackingConfig(test_aggregation=TestAggregation.MEAN)`, which read new rows with the final base models | Leave `test_aggregation` out. `MEAN` is now the mean of the models of the folds |
+| `StackingLevel`, `level` and `max_level` in `StackingConfig`, `MetaModel.level` | Remove them. The order of the recipe and the names give the levels: `{"name": "second", "model": MetaModel(Ridge(), source_models=["first", "pls"])}` |
+| `StackingConfig(allow_no_cv=True)` | Remove it. Without a splitter, the stack learns from two folds of the training rows. 1.10 gave it predictions of rows that the base models had learned, so train again |
+| `BranchScope.SPECIFIED` | `MetaModel(Ridge(), source_models=["near"])` alone |
+| `StackingConfig(relation_profile=True)` | Remove it. The stack is the same |
+| `MetaModel(Ridge(), use_proba=True)` for a regression, which did nothing | Refused. Leave `use_proba` out |
+| `SelectorFactory.create("all")`, `"explicit"`, `"top_k"` or `"topk"`, `"diversity"` | `AllPreviousModelsSelector()`, `ExplicitModelSelector(["pls"])`, `TopKByMetricSelector(k=2)`, `DiversitySelector(max_per_class=1)` of `nirs4all.operators.models.selection`, with the same arguments |
+| Your own `SourceModelSelector`, `SelectorFactory.register`, `ModelCandidate`, and `selector.select(...)` | `MetaModel(Ridge(), source_models=["pls", "near"])` with the names that you choose. The run applies a selector in each fold |
+| `include_averaged` in `AllPreviousModelsSelector` | Remove it: a selector chooses models, and not their averages |
+| A selector or a `test_aggregation` that left out a model or a fold without a score | The run stops and names it. Leave this model out of `source_models` |
+| `"aggregate": "proba_mean"` with two classes, which gave the probabilities of both | One column for each branch, the probability of the second class. A last model with a penalty gives other numbers: train again |
 | The class `MetaModel` in a JSON or YAML recipe | `{"merge": "predictions"}`, then the model. The class stays in Python |
 | `weights` in a merge of sources | 1.10 did not read them. Multiply the columns of a source in its list of the `by_source` branch |
 | A transform of `MultimodalRegressor` that reads a `RaggedSeriesSource` | `RaggedSeriesEncoder(...)` as a step before the model: `{"branch": {"by_source": True, "steps": {"growth": [RaggedSeriesEncoder(roles.RaggedSummary())]}}}`. The transform then reads the summary |
@@ -52,6 +62,7 @@ to change. No other engine tries it.
 | `unsafe` in `merge`, `keep_in_oof` in `exclude` | Remove them |
 | `fit_on_all` | No replacement: every step learns from the training rows of its fold |
 | `sample` in `finetune_params` | `sampler` |
+| `use_all_partitions` in `refit_params` | Remove it: the final model learns from every training row |
 | `"eval_mode": "robust_best"` in `finetune_params` | `"best"` |
 | `"warm_start_fold": "best"`, `"last"` or `"fold_1"` | The name of a fold: `"fold0"`, `"fold1"` |
 | The path of a saved operator as a step, `{"model": "model.joblib"}` | `{"model": joblib.load("model.joblib")}` |
@@ -87,6 +98,13 @@ of the whole recipe.
 | `result.tuning_result`, `tuning_id` | `result.searches`: one mapping for each search, with its `trials` |
 | `result.export(path, source=row)` with the row of a base model of a stack | The same call. The file keeps the complete recipe, and answers with this base model |
 | `result.artifacts_path` | The same name. It is the folder of the workspace |
+| `run(..., save_artifacts=False)`, which kept the scores and the predictions in the workspace | It writes nothing now. `run(..., refit=False)` keeps the scores and the predictions, without a model |
+| `N4A_NATIVE_RESULTS=1` | `run(..., results_path="nirs4all_results")` |
+| `score_set.json`, `predictions.parquet` and `manifest.json` in each folder of `results_path` | The same names in its folder `results`. `model.n4a` beside it replaces `artifacts` |
+| `result.export(path, format="n4a")` | `result.export("model.n4a")`: a model has this format only |
+| `predict(data=X, chain_id=run_id, workspace_path=path, trust_host_state=True)` | `open_workspace(path).export_model(run_id, "model.n4a")`, then `nirs4all.predict("model.n4a", X)` |
+| `prediction.metadata["phase"]`, `["training_performed"]` | Removed: `predict` never trains |
+| The rows of a stack with `BranchScope.ALL_BRANCHES`, one for each branch | One row for each fold, with `row["branch_name"]` `None` |
 | `result.execution_lane`, `to_rt_result()`, `detach()` | Removed |
 | `result.validate(nan_threshold=...)`, `check_nan_metrics`, `check_empty` | `result.validate()`. It has the option `raise_on_failure` only |
 | `feature_lineage`, `get_feature_lineage`, `explanation_level`, the `relation_...` manifests | `row["steps"]` lists the steps of a model. The other records have no replacement |
@@ -114,6 +132,7 @@ of the whole recipe.
 | 1.10 | 1.11 |
 | --- | --- |
 | `MetaModel(finetune_space=...)` | `{"model": MetaModel(Ridge()), "finetune_params": {"n_trials": 20, "model_params": {"alpha": (0.001, 100.0)}}}`. Each fold searches on the out-of-fold predictions of its own training rows |
+| `ResidualModel(finetune_space=...)` | The choices in the recipe: `{"residual": {"base": PLSRegression(3), "learner": {"_or_": [Ridge(0.1), Ridge(10.0)]}}}`. The validation score of the complete model chooses |
 | `CoverageStrategy`, and `coverage_strategy`, `min_coverage_ratio` in `StackingConfig` | Remove them: each training row has a prediction of every model of a stack |
 | `NativeTuning(engine=..., space=...)` | `tuning={"space": {"model.alpha": [0.1, 1]}, "metric": "rmse", "n_trials": 20}`: a mapping with the same names, without `workspace_tuning_id` |
 | `TuningScoreData(X=..., y=...)`, `TuningWinner(X=..., y_true=...)` | `"score_data": {"X": ..., "y": ...}` in `tuning`. The rows that score the final model are the test rows of the dataset: `(X, y, {"train": rows, "test": rows})` |
@@ -141,6 +160,7 @@ of the whole recipe.
 | `register_preset`, `list_presets`, `clear_presets`, `resolve_presets_recursive` | `resolve_presets(recipe, {"name": value})`, with your presets in a dictionary |
 | `retrain_preflight(mode)` | Remove it: `retrain` checks before it trains |
 | `DagMLTorchEstimator` | The network as a model of the recipe, with its options in `train_params`: see {doc}`/user_guide/models/deep_learning` |
+| `PortableN4MTrainedPipeline.from_json(text)` for a pipeline that R saved as JSON (versions 1 to 7) | Train it again in R or Python and export it as `.n4a`, which every language reads |
 | `open_n4a_source` | `nirs4all.inspect_n4a(path)`, or `nirs4all_core.open_n4a_file(path)` for the members |
 | `RtError` | `nirs4all.UnsupportedRecipe` and `ValueError` |
 | `StepParser`, `ControllerRouter`, `TransformerMixinController`, `capture_dag_trace` | Removed. `chart("pipeline_diagram", result)` draws the steps of a run |

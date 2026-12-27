@@ -72,6 +72,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `nirs4all_core.pipeline_columns(20, recipe, host=nirs4all_core.SklearnHost())` gives the number of columns after each
   step, without a run. `run` refuses a recipe before the first fit when each of its variants asks for more components
   than it has columns.
+
+### Stacks, networks and recipes with the numbers of the run
+
+- **Export again a stack on another stack with `test_aggregation`.** Its file could give other predictions than the run,
+  when the first stack chooses its models (`TopKByMetricSelector`, `"select": "best"`).
+- With `selection={"metric": "r2"}`, a stack ranks its models and its folds by R², and no longer by RMSE.
+- `train_params` of a step make the final model when `finetune_params` searches the same parameter: with `batch_size` 8
+  in the step and 2 or 4 in the trials, the final network had the size of the last search.
+- `row["model_name"]` of a `ResidualModel` names the complete model, as in 1.10. Its learner had this name.
+- A subclass of `SpectroDataset` that redefines `y()` gives its own targets to a run, as in 1.10.
+- A splitter of your own needs `split(X, y=None)` only, as in 1.10.
+- `ExplicitModelSelector([])`, `TopKByMetricSelector(k=0)` and `DiversitySelector(max_per_class=0)` stop at once.
+
 ### Recipes and messages
 
 - A recipe file can have `name`, `random_state`, `refit`, `selection`, `tuning` and `generation` beside its steps. An

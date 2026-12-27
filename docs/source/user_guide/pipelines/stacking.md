@@ -182,8 +182,8 @@ pipeline = [
 ]
 ```
 
-Without a `metric`, `select` ranks regressors by RMSE and classifiers by
-balanced accuracy.
+Without a `metric`, `select` and `test_aggregation` use the metric of the run, `selection={"metric": "r2"}`. Without it,
+they rank regressors by RMSE and classifiers by balanced accuracy.
 
 ### Pattern 3: Branch Stacking
 
