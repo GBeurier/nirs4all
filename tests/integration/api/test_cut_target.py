@@ -32,6 +32,20 @@ def _learned() -> KBinsDiscretizer:
     return KBinsDiscretizer(3, encode="ordinal", strategy="quantile")
 
 
+def test_recipes_with_other_classes_or_tasks_give_their_results_without_a_common_best_one() -> None:
+    def recipe(bins: int) -> list[object]:
+        return [{"y_processing": KBinsDiscretizer(bins, encode="ordinal", strategy="quantile")}, FOLDS, {"model": LogisticRegression()}]
+
+    for recipes in ([recipe(2), recipe(3)], [recipe(3), [FOLDS, {"model": Ridge()}]]):
+        result = nirs4all.run(recipes, (X, CONTENT), verbose=0, save_artifacts=False, save_charts=False)
+        for run, one in zip(result.runs, recipes, strict=True):
+            alone = nirs4all.run(one, (X, CONTENT), verbose=0, save_artifacts=False, save_charts=False)
+            assert run.cv_best_score == alone.cv_best_score
+        with pytest.raises(ValueError, match="other classes|different metrics"):
+            _ = result.cv_best
+        assert any("other classes" in text or "different metrics" in text for text in result.notices)
+
+
 @pytest.mark.parametrize("case", ["fixed cut points", "a bin without rows", "learned without folds"])
 def test_archive_returns_the_probability_of_each_bin(tmp_path: Path, case: str) -> None:
     edges = {"fixed cut points": [9.0, 11.0], "a bin without rows": [9.0, 11.0, 50.0]}.get(case)
