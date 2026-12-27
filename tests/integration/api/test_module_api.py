@@ -13,6 +13,7 @@ import gc
 import sys
 import tempfile
 import time
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -318,6 +319,41 @@ class TestSessionContextManager:
             with nirs4all.workspace.open_workspace(tmp_path / folder) as workspace:
                 assert [run["run_id"] for run in workspace.find_runs()] == [result.run_id]
 
+    def test_a_session_says_what_is_missing(self):
+        with nirs4all.session(verbose=0) as empty, nirs4all.session([PLSRegression(n_components=2)]) as untrained:
+            with pytest.raises(ValueError, match="pipeline"):
+                empty.run((np.eye(6), np.arange(6.0)))
+            with pytest.raises(ValueError, match="no model yet"):
+                untrained.predict(np.eye(6))
+
+    def test_a_closed_session_refuses_every_use(self, tmp_path):
+        x = np.random.default_rng(3).normal(size=(24, 4))
+        data = (x, x[:, 0])
+        with nirs4all.session([PLSRegression(n_components=2)], verbose=0, save_charts=False, workspace_path=tmp_path / "runs") as s:
+            s.run(data)
+        s.close()
+        for use in (lambda: s.run(data), lambda: s.predict(x), lambda: s.retrain(data), lambda: s.save(tmp_path / "late.n4a"),
+                    s.__enter__, lambda: nirs4all.run([PLSRegression(n_components=2)], data, session=s)):
+            with pytest.raises(nirs4all.SessionClosedError):
+                use()
+        assert not (tmp_path / "late.n4a").exists()
+
+    def test_a_session_keeps_the_model_of_a_file_that_is_replaced(self, tmp_path):
+        x = np.random.default_rng(3).normal(size=(24, 4))
+        result = nirs4all.run([PLSRegression(n_components=2)], (x, x[:, 0]), verbose=0, save_charts=False, workspace_path=tmp_path / "runs")
+        path = result.export(tmp_path / "model.n4a")
+        with nirs4all.load_session(path) as s:
+            expected = s.predict(x).values
+            path.write_bytes(b"replaced")
+            np.testing.assert_array_equal(s.predict(x).values, expected)
+        with pytest.raises(ValueError):
+            nirs4all.load_session(path)
+
+    @pytest.mark.parametrize("option", [{"name": "cohort"}, {"workspace_path": "runs"}])
+    def test_a_prediction_refuses_an_option_before_it_reads_anything(self, option):
+        with pytest.raises(ValueError, match=next(iter(option))):
+            nirs4all.predict("missing.n4a", "missing_data", **option)
+
     def test_a_failed_run_keeps_the_model_of_the_session(self):
         x = np.random.default_rng(3).normal(size=(24, 4))
         s = nirs4all.Session([PLSRegression(n_components=2)], verbose=0, save_charts=False, save_artifacts=False)
@@ -328,6 +364,15 @@ class TestSessionContextManager:
             s.run((x[:, :1], x[:, 0]))
         assert s.is_trained
         np.testing.assert_array_equal(s.predict(x).values, expected)
+
+    def test_a_plain_dataset_gives_no_warning(self):
+        x = np.random.default_rng(3).normal(size=(24, 4))
+        data = nirs4all.data.SpectroDataset("plain")
+        data.add_samples(x, {"partition": "train"})
+        data.add_targets(x[:, 0])
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            nirs4all.run([PLSRegression(n_components=2)], data, verbose=0, save_charts=False, save_artifacts=False)
 
     def test_a_run_changes_neither_the_arrays_nor_the_steps_of_the_caller(self):
         x = np.random.default_rng(3).normal(size=(24, 4))

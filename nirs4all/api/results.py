@@ -51,6 +51,11 @@ class PredictResult:
         self.y_pred = np.asarray(self.y_pred)
         if self.sample_ids is not None:
             self.sample_ids = row_names(self.sample_ids, len(self))
+        if (known := self.metadata.get("sample_ids")) is not None:
+            known = row_names(known, len(self))
+            if self.sample_ids not in (None, known):
+                raise ValueError("sample_ids and metadata['sample_ids'] give other names to the same rows")
+            self.sample_ids = known
 
     def __len__(self) -> int:
         return len(self.y_pred)

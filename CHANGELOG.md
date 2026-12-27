@@ -49,6 +49,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Functions of 1.10 that come back
 
+- `predict` and `load_session` read the files that 1.10 wrote with `engine="native"`, with `{"record": ..., "partition": ...}`
+  for an IO record. `inspect_n4a` describes every 1.10 file, and loads no object of Python.
+- A closed session raises `SessionClosedError`. After `close()`, it could still run, and gave errors about a missing model.
+- `predict` refuses `sample_ids` given twice, and an option that it does not know, before it reads the model.
+- The figures `waterfall` and `force` of `explain` start from the base value of the row that they show. With
+  `baseline="interpolate"`, they started from the mean of all rows and ended beside the prediction. With `lime` and
+  `occlusion`, they are refused before the model is read.
+- A `SpectroDataset` without `aggregate` gives no warning about `aggregate`.
 - A `RaggedSeriesSource` trains a recipe again: `RaggedSeriesEncoder(roles.RaggedSummary(...))` is the first step
   that reads it, alone or in the steps of this source beside other ones. New rows and `.n4a` files work.
 - `result.export(path, source=row)` and `nirs4all.predict(row, X)` accept a base model of a stack.
@@ -1624,9 +1632,9 @@ refused now get a message that says what to write instead.
   classifier with one output and `CrossEntropyLoss`, a network with fewer outputs than classes,
   and a `study_name` that the storage already holds without `resume`. They ended a traceback.
 - `nirs4all.visualization.chart_utils` can be the first import of a script.
-- Clear messages for four mistakes: `export_native_archive` to a file that exists,
-  `calibrate` with a selector that finds no sample, `sample_augmentation` with a list in place
-  of a dictionary, and a class object under `"class"`.
+- Clear messages for three mistakes: `export_native_archive` to a file that exists,
+  `calibrate` with a selector that finds no sample, and `sample_augmentation` with a list in place
+  of a dictionary. A class object under `"class"` is accepted, as in `{"class": StandardScaler}`.
 - `nirs4all config validate` refuses two kinds of files that it accepted and that `run`
   refuses: a step that holds a note only, such as `{"_comment": "text"}`, and a class without
   its module, such as `KFold` or `SNV`. Its message names the step. A `_comment` beside
@@ -1636,7 +1644,7 @@ refused now get a message that says what to write instead.
 
 - **`nirs4all.calibrate(...)` has a new form, and Nirs4all Core computes it.**
   Give the model and labelled rows that it never saw: `calibrate(model, data,
-  coverages=0.9)`. The model is a run result, a `.n4a` file, a chain ID, a
+  coverages=0.9)`. The model is a run result, a `.n4a` file, a
   fitted estimator or a result of `nirs4all_core.run_pipeline`. The answer is
   a dictionary, which `predict_calibrated(calibration, y_pred, sample_ids)`
   applies to new samples. When you only have predictions, use
@@ -1659,13 +1667,18 @@ refused now get a message that says what to write instead.
   call `predict_calibrated`. `conformal_metrics` gives a list of dictionaries.
   In a workspace, a calibration is saved with
   `save_workspace_calibrated_result`.
+- One row has one name. `calibrate` refuses `sample_ids` that differ from the column `sample_id` of the metadata, and a
+  `PredictResult` two lists of names: a row that trained the model could pass as a new one. `conformal_metrics` asks for
+  the names of the prediction. A name with a space around it is refused.
+- A fitted estimator that answers with a `PredictResult` can be calibrated, and the order of its rows is checked. A tuple
+  of more than four values is refused, as is an empty `conformal_id`.
 - Calibrations made by SDK 1.10 are not read: calibrate again.
 
 ### Robustness reports
 
 - **`nirs4all.robustness(...)` has a new form, and Nirs4all Core computes it.**
   Give the model and labelled rows: `robustness(model, data, scenarios=...)`.
-  The model is a run result, a `.n4a` file, a chain ID, a fitted estimator or
+  The model is a run result, a `.n4a` file, a fitted estimator or
   a result of `nirs4all_core.run_pipeline`. The rows are `(X, y)`, a dictionary
   with `X`, `y`, `sample_ids` and `metadata`, or a dataset with a `selector`.
   The report is a dictionary, and `nirs4all.robustness_rows(report)` gives its

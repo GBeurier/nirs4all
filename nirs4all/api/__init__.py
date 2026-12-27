@@ -33,7 +33,7 @@ from .robustness import (
     save_workspace_robustness_report,
 )
 from .run import run
-from .session import Session, load_session, session
+from .session import Session, SessionClosedError, load_session, session
 from .transform import transform
 
 __all__ = [
@@ -44,6 +44,7 @@ __all__ = [
     "Predictions",
     "RunResult",
     "Session",
+    "SessionClosedError",
     "UnsupportedRecipe",
     "calibrate",
     "calibrate_predictions",

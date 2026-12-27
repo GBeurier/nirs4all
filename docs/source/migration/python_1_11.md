@@ -101,6 +101,15 @@ of the whole recipe.
 | `Predictions.save_predictions_to_csv(y_true, y_pred, path)` | `pandas.DataFrame({"y_true": y_true, "y_pred": y_pred}).to_csv(path)` |
 | `save_workspace_predict_result`, `load_workspace_predict_result(s)` | `prediction.to_dataframe().to_csv(path)`, then `pandas.read_csv(path)`. The workspace keeps the predictions of its runs: `open_workspace(path).predictions()` |
 | `save_workspace_tuning_result`, `load_workspace_tuning_result` | Each run of a workspace keeps its searches: `open_workspace(path).experiment(run_id).view["manifest"]["run"]["searches"]`, the same list as `result.searches` |
+| `result.best_score`, `best_rmse` of a run with `engine="native"`: the validation score | The score on the test rows, NaN without test rows. `result.cv_best_score` and `result.cv_best["scores"]["val"]["rmse"]` have the validation score |
+| `result.selection`, `result.best_mae` | `result.cv_best["metric"]`, `result.cv_best["partition"]` and `result.cv_best["scores"]["val"]["mae"]` |
+| `predict(data=X, session=s)` | `s.predict(X)` |
+| `run(recipe, data, session=s)` trained the session, and refused another recipe | It takes only the options of `s`. `s.run(data)` trains the model of the session |
+| `retrain(..., name="2027")` | The name of the data: `SpectroDataset("2027")`, or `name:` in the dataset file. `result.per_dataset` has this key |
+| `verbose`, `name`, `workspace_path`, `all_predictions` of `predict` | Remove them: `predict` prints nothing, writes nothing, and answers with one model |
+| `prediction.metadata["archive_path"]` and the description of the predictor | `prediction.model_name`. Keep the path yourself: `prediction.metadata["archive"] = "model.n4a"` |
+| `methods_library_path=` of `run`, `predict` and `load_session` | The variable `N4M_LIBRARY_PATH`, set before Python starts: one library for the training and the predictions |
+| `run(..., source_id=..., embed_training_record=True)` | `nirs4all_core.produce_n4a_native(record, source_id, recipe_json, embed_training_record=True, ...)` |
 | `session.status` | `session.is_trained` |
 | `session.history`, `session.workspace_path` | Keep the results in a list. `session.options` has the options |
 | `NIRSPipeline.model_`, `shap_model` | `joblib.load(result.export_model("model.joblib"))`: the fitted object of the last model |
@@ -142,6 +151,9 @@ of the whole recipe.
 | `retrain_preflight(mode)` | Remove it: `retrain` checks before it trains |
 | `DagMLTorchEstimator` | The network as a model of the recipe, with its options in `train_params`: see {doc}`/user_guide/models/deep_learning` |
 | `open_n4a_source` | `nirs4all.inspect_n4a(path)`, or `nirs4all_core.open_n4a_file(path)` for the members |
+| `inspect_n4a(path, include_host_json=True)` | `nirs4all_core.open_n4a_file(path).member("host/bundle_manifest.json")`: the bytes of one member, checked with its SHA-256. No object of Python is loaded |
+| The archive reference of a run, with its identifier and SHA-256 | `view = nirs4all.inspect_n4a(path)`, then `view["manifest"]["container_id"]` and `view["receipt"]["container_sha256"]` |
+| `explain(..., attribution_space="transformed_features")` | Removed: the values are those of the columns that you give. `nirs4all.transform(result, data)` gives the rows after the steps, to train and explain the last model alone |
 | `RtError` | `nirs4all.UnsupportedRecipe` and `ValueError` |
 | `StepParser`, `ControllerRouter`, `TransformerMixinController`, `capture_dag_trace` | Removed. `chart("pipeline_diagram", result)` draws the steps of a run |
 | `ExecutionTrace`, `TraceRecorder`, `PredictionResolver`, `MinimalPipeline` and the other `Minimal...`, `BundleMetadata`, `RunConfig`, `RunSummary`, `RelationReplayManifest`, `execute_training`, `run_host_hpo_search`, `fit_native_pipeline`, `NativeMethods...`, `studio_scientific_job_...`, `..._portable_predictor_archive_v2`, `..._schema_json` | Removed: the insides of 1.10. `nirs4all.run`, `predict`, `retrain` and `inspect_n4a` do this work |
@@ -217,6 +229,17 @@ result.interval(0.9).lower, result.interval(0.9).upper
 | `conformal_metrics(result, y_true=y)[0.9].observed_coverage` | `conformal_metrics(result, y)[0]["unit_coverage"]` |
 | `workspace_path="ws"`, `workspace_conformal_id="a"` | `save_workspace_calibrated_result("ws", calibration, conformal_id="a")` |
 | `load_workspace_calibrated_predict_result(...)` | `predict_calibrated(load_workspace_calibrated_result("ws", "a"), y_pred, ids)` |
+| A dataset without `selector` was refused | All its partitions calibrate, the training rows too. Write `selector={"partition": "test"}` |
+| Predictions that you have, with a dataset and a `selector` | `s = {"partition": "test"}`, then `calibrate_predictions(d.y(s), y_pred, d.metadata_column("sample_id", s), coverages=0.9)`, with `y_pred` in the order of these rows |
+| A `PredictResult` or its dictionary, with `y_true` | `calibrate_predictions(y, prediction.y_pred, prediction.sample_ids, coverages=0.9)` |
+| Two rows with the same `sample_ids` were refused | They are two scans of one sample: one score, the larger error, and one unit in `unit_coverage`. Give two names to two samples |
+| `result_metadata=`, `target_name`, `predictor_fingerprint`, `run_id`, `pipeline_id`, `chain_id`, `prediction_id` | `save_workspace_calibrated_result("ws", calibration, metadata={"run_id": result.run_id, "target": "protein"})`. For a prediction, `PredictResult(y_pred, sample_ids=ids, metadata={...})` before `predict_calibrated`, which keeps them |
+| `calibrate({"chain_id": ..., "workspace_path": "ws"})` | `open_workspace("ws").export_model(result.run_id, "model.n4a")`, then `calibrate("model.n4a", data)` |
+| `load_workspace_calibrated_result("ws", fingerprint)` | The identifier that `save_workspace_calibrated_result` returned |
+| The metadata of each calibration sample in the result | The calibration keeps their names in `sample_ids`. Keep the other columns in your own table |
+| A result with a row `best` in an object of your own | `calibrate(own.best, data)` |
+| The scope in `conformal_guarantee_status` | `calibration["options"]`: `multi_target_policy` is `marginal` (each target) or `joint_max` (all targets), and the coverage holds in each group of `group_by` |
+| `result.interval(0.9).qhat` | `(interval.upper - interval.lower) / 2`, for each row and target |
 | `run(..., tuning=..., calibration=...)` | Run the search, then `calibrate(result, other_rows)` with rows that the search did not see |
 
 The model must not have seen the calibration samples. A result of a run and its `.n4a` file know their samples. They compare
@@ -348,6 +371,7 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | 1.10 | 1.11 |
 | --- | --- |
 | `y_processing` or `exclude` after the last model | Place it before the model |
+| A parameter in `train_params` and in `finetune_params["model_params"]` of one model | Keep one of them. The fixed value won, and each trial fitted the same model |
 | A regressor and a classifier in one `_or_`, with three classes or more | Use classifiers only, such as `roles.PLSDA(n_components=3)` |
 | Regression targets written `1,234.5` or `1234,5` | Write `1234.5` |
 | Training and test files with other wavelengths | Give both files the same bands. For a file without a row of band names, declare `has_header: false` |
@@ -496,6 +520,8 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | Classes predicted by a network | 0, 1, 2 | your labels | Remove your own conversion |
 | `val_x` in the data, without a splitter | ignored | chooses the model | The test rows chose before. They now only measure |
 | `nirs4all.calibrate` on whole-number targets | half width 24.7 | 1.13 | Ranks again. Calibrate again |
+| `explain` with a sampled method, without `seed` | seed 0 | seed 91 | One default seed in every language. Write `seed=0` for the old one |
+| `explain` with `group_ranges` | your ranges first, then one group for each stretch of other columns | the order of the columns, and one group for each other column | Read `result.feature_names`, or `source` in the `groups` of the record |
 | `explain` for classes such as 10, 20, 40 | class number | probability | A class number is not a quantity. Explain again |
 
 ## New default settings
@@ -557,8 +583,10 @@ assert np.allclose(stored.y_pred, nirs4all.predict("model.n4a", X[90:]).y_pred)
 ### Archives `.n4a`
 
 A file written by `result.export` of 1.10 predicts the same values in 1.11. It only predicts: to train again, run the
-recipe with 1.11. Two kinds are refused, with a message: means of classifiers, and AOM models other than
-`AOMPLSRegressor`, `POPPLSRegressor` and `AOMPLSAomlibRegressor`. Predict with 1.10, or train again. A model trained by
+recipe with 1.11. The files of `engine="native"` are read too. One that was trained on an IO record predicts a partition
+of a record: `predict("model.n4a", {"record": "record.json", "partition": "test"})`. `load_session` opens all these files to
+predict. Three kinds are refused, with a message: means of classifiers, AOM models other than
+`AOMPLSRegressor`, `POPPLSRegressor` and `AOMPLSAomlibRegressor`, and what `retrain` wrote for a model of `engine="native"`. Predict with 1.10, or train again. A model trained by
 one of the errors above keeps that error: train it again.
 
 ### Recipes in JSON or YAML

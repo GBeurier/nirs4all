@@ -114,6 +114,9 @@ def explain(
         _check_waterfall(layout)
     if engine not in ("n4m", "shap", "lime"):
         raise ValueError(f"There is no engine `{engine}` to explain; use `n4m`, `shap` or `lime`.")
+    kind = "lime" if engine == "lime" else explainer_type
+    if kind in ("lime", "occlusion") and {"waterfall", "force"} & set(figures):
+        raise ValueError(f"The values of {kind} do not add up to the prediction, so they have no `waterfall` and no `force` figure.")
     if isinstance(model, (str, Path)) and not Path(model).exists():
         raise FileNotFoundError(f"There is no model file `{model}`.")
     fitted = core_model(model)
@@ -195,8 +198,6 @@ def _draw(result: ExplainResult, x: np.ndarray | None, folder: Path, figures: Se
 
     record = result.to_explanation_v1()
     groups = record["groups"]
-    if not record["additive"] and {"waterfall", "force"} & set(figures):
-        raise ValueError(f"The values of {record['kind']} do not add up to the prediction, so they have no `waterfall` and no `force` figure.")
     if len(record["feature_names"]) != x.shape[1]:
         raise ValueError("The figures draw one row of data for each sample, and this model reads several scans of each. Leave `visualizations` out: `output_dir` has the values.")
     try:
@@ -208,7 +209,7 @@ def _draw(result: ExplainResult, x: np.ndarray | None, folder: Path, figures: Se
     drawing = ExplanationFigures(
         values=result.values,
         data=np.stack([x[:, group["feature_start"]:group["feature_end"]].mean(axis=1) for group in groups], axis=1),
-        base_value=float(np.mean(np.asarray(result.base_value))),
+        base_value=float(np.ravel(result.base_value)[0]),  # `waterfall` and `force` draw the first row
         names=result.feature_names,
         axis_values=np.array([(group["axis_start"] + group["axis_end"]) / 2 for group in groups]),
         axis_label=_AXES[record["axis"]["kind"]],
