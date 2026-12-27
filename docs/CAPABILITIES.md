@@ -86,7 +86,7 @@ The earlier product facades exposed the following bounded native paths:
 | Predict, export, reload and retrain | `predict`, `export`, `load`, `retrain` | `nirs4all_workflow_*` / `nirs4all_native_*` | `predict`, `export`, `loadModel`, `retrain` | `nirs4all.predict`, `export`, `loadModel`, `retrain` |
 | Dataset declaration and raw multimodal state | `Dataset`, `dataset`, `MultimodalPredictor` | `nirs4all_dataset`, `nirs4all_multimodal_*` | `dataset`, `runMultimodal` | `nirs4all.dataset`, `runMultimodal` |
 | Persisted result views | `Experiment`, `open_experiment`, `save_experiment` | `nirs4all_open_experiment`, `nirs4all_save_experiment`, `nirs4all_result_*` | `saveExperiment`, `openExperiment`, `results` | `nirs4all.saveExperiment`, `openExperiment`, `results` |
-| Native search and resume | `tune`, `resume_tuning`, `load_tuning` | `nirs4all_run` with `tuning` | `run` with `tuning` or `finetune_params` in Node.js | `nirs4all.run` with `tuning` or `finetune_params` |
+| Native search and resume | `tune`, `resume_tuning`, `load_tuning` | `nirs4all_run` with `tuning` | `run` with `tuning` or `finetune_params`; a page has no resume | `nirs4all.run` with `tuning` or `finetune_params` |
 | Calibration and frozen robustness audit | `calibrate`, `predict_calibrated`, `conformal_metrics`, `robustness` | `nirs4all_calibrate`, `nirs4all_predict_calibrated`, `nirs4all_conformal_metrics`, `nirs4all_robustness` | `calibrate`, `predictCalibrated`, `conformalMetrics`, `robustness` | `nirs4all.calibrate`, `predictCalibrated`, `conformalMetrics`, `robustness` |
 
 The shared workflow uses a complete dense numeric source, one regression

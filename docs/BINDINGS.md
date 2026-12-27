@@ -51,7 +51,7 @@ actually carries today:
 | --- | --- | --- | --- | --- |
 | fit (return value) | `calibrate_archive` returns the Core wrapper JSON `nirs4all.calibrated.v1` (`calibration`, `calibration_replay`, `archive_sha256`, `model_archive`, `training_outcome`) | `CalibratedWorkflow(archive path, calibration)`, no schema id | the wrapper JSON, from `command('conformal-calibrate', ...)` | as MATLAB/Octave, in Node.js |
 | fit/import (internal CLI response) | n/a | wrapper JSON (`conformal-calibrate` full wrapper; `conformal-load` only `schema` + `calibration`) | same CLI responses | same CLI responses in Node.js |
-| import | not supported | reads the archive file, CLI validates it | `command('conformal-load', ...)` | `command('conformal-load', ...)` in Node.js |
+| import | not supported | reads the archive file, CLI validates it | `command('conformal-load', ...)` | `command('conformal-load', ...)`, on a page with the bytes of the file |
 | export | not supported | copies the archive file | the file that the command wrote | the file that the command wrote |
 
 For `native-conformal@1`, import and export move a DAG-ML Package V2 (package
