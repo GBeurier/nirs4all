@@ -90,7 +90,7 @@ Limits of the shared functions:
 | Predict with the result of `run` | `nirs4all.predict`, `core.predict` | `nirs4all_predict` | `predict` | `predict` |
 | Predict with the result of `run_pipeline` | `core.NativePipeline.predict` | `nirs4all_predict` | `predict` | `predict` |
 | Retrain a complete recipe on new data | `nirs4all.retrain`, `core.retrain` | `nirs4all_retrain` | `retrain` | `retrain` |
-| Keep the fitted preprocessing and fit the model on new data | `core.transfer`, `nirs4all.retrain` with `mode="transfer"` | `nirs4all_retrain` with `mode = "transfer"` | `retrain` with `'mode', 'transfer'` | `retrain` with `mode: 'transfer'` |
+| Keep the fitted preprocessing and fit the model on new data | `core.retrain_model`, `nirs4all.retrain` with `mode="transfer"` | `nirs4all_retrain` with `mode = "transfer"` | `retrain` with `'mode', 'transfer'` | `retrain` with `mode: 'transfer'` |
 | Fine-tune a fitted model | `nirs4all.retrain` with `mode="finetune"` | No model of R goes on with the weights of a fitted one | — | — |
 
 ## Tune

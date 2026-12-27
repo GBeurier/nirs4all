@@ -1459,6 +1459,9 @@ mod run_watch;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/runs.rs"]
 mod runs;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/written_recipe.rs"]
+mod written_recipe;
 
 /// A page has no path to read or write. `commands` gives the content of a file.
 #[cfg(target_arch = "wasm32")]

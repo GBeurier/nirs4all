@@ -1,0 +1,217 @@
+//! A recipe as a user writes it, and the record that DAG-ML reads.
+//!
+//! A user writes a list of steps, or an object with this list under `pipeline` or `steps`. The
+//! object can also have `name`, `description`, `random_state`, `refit`, `selection`, `tuning` and
+//! `generation`, and a run can give some of them beside the recipe. The record has the steps
+//! under `dsl`.
+use serde_json::{json, Map, Value};
+
+/// What a request can give beside its recipe.
+pub(crate) const RECIPE_OPTIONS: [&str; 5] =
+    ["name", "random_state", "refit", "selection", "tuning"];
+/// The parts of a record beside `dsl`.
+const BESIDE: [&str; 4] = ["refit", "selection", "tuning", "generation"];
+/// The options of `tuning` for the file of its trials.
+const STUDY: [&str; 3] = ["storage", "study_name", "resume"];
+const NO_STEPS: &str =
+    "a recipe is a list of steps, or an object with this list under `pipeline` or `steps`";
+
+/// The recipe of a run, and the file of the trials of its `tuning`.
+#[derive(Debug)]
+pub(crate) struct WrittenRecipe {
+    pub(crate) record: Value,
+    pub(crate) study: Option<Value>,
+}
+
+/// A recipe with `candidates` or `bases`, which has no other options.
+pub(crate) fn is_native(recipe: &Value) -> bool {
+    ["candidates", "bases"]
+        .iter()
+        .any(|name| recipe.get(name).is_some())
+}
+
+/// The fields of a run on one dataset, without the numbers of the dataset, with the recipe that
+/// DAG-ML reads.
+pub(crate) fn place(written: WrittenRecipe, fields: &mut Map<String, Value>) -> Result<(), String> {
+    for name in RECIPE_OPTIONS {
+        fields.remove(name);
+    }
+    fields.insert("pipeline".into(), written.record);
+    let Some(study) = written.study else {
+        return Ok(());
+    };
+    let before = fields.insert("search_checkpoint".into(), study);
+    match before.is_none_or(|before| before.is_null()) {
+        true => Ok(()),
+        false => Err("`search_checkpoint` and the `storage` of `tuning` both name the file of the trials: give one of them".into()),
+    }
+}
+
+/// Whether an option says something: `refit: true` is what a run does without it.
+fn is_given(name: &str, value: &Value) -> bool {
+    !(value.is_null() || value == "" || name == "refit" && *value == true)
+}
+
+/// Read `recipe` with the [`RECIPE_OPTIONS`] of `request`.
+pub(crate) fn read(recipe: &Value, request: &Value) -> Result<WrittenRecipe, String> {
+    let given = RECIPE_OPTIONS.iter().filter_map(|name| {
+        let value = request.get(name).filter(|value| is_given(name, value))?;
+        Some((*name, value.clone()))
+    });
+    let mut given = given.collect::<Vec<_>>();
+    if is_native(recipe) {
+        if let Some((name, _)) = given.first() {
+            return Err(format!(
+                "`{name}` is for a recipe that is a list of steps: this one has `candidates` or `bases`"
+            ));
+        }
+        return Ok(WrittenRecipe {
+            record: recipe.clone(),
+            study: None,
+        });
+    }
+    let mut record = record_of(recipe, &mut given)?;
+    for (name, value) in given {
+        let dsl = &mut record["dsl"];
+        if let (Value::Array(steps), "name" | "random_state") = (&mut *dsl, name) {
+            *dsl = json!({"pipeline": steps});
+        }
+        let (place, key) = match name {
+            "name" => (dsl, "id"),
+            "random_state" => (dsl, "root_seed"),
+            name => (&mut record, name),
+        };
+        let place = place.as_object_mut().ok_or(NO_STEPS)?;
+        match place.get(key).filter(|before| !before.is_null()) {
+            Some(before) if *before != value => {
+                return Err(format!(
+                    "`{name}` is given twice, as {before} and as {value}: write it once"
+                ))
+            }
+            _ => place.insert(key.into(), value),
+        };
+    }
+    let study = take_study(&mut record["tuning"])?;
+    let fields = record.as_object_mut().ok_or(NO_STEPS)?;
+    fields.retain(|name, value| name == "dsl" || !value.is_null());
+    Ok(WrittenRecipe { record, study })
+}
+
+/// The steps of a recipe, as a list.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn steps(recipe: &Value) -> Result<Value, String> {
+    let mut dsl = record_of(recipe, &mut Vec::new())?["dsl"].take();
+    Ok(match dsl.as_object_mut() {
+        Some(fields) => ["pipeline", "steps"]
+            .iter()
+            .find_map(|name| fields.remove(*name))
+            .ok_or(NO_STEPS)?,
+        None => dsl,
+    })
+}
+
+/// The record of a recipe. Its own `name` and `random_state` go to the options `given`.
+fn record_of(recipe: &Value, given: &mut Vec<(&str, Value)>) -> Result<Value, String> {
+    let mut root = match recipe {
+        Value::Array(_) => Map::from_iter([("pipeline".to_owned(), recipe.clone())]),
+        Value::Object(fields)
+            if ["schema", "dsl"]
+                .iter()
+                .any(|key| fields.contains_key(*key)) =>
+        {
+            let mut record = recipe.clone();
+            if record["schema"].is_null() {
+                record["schema"] = dag_ml_core::DSL_TRAINING_RECIPE_SCHEMA.into();
+            }
+            return Ok(record);
+        }
+        Value::Object(fields) => match (
+            fields.contains_key("pipeline"),
+            fields.contains_key("steps"),
+        ) {
+            (true, true) => {
+                return Err(
+                    "a recipe has its steps under `pipeline` or under `steps`, not both".into(),
+                )
+            }
+            (false, false)
+                if ["class", "method_id", "model"]
+                    .iter()
+                    .any(|key| fields.contains_key(*key)) =>
+            {
+                Map::from_iter([("pipeline".to_owned(), json!([recipe]))])
+            }
+            (false, false) => return Err(NO_STEPS.into()),
+            _ => fields.clone(),
+        },
+        _ => return Err(NO_STEPS.into()),
+    };
+    let steps = root.remove("steps").or_else(|| root.remove("pipeline"));
+    let Some(mut steps) = steps.filter(Value::is_array) else {
+        return Err(NO_STEPS.into());
+    };
+    strip_comments_in_place(&mut steps);
+    if let Some(steps) = steps.as_array_mut() {
+        steps.retain(|step| !step.is_null());
+    }
+    for remark in ["_comment", "description"] {
+        root.remove(remark);
+    }
+    let mut record = json!({"schema": dag_ml_core::DSL_TRAINING_RECIPE_SCHEMA});
+    for name in BESIDE {
+        if let Some(value) = root.remove(name) {
+            record[name] = value;
+        }
+    }
+    for name in ["name", "random_state"] {
+        if let Some(value) = root.remove(name).filter(|value| is_given(name, value)) {
+            given.insert(0, (name, value));
+        }
+    }
+    root.insert("pipeline".into(), steps);
+    record["dsl"] = root.into();
+    Ok(record)
+}
+
+/// Remove the remarks `_comment`, and the steps that hold nothing else.
+pub(crate) fn strip_comments_in_place(value: &mut Value) {
+    match value {
+        Value::Array(items) => {
+            items.retain(|item| !is_comment_step(item));
+            for item in items {
+                strip_comments_in_place(item);
+            }
+        }
+        Value::Object(map) => {
+            map.remove("_comment");
+            for item in map.values_mut() {
+                strip_comments_in_place(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn is_comment_step(value: &Value) -> bool {
+    matches!(value, Value::Object(map) if map.len() == 1 && map.contains_key("_comment"))
+}
+
+/// Take the options of the file of the trials out of `tuning`.
+fn take_study(tuning: &mut Value) -> Result<Option<Value>, String> {
+    let Some(options) = tuning.as_object_mut() else {
+        return Ok(None);
+    };
+    let study = STUDY.iter().filter_map(|name| options.remove_entry(*name));
+    let study = study.filter(|(_, value)| !value.is_null() && *value != false);
+    let study = Map::from_iter(study);
+    match study.keys().next() {
+        Some(name) if !study.contains_key("storage") => Err(format!(
+            "`{name}` of `tuning` needs `storage`, the folder that keeps the trials"
+        )),
+        first => Ok(first.is_some().then(|| study.clone().into())),
+    }
+}
+
+#[cfg(test)]
+#[path = "written_recipe_tests.rs"]
+mod tests;

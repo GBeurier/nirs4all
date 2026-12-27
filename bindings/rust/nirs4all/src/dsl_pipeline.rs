@@ -16,7 +16,7 @@ use nirs4all_io_core::fold_rows::{
     declare_split_groups, groups_to_metadata, join_unnamed_samples, take_groups,
 };
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Map};
 
 use super::dsl_aggregation::Aggregate;
 use super::dsl_cut_target::{Cut, CUT_POINTS};
@@ -53,11 +53,6 @@ const RESERVED: [&str; 5] = [
     crate::methods::NEAREST_CLASS,
     crate::methods_contracts::METHODS_ESTIMATOR_FIT_INPUTS_PARAM,
 ];
-
-/// A DSL recipe names its schema. `steps` with `candidates` has none.
-pub(super) fn is_dsl_recipe(record: &Value) -> bool {
-    record["pipeline"].get("schema").is_some()
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -729,13 +724,15 @@ pub(super) fn run_dsl_pipeline(
     library: &Path,
     run_id: &str,
 ) -> Result<Value, RunError> {
-    let (dataset, fields) = split_record(record)?;
-    run_dsl_fields(dataset, fields, source_id, library, run_id)
+    let (dataset, mut fields) = split_record(record)?;
+    let written = crate::written_recipe::read(&record["pipeline"], record)?;
+    crate::written_recipe::place(written, &mut fields)?;
+    run_dsl_fields(dataset, fields.into(), source_id, library, run_id)
 }
 
 /// The dataset of a record, and the other fields. The numbers are read where they are: a
 /// copy can take longer than a fit.
-fn split_record(record: &Value) -> Result<(&Value, Value), String> {
+fn split_record(record: &Value) -> Result<(&Value, Map<String, Value>), String> {
     let dataset = record
         .get("dataset")
         .ok_or("pipeline-run with a DSL recipe: missing field `dataset`")?;
@@ -816,7 +813,7 @@ pub(crate) fn fit_dsl_pipeline(
 ) -> Result<DslFit, RunError> {
     let (dataset, fields) = split_record(record)?;
     let purpose = keep.map_or(Purpose::Run, Purpose::Retrain);
-    fit_dsl_fields(dataset, fields, source_id, library, run_id, purpose)
+    fit_dsl_fields(dataset, fields.into(), source_id, library, run_id, purpose)
 }
 
 /// Name the language and write the step of each operator of a recipe, and give those of the
@@ -908,8 +905,8 @@ fn fit_dsl_fields(
     let mut needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
     if cfg!(target_arch = "wasm32") && input.search_checkpoint.is_some() {
         return Err(RunError::unsupported(
-            "a page has no file for the trials of `tuning`: leave out `search_checkpoint`, or \
-             use Node.js",
+            "a page has no file for the trials of `tuning`: leave out `storage`, or use \
+             Node.js",
         ));
     }
     if input.search_checkpoint.is_some() && input.pipeline.tuning.is_none() {
