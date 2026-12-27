@@ -130,6 +130,7 @@ refused(@() nirs4all.run(steps, struct('X', rng_, 'y', y), 'njobs', 2), 'nJobs')
 refused(@() nirs4all.run({struct('model', @sin)}, struct('X', rng_, 'y', y)), 'octave:');
 refused(@() nirs4all.predict(session, rng_(1:3, 1:4)), '4');
 assert(isstruct(nirs4all.command('methods-manifest', struct('methods_library', getenv('N4M_LIBRARY_PATH')))));
+audit();
 fprintf('functions: results, models, files, transfers, intervals and robustness have the numbers of Python.\n');
 end
 

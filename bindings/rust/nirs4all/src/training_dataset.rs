@@ -46,8 +46,3 @@ pub(crate) fn unnamed_of_plan(plan: &ExecutionPlan) -> Option<BTreeSet<String>> 
     let names = plan.campaign.metadata.get(io::NUMBERED)?;
     serde_json::from_value(names.clone()).ok()
 }
-
-/// The same for the record of a run.
-pub(crate) fn parent_of(model: &Value) -> Option<&Value> {
-    model["training_outcome"]["effective_plan"]["campaign"]["metadata"].get(PARENT)
-}

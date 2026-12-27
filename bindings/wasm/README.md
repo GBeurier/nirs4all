@@ -150,6 +150,24 @@ console.log((await robustnessRows(report)).length, 'rows');
 const { attributions } = await explain(model, X.slice(0, 3));
 ```
 
+Both `calibrate` and `robustness` also accept a function or an object with a `predict` method.
+It runs in the caller, in Node.js or on a page. Core selects the partition before each call.
+For example, a fitted model can use the rows of one partition and check for training samples.
+
+```js
+const data = { ...fresh, partition: 'test' };
+const estimate = (X, { sampleIds, groups, metadata, numberedRows }) => X.map(([a, b, c]) => 2 * a - c);
+const options = { partition: 'test', trainingIds: ['leaf1', 'leaf2'] };
+const made = await calibrate(estimate, data, options);
+const measured = await robustness(estimate, data, [{ kind: 'spectral_noise', severity: 0.05, seed: 7 }], options);
+```
+
+Return one number per row, a matrix with one column per target, or
+`{ classes: ['a', 'b'], values: probabilities }` with one probability column per class.
+When `numberedRows` is true the row numbers identify samples only inside this dataset.
+The scans of one sample give one calibration score. Use `repetition` to name their metadata column.
+Only a model with a recipe can use `structural_refit`.
+
 ## Other functions
 
 | To | Functions |

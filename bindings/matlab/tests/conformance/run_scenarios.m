@@ -182,6 +182,12 @@ if strcmp(plan.route, 'dataset') % A file of a user: the recipe holds the option
     said = evalc('table = nirs4all.dataset(plan.data, [], options{:});');
     fit = object('dataset', table.record, 'warnings', nirs4all.internal.list(strtrim(strsplit(said, 'warning: ')(2:end)))); return
 end
+if strcmp(plan.route, 'native-robustness')
+    model = nirs4all.run(member(recipe, 'pipeline'), data, 'saveArtifacts', false, 'saveCharts', false);
+    held = []; if given(plan, 'calibration'), held = struct('data', read(plan.calibration), 'coverages', plan.recipe.coverages); end
+    fit = owner(nirs4all.robustness(model, read(plan.query_record), member(recipe, 'scenarios'), ...
+        'mode', plan.recipe.mode, 'sliceBy', plan.recipe.slice_by, 'calibration', held)); return
+end
 if strcmp(plan.route, 'conformal-rows')
     source = json(plan.data); o = jsondecode(recipe); options = named(source.calibration);
     if isfield(source.calibration, 'augmented'), options = [options {'augmented', source.calibration.augmented}]; end

@@ -100,16 +100,20 @@ export function nativeJSON(value: Model | Answer): string;
 
 export interface CalibrationOptions {
   coverages?: number | readonly number[]; unit?: string; groupBy?: string | readonly string[]; multiTargetPolicy?: string; smallSamplePolicy?: string;
-  trainingUnitIds?: Names;
+  trainingUnitIds?: Names; trainingIds?: Names;
 }
+export interface PredictionRows { sampleIds: string[]; numberedRows: boolean; metadata: Metadata; groups: (number | string | null)[] | null }
+type ModelOutput = Numbers | Matrix | Omit<Points, 'sample_ids'>;
+type Predictor = (x: number[][], rows: PredictionRows) => ModelOutput | Promise<ModelOutput>;
+type AuditModel = ModelSource | Predictor | { predict: Predictor };
 export interface RowNames { unitIds?: Names; groups?: Metadata; originIds?: Names }
-export function calibrate(model: ModelSource, data: Data, options?: CalibrationOptions & { partition?: string; archive?: string }): Promise<Answer>;
+export function calibrate(model: AuditModel, data: Data, options?: CalibrationOptions & { partition?: string; archive?: string }): Promise<Answer>;
 /** With `archive: true`, the bytes of a copy of the `.n4a` file of the model with its calibration. */
 export function calibrate(model: string | Uint8Array, data: Data, options: CalibrationOptions & { partition?: string; archive: true }): Promise<Uint8Array>;
 export function calibratePredictions(yTrue: Targets, yPred: Numbers | Matrix, sampleIds: Names, options?: CalibrationOptions & RowNames & {
-  classes?: readonly (string | number)[]; augmented?: readonly boolean[]; trainingIds?: Names; model?: string | Uint8Array; archive?: string }): Promise<Answer>;
+  classes?: readonly (string | number)[]; augmented?: readonly boolean[]; model?: string | Uint8Array; archive?: string }): Promise<Answer>;
 export function calibratePredictions(yTrue: Targets, yPred: Numbers | Matrix, sampleIds: Names, options: CalibrationOptions & RowNames & {
-  classes?: readonly (string | number)[]; augmented?: readonly boolean[]; trainingIds?: Names; model: string | Uint8Array; archive: true }): Promise<Uint8Array>;
+  classes?: readonly (string | number)[]; augmented?: readonly boolean[]; model: string | Uint8Array; archive: true }): Promise<Uint8Array>;
 export function applyCalibration(calibration: Answer | string, yPred: Numbers | Matrix, sampleIds: Names, options?: RowNames & { yTrue?: Targets; rowIdentity?: RowIdentity; givenIds?: Names }): Promise<Answer>;
 export interface Interval { coverage: number; target: number; lower: number[]; upper: number[] }
 export interface CalibratedPrediction extends Prediction { intervals: Interval[]; calibration: Answer | string }
@@ -119,9 +123,9 @@ export function conformalMetrics(prediction: CalibratedPrediction, yTrue: Target
 export interface AuditOptions {
   mode?: string; partition?: string; sliceBy?: string | readonly string[]; trainingIds?: Names; calibration?: Answer | { data: Data; partition?: string } & CalibrationOptions;
 }
-export function robustness(model: ModelSource, data: Data, scenarios: string | Answer | readonly Answer[],
+export function robustness(model: AuditModel, data: Data, scenarios: string | Answer | readonly Answer[],
   options?: AuditOptions & { training?: Data; sources?: string | readonly string[]; operands?: unknown }): Promise<Answer>;
-export interface Points { sample_ids: Names; values: Numbers | Matrix; classes?: readonly (string | number)[] }
+export interface Points { sample_ids: Names; values: Numbers | Matrix; classes?: readonly (string | number | boolean)[]; labels?: readonly (string | number | boolean)[] }
 export interface Case { points: Points; calibration?: Points; scenario?: Answer }
 export function robustnessReport(data: Data, reference: Case, scenarios: readonly Case[], options?: AuditOptions): Promise<Answer>;
 export function robustnessRows(report: Answer): Promise<Answer[]>;

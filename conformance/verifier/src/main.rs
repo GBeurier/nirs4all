@@ -1478,6 +1478,15 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
             }
         }
         Some("native-multimodal") => check_multimodal(observation, scenario, scenario_path, &anchor, &data, checks),
+        Some("native-robustness") => {
+            let fields = anchor.as_object().expect("expected report fields by JSON pointer");
+            let report = &observation["fit"];
+            push(checks, "robustness.mode", !fields.is_empty() && report["mode"] == scenario["recipe"]["mode"], short(&report["mode"]));
+            for (path, want) in fields {
+                let found = report.pointer(path).unwrap_or(&Value::Null);
+                push(checks, path, close(found, want, 1e-10), format!("expected {want}, got {found}"));
+            }
+        }
         Some("conformal-rows") => check_conformal_rows(observation, &scenario["recipe"], &data, &expect["conformal_rows"], checks),
         Some("native-conformal") => check_conformal(&observation["fit"], &anchor, scenario, scenario_path, &expect["conformal"], checks),
         Some("portable") => {
@@ -1514,7 +1523,7 @@ fn projection(scenario: &Value, observation: &Value) -> Map<String, Value> {
                 out.insert(field.into(), data[field].clone());
             }
         }
-        Some("fold-cv") | Some("host") | Some("conformal-rows") => {
+        Some("fold-cv") | Some("host") | Some("conformal-rows") | Some("native-robustness") => {
             out.insert("fit".into(), observation["fit"].clone());
             out.insert("replay".into(), observation["replay"].clone());
         }

@@ -1,0 +1,14 @@
+{
+  "/reference/n_samples": 10,
+  "/reference/metrics/0/metrics/rmse": 0.2607469695847604,
+  "/reference/metrics/0/metrics/bias": -0.12281382780411323,
+  "/reference/conformal/guarantee": "active",
+  "/reference/conformal/results/0/row_metrics/mean_width": 0.6982893631805012,
+  "/reference/conformal/results/0/n_covered_units": 8,
+  "/scenarios/0/n_samples": 10,
+  "/scenarios/0/metrics/0/metrics/rmse": 0.5575983983163104,
+  "/scenarios/0/metrics/0/metrics/bias": -0.5079470720037444,
+  "/scenarios/0/conformal/guarantee": "active",
+  "/scenarios/0/conformal/results/0/row_metrics/mean_width": 1.4685558515797643,
+  "/scenarios/0/conformal/results/0/n_covered_units": 8
+}

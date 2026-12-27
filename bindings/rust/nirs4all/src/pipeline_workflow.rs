@@ -56,7 +56,7 @@ pub use pipeline_steps::{transform_pipeline, transform_pipeline_matrix, STEP_ROW
 pub use stack_recipe::export_stack_affine;
 pub use stack_recipe::{run_stack, StackKind, StackRecipe};
 pub use training_dataset::trained_on;
-pub(crate) use training_dataset::{parent_of, parent_of_plan, unnamed_of_plan};
+pub(crate) use training_dataset::{parent_of_plan, unnamed_of_plan};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

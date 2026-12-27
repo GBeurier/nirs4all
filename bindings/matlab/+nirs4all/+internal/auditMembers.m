@@ -10,6 +10,6 @@ if isstruct(calibration) && isfield(calibration, 'data')
 elseif ~isempty(calibration)
     calibrated = nirs4all.internal.untouched(calibration);
 end
-if ~isempty(trainingIds), seen = nirs4all.internal.list(trainingIds); end
+if ~isnumeric(trainingIds) || ~isempty(trainingIds), seen = nirs4all.internal.list(trainingIds); end
 pairs = {'slice_by', nirs4all.internal.list(sliceBy), 'training_ids', seen, 'calibration', plan, 'calibrated', calibrated};
 end

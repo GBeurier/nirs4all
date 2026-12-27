@@ -537,6 +537,25 @@ impl Scenario<'_> {
             "native-multimodal" => self.multimodal(),
             "native-tune" => self.tune(),
             "native-conformal" => self.conformal(),
+            "native-robustness" => {
+                let mut recipe = self.recipe()?;
+                let pipeline = recipe.as_object_mut().unwrap().remove("pipeline");
+                let run = json!({"dataset": self.dataset()?, "pipeline": pipeline});
+                recipe["model"] = run_pipeline(&run, "", self.library, RUN)?;
+                recipe["dataset"] = self.input("query_record")?;
+                if !self.plan["calibration"].is_null() {
+                    let coverages = recipe.as_object_mut().unwrap().remove("coverages");
+                    recipe["calibration"] = json!({"dataset": self.input("calibration")?, "options": {"coverages":coverages}});
+                }
+                let report = nirs4all::pipeline_robustness::robustness_pipeline(
+                    &recipe.to_string(),
+                    None,
+                    self.library,
+                    RUN,
+                    Default::default(),
+                )?;
+                Ok([report, Value::Null, Value::Null])
+            }
             "conformal-rows" => self.conformal_rows(),
             "portable" => self.portable(),
             "archive" => self.saved_file(),

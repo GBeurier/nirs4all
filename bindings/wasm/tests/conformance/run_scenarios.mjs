@@ -131,6 +131,12 @@ async function observe(plan, recipe, work) {
     console.warn = (message) => warnings.push(message);
     try { return { fit: { dataset: exact((await n4a.dataset(plan.data, undefined, plan.recipe)).record), warnings } }; } finally { console.warn = say; }
   }
+  if (route === 'native-robustness') {
+    const model = await n4a.run(recipe.pipeline, read(plan.data), { saveArtifacts: false, saveCharts: false });
+    const calibration = plan.calibration ? { data: read(plan.calibration), coverages: recipe.coverages } : undefined;
+    return { fit: owner(await n4a.robustness(model, read(plan.query_record), encode(recipe.scenarios),
+      { mode: recipe.mode, sliceBy: recipe.slice_by, calibration })) };
+  }
   if (route === 'conformal-rows') {
     const { calibration: rows, query } = json(plan.data), names = ({ unit_ids: unitIds, origin_ids: originIds, groups }) => ({ unitIds, originIds, groups });
     const calibration = await n4a.calibratePredictions(rows.truth, rows.predictions, rows.sample_ids, { ...names(rows), augmented: rows.augmented, ...camel(JSON.parse(encode(recipe))) });

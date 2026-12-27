@@ -2,6 +2,7 @@
 
 ## [0.11.0] - Unreleased
 
+- Calibration and robustness now select rows before prediction, including for transferred models. Octave and JavaScript also accept a function, and JavaScript accepts an object with `predict`.
 - Use `n4a-inspect` and `n4a-read` in place of `inspect` and `read-member`, and `results-read` for run directories. Replay verified packages with the loaded replay functions. In Python, use `open_native_package(path).view()` for the package view and `predict_methods_archive_v2_matrix(experiment.model_archive, ...)` for matrix predictions.
 - In R and Node.js, `role-apply` returns the class labels stored by a Python classifier.
 - Chart steps and chart commands accept a host operator as `renderer`. Core calls it only when drawing the picture.

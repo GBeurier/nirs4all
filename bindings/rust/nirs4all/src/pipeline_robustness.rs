@@ -11,21 +11,19 @@ use nirs4all_io_core::public_dataset as io;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::conformal::{load_n4a_calibration, CALIBRATION_MEMBER};
+use crate::conformal::load_n4a_calibration;
 use crate::conformal_rows::{
     calibrate_predictions, label, ConformalOptions, PredictionCalibration, RowIdentity,
 };
 use crate::n4a::N4aMemoryBudget;
-use crate::n4a_file::open_n4a_file;
-use crate::n4a_owner_native::recipe_record;
 use crate::n4m_roles::{recipe_step, scalars, uses_axis};
 use crate::native_methods_replay::configure_methods_runtime_for_source;
 use crate::pipeline_uncertainty::{
-    know_units, known_samples, training_samples, unit_of_scans, Observed, Part, Points,
+    know_units, known_samples, selected, unit_of_scans, Model, Observed, Part, Points,
 };
 use crate::pipeline_workflow::dsl_series::tables;
 use crate::pipeline_workflow::dsl_sources::with_training_bands;
-use crate::pipeline_workflow::{parent_of, retrain_pipeline, unnamed_of_plan, FittedPipeline};
+use crate::pipeline_workflow::{parent_of_plan, retrain_pipeline, unnamed_of_plan};
 
 const KINDS: &str =
     "spectral_noise, spectral_offset, spectral_slope, spectral_scale or spectral_shift";
@@ -283,6 +281,7 @@ impl Audit {
         };
         let mut options = cohort.options.clone();
         unit_of_scans(&mut options, &record, &cohort.repetition);
+        options.training_ids = points.named_training(options.training_ids.as_ref());
         let part = cohort.partition.as_ref();
         let rows = points.rows(&record, part, &mut options, &[])?.rows;
         if let Some(known) = known {
@@ -308,7 +307,7 @@ impl Audit {
         let targets = points.targets(record);
         let read = |at: &[usize]| {
             let seen = seen.take(at);
-            let mut result = json!({"n_samples": at.len(), "metrics": metrics(&seen, &targets, &points.classes)?});
+            let mut result = json!({"n_samples": at.len(), "metrics": metrics(&seen, &targets, &options.classes)?});
             if let Some(calibration) = calibration {
                 let mut applied = calibration.apply(&seen.rows)?;
                 for result in applied["results"].as_array_mut().into_iter().flatten() {
@@ -341,13 +340,15 @@ impl Audit {
             parts.push(part);
         }
         result["slices"] = json!(parts);
-        let names = seen
-            .rows
-            .origin_ids
-            .iter()
-            .flatten()
-            .collect::<BTreeSet<_>>();
-        let trained = known.map(|known| names.iter().filter(|id| known.contains(**id)).count());
+        let trained = known.map(|known| {
+            let origins = seen.rows.origin_ids.iter().flatten();
+            let samples = seen.rows.sample_ids.iter().zip(origins);
+            samples
+                .filter(|(row, origin)| known.contains(*row) || known.contains(*origin))
+                .map(|(_, origin)| origin)
+                .collect::<BTreeSet<_>>()
+                .len()
+        });
         result["trained_samples"] = json!(trained);
         Ok(result)
     }
@@ -462,22 +463,14 @@ pub fn robustness_pipeline(
     let mut request: ModelRobustness = serde_json::from_str(request).map_err(text)?;
     let audit = std::mem::take(&mut request.audit);
     let mut audit: Audit = serde_json::from_value(audit.into()).map_err(text)?;
-    let mut stored = None;
-    if let Some(path) = archive {
-        if request.model.is_some() {
-            return Err("the file holds the model; leave `model` out".into());
-        }
-        let file = open_n4a_file(path, budget).map_err(text)?;
-        stored = file.member_digest(CALIBRATION_MEMBER).map(|_| path);
-        request.model = Some(recipe_record(&file).map_err(text)?);
-    }
-    let model = request.model.as_ref();
-    let model = model.ok_or("give the `model`, the record of a run")?;
+    let (mut opened, stored) = Model::open(request.model, archive, library, run_id, budget)?;
     audit.check(&mut request.scenarios)?;
-    let stored = stored.filter(|_| {
-        audit.mode == Mode::CleanFrozen && audit.calibration.is_none() && audit.calibrated.is_none()
-    });
-    if let Some(path) = stored {
+    if let Some(path) = archive.filter(|_| {
+        stored
+            && audit.mode == Mode::CleanFrozen
+            && audit.calibration.is_none()
+            && audit.calibrated.is_none()
+    }) {
         audit.calibrated = Some(json!(load_n4a_calibration(path, budget)?));
     }
     let refit = audit.mode == Mode::StructuralRefit;
@@ -485,22 +478,21 @@ pub fn robustness_pipeline(
         return Err("`training` is the dataset that structural_refit fits again; give it with this mode alone".into());
     }
     // `fitted`: the dataset that fitted the model.
-    let known = |pipeline: &FittedPipeline, rows: &Predicted, fitted: Option<&Value>| {
-        let trained = training_samples(pipeline.package());
+    let known = |pipeline: &Model, rows: &Predicted, fitted: Option<&Value>| {
+        let trained = pipeline.training();
         let names = rows.0.every_name(&rows.1);
         let same = rows.0.row_identity.is_of(fitted);
-        let unnamed = unnamed_of_plan(&pipeline.package().effective_plan);
+        let unnamed = unnamed_of_plan(pipeline.plan());
         let numbers = &rows.0.row_identity.numbered_rows;
         let known = known_samples(trained, unnamed, names.iter(), numbers, same).into_iter();
-        let given = audit.training_ids.iter().cloned();
+        let given = rows.0.named_training(audit.training_ids.as_ref());
         known.chain(given).reduce(|mut all, more| {
             all.extend(more);
             all
         })
     };
-    let mut opened = FittedPipeline::open(model, library, run_id)?;
     // A scenario changes the columns in their order, which is the one of the model.
-    let signed = &opened.package().template.campaign.metadata;
+    let signed = &opened.plan().campaign.metadata;
     let signed = signed.get("raw_source_schema").cloned().unwrap_or_default();
     let mut warnings = Vec::new();
     // The datasets are compared before a change, which keeps the names.
@@ -509,27 +501,34 @@ pub fn robustness_pipeline(
         .chain(audit.calibration.as_mut().map(|cohort| &mut cohort.dataset))
         .chain(&mut request.training);
     for dataset in datasets {
-        let given = tables(dataset, &model["config"])?;
+        let given = tables(dataset, opened.config())?;
         contents.push(RowIdentity::dataset_of(&given));
-        let read = with_training_bands(&model["config"], &signed, &given)?;
+        let read = with_training_bands(opened.config(), &signed, &given)?;
         *dataset = read.0;
         warnings.extend(read.1);
     }
-    let predict =
-        |model: &Value, opened: &mut FittedPipeline, dataset: (usize, &Value), step: &str| {
-            let mut rows = Points::of(model, opened, dataset.1, &format!("{run_id}:{step}"))?;
-            rows.0.row_identity.dataset.clone_from(&contents[dataset.0]);
-            Ok::<_, String>(rows)
+    let evaluation = audit.partition.take();
+    let calibration_part = audit.calibration.as_mut().and_then(|c| c.partition.take());
+    let predict = |opened: &mut Model, dataset: (usize, &Value), step: &str| {
+        let part = if dataset.0 == 0 {
+            evaluation.as_ref()
+        } else {
+            calibration_part.as_ref()
         };
+        let mut rows = Points::of(opened, dataset.1, part, &format!("{run_id}:{step}"))?;
+        rows.0.row_identity.dataset.clone_from(&contents[dataset.0]);
+        Ok::<_, String>(rows)
+    };
     let cohort = audit.calibration.as_ref().map(|cohort| &cohort.dataset);
-    let of_run = parent_of(model);
+    let parent = parent_of_plan(opened.plan()).cloned();
+    let of_run = parent.as_ref();
     let rows = cohort
-        .map(|dataset| predict(model, &mut opened, (1, dataset), "calibration"))
+        .map(|dataset| predict(&mut opened, (1, dataset), "calibration"))
         .transpose()?;
     let trained = rows.as_ref();
     let trained = trained.and_then(|rows| known(&opened, rows, of_run));
     let calibration = audit.calibrate(rows, trained.as_ref())?;
-    let clean = predict(model, &mut opened, (0, &audit.dataset), "reference")?;
+    let clean = predict(&mut opened, (0, &audit.dataset), "reference")?;
     let trained = known(&opened, &clean, of_run);
     let reference = audit.read(&clean, calibration.as_ref(), trained.as_ref(), false)?;
     let mut results = Vec::new();
@@ -539,45 +538,32 @@ pub fn robustness_pipeline(
         let datasets = datasets.chain(recalibrated).chain(&request.training);
         let datasets = datasets.collect::<Vec<_>>();
         let changed = scenario.apply(&datasets, request.sources.as_deref())?;
-        let fitted = match refit {
+        let mut refitted = match refit {
             true => {
+                let Model::Run(model, _) = &opened else {
+                    return Err("structural_refit needs the model of a run".into());
+                };
                 let rows = &changed[datasets.len() - 1];
                 let run = format!("{run_id}:refit:{at}");
-                Some(retrain_pipeline(
-                    model,
-                    rows,
-                    request.operands.as_ref(),
-                    None,
-                    library,
-                    &run,
-                )?)
+                let model =
+                    retrain_pipeline(model, rows, request.operands.as_ref(), None, library, &run)?;
+                Some(Model::run(model, library, &run)?)
             }
             false => None,
         };
-        let refitted = fitted.as_ref().map(|model| {
-            let run = format!("{run_id}:refit:{at}");
-            FittedPipeline::open(model, library, &run)
-        });
-        let mut refitted = refitted.transpose()?;
         let opened = refitted.as_mut().unwrap_or(&mut opened);
-        let model = fitted.as_ref().unwrap_or(model);
         // The new model learned the rows of `training`, which is the last dataset.
         let learned = contents.last().filter(|_| refit);
         let learned = learned.map_or(of_run, Option::as_ref);
         let own = match recalibrated {
             Some(_) => {
-                let rows = predict(
-                    model,
-                    opened,
-                    (1, &changed[1]),
-                    &format!("calibration:{at}"),
-                )?;
+                let rows = predict(opened, (1, &changed[1]), &format!("calibration:{at}"))?;
                 let trained = known(opened, &rows, learned);
                 audit.calibrate(Some(rows), trained.as_ref())?
             }
             None => None,
         };
-        let rows = predict(model, opened, (0, &changed[0]), &format!("scenario:{at}"))?;
+        let rows = predict(opened, (0, &changed[0]), &format!("scenario:{at}"))?;
         let shifted = own.is_none();
         let trained = known(opened, &rows, learned);
         let mut result = audit.read(
@@ -621,7 +607,6 @@ pub fn robustness_predictions(request: &str, library: &Path) -> Result<Value, St
     if audit.mode == Mode::StructuralRefit {
         return Err("structural_refit needs a model trained by run_pipeline, whose recipe can be fitted again".into());
     }
-    let known = audit.training_ids.as_ref();
     // Each scenario predicts the same rows, even when their spectra change.
     let dataset = |data: &Value| {
         let record = io::normalize_dataset(data)?;
@@ -641,12 +626,13 @@ pub fn robustness_predictions(request: &str, library: &Path) -> Result<Value, St
         if points.is_some() != cohort.is_some() {
             return Err("a calibration needs its dataset and the predictions of its rows".into());
         }
-        audit.calibrate(
-            points
-                .zip(cohort.as_ref())
-                .map(|(points, rows)| rows(points)),
-            known,
-        )
+        let predicted = points
+            .zip(cohort.as_ref())
+            .map(|(points, rows)| rows(points));
+        let known = predicted
+            .as_ref()
+            .and_then(|(points, _)| points.named_training(audit.training_ids.as_ref()));
+        audit.calibrate(predicted, known.as_ref())
     };
     let scenarios = request.scenarios.iter().map(|case| case.scenario.clone());
     let scenarios = scenarios.collect::<Option<Vec<_>>>();
@@ -654,6 +640,8 @@ pub fn robustness_predictions(request: &str, library: &Path) -> Result<Value, St
     audit.check(&mut scenarios)?;
     let calibration = calibrate(request.reference.calibration)?;
     let clean = evaluated(request.reference.points);
+    let known = clean.0.named_training(audit.training_ids.as_ref());
+    let known = known.as_ref();
     let reference = audit.read(&clean, calibration.as_ref(), known, false)?;
     let mut results = Vec::new();
     for (scenario, case) in scenarios.iter().zip(request.scenarios) {
@@ -678,18 +666,41 @@ pub fn robustness_datasets(request: &str, library: &Path) -> Result<Value, Strin
     #[serde(deny_unknown_fields)]
     struct Request {
         datasets: Vec<Value>,
-        scenario: Scenario,
+        scenario: Option<Scenario>,
+        partitions: Option<Vec<Option<Part>>>,
         sources: Option<Vec<String>>,
         /// Each dataset as a JSON text, for a language whose values do not keep every record.
         #[serde(default)]
         as_text: bool,
     }
     let mut request: Request = serde_json::from_str(request).map_err(text)?;
-    request.scenario.name();
     let datasets = request.datasets.iter().collect::<Vec<_>>();
-    let changed = request
-        .scenario
-        .apply(&datasets, request.sources.as_deref())?;
+    let changed = match request.scenario.as_mut() {
+        Some(scenario) => {
+            scenario.name();
+            scenario.apply(&datasets, request.sources.as_deref())?
+        }
+        None => request.datasets,
+    };
+    if let Some(parts) = request.partitions {
+        if changed.len() != parts.len() {
+            return Err("give a partition or null for each dataset".into());
+        }
+        let rows = changed.iter().zip(parts).map(|(record, part)| {
+            let selected = selected(record, part.as_ref())?;
+            let joined = io::join_sources(&selected, false)?;
+            let data = &joined["dataset"];
+            let sources = selected["dataset"]["sources"].as_array().unwrap();
+            let columns = match sources.as_slice() {
+                [source] => &source["feature_names"],
+                _ => &data["sources"][0]["feature_names"],
+            };
+            Ok::<_, String>(json!({"x":data["sources"][0]["array"]["values"], "sample_ids":data["sample_ids"],
+                "feature_names":columns, "metadata":data["metadata"], "groups":data["groups"]["values"],
+                "numbered_rows": crate::pipeline_workflow::dsl_rows::are_numbered(&selected)}))
+        }).collect::<Result<Vec<_>, _>>()?;
+        return Ok(json!({"datasets":rows, "scenario":request.scenario}));
+    }
     let changed = match request.as_text {
         true => Value::from_iter(changed.iter().map(Value::to_string)),
         false => json!(changed),

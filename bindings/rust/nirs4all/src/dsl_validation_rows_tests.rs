@@ -349,7 +349,7 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
     use crate::n4a_owner_native::predict_rows;
     use crate::pipeline_robustness::robustness_pipeline;
     use crate::pipeline_uncertainty::conformal_pipeline;
-    use crate::pipeline_uncertainty::ModelCalibration;
+    use crate::pipeline_uncertainty::{Model, ModelCalibration};
     if !crate::methods::test_runtime::available() {
         return;
     }
@@ -412,7 +412,8 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
         assert!(told.contains(overlap), "{told}");
         // The file of the model answers as the run.
         let read: ModelCalibration = serde_json::from_str(&asked).unwrap();
-        let (seen, mut options) = read.calibrate(model, &library(), "file").unwrap();
+        let mut opened = Model::run(model.clone(), &library(), "file").unwrap();
+        let (seen, mut options) = read.calibrate(&mut opened, "file").unwrap();
         options.training_ids = None;
         let archive = crate::n4a_owner_native::recipe_archive(model, Default::default()).unwrap();
         let (made, ..) = calibrate_container(&archive, &seen, options, budget()).unwrap();
@@ -423,10 +424,10 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
         );
         // The numbers of a calibration are those of its dataset, and a name is one sample in all.
         let stored = PredictionCalibration::from_value(json!(made)).unwrap();
-        let apply = |rows: &Value| {
+        let mut apply = |rows: &Value| {
             let request = json!({"dataset": rows, "calibration": null});
             let request: ModelCalibration = serde_json::from_value(request).unwrap();
-            request.apply(model, &stored, &library(), "apply")
+            request.apply(&mut opened, &stored, "apply")
         };
         let mut third = asked_rows.clone();
         third["dataset"]["y"]["values"][0] = json!(0.25);

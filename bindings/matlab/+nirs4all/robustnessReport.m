@@ -3,7 +3,7 @@ function report = robustnessReport(data, reference, scenarios, varargin)
 %   DATA has the targets. REFERENCE is a struct with points, a struct with sample_ids, values and optional
 %   classes; each item of the cell array SCENARIOS also has its scenario. nirs4all.changeSpectra makes the changed
 %   spectra. Options: mode, partition, sliceBy, calibration and trainingIds, as in nirs4all.robustness.
-o = nirs4all.internal.options(struct('mode', 'clean_frozen', 'partition', '', 'sliceBy', {{}}, 'calibration', [], 'trainingIds', {{}}), varargin);
+o = nirs4all.internal.options(struct('mode', 'clean_frozen', 'partition', '', 'sliceBy', {{}}, 'calibration', [], 'trainingIds', []), varargin);
 audit = nirs4all.internal.auditMembers(o.calibration, o.sliceBy, o.trainingIds); if isstruct(scenarios), scenarios = num2cell(scenarios(:).'); end
 cases = cellfun(@caseText, scenarios(:).', 'UniformOutput', false);
 report = nirs4all.internal.warn(nirs4all.internal.call('robustness-predictions', struct('methods_library', nirs4all.internal.library()), nirs4all.internal.object('dataset', nirs4all.internal.datasetText(data), ...

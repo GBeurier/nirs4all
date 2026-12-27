@@ -130,6 +130,7 @@ when hosts word it differently.
 | `native-multimodal` | Several sources, one outcome per target |
 | `native-tune` | Native hyperparameter search |
 | `native-conformal` | Native workflow, calibration, intervals and their metrics |
+| `native-robustness` | Train on `data`, measure the changes of `query_record` and optionally recalibrate on `calibration`. NumPy and scikit-learn supply the expected fields in `tools/derive_robustness.py` |
 | `conformal-rows` | Calibration and its application to the predictions of any model. `data` holds the rows of both, and `recipe` the options |
 | `portable` | Portable pipeline document on a dense dataset or a dataset record |
 | `fold-cv` | Cross-validation on a fold list given by the user, refit, replay |
@@ -198,6 +199,7 @@ For each `<out>/<id>/plan.json` the launcher writes `<out>/<id>/<host>.observati
 - The plan holds absolute paths. An input that the scenario does not use is `null`.
 - `native-conformal` puts `calibration`, `prediction`, `metrics` and
   `reversed_truth_refusal` in `fit`.
+- `native-robustness` puts the complete report in `fit`. Each key of its anchor is a JSON pointer into that report.
 - `archive` puts one answer per operation in `fit`: see
   [Files of earlier releases](#files-of-earlier-releases).
 - `fold-cv` has no owner document on every host. `fit` is `{"folds": [{"fold_id",
