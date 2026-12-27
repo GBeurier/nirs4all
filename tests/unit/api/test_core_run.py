@@ -20,6 +20,7 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.hosts import PythonHost
 from nirs4all.operators.filters import MetadataFilter
 from nirs4all.visualization import chart
+from nirs4all.workspace import open_workspace
 
 RNG = np.random.default_rng(0)
 X = RNG.normal(size=(30, 6))
@@ -376,7 +377,7 @@ def test_scored_rows_that_can_be_read_in_two_ways_are_refused(scored, message):
         nirs4all.run([Ridge()], LINE, tuning={"space": {"model.alpha": [0.0, 1.0]}, "metric": "rmse", "score_data": scored}, save_artifacts=False)
 
 
-def test_a_search_on_the_width_of_the_intervals():
+def test_a_search_on_the_width_of_the_intervals(tmp_path):
     """The half width is the residual of rank ceil((6 + 1) * 0.8) of the calibration rows, which no model learns from."""
     alphas = [0.1, 5.0, 500.0]
     parts = {"train": slice(0, 14), "calibration_data": slice(14, 20), "score_data": slice(20, 28)}
@@ -385,8 +386,14 @@ def test_a_search_on_the_width_of_the_intervals():
     models = [Ridge(alpha=alpha).fit(X[parts["train"]], Y[parts["train"]]) for alpha in alphas]
     held = parts["calibration_data"]
     widths = [2 * np.sort(np.abs(model.predict(X[held]) - Y[held]))[5] for model in models]
-    result = nirs4all.run([Ridge()], (X[parts["train"]], Y[parts["train"]]), tuning=tuning, save_artifacts=False)
+    result = nirs4all.run([Ridge()], (X[parts["train"]], Y[parts["train"]]), tuning=tuning, workspace_path=tmp_path, save_charts=False)
     assert result.tuning_best_value == pytest.approx(min(widths), rel=1e-10)
+    # A reopened workspace has the same metric, the score of each trial and the parameters that won.
+    with open_workspace(tmp_path) as workspace:
+        search, = workspace.experiment(result.run_id).view["manifest"]["run"]["searches"]
+    assert result.searches[0].items() >= search.items()
+    assert search["metric"] == "conformal_mean_width"
+    assert [trial["score"] for trial in search["trials"]] == pytest.approx(widths, rel=1e-10)
     best = int(np.argmin(widths))
     assert result.tuning_best_params == {"model.alpha": alphas[best]}
     np.testing.assert_allclose(np.ravel(nirs4all.predict(result, X[28:]).y_pred), models[best].predict(X[28:]), rtol=1e-9)

@@ -39,6 +39,8 @@ def test_complete_recipe_augments_training_rows_and_stacks_the_selected_models(t
         pls, stacking = batch.runs
         for run, model in ((pls, "PLS-SPXY-Augmented"), (stacking, "Meta-Ridge-Stacked"), (stacking, "Meta-GBR-Final")):
             rows = run.predictions.filter_predictions(model_name=model)
+            if run is stacking:  # 20 columns of a PCA, 15 of the derivatives, and a prediction of 5 models.
+                assert {row["n_features"] for row in rows} == {20 + 15 + 5}
             validation = [r for r in rows if r["partition"] == "val" and str(r["fold_id"]).removeprefix("fold").isdigit()]
             expected = [valid] if run is pls else [val for _, val in folds]
             for row, indices in zip(validation, expected, strict=True):

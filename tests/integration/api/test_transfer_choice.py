@@ -6,6 +6,8 @@ run is the one of the chosen steps, computed again with scikit-learn.
 
 from __future__ import annotations
 
+import json
+import zipfile
 from itertools import combinations
 from pathlib import Path
 from typing import Any
@@ -15,7 +17,7 @@ import pytest
 from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
-from sklearn.pipeline import make_pipeline
+from sklearn.pipeline import FeatureUnion, make_pipeline, make_union
 from sklearn.preprocessing import FunctionTransformer, RobustScaler, StandardScaler
 
 import nirs4all
@@ -32,6 +34,13 @@ def two_instruments() -> tuple[np.ndarray, np.ndarray]:
     y = x[:, 1] - x[:, 5]
     x[TRAIN:] = 1.8 * x[TRAIN:] + 3
     return x, y
+
+
+def _texts(archive: Path) -> str:
+    """The records in JSON of a file, with one order of the keys."""
+    with zipfile.ZipFile(archive) as file:
+        members = [file.read(name) for name in file.namelist() if name.endswith(".json")]
+    return "".join(json.dumps(json.loads(member), sort_keys=True) for member in members)
 
 
 def run(steps: list[Any], x: np.ndarray, y: np.ndarray, folder: Path) -> Any:
@@ -52,12 +61,13 @@ def test_the_run_is_the_one_of_the_chosen_steps(tmp_path: Path) -> None:
 
 
 def test_a_choice_of_two_steps_predicts_from_the_workspace(tmp_path: Path) -> None:
-    """Each pair of a generator is one candidate, and the pair that was chosen meets three other rows in another order."""
+    """Each pair of a generator is one candidate, whose two steps give their columns side by side. The pair that was
+    chosen meets three other rows in another order."""
     x, y = two_instruments()
     pair = {"_or_": [StandardScaler(with_std=False), RobustScaler(quantile_range=(20.0, 80.0)), roles.SNV()], "pick": 2}
     result = run([{"auto_transfer_preproc": {"preprocessing_spec": pair, "n_components": 3, "top_k": 1}}], x, y, tmp_path / "search")
     snv = FunctionTransformer(lambda rows: (rows - rows.mean(1, keepdims=True)) / rows.std(1, keepdims=True))
-    pairs = [make_pipeline(*steps, Ridge(0.1)).fit(x[:TRAIN], y[:TRAIN]) for steps in combinations(
+    pairs = [make_pipeline(make_union(*steps), Ridge(0.1)).fit(x[:TRAIN], y[:TRAIN]) for steps in combinations(
         (StandardScaler(with_std=False), RobustScaler(quantile_range=(20.0, 80.0)), snv), 2)]
     final, = result.predictions.filter_predictions(partition="test", fold_id="final")
     chosen = [model for model in pairs if np.allclose(model.predict(x[TRAIN:]), np.ravel(final["y_pred"]), rtol=0, atol=1e-9)]
@@ -77,6 +87,43 @@ def test_the_folds_compare_the_best_chains(tmp_path: Path) -> None:
     scores = [run(steps, x, y, tmp_path / name).cv_best_score for name, steps in (("raw", []), ("scaled", [StandardScaler()]), ("snv", [roles.SNV()]))]
     assert result.cv_best_score == pytest.approx(min(scores), abs=1e-12)
     assert again.cv_best_score == result.cv_best_score
+
+
+def test_two_settings_of_one_class_stay_two_candidates(tmp_path: Path) -> None:
+    """In the ranking, in the training and in the file. A prediction makes no new choice."""
+    x, y = two_instruments()
+    before = x.copy()
+    pair = [StandardScaler(copy=False), StandardScaler(copy=False, with_std=False)]
+    search = {"auto_transfer_preproc": {"preprocessing_spec": pair, "n_components": 3, "top_k": 2, "merge": True}}
+    result = run([search], x, y, tmp_path / "search")
+    np.testing.assert_array_equal(x, before)
+    choice = result.predictions._results[0]["manifest"]["run"]["transfer_choice"]
+    settings = [[step["params"].get("with_std", True) for step in one["steps"]] for one in choice["ranking"]]
+    assert sorted(settings) == [[], [False], [True]]
+    named = {"True": StandardScaler(), "False": StandardScaler(with_std=False)}
+    views = [make_pipeline(*(named[str(step["params"].get("with_std", True))] for step in steps), FunctionTransformer()) for steps in choice["chosen"]]
+    model = make_pipeline(FeatureUnion([(str(at), view) for at, view in enumerate(views)]), Ridge(0.1)).fit(before[:TRAIN], y[:TRAIN])
+    final, = result.predictions.filter_predictions(partition="test", fold_id="final")
+    np.testing.assert_allclose(np.ravel(final["y_pred"]), model.predict(before[TRAIN:]), atol=1e-9)
+    archive = result.export(tmp_path / "model.n4a")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, before[30:33]).y_pred), model.predict(before[30:33]), atol=1e-9)
+    # The file keeps what was compared, also the candidate that lost.
+    assert json.dumps(choice["ranking"], sort_keys=True) in _texts(archive)
+
+
+def test_the_choice_comes_after_new_views_of_the_spectra(tmp_path: Path) -> None:
+    """The chosen step learns from each view alone."""
+    x, y = two_instruments()
+    search = {"auto_transfer_preproc": {"preprocessing_spec": [StandardScaler()], "n_components": 3, "top_k": 2, "merge": True}}
+    result = run([{"feature_augmentation": [roles.SNV()]}, search], x, y, tmp_path / "search")
+    choice, = [one["manifest"]["run"]["transfer_choice"] for one in result.predictions._results]
+    both = np.hstack([x, (x - x.mean(1, keepdims=True)) / x.std(1, keepdims=True)])
+    parts = [both if not steps else StandardScaler().fit(both[:TRAIN]).transform(both) for steps in choice["chosen"]]
+    expected = Ridge(0.1).fit(np.hstack(parts)[:TRAIN], y[:TRAIN]).predict(np.hstack(parts))
+    final, = result.predictions.filter_predictions(partition="test", fold_id="final")
+    np.testing.assert_allclose(np.ravel(final["y_pred"]), expected[TRAIN:], atol=1e-9)
+    archive = result.export(tmp_path / "model.n4a")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[:5]).y_pred), expected[:5], atol=1e-9)
 
 
 def test_a_candidate_that_learns_from_the_target_is_refused(tmp_path: Path) -> None:
