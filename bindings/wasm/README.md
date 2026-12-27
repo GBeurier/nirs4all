@@ -78,7 +78,7 @@ console.log('alpha', first.params.alpha);
 
 ## Your own models
 
-A module exports a function that returns a controller. Save this one as `my-ridge.mjs`:
+A module can export a controller object or a function without arguments that returns one. Save this one as `my-ridge.mjs`:
 
 ```js file=my-ridge.mjs
 import { controller } from 'nirs4all';
@@ -105,6 +105,22 @@ const own = await run([{ split: 'n4m:splitters.spxy_fold', params: { n_splits: 4
   { model: operator('./my-ridge.mjs#myRidge', { alpha: 0.1 }) }], { X, y }, { saveArtifacts: false });
 console.log((await predict(own, X.slice(0, 2))).y_pred);
 ```
+
+A function with arguments, exported as `change(x, params, info)`, transforms the rows without a fit.
+A controller can also supply the following functions.
+
+- `split(x, y, params, info)` returns an array of folds with `train` and `validation` row numbers from 0.
+- `keep(state, x, y, info)` returns one boolean per row. Without `fit`, the state is the parameters.
+  Set `metadataOnly: true` when the filter reads only `info.metadata` before the split.
+- `transform(state, x, info)` also works under `sample_augmentation`. Use `info.seed` for each copy.
+
+A fit receives group codes in `info.groups` and the spectral axis as `info.axis` (a pair of unit and
+positions, or `null`). Declare a third argument on a prediction or transformation for the current
+`sampleIds`, `metadata` and group names. Use `Number` for numeric columns stored as text.
+
+In Node.js, `operator('ml-random-forest#RandomForestRegression', { nEstimators: 50 })` names a library
+class directly. The `ml` package also exports `RandomForestClassifier`, `DecisionTreeRegression`,
+`DecisionTreeClassifier`, `KNN` and `PCA`. Use the export name, as in `operator('ml#KNN', { k: 3 })`.
 
 The model file keeps what `fit` returned: numbers, text, lists and objects. `ControllerFunctions` in the types
 describes classes with their probabilities, several targets, weights of the rows, seeds and transformations. The

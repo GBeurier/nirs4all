@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+- Octave and Node.js controllers can split rows, filter them and make training copies. They receive row metadata and the spectral axis.
+  Recipes can also name Octave functions and classes, JavaScript functions and models of ml.js.
 - A name given after a matrix prediction counts as a name in calibration, even when it is `predict:3`.
 - An `exclude` on metadata leaves the rows of `score_data` and `calibration_data` intact.
 

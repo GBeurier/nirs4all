@@ -1,5 +1,5 @@
 function serveHost()
-%SERVEHOST Run the models of Octave for a recipe of any language.
+%SERVEHOST Run the operators of Octave for a recipe of any language.
 %   Core starts it in octave-cli when a recipe names octave:<function>, a function that returns a
 %   nirs4all.controller. The variable NIRS4ALL_HOST_OCTAVE names the octave-cli to use. The frames are those
 %   of docs/host_programs.md. MATLAB cannot read bytes from its standard input.
@@ -15,19 +15,25 @@ while true
     fields = struct(); block = [];
     try
         if ~strcmp(call.action, 'release'), made = controllerOf(call.operator); end
-        if any(strcmp(call.action, {'predict', 'predict_proba', 'transform', 'export'})), model = fitted{call.handle}; end
+        if any(strcmp(call.action, {'predict', 'predict_proba', 'transform', 'mask', 'export'})), model = fitted{call.handle}; end
         switch call.action
             case 'describe'
                 if ~isempty(made), fields.operator = described(made, call.operator, completed(made, call)); end
+            case 'split'
+                [model, fields] = learned(made, call, x, y);
+                fields.folds = cellfun(@foldRows, model.state, 'UniformOutput', false);
             case 'fit'
                 [model, fields] = learned(made, call, x, y); fitted{end+1} = model; fields.handle = numel(fitted);
             case 'load'
                 model = saved(state); fitted{end+1} = model; fields = classesOf(model); fields.handle = numel(fitted);
-            case {'predict', 'predict_proba', 'transform'}
-                seedDraws(model.seed); found = [];
-                if strcmp(call.action, 'transform'), found = made.transform(model.state, x);
-                elseif strcmp(call.action, 'predict') && ~isempty(made.predict), found = made.predict(model.state, x);
-                elseif ~isempty(made.predictProba), found = made.predictProba(model.state, x); end
+            case {'predict', 'predict_proba', 'transform', 'mask'}
+                if strcmp(call.task.role, 'augmenter'), model.seed = call.task.seed; end
+                seedDraws(model.seed); found = []; info = call.rows; info.seed = model.seed;
+                if strcmp(call.action, 'mask')
+                    found = asked(made.keep, model.state, x, y, info);
+                elseif strcmp(call.action, 'transform'), found = asked(made.transform, model.state, x, info);
+                elseif strcmp(call.action, 'predict') && ~isempty(made.predict), found = asked(made.predict, model.state, x, info);
+                elseif ~isempty(made.predictProba), found = asked(made.predictProba, model.state, x, info); end
                 if strcmp(call.action, 'predict') && isempty(made.predict), [~, best] = max(found, [], 2); found = model.classes(best)(:); end
                 if ~isempty(found), [fields.shape, block] = written(double(found), size(x, 1)); end
             case 'export', block = bytesOf(model);
@@ -44,18 +50,33 @@ end
 % The controller of a function, or [] when Octave has no such function.
 function made = controllerOf(name)
 made = [];
-if ~any(name == '.') && ~any(exist(name) == [2 3 5 103]), return; end
-made = feval(name);
+if exist(name, 'class') == 8
+    object = feval(name);
+    made = object.controller();
+elseif ~any(name == '.') && ~any(exist(name) == [2 3 5 103]), return;
+elseif exist(name, 'file') == 2 && nargin(name) == 1
+    made = nirs4all.controller('transform', @(params, x) feval(name, x), 'params', struct());
+else
+    made = feval(name);
+end
 if ~isstruct(made) || ~isfield(made, 'kind') || ~strcmp(made.kind, 'controller')
     error('%s returns no nirs4all.controller', name);
 end
 end
 
 function operator = described(made, name, given)
-roles = {}; learns = {'none', 'optional'}; capabilities = {}; y = 'required'; params = {};
-if any(strcmp(made.task, 'regression')), roles{end+1} = 'regressor'; end
-if any(strcmp(made.task, 'classification')), roles{end+1} = 'classifier'; end
-if isempty(made.predict) && isempty(made.predictProba), roles = {'transformer'}; y = 'optional'; end
+roles = {}; learns = {'none', 'optional'}; capabilities = {}; y = 'optional'; params = {};
+if ~isempty(made.split), roles = {'splitter'};
+elseif ~isempty(made.keep), roles = {'sample_filter'};
+elseif isempty(made.predict) && isempty(made.predictProba), roles = {'transformer', 'augmenter'};
+else
+    y = 'required';
+    if any(strcmp(made.task, 'regression')), roles{end+1} = 'regressor'; end
+    if any(strcmp(made.task, 'classification')), roles{end+1} = 'classifier'; end
+end
+for f = {made.predict, made.predictProba, made.transform}
+    if ~isempty(f{1}) && nargin(f{1}) > 2, capabilities{end+1} = 'labelled_rows'; break; end
+end
 if isempty(made.fit), capabilities{end+1} = 'stateless'; end
 if isempty(made.params)
     capabilities{end+1} = 'open_params';
@@ -65,7 +86,8 @@ else
     end
 end
 operator = struct('roles', {roles}, 'capabilities', {capabilities}, 'params', {params}, 'library', NaN, ...
-    'inputs', struct('y', y, 'sample_weight', learns{made.weights + 1}));
+    'inputs', struct('y', y, 'groups', 'optional', 'sample_weight', learns{made.weights + 1}));
+if made.metadataOnly, operator.inputs = struct('x', 'none', 'y', 'none', 'metadata', 'required'); end
 if isa(made.columns, 'function_handle'), made.columns = made.columns(given); end
 if ~isempty(made.columns), operator.columns = made.columns; end
 if exist(name) == 2, digest = hash('sha256', fileread(which(name))); operator.code = digest(1:12); end
@@ -91,17 +113,27 @@ if strcmp(role, 'classifier'), model.classes = unique(y(:)).'; end
 if size(y, 2) > 1 && isfield(names, role) && ~made.multiOutput
     error('%s learns one target, and the dataset has %d', call.operator, size(y, 2));
 end
-info = struct('seed', model.seed, 'weights', [], 'classes', model.classes, 'task', 'transformation');
+info = call.rows; info.seed = model.seed; info.classes = model.classes; info.task = 'transformation';
 if isfield(names, role), info.task = names.(role); end
-if isfield(call.rows, 'sample_weight'), info.weights = call.rows.sample_weight(:); end
+info.weights = call.rows.sample_weight(:);
 fields = classesOf(model);
-if isempty(made.fit), return; end
-count = nargin(made.fit); if count < 0, count = 4; end
-arguments = {x, y, params, info}; before = seedDraws(model.seed);
-model.state = made.fit(arguments{1:min(count, 4)});
+fit = made.fit; if ~isempty(made.split), fit = made.split; end
+if isempty(fit), return; end
+before = seedDraws(model.seed);
+[model.state, count] = asked(fit, x, y, params, info);
 received = {}; if count > 3, received{end+1} = 'info.seed'; end
 if ~isequal(before, draws()), received{end+1} = 'rand and randn'; end
 if ~isempty(received), fields.seeded = received; end
+end
+
+function [found, count] = asked(f, varargin)
+count = nargin(f); if count < 0, count = numel(varargin); end
+found = f(varargin{1:min(count, numel(varargin))});
+end
+
+function fold = foldRows(fold)
+fold.train = num2cell(fold.train - 1);
+fold.validation = num2cell(fold.validation - 1);
 end
 
 function fields = classesOf(model)
