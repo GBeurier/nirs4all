@@ -11,10 +11,10 @@ nirs4all_explain(model, data, method = NULL, ...)
 
 \item{data}{The rows to explain, as in \code{\link[=nirs4all_predict]{nirs4all_predict()}}.}
 
-\item{method}{\code{"auto"}, \code{"linear"} (exact, when every step is affine) or \code{"permutation"} (sampled, for any model).}
+\item{method}{\code{"auto"}, \code{"linear"} (affine steps), \code{"permutation"}, \code{"kernel"}, \code{"exact"}, \code{"lime"} or \code{"occlusion"}.}
 
-\item{...}{The other options of Core, as \code{n_samples} (rows of the background), \code{background_indices} and \code{sample_indices} (from 0),
-\code{feature_names} and \code{group_ranges}.}
+\item{...}{Core options include \code{n_background} (background rows), \code{background_indices} and \code{sample_indices} (from 0),
+\code{feature_names}, \code{group_width} and \code{group_ranges}.}
 }
 \value{
 \code{attributions}, with one row for each explained sample, \code{base_values}, and the method and the rows that Core used.

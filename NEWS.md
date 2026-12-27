@@ -1,5 +1,7 @@
 # nirs4all 0.12.0
 
+Corrected the options in the help for `nirs4all_explain()` and the retraining modes in the guide.
+
 A chart step or `nirs4all_chart()` can give `renderer` a function of the chart description or the name of a host operator.
 
 An R controller can ask for the spectral axis at fit time and for sample names, groups and metadata

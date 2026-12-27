@@ -238,9 +238,9 @@ nirs4all_retrain <- function(source, data, mode = c("full", "transfer"), new_mod
 #' fitted, and no target is read.
 #' @param model The result of [nirs4all_run()], a session, or the path of a `.n4a` file.
 #' @param data The rows to explain, as in [nirs4all_predict()].
-#' @param method `"auto"`, `"linear"` (exact, when every step is affine) or `"permutation"` (sampled, for any model).
-#' @param ... The other options of Core, as `n_samples` (rows of the background), `background_indices` and `sample_indices` (from 0),
-#'   `feature_names` and `group_ranges`.
+#' @param method `"auto"`, `"linear"` (affine steps), `"permutation"`, `"kernel"`, `"exact"`, `"lime"` or `"occlusion"`.
+#' @param ... Core options include `n_background` (background rows), `background_indices` and `sample_indices` (from 0),
+#'   `feature_names`, `group_width` and `group_ranges`.
 #' @return `attributions`, with one row for each explained sample, `base_values`, and the method and the rows that Core used.
 #' @export
 nirs4all_explain <- function(model, data, method = NULL, ...) {

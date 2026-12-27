@@ -101,6 +101,6 @@ in the same way, as `python:sklearn.linear_model.Ridge`, with `NIRS4ALL_HOST_PYT
 
 ## Limits
 
-- No model of R goes on with the training of a fitted one, as `nirs4all.retrain(mode="finetune")` does for the networks of Python.
+- `nirs4all_retrain()` trains the whole recipe again or fits a new last model. It cannot continue from fitted weights.
 - R writes no ONNX file: a `.n4a` file is for the SDKs of the ecosystem.
 - The model files with R operators need R to predict. Those that have only operators of Methods do not.
