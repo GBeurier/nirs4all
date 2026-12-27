@@ -51,7 +51,7 @@
 #' \dontrun{
 #' X <- matrix(rnorm(300), 30)
 #' y <- X[, 1] - X[, 2]
-#' result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y), save_artifacts = FALSE)
+#' result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y))
 #' X_new <- matrix(rnorm(200), 20)
 #' new <- list(X = X_new, y = X_new[, 1] - X_new[, 2], sample_ids = 101:120)
 #' calibration <- nirs4all_calibrate(result, new, coverages = 0.8)

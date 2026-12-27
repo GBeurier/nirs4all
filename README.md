@@ -41,8 +41,25 @@ nirs4all_export(result, "model.n4a")
 nirs4all_predict("model.n4a", X[1:3, ])$y_pred
 ```
 
-Python, JavaScript, Octave and the command line read `model.n4a` too. A run also goes in the folder
-`workspace`, unless `save_artifacts = FALSE`.
+Python, JavaScript, Octave and the command line read `model.n4a` too. A run stays in memory.
+`nirs4all_set_active_workspace("workspace")`, or `workspace_path = "workspace"` in a call, keeps the runs in this folder.
+
+## Read data and choose the folds
+
+`nirs4all_dataset()` takes a matrix, a file, a folder or a configuration. The folds have names that every language knows:
+`kfold`, `stratified_kfold`, `group_kfold`, `leave_one_out`, `leave_one_group_out` and `shuffle_split`.
+
+```r
+file <- tempfile(fileext = ".csv")
+write.csv(data.frame(X, protein = y, check.names = FALSE), file, row.names = FALSE)
+corn <- nirs4all_dataset(file, target = "protein")
+corn
+
+data <- nirs4all_dataset(X, y, metadata = list(plot = rep(1:20, each = 2)), groups = "plot")
+by_plot <- nirs4all_run(list(list(split = "group_kfold", params = list(n_splits = 4)),
+  list(model = nirs4all_operator("n4m:models.pls.pls_regression", n_components = 2))), data)
+nirs4all_results(by_plot, "summary", by = "model_name")
+```
 
 ## Compare variants and search parameters
 
@@ -57,7 +74,7 @@ nirs4all_results(compared, "top", n = 2)
 # Ten trials of the penalty of a ridge.
 found <- nirs4all_run(list(folds, list(model = nirs4all_operator("n4m:models.regularized.ridge", alpha = 1))), list(X = X, y = y),
   tuning = list(n_trials = 10, seed = 3, space = list(model.alpha = list(type = "float", low = 0.01, high = 10, log = TRUE))))
-found$run$searches[[1]]$best_params
+found$run$searches[[1]]$params
 ```
 
 ## Models of R packages, and your functions
@@ -85,6 +102,9 @@ nirs4all_predict("own.n4a", X[1:3, ])$y_pred
 The file keeps the fitted model as R bytes, which another R process reads with the same packages installed.
 Open only a file that you trust.
 
+Your filter and your folds are functions too: `nirs4all_controller(keep = )` under `exclude`, and
+`nirs4all_controller(split = )` under `split`.
+
 ## Classes, intervals and explanations
 
 ```r
@@ -103,8 +123,7 @@ nirs4all_explain(result, X[1:3, ])$attributions[[1]]
 
 ## Versions
 
-Version 0.12 works with the series 0.11 of Core, 1.11 of Methods, 0.6 of `nirs4allformats` and 0.8 of
-`nirs4allio`. A new series of one of them is a decision written in [NEWS](NEWS.md). See the
+Version 0.12 works with the series 0.11 of Core and 1.11 of Methods. A new series of one of them is a decision written in [NEWS](NEWS.md). See the
 [version policy](https://github.com/GBeurier/nirs4all-ecosystem/blob/main/docs/contracts/release/VERSION_CONSTRAINTS.md).
 
 ## License

@@ -16,7 +16,7 @@
 | Write a recipe | `nirs4all_operator()`, `nirs4all_controller()`, `nirs4all_recipes()`, `nirs4all_torch()` |
 | See its variants | `nirs4all_expand_recipe()`, `nirs4all_generate_variants()`, `nirs4all_get_keyword_registry()` |
 | Read the scores | `nirs4all_results()`, `nirs4all_chart()` |
-| Use a model | `nirs4all_model()`, `nirs4all_predict()`, `nirs4all_export()`, `nirs4all_load_model()`, `nirs4all_inspect_n4a()` |
+| Use a model | `nirs4all_model()`, `nirs4all_predict()`, `nirs4all_transform()`, `nirs4all_export()`, `nirs4all_load_model()`, `nirs4all_inspect_n4a()` |
 | Understand it | `nirs4all_explain()`, `nirs4all_trained_on()`, `nirs4all_training_columns()` |
 | Intervals | `nirs4all_calibrate()`, `nirs4all_predict_calibrated()`, `nirs4all_conformal_metrics()` |
 | Robustness | `nirs4all_robustness()`, `nirs4all_robustness_report()`, `nirs4all_change_spectra()` |
@@ -39,14 +39,21 @@ plots <- data.frame(plant = rep(1:12, each = 3), site = rep(c("north", "south"),
 
 # The three scans of a plant stay in the same fold.
 data <- nirs4all_dataset(X, y, sample_ids = sprintf("scan%02d", 1:36), metadata = plots, repetition = "plant")
-folds <- list(split = "n4m:splitters.spxy_g_fold", params = list(n_splits = 3))
-result <- nirs4all_run(list(folds, list(model = nirs4all_operator("stats::lm"))), data, save_artifacts = FALSE)
+folds <- list(split = "kfold", params = list(n_splits = 3))
+result <- nirs4all_run(list(folds, list(model = nirs4all_operator("stats::lm"))), data)
 nirs4all_predict(result, X[1:2, 4:1])
 ```
 
-The objects that `nirs4allformats` reads, and the paths of the files of instruments, are datasets too:
-`nirs4all_run(recipe, nirs4all_dataset("spectra.jdx", target = "protein"))`. For a folder of
-files, assemble it with `nirs4allio` and give its record.
+Files are datasets too: `nirs4all_dataset("spectra.jdx", target = "protein")`, a folder with files such as `Xtrain.csv` and
+`Ytrain.csv`, a configuration `"corn.yaml"`, or the same as a list, `list(train_x = "X.csv", train_y = "y.csv")`. Core reads
+them as for every language.
+
+## Folds
+
+`list(split = "kfold", params = list(n_splits = 5, shuffle = TRUE))` works without any package. The other words are
+`stratified_kfold`, `group_kfold`, `leave_one_out`, `leave_one_group_out` and `shuffle_split`. The rows of a group and the scans of a
+sample stay together. A seed is `random_state`, or the one of the run. See
+[Datasets and folds](https://github.com/GBeurier/nirs4all-core/blob/main/docs/datasets_and_folds.md).
 
 ## Your own operators
 
@@ -62,7 +69,15 @@ ridge <- nirs4all_controller(
 data <- nirs4all_dataset(X, y, metadata = data.frame(w = rep(1:2, 18)))
 folds <- list(split = "n4m:splitters.spxy_fold", params = list(n_splits = 3))
 recipe <- list(folds, list(preprocessing = centre), list(model = ridge, fit_inputs = list(sample_weight = "w")))
-nirs4all_run(recipe, data, save_artifacts = FALSE)
+nirs4all_run(recipe, data)
+```
+
+A filter has `keep`, which says for each row whether it stays, and `split` gives the folds:
+
+```r
+dry <- nirs4all_controller(keep = function(metadata) metadata$w == 1)
+thirds <- nirs4all_controller(split = function(X) split(seq_len(nrow(X)), rep(1:3, length.out = nrow(X))))
+nirs4all_run(list(list(exclude = dry), thirds, list(model = nirs4all_operator("stats::lm"))), data)
 ```
 
 A model that holds a pointer to memory of another library must give its bytes, as `nirs4all_torch()` does: the
@@ -77,6 +92,6 @@ in the same way, as `py:sklearn.linear_model.Ridge`, with `NIRS4ALL_HOST_PYTHON`
 
 ## Limits
 
-- The recipe language has no plain K-fold: use a splitter of Methods, or your own `folds` in the dataset.
-- The splitters, filters and augmentations of a recipe are those of Methods. R gives models and transformations.
+- No model of R goes on with the training of a fitted one, as `nirs4all.retrain(mode="finetune")` does for the networks of Python.
+- R writes no ONNX file: a `.n4a` file is for the SDKs of the ecosystem.
 - The model files with R operators need R to predict. Those that have only operators of Methods do not.
