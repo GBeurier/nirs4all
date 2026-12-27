@@ -75,6 +75,33 @@ def test_partitions_of_a_folder_and_of_arrays(tmp_path):
         np.testing.assert_allclose(dataset.y({"partition": "train"}).ravel(), y[:8])
 
 
+@pytest.mark.parametrize("name, rows, first", [("regression", (131, 60), (15.56, 27.53)), ("multi", (131, 60), (15.56, 27.53)), ("binary", (138, 91), (0, 0))])
+def test_the_examples_without_a_header_keep_their_first_sample(name, rows, first):
+    folder = Path(nirs4all.__file__).parents[1] / "examples" / "sample_data"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        dataset = DatasetConfigs(str(folder / f"{name}.yaml")).get_dataset_at(0)
+    targets = [dataset.y({"partition": part}).ravel() for part in ("train", "test")]
+    assert tuple(map(len, targets)) == rows and tuple(target[0] for target in targets) == first
+    with pytest.warns(UserWarning) as said:  # Without the declaration, the first sample names the bands.
+        DatasetConfigs(str(folder / name)).get_dataset_at(0)
+    assert ["sample is lost" in str(warning.message) for warning in said] == [True]
+    assert Path(said[0].filename).name == "config.py"
+
+
+def test_the_metadata_of_the_validation_stay_on_its_rows(tmp_path):
+    config = {}
+    for part, rows in (("train", 3), ("val", 2), ("test", 2)):
+        pd.DataFrame(np.arange(rows * 2.0).reshape(rows, 2), columns=BANDS[:2]).to_csv(tmp_path / f"{part}.csv", sep=";", index=False)
+        config |= {f"{part}_x": str(tmp_path / f"{part}.csv"), f"{part}_y": np.arange(rows) + 0.5}
+    pd.DataFrame({"batch": ["b1", "b2"]}).to_csv(tmp_path / "val_group.csv", sep=";", index=False)
+    config["val_group"] = str(tmp_path / "val_group.csv")
+    for made in (DatasetConfigs(config), DatasetConfigs.from_io(config)):
+        dataset = made.get_dataset_at(0)
+        assert dataset.metadata_column("batch", {"partition": "val"}).tolist() == ["b1", "b2"]
+        assert [dataset.metadata_column("batch", {"partition": part}).tolist() for part in ("train", "test")] == [[None] * 3, [None] * 2]
+
+
 def test_a_list_gives_several_datasets_and_from_io_reads_it_as_one(tmp_path, files):
     memory = SpectroDataset("memory")
     memory.add_samples(np.ones((2, 3)))
@@ -148,6 +175,8 @@ def test_datasets_of_one_name_keep_their_own_settings(files):
     pair = DatasetConfigs([{**files, "name": "wheat", "repetition": "sample_id"}, {**files, "name": "wheat", "task_type": "multiclass"}])
     first, second = pair.get_datasets()
     assert (first.name, second.name) == ("wheat", "wheat") and (first.repetition, second.repetition) == ("sample_id", None) and second.is_classification
+    first, second = (pair.get_dataset(*entry) for entry in pair.configs)
+    assert (first.repetition, second.repetition) == ("sample_id", None) and second.is_classification and not first.is_classification
 
 
 # What the SDK says

@@ -7,8 +7,10 @@ the classes or the unit of the bands, are those of `nirs4all_io`.
 
 from __future__ import annotations
 
+import operator
+import re
 import warnings
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Literal
 
 import nirs4all_io as nio
@@ -25,6 +27,26 @@ Selector = Mapping[str, Any]
 #: What a user declared about the rows of a dataset, as `nirs4all_io.dataset_item` reads it, and the matrix of each source.
 Rows = tuple[dict[str, Any], list[np.ndarray]]
 _TASKS = {"regression": TaskType.REGRESSION, "binary": TaskType.BINARY_CLASSIFICATION, "multiclass": TaskType.MULTICLASS_CLASSIFICATION}
+
+
+_COMPARISONS = {">": operator.gt, ">=": operator.ge, "<": operator.lt, "<=": operator.le, "==": operator.eq, "=": operator.eq, "!=": operator.ne, "<>": operator.ne}
+_NUMBER = r"\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*"
+
+
+def _condition(wanted: Any) -> Callable[[Any], bool] | None:
+    """What a condition as `"> 0.5"`, `"0.3..0.7"`, `"0.3.."` or a function says of one value, or None for a value."""
+    if callable(wanted):
+        return lambda cell: bool(wanted(cell))
+    if not isinstance(wanted, str):
+        return None
+    if match := re.fullmatch(rf"\s*([<>=!]=?|<>){_NUMBER}", wanted):
+        sign, number = match.groups()
+        compare = _COMPARISONS.get(sign)
+        return compare and (lambda cell: bool(compare(cell, float(number))))
+    if (match := re.fullmatch(rf"(?:{_NUMBER})?\.\.(?:{_NUMBER})?", wanted)) and any(match.groups()):
+        low, high = match.groups()
+        return lambda cell: (low is None or cell >= float(low)) and (high is None or cell <= float(high))
+    return None
 
 
 def matrices_of(data: Any) -> list[np.ndarray]:
@@ -50,7 +72,9 @@ class SpectroDataset:
     The number of a row is its place in that order, and its sample id when the user gives none.
 
     A selector names the rows to read: `{"partition": "train"}`, `{"sample": [0, 4]}`, or a metadata column or a tag with
-    a value or a list of values, as `{"site": ["A", "B"]}`. Several entries select the rows that match all of them.
+    a value or a list of values, as `{"site": ["A", "B"]}`. A column of numbers also takes `"> 0.5"` and `"0.3..0.7"`, with
+    both ends, `"0.3.."` or `"..0.7"`, and any column takes a function of one value. A row without a value meets no
+    condition. Several entries select the rows that match all of them.
 
     Examples:
         >>> dataset = SpectroDataset("wheat")
@@ -222,6 +246,10 @@ class SpectroDataset:
                 cells = self._metadata[key].reindex(origins)
             else:
                 raise ValueError(f"Unknown selector {key!r}. Rows are selected by 'partition', 'sample', a tag or a metadata column: {self.metadata_columns + self.tags}")
+            present = cells.notna().to_numpy()
+            if (meets := _condition(wanted)) and (callable(wanted) or all(isinstance(cell, (int, float, np.number)) for cell in cells[present])):
+                kept &= np.array([bool(there) and meets(cell) for cell, there in zip(cells, present, strict=True)], dtype=bool)
+                continue
             values = list(wanted) if isinstance(wanted, (list, tuple, set, np.ndarray)) else [wanted]
             missing = cells.isna().to_numpy() if any(value is None for value in values) else False
             kept &= cells.isin([value for value in values if value is not None]).to_numpy() | missing

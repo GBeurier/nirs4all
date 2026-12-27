@@ -65,6 +65,13 @@ to change. No other engine tries it.
 | `dataset.keep_sources(...)` | `add_samples` with the matrices of `x(concat_source=False)` that you keep |
 | `dataset.add_processed_targets(...)`, `dataset.y({"y": "scaled"})` | `{"y_processing": ...}` in the recipe. `y()` gives the values of the user, and the numbers of the classes |
 | `dataset.add_tag`, `remove_tag`, `has_tag`, `tag_info` | `dataset.set_tag(name, ids, values)`, `get_tag(name)` and `tags` |
+| `dataset.x({"partition": "train", "tag_filters": {"score": "> 0.5"}})` | The tag beside the other entries: `dataset.x({"partition": "train", "score": "> 0.5"})`. The conditions are those of 1.10, for the metadata columns too |
+| `dataset.is_multi_source()`, `dataset.num_folds` | `dataset.n_sources > 1`, `len(dataset.folds)` |
+| `Targets` of `nirs4all.data.targets`, without a dataset | `nirs4all_io.read_targets(nirs4all_io.target_cells(["b", "a", "b"]))`: the numbers 1, 0, 1, the task and a warning, or `None` |
+| `Metadata` of `nirs4all.data.metadata`, `.get([2, 0, 2])` | `dataset.metadata()` is a pandas table: `dataset.metadata().iloc[[2, 0, 2]]` |
+| `BinningCalculator.bin_continuous_targets(y, 3, "equal_width")`, `"quantile"` | `pandas.cut(y, 3, labels=False, retbins=True)`, `pandas.qcut(y, 3, labels=False, retbins=True)`: the class of each value and the edges. With equal quantiles, 1.10 took equal widths, and `qcut` stops |
+| `nirs4all.utils.header_units`: `parse_numeric_headers`, `get_x_values_and_label` | `nirs4all_io.band_positions(["852.78_nm", "860_nm"])` gives `[852.78, 860.0]`, or `None` for names that are no numbers. `dataset.header_unit()` has the unit |
+| `FitInfluencePolicy`, `resolve_fit_influence` in your own code | With `ids = pandas.Series(sample_ids)`, the weights are `1 / ids.map(ids.value_counts())`. For a model without weights, repeat the rows: `numpy.concatenate([numpy.resize(rows, ids.value_counts().max()) for rows in ids.groupby(ids).indices.values()])` |
 | `x`, `y` or `metadata` with `include_excluded` | Remove it: a dataset has no excluded rows. The step `exclude` leaves rows out of the training of a run |
 | `dataset.has_nan`, `nan_summary`, `describe()`, `content_hash()` | `np.isnan(dataset.x()).any()` and `str(dataset)`. `content_hash` has no replacement |
 | `SignalType.from_string("A")`, `SignalType.is_percent` and the like | `normalize_signal_type("A")`, and a comparison with `SignalType.REFLECTANCE_PERCENT` |
@@ -145,6 +152,15 @@ of the whole recipe.
 | `Predictions.pred_short_string(row)`, `pred_long_string(row)` | `f"{row['model_name']} {row['metric']} {row['val_score']:.4f}"` |
 | `Predictions.aggregate(y_pred, group_ids, y_true=y_true)` on your own arrays | `pandas.DataFrame({"y_pred": y_pred, "y_true": y_true}).groupby(group_ids).mean()`. For the rows of a run, `result.top(1, by_repetition="lot")` |
 | `Predictions.save_predictions_to_csv(y_true, y_pred, path)` | `pandas.DataFrame({"y_true": y_true, "y_pred": y_pred}).to_csv(path)` |
+| `Predictions()` with `add_prediction(...)` and `clear()`, for your own rows | `Predictions` reads the results of runs. Keep your own rows in a list, or in a pandas table |
+| `predictions.get_prediction_by_id(id)` | `result.filter(model_name="Ridge", fold_id="final", partition="test")`, with `branch_name` or `variant_id` when several models have this name |
+| `predictions.get_best(...)`, or `None` | `next(iter(predictions.top(1, rank_metric="rmse", score_scope="folds", dataset="wheat")), None)` |
+| `predictions.get_partitions()`, `get_folds()` | `predictions.get_unique_values("partition")`, `get_unique_values("fold_id")` |
+| `predictions.slice_after(n)` | `open_workspace(path).predictions(run_id)`: the rows of one run |
+| `predictions.set_repetition_column("lot")` | `repetition="lot"` in the dataset, or `top(3, by_repetition="lot")` for one answer |
+| `with predictions:` | Remove it. `with open_workspace(path) as workspace:` closes the files |
+| `save_artifacts=False` kept the scores and the predictions in the workspace | It writes nothing there. `pandas.DataFrame(result.filter()).to_pickle("run.pkl")` keeps the scores and the predictions of a run without its models |
+| A stored model of one source or one branch, by its `chain_id` | The workspace keeps the model of `result.best`. Write the others before you close the result: `for row in result.top(): result.export(f"{row['branch_name']}.n4a", row)` |
 | `save_workspace_predict_result`, `load_workspace_predict_result(s)` | `prediction.to_dataframe().to_csv(path)`, then `pandas.read_csv(path)`. The workspace keeps the predictions of its runs: `open_workspace(path).predictions()` |
 | `save_workspace_tuning_result`, `load_workspace_tuning_result` | Each run of a workspace keeps its searches: `open_workspace(path).experiment(run_id).view["manifest"]["run"]["searches"]`, the same list as `result.searches` |
 | `result.best_score`, `best_rmse` of a run with `engine="native"`: the validation score | The score on the test rows, NaN without test rows. `result.cv_best_score` and `result.cv_best["scores"]["val"]["rmse"]` have the validation score |
@@ -457,6 +473,9 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | Classes that are whole numbers above 2**53, such as 9007199254740993 | Write them as text: `y.astype(str)`. The predictions have the same texts |
 | `exclude` with a filter that flags every training row: one row stayed | Choose another threshold. A model needs rows |
 | Training and test files with other wavelengths | Give both files the same bands. For a file without a row of band names, declare `has_header: false` |
+| A training file in nm and a test file in cm⁻¹: read by position, with a warning | Write the bands of both in one unit: `table.columns = [f"{1e7 / float(name):.6g}" for name in table.columns]` |
+| `"bins": 1` in a `balance` of `sample_augmentation` | From 2 to 1000 intervals. Without `balance`, `"count": 2` makes two copies of each row |
+| Two files of one configuration with the same sample names in other rows: paired by position | Declare the names as the key: see [below](#files-with-their-rows-in-another-order). Names under two titles, as `id` and `code`, give a warning |
 | One targets file for both training and test rows | Give one file for each |
 | Classes that are integers above 9007199254740991, which 1.10 rounded in some places | Write them as text: `y.astype(str)` |
 | A key at the root of a recipe that nothing reads, such as `random_stat` | Correct its name (`random_state`), or remove it. 1.10 ignored it without a message |
@@ -474,11 +493,40 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | `h5py` was installed with nirs4all | MATLAB 7.3 files need it no longer. Install it if your own code imports it |
 | `train_y_filter: [6, 3]` gave the targets in this order | They keep the order of the file. Use their names |
 | `folds` in a configuration was refused | The run uses these folds |
+| `skip_rows: 1` for an Excel file, and ignored for a CSV file | `skiprows: 1`, for both |
+| An `.npy` file of 30 × 2 × 3 values gave 30 rows of six columns | One row for each sample: `np.save("x.npy", x.reshape(len(x), -1))` |
+| A MATLAB row vector in `train_x` gave one row for each value | It is one spectrum. Save a column for one value by sample: `savemat("x.mat", {"X": x.reshape(-1, 1)})` |
+| A CSV file with one field more in each row than names was read | Give the first column a title and declare `index_col: 0`, or remove the separator that ends the rows |
+| `fit_influence` in a configuration without `repetitions` gave a warning | Remove it: it never had an effect there |
 | Without `header_unit`, the names of the columns were cm⁻¹ | The unit is unknown. `wavelengths_nm()` and the steps that need wavelengths ask for `header_unit` |
 | `aggregate_outlier_threshold` was stored, and the scores used 0.95 | Another threshold than 0.95 is refused |
 | `nirs4all.data.loaders`, `parsers`, `detection`, `schema` and `serialization` | Removed. Use `DatasetConfigs`, or `nirs4all_io` for the specification |
 | `DatasetConfigSchema`, `ConfigValidator`, `ConfigNormalizer`, `normalize_config` | `nirs4all_io.to_spec(config)` gives the full specification, or an error that names the wrong value. `DatasetConfigs(config)` warns about a key without effect. On the command line: `nirs4all dataset-check --input data.yaml` |
 | `dataset.reshape_reps_to_sources(...)`, `reshape_reps_to_preprocessings(...)` | The steps `{"rep_to_sources": {"column": "plant"}}` and `{"rep_to_pp": {"column": "plant"}}` of a recipe: see {doc}`/reference/nodes/repetitions` |
+
+### Files with their rows in another order
+
+Version 1.10 paired the rows of two files by position, also when both name the samples. The run now stops when these names
+are in other rows. Give each source its `key`, and the rows are joined by the names. The names are then no features:
+
+```python
+import pandas as pd
+from nirs4all.data import DatasetConfigs
+
+names, order, y = [f"s{i}" for i in range(6)], [4, 2, 0, 5, 1, 3], [10.5, 11.2, 12.7, 13.1, 14.9, 15.3]
+nir, protein = pd.DataFrame({"id": names, "1000": range(6), "1010": range(6)}), pd.DataFrame({"id": names, "protein": y})
+nir.to_csv("nir.csv", sep=";", index=False)
+protein.iloc[order].to_csv("protein.csv", sep=";", index=False)
+dataset = DatasetConfigs({
+    "sample_index": {"by": "id", "key": "id"},
+    "sources": [
+        {"id": "nir", "role": "features", "input": "nir.csv", "key": "id"},
+        {"id": "protein", "role": "targets", "input": "protein.csv", "key": "id"},
+    ],
+}).get_dataset_at(0)
+assert dataset.x()[:, 0].tolist() == [0, 1, 2, 3, 4, 5]
+assert dataset.y().ravel().tolist() == y
+```
 
 ## Results that move without a message
 
