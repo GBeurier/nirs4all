@@ -384,6 +384,8 @@ Write `from n4m import roles` at the top of your script, then copy the middle co
 | 1.10 | 1.11 | Same values |
 | --- | --- | --- |
 | `OKLMPLS()` | `roles.KoopmanPLS(n_components=5)`; `featurizer=PolynomialFeaturizer(3)` becomes `feature_map="polynomial", degree=3`, and `RBFFeaturizer(50)` becomes `feature_map="rbf", n_random_features=50` | no: the dynamics of the old class pulled the wrong way, and it could predict worse than a PLS |
+| `IdentityFeaturizer()` as a step of a `Pipeline` | `FunctionTransformer()`, from `sklearn.preprocessing` | yes |
+| `PolynomialFeaturizer(degree=2)` as a step of a `Pipeline` | `make_union(FunctionTransformer(), FunctionTransformer(np.square))`, with `make_union` from `sklearn.pipeline`: `X` and `X**2` side by side | yes |
 | `RBFFeaturizer(20)` as a step | `RBFSampler(n_components=20)`, from `sklearn.kernel_approximation` | no: other draws |
 | `StandardNormalVariate()`, `SNV()`, `MethodsSNV()` | `roles.SNV()` | yes |
 | `SavitzkyGolay()` | `roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")` | yes |
@@ -825,7 +827,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | A PyTorch classifier without `loss` | balanced accuracy 0.52 | 0.86 | It learned the class number as a quantity |
 | Folds that repeat the validation rows, such as `RepeatedStratifiedKFold`, for classes | balanced accuracy 0.396 | 0.380 | The average of the folds was a vote. It is now the class of the mean probability |
 | A `Pipeline` with your own model, whose `fit` or `predict` has an argument `groups`, `metadata` or `sample_ids` | nothing given | those of the rows | The model reads them, as it does without a `Pipeline` |
-| Your own operator with an argument `groups`, `metadata` or `sample_ids` in its `transform`, or inside a `ColumnTransformer`, a search or a stack of scikit-learn | nothing given | those of the rows, or a refusal where scikit-learn cannot give them | Where it is refused, write the operator as a step, and tune with `finetune_params` in place of `GridSearchCV` |
+| Your own operator with an argument `groups`, `metadata` or `sample_ids` in its `transform`, or inside a `ColumnTransformer`, a search or a stack of scikit-learn | nothing given | those of the rows, or a refusal where scikit-learn cannot give them | Where it is refused, write the operator as a step, and tune with `finetune_params` in place of `GridSearchCV`. A dataset without groups and metadata gives none, and the result is that of 1.10 |
 | `{"model": Ridge(), "params": {"alpha": 500}}` | 0.283 | 3.186 | `params` had no effect beside an object. It now sets the parameters |
 | `retrain(..., mode="full")` of a search over two values of `alpha` | the winner of the first run | the winner on the new rows | The recipe runs again, with its search. For the first winner, give its parameters in a recipe |
 | A class in the test rows that no training row has, with `MultimodalClassifier` | refused | an error in the test score | A warning names the class |
