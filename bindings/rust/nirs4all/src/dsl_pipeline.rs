@@ -765,7 +765,8 @@ pub(super) fn run_dsl_pipeline(
     crate::written_recipe::place(written, &mut fields)?;
     let first = &record["retrain_of"];
     if let Some(folds) = first.pointer("/training_outcome/effective_plan/fold_set") {
-        let first = first_rows(folds.clone(), super::content_of(first), dataset);
+        let known = &first["training_outcome"]["effective_plan"]["campaign"]["metadata"];
+        let first = first_rows(folds, known, dataset);
         fields.insert(FIRST_ROWS.into(), first);
     }
     run_dsl_fields(dataset, fields.into(), source_id, library, run_id)
@@ -1314,6 +1315,7 @@ fn fit_dsl_fields(
     let known = known.filter(|_| unchanged && repetitions.is_none() && series.is_none());
     let known = known.and_then(|audit| audit.get("dataset_content_identity"));
     let identity = super::training_dataset::identity(written, known);
+    let unnamed = unnamed_rows(&features.dataset);
     let units = input.aggregate.map(|by| by.units(&features.dataset));
     let units = units.transpose()?;
     warnings.extend(units.as_ref().and_then(super::dsl_aggregation::unnamed));
@@ -1527,6 +1529,7 @@ fn fit_dsl_fields(
     let metadata = &mut request.campaign.metadata;
     metadata.insert("raw_source_schema".into(), schema);
     metadata.extend(identity);
+    metadata.insert(NUMBERED.into(), json!(unnamed));
     if undeclared {
         metadata.insert(LEARNED_TASK.into(), json!(task));
     }

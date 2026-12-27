@@ -9,7 +9,7 @@ use dag_ml_core::{
     FoldAssignment, FoldSet, HeldOutRows, UnplacedRows, ValidationRows,
 };
 use nirs4all_io_core::fold_rows::{declared_folds, hold_out, leave_out_folds};
-use nirs4all_io_core::public_dataset::is_row_number;
+use nirs4all_io_core::public_dataset::{unnamed_rows, NUMBERED};
 use nirs4all_io_core::training_record::{leave_out_partition, partitions, rename_partition};
 #[cfg(not(target_arch = "wasm32"))]
 use nirs4all_io_crate::materialize::{fold_file_format, parse_fold_file};
@@ -174,7 +174,7 @@ pub(crate) fn recipe_for_rows(
             let known = folds.keep_known_rows(&rows_of(rows, &[]));
             let known = known.and_then(|_| match first["same"] {
                 Value::Bool(true) => Ok(()),
-                _ => check_same_samples(&folds, &first["folds"], rows),
+                _ => check_same_samples(&folds, first, rows),
             });
             match known {
                 Ok(()) => return Ok((recipe.clone(), None)),
@@ -191,32 +191,41 @@ pub(crate) fn recipe_for_rows(
     Ok((json!(left), warning))
 }
 
-/// What a new training on `dataset` has to know of the first one: its folds, and whether it had the
-/// `same` dataset, by its `content`.
-pub(crate) fn first_rows(folds: Value, content: Option<&Value>, dataset: &Value) -> Value {
+/// What a new training on `dataset` has to know of the first one: its folds, whether it had the
+/// `same` dataset, and which of its names nobody gave. `known` is the metadata of its campaign.
+pub(crate) fn first_rows(folds: &Value, known: &Value, dataset: &Value) -> Value {
     let given = super::training_dataset::identity(dataset, None);
-    let same = given.is_some_and(|(_, given)| content == Some(&given));
-    json!({"folds": folds, "same": same})
+    let same = given.is_some_and(|(key, given)| known[key] == given);
+    json!({"folds": folds, "same": same, NUMBERED: known[NUMBERED]})
 }
 
-/// Refuse rows that are not the samples that the listed folds had in the training whose fold set is
-/// `first`: a fold lists numbers of rows. A sample is known by its name, else by its group, else by its
-/// origin: the name of a sample can be the one of another group. The number of a row is no name.
+/// Refuse rows that are not the samples that the listed folds had in the `first` training: a fold
+/// lists numbers of rows. A sample is known by its name, else by its group, else by its origin: the
+/// name of a sample can be the one of another group. A name that nobody gave says nothing.
 fn check_same_samples(listed: &DslListedFolds, first: &Value, rows: &Value) -> Result<(), String> {
+    let unnamed = first[NUMBERED].as_array().into_iter().flatten();
+    let unnamed = unnamed.filter_map(Value::as_str).collect::<BTreeSet<_>>();
+    let numbers = unnamed_rows(rows);
+    let first = &first["folds"];
     let text = |value: &Value| match value {
         Value::String(text) => text.clone(),
         value => value.to_string(),
     };
-    let named = |name: &Value| {
-        let name = Some(name).filter(|name| !name.is_null()).map(text);
-        name.filter(|name| !is_row_number(name))
-    };
+    let given = |name: &Value| Some(name).filter(|name| !name.is_null()).map(text);
     let groups = &first["sample_groups"];
     // The samples, then their groups, which are their origins in a training without groups.
     let names = |ids: &Value| {
-        let ids = || ids.as_array().into_iter().flatten();
-        let group = |id: &Value| named(&groups[id.as_str().unwrap_or_default()]);
-        let samples = ids().filter_map(named).collect::<BTreeSet<_>>();
+        let ids = || {
+            ids.as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+        };
+        let named = |id: &&str| !unnamed.contains(id);
+        // Without a group and an origin, the group of a row is its own name.
+        let group = |id: &str| given(&groups[id]).filter(|group| named(&id) || group != id);
+        let samples = ids().filter(named).map(String::from);
+        let samples = samples.collect::<BTreeSet<_>>();
         [samples, ids().filter_map(group).collect()]
     };
     let all = names(&first["sample_ids"]);
@@ -235,19 +244,24 @@ fn check_same_samples(listed: &DslListedFolds, first: &Value, rows: &Value) -> R
         _ => return Err("the first training has other folds than the listed ones".into()),
     }
     let data = &rows["dataset"];
-    let columns = [
-        (0, &data["sample_ids"]),
-        (1, &data["groups"]["values"]),
-        (1, &rows["origin_ids"]),
-        (0, &rows["origin_ids"]),
-    ];
+    let named =
+        |column: &Value, row: usize| given(&column[row]).filter(|name| !numbers.contains(name));
+    let names_at = |row: usize| {
+        let origin = named(&rows["origin_ids"], row);
+        [
+            (0, named(&data["sample_ids"], row)),
+            (1, given(&data["groups"]["values"][row])),
+            (1, origin.clone()),
+            (0, origin),
+        ]
+    };
     let (mut unnamed, mut moved, mut other) = (0, false, BTreeSet::new());
     for (numbers, part) in &places {
         for number in *numbers {
             let row = usize::try_from(*number).unwrap_or(usize::MAX);
-            let now = columns.iter();
-            let now = now.filter_map(|(kind, column)| Some((*kind, named(&column[row])?)));
-            let now = now.collect::<Vec<_>>();
+            let now = names_at(row).into_iter();
+            let now = now.filter_map(|(kind, name)| Some((kind, name?)));
+            let now = now.collect::<Vec<(usize, _)>>();
             let known = now.iter().find(|(kind, name)| all[*kind].contains(name));
             match (now.first(), part, known) {
                 (None, ..) => unnamed += 1,

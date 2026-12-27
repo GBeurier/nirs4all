@@ -12,6 +12,7 @@ use dag_ml_core::generation::{
     GenerationChoice, GenerationDimension, GenerationParamOverride, GenerationStrategy,
 };
 use dag_ml_core::{BundleId, NodeId, RunId, TrainingRequest};
+use nirs4all_io_core::public_dataset as io;
 
 use crate::io_training::{
     canonical_pls_training_request, train_dataset_package_methods_archive_v2, CanonicalPlsProfile,
@@ -89,6 +90,12 @@ pub fn dense_regression_training_request(
             .campaign
             .metadata
             .insert("raw_source_schema".into(), schema.clone());
+    }
+    let mut audits = dataset.audits.iter();
+    if let Some(record) = audits.find_map(|audit| audit.get("owner_dataset_record")) {
+        let unnamed = json!(io::unnamed_rows(record));
+        let metadata = &mut request.campaign.metadata;
+        metadata.insert(io::NUMBERED.into(), unnamed);
     }
     let input_sample_ids = if let Some(ids) = dataset
         .audits

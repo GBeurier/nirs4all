@@ -17,7 +17,7 @@ use crate::n4a_file::open_n4a_file;
 use crate::n4a_owner_native::recipe_record;
 use crate::pipeline_workflow::dsl_repetitions::one_row_per_sample;
 use crate::pipeline_workflow::dsl_sources::{new_rows, with_unread};
-use crate::pipeline_workflow::{content_of, FittedPipeline};
+use crate::pipeline_workflow::{content_of, unnamed_of_plan, FittedPipeline};
 
 /// Calibrate the model of a run on the rows of `dataset`, or apply `calibration` to them.
 #[derive(Deserialize)]
@@ -107,7 +107,10 @@ impl ModelCalibration {
         let part = self.partition.as_ref();
         let rows = points.rows(&record, part, &mut options, &[])?.rows;
         let trained = training_samples(pipeline.package());
-        if let Some(known) = known_samples(trained, rows.names(), rows.is_of(content_of(model))) {
+        let unnamed = unnamed_of_plan(&pipeline.package().effective_plan);
+        let same = rows.is_of(content_of(model));
+        let numbers = &rows.numbered_rows;
+        if let Some(known) = known_samples(trained, unnamed, rows.names(), numbers, same) {
             know_units(&mut options, &record, &known);
             let ids = options.training_ids.get_or_insert_with(BTreeSet::new);
             ids.extend(known);
@@ -195,29 +198,24 @@ pub(crate) fn training_samples(package: &PortablePredictorPackage) -> BTreeSet<S
 }
 
 /// The samples of `trained` that the `names` of other rows can be compared with, or `None` when
-/// nobody can know whether the model has seen these rows. A row without a name has its number,
-/// as `s0`, which is the same row in the `same` dataset alone. Release 1.10 wrote the content hash
-/// of the dataset before it, `<hash>.s0`. Another name that is in both is one sample everywhere.
+/// nobody can know whether the model has seen these rows. `unnamed` are the names of the training
+/// that nobody gave, and `numbers` those of the rows: they are the same rows in the `same` dataset
+/// alone. Another name that is in both is one sample everywhere. A model of release 1.10 has no
+/// `unnamed`: a name in both is the same sample, and other names prove nothing.
 pub(crate) fn known_samples<'a>(
     mut trained: BTreeSet<String>,
+    unnamed: Option<BTreeSet<String>>,
     mut names: impl Iterator<Item = &'a String> + Clone,
+    numbers: &BTreeSet<String>,
     same: bool,
 ) -> Option<BTreeSet<String>> {
-    // The rows apart of a search have their part before the number: `score:s0`.
-    let numbered = |name: &String| io::is_row_number(name.rsplit(':').next().unwrap_or(name));
-    let hashed = |name: &String| {
-        let parts = name.rsplit_once('.');
-        parts.is_some_and(|(before, number)| {
-            let hash = before.rsplit('.').next().unwrap_or(before);
-            let hex = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
-            hex && io::is_row_number(number)
-        })
-    };
-    let number = |name: &String| numbered(name) || hashed(name);
-    if same || !trained.iter().any(number) && !names.clone().any(number) {
+    let is_unnamed = |name: &String| unnamed.as_ref().is_none_or(|all| all.contains(name));
+    let every = !trained.iter().any(is_unnamed) && !names.clone().any(|n| numbers.contains(n));
+    if same || every {
         return Some(trained);
     }
-    trained.retain(|name| !numbered(name));
+    let unnamed = unnamed.unwrap_or_default();
+    trained.retain(|name| !unnamed.contains(name) && !numbers.contains(name));
     names.any(|name| trained.contains(name)).then_some(trained)
 }
 
@@ -283,6 +281,9 @@ pub(crate) struct Points {
     /// The content identity of the dataset of the rows, see [`known_samples`].
     #[serde(skip)]
     pub dataset: Option<Value>,
+    /// The names of this dataset that nobody gave.
+    #[serde(skip)]
+    pub numbered_rows: BTreeSet<String>,
 }
 
 impl Points {
@@ -318,6 +319,7 @@ impl Points {
         let mut points = Self {
             target_names: Some(names(&block["target_names"])),
             warnings,
+            numbered_rows: io::unnamed_rows(&record),
             ..Self::default()
         };
         points.sample_ids = names(&block["sample_ids"]);
@@ -379,6 +381,7 @@ impl Points {
         let (mut at, mut rows) = (Vec::new(), ConformalRows::default());
         rows.warnings.clone_from(&self.warnings);
         rows.dataset.clone_from(&self.dataset);
+        rows.numbered_rows.clone_from(&self.numbered_rows);
         let mut seen = Vec::new();
         for (place, (name, values)) in self.sample_ids.iter().zip(&self.values).enumerate() {
             let row = labelled.place.get(name.as_str()).copied();
@@ -467,6 +470,7 @@ impl Observed {
             rows: ConformalRows {
                 warnings: Vec::new(),
                 dataset: rows.dataset.clone(),
+                numbered_rows: rows.numbered_rows.clone(),
                 sample_ids: part(&rows.sample_ids, at),
                 predictions: part(&rows.predictions, at),
                 truth: rows.truth.as_ref().map(|cells| part(cells, at)),
