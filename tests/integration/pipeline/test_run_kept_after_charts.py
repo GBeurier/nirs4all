@@ -51,3 +51,10 @@ def test_transformer_is_stored(name: str, tmp_path: Path) -> None:
         row, = (row for row in result.predictions.filter_predictions(partition="test") if row["fold_id"] == "final")
         archive = result.export(tmp_path / "model.n4a")
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, X[45:]).y_pred), np.ravel(row["y_pred"]), atol=1e-6)
+
+
+@pytest.mark.parametrize("step", ["chart_2d", "chart_3d"])
+def test_spectra_chart_with_two_targets(step: str, tmp_path: Path) -> None:
+    with nirs4all.run([step, KFold(3), PLSRegression(2)], (X, Y, {"train": 45}), save_charts=True, workspace_path=tmp_path / "ws", verbose=0) as result:
+        _check(result)
+    assert [path for path in (tmp_path / "ws").rglob("*") if path.suffix in {".png", ".svg"} and path.stat().st_size]

@@ -104,10 +104,11 @@ def run_on_core(
         logger.info(notice)
     result.artifacts_path = workspace
     for run in runs:
-        try:
-            _draw(run, workspace, visible)
-        except OSError as error:  # The run is complete without its pictures.
-            warnings.warn(f"The charts are not written: {error}", UserWarning, stacklevel=3)
+        for number, step in enumerate(run._record.get("charts", []), start=1):
+            try:
+                _draw(run, number, step, workspace, visible)
+            except Exception as error:  # The run is complete without this picture.
+                warnings.warn(f"The chart `{step['keyword']}` (number {number}) is not drawn: {error}", UserWarning, stacklevel=3)
     return result
 
 
@@ -116,22 +117,21 @@ def _folder(run: NativePipeline) -> str:
     return str(run._record["results"]["manifest"]["run_id"]).replace(":", "-")
 
 
-def _draw(run: NativePipeline, workspace: Path | None, visible: bool) -> None:
-    """Draw the chart steps of a recipe in `charts/<run>/` of the workspace, and in windows when they are visible."""
+def _draw(run: NativePipeline, number: int, step: Mapping[str, Any], workspace: Path | None, visible: bool) -> None:
+    """Draw one chart step of a recipe in `charts/<run>/` of the workspace, and in a window when it is visible."""
     from nirs4all.visualization.core_charts import Chart
     from nirs4all.visualization.display import keep_or_close_figures
 
-    for number, step in enumerate(run._record.get("charts", []), start=1):
-        keyword, picture = step["keyword"], Chart(step["description"])
-        file = None if workspace is None else Path(workspace) / "charts" / _folder(run) / f"{number:02d}_{keyword}.png"
-        if visible or "3d" in keyword:  # Core has no drawing in three dimensions.
-            figure = picture.figure(projection="3d" if "3d" in keyword else None)
-            if file is not None:
-                file.parent.mkdir(parents=True, exist_ok=True)
-                figure.savefig(file, dpi=150, bbox_inches="tight")
-            keep_or_close_figures(figure, visible=visible, figure_refs=[])
-        elif file is not None:
-            picture.save(file)
+    keyword, picture = step["keyword"], Chart(step["description"])
+    file = None if workspace is None else Path(workspace) / "charts" / _folder(run) / f"{number:02d}_{keyword}.png"
+    if visible or "3d" in keyword:  # Core has no drawing in three dimensions.
+        figure = picture.figure(projection="3d" if "3d" in keyword else None)
+        if file is not None:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            figure.savefig(file, dpi=150, bbox_inches="tight")
+        keep_or_close_figures(figure, visible=visible, figure_refs=[])
+    elif file is not None:
+        picture.save(file)
 
 
 def _as_written(pipeline: Any, named: bool) -> Any:

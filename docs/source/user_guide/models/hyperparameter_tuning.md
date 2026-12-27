@@ -122,13 +122,12 @@ print(f"Best score: {result.best_score:.4f}")
 | `random` | Random sampling | Quick baseline, large spaces |
 | `tpe` | Tree-Parzen Estimator (Bayesian) | Medium to large spaces (default) |
 | `cmaes` | CMA Evolution Strategy (needs `pip install cmaes`) | Continuous parameters |
-| `auto` | Automatic selection based on parameter types | When unsure |
+| `auto` | `tpe`. With `engine: optuna`, `grid` when every parameter is a list | When unsure |
 
 Optuna's explicit `grid` accepts categorical choices and finite linear
 integer ranges. For example, `("int", 1, 3)` visits the same choices as
 `[1, 2, 3]`. List the desired values for continuous or log-spaced axes.
-Use `auto` to let the SDK choose TPE for ranges. Optuna materializes the
-Cartesian product up front, even if the trial budget stops the search early.
+Optuna builds the complete grid first, even if the trial budget stops the search early.
 When `n_trials` is smaller than the grid, a warning gives both numbers.
 
 ### Pruning

@@ -44,7 +44,7 @@ class PreprocPCAEvaluator:
             components=self.r_components,
             neighbors=self.knn,
         )
-        names = {"preprocessing": "preproc", "explained_raw": "evr_raw", "explained_preprocessed": "evr_pre"}
+        names = {"preprocessing": "preproc", "explained_raw": "evr_raw", "explained_preprocessed": "evr_pre", "components": "r_used"}
         self.df_ = pd.DataFrame(self._comparison["measures"]).rename(columns=names)
         rows = self._comparison["distances"]
         raw = {tuple(row["datasets"]): row for row in rows if row["preprocessing"] is None}
