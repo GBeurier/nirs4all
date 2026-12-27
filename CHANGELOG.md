@@ -265,6 +265,12 @@
   block, without a word. `fit_inputs: {"blocks": [...]}` still gives other blocks.
 - `variation_scope` of `sample_augmentation` applies to every augmenter, also to one without this parameter, such as
   a linear drift, and to an operator of a host library. The step was refused, even with `sample`.
+- An operator of a host library that writes its own `variation_scope` keeps it. The step decided, or its absence: a
+  Python `Shift(variation_scope="sample")` made one draw for all the rows.
+- A model with a step fitted against a second source (`target_source`) no longer predicts from this source. A dataset
+  that held it alone was read as the predictors, without a word. The refusal names the source that the model reads and
+  those of the dataset. One source without a name is still accepted. `reference` of the configuration, also in the
+  `.n4a` file, is the name of the second source.
 - A transform of several blocks, such as OnPLS, that reads each source alone now says to write
   `{"merge": {"sources": "concat"}}` before it.
 - A transfer on a file of several sources predicts. It stopped with `facet mismatch`.

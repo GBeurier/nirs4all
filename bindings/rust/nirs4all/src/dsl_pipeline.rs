@@ -29,7 +29,7 @@ use super::dsl_rows::{
     rows_of, unplaced_rows, EXCLUDED_ROWS,
 };
 use super::dsl_series::{has_series, summarized};
-use super::dsl_sources::{beside_reference, Features, LACKED};
+use super::dsl_sources::{paired_sources, Features, LACKED, REFERENCE};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -1000,12 +1000,12 @@ fn fit_dsl_fields(
         );
     }
     manifest.methods.extend(hosted.into_values());
-    let beside = needs
-        .target_source
-        .as_ref()
-        .filter(|_| source_id.is_empty());
-    let beside = beside.and_then(|reference| beside_reference(dataset, reference));
-    let source_id = beside.unwrap_or(source_id);
+    let paired = needs.target_source.as_ref();
+    let paired = paired.and_then(|position| paired_sources(dataset, position));
+    let source_id = match paired {
+        Some((read, _)) if source_id.is_empty() => read,
+        _ => source_id,
+    };
 
     let mut given = Cow::Borrowed(dataset);
     let (mut applied_steps, mut notices) = (Vec::new(), Vec::new());
@@ -1448,7 +1448,10 @@ fn fit_dsl_fields(
             read["sources"] = json!([schema]);
         }
     }
-    if read.get("sources").is_some() {
+    if let Some((_, reference)) = paired {
+        read[REFERENCE] = json!(reference);
+    }
+    if read.get("sources").is_some() || paired.is_some() {
         let metadata = &mut request.campaign.metadata;
         metadata.insert(crate::methods::READ_SOURCES.into(), read.clone());
     }

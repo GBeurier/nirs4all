@@ -110,6 +110,10 @@ fn operator(name: &str) -> Option<Value> {
         "lib.Center" => answer["columns"] = json!({"form": "exact"}),
         "lib.Best" => answer["columns"] = json!({"form": "exact", "columns": 3}),
         "lib.Kept" => answer["columns"] = json!({"form": "at_most"}),
+        "lib.Shift" => {
+            let scope = json!({"name": "variation_scope", "type": "any", "default": "batch"});
+            answer["params"].as_array_mut().unwrap().push(scope);
+        }
         _ => (),
     }
     Some(answer)
@@ -564,6 +568,33 @@ fn a_host_transform_makes_copies() {
     assert_eq!(seeds.len(), 2);
     later(&[&toy], &record).unwrap();
     assert!(record["results"].is_object());
+}
+
+/// The scope that the operator of a host writes is before the one of its step.
+#[test]
+fn a_host_augmenter_keeps_its_own_scope() {
+    // 8, 8, 8 and 12 rows learn: one call for each fit, or one for each row.
+    for (own, step, expected) in [
+        (None, None, 4),
+        (None, Some("sample"), 36),
+        (Some("sample"), None, 36),
+        (Some("sample"), Some("batch"), 36),
+        (Some("batch"), Some("sample"), 4),
+    ] {
+        let params = own.map_or(json!({}), |own| json!({"variation_scope": own}));
+        let shift = json!({"class": "toy:lib.Shift", "params": params});
+        let mut options = json!({"transformers": [shift], "count": 1});
+        if let Some(step) = step {
+            options["variation_scope"] = json!(step);
+        }
+        let toy = toy("toy");
+        let steps = json!([{"sample_augmentation": options}, ridge()]);
+        hosted(&toy, steps, &data(), json!({})).unwrap();
+        let copies = calls(&toy, "transform");
+        assert_eq!(copies.len(), expected, "{own:?} in {step:?}");
+        let given = &copies[0]["params"]["variation_scope"];
+        assert_eq!(given.as_str(), own, "{own:?} in {step:?}");
+    }
 }
 
 /// The square root of two test rows does not exist. The run ends without them.

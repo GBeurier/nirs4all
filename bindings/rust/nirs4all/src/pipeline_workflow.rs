@@ -1216,6 +1216,15 @@ mod operand_tests {
         )
         .unwrap();
         assert_eq!(averages(&named), averages(&supplied));
+        let mut reference = data.clone();
+        reference["dataset"]["sources"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        let request = json!({"model": named, "dataset": reference});
+        let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+        let failure = predict_pipeline(&request, Path::new(&library), "predict").unwrap_err();
+        assert!(failure.contains("it has \"standards\""), "{failure}");
 
         for (fit_inputs, message) in [
             (json!({"target_source":0}), "target_source 0 is `spectra`"),

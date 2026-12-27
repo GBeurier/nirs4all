@@ -177,6 +177,66 @@ fn an_archive_refuses_other_sources_by_their_name() {
     assert!(error.contains(r#"the source "nir""#), "{error}");
 }
 
+/// A step fitted against `master` teaches the ridge from `nir`, so new rows are those of `nir`.
+#[test]
+fn a_model_never_predicts_from_the_source_that_it_was_fitted_against() {
+    let mut data = data();
+    let mut nir = data["dataset"]["sources"][0].take();
+    nir["name"] = json!("nir");
+    let mut master = nir.clone();
+    master["name"] = json!("master");
+    for row in master["array"]["values"].as_array_mut().unwrap() {
+        for (at, cell) in row.as_array_mut().unwrap().iter_mut().enumerate() {
+            *cell = json!(cell.as_f64().unwrap() * 1.3 + at as f64);
+        }
+    }
+    data["dataset"]["sources"] = json!([nir, master]);
+    let transfer = json!({"class": "n4m:models.transfer.ds",
+        "params": {"fit_inputs": {"target_source": 1}}});
+    let record = trained(&model(&[transfer]), &data);
+    let archive = sealed(&record);
+    let with = |sources: Value| {
+        let mut new = data.clone();
+        new["dataset"]["sources"] = sources;
+        [
+            asked(&record, &new),
+            asked(&recipe_record(&archive).unwrap(), &new),
+            replayed(&archive, &new).map(|answer| answer.0),
+        ]
+    };
+    let named = |source: &Value, name: &str| {
+        let mut source = source.clone();
+        source["name"] = json!(name);
+        source
+    };
+    let [expected, ..] = with(json!([nir]));
+    let expected = expected.unwrap();
+    for found in with(json!([nir])) {
+        assert_eq!(found.unwrap(), expected);
+    }
+    // The second one has the name of a source whose user gives none.
+    for sources in [json!([nir, master]), json!([named(&nir, "spectra")])] {
+        let [run, opened, _] = with(sources);
+        assert_eq!(
+            (run.unwrap(), opened.unwrap()),
+            (expected.clone(), expected.clone())
+        );
+    }
+    let reads =
+        r#"the model reads the source "nir", and the dataset has none with this name: it has "#;
+    for (name, text) in [
+        ("master", r#""master", which the model was fitted against"#),
+        ("other", r#""other""#),
+    ] {
+        let [run, opened, native] = with(json!([named(&master, name)]));
+        for found in [run, opened] {
+            let error = found.expect_err(name);
+            assert!(error.contains(&format!("{reads}{text}")), "{error}");
+        }
+        native.expect_err(name);
+    }
+}
+
 #[test]
 fn an_archive_keeps_the_repetitions_of_a_sample() {
     let data = scanned(3);

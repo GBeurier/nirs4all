@@ -67,6 +67,8 @@ Core adds these rules:
   reads each source alone.
 - A step that fits against a second instrument names it by its position among the two sources of
   the dataset: `"fit_inputs": {"target_source": 1}`. The steps and the model read the other source.
+  `source_id` and `reference` of the configuration keep both names, also in the `.n4a` file. New rows
+  come from the first one: another source is refused by its name, and one source without a name is accepted.
 - Every generated pipeline ends in a model for the task of the dataset. The
   dataset has one source.
 - Variant `i` of the outcome is generated pipeline `i`. A tied score goes to the
@@ -141,7 +143,7 @@ This recipe adds two copies of each row, each from one of the two augmenters:
 | `balance` | `y`, for classes or for intervals of a numeric target, or a text column of `metadata`. The small groups get copies, up to the size of the largest one in the fit; `count` is not read |
 | `target_size`, `max_factor`, `ref_percentage` | One of them, with `balance`: the rows of each group, the largest growth of a group, or a part of the largest group |
 | `bins`, `binning_strategy` | With `balance: y` and a numeric target: the number of intervals, 10 by default, of `equal_width` or by `quantile`. Methods computes them from the training rows of each fit |
-| `variation_scope` | For each augmenter that does not write it: `sample` calls it for each row, with a seed of the row, `batch` once for all the rows. In one call, an augmenter with this parameter changes all the rows alike, and another one can still draw for each. Without the option, only an augmenter that reads several rows and an operator of a host library get one call |
+| `variation_scope` | For each augmenter that does not write it: `sample` calls it for each row, with a seed of the row, `batch` once for all the rows. The value that an augmenter writes comes first, also for an operator of a host library. In one call, an augmenter with this parameter changes all the rows alike, and another one can still draw for each. Without the option, only an augmenter that reads several rows and an operator of a host library get one call |
 | `bin_balancing` | `sample`, the default, shares the copies of an interval between its rows. `value` shares them between its distinct targets first |
 
 Example: a fit with 7 rows of class A and 5 of class B gets 2 copies of class B with
