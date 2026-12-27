@@ -2,8 +2,8 @@
 //!
 //! A user writes a list of steps, or an object with this list under `pipeline` or `steps`. The
 //! object can also have `name`, `description`, `random_state`, `refit`, `selection`, `tuning` and
-//! `generation`, and a run can give some of them beside the recipe. The record has the steps
-//! under `dsl`.
+//! `generation`. A run can give some of them beside the recipe, in the place of those of the
+//! recipe. The record has the steps under `dsl`.
 use serde_json::{json, Map, Value};
 
 /// What a request can give beside its recipe.
@@ -58,7 +58,7 @@ pub(crate) fn read(recipe: &Value, request: &Value) -> Result<WrittenRecipe, Str
         let value = request.get(name).filter(|value| is_given(name, value))?;
         Some((*name, value.clone()))
     });
-    let mut given = given.collect::<Vec<_>>();
+    let given = given.collect::<Vec<_>>();
     if is_native(recipe) {
         if let Some((name, _)) = given.first() {
             return Err(format!(
@@ -70,8 +70,11 @@ pub(crate) fn read(recipe: &Value, request: &Value) -> Result<WrittenRecipe, Str
             study: None,
         });
     }
-    let mut record = record_of(recipe, &mut given)?;
-    for (name, value) in given {
+    let mut own = Vec::new();
+    let mut record = record_of(recipe, &mut own)?;
+    let own = own.into_iter().map(|option| (option, true));
+    for ((name, value), of_the_recipe) in own.chain(given.into_iter().map(|option| (option, false)))
+    {
         let dsl = &mut record["dsl"];
         if let (Value::Array(steps), "name" | "random_state") = (&mut *dsl, name) {
             *dsl = json!({"pipeline": steps});
@@ -83,7 +86,7 @@ pub(crate) fn read(recipe: &Value, request: &Value) -> Result<WrittenRecipe, Str
         };
         let place = place.as_object_mut().ok_or(NO_STEPS)?;
         match place.get(key).filter(|before| !before.is_null()) {
-            Some(before) if *before != value => {
+            Some(before) if of_the_recipe && *before != value => {
                 return Err(format!(
                     "`{name}` is given twice, as {before} and as {value}: write it once"
                 ))
@@ -165,7 +168,7 @@ fn record_of(recipe: &Value, given: &mut Vec<(&str, Value)>) -> Result<Value, St
     }
     for name in ["name", "random_state"] {
         if let Some(value) = root.remove(name).filter(|value| is_given(name, value)) {
-            given.insert(0, (name, value));
+            given.push((name, value));
         }
     }
     root.insert("pipeline".into(), steps);

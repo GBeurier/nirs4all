@@ -73,11 +73,9 @@ fn a_run_reads_the_recipe_and_the_options_of_its_author() {
         assert_eq!(oof(&made), oof(&expected));
         assert_eq!(predict(&made), predict(&expected));
     }
-    let twice = ask(&whole, &json!({"random_state": 6})).unwrap_err();
-    assert_eq!(
-        twice.message,
-        "`random_state` is given twice, as 5 and as 6: write it once"
-    );
+    let other = ask(&whole, &json!({"random_state": 6})).unwrap();
+    let seed = &other["results"]["manifest"]["run"]["random_state"]["seed"];
+    assert_eq!(*seed, 6);
     let mut several = options.clone();
     several["datasets"] = json!([{"dataset": data}]);
     several["pipelines"] = json!([steps, half]);

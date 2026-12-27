@@ -172,7 +172,7 @@
 - **Core reads the outside of a recipe, for every language.** A recipe is a list of steps, or an object with this list
   under `pipeline` or `steps` and, beside it, `name`, `description`, `random_state`, `refit`, `selection`, `tuning` and
   `generation`. `pipeline-run` takes it as it was written, and `name`, `random_state`, `refit`, `selection` and `tuning`
-  beside it. An option given twice with two values is refused by its name. `run_pipelines` of Python has `options`
+  beside it, in the place of those of the recipe. `run_pipelines` of Python has `options`
   for them.
 - `resume` and `study_name` of `tuning` need `storage`, in every language. A `study_name` alone was dropped in Python.
 - New rows without names are `predict:1`, `predict:2`, ... in every answer. Python counted from 0.

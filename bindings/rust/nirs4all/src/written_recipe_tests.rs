@@ -69,21 +69,25 @@ fn a_complete_record_stays_as_it_is_and_takes_options() {
 }
 
 #[test]
-fn an_option_with_two_values_is_refused_by_its_name() {
+fn an_option_of_the_run_replaces_the_one_of_the_recipe() {
     let recipe = json!({"pipeline": [], "name": "corn", "random_state": 7, "refit": false, "selection": {"metric": "r2"}, "tuning": {"n_trials": 3}});
-    for (name, other) in [
-        ("name", json!("wheat")),
-        ("random_state", json!(8)),
-        ("refit", json!({"top_k": 2})),
-        ("selection", json!({"metric": "mae"})),
-        ("tuning", json!({"n_trials": 4})),
+    for (name, place, other) in [
+        ("name", "/dsl/id", json!("wheat")),
+        ("random_state", "/dsl/root_seed", json!(8)),
+        ("refit", "/refit", json!({"top_k": 2})),
+        ("selection", "/selection", json!({"metric": "mae"})),
+        ("tuning", "/tuning", json!({"n_trials": 4})),
     ] {
-        let error = refused(recipe.clone(), json!({name: other}));
-        assert!(
-            error.starts_with(&format!("`{name}` is given twice")),
-            "{error}"
-        );
+        let replaced = record(recipe.clone(), json!({name: other}));
+        assert_eq!(replaced.pointer(place), Some(&other));
     }
+    // One recipe does not say two things.
+    let seeds = json!({"pipeline": [], "random_state": 7, "root_seed": 8});
+    let twice = refused(seeds, Value::Null);
+    assert_eq!(
+        twice,
+        "`random_state` is given twice, as 8 and as 7: write it once"
+    );
     let both = refused(json!({"pipeline": [], "steps": []}), Value::Null);
     assert!(both.contains("not both"), "{both}");
     for wrong in [
