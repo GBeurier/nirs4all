@@ -113,8 +113,14 @@ fn every_row_holds_the_samples_of_its_fold_and_partition_and_their_score() {
         ));
     }
     // The selected variant: 3 folds, 2 averages and the refit, on 3 partitions without a
-    // validation of the refit. The other one: its validation rows.
-    assert_eq!((all.len(), seen.len()), (17 + 5, 17 + 5));
+    // validation of the refit. The other one has no refit.
+    assert_eq!((all.len(), seen.len()), (17 + 15, 17 + 15));
+    for row in all.iter().filter(|row| row["fold_id"] != "final") {
+        for partition in ["train", "val"] {
+            let score = &row["scores"][partition]["rmse"];
+            assert!(score.is_number(), "{partition}: {row}");
+        }
+    }
     // The average on the validation rows is the rows of the folds.
     let selected =
         json!({"variant_id": results["manifest"]["selected_variant_id"], "partition": "val"});

@@ -603,7 +603,8 @@ fn a_run_ends_without_the_test_rows_that_a_step_cannot_compute() {
     let (whole, some) = (without(&[]), without(&[5, 11]));
     assert_eq!(names(&some), ["s11", "s5"]);
     let (every, rows) = (tests(&whole), tests(&some));
-    assert_eq!((every.len(), rows.len()), (6, 6));
+    // Three folds and two averages of each model, and the final one.
+    assert_eq!((every.len(), rows.len()), (11, 11));
     for (all, some) in every.iter().zip(&rows) {
         assert_eq!(some["fold_id"], all["fold_id"]);
         assert_eq!(some["sample_indices"], json!([2]));

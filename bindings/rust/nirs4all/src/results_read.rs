@@ -482,7 +482,13 @@ fn shown(
     let made = model(view, row);
     fields.insert("preprocessings".into(), made["preprocessings"].clone());
     fields.insert("steps".into(), made["steps"].clone());
-    fields.insert("params".into(), made["params"].clone());
+    let mut params = made["params"].clone();
+    let final_fit = made["refit_params"].as_object();
+    let final_fit = final_fit.filter(|_| row.source_fold() == REFIT);
+    if let Some((params, own)) = params.as_object_mut().zip(final_fit) {
+        params.extend(own.clone());
+    }
+    fields.insert("params".into(), params);
     fields.insert("branch_name".into(), made["branch"].clone());
     fields.insert("best_params".into(), chosen(view, row).clone());
     fields.insert("n_features".into(), width(view, row));

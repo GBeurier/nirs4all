@@ -110,6 +110,17 @@ fn the_final_fit_has_its_own_parameters() {
     let turned = of(json!({"train_params": {"alpha": 100}, "refit_params": {"alpha": 1}}));
     assert_eq!(oof(&turned), oof(&hundred));
     assert_eq!(predict(&turned), predict(&one));
+    // Each row shows the parameters of its own fit.
+    let rows = crate::read_results(&turned["results"], &json!({"name": "query"})).unwrap();
+    for row in &rows {
+        let alpha = if row["fold_id"] == "final" {
+            1.0
+        } else {
+            100.0
+        };
+        assert_eq!(row["params"]["alpha"].as_f64(), Some(alpha), "{row}");
+    }
+    assert!(rows.iter().any(|row| row["fold_id"] == "final"));
 
     let refused = run(model(json!({"refit_params": {"alfa": 2.0}})), &data).unwrap_err();
     assert!(

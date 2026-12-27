@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::methods::FINAL_MODEL_OF_FOLD;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
-    branch_name, joins_models, step_text, ClassificationProbabilityBlock, FoldId, GraphSpec,
-    NodeId, NodeSpec, PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
-    RegressionMetricReport, SampleRelationSet, ScoreReportKey, TrainingOutcome, VariantId,
-    GROUP_MODELS_METADATA_KEY, UNCOMPARED_ROWS, UNPREDICTED_ROWS,
+    branch_name, joins_models, refit_params, step_text, ClassificationProbabilityBlock, FoldId,
+    GraphSpec, NodeId, NodeSpec, PredictionBlock, PredictionLevel, PredictionPartition,
+    PredictionUnitId, RegressionMetricReport, SampleRelationSet, ScoreReportKey, TrainingOutcome,
+    VariantId, GROUP_MODELS_METADATA_KEY, UNCOMPARED_ROWS, UNPREDICTED_ROWS,
 };
 use dag_ml_results::{
     NativePredictionRow, NativeResultsView, ScoreLink, ScoreLinks, ScorePurpose,
@@ -213,6 +213,9 @@ fn scored_arrays(outcome: &TrainingOutcome) -> BTreeMap<ScoreReportKey, Arrays<'
     let selected = selected.map(|average| (&outcome.selected_variant_id, average));
     let others = outcome.variant_oof_averages.iter();
     let others = others.flat_map(|v| v.oof_averages.iter().map(|a| (&v.variant_id, a)));
+    let measured = outcome.fold_predictions.0.iter();
+    let measured = measured.flat_map(|v| v.oof_averages.iter().map(|a| (&v.variant_id, a)));
+    let others = others.chain(measured);
     for (variant, average) in selected.chain(others) {
         let block = &average.predictions;
         let samples = block.unit_ids.iter().map(|unit| match unit {
@@ -432,6 +435,9 @@ fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String
             let joined = joined.filter_map(|model| model["name"].as_str().map(str::to_owned));
             model = json!({"name": join_name(join, &Vec::from_iter(joined))});
         }
+        if let Some(own) = own.and_then(|own| refit_params(&own.metadata)) {
+            model["refit_params"] = json!(own);
+        }
         model["steps"] = steps.filter_map(operator).collect();
         model["preprocessings"] = json!(text);
         model["branch"] = json!(own.and_then(|own| branch_name(&own.metadata)));
@@ -465,11 +471,20 @@ pub(crate) fn run_results(
     // A report of an average names no pipeline: it is the one of its outcome.
     let mut pipelines = vec![selected; score_set.reports.len()];
     for other in facts.others {
-        // Every outcome has the validation reports of all the pipelines.
+        // Every outcome has the reports of the folds of all the pipelines.
+        let pipeline = &other.selected_variant_id;
+        let key = |report: &RegressionMetricReport, pipeline: &VariantId| {
+            let mut key = report.key();
+            key.variant_id.get_or_insert_with(|| pipeline.clone());
+            key
+        };
+        let known = score_set.reports.iter().zip(&pipelines);
+        let known = known.map(|(report, pipeline)| key(report, pipeline));
+        let known = known.collect::<BTreeSet<_>>();
         let own = other.score_set.reports.iter();
-        let own = own.filter(|report| report.partition != PredictionPartition::Validation);
+        let own = own.filter(|report| !known.contains(&key(report, pipeline)));
         score_set.reports.extend(own.cloned());
-        pipelines.resize(score_set.reports.len(), &other.selected_variant_id);
+        pipelines.resize(score_set.reports.len(), pipeline);
     }
     for (report, pipeline) in score_set.reports.iter().zip(pipelines) {
         if report.level == PredictionLevel::Sample && role(&report.partition).is_some() {
