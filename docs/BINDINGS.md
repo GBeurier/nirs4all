@@ -173,9 +173,8 @@ paths. Every `n4a-*` command accepts `--memory-budget-bytes <decimal u64>`.
 
 - npm package name: `nirs4all`.
 - Expose typed ESM APIs and browser-safe WASM loaders.
-- Future external operator adapters should be ESM functions/classes over
-  browser-safe values and `TypedArray` data, with async initialization where
-  WASM is required.
+- In Node.js a recipe names a module export. See [controllers and ml.js classes](../bindings/wasm/README.md)
+  for models, transformations, row filters and folds. A web page cannot start a host program.
 - The JS portable runner, its coefficient DTOs and execution exports are retired.
   Original source/tests remain non-executable historical references under
   `tests/parity/reference/core-js-runner/`; no compatibility replay is provided.
@@ -198,10 +197,9 @@ paths. Every `n4a-*` command accepts `--memory-budget-bytes <decimal u64>`.
 
 - Package name: `nirs4all`.
 - Source repository: `GBeurier/nirs4all-r`, not this core repository.
-- The R product records the shared domains and delegates methods-backed
-  execution to `n4m`.
-- Future R controllers/adapters should expose formula/data-frame paths and S3
-  methods where that is the natural R interface.
+- The R package sends the recipe to Core, which runs the operators of Methods.
+- R runs package functions, including formula models, mlr3 learners and parsnip models,
+  and user functions through `nirs4all_controller()`. See the [R guide](https://github.com/GBeurier/nirs4all-r/blob/main/docs/README.md).
 - Keep native handles opaque and expose provenance in returned objects.
 - Current R package candidates include `nirs4allformats`, `nirs4allio`,
   `nirs4alldatasets`, `dagmldata`, `dagml`, and `n4m` / `pls4all` for methods.
@@ -221,7 +219,8 @@ Set `NIRS4ALL_CORE_CLI`, `N4M_LIBRARY_PATH` and
 
 - Namespace: `+nirs4all`.
 - Every function sends its request to the program of Core and shapes the answer. Prefer matrices/tables and explicit options structs.
-- A model of your own is a `nirs4all.controller(...)` with `fit` and `predict` handles.
+- [Octave controllers](../bindings/matlab/README.md) run models, transformations, filters and splitters.
+  A recipe can also name a function of a matrix or a class with a `controller()` method.
 - Keep Octave compatibility in the public subset unless a function is marked
   MATLAB-only.
 - The KS/SNV/Savitzky-Golay/PLS subset of the portable runner is

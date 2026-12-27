@@ -105,6 +105,20 @@ The file keeps the fitted state. Another session reads it with `my_ridge.m` on i
 this model `octave:my_ridge`. `help nirs4all.controller` describes classes with their probabilities, several targets,
 weights of the rows, seeds and transformations.
 
+In Octave a recipe can also use a named handle such as `@my_ridge`. A file with a function of one
+matrix is a transformation, and a class with a constructor without arguments can return its controller
+from `controller()`. Keep fitted state in numbers, text, structs or cells. For a model of the statistics
+package, load the package in the function and keep the coefficients or the library's saved model.
+
+- `split(x, y, params, info)` returns a cell array of structs with `train` and `validation` row numbers from 1.
+- `keep(state, x, y, info)` returns a logical column. Without `fit`, the state is the parameters.
+  Use `'metadataOnly', true` for a filter that reads only `info.metadata` before the split.
+- A transformation under `sample_augmentation` makes copies of training rows with a seed per copy.
+
+A fit gets `info.groups` and `info.axis` (a cell with the unit and positions when known).
+A prediction or transformation can take `info` as its third argument for `sample_ids`, `metadata`
+and, when present, `group_names`. The host program is Octave even when MATLAB starts the run.
+
 ## Intervals, robustness and explanations
 
 ```matlab

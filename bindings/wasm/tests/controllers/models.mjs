@@ -57,3 +57,30 @@ export const firstColumns = {
   transform: ({ count }, x) => Array.from({ length: x.rows }, (_, row) => x.values.slice(row * x.cols, row * x.cols + count)),
   params: { count: 2 }, columns: ({ count }) => ({ form: 'exact', columns: count }),
 };
+
+export const makeLine = () => line;
+export const halve = (x) => half.transform(null, x);
+
+export const halves = {
+  split(x, y, params, { groups }) {
+    const rows = [...groups.keys()];
+    return [0, 1].map((k) => ({ train: rows.filter((i) => groups[i] % 2 !== k), validation: rows.filter((i) => groups[i] % 2 === k) }));
+  },
+};
+export const dry = { metadataOnly: true, keep: (_, x, y, { metadata }) => metadata.dry };
+export const aboveMean = {
+  fit: (x, y) => y.values.reduce((sum, value) => sum + value, 0) / x.rows,
+  keep: (mean, x, y) => Array.from(y.values, (value) => value > mean),
+};
+export const offset = {
+  fit(x, y, params, { metadata, groups, axis }) {
+    if (axis[0] !== 'nm' || new Set(groups).size * 2 !== x.rows) throw new Error('wrong axis or groups');
+    return y.values.reduce((sum, value, i) => sum + value - metadata.offset[i], 0) / x.rows + axis[1][0];
+  },
+  predict: (state, x, { metadata }) => metadata.offset.map((value) => Number(value) + state),
+};
+
+export const column = {
+  params: { index: 0 }, fit: (x, y, params) => params.index,
+  predict: (index, x) => Array.from({ length: x.rows }, (_, i) => x.values[i * x.cols + index]),
+};

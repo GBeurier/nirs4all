@@ -11,7 +11,11 @@ end
 % A struct array is a list, a step with method_id gets its class, and the parameters of a step are an object.
 function value = steps(value)
 if iscell(value), value = cellfun(@steps, value, 'UniformOutput', false); return; end
-if isa(value, 'function_handle'), error('nirs4all:Argument', 'A recipe names its models: write ''octave:%s'' as the class', func2str(value)); end
+if isa(value, 'function_handle')
+    name = func2str(value);
+    if exist(name, 'file') ~= 2, error('nirs4all:Argument', 'Use a named function on the path, as octave:my_model'); end
+    value = nirs4all.operator(name);
+end
 if ~isstruct(value), return; end
 if ~isscalar(value), value = arrayfun(@steps, value(:).', 'UniformOutput', false); return; end
 if isfield(value, 'method_id') && ~any(isfield(value, {'role', 'bases'}))

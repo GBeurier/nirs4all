@@ -26,6 +26,8 @@ async function common(): Promise<void> {
   void [path, lower];
 }
 const model = controller({ fit: (x, y, params, { seed, weights }) => [x.cols, seed, weights?.length], predict: (state, x) => Array(x.rows).fill(0), params: { alpha: 1 } });
+controller({ split: (x, y, params, info) => [{ train: [0], validation: [info.sampleIds.length - 1] }] });
+controller({ metadataOnly: true, keep: (_, x, y, { metadata }) => metadata.dry.map(Boolean) });
 // @ts-expect-error A task is regression or classification.
 controller({ task: 'ranking' });
 void [common, model, serve];

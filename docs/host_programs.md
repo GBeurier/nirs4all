@@ -47,9 +47,15 @@ the call. The command line has no such host, so write `python:` there.
 | Language | Name | Operators |
 | --- | --- | --- |
 | `python:` | `sklearn.linear_model.Ridge` | the classes that the Python SDK runs |
-| `r:` | `mixOmics::pls` | the models in the help of `nirs4all_host()`, and each function of a package that returns a `nirs4all_controller()`: a model, a transformation, a filter or folds |
-| `octave:` | `mymodel` | a function without arguments that returns a `nirs4all.controller(...)`. `rand` and `randn` start from the seed of the step |
-| `javascript:` | `./models.js#ridge` | a `controller({fit, predict})`. `Math.random` takes no seed: make the random numbers from `info.seed`, the fourth argument of `fit` |
+| `r:` | `mixOmics::pls` | the models listed by `?nirs4all_operator`, a package function of a matrix, or a function that returns a `nirs4all_controller()` |
+| `octave:` | `mymodel` | a function returning a `nirs4all.controller(...)`, a class with `controller()`, or a function of one matrix. `rand` and `randn` start from the seed of the step |
+| `javascript:` | `./models.js#ridge` | a controller object, a factory without arguments, a function of rows, or a supported ml.js class. `Math.random` takes no seed: make the random numbers from `info.seed`, the fourth argument of `fit` |
+
+The [Octave](../bindings/matlab/README.md) and [Node.js](../bindings/wasm/README.md) controllers
+also accept `split` for folds and `keep` for filters. Number the rows of a fold from 1 in Octave and
+from 0 in JavaScript. A transformation can make training copies in all four languages.
+Core supplies the rows of each call, including the metadata requested by the controller.
+Scores and chart renderers are outside this protocol.
 
 The result says what ran each step, in `manifest.run.operators` (`RunResult.operators` in
 Python, `model$run$operators` in R, `model.run.operators` in MATLAB/Octave and JavaScript): the

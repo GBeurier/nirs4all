@@ -2,14 +2,25 @@
 export interface Rows { rows: number; cols: number; values: Float64Array }
 export type Predicted = ArrayLike<number> | readonly ArrayLike<number>[];
 type Later<T> = T | Promise<T>;
-export interface FitInfo { seed: number; weights?: number[]; classes?: number[]; task: 'regression' | 'classification' | 'transformation' }
+export interface RowInfo {
+  seed: number;
+  classes?: number[];
+  sampleIds: string[];
+  metadata: Record<string, (string | number | boolean | null)[]>;
+  groups?: number[] | string[];
+  axis: [string, number[]] | null;
+}
+export interface FitInfo extends RowInfo { weights: number[] | null; task: 'regression' | 'classification' | 'transformation' }
 
-/** The functions of a model or of a transformation: see docs/host_programs.md. */
+/** The functions of one operator, see docs/host_programs.md. */
 export interface ControllerFunctions<State = any> {
   fit?(x: Rows, y: Rows | null, params: any, info: FitInfo): Later<State>;
-  predict?(state: State, x: Rows): Later<Predicted>;
-  predictProba?(state: State, x: Rows): Later<readonly ArrayLike<number>[]>;
-  transform?(state: State, x: Rows): Later<Predicted>;
+  predict?(state: State, x: Rows, info: RowInfo): Later<Predicted>;
+  predictProba?(state: State, x: Rows, info: RowInfo): Later<readonly ArrayLike<number>[]>;
+  transform?(state: State, x: Rows, info: RowInfo): Later<Predicted>;
+  split?(x: Rows, y: Rows | null, params: any, info: RowInfo): Later<readonly { train: number[]; validation: number[] }[]>;
+  keep?(state: State, x: Rows, y: Rows | null, info: RowInfo): Later<ArrayLike<boolean>>;
+  metadataOnly?: boolean;
   task?: 'regression' | 'classification' | readonly ('regression' | 'classification')[];
   multiOutput?: boolean;
   weights?: boolean;
