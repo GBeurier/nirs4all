@@ -58,9 +58,17 @@ sample stay together. A seed is `random_state`, or the one of the run. See
 
 ## Your own operators
 
-A controller has `fit` and `predict`, or `transform` for a step before the model. `fit` also
-receives `weights` and `seed` when it has these arguments. A search changes the parameters of an operator that has a name:
-write a function in your package that returns the controller, and name it.
+A model has `fit` and `predict`. For a classifier, `predict_proba` can give a matrix whose columns
+are named after the levels of the target. A transformation has `transform`, with `fit` if it learns
+from the rows. It can also make training copies under `sample_augmentation`.
+
+Name `weights`, `seed` or `axis` in the arguments of `fit` to receive them. The axis has `unit` and
+`values` or is `NULL` when unknown. A fit, transformation or prediction can ask for `sample_ids`,
+`groups` or `metadata` for its own rows. For example, `predict = function(model, X, metadata)
+model + as.numeric(metadata$offset)` reads the offsets of the new samples.
+
+To search the parameters of your controller, write a function in your package that returns it
+and name the function in the recipe.
 
 ```r
 centre <- nirs4all_controller(fit = function(X, y) colMeans(X), transform = function(model, X) sweep(X, 2, model))
@@ -88,7 +96,7 @@ fitted model is saved by R, and read in another process.
 
 Core starts a new R process for each run. A recipe with R models runs from Python, JavaScript, Octave or the command line
 when `NIRS4ALL_HOST_R` has the path of `Rscript`. An R recipe can hold operators of Python
-in the same way, as `py:sklearn.linear_model.Ridge`, with `NIRS4ALL_HOST_PYTHON`. See
+in the same way, as `python:sklearn.linear_model.Ridge`, with `NIRS4ALL_HOST_PYTHON`. See
 [host programs](https://github.com/GBeurier/nirs4all-core/blob/main/docs/host_programs.md).
 
 ## Limits

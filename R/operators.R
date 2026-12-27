@@ -35,6 +35,9 @@ nirs4all_operator <- function(name, ...) {
 #'
 #' Core calls these functions for each fold, and for the final model. They see the rows of their
 #' own fit only. The fitted model goes in the model file as R bytes: open only a file that you trust.
+#' A fit can also ask for `axis`, a list with `unit` and `values`, or `NULL` without a known axis.
+#' In `fit`, `transform`, `predict` and `predict_proba`, name `sample_ids`, `groups` or `metadata`
+#' to receive the names of the rows, their groups or a list of columns for that call.
 #' @param fit A function of `X`, a numeric matrix, and `y`, that returns the fitted model: a numeric
 #'   vector, a matrix with one column for each target, or a factor. When it has them, it also
 #'   receives `weights`, the weights of the rows or `NULL`, and `seed`. R's random numbers start
