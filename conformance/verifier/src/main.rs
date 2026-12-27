@@ -1402,7 +1402,7 @@ fn verdict(scenario_path: &Path, observation_path: &Path) -> (Value, bool) {
 }
 
 /// The record of a table against the cells of its file, column by column.
-fn check_dataset(fit: &Value, file: &Path, spec: &Value, checks: &mut Checks) {
+fn check_table(fit: &Value, file: &Path, spec: &Value, checks: &mut Checks) {
     let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("cannot read {}: {e}", file.display()));
     let mut rows = text.lines().map(|line| line.split(';').collect::<Vec<_>>());
     let header = rows.next().unwrap_or_default();
@@ -1433,7 +1433,7 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
     // The only route whose data is a file of a user.
     if scenario["route"] == "dataset" {
         let file = relative(scenario_path, &scenario["data"]).unwrap_or_default();
-        return check_dataset(&observation["fit"], &file, &expect["dataset"], checks);
+        return check_table(&observation["fit"], &file, &expect["dataset"], checks);
     }
     let input = |value: &Value| relative(scenario_path, value).map(|p| read_json(&p)).unwrap_or(Value::Null);
     // A host with a declared difference has its own expected values.
