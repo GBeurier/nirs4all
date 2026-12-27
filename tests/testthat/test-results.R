@@ -88,6 +88,9 @@ test_that("intervals and robustness have the numbers of Core", {
   prediction <- nirs4all_predict(best, text("new"))
   level <- nirs4all_predict_calibrated(calibration, prediction, groups = sites)$intervals
   same(as.vector(t(level[c("lower", "upper")])), lapply(wanted$intervals$cells, function(row) row[[1L]][c("lower", "upper")]))
+  # The repeated scans of a dataset are one unit.
+  repeated <- nirs4all_dataset(text("calibration"), repetition = "site")
+  expect_identical(suppressWarnings(nirs4all_calibrate(best, repeated, small_sample_policy = "unbounded"))$options$unit, "site")
   # The archive holds the model and its calibration.
   files <- c(tempfile(fileext = ".n4a"), tempfile(fileext = ".n4a"))
   nirs4all_export(best, files[[1L]])

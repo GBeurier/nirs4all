@@ -25,7 +25,7 @@ nirs4all_calibrate(
 \item{coverages}{One coverage or several, as \code{0.9}.}
 
 \item{unit}{A metadata column of a unit larger than the sample, as the plot, when the rows of one unit are not
-independent. Each unit gives one score.}
+independent. Each unit gives one score. By default the \code{repetition} of \code{data}.}
 
 \item{group_by}{Metadata columns whose values have their own intervals.}
 

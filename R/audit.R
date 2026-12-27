@@ -37,7 +37,7 @@
 #' @param data The rows to calibrate with, and their target.
 #' @param coverages One coverage or several, as `0.9`.
 #' @param unit A metadata column of a unit larger than the sample, as the plot, when the rows of one unit are not
-#'   independent. Each unit gives one score.
+#'   independent. Each unit gives one score. By default the `repetition` of `data`.
 #' @param group_by Metadata columns whose values have their own intervals.
 #' @param multi_target_policy `"marginal"` promises the coverage for each target alone, and `"joint_max"` for all targets of a
 #'   sample together.
@@ -60,10 +60,12 @@
 #' }
 #' @export
 nirs4all_calibrate <- function(model, data, coverages = 0.9, unit = NULL, group_by = NULL, multi_target_policy = "marginal",
-                               small_sample_policy = "error", training_unit_ids = NULL, partition = NULL, archive = NULL)
+                               small_sample_policy = "error", training_unit_ids = NULL, partition = NULL, archive = NULL) {
+  data <- .nirs4all_as_dataset(data)
   .nirs4all_on_dataset("conformal-pipeline", if (is.null(archive)) .nirs4all_as_model(model) else model, data, partition,
     list(options = .nirs4all_json(.nirs4all_calibration_options(
-      coverages, multi_target_policy, small_sample_policy, unit, group_by, training_unit_ids))), archive)
+      coverages, multi_target_policy, small_sample_policy, unit, group_by, training_unit_ids)), repetition = data$repetition), archive)
+}
 
 # The rows of a matrix as lists of numbers.
 .nirs4all_rows <- function(values, what, ids = NULL) {
@@ -181,7 +183,8 @@ nirs4all_conformal_metrics <- function(prediction, y_true, sample_ids = NULL, un
 # The members of a robustness request that say how the errors are read.
 .nirs4all_audit_members <- function(calibration, slice_by, training_ids) {
   made <- is.list(calibration) && !is.null(calibration$data)
-  plan <- if (made) .nirs4all_object(dataset = .nirs4all_dataset_text(calibration$data), partition = .nirs4all_maybe(calibration$partition, .nirs4all_quote),
+  data <- if (made) .nirs4all_as_dataset(calibration$data)
+  plan <- if (made) .nirs4all_object(dataset = data$record, repetition = data$repetition, partition = .nirs4all_maybe(calibration$partition, .nirs4all_quote),
     options = .nirs4all_json(do.call(.nirs4all_calibration_options, calibration[setdiff(names(calibration), c("data", "partition"))])))
   list(slice_by = .nirs4all_json(as.list(slice_by)), training_ids = .nirs4all_maybe(.nirs4all_names(training_ids)), calibration = plan,
        calibrated = if (!is.null(calibration) && !made) .nirs4all_untouched(calibration))
