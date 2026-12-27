@@ -1,0 +1,28 @@
+schema: nirs4all.test-scenario.v0
+id: dataset.one_table
+title: "One table with names, a target and spectra: the texts are metadata, and a column of numbers named by a word stays a feature with a warning"
+families: [T05]
+origin:
+  kind: definition
+  ref: "The verifier reads the cells of the file itself"
+route: dataset
+data: data/one_table_6x4.csv
+operations: [read]
+recipe: {target: moisture}
+expect:
+  outcome: run
+  dataset:
+    features: [temperature, "1000", "1010", "1020"]
+    target: moisture
+    metadata: [id]
+    warnings: ["and are read as metadata, not as spectra: 'id'", "are features beside the wavelengths: 'temperature'"]
+  cross_host: {numeric_atol: 0.0}
+hosts:
+  r:
+    pending: {refused: "unknown route dataset", gap: "The launcher of this host has no route for a file yet"}
+  octave:
+    pending: {refused: "unknown route dataset", gap: "The launcher of this host has no route for a file yet"}
+  node:
+    pending: {refused: "unknown route dataset", gap: "The launcher of this host has no route for a file yet"}
+  browser:
+    pending: {refused: "unknown route dataset", gap: "A page has no files"}
