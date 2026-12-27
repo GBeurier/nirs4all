@@ -103,6 +103,8 @@ class RunResultTest(unittest.TestCase):
         self.assertEqual((result.run_id, result.execution_engine), ("run:names", "dag-ml"))
         self.assertEqual(result.validate(), {"valid": True, "issues": [], "nan_count": 0, "total_count": result.num_predictions})
         self.assertIn(f"rmse: {result.best_rmse:.4f}", result.summary())
+        self.assertTrue(str(result).startswith(f"RunResult: {result.num_predictions} predictions\n"))
+        self.assertIn("Best: ridge", str(result))
         self.assertEqual(len(result.predictions.to_dataframe()), result.num_predictions)
 
     def test_a_row_names_the_model_to_export(self):
@@ -129,7 +131,11 @@ class RunResultTest(unittest.TestCase):
             alone = RunResult(run_pipeline(other, recipes[1]))
             self.assertAlmostEqual(barley.best_score, alone.best_score, places=12)
             self.assertGreater(barley.best_score, result.best_score)
-        self.assertEqual(result.num_predictions, 0)
+        self.assertEqual((result.num_predictions, result.best), (0, {}))
+        with self.assertRaises(ValueError):
+            result.validate()
+        report = result.validate(raise_on_failure=False)
+        self.assertEqual((report["valid"], report["total_count"], len(report["issues"])), (False, 0, 1))
 
     def test_predict_retrain_and_a_workspace(self):
         x = np.asarray(data()["dataset"]["sources"][0]["array"]["values"])[[5, 11, 17, 23]]

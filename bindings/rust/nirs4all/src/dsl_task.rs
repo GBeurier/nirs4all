@@ -6,6 +6,18 @@ use dag_ml_core::{DslTrainingRecipe, RecipeTask, TargetReading, TrainingTask};
 use nirs4all_io_core::training_record::UndeclaredTarget;
 use std::collections::BTreeSet;
 
+/// The task of a model. None for one that learns numbers or classes.
+pub(super) fn model_task(manifest: &N4mManifest, reference: &str) -> Option<TrainingTask> {
+    let id = reference.strip_prefix("n4m:").unwrap_or(reference);
+    let method = manifest.methods.iter().find(|m| m.method_id == id)?;
+    let learns = |role| method.roles.contains(&role);
+    match (learns(N4mRole::Regressor), learns(N4mRole::Classifier)) {
+        (true, false) => Some(TrainingTask::Regression),
+        (false, true) => Some(TrainingTask::Classification),
+        _ => None,
+    }
+}
+
 /// Write the task of the recipe in the dataset, with the target that it learns. `cut` says
 /// that a step of the recipe cuts the measured values into classes.
 pub(super) fn decide(
@@ -17,16 +29,7 @@ pub(super) fn decide(
     warnings: &mut Vec<String>,
     notices: &mut Vec<String>,
 ) -> Result<RecipeTask, crate::runs::RunError> {
-    let task_of = |reference: &str| {
-        let id = reference.strip_prefix("n4m:").unwrap_or(reference);
-        let method = manifest.methods.iter().find(|m| m.method_id == id)?;
-        let learns = |role| method.roles.contains(&role);
-        match (learns(N4mRole::Regressor), learns(N4mRole::Classifier)) {
-            (true, false) => Some(TrainingTask::Regression),
-            (false, true) => Some(TrainingTask::Classification),
-            _ => None,
-        }
-    };
+    let task_of = |reference: &str| model_task(manifest, reference);
     let target = UndeclaredTarget::read(record)?;
     let tasks = target.tasks();
     let classes = !tasks.is_empty() && !tasks.contains(&"regression");

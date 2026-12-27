@@ -7,14 +7,16 @@ use dag_ml_core::{NumericMatrix, StateBytes};
 use nirs4all::methods::host::{with_hosts, Host, HostAnswer, HostCall, HostError};
 use nirs4all::methods::host_process::HostProgram;
 use nirs4all::runs::{watch, RunError, RunEvent, RunWatcher};
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedBytes;
-use pyo3::types::{PyByteArray, PyBytes, PyDict};
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{IntoPyDict, PyByteArray, PyBytes, PyDict, PyType};
 
 pyo3::create_exception!(
     nirs4all_core,
     UnsupportedRecipe,
-    pyo3::exceptions::PyValueError,
+    PyValueError,
     "The recipe is well formed, and this version of Core does not run it yet."
 );
 
@@ -115,7 +117,7 @@ impl Host for PythonHost {
         let fields = serde_json::to_string(call).map_err(|error| failed(error.to_string()))?;
         let answer = Python::attach(|py| {
             self.frame(py, call, &fields).map_err(|error| {
-                use pyo3::exceptions::{PyArithmeticError, PyValueError};
+                use pyo3::exceptions::PyArithmeticError;
                 // As a status of Methods: these rows or parameters, not the machine.
                 let pruned = prunes(py, &error).unwrap_or(false);
                 let refused = pruned
@@ -231,8 +233,27 @@ pub(crate) fn run_watched<T: Send>(
 fn outcome<T>(done: Result<T, RunError>) -> PyResult<T> {
     done.map_err(|error| match error.unsupported {
         true => UnsupportedRecipe::new_err(error.message),
-        false => pyo3::exceptions::PyValueError::new_err(error.message),
+        false => PyValueError::new_err(error.message),
     })
+}
+
+/// What a command refused: a `ValueError`, as from a run, and the `RuntimeError` of each command.
+pub(crate) fn command_refused(py: Python<'_>, message: String) -> PyErr {
+    static KIND: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    let kind = KIND.get_or_try_init(py, || {
+        let bases = (
+            py.get_type::<PyRuntimeError>(),
+            py.get_type::<PyValueError>(),
+        );
+        let fields = [("__module__", "nirs4all_core")].into_py_dict(py)?;
+        let kind = py.get_type::<PyType>();
+        let kind = kind.call1(("CommandRefused", bases, fields))?;
+        Ok(kind.cast_into::<PyType>()?.unbind())
+    });
+    match kind {
+        Ok(kind) => PyErr::from_type(kind.bind(py).clone(), message),
+        Err(error) => error,
+    }
 }
 
 /// As `run_with`, with the failure for the caller.

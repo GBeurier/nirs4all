@@ -7,7 +7,7 @@ import pytest
 pytest.importorskip("sklearn")
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.decomposition import PCA, FastICA, KernelPCA
+from sklearn.decomposition import PCA, FastICA, KernelPCA, TruncatedSVD
 from sklearn.feature_selection import SelectKBest, VarianceThreshold, f_regression
 from sklearn.kernel_approximation import Nystroem
 from sklearn.linear_model import Ridge
@@ -38,6 +38,17 @@ class Pairs(TransformerMixin, BaseEstimator):
 
 class Quiet(Pairs):
     columns = None
+
+
+class Beside(StandardScaler):
+    """It extends a class of scikit-learn and gives other columns."""
+
+    def transform(self, x):
+        return np.hstack([super().transform(x), x])
+
+
+class Whitened(PCA):
+    """It may give other columns than its class."""
 
 
 class Chosen(BaseEstimator, TransformerMixin):
@@ -72,11 +83,17 @@ def _data():
         (PCA(n_components=0.9), "at_most", 8),
         (PCA(), "unknown", None),
         (PLSRegression(n_components=2), "exact", 2),
-        (FastICA(n_components=20), "at_most", 20),
-        (KernelPCA(n_components=4), "exact", 4),
+        (Whitened(n_components=3), "unknown", None),
+        (Beside(), "unknown", None),
+        (FastICA(n_components=20), "unknown", None),
+        (FastICA(n_components=2, whiten=False), "unknown", None),
+        (KernelPCA(n_components=4), "at_most", 4),
+        (KernelPCA(n_components=40), "at_most", 40),
+        (TruncatedSVD(n_components=4), "at_most", 4),
         (Nystroem(n_components=12), "at_most", 12),
         (GaussianRandomProjection(n_components=5), "exact", 5),
-        (SelectKBest(f_regression, k=4), "exact", 4),
+        (SelectKBest(f_regression, k=4), "at_most", 4),
+        (SelectKBest(f_regression, k=12), "at_most", 12),
         (SelectKBest(f_regression, k="all"), "at_most", 8),
         (VarianceThreshold(), "at_most", 8),
         (PolynomialFeatures(2), "unknown", None),
@@ -103,6 +120,26 @@ def test_a_run_has_the_columns_that_were_said(step, form, columns):
     (rows, given), = shapes.values()
     assert rows == ROWS
     assert columns is None or (given == columns if form == "exact" else given <= columns)
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_a_recipe_that_runs_is_not_refused():
+    # Without its whitening, the class gives all its columns, whatever `n_components` is.
+    pls = {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 4}}
+    recipe, host = [KFold(3), FastICA(n_components=2, whiten=False), {"model": pls}], core.SklearnHost()
+    assert core.pipeline_columns(WIDTH, recipe, host=host)["refusal"] is None
+    shapes = core.run_pipeline(_data(), recipe, host=host)._record["results"]["manifest"]["run"]["shapes"]
+    assert list(shapes.values()) == [[ROWS, WIDTH]]
+
+
+def test_a_width_is_a_whole_number_and_needs_no_table():
+    recipe = [StandardScaler(), {"model": Ridge()}]
+    for width in (2.5, {"nir": 2.5}, 0, {}):
+        with pytest.raises((RuntimeError, ValueError, TypeError), match="columns"):
+            core.pipeline_columns(width, recipe, host=core.SklearnHost())
+    steps = core.pipeline_columns(2**50, recipe, host=core.SklearnHost())["steps"]
+    assert steps[0]["gives"] == {"form": "exact", "columns": 2**50}
+    assert steps[1]["gives"] == {"form": "unknown"}
 
 
 def test_too_many_components_are_refused_before_the_first_fit():

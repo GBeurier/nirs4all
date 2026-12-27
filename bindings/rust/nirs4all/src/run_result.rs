@@ -405,6 +405,21 @@ pub(crate) fn described(node: &NodeSpec, seed: &Value) -> Option<Value> {
     Some(json!({"name": name, "operator": reference, "params": params, "seed": seed}))
 }
 
+/// The name of a residual model, from the join of its base and of its learner: the one of the user,
+/// or `Residual_PLS+Ridge`. `None` for another node.
+fn residual_name(graph: &GraphSpec, join: &NodeSpec) -> Option<String> {
+    let part = |key: &str| {
+        let id = join.metadata.get(key)?.as_str()?;
+        graph.nodes.iter().find(|node| node.id.as_str() == id)
+    };
+    let name = |node: &NodeSpec| Some(described(node, &Value::Null)?["name"].as_str()?.to_owned());
+    let (base, learner) = (part("residual_base")?, part("residual_learner")?);
+    match join.metadata.get("dsl_name") {
+        Some(own) => own.as_str().map(str::to_owned),
+        None => Some(format!("Residual_{}+{}", name(base)?, name(learner)?)),
+    }
+}
+
 /// The models of the run: name, operator, parameters and the steps before each one.
 fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String, Value> {
     let operator = |node: &NodeId| {
@@ -434,6 +449,15 @@ fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String
             let joined = joined.filter_map(|edge| operator(&edge.source.node_id));
             let joined = joined.filter_map(|model| model["name"].as_str().map(str::to_owned));
             model = json!({"name": join_name(join, &Vec::from_iter(joined))});
+        }
+        if let Some(name) = own.and_then(|own| residual_name(graph, own)) {
+            model = json!({"name": name});
+        }
+        // The learner predicts what the base leaves, not the target: it does not take the name.
+        let mut joins = graph.nodes.iter();
+        let join = joins.find(|join| join.metadata.get("residual_learner") == Some(&json!(node)));
+        if let Some(name) = join.and_then(|join| residual_name(graph, join)) {
+            model["name"] = json!(format!("{name} (learner)"));
         }
         if let Some(own) = own.and_then(|own| refit_params(&own.metadata)) {
             model["refit_params"] = json!(own);

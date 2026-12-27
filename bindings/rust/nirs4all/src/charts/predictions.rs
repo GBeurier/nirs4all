@@ -354,7 +354,9 @@ impl Results {
             self.metric(o),
             if fit && rest { o.k.unwrap_or(5) } else { 1 },
         );
-        let best = self.best(o, &[o.rank()], &["cv", "average", "refit"], false, k)?;
+        // A refitted model has test rows and no validation rows.
+        let partitions = [o.rank(), "test", "train"];
+        let best = self.best(o, &partitions, &["cv", "average", "refit"], false, k)?;
         let mut panels = Vec::new();
         for row in &best {
             fn run(row: &Row) -> ([&str; 4], &str) {

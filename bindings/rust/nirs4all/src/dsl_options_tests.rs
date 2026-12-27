@@ -255,6 +255,46 @@ fn a_metadata_column_gives_the_weights_of_a_fit() {
     assert!(recipe(json!({"sample_weight": "mass"})).is_err());
 }
 
+/// The reference spectra of a transfer method are of samples that no fold and no score has.
+#[test]
+fn the_samples_of_a_reference_partition_are_in_no_other_partition() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let run = |place: &str, samples: [&str; 2]| {
+        let mut partitions = vec!["train"; 12];
+        partitions.extend([place, place, "other", "other"]);
+        let mut scans = (0..14).map(|row| format!("p{row}")).collect::<Vec<_>>();
+        scans.extend(samples.map(String::from));
+        let row = |row: usize| {
+            (0..5)
+                .map(|column| ((row * 7 + column * 3) % 11) as f64)
+                .collect::<Vec<_>>()
+        };
+        let (dataset, _) = crate::dataset_read::read_dataset(json!({
+            "matrices": [(0..16).map(row).collect::<Vec<_>>()],
+            "rows": {"partitions": partitions, "repetition": "plot",
+                "targets": [(0..16).map(|row| row as f64 / 3.0).collect::<Vec<_>>()],
+                // The number of a group is not the name of a sample.
+                "metadata": {"plot": scans, "lot": (0..16).map(|row| format!("p{}", 14 + row % 3)).collect::<Vec<_>>()},
+                "groups": "lot"},
+        }))?;
+        let model = json!({"class": "n4m:models.transfer.di_pls", "params": {"n_components": 2}});
+        let split = json!({"split": "kfold", "n_splits": 3});
+        let step = json!({"model": model, "fit_inputs": {"target_partition": "other"}});
+        let mut request = dataset;
+        request["pipeline"] = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [split, step]});
+        run_pipeline(&request, "", &library(), "run:reference").map_err(|error| error.to_string())
+    };
+    run("test", ["p14", "p15"]).unwrap();
+    for (place, sample) in [("test", "p3"), ("test", "p13"), ("val", "p13")] {
+        let error = run(place, ["p14", sample]).unwrap_err();
+        let expected =
+            format!("the reference rows `other` hold the sample `{sample}`, which the run has too");
+        assert!(error.contains(&expected), "{error}");
+    }
+}
+
 /// The rows of a partition apart reach the fit of a transfer method through the steps before it.
 #[test]
 fn the_rows_of_a_named_partition_reach_every_fit() {

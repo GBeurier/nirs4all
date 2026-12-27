@@ -1519,13 +1519,16 @@ impl StepAugmenter {
         if info.kind.as_deref() == Some(HOST_METHOD_KIND) {
             let mut params = params.clone();
             params.remove(SAMPLE_AUGMENTATION_PARAM);
+            // An operator can have a parameter with this name and other values.
+            let own = params.get("variation_scope");
+            let own = own.and_then(|own| VariationScope::deserialize(own).ok());
             return Ok(Self {
                 declared: FitDeclarations::parse(&info, &params)?,
                 info,
                 typed: Vec::new(),
                 mixes: false,
                 // Core does not know if it reads the other rows.
-                together: scope != Some(VariationScope::Sample),
+                together: own.or(scope) != Some(VariationScope::Sample),
                 host: Some((HostTask::of(task, N4mRole::Augmenter), params)),
                 transformer: None,
             });
@@ -2704,6 +2707,8 @@ impl MethodsEstimatorController {
             }
             _ => (None, self.hydrated_target(task, &context, &steps)?),
         };
+        self.shared
+            .note_targets(task, &context, method.target_index, &target.0)?;
         let fit = learned.as_ref().unwrap_or(fit);
         let (estimator, mut surfaces) = match task.phase {
             Phase::FitCv => {

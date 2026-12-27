@@ -292,6 +292,32 @@ def test_a_transfer_keeps_the_steps_before_the_model(tmp_path, model, new_model)
     assert not np.allclose(answer["replay"]["outputs"][0]["prediction"]["values"], block["values"])
 
 
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="nothing is closed to this user")
+def test_an_export_that_fails_leaves_the_older_file(tmp_path):
+    result = run_pipeline(RECORD, [StandardScaler(), Ridge()], host=SklearnHost())
+    folder, taken = tmp_path / "closed", tmp_path / "closed" / "taken.n4a"
+    taken.mkdir(parents=True)
+    (taken / "notes.txt").write_text("mine")
+    (folder / "model.n4a").write_bytes(b"older")
+    with pytest.raises((RuntimeError, ValueError)):
+        result.export(taken)
+    folder.chmod(0o555)
+    try:
+        for name in ("model.n4a", "new.n4a"):
+            with pytest.raises((RuntimeError, ValueError)):
+                result.export(folder / name)
+    finally:
+        folder.chmod(0o755)
+    assert sorted(path.name for path in folder.iterdir()) == ["model.n4a", "taken.n4a"]
+    assert (folder / "model.n4a").read_bytes() == b"older"
+
+
+def test_an_export_makes_its_folder(tmp_path):
+    result = run_pipeline(RECORD, [StandardScaler(), Ridge()], host=SklearnHost())
+    made = NativePipeline.load(result.export(tmp_path / "new" / "deep" / "model.n4a"), host=SklearnHost())
+    np.testing.assert_allclose(predicted(made, X), predicted(result, X), rtol=1e-12)
+
+
 def test_a_transfer_replaces_a_model_written_without_its_key(tmp_path):
     """`[StandardScaler(), Ridge()]` ends in its model too."""
     from hashlib import sha256
@@ -336,6 +362,32 @@ def test_a_workspace_predicts_with_the_model_of_a_run(tmp_path):
             workspace.session("run:kept").predict(X, sample_ids=names)
     assert answer["sample_ids"] == names
     np.testing.assert_array_equal(np.array(answer["y_pred"])[:, 0], predicted(result.pipeline, X))
+
+
+def test_a_workspace_keeps_the_search_and_writes_the_model_without_loading_it(tmp_path, monkeypatch):
+    search = {"n_trials": 2, "sampler": "grid", "model_params": {"alpha": [0.1, 9.0]}}
+    result = RunResult(run_pipeline(RECORD, [{"model": Ridge(), "finetune_params": search}], host=SklearnHost(), run_id="run:search", workspace=tmp_path / "workspace"))
+    assert sorted(trial["params"]["alpha"] for trial in result.searches[-1]["trials"]) == [0.1, 9.0]
+    monkeypatch.setattr("pickle.loads", lambda *_: pytest.fail("the model was loaded"))
+    with open_workspace(tmp_path / "workspace") as workspace:
+        before = workspace.find_runs()
+        assert workspace.experiment("run:search").view["manifest"]["run"]["searches"] == result.searches
+        path = workspace.export_model("run:search", tmp_path / "model.n4a")
+        assert workspace.find_runs() == before
+    monkeypatch.undo()
+    np.testing.assert_array_equal(predicted(NativePipeline.load(path, host=SklearnHost()), X), predicted(result.pipeline, X))
+
+
+def test_a_run_without_one_of_its_models_leaves_the_file_as_it_was(tmp_path):
+    result = run_pipeline(RECORD, [{"branch": [[Ridge(1.0)], [Ridge(9.0)]]}, {"merge": "predictions"}, Ridge()], host=SklearnHost())
+    assert len(result._record["states"]) == 3
+    result._record["states"].popitem()
+    old = tmp_path / "old.n4a"
+    old.write_bytes(b"the model of last week")
+    for path in (old, tmp_path / "new.n4a"):
+        with pytest.raises((RuntimeError, ValueError)):
+            result.export(path)
+    assert old.read_bytes() == b"the model of last week" and [file.name for file in tmp_path.iterdir()] == ["old.n4a"]
 
 
 def test_an_object_of_the_user_never_takes_the_place_of_another(tmp_path):

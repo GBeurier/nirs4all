@@ -202,7 +202,7 @@ class NativePipeline:
             return {"model": self._record, "dataset": _record(dataset)}
         record = {"model": self._record, "x": x}
         if sample_ids is not None:
-            record["sample_ids"] = list(sample_ids)
+            record["sample_ids"] = [str(name) for name in sample_ids]
         if metadata is not None:
             record["metadata"] = {name: list(metadata[name]) for name in metadata}
         return record

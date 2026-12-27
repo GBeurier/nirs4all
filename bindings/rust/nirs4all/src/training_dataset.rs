@@ -1,6 +1,6 @@
 //! Which dataset trained a model. A run keeps the content identity that IO gives to the
 //! dataset of the user, before the recipe changes any row, so the model file answers too.
-use dag_ml_core::PortablePredictorPackage;
+use dag_ml_core::{ExecutionPlan, PortablePredictorPackage};
 use nirs4all_io_core::public_dataset as io;
 use serde_json::Value;
 
@@ -27,7 +27,12 @@ pub fn trained_on(request: &Value) -> Result<bool, String> {
 
 /// The same for the package of a model.
 pub(crate) fn content_of_package(package: &PortablePredictorPackage) -> Option<&Value> {
-    package.effective_plan.campaign.metadata.get(IDENTITY)
+    content_of_plan(&package.effective_plan)
+}
+
+/// The same for the plan of a training.
+pub(crate) fn content_of_plan(plan: &ExecutionPlan) -> Option<&Value> {
+    plan.campaign.metadata.get(IDENTITY)
 }
 
 /// The content identity of the dataset that trained a model, when it has one.

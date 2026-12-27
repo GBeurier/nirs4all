@@ -17,6 +17,8 @@ use serde_json::{json, Value};
 use crate::methods::apply_steps;
 
 const STEP: &str = "auto_transfer_preproc";
+/// Steps that read the same spectra, with their columns side by side.
+const TOGETHER: &str = "concat_transform";
 
 /// The part of each measure in the score, by its name in the recipe. They need not have the
 /// sum 1. Methods has the default of each one.
@@ -111,14 +113,64 @@ fn chain(candidate: &Value) -> Vec<Value> {
 
 /// A chain with the names that the results show. An empty chain reads the spectra as they are.
 fn chain_text(chain: &[Value]) -> String {
-    let names = chain.iter().map(|step| {
-        let class = step["class"].as_str().unwrap_or_default();
-        class.rsplit(['.', ':']).next().unwrap_or_default()
-    });
-    let names = names.collect::<Vec<_>>().join(">");
+    let names = names(chain);
     match names.is_empty() {
         true => "no step".to_owned(),
         false => format!("`{names}`"),
+    }
+}
+
+fn names(chain: &[Value]) -> String {
+    let names = chain.iter().map(|step| match step[TOGETHER].as_array() {
+        Some(parts) => {
+            let parts = parts.iter().map(|part| names(&self::chain(part)));
+            parts.collect::<Vec<_>>().join("+")
+        }
+        None => {
+            let class = step["class"].as_str().unwrap_or_default();
+            let name = class.rsplit(['.', ':']).next();
+            name.unwrap_or_default().to_owned()
+        }
+    });
+    names.collect::<Vec<_>>().join(">")
+}
+
+/// `steps` fitted on the first rows and applied to both.
+fn applied(
+    steps: &[Value],
+    train: &NumericMatrix,
+    test: &NumericMatrix,
+) -> Result<(NumericMatrix, NumericMatrix), String> {
+    let mut rows = (train.clone(), test.clone());
+    for step in steps {
+        rows = match step[TOGETHER].as_array() {
+            None => {
+                let step = std::slice::from_ref(step);
+                apply_steps(step, &rows.0, &rows.1).map_err(|error| error.to_string())?
+            }
+            Some(parts) => {
+                let parts = parts.iter();
+                let parts = parts.map(|part| applied(&chain(part), &rows.0, &rows.1));
+                let (train, test): (Vec<_>, Vec<_>) =
+                    parts.collect::<Result<Vec<_>, _>>()?.into_iter().unzip();
+                (beside(&train), beside(&test))
+            }
+        };
+    }
+    Ok(rows)
+}
+
+/// The columns of all the parts, row by row.
+fn beside(parts: &[NumericMatrix]) -> NumericMatrix {
+    let rows = parts.first().map_or(0, |part| part.rows);
+    let row = |row| {
+        let parts = parts.iter();
+        parts.flat_map(move |part| &part.values[row * part.cols..(row + 1) * part.cols])
+    };
+    NumericMatrix {
+        rows,
+        cols: parts.iter().map(|part| part.cols).sum(),
+        values: (0..rows).flat_map(row).copied().collect(),
     }
 }
 
@@ -133,7 +185,13 @@ fn candidates(given: &Value) -> Result<Vec<Vec<Value>>, String> {
         let page = crate::generation::expand_recipe_json(&request)?;
         let page: Value = serde_json::from_str(&page).map_err(|error| error.to_string())?;
         let variants = page["variants"].as_array().into_iter().flatten();
-        chains.extend(variants.map(|variant| chain(&variant["value"])));
+        // `pick` chooses steps that read the same spectra, and `arrange` steps in their order.
+        chains.extend(variants.map(|variant| match variant["value"].as_array() {
+            Some(picked) if picked.len() > 1 && !item["pick"].is_null() => {
+                vec![json!({TOGETHER: picked})]
+            }
+            _ => chain(&variant["value"]),
+        }));
     }
     Ok(chains)
 }
@@ -219,9 +277,6 @@ pub(super) fn choose(
     }
     let _runtime =
         crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
-    let applied = |steps: &[Value], train: &NumericMatrix, test: &NumericMatrix| {
-        apply_steps(steps, train, test).map_err(|error| error.to_string())
-    };
     let (train, test) = applied(&before, &train, &test)?;
     let refused = |error: n4m::Error| format!("`{STEP}`: {error}");
     let context = n4m::Context::new().map_err(refused)?;

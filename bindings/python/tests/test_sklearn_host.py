@@ -12,7 +12,9 @@ import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
-from nirs4all_core import NativePipeline, RunResult, SklearnHost, calibrate_pipeline, run_pipeline, write_recipe
+roles = pytest.importorskip("n4m.roles")
+from nirs4all_core import NativePipeline, RunResult, SklearnHost, calibrate_pipeline, dataset, open_workspace, run_pipeline, write_recipe
+from scipy.sparse import csr_matrix
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
@@ -118,6 +120,83 @@ class PlainRidge:
         return self.model_.predict(x)
 
 
+def spectra(**more):
+    """24 spectra on six wavelengths without a constant step, beside the same samples on a master instrument."""
+    nm, rng = np.array([1000.0, 1100, 1300, 1600, 2000, 2500]), np.random.default_rng(3)
+    x = rng.uniform(1, 2, size=(24, 6))
+    names = {"nir": x, **more}
+    data = dataset(names, y=(x[:, 0] + x[:, 4]).tolist(), sample_ids=[f"s{row:02d}" for row in range(24)], representations=dict.fromkeys(names, "signal_1d"),
+                   axis_units={name: {"wavelength": "nm"} for name in names}, axis_coordinates={name: {"wavelength": nm.tolist()} for name in names})
+    return nm, x, data
+
+
+def test_a_spectral_density_goes_to_wavenumbers_and_back():
+    nm, x, data = spectra()
+    there = roles.AxisUnitConversion(spectral_density=True)
+    back = roles.AxisUnitConversion(source_unit="cm-1", target_unit="nm", spectral_density=True)
+    for steps, values, unit, axis in (([there], x * nm**2 / 1e7, "cm-1", 1e7 / nm), ([there, back], x, "nm", nm)):
+        result = run_pipeline(data, [KFold(3), *steps, Ridge()], host=SklearnHost())
+        rows, = result.transform(dataset=data.to_dict())
+        order = np.argsort(rows.sources[0]["coordinates"])
+        assert rows.sources[0]["unit"] == unit
+        np.testing.assert_allclose(np.array(rows.sources[0]["coordinates"])[order], np.sort(axis), rtol=1e-12)
+        np.testing.assert_allclose(rows.values[:, order], values[:, np.argsort(axis)], rtol=1e-6)
+
+
+@pytest.mark.parametrize("around", [lambda step: step, lambda step: {"feature_augmentation": [step, roles.SNV()]}])
+def test_the_references_of_validation_rows_do_not_teach_their_model(around):
+    """The rows 0 to 7 validate the first fold: other references for them change the other models only."""
+    direct = {"class": "n4m:models.transfer.ds", "params": {"fit_inputs": {"target_source": 1}}}
+    _, x, _ = spectra()
+    master = x * 1.2 + np.random.default_rng(5).normal(size=x.shape) * 0.1
+    moved = master.copy()
+    moved[:8] += 50
+
+    def folds(reference):
+        result = RunResult(run_pipeline(spectra(master=reference)[2], [KFold(3), around(direct), Ridge()], host=SklearnHost()))
+        return [result.filter(partition="val", fold_id=f"fold{fold}")[0]["y_pred"] for fold in range(3)]
+    before, after = folds(master), folds(moved)
+    np.testing.assert_array_equal(before[0], after[0])
+    assert np.abs(before[1] - after[1]).max() > 0.01
+
+
+def test_each_trial_of_a_sparse_group_pls_reads_the_groups_of_the_columns():
+    _, _, data = spectra()
+
+    def pls(groups, **more):
+        inputs = {"fit_inputs": {"feature_groups": groups}} if groups else {}
+        return {"model": {"class": "n4m:models.sparse.group_sparse_pls", "params": {"n_components": 1, **inputs, **more}}}
+    search = {"sampler": "grid", "n_trials": 3, "model_params": {"keep_groups": [[0], [1], [2]]}}
+    groups = [0, 0, 1, 1, 2, 2]
+    result = RunResult(run_pipeline(data, [KFold(3), pls(groups) | {"finetune_params": search}], host=SklearnHost()))
+    trials = result.searches[-1]["trials"]
+    for kept, trial in enumerate(trials):
+        alone = RunResult(run_pipeline(data, [KFold(3), pls(groups, keep_groups=[kept])], host=SklearnHost()))
+        scores = [alone.filter(partition="val", fold_id=f"fold{fold}")[0]["val_score"] for fold in range(3)]
+        assert trial["params"] == {"keep_groups": [kept]} and trial["score"] == pytest.approx(np.mean(scores), rel=1e-12)
+    assert len({trial["score"] for trial in trials}) == 3
+    with pytest.raises((RuntimeError, ValueError), match="requires fit input feature_groups"):
+        run_pipeline(data, [KFold(3), pls(None) | {"finetune_params": search}], host=SklearnHost())
+
+
+class Categories:
+    """A sparse table that would fill the memory with its zeros."""
+
+    def fit(self, X, y=None):
+        return self
+
+    def transform(self, X):
+        class Table(csr_matrix):
+            def toarray(self, *_):
+                raise AssertionError("the zeros were written")
+        return Table((len(X), 10**9))
+
+
+def test_a_sparse_table_that_fills_the_memory_is_refused():
+    with pytest.raises((RuntimeError, ValueError), match="Categories gives a sparse table of [0-9]+ rows and 1000000000 columns, which needs [0-9]+ bytes"):
+        run_pipeline(RECORD, [Categories(), Ridge()], host=SklearnHost())
+
+
 def test_a_model_without_a_base_class_runs():
     result = run_pipeline(RECORD, [{"model": PlainRidge(0.25)}], host=SklearnHost())
     np.testing.assert_allclose(held_out(result), by_hand(lambda: Ridge(0.25)), atol=1e-12)
@@ -189,6 +268,31 @@ def test_a_splitter_of_scikit_learn_gives_the_folds():
         run_pipeline(record, [GroupKFold(3), Ridge()], host=SklearnHost())
 
 
+class ByFirstBand:
+    """A splitter of the user, without `get_n_splits` and without `groups`."""
+
+    seen = []
+
+    def split(self, X, y=None):
+        self.seen.append(np.array(X))
+        order = np.argsort(X[:, 0])
+        for held in np.array_split(order, 3):
+            yield np.setdiff1d(order, held), held
+
+
+def test_a_splitter_needs_the_method_split_only():
+    """It reads the steps before it, and not those after it."""
+    record = json.loads(json.dumps(RECORD))
+    record["fold_ids"] = [None] * 14
+    ByFirstBand.seen.clear()
+    result = run_pipeline(record, [StandardScaler(), ByFirstBand(), PCA(2), Ridge()], host=SklearnHost())
+    scaled, = ByFirstBand.seen
+    np.testing.assert_allclose(scaled, StandardScaler().fit_transform(X[:12]), atol=1e-12)
+    folds = list(ByFirstBand().split(scaled))
+    np.testing.assert_allclose(held_out(result), by_hand(lambda: make_pipeline(StandardScaler(), PCA(2), Ridge()), folds), rtol=0, atol=1e-9)
+    assert not SklearnHost().owns("a text has a method split too")
+
+
 def test_a_splitter_that_reads_no_feature_can_follow_the_scaler():
     data = json.loads(json.dumps(RECORD))
     data["fold_ids"] = [None] * len(data["fold_ids"])
@@ -199,7 +303,6 @@ def test_a_splitter_that_reads_no_feature_can_follow_the_scaler():
 
 
 def test_a_class_of_n4m_is_written_by_its_name():
-    from n4m import roles
     from nirs4all_core.methods import UnsupportedRecipe
 
     def refuse(operator):
@@ -273,6 +376,13 @@ def test_a_tuple_of_two_numbers_is_a_range_and_the_choices_of_a_search_are_value
     assert written({**tuples, "length": (2, 4)}) == {**tuples, "length": {"type": "int", "low": 2, "high": 4}}
 
 
+def test_a_tuple_inside_a_training_setting_is_a_value_beside_a_searched_one():
+    recipe = [{"model": "n4m:models.pls", "finetune_params": {
+        "model_params": {"n_components": [1, 2]}, "train_params": {"optimizer": {"betas": (0.9, 0.999)}, "rate": (0.1, 1.0)}}}]
+    params = write_recipe(recipe, None)[0]["finetune_params"]["train_params"]
+    assert params == {"optimizer": {"betas": {"tuple": [0.9, 0.999]}}, "rate": {"type": "float", "low": 0.1, "high": 1.0}}
+
+
 def test_a_classifier_gives_its_probabilities():
     result = run_pipeline(CLASSES, [RandomForestClassifier(n_estimators=5, random_state=1)], host=SklearnHost())
     y = np.asarray(CLASSES["dataset"]["y"]["values"])[:12]
@@ -319,6 +429,23 @@ def test_a_stack_of_classifiers_equals_that_of_scikit_learn(names):
     named = [(str(place), model) for place, model in enumerate(bases)]
     expected = StackingClassifier(named, last, cv=folds, stack_method="predict_proba").fit(x, y).predict_proba(new)
     np.testing.assert_allclose(block["values"], expected, rtol=0, atol=1e-9)
+
+
+def test_a_stored_stacking_classifier_keeps_its_probabilities(tmp_path):
+    record = copy.deepcopy(CLASSES)
+    inner = record["dataset"]
+    x, y = np.array(inner["sources"][0]["array"]["values"]), np.array(inner["y"]["values"])
+    test = np.array(inner["partitions"]["values"]) == "test"
+    model = StackingClassifier([("a", GaussianNB()), ("b", LogisticRegression())], LogisticRegression(C=0.7), cv=2)
+    run_pipeline(record, [model], host=SklearnHost(), run_id="run:stack", workspace=tmp_path / "workspace")
+    with open_workspace(tmp_path / "workspace") as workspace:
+        row, = workspace.predictions().filter_predictions(partition="test", fold_id="final")
+    expected = clone(model).fit(x[~test], y[~test])
+    np.testing.assert_allclose(row["y_proba"], expected.predict_proba(x[test]), rtol=0, atol=1e-12)
+    assert row["sample_ids"] == [name for name, held in zip(inner["sample_ids"], test) if held]
+    np.testing.assert_array_equal(row["sample_indices"], np.flatnonzero(test))
+    np.testing.assert_array_equal(row["y_true"], y[test])
+    np.testing.assert_array_equal(row["y_pred"], expected.predict(x[test]))
 
 
 def test_a_stacking_estimator_without_a_final_model_is_a_model():
@@ -592,6 +719,9 @@ def test_a_dictionary_keeps_the_type_of_its_keys():
     params = recipe[0]["model"]["params"]
     assert params == {"class_weight": {"dict": [[0, 1.0], [1, 40.0]]}}
     assert SklearnHost()._make("sklearn.linear_model.LogisticRegression", params).class_weight == {0: 1.0, 1: 40.0}
+    # A recipe sorts the keys of an object. The written order can mean something, such as the place of a source.
+    params = json.loads(json.dumps(host.reference(LogisticRegression(class_weight={"wet": 2.0, "dry": 1.0}))["params"], sort_keys=True))
+    assert list(SklearnHost()._make("sklearn.linear_model.LogisticRegression", params).class_weight) == ["wet", "dry"]
 
 
 def test_a_key_beside_the_class_of_an_object_is_refused():
@@ -694,12 +824,50 @@ def test_a_splitter_that_leaves_out_rows_tells_its_seed():
 
 
 def test_n4m_operators_are_written_for_core():
-    roles = pytest.importorskip("n4m.roles")
     host = SklearnHost()
     assert host.recipe(roles.SNV()) == "n4m:preprocessing.scatter.snv"
     result = run_pipeline(RECORD, [roles.SNV(), Ridge()], host=host)
     assert "n4m:" in json.dumps(host.recipe([roles.KennardStone(test_size=0.25)]))
     assert np.isfinite(held_out(result)).all()
+
+
+def test_a_selector_by_the_id_of_its_method_selects_as_alone():
+    selection = pytest.importorskip("n4m.feature_selection")
+    selector = selection.Selector("selection.spa", 2)
+    result = run_pipeline(RECORD, [selector, Ridge(alpha=0.25)], host=SklearnHost())
+    expected = by_hand(lambda: make_pipeline(selection.Selector(**selector.get_params()), Ridge(alpha=0.25)))
+    np.testing.assert_allclose(held_out(result), expected, rtol=1e-8)
+    with pytest.raises(ValueError, match="n_components must be a positive integer"):
+        write_recipe([selection.Selector("selection.spa", 0, {"n_components": 2})], str)
+
+
+def test_a_splitter_of_methods_has_a_short_id():
+    ids = [{"split": {"class": name, "params": {"test_size": 0.25}}} for name in ("splitters.spxy", "n4m:splitters.spxy")]
+    short, full = (run_pipeline(without_folds(), [split, Ridge()], host=SklearnHost()) for split in ids)
+    assert folds_of(short) == folds_of(full) and len(folds_of(short)[0][1]) == 3
+
+
+@pytest.mark.parametrize("names", [("metadata", "params"), ("name", "metadata")])
+def test_a_branch_can_have_any_name(names):
+    chains = [[StandardScaler(), Ridge(alpha=0.25)], [MinMaxScaler(), Ridge()]]
+
+    def scores(names):
+        steps = [{"branch": dict(zip(names, chains, strict=True))}, {"merge": "predictions"}, Ridge()]
+        return held_out(run_pipeline(RECORD, steps, host=SklearnHost()))
+
+    np.testing.assert_array_equal(scores(names), scores(("nir", "mir")))
+    groups = [names[row % 2] for row in range(12)]
+    steps = [{"branch": {"by_metadata": "site", "steps": dict(zip(names, chains, strict=True))}}, {"merge": "concat"}]
+    result = RunResult(run_pipeline(without_folds(site=groups) | {"fold_ids": RECORD["fold_ids"]}, steps, host=SklearnHost()))
+    (row,) = [row for row in result.predictions.filter_predictions(partition="val", fold_id="avg") if row["branch_name"] is None]
+    found = np.ravel(row["y_pred"])[np.argsort([int(name[1:]) for name in row["sample_ids"]])]
+    expected = np.empty(12)
+    for train, held in FOLDS:
+        for name, chain in zip(names, chains, strict=True):
+            own = [row for row in train if groups[row] == name]
+            rows = [row for row in held if groups[row] == name]
+            expected[rows] = np.ravel(make_pipeline(*map(clone, chain)).fit(X[own], Y[own]).predict(X[rows]))
+    np.testing.assert_allclose(found, expected, rtol=1e-8)
 
 
 def without_folds(**metadata):

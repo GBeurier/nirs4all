@@ -1,7 +1,7 @@
 //! The rows of a dataset record, as DAG-ML reads them to decide on its folds. DAG-ML decides, and
 //! IO writes the record.
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
@@ -48,16 +48,28 @@ pub(crate) fn rows_of<'a>(record: &'a Value, group_columns: &'a [String]) -> Dsl
     }
 }
 
+/// `excluded` are the training rows that an `exclude` removed before, with the reason: they
+/// count in no group.
 pub(crate) fn unplaced_rows(
     record: &Value,
     recipe: &DslTrainingRecipe,
+    excluded: &BTreeMap<String, String>,
 ) -> Result<UnplacedRows, String> {
     let cells = |column: &str| {
         let cells = record["dataset"]["metadata"][column].as_array();
         cells.map(Vec::as_slice)
     };
-    let unplaced = recipe.unplaced_rows(&rows_of(record, &[]), &cells);
-    unplaced.map_err(|e| e.to_string())
+    let mut rows = rows_of(record, &[]);
+    rows.partitions.resize(rows.ids.len(), "train");
+    for (id, partition) in rows.ids.iter().zip(&mut rows.partitions) {
+        if excluded.contains_key(*id) {
+            *partition = "excluded";
+        }
+    }
+    let unplaced = recipe.unplaced_rows(&rows, &cells);
+    let mut unplaced = unplaced.map_err(|e| e.to_string())?;
+    unplaced.training.extend(excluded.clone());
+    Ok(unplaced)
 }
 
 /// The dataset that the recipe trains on: the rows that it keeps for the validation (partition
@@ -144,30 +156,34 @@ fn folds_of_file(path: &str) -> Result<Option<DslListedFolds>, String> {
 }
 
 /// The recipe of a model file for the rows of a new training. Listed folds name the rows of the first
-/// one, whose fold set is `first`: they leave when the new model has no folds, and also when they
-/// name other rows than `rows` or when their file is gone, with a warning. The new rows then get
-/// folds of their own.
+/// one, see [`first_rows`]: they leave when the new model has no folds and gives no `first`, and also
+/// when they name other rows than `rows` or when their file is gone, with a warning. The new rows
+/// then get folds of their own.
 pub(crate) fn recipe_for_rows(
     recipe: &Value,
     rows: &Value,
-    first: &Value,
-    with_folds: bool,
+    first: Option<&Value>,
 ) -> Result<(Value, Option<String>), String> {
     let written = DslTrainingRecipe::deserialize(recipe).map_err(|e| e.to_string())?;
     let split = written.host_needs().map_err(|e| e.to_string())?.split;
-    let known = match listed_folds_of(split.as_ref()) {
-        Ok(None) => return Ok((recipe.clone(), None)),
-        Ok(Some(mut folds)) => {
+    let known = match (listed_folds_of(split.as_ref()), first) {
+        (Ok(None), _) => return Ok((recipe.clone(), None)),
+        (_, None) => None,
+        (Err(reason), _) => Some(reason),
+        (Ok(Some(mut folds)), Some(first)) => {
             let known = folds.keep_known_rows(&rows_of(rows, &[]));
-            known.and_then(|_| check_same_samples(&folds, first, rows))
+            let known = known.and_then(|_| match first["same"] {
+                Value::Bool(true) => Ok(()),
+                _ => check_same_samples(&folds, &first["folds"], rows),
+            });
+            match known {
+                Ok(()) => return Ok((recipe.clone(), None)),
+                Err(reason) => Some(reason),
+            }
         }
-        Err(reason) => Err(reason),
     };
-    if with_folds && known.is_ok() {
-        return Ok((recipe.clone(), None));
-    }
     let left = written.without_fold_split().map_err(|e| e.to_string())?;
-    let warning = known.err().filter(|_| with_folds).map(|reason| {
+    let warning = known.map(|reason| {
         format!(
             "{reason}. These folds belong to the first data: the new rows get folds of their own"
         )
@@ -175,9 +191,17 @@ pub(crate) fn recipe_for_rows(
     Ok((json!(left), warning))
 }
 
-/// Refuse rows whose samples are not where the listed folds had them in the training whose fold set is
-/// `first`: a fold lists numbers of rows, and the same samples can have another order. A sample is known
-/// by its name or by its group. The number of a row is no name.
+/// What a new training on `dataset` has to know of the first one: its folds, and whether it had the
+/// `same` dataset, by its `content`.
+pub(crate) fn first_rows(folds: Value, content: Option<&Value>, dataset: &Value) -> Value {
+    let given = super::training_dataset::identity(dataset, None);
+    let same = given.is_some_and(|(_, given)| content == Some(&given));
+    json!({"folds": folds, "same": same})
+}
+
+/// Refuse rows that are not the samples that the listed folds had in the training whose fold set is
+/// `first`: a fold lists numbers of rows. A sample is known by its name or by its group. The number
+/// of a row is no name.
 fn check_same_samples(listed: &DslListedFolds, first: &Value, rows: &Value) -> Result<(), String> {
     let text = |value: &Value| match value {
         Value::String(text) => text.clone(),
@@ -195,41 +219,48 @@ fn check_same_samples(listed: &DslListedFolds, first: &Value, rows: &Value) -> R
     };
     let all = names(&first["sample_ids"]);
     let folds = first["folds"].as_array().map_or(&[][..], Vec::as_slice);
-    // One fold can also keep test rows apart: the training then has folds of its own.
-    let places = match (listed.0.as_slice(), folds.len()) {
-        (listed, count) if listed.len() == count => {
-            let folds = folds
-                .iter()
-                .map(|fold| names(&fold["validation_sample_ids"]));
-            listed.iter().map(|(_, held)| held).zip(folds).collect()
+    // The rows of a part of a fold, and the names that this part had. A single fold can keep test
+    // rows apart instead: the training did not see them, and has folds of its own.
+    let mut places = Vec::new();
+    match listed.0.as_slice() {
+        listed if listed.len() == folds.len() => {
+            for ((train, held), fold) in listed.iter().zip(folds) {
+                places.push((train, Some(names(&fold["train_sample_ids"]))));
+                places.push((held, Some(names(&fold["validation_sample_ids"]))));
+            }
         }
-        ([(train, _)], _) => vec![(train, all.clone())],
-        _ => Vec::new(),
-    };
+        [(train, apart)] => places = vec![(train, Some(all.clone())), (apart, None)],
+        _ => return Err("the first training has other folds than the listed ones".into()),
+    }
     let data = &rows["dataset"];
     let columns = [
         &data["sample_ids"],
         &data["groups"]["values"],
         &rows["origin_ids"],
     ];
-    let (mut same, mut moved, mut other) = (0, 0, BTreeSet::new());
-    for (numbers, held) in &places {
+    let (mut unnamed, mut moved, mut other) = (0, false, BTreeSet::new());
+    for (numbers, part) in &places {
         for number in *numbers {
             let row = usize::try_from(*number).unwrap_or(usize::MAX);
             let now = columns.iter().filter_map(|column| named(&column[row]));
             let now = now.collect::<Vec<_>>();
-            match now.first() {
-                None => {}
-                Some(_) if now.iter().any(|name| held.contains(name)) => same += 1,
-                Some(_) if now.iter().any(|name| all.contains(name)) => moved += 1,
-                Some(name) => _ = other.insert(name.clone()),
+            let is_in = |names: &BTreeSet<String>| now.iter().any(|name| names.contains(name));
+            match (now.first(), part) {
+                (None, _) => unnamed += 1,
+                (_, Some(part)) if is_in(part) => {}
+                _ if is_in(&all) => moved = true,
+                (Some(name), Some(_)) => _ = other.insert(name.clone()),
+                (_, None) => {}
             }
         }
     }
-    if moved > 0 {
+    if moved {
         return Err("the dataset has the samples of the listed folds in another order, and these folds are numbers of rows".into());
     }
-    if all.is_empty() || other.len() <= same {
+    if unnamed > 0 {
+        return Err("the listed folds are numbers of rows, and the rows have no names that show whether they are the same samples (`sample_ids`)".into());
+    }
+    if other.is_empty() {
         return Ok(());
     }
     let shown = Vec::from_iter(other.iter().take(5).map(String::as_str)).join(", ");

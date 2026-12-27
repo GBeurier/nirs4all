@@ -19,7 +19,7 @@ use dag_ml_core::{
     StateBytes,
 };
 use serde::{Deserialize, Serialize, Serializer};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::methods_contracts::{N4mManifestMethod, N4mRole, NativeParam};
 
@@ -283,19 +283,20 @@ pub struct HostColumns {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum HostColumnsForm {
+    /// Every fit that works gives this number, whatever its rows and its columns are. A recipe
+    /// that needs more is refused before its first fit.
     Exact,
+    /// Some rows or some columns give fewer.
     AtMost,
 }
 
 impl HostColumns {
-    /// The answer for these columns and training rows. An operator that is asked for more than
-    /// it receives, as more components, often gives fewer: the number is then the largest one.
-    pub(crate) fn of(self, columns: usize, rows: Option<usize>) -> ColumnCount {
+    /// The answer for these columns, as the host declares it.
+    pub(crate) fn of(self, columns: usize) -> ColumnCount {
         let given = self.columns.unwrap_or(columns);
-        let received = given <= columns && rows.is_none_or(|rows| given <= rows);
-        match self.form == HostColumnsForm::Exact && (self.columns.is_none() || received) {
-            true => ColumnCount::Exact(given),
-            false => ColumnCount::AtMost(given),
+        match self.form {
+            HostColumnsForm::Exact => ColumnCount::Exact(given),
+            HostColumnsForm::AtMost => ColumnCount::AtMost(given),
         }
     }
 }
@@ -760,17 +761,32 @@ pub(crate) fn bind_references(
             .iter_mut()
             .try_for_each(|item| bind_references(item, session, found)),
         Value::Object(fields) => {
-            let by_source = fields.contains_key("by_source");
+            let is_operator = |fields: &Map<String, Value>| fields.contains_key("class");
+            let by = |fields: &Map<String, Value>| fields.keys().any(|key| key.starts_with("by_"));
+            let groups = by(fields);
             for (key, value) in fields {
                 match value {
-                    // The keys of this object are names of sources, `metadata` too.
-                    Value::Object(chains) if by_source && key == "steps" => chains
-                        .values_mut()
-                        .try_for_each(|chain| bind_references(chain, session, found))?,
+                    // The keys of this object are names of the user, `metadata` too: those of
+                    // groups or sources, of branches or of tags.
+                    Value::Object(chains)
+                        if groups && key == "steps"
+                            || ["branch", "tag"].contains(&key.as_str())
+                                && !by(chains)
+                                && !is_operator(chains) =>
+                    {
+                        chains
+                            .values_mut()
+                            .try_for_each(|chain| bind_references(chain, session, found))?
+                    }
                     _ if matches!(key.as_str(), "params" | "metadata" | "name") => {}
                     _ => bind_references(value, session, found)?,
                 }
             }
+            Ok(())
+        }
+        // The short form of the splitters of Methods.
+        Value::String(text) if text.starts_with("splitters.") => {
+            text.insert_str(0, "n4m:");
             Ok(())
         }
         Value::String(text) if !text.starts_with("n4m:") && text.contains(['.', ':']) => {

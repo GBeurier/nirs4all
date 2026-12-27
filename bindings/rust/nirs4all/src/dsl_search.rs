@@ -640,7 +640,12 @@ impl HostHpoProposalSource for Native {
         }
         let mut drawn = BTreeMap::new();
         for path in self.study.candidates[structure].parameters.keys() {
-            if !trial.is_active(path).map_err(owner)? {
+            // The optimiser knows a tuple by its elements.
+            let first = match &self.study.tuning.space[path].domain {
+                DslTuningDomain::SortedTuple { .. } => format!("{path}#0"),
+                _ => path.clone(),
+            };
+            if !trial.is_active(&first).map_err(owner)? {
                 continue;
             }
             let mut read = |name: String, integer: bool| {
@@ -734,7 +739,7 @@ impl Hosted {
         let tuning = &study.tuning;
         let parameters = tuning.space.iter().map(|(path, values)| {
             Ok(json!({
-                "name": path, "values": values, "labels": values.labels(),
+                "name": path, "values": values, "labels": values.labels(), "grid": values.grid().ok(),
                 "condition": tuning.condition(path)?,
             }))
         });
@@ -743,9 +748,11 @@ impl Hosted {
             json!({"name": one.structure, "parameters": names})
         });
         let forced = study.forced().collect::<BTreeMap<_, _>>();
+        let phases = tuning.phases.iter();
+        let phases = phases.map(|phase| tuning.phase_sampler(phase));
         let config = json!({
             "sampler": tuning.sampler(), "pruner": tuning.pruner(), "seed": tuning.seed(),
-            "direction": study.objective, "phases": tuning.phases,
+            "direction": study.objective, "phases": phases.collect::<Vec<_>>(),
             "parameters": parameters.collect::<dag_ml_core::Result<Vec<_>>>()?,
             "structures": structures.collect::<Vec<_>>(), "force_params": forced,
         });

@@ -29,6 +29,9 @@ state = nirs4all.results(runs, 'validate'); assert(isempty(nirs4all.results(runs
 best = nirs4all.model(runs, rows{1}); second = nirs4all.model(runs, rows{2}); overall = nirs4all.model(runs);
 assert(overall.run.random_state.seed == wanted.seed && strcmp(overall.outcome.selected_variant_id, wanted.best_variant));
 predicts(best, text('new'), wanted.predict.best); predicts(second, text('new'), wanted.predict.second);
+fold = nirs4all.results(runs, 'query', 'filters', struct('partition', 'val', 'fold_id', 'fold0')); refused = '';
+try, nirs4all.model(runs, fold{1}); catch refusal, refused = refusal.message; end
+assert(~isempty(strfind(refused, 'no model of a single fold')));
 for suffix = {'.json', '.n4a'}
     file = nirs4all.export(best, fullfile(place, ['model' suffix{1}])); predicts(nirs4all.loadModel(file), text('new'), wanted.predict.best);
 end
@@ -58,6 +61,11 @@ told = nirs4all.expandRecipe('[{"model":"ridge","alpha":{"_or_":[1,2]}}]', 'chan
 assert(isequal(cells(told.first), {'ridge(alpha=1)'}) && strcmp(cells(told.variants(2).changes){1}, 'step 1 (ridge): alpha 2, was 1'));
 pls = @(n) struct('model', nirs4all.operator('n4m:models.pls.pls_regression', 'n_components', n)); snv = nirs4all.operator('n4m:preprocessing.scatter.snv');
 said = nirs4all.pipelineColumns({snv, pls(3)}, 200000); assert(isempty(said.refusal) && isequal(said.steps{1}.gives, struct('form', 'exact', 'columns', 200000)));
+assert(isequal(said.steps{2}.gives, struct('form', 'unknown')));
+for width = {2.5, struct('nir', 2.5), 0}
+    try, nirs4all.pipelineColumns({snv, pls(3)}, width{1}); failed = ''; catch failure, failed = failure.message; end
+    assert(~isempty(strfind(failed, 'is a number of columns'))); %#ok<STREMP>
+end
 said = nirs4all.pipelineColumns({snv, pls(50)}, text('train')); short_ = 'receives 4 columns, and n_components upper bound is 4; got 50';
 assert(~isempty(strfind(said.refusal, short_))); %#ok<STREMP>
 try, nirs4all.run({snv, pls(50)}, text('train'), quiet{:}); failed = ''; catch failure, failed = failure.message; end

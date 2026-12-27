@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import warnings
 from collections.abc import Callable, Mapping
 from enum import Enum
@@ -53,7 +54,7 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
         return value
     if _is_n4m(value):
         return n4m_reference(value)
-    if hasattr(value, "test_fold") and _is_splitter(value) and not isinstance(value, type):  # `PredefinedSplit` holds its folds.
+    if hasattr(value, "test_fold") and is_splitter(value) and not isinstance(value, type):  # `PredefinedSplit` holds its folds.
         return {"folds": [{"train": train.tolist(), "val": held_out.tolist()} for train, held_out in value.split()]}
     return reference(value, role="transformer") if _transforms and _is_both(value) else reference(value)
 
@@ -140,6 +141,9 @@ def n4m_reference(value: Any) -> Any:
 
     cls = value if isinstance(value, type) else type(value)
     method = getattr(cls, "_method_id", None)
+    if cls is not value and cls.__name__ == "Selector" and "." in value.method:  # It holds the id of its method.
+        method, params = value._arguments(0)
+        return {"class": f"n4m:{method}", "params": params} if params else f"n4m:{method}"
     if not method:
         raise UnsupportedRecipe(f"`{cls.__qualname__}` of n4m has no name in a recipe. Use the class of `n4m.roles` with the same method.")
     if cls is value:
@@ -223,8 +227,11 @@ def _is_model(operator: Any) -> bool:
     return hasattr(operator, "predict") and (_is_n4m(operator) or hasattr(operator, "fit"))
 
 
-def _is_splitter(operator: Any) -> bool:
-    return hasattr(operator, "split") and hasattr(operator, "get_n_splits")
+def is_splitter(operator: Any) -> bool:
+    """Whether an object or a class makes folds. A method `split` written in Python is enough; a text has one too."""
+    split = getattr(operator if isinstance(operator, type) else type(operator), "split", None)
+    alone = inspect.isfunction(split) and not (hasattr(operator, "transform") or hasattr(operator, "predict"))
+    return hasattr(operator, "split") and (hasattr(operator, "get_n_splits") or alone)
 
 
 def _imported(name: str) -> Any:

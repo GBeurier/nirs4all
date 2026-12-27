@@ -29,8 +29,10 @@ from typing import Any
 from uuid import uuid4
 
 from ._host_worker import HostWorker
-from ._recipe import enum_member, enum_text, write_recipe
+from ._recipe import enum_member, enum_text, is_splitter, write_recipe
 
+# The numbers of a sparse table with its zeros, 1 GiB. A sparse table of spectra can need more memory than the machine has.
+_MOST_CELLS = 2**27
 _ROLES = ("transformer", "regressor", "classifier", "splitter")
 # Each column of their answer is a sum of columns, with a constant. `SelectorMixin` keeps columns.
 _AFFINE_TRANSFORMS = {"StandardScaler", "MinMaxScaler", "MaxAbsScaler", "RobustScaler", "PCA", "TruncatedSVD", "SelectorMixin"}
@@ -117,7 +119,8 @@ class SklearnHost:
         if isinstance(value, Enum):
             return enum_text(value)
         if isinstance(value, dict) and not {"class", "tuple", "dict", "float", "enum"} & value.keys():
-            if not all(isinstance(key, str) for key in value):  # JSON would write the class 0 as "0".
+            # JSON would write the class 0 as "0", and a recipe sorts its keys.
+            if not all(isinstance(key, str) for key in value) or list(value) != sorted(value):
                 value = {"dict": [[self._text(key), self._text(item)] for key, item in value.items()]}
             else:
                 value = {key: self._text(item) for key, item in value.items()}
@@ -204,7 +207,12 @@ class SklearnHost:
         kept = self._keep(fitted, seeded, classifies) if action == "fit" else {"seeded": seeded}
         if block is None:
             return json.dumps(kept), None
-        block = np.asarray(block.toarray() if hasattr(block, "toarray") else block, dtype="<f8")
+        if hasattr(block, "toarray"):
+            if math.prod(block.shape) > _MOST_CELLS:
+                raise ValueError(f"{type(fitted).__name__} gives a sparse table of {block.shape[0]} rows and {block.shape[1]} columns, which needs "
+                                 f"{8 * math.prod(block.shape)} bytes once each zero is written. Make fewer columns, for example with bins or fewer categories.")
+            block = block.toarray()
+        block = np.asarray(block, dtype="<f8")
         block = block.reshape(len(block), -1)
         return json.dumps({**kept, "shape": block.shape}), block.tobytes()
 
@@ -307,8 +315,10 @@ class SklearnHost:
             # `cfg__depth` is a parameter of the object `cfg`, or an entry of this dictionary.
             outer, _, inner = key.partition("__")
             held = made.get_params(deep=False).get(outer) if inner else None
-            if isinstance(held, dict) and key not in made.get_params():
-                held = place = copy.deepcopy(held)
+            if inner and key not in made.get_params() and not hasattr(held, "set_params"):
+                if held is not None and not isinstance(held, dict):
+                    raise ValueError(f"`{key}` is a setting inside `{outer}`, and `{outer}` is {held!r}: remove one of the two")
+                held = place = copy.deepcopy(held or {})
                 *path, last = inner.split("__")
                 for part in path:
                     place = place.setdefault(part, {})
@@ -414,7 +424,7 @@ def _bare(name: str) -> str:
 
 def _role(operator: Any) -> str | None:
     """The role of an operator. A model that does not say whether it learns numbers or classes is a `model`."""
-    if hasattr(operator, "split") and hasattr(operator, "get_n_splits"):
+    if is_splitter(operator):
         return "splitter"
     if hasattr(operator, "get_mask"):
         return "sample_filter"
@@ -495,20 +505,33 @@ def _inner_folds(operator: Any) -> list[str]:
     return sorted(names)
 
 
+# The classes of scikit-learn whose parameter is the number of their columns. The first ones give it or refuse the fit.
+_EXACT = dict.fromkeys(("PCA", "PLSRegression", "PLSCanonical", "PLSSVD", "CCA", "GaussianRandomProjection", "SparseRandomProjection"), "n_components")
+# These give fewer when the rows, or the columns that they receive, are fewer.
+_AT_MOST = {"KernelPCA": "n_components", "Nystroem": "n_components", "TruncatedSVD": "n_components", "SelectKBest": "k"}
+
+
 def _columns(operator: Any) -> dict[str, Any] | None:
-    """How many columns the step gives, or None before a fit. Your own class can say it in its attribute `columns`."""
+    """How many columns the step gives, or None before a fit. Your own class can say it in its attribute `columns`.
+
+    A recipe is refused on the word ``exact``, so only an operator that is known to keep it has it.
+    """
     declared = getattr(operator, "columns", None)
     if isinstance(declared, Mapping) and "form" in declared:
         return dict(declared)
-    bases = {base.__name__ for base in type(operator).__mro__}
-    if "OneToOneFeatureMixin" in bases:
+    cls = type(operator)
+    # A class of a user that extends one of these can give other columns.
+    name = cls.__name__ if cls.__module__.startswith("sklearn.") else ""
+    asked = getattr(operator, _EXACT.get(name) or _AT_MOST.get(name, ""), None)
+    if isinstance(asked, Integral):
+        return {"form": "exact" if name in _EXACT else "at_most", "columns": int(asked)}
+    # The mixins of scikit-learn speak for the class that writes `transform`, not for one that extends it.
+    owner = next((base for base in cls.__mro__ if "transform" in vars(base)), object)
+    same = next((base for base in owner.__bases__ if base.__name__ == "OneToOneFeatureMixin"), None)
+    # `TargetEncoder` has the mixin and names of its own: it gives a column for each class.
+    if same and cls.get_feature_names_out is same.get_feature_names_out:
         return {"form": "exact"}
-    # scikit-learn: the names of the columns of such a class count its components.
-    named = "n_components" if "ClassNamePrefixFeaturesOutMixin" in bases else "k" if "SelectKBest" in bases else ""
-    asked = getattr(operator, named, None)
-    if isinstance(asked, Integral) and not getattr(operator, "remove_zero_eig", False):
-        return {"form": "exact", "columns": int(asked)}
-    return {"form": "at_most"} if "SelectorMixin" in bases or isinstance(asked, float) else None
+    return {"form": "at_most"} if owner.__name__ == "SelectorMixin" or (name == "PCA" and isinstance(asked, float)) else None
 
 
 def _has_own_fit_transform(operator: Any) -> bool:

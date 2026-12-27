@@ -72,6 +72,33 @@ fn a_sample_gives_one_score_whatever_its_number_of_scans() {
 }
 
 #[test]
+fn a_space_around_a_name_does_not_hide_a_sample() {
+    let calibration = calibrate(&scans(), &options(json!([0.5]))).unwrap();
+    let new = json!({"sample_ids": ["a "], "predictions": [[1.0]]});
+    let refused = |answer: Result<Value, String>| {
+        let error = answer.unwrap_err();
+        assert!(error.contains("spaces around it"), "{error}");
+    };
+    refused(apply(&calibration, new));
+    let padded = with(
+        scans(),
+        json!({"sample_ids": ["a", "a", "b", "b", " c", " c"]}),
+    );
+    refused(calibrate(&padded, &options(json!([0.5]))));
+    let sites = with(
+        scans(),
+        json!({"groups": {"site": ["n", "n", "n ", "n ", "n", "n"]}}),
+    );
+    let by_site = with(options(json!([0.5])), json!({"group_by": ["site"]}));
+    refused(calibrate(&sites, &by_site));
+
+    // The samples of a model can come from a file with such names.
+    let trained = with(options(json!([0.5])), json!({"training_ids": [" b "]}));
+    let calibration = calibrate(&scans(), &trained).unwrap();
+    assert_eq!(calibration["guarantee"], "invalidated");
+}
+
+#[test]
 fn a_named_unit_holds_whole_samples() {
     // Plots p (samples a and b, score 5) and q (c, score 4): rank ceil(3 * 0.5) = 2 gives 5.
     let plots = |ids: Value| with(scans(), json!({"unit_ids": ids}));
@@ -281,13 +308,32 @@ fn a_stored_calibration_is_complete() {
     let text = calibration.to_string();
     let read = PredictionCalibration::from_value(serde_json::from_str(&text).unwrap()).unwrap();
     assert_eq!(json!(read), calibration);
+    let turned = with(
+        scans(),
+        json!({"sample_ids": ["c", "c", "a", "a", "b", "b"]}),
+    );
+    let turned = calibrate(&turned, &options(json!([0.5]))).unwrap();
+    assert_eq!(turned["sample_ids"], json!(["c", "a", "b"]));
     let mut other = calibration.clone();
     other["calibrators"][0]["[]"]["radii"] = json!([]);
-    assert!(PredictionCalibration::from_value(other.clone()).is_err());
-    // The scores 2 4 5 give 4.
-    other["calibrators"][0]["[]"]["radii"] = json!([finite(1.0)]);
+    assert!(PredictionCalibration::from_value(other).is_err());
+    // Two groups that exchange their names would exchange their intervals.
+    let of_groups = with(
+        scans(),
+        json!({"groups": {"site": ["a", "a", "b", "b", "a", "a"]}}),
+    );
+    let of_groups = calibrate(
+        &of_groups,
+        &json!({"coverages": [0.5], "group_by": ["site"]}),
+    );
+    let mut other = of_groups.unwrap();
+    let groups = other["calibrators"][0].as_object_mut().unwrap();
+    let (first, second) = (groups["[\"a\"]"].take(), groups["[\"b\"]"].take());
+    assert_ne!(first, second);
+    groups["[\"a\"]"] = second;
+    groups["[\"b\"]"] = first;
     let error = PredictionCalibration::from_value(other).unwrap_err();
-    assert!(error.contains("not those of its scores"), "{error}");
+    assert!(error.contains("was changed after it was made"), "{error}");
     assert!(
         PredictionCalibration::from_value(with(calibration, json!({"calibrators": []}))).is_err()
     );

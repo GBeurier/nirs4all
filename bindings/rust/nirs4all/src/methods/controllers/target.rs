@@ -75,7 +75,7 @@ impl NodeMethod {
 }
 
 /// The fitted operators, first one first.
-pub(super) struct FittedTarget(Vec<Fitted>);
+pub(super) struct FittedTarget(pub(super) Vec<Fitted>);
 
 impl FittedTarget {
     /// Fit the operators on the observed targets, or load those of a transfer. The rows

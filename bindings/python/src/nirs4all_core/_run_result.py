@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import pickle
@@ -378,25 +379,26 @@ class RunResult:
 
     @property
     def searches(self) -> list[dict[str, Any]]:
-        """The searches of the recipe: the one of `tuning`, or those of `finetune_params`.
+        """The searches of every recipe: the one of `tuning`, or those of `finetune_params`.
 
         `finetune_params` has one search for each fold, then one without `fold_id` for the
-        final model. Each has its `engine`, `sampler`, `seed`, `metric` and `direction`, the
+        final model. Each has the `run_id` of its recipe, its `engine`, `sampler`, `seed`, `metric` and `direction`, the
         chosen `params` with their `score`, and its `trials`: `params`, `status`, `score`
         and `elapsed_ns`.
         """
-        return list(self.pipeline._record["results"]["manifest"]["run"]["searches"])
+        manifests = [run._record["results"]["manifest"] for run in self.pipelines]
+        return [{"run_id": manifest["run_id"], **copy.deepcopy(search)} for manifest in manifests for search in manifest["run"]["searches"]]
 
     @property
     def _search(self) -> dict[str, Any]:
-        """The search of the final model, when there is one."""
-        found = [search for search in self.searches if search.get("fold_id") is None]
+        """The search of the final model of `best`, when there is one."""
+        found = [search for search in self.searches if search.get("fold_id") is None and search["run_id"] == self.run_id]
         return found[0] if len(found) == 1 else {}
 
     @property
     def tuning_best_params(self) -> dict[str, Any]:
         """The parameters that the search chose for the final model; empty without a search."""
-        return dict(self._search.get("params") or {})
+        return self._search.get("params") or {}
 
     @property
     def tuning_best_value(self) -> float:
@@ -471,9 +473,10 @@ class RunResult:
         """The final model of the pipeline that `row` names. The model of a group comes with those of the other groups.
 
         A model whose predictions another one reads, as a base model of a stack, keeps the complete recipe and answers alone.
+        A row of one fold of several is refused: a run keeps no model of a fold.
         """
         runs = [run._record for run in self.pipelines if run._record["results"]["manifest"]["run_id"] == row["run_id"]]
-        wanted = {name: row.get(name) for name in ("run_id", "variant_id", "model_id", "model_name")}
+        wanted = {name: row.get(name) for name in ("run_id", "variant_id", "model_id", "model_name", "fold_id")}
         first = self.pipeline
         try:
             record = _invoke(first._cli, "pipeline-model", {"model": {"runs": runs}, "row": wanted})

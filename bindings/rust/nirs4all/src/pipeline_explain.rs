@@ -92,8 +92,8 @@ struct Options {
     /// Rows of the data that the background is drawn from, all of them by default.
     background_indices: Option<Vec<usize>>,
     n_background: usize,
-    n_permutations: i64,
-    n_coalitions: i64,
+    n_permutations: Option<i64>,
+    n_coalitions: Option<i64>,
     lime_kernel_width: f64,
     lime_ridge: f64,
     seed: u64,
@@ -113,8 +113,8 @@ impl Default for Options {
             sample_indices: None,
             background_indices: None,
             n_background: 100,
-            n_permutations: ShapOptions::default().n_permutations,
-            n_coalitions: 0,
+            n_permutations: None,
+            n_coalitions: None,
             lime_kernel_width: ShapOptions::default().lime_kernel_width,
             lime_ridge: ShapOptions::default().lime_ridge,
             seed: dag_ml_core::DEFAULT_ROOT_SEED,
@@ -123,6 +123,13 @@ impl Default for Options {
             output: None,
             feature_names: None,
         }
+    }
+}
+
+impl Options {
+    fn permutations(&self) -> i64 {
+        let usual = ShapOptions::default().n_permutations;
+        self.n_permutations.unwrap_or(usual)
     }
 }
 
@@ -312,6 +319,9 @@ fn fixed(
 }
 
 fn ranges(ranges: &[(usize, usize)], columns: usize) -> Result<Vec<Group>, String> {
+    if ranges.is_empty() {
+        return Err("`group_ranges` is empty: give at least one range, or leave it out".into());
+    }
     let mut taken = vec![false; columns];
     let mut groups = Vec::new();
     for &(start, end) in ranges {
@@ -453,10 +463,24 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         options.background_indices.as_ref(),
         x.len(),
     )?;
-    if options.n_background == 0 || options.n_permutations < 1 || options.n_coalitions < 0 {
+    let (permutations, coalitions) = (options.n_permutations, options.n_coalitions);
+    if options.n_background == 0
+        || permutations.is_some_and(|n| n < 1)
+        || coalitions.is_some_and(|n| n < 0)
+    {
         return Err(
             "`n_background` and `n_permutations` start at 1, and `n_coalitions` at 0".into(),
         );
+    }
+    if permutations.is_some() && !matches!(options.method, Method::Auto | Method::Permutation) {
+        return Err("`n_permutations` is the budget of `permutation`; `kernel` and `lime` have `n_coalitions`".into());
+    }
+    if coalitions.is_some() && !matches!(options.method, Method::Kernel | Method::Lime) {
+        return Err("`n_coalitions` is the budget of `kernel` and `lime`; `permutation` has `n_permutations`".into());
+    }
+    // JavaScript and R have no exact number above.
+    if options.seed >= 1 << 53 {
+        return Err("`seed` is a whole number below 2^53".into());
     }
     let context = Context::new().map_err(native)?;
     let background = background_rows(&context, &population, options.n_background, options.seed)
@@ -703,7 +727,8 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     let flat = |values: &[f64]| json!(values.chunks(outputs).collect::<Vec<_>>());
     let engine = crate::procedure_charts::procedure_chart_runtime();
     let engine = engine.map_err(|error| error.to_string())?;
-    let complete = method == Method::Kernel && enumerates(options.n_coalitions, groups.len());
+    let complete =
+        method == Method::Kernel && enumerates(options.n_coalitions.unwrap_or(0), groups.len());
     let exact = complete || matches!(method, Method::Linear | Method::Exact | Method::Occlusion);
     let additive = !matches!(method, Method::Lime | Method::Occlusion);
     let mut settings = BTreeMap::from([
@@ -720,9 +745,9 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         ("seed", json!(options.seed)),
     ]);
     match method {
-        Method::Permutation => settings.insert("n_permutations", json!(options.n_permutations)),
+        Method::Permutation => settings.insert("n_permutations", json!(options.permutations())),
         Method::Kernel | Method::Lime => {
-            settings.insert("n_coalitions", json!(options.n_coalitions))
+            settings.insert("n_coalitions", json!(options.n_coalitions.unwrap_or(0)))
         }
         _ => None,
     };
@@ -830,8 +855,8 @@ fn sampled(
         method,
         baseline,
         n_outputs: outputs,
-        n_permutations: options.n_permutations,
-        n_coalitions: options.n_coalitions,
+        n_permutations: options.permutations(),
+        n_coalitions: options.n_coalitions.unwrap_or(0),
         lime_kernel_width: options.lime_kernel_width,
         lime_ridge: options.lime_ridge,
         seed: options.seed,

@@ -19,6 +19,51 @@
 - `verbose` of `train_params` and `finetune_params` reaches a network again. The other models have no such option.
 - The predictions of a host operator with the capability `labelled_rows` receive the groups and the metadata of their
   rows. In Python it is a model whose `predict` has an argument `groups` or `metadata`, one mapping for each row.
+- A model of several sources predicts a matrix with the columns of all of them side by side, in the order of the training.
+  It asked for a dataset. Another number of columns is refused, with the sources and their total.
+- Python: a dictionary in the parameters of an object keeps its written order. A recipe sorts the keys of an object, so the
+  blocks of a fusion of sources reached its model in the order of their names.
+- `min_samples` of a branch by metadata counts the rows that an `exclude` on the metadata leaves. A group that became
+  too small stopped the run; its rows now take no part, with a warning.
+- A run in a folder of the first versions, with `store.duckdb` or `runs/<run>/<pipeline>/manifest.yaml`, stops and leaves
+  the folder as it was, as in a folder with `store.sqlite`.
+- A folder without a workspace is refused with `holds no workspace`. In Python, `open_workspace` raises
+  `FileNotFoundError`.
+- The rows of a residual model have the name that the user gave it. They had the identifier of a node.
+- Python: a splitter of your own with `split(X, y=None)` alone runs in a recipe, without `get_n_splits` and `groups`.
+- **`target_partition` of a transfer method refuses a partition that holds samples of the run**, also when the scans have
+  other row names: the `repetition` of the dataset names the samples. The model had read scans of its test samples.
+- Python: what `calibrate`, `robustness` and the other commands refuse is a `ValueError` too, as the refusals of a run. It
+  was only a `RuntimeError`.
+- The scenario `spectral_scale` refuses a severity of -1 or less, which made each spectrum zero or upside down.
+- Python: a transformer with a sparse result of more than 2^27 numbers is refused with its shape and its size in bytes.
+  Writing its zeros could fill the memory and stop the process.
+- A transfer method without its reference says to give `target_source` or `target_partition` in `fit_inputs`.
+- A model asked with the row of one fold of several (`fold0`) is refused, in the four languages: a run keeps no model of
+  a single fold, and the final model answered in its place. The rows `final`, `avg` and `w_avg`, and the row of the only
+  fold, give the final model, as before.
+- `by_repetition=True` groups the rows by the `repetition` that the dataset declares, also after a reopening. It
+  was refused.
+- **Seeded searches with `engine: optuna` and the pruner `hyperband` give the same trials each time.** The study had a
+  random name, which decides the bracket of each trial.
+- A search accepts the type `sorted_tuple`, a `grid` on whole numbers or with a `step`, a phase with a `grid`, and a
+  dictionary of parameters that is `None` in the model.
+- `pick` in `auto_transfer_preproc` evaluates its steps side by side, on the spectra of the dataset. They were applied
+  one after the other.
+- `compare_preprocessings` gives in `components` the number of components that each comparison used.
+- A branch can have the name `metadata`, `params` or `name`, a splitter of Methods a short name (`splitters.spxy`), and a
+  `Selector` the identifier of its method.
+- The charts `observed_predicted` and `residuals` show the test rows of the refitted models with `scope="refit"`.
+- A `y_chart` after `y_processing` shows the targets that the model learns, as in nirs4all 1.10. It showed the raw ones.
+  A `spectral_distribution` in a recipe has a panel for each fold: its validation rows were among the training rows.
+- The summary of a series names the unit of its duration (`duration:s`). A model that learned seconds read milliseconds, or
+  a number of observations, without a word: such rows are refused now. New rows of which none has a series are predicted
+  by a model that accepts missing sources, and `include_presence` works with `zero_with_indicator`.
+- A stored calibration has a `fingerprint` of its content, and one that was changed by hand is refused, also when only the names of its groups
+  moved. `sample_ids` gives the calibration rows in the order of the data, each name once.
+- An export makes the folder of its file when it is missing, as in nirs4all 1.10. It failed after the training.
+- Python: `result.searches` lists the searches of every recipe of the run, with their `run_id`. It had those of the best recipe only.
+  `sample_ids` of a prediction can be numbers: they are read as texts, as in the training.
 - **The repeated scans that a dataset declares are one unit of a calibration**, in the four languages: `repetition` is the
   default `unit` of `calibrate` and of the `calibration` of `robustness`. Only Python had this rule. The
   `independent_unit_ids` of the dataset come first. When the dataset holds all the training rows, Core also knows the
@@ -32,6 +77,12 @@
   names, so new rows without names are no longer refused as rows that calibrated.
 - `partition` of `calibrate_pipeline` and `pipeline_robustness` can be `{"samples": names}`, the names of the rows to
   use: Core then sees the whole dataset and compares it. `same_names`, which only Python gave, is removed.
+- A calibration refuses a sample, a unit or a group whose name has a space before or after it, when it is made and when
+  it is applied: `"c1 "` passed as a new sample beside the calibration sample `c1`.
+- `explain` refuses an option that its method does not read: `n_permutations` is for `permutation` (and `auto`),
+  `n_coalitions` for `kernel` and `lime`. It refuses an empty `group_ranges`, and a `seed` of 2^53 or more, which
+  JavaScript and R cannot write.
+- `RunResult.searches` and `tuning_best_params` give copies: a change of the answer changed the result itself.
 - A calibration pairs targets without names, `y0` and `y1`, by their place with those of a file.
 - **The JavaScript and MATLAB/Octave packages are thin forms of Core.** They have the functions of Python and
   R under the same names. They give the data to Core, and run your own models. In JavaScript the recipe now
@@ -76,7 +127,10 @@
   fit, from a dataset or from the numbers of columns alone. Each number is exact, the largest possible one, or unknown.
   Methods answers for its methods, and a host for its operators with `columns` in the answer to `describe`. The
   function is `pipeline_columns` in Python, `pipelineColumns` in JavaScript and Octave, and a controller of these
-  languages declares `columns`.
+  languages declares `columns`. An exact number is a promise for every fit, and what a host declares is passed as it
+  is. `SklearnHost` promises it for a short list of classes, as `PCA`; `KernelPCA`, `Nystroem`, `TruncatedSVD` and
+  `SelectKBest` give at most their number, and `FastICA` is unknown. From numbers of columns alone, the targets, the
+  classes and the rows are unknown, and nothing is refused for them. No table is made: 200,000 columns take no memory.
 - A recipe whose pipelines all ask for more than their columns can give, such as 50 components of 20 columns, is
   refused before the first fit. The text names the step, the number asked and the columns that it receives. When one
   pipeline of a comparison can be fitted, the run goes on without the others, as before.
@@ -230,9 +284,10 @@
 - `retrain_model(model, data, mode, new_model)` of Python replaces `transfer`.
 - With `join: rows`, the warning on a source without rows counts the samples and not their scans, names them, and
   says when every training sample had this source.
-- A full training of a model on other rows checks its listed folds by the names of the samples and of their
-  groups. The new rows get folds of their own, with a warning, when the samples are others or when they are in another
-  order: a listed fold holds numbers of rows.
+- **A full retrain keeps the folds that the recipe lists for the same samples only**: the same dataset, or rows whose
+  names or groups are those of the first training at every listed place, training and validation. One new sample, a
+  training sample that changed place with a test sample, or other rows without names give folds of their own, with a
+  warning: a listed fold holds numbers of rows.
 - `aggregate` and `repetition` take rows without a target value: the score of a sample reads its rows with a value.
 - **Changed order.** `predict` and `predictCalibrated` of the JavaScript workflow give the rows in the
   order of your query, as every other language. They sorted them by sample name. The field
@@ -281,6 +336,12 @@
   block, without a word. `fit_inputs: {"blocks": [...]}` still gives other blocks.
 - `variation_scope` of `sample_augmentation` applies to every augmenter, also to one without this parameter, such as
   a linear drift, and to an operator of a host library. The step was refused, even with `sample`.
+- An operator of a host library that writes its own `variation_scope` keeps it. The step decided, or its absence: a
+  Python `Shift(variation_scope="sample")` made one draw for all the rows.
+- A model with a step fitted against a second source (`target_source`) no longer predicts from this source. A dataset
+  that held it alone was read as the predictors, without a word. The refusal names the source that the model reads and
+  those of the dataset. One source without a name is still accepted. `reference` of the configuration, also in the
+  `.n4a` file, is the name of the second source.
 - A transform of several blocks, such as OnPLS, that reads each source alone now says to write
   `{"merge": {"sources": "concat"}}` before it.
 - A transfer on a file of several sources predicts. It stopped with `facet mismatch`.

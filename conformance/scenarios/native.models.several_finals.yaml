@@ -1,6 +1,6 @@
 schema: nirs4all.test-scenario.v0
 id: native.models.several_finals
-title: "A model and a stack that reads two others by name: each one has its rank, and the best one is refitted"
+title: "A model and a stack in two branches without a merge: each one has its rank, and the best one is refitted"
 families: [T02, T05]
 origin:
   kind: new
@@ -14,12 +14,15 @@ recipe:
   generation: {profile: ordered-python-v1, seed: 42}
   dsl:
     - {class: "n4m:preprocessing.scatter.snv"}
-    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 1, solver: nipals, scale_x: true, scale_y: true}}, name: small}
-    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}, name: middle}
-    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 3, solver: nipals, scale_x: true, scale_y: true}}, name: large}
-    - {merge: {predictions: [{select: [small, large]}]}}
-    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 0.5, scale_x: false}}}
-# No later step reads `middle`: it is a final model, as the stack is.
+    - branch:
+        alone:
+          - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}, name: middle}
+        stack:
+          - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 1, solver: nipals, scale_x: true, scale_y: true}}, name: small}
+          - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 3, solver: nipals, scale_x: true, scale_y: true}}, name: large}
+          - {merge: {predictions: [{select: [small, large]}]}}
+          - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 0.5, scale_x: false}}}
+# No step reads the two branches: each one ends with a final model.
 expect:
   outcome: run
   anchor: anchors/native.models.several_finals.json
