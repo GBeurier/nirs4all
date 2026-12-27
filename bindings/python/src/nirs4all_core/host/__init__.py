@@ -109,9 +109,11 @@ def _answer(answers: IO[bytes], fields: str, block: bytes | None = None) -> None
 
 
 def _failure(error: Exception) -> tuple[str]:
-    """A `ValueError` and an `ArithmeticError` refuse the rows or the parameters."""
-    refused = isinstance(error, (ValueError, ArithmeticError))
-    return (json.dumps({"error": {"message": f"{type(error).__name__}: {error}", "refused": refused}}),)
+    """A `ValueError` and an `ArithmeticError` refuse the rows or the parameters, and `optuna.TrialPruned` ends a trial."""
+    optuna = sys.modules.get("optuna")
+    pruned = optuna is not None and isinstance(error, optuna.TrialPruned)
+    refused = pruned or isinstance(error, (ValueError, ArithmeticError))
+    return (json.dumps({"error": {"message": f"{type(error).__name__}: {error}", "refused": refused, "pruned": pruned}}),)
 
 
 def installed_host() -> Any:

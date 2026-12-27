@@ -483,6 +483,8 @@ struct Native {
     phase: Option<u32>,
     /// The number that the optimiser gave to the trial.
     trial: i64,
+    /// The pruner ended this trial.
+    stopped: bool,
     /// Each trial that ended, for the optimiser of the next phase.
     ended: Vec<Ended>,
 }
@@ -524,6 +526,7 @@ impl Native {
             optimizer,
             phase,
             trial: 0,
+            stopped: false,
             ended: Vec::new(),
         })
     }
@@ -673,9 +676,11 @@ impl HostHpoProposalSource for Native {
     }
 
     fn report_intermediate(&mut self, _: u32, step: u32, score: f64) -> dag_ml_core::Result<bool> {
-        self.optimizer
-            .tell_intermediate(self.trial, step as i32, score)
-            .map_err(owner)
+        let told = self
+            .optimizer
+            .tell_intermediate(self.trial, step as i32, score);
+        self.stopped = told.map_err(owner)?;
+        Ok(self.stopped)
     }
 
     fn tell(&mut self, _: u32, score: f64) -> dag_ml_core::Result<()> {
@@ -684,8 +689,14 @@ impl HostHpoProposalSource for Native {
     }
 
     fn pruned(&mut self, _: u32) -> dag_ml_core::Result<()> {
-        // `tell_intermediate` closed the trial.
-        Ok(())
+        // `tell_intermediate` closed the trial that the pruner ended, and not one that its
+        // operator ended.
+        if std::mem::take(&mut self.stopped) {
+            return Ok(());
+        }
+        self.optimizer
+            .tell_result(self.trial, n4m::TrialStatus::Pruned, 0.0, None)
+            .map_err(owner)
     }
 
     fn fail(&mut self, _: u32, error: &str) -> dag_ml_core::Result<()> {

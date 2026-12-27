@@ -134,7 +134,8 @@ impl HostNode {
         } = &self.task;
         let watched = call.rows.watch.is_some();
         let answer = operator_clock(|| self.host.call(&call));
-        let mut answer = answer.map_err(|HostError { message, refused }| {
+        let mut answer = answer.map_err(|error: HostError| {
+            let message = error.message;
             let fold = fold_id.as_ref().map(|fold| format!(", fold `{fold}`"));
             let fold = fold.unwrap_or_default();
             // Each level of inner folds leaves fewer rows, and a small dataset can run out of them.
@@ -146,10 +147,14 @@ impl HostNode {
                  inner folds beside the steps, as {{\"inner_cv\": {{\"kind\": \"kfold\", \"n_splits\": 5}}}}"
             ));
             let rows = rows.unwrap_or_default();
-            DagMlError::RuntimeValidation(format!(
+            let failure = DagMlError::RuntimeValidation(format!(
                 "`{id}` failed in {action:?} at step `{node_id}`{fold}: {message}{rows}"
             ))
-            .caused_by_operator(refused.then_some(message))
+            .caused_by_operator(error.refused.then_some(message));
+            match error.pruned {
+                true => failure.that_prunes(),
+                false => failure,
+            }
         })?;
         if watched {
             answer

@@ -91,6 +91,16 @@ pub(crate) fn beside<'py>(
     Ok((answer?, states))
 }
 
+/// Whether an estimator raised `optuna.TrialPruned`.
+fn prunes(py: Python<'_>, error: &PyErr) -> PyResult<bool> {
+    let modules = py.import("sys")?.getattr("modules")?;
+    let optuna = modules.call_method1("get", ("optuna",))?;
+    if optuna.is_none() {
+        return Ok(false);
+    }
+    error.value(py).is_instance(&optuna.getattr("TrialPruned")?)
+}
+
 impl Host for PythonHost {
     fn language(&self) -> &str {
         &self.language
@@ -100,17 +110,21 @@ impl Host for PythonHost {
         let failed = |message: String| HostError {
             message,
             refused: false,
+            pruned: false,
         };
         let fields = serde_json::to_string(call).map_err(|error| failed(error.to_string()))?;
         let answer = Python::attach(|py| {
             self.frame(py, call, &fields).map_err(|error| {
                 use pyo3::exceptions::{PyArithmeticError, PyValueError};
                 // As a status of Methods: these rows or parameters, not the machine.
-                let refused = error.is_instance_of::<PyValueError>(py)
+                let pruned = prunes(py, &error).unwrap_or(false);
+                let refused = pruned
+                    || error.is_instance_of::<PyValueError>(py)
                     || error.is_instance_of::<PyArithmeticError>(py);
                 HostError {
                     message: error.to_string(),
                     refused,
+                    pruned,
                 }
             })
         })?;
@@ -127,6 +141,7 @@ impl Host for PythonHost {
         let failed = |message: String| HostError {
             message,
             refused: false,
+            pruned: false,
         };
         Python::attach(|py| {
             let object = self.object.bind(py);

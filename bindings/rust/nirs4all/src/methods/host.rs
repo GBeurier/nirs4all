@@ -208,6 +208,7 @@ impl HostAnswer {
         let invalid = |message: String| HostError {
             message: format!("invalid answer of the host: {message}"),
             refused: false,
+            pruned: false,
         };
         let mut answer: Self =
             serde_json::from_str(fields).map_err(|error| invalid(error.to_string()))?;
@@ -305,6 +306,9 @@ pub struct HostError {
     pub message: String,
     /// The operator refused these rows or parameters: a comparison goes on without it.
     pub refused: bool,
+    /// The operator ended its trial of a search, as `optuna.TrialPruned` does: the trial is
+    /// pruned, not failed. It implies `refused`.
+    pub pruned: bool,
 }
 
 /// The language of a reference. The `::` of an R or a C++ name is not one.

@@ -191,6 +191,7 @@ impl Toy {
                 return Err(HostError {
                     message: "ValueError: too few rows".into(),
                     refused: true,
+                    pruned: false,
                 })
             }
         };
@@ -301,6 +302,7 @@ impl Host for Toy {
                 return Err(HostError {
                     message: "TypeError: slope is a number".into(),
                     refused: true,
+                    pruned: false,
                 })
             }
             HostAction::Describe => {
@@ -334,6 +336,7 @@ impl Host for Toy {
                 return Err(HostError {
                     message: "this library cannot read the state".into(),
                     refused: false,
+                    pruned: false,
                 })
             }
             HostAction::Load => {
