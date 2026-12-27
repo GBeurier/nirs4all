@@ -3,7 +3,9 @@
 use super::*;
 use crate::archive_codec::sha256;
 use crate::pipeline_workflow::class_names;
-use crate::pipeline_workflow::dsl_sources::names_of_new_rows;
+use crate::pipeline_workflow::dsl_sources::{
+    names_of_new_rows, several_repetitions, sources_of_rows, with_unread,
+};
 use crate::pipeline_workflow::pipeline_steps::{asked_step, StoredSteps};
 use dag_ml_core::{GraphSpec, NodeId, NodeKind, NodeSpec, StateBytes};
 use serde_json::{json, Value};
@@ -239,44 +241,54 @@ fn predicted(rows: usize) -> Value {
     json!({"dtype": "<U7", "shape": [rows], "values": vec!["predict"; rows]})
 }
 
-/// The record of a matrix for the only source of a model. Its columns have no names, so the
-/// reader of the dataset warns when the model knows its bands.
+/// The record of a matrix for a model of one source, or of several ones side by side. Its columns
+/// have no names, so the reader of the dataset warns when the model knows its bands.
 fn matrix_dataset(container: &OwnedN4a, rows: &Value) -> ActionResult<Value> {
     let refused = |text: &str| NativeActionError::Record(text.into());
     let stored = read_stored_training(container, container.memory_budget())?;
-    if stored.source_id.is_empty() {
-        let text = "this model reads several sources; give `dataset`, with each source by its name";
-        return Err(refused(text));
-    }
     let x = rows["x"].as_array();
     let x = x.ok_or_else(|| refused("`x` is a list of rows"))?;
     let ids = names_of_new_rows(&rows["sample_ids"], x.len());
-    let ids = ids.as_array();
-    let ids = ids.ok_or_else(|| refused("`sample_ids` is a list with one name for each row"))?;
-    let width = x.first().and_then(Value::as_array).map_or(0, Vec::len);
-    let trained = stored.fit.plan().campaign.metadata.get("raw_source_schema");
-    let trained = |name: &str, other: Value| match trained.map(|schema| &schema[name]) {
-        Some(value) if !value.is_null() => value.clone(),
-        _ => other,
-    };
-    let mut dataset = json!({
-        "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "rows",
-        "sample_ids": ids, "task_type": "regression", "groups": null, "y": null, "target_names": [],
-        "sources": [{
+    let count = ids.as_array().map(Vec::len);
+    let count =
+        count.ok_or_else(|| refused("`sample_ids` is a list with one name for each row"))?;
+    let plan = stored.fit.plan();
+    let sources = if stored.source_id.is_empty() {
+        let config = StoredRecipe::of(&plan.campaign)?.config(&plan.campaign, "");
+        let config = with_unread(config, &plan.graph_plan.graph);
+        if let Some(count) = config["repetitions"].as_u64() {
+            return Err(NativeActionError::Record(several_repetitions(count)));
+        }
+        let schemas = config["sources"].as_array();
+        let schemas = schemas.ok_or_else(|| refused("the model names no source"))?;
+        sources_of_rows(schemas, x, &ids).map_err(NativeActionError::Record)?
+    } else {
+        let width = x.first().and_then(Value::as_array).map_or(0, Vec::len);
+        let trained = plan.campaign.metadata.get("raw_source_schema");
+        let trained = |name: &str, other: Value| match trained.map(|schema| &schema[name]) {
+            Some(value) if !value.is_null() => value.clone(),
+            _ => other,
+        };
+        vec![json!({
             "name": stored.source_id, "sample_ids": ids, "feature_names": null,
             "representation_id": trained("representation_id", json!("tabular_numeric")),
             "axes": trained("axes", json!(["sample", "feature"])),
             "axis_units": {}, "axis_coordinates": {},
             "array": {"dtype": "float64", "shape": [x.len(), width], "values": x},
-        }],
-        "partitions": predicted(ids.len()),
+        })]
+    };
+    let mut dataset = json!({
+        "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "rows",
+        "sample_ids": ids, "task_type": "regression", "groups": null, "y": null, "target_names": [],
+        "sources": sources,
+        "partitions": predicted(count),
     });
     if let Some(metadata) = rows.get("metadata") {
         dataset["metadata"] = metadata.clone();
     }
     Ok(json!({
         "schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": ids,
-        "fold_ids": vec![Value::Null; ids.len()], "dataset": dataset,
+        "fold_ids": vec![Value::Null; count], "dataset": dataset,
     }))
 }
 

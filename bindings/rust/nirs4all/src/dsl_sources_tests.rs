@@ -225,12 +225,10 @@ fn new_rows_need_the_sources_of_the_training() {
     }
     let data = two();
     let record = fit(json!([{"class": SNV}, ridge()]), &data).unwrap();
-    let request = json!({"model": record, "sample_ids": ["q"], "x": [[1, 2, 3, 4, 5, 6, 7]]});
+    let request = json!({"model": record, "sample_ids": ["q"], "x": [[1, 2, 3, 4, 5, 6]]});
     let error = predict_pipeline(&request, &library(), "sources-replay").unwrap_err();
-    assert!(
-        error.contains(r#"["swir","nir"]; give `dataset`"#),
-        "{error}"
-    );
+    let text = r#"["swir","nir"], and the matrix has 6 columns where the sources of the training have 3 + 4; give a dataset"#;
+    assert!(error.contains(text), "{error}");
     let refused = |change: &dyn Fn(&mut Value), text: &str| {
         let mut new = data.clone();
         change(&mut new["dataset"]["sources"]);
