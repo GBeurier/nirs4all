@@ -1078,6 +1078,9 @@
   wrote numbers below 2.2e-16 as 0 and numbers from 9.2e18 on as -9.2e18, without a
   message: with spectra multiplied by 1e-17, a model with SNV predicted the same value
   for every row. Numbers now keep their value. JSON files were not affected.
+- A model fitted under a preset beside a parameter that names the default of its method, such as
+  `missing_aware_nipals` with `preset: mixomics` and `max_iter: 10000`, is read again. It was refused as
+  the model of another recipe. Methods reads such a value as absent, so the preset decides.
 
 ## 0.10.0 (2026-12-19)
 
