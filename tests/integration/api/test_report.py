@@ -2,7 +2,6 @@
 
 import numpy as np
 import pytest
-from n4m import roles
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import KFold, StratifiedKFold

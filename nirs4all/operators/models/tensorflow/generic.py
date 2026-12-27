@@ -10,13 +10,11 @@ from tensorflow.keras.layers import (
     Bidirectional,
     Concatenate,
     Conv1D,
-    ConvLSTM1D,
     Dense,
     DepthwiseConv1D,
     Dropout,
     Flatten,
     GlobalAveragePooling1D,
-    GlobalMaxPool1D,
     Input,
     Lambda,
     LayerNormalization,
@@ -28,7 +26,6 @@ from tensorflow.keras.layers import (
     ReLU,
     SeparableConv1D,
     SpatialDropout1D,
-    UpSampling1D,
 )
 
 from nirs4all.operators.models.tensorflow.inception import Inception

@@ -1,13 +1,10 @@
 """Class of a specimen that was scanned several times: the vote of its scans, or their mean probability."""
 
-import json
 from pathlib import Path
 
 import numpy as np
 import pytest
-from n4m import roles
-from sklearn.metrics import balanced_accuracy_score
-from sklearn.model_selection import GroupKFold, ShuffleSplit
+from sklearn.model_selection import GroupKFold
 from sklearn.neighbors import KNeighborsClassifier
 
 import nirs4all

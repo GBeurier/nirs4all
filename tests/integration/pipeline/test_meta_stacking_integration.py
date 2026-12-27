@@ -181,7 +181,7 @@ class TestBasicStackingPipeline:
 
 
     def test_stacking_validates_metrics(self, regression_dataset, temp_workspace):
-        """Test that meta-model validation scores are reasonable."""
+        """The score of a stack is the error of its validation rows."""
         pipeline = [
             MinMaxScaler(),
             KFold(n_splits=2, shuffle=True, random_state=42),
@@ -192,20 +192,12 @@ class TestBasicStackingPipeline:
 
         result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
 
-        # Get top models
-        top_models = result.top(n=5, rank_partition="val")
-
-        # Meta-model should be in top models (stacking typically improves results)
-        model_names = [p['model_name'] for p in top_models]
-        has_meta = any("MetaModel" in name for name in model_names)
-
-        # Note: Not asserting meta is best, just that it has valid score
-        meta_preds = [p for p in filter_by_model_name(result.predictions, "MetaModel") if 'val' in str(p.get('partition', ''))]
-        if meta_preds:
-            val_score = meta_preds[0].get('val_score')
-            assert val_score is not None
-            # R2 should be between -inf and 1, but reasonable models should be > 0
-            assert val_score > -10  # Sanity check
+        # The models that a stack reads are not ranked beside it.
+        top, = result.top(n=5)
+        assert top["model_name"].startswith("MetaModel")
+        rows = [p for p in filter_by_model_name(result.predictions, "MetaModel") if (p["partition"], p["fold_id"]) == ("val", "avg")]
+        error = np.sqrt(np.mean((np.ravel(rows[0]["y_true"]) - np.ravel(rows[0]["y_pred"])) ** 2))
+        assert top["val_score"] == pytest.approx(error, rel=1e-9)
 
 # =============================================================================
 # Branching Integration Tests
@@ -470,25 +462,13 @@ class TestStackingEdgeCases:
         # Should still work, though not very useful
         assert len(meta_preds) > 0
 
-    def test_stacking_no_cv_fails_by_default(self, regression_dataset, temp_workspace):
-        """Test that stacking without CV fails by default."""
-        pipeline = [
-            MinMaxScaler(),
-            # No KFold splitter - should fail
-            PLSRegression(n_components=5),
-            {"model": MetaModel(model=Ridge(alpha=1.0))},
-        ]
-
-
-        # Should either fail or handle gracefully
-        try:
-            result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
-            # If it doesn't fail, check for warnings or empty predictions
-            meta_preds = filter_by_model_name(result.predictions, "MetaModel")
-            # May be empty or have warnings
-        except (ValueError, RuntimeError) as e:
-            # Expected behavior - stacking needs CV
-            assert "fold" in str(e).lower() or "cv" in str(e).lower() or "oof" in str(e).lower()
+    def test_stacking_without_a_splitter_learns_from_two_folds(self, regression_dataset, temp_workspace):
+        """The final model of a stack never reads the predictions of a model for its own training rows."""
+        pipeline = [MinMaxScaler(), PLSRegression(n_components=5), {"model": MetaModel(model=Ridge(alpha=1.0))}]
+        result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
+        folds = [p["fold_id"] for p in filter_by_model_name(result.predictions, "MetaModel") if p["partition"] == "val"]
+        assert {"fold0", "fold1", "avg"} <= set(folds) and "fold2" not in folds
+        assert any("fold" in notice for notice in result.notices)
 
     def test_stacking_nonexistent_source_model(self, regression_dataset, temp_workspace):
         """Test error handling for nonexistent source model."""
@@ -503,15 +483,8 @@ class TestStackingEdgeCases:
         ]
 
 
-        # Should fail or warn about missing model
-        try:
-            result = nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
-            # If it runs, meta-model should have issue
-            meta_preds = filter_by_model_name(result.predictions, "MetaModel")
-            # Might be empty due to error
-        except (ValueError, RuntimeError, KeyError) as e:
-            # Expected - source model not found
-            assert "NonExistentModel" in str(e) or "source" in str(e).lower()
+        with pytest.raises(ValueError, match='"NonExistentModel" is no model before this merge'):
+            nirs4all.run(pipeline, regression_dataset, workspace_path=temp_workspace, verbose=0)
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "--tb=short"])

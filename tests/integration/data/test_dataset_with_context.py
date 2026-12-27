@@ -5,7 +5,6 @@ This module verifies backward compatibility during context migration.
 """
 
 import numpy as np
-import pytest
 
 from nirs4all.data.dataset import SpectroDataset
 

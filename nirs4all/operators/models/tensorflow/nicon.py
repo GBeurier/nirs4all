@@ -1,4 +1,3 @@
-import tensorflow as tf
 from keras.models import Model, Sequential
 from tensorflow.keras.layers import (
     BatchNormalization,

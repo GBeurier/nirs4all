@@ -3,8 +3,7 @@
 import numpy as np
 import pytest
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold, ShuffleSplit
-from sklearn.preprocessing import StandardScaler
+from sklearn.model_selection import KFold
 
 
 def test_default_splitter_keeps_actual_refit_measurements(tmp_path):

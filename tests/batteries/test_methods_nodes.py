@@ -12,7 +12,6 @@ from typing import Any
 import numpy as np
 import pytest
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import PredefinedSplit
 
 from . import _battery as battery
 

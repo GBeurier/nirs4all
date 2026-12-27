@@ -1,6 +1,4 @@
 """Executable references retain dependency errors; parameter strings stay permissive."""
-import sys
-from types import ModuleType
 
 import pytest
 

@@ -15,7 +15,6 @@ import numpy as np
 import pandas as pd
 import pytest
 from n4m import roles
-from nirs4all_core.methods import UnsupportedRecipe
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge

@@ -356,7 +356,7 @@ class TestEdgeCases:
         # Should handle empty dataset gracefully
         # Note: x() will raise ValueError if no features exist
         with pytest.raises(ValueError, match="No features available"):
-            X = dataset.x({})
+            dataset.x({})
 
     def test_no_augmented_samples(self):
         """Test that behavior is correct when no augmented samples exist."""
