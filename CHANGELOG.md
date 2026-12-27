@@ -244,6 +244,14 @@
   validates a model that learned from another row of it.
 - `fit_inputs: {"target_partition": "<name>"}` gives the rows of a partition with a name of the user to a
   transfer method. They are in no fold and in no score.
+- A DSL recipe with `fit_inputs: {"target_source": 1}` on a dataset of two sources reads the other source,
+  without `source_id`. It was refused, and `nirs4all.run` has no option for `source_id`.
+- `models.neural.multibranch_regressor` has one branch for each source of the dataset. It read all of them as one
+  block, without a word. `fit_inputs: {"blocks": [...]}` still gives other blocks.
+- `variation_scope` of `sample_augmentation` applies to every augmenter, also to one without this parameter, such as
+  a linear drift, and to an operator of a host library. The step was refused, even with `sample`.
+- A transform of several blocks, such as OnPLS, that reads each source alone now says to write
+  `{"merge": {"sources": "concat"}}` before it.
 - A transfer on a file of several sources predicts. It stopped with `facet mismatch`.
 - A classifier whose probabilities are not finite in one partition keeps none, with a warning.
 - A merge of sources can stack them: a host operator reads an array of sources x columns.

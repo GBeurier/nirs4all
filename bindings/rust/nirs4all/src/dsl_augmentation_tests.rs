@@ -321,6 +321,46 @@ fn two_augmenters_or_two_steps_without_a_seed_make_different_copies() {
     );
 }
 
+/// Methods has no `variation_scope` for a drift, and has one for a noise.
+#[test]
+fn the_scope_of_a_step_is_the_one_of_every_augmenter() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let values = |augmenter: &Value, options: Value| {
+        let mut step = json!({"transformers": [augmenter], "count": 2});
+        let options = options.as_object().unwrap().clone();
+        step.as_object_mut().unwrap().extend(options);
+        run(json!([{"sample_augmentation": step}, ridge()]), &data).map(|record| predict(&record))
+    };
+    let drift = json!("n4m:augmentation.drift.linear_drift");
+    let noise = json!({"class": NOISE, "params": {"sigma": 0.2}});
+    for augmenter in [&drift, &noise] {
+        let own = values(augmenter, json!({})).unwrap();
+        let sample = values(augmenter, json!({"variation_scope": "sample"})).unwrap();
+        let batch = values(augmenter, json!({"variation_scope": "batch"})).unwrap();
+        assert_eq!(own, sample);
+        assert_ne!(own, batch);
+    }
+    let written =
+        |scope: &str| json!({"class": NOISE, "params": {"sigma": 0.2, "variation_scope": scope}});
+    let batch = json!({"variation_scope": "batch"});
+    assert_eq!(
+        values(&written("batch"), json!({})).unwrap(),
+        values(&noise, batch.clone()).unwrap()
+    );
+    assert_eq!(
+        values(&written("sample"), batch).unwrap(),
+        values(&noise, json!({})).unwrap()
+    );
+    let error = values(&json!(MIXUP), json!({"variation_scope": "sample"})).unwrap_err();
+    assert!(
+        error.contains("leave `variation_scope: sample` out"),
+        "{error}"
+    );
+}
+
 /// The second step reads the originals as the steps between them left them.
 #[test]
 fn a_second_step_copies_the_originals_only() {
