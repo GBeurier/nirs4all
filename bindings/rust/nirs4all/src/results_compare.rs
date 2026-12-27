@@ -70,7 +70,7 @@ impl Summary {
     pub(super) fn read(&self, views: &[NativeResultsView]) -> Result<Vec<Value>, String> {
         let mut groups = BTreeMap::<Vec<String>, (Map<String, Value>, Vec<_>)>::new();
         for view in views {
-            let rows = candidates(view, self.scope, false).into_iter();
+            let rows = candidates(view, self.scope, "val", false).into_iter();
             let rows = rows.filter(|row| {
                 self.filters.matches(view, row) && model(view, row)["feeds_model"] != true
             });
@@ -167,7 +167,7 @@ impl Comparison {
         let named = Vec::from_iter(named).join(", ");
         let rows = views.iter().flat_map(|view| {
             let rows = match (&filters.fold_id, self.partition.as_str()) {
-                (None, "val") => candidates(view, RankScope::Cv, false),
+                (None, "val") => candidates(view, RankScope::Cv, "val", false),
                 (fold, _) => {
                     let fold = fold.as_deref().unwrap_or(REFIT);
                     let rows = view.predictions.iter();

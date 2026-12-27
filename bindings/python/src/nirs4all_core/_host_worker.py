@@ -83,6 +83,8 @@ def _ask(process: subprocess.Popen[bytes], fields: str = "", *blocks: Any, start
         raise RuntimeError(f"a worker process of `n_jobs` ended with the exit code {process.wait()}: its error is above, or the memory was full and fewer workers can help") from error
     if answer.startswith('{"error"'):
         error = json.loads(answer)["error"]
+        if stop := error.get("stop"):
+            raise SystemExit(error["code"]) if stop == "SystemExit" else KeyboardInterrupt(error["message"].partition(": ")[2])
         name, _, text = error["message"].partition(": ")  # Core shows the class of the operator's error.
         raise type(name, (ValueError if error["refused"] else RuntimeError,), {})(text)
     return answer, block

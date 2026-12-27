@@ -357,7 +357,9 @@ def test_a_workspace_predicts_with_the_model_of_a_run(tmp_path):
     native_workspace(root, "import_experiment", artifact=saved["path"])
     names = [f"new{i}" for i in range(12)]
     with open_workspace(root) as workspace:
-        answer = workspace.session("run:kept", host=SklearnHost()).predict(X, sample_ids=names)
+        session = workspace.session("run:kept", host=SklearnHost())
+        answer = session.predict(X, sample_ids=names)
+        assert session.predict(X)["y_pred"] == answer["y_pred"]
         with pytest.raises((RuntimeError, ValueError), match="needs a `python` host"):
             workspace.session("run:kept").predict(X, sample_ids=names)
     assert answer["sample_ids"] == names
@@ -373,7 +375,8 @@ def test_a_workspace_keeps_the_search_and_writes_the_model_without_loading_it(tm
         monkeypatch.setattr(loader, lambda *_: pytest.fail("the model was loaded"))
     with open_workspace(tmp_path / "workspace") as workspace:
         before = workspace.find_runs()
-        assert workspace.experiment("run:search").view["manifest"]["run"]["searches"] == result.searches
+        stored = workspace.experiment("run:search").view["manifest"]["run"]["searches"]
+        assert [{"run_id": "run:search", **search} for search in stored] == result.searches
         path = workspace.export_model("run:search", tmp_path / "model.n4a")
         assert workspace.find_runs() == before
         for own, row in zip(workspace.predictions().filter_predictions(), result.predictions.filter_predictions(), strict=True):

@@ -103,8 +103,8 @@ class RunResultTest(unittest.TestCase):
         self.assertEqual((result.run_id, result.execution_engine), ("run:names", "dag-ml"))
         self.assertEqual(result.validate(), {"valid": True, "issues": [], "nan_count": 0, "total_count": result.num_predictions})
         self.assertIn(f"rmse: {result.best_rmse:.4f}", result.summary())
-        self.assertTrue(str(result).startswith(f"RunResult: {result.num_predictions} predictions\n"))
-        self.assertIn("Best: ridge", str(result))
+        scores = [f"    {name}: {score:.4f}" for name, score in result.best["scores"]["test"].items()]
+        self.assertEqual(str(result).split("\n"), [f"RunResult: {result.num_predictions} predictions", "  Datasets: wheat", "  Models: ridge", "  Best: ridge", *scores])
         self.assertEqual(len(result.predictions.to_dataframe()), result.num_predictions)
 
     def test_a_run_without_a_final_model_lists_its_models_in_validation(self):
