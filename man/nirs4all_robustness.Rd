@@ -22,7 +22,11 @@ nirs4all_robustness(
 nirs4all_robustness_rows(report)
 }
 \arguments{
-\item{model}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, a session, or the path of a \code{.n4a} file.}
+\item{model}{A result of \code{\link[=nirs4all_run]{nirs4all_run()}}, session, transfer, \code{.n4a} file, fitted \code{lm}, \code{ranger} or \code{plsr}, or a function
+of a matrix. A function can also name \code{sample_ids}, \code{numbered_rows}, \code{groups} and \code{metadata}. Return a vector,
+a matrix of targets, or \code{list(values = probabilities, classes = names)} with a column per class.
+Fit a \code{ranger} classifier with \code{probability = TRUE}. Core selects the partition before prediction.
+Unnamed rows have numbers within this dataset. Scans of one sample give one calibration score.}
 
 \item{data}{Labelled rows that did not train the model.}
 

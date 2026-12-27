@@ -164,6 +164,14 @@ observe <- function(plan, work) {
     if (!is.null(plan$recipe_file)) recipe <- nirs4all_command("recipe-read", list(input = plan$recipe_file))
     return(list(fit = portable(recipe, json_of(plan$data)), replay = none))
   }
+  if (identical(plan$route, "native-robustness")) {
+    recipe <- plan$recipe
+    model <- quietly(as.character(to_json(recipe$pipeline)), data_text, save_artifacts = FALSE)
+    held <- if (!is.null(plan$calibration)) list(data = read_text(plan$calibration), coverages = unlist(recipe$coverages))
+    report <- nirs4all_robustness(model, read_text(plan$query_record), recipe$scenarios, mode = recipe$mode,
+                                  slice_by = unlist(recipe$slice_by), calibration = held)
+    return(list(fit = owner(report), replay = none))
+  }
   if (identical(plan$route, "conformal-rows")) {
     data <- json_of(plan$data)
     options <- plan$recipe

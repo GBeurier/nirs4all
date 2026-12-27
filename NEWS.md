@@ -1,5 +1,7 @@
 # nirs4all 0.12.0
 
+Use fitted `lm`, `ranger` and `plsr` models or a function in `nirs4all_calibrate()` and `nirs4all_robustness()`. Give `training_ids` to check for training samples.
+
 A chart step or `nirs4all_chart()` can give `renderer` a function of the chart description or the name of a host operator.
 
 An R controller can ask for the spectral axis at fit time and for sample names, groups and metadata

@@ -3,10 +3,10 @@
 .nirs4all_names <- function(ids) if (!is.null(ids)) as.list(as.character(ids))
 
 .nirs4all_calibration_options <- function(coverages = 0.9, multi_target_policy = "marginal", small_sample_policy = "error",
-                                          unit = NULL, group_by = NULL, training_unit_ids = NULL)
+                                          unit = NULL, group_by = NULL, training_unit_ids = NULL, training_ids = NULL)
   list(coverages = as.list(unname(as.numeric(coverages))), multi_target_policy = multi_target_policy,
        small_sample_policy = small_sample_policy, unit = unit, group_by = as.list(group_by),
-       training_unit_ids = .nirs4all_names(training_unit_ids))
+       training_unit_ids = .nirs4all_names(training_unit_ids), training_ids = .nirs4all_names(training_ids))
 
 .nirs4all_untouched <- function(calibration) {
   text <- attr(calibration, "native_json")
@@ -21,6 +21,8 @@
     stop("write the model to a .n4a file with nirs4all_export(), and give this file as the model", call. = FALSE)
   if (!stored) {
     model <- .nirs4all_as_model(model)
+    if (inherits(model, "nirs4all_fitted"))
+      return(.nirs4all_with_archive(model, function(path) .nirs4all_on_dataset(command, path, data, partition, members)))
     if (!inherits(model, "nirs4all_run")) stop("this needs the model of a run", call. = FALSE)
   }
   flags <- c(.nirs4all_ask("audit"), list(archive = if (stored) normalizePath(model, mustWork = TRUE), destination = .nirs4all_full_path(destination)))
@@ -29,11 +31,65 @@
          partition = .nirs4all_maybe(partition, .nirs4all_quote)), members))))
 }
 
+# Predict in this R process. Core supplies the selected rows, also after a change of spectra.
+.nirs4all_foreign <- function(model) is.function(model) || inherits(model, c("lm", "ranger", "mvr"))
+
+.nirs4all_points <- function(model, rows) {
+  X <- as.matrix(.nirs4all_bound(rows$x))
+  colnames(X) <- unlist(rows$feature_names)
+  classes <- NULL
+  if (is.function(model)) {
+    values <- .nirs4all_asked(model, list(X), list(numbered_rows = rows$numbered_rows), rows)
+    if (is.list(values) && !is.data.frame(values)) {
+      classes <- values$classes
+      values <- values$values
+    }
+  } else if (inherits(model, "ranger")) {
+    if (is.null(colnames(X))) colnames(X) <- model$forest$independent.variable.names
+    values <- stats::predict(model, data = as.data.frame(X))$predictions
+    if (identical(model$treetype, "Probability estimation")) classes <- colnames(values)
+    if (is.factor(values)) stop("fit ranger with probability = TRUE for classes", call. = FALSE)
+  } else if (inherits(model, "mvr")) {
+    values <- matrix(stats::predict(model, newdata = X, ncomp = model$ncomp), nrow(X))
+  } else {
+    terms <- stats::delete.response(stats::terms(model))
+    variables <- all.vars(terms)
+    if (length(variables) == 1L && startsWith(attr(terms, "dataClasses")[[variables]], "nmatrix")) {
+      data <- stats::setNames(list(X), variables)
+    } else {
+      if (is.null(colnames(X))) colnames(X) <- variables
+      data <- as.data.frame(X)
+    }
+    values <- stats::predict(model, newdata = data)
+  }
+  answer <- list(sample_ids = rows$sample_ids, values = .nirs4all_rows(unname(values), "predictions"))
+  if (!is.null(classes)) answer$classes <- as.list(classes)
+  answer
+}
+
+.nirs4all_case <- function(model, data, partition, scenario = NULL, sources = NULL, calibration = NULL) {
+  records <- .nirs4all_dataset_text(data)
+  parts <- list(partition)
+  if (is.list(calibration) && !is.null(calibration$data)) {
+    records <- c(records, .nirs4all_dataset_text(calibration$data))
+    parts <- list(partition, calibration$partition)
+  }
+  rows <- .nirs4all_call("robustness-datasets", list(methods_library = .nirs4all_library()),
+    .nirs4all_object(datasets = .nirs4all_list(records), partitions = .nirs4all_json(parts),
+                     scenario = .nirs4all_maybe(scenario), sources = .nirs4all_maybe(sources, function(x) .nirs4all_json(as.list(x)))))
+  made <- lapply(rows$datasets, function(batch) .nirs4all_points(model, batch))
+  list(scenario = scenario, points = made[[1L]], calibration = if (length(made) > 1L) made[[2L]])
+}
+
 #' Calibrate the prediction intervals of a model
 #'
 #' The labelled rows must be new for the model. The intervals of new samples then hold the measured value with the
 #' requested frequency, when these samples come from the same population.
-#' @param model The result of [nirs4all_run()], a session, or the path of a `.n4a` file.
+#' @param model A result of [nirs4all_run()], session, transfer, `.n4a` file, fitted `lm`, `ranger` or `plsr`, or a function
+#'   of a matrix. A function can also name `sample_ids`, `numbered_rows`, `groups` and `metadata`. Return a vector,
+#'   a matrix of targets, or `list(values = probabilities, classes = names)` with a column per class.
+#'   Fit a `ranger` classifier with `probability = TRUE`. Core selects the partition before prediction.
+#'   Unnamed rows have numbers within this dataset. Scans of one sample give one calibration score.
 #' @param data The rows to calibrate with, and their target.
 #' @param coverages One coverage or several, as `0.9`.
 #' @param unit A metadata column of a unit larger than the sample, as the plot, when the rows of one unit are not
@@ -42,6 +98,7 @@
 #' @param multi_target_policy `"marginal"` promises the coverage for each target alone, and `"joint_max"` for all targets of a
 #'   sample together.
 #' @param small_sample_policy `"error"`, or `"unbounded"` for infinite intervals when there are too few units.
+#' @param training_ids Names of the samples that trained a model fitted outside a recipe.
 #' @param training_unit_ids The units of the training, when the model does not know them.
 #' @param partition The partition of `data` to calibrate with.
 #' @param archive A new `.n4a` file for the model and its calibration, when `model` is a `.n4a` file.
@@ -60,11 +117,17 @@
 #' }
 #' @export
 nirs4all_calibrate <- function(model, data, coverages = 0.9, unit = NULL, group_by = NULL, multi_target_policy = "marginal",
-                               small_sample_policy = "error", training_unit_ids = NULL, partition = NULL, archive = NULL) {
+                               small_sample_policy = "error", training_unit_ids = NULL, partition = NULL, archive = NULL, training_ids = NULL) {
   data <- .nirs4all_as_dataset(data)
+  options <- .nirs4all_json(.nirs4all_calibration_options(
+    coverages, multi_target_policy, small_sample_policy, unit, group_by, training_unit_ids, training_ids))
+  if (is.null(archive) && .nirs4all_foreign(model)) {
+    points <- .nirs4all_case(model, data, partition)$points
+    return(.nirs4all_warn(.nirs4all_call("conformal-pipeline", .nirs4all_ask("audit"),
+      .nirs4all_object(options = options, dataset = data$record, repetition = data$repetition, points = .nirs4all_json(points)))))
+  }
   .nirs4all_on_dataset("conformal-pipeline", if (is.null(archive)) .nirs4all_as_model(model) else model, data, partition,
-    list(options = .nirs4all_json(.nirs4all_calibration_options(
-      coverages, multi_target_policy, small_sample_policy, unit, group_by, training_unit_ids)), repetition = data$repetition), archive)
+    list(options = options, repetition = data$repetition), archive)
 }
 
 # The rows of a matrix as lists of numbers.
@@ -114,9 +177,8 @@ nirs4all_calibrate_predictions <- function(y_true, y_pred, sample_ids, coverages
                                            small_sample_policy = "error", unit = NULL, unit_ids = NULL, group_by = names(groups),
                                            groups = NULL, classes = NULL, origin_ids = NULL, augmented = NULL,
                                            training_ids = NULL, training_unit_ids = NULL, model = NULL, archive = NULL) {
-  options <- .nirs4all_calibration_options(coverages, multi_target_policy, small_sample_policy, unit, group_by, training_unit_ids)
+  options <- .nirs4all_calibration_options(coverages, multi_target_policy, small_sample_policy, unit, group_by, training_unit_ids, training_ids)
   options$classes <- if (is.numeric(classes)) as.list(classes) else as.list(as.character(classes))
-  options["training_ids"] <- list(.nirs4all_names(training_ids))
   rows <- .nirs4all_conformal_rows(y_pred, sample_ids, y_true, classes, unit_ids, groups, origin_ids, augmented)
   .nirs4all_warn(.nirs4all_call("conformal-predictions",
     list(archive = if (!is.null(model)) normalizePath(model, mustWork = TRUE), destination = .nirs4all_full_path(archive)),
@@ -190,7 +252,11 @@ nirs4all_conformal_metrics <- function(prediction, y_true, sample_ids = NULL, un
 }
 
 #' The errors of a model after each change of the spectra
-#' @param model The result of [nirs4all_run()], a session, or the path of a `.n4a` file.
+#' @param model A result of [nirs4all_run()], session, transfer, `.n4a` file, fitted `lm`, `ranger` or `plsr`, or a function
+#'   of a matrix. A function can also name `sample_ids`, `numbered_rows`, `groups` and `metadata`. Return a vector,
+#'   a matrix of targets, or `list(values = probabilities, classes = names)` with a column per class.
+#'   Fit a `ranger` classifier with `probability = TRUE`. Core selects the partition before prediction.
+#'   Unnamed rows have numbers within this dataset. Scans of one sample give one calibration score.
 #' @param data Labelled rows that did not train the model.
 #' @param scenarios A list of changes, as `list(kind = "spectral_noise", severity = 0.1, seed = 1)`. The kinds are `spectral_noise`,
 #'   `spectral_offset`, `spectral_slope`, `spectral_scale` and `spectral_shift`. `list(operator = list(class = "n4m:augmentation...", params = ...))`
@@ -209,11 +275,23 @@ nirs4all_conformal_metrics <- function(prediction, y_true, sample_ids = NULL, un
 #'   `nirs4all_robustness_rows()` gives it as a data frame.
 #' @export
 nirs4all_robustness <- function(model, data, scenarios = list(), mode = "clean_frozen", slice_by = NULL, calibration = NULL,
-                                training = NULL, training_ids = NULL, partition = NULL, sources = NULL, operands = NULL)
+                                training = NULL, training_ids = NULL, partition = NULL, sources = NULL, operands = NULL) {
+  if (.nirs4all_foreign(model)) {
+    if (!is.null(training) || !is.null(operands) || mode == "structural_refit") stop("structural_refit needs a model of a run", call. = FALSE)
+    data <- .nirs4all_as_dataset(data)
+    if (is.list(calibration) && !is.null(calibration$data)) calibration$data <- .nirs4all_as_dataset(calibration$data)
+    reference <- .nirs4all_case(model, data, partition, calibration = calibration)
+    cases <- lapply(scenarios, function(change) .nirs4all_case(model, data, partition, change, sources,
+      if (mode == "matched_recalibration") calibration))
+    return(.nirs4all_warn(.nirs4all_call("robustness-predictions", list(methods_library = .nirs4all_library()), do.call(.nirs4all_object, c(
+      list(dataset = data$record, mode = .nirs4all_quote(mode), reference = .nirs4all_json(reference), scenarios = .nirs4all_json(unname(cases))),
+      .nirs4all_audit_members(calibration, slice_by, training_ids))))))
+  }
   .nirs4all_on_dataset("robustness-pipeline", model, data, partition, c(
     list(mode = .nirs4all_quote(mode), scenarios = .nirs4all_json(unname(scenarios)), sources = .nirs4all_maybe(sources, function(names) .nirs4all_json(as.list(names))),
          operands = .nirs4all_maybe(operands), training = .nirs4all_maybe(training, .nirs4all_dataset_text)),
     .nirs4all_audit_members(calibration, slice_by, training_ids)))
+}
 
 #' @rdname nirs4all_robustness
 #' @export
