@@ -425,7 +425,10 @@ fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String
         let own = graph.nodes.iter().find(|other| other.id == *node);
         let name = |node: &NodeSpec| Some(operator(&node.id)?["name"].as_str()?.to_owned());
         let text = own.map(|own| step_text(graph, own, &before, &name));
-        let mut model = operator(node).unwrap_or_else(|| json!({"name": node}));
+        // A residual model has no operator, and the name that the user gave it.
+        let given = own.and_then(|own| own.metadata.get("dsl_name"));
+        let mut model = operator(node)
+            .unwrap_or_else(|| json!({"name": given.map_or(json!(node), Value::clone)}));
         if let Some(join) = own.filter(|own| joins_models(own)) {
             let joined = graph.edges.iter().filter(|e| e.target.node_id == *node);
             let joined = joined.filter_map(|edge| operator(&edge.source.node_id));
