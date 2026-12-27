@@ -13,7 +13,8 @@
 | DAG execution and scientific evaluation | `dag-ml` | expose graph planning, scoring definitions/context, folds, selection, lineage and replay |
 | Runtime data contracts | `dag-ml-data` | expose sample/origin/group relationships and leakage constraints |
 | Reusable frontend presentation and interactions | `nirs4all-ui` | provide owner results to views through product adapters |
-| Recipe catalog content | `nirs4all-repository` | expose versioned recipes and execution requirements |
+| Recipe catalog | `nirs4all-recipes` | run its versioned recipes, with their execution requirements |
+| Clients of services: datasets, recipes, a nirs4all server | `nirs4all-providers` | none: a client gives a dataset or a recipe that Core reads |
 
 Methods numerical metric kernels and DAG-ML scoring must agree through shared
 definition fixtures. A kernel value alone has no fold, target-reduction or

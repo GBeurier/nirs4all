@@ -34,6 +34,12 @@ Each binding records these upstream domains as `formats`, `io`, `datasets`,
 executable where a real upstream package exists; otherwise the domain remains a
 metadata-only row with an explicit unavailable-capability error.
 
+Two packages work beside Core, which does not depend on them:
+
+- [`nirs4all-recipes`](https://recipes.nirs4all.org) — tested, versioned recipes that Core runs.
+- [`nirs4all-providers`](https://github.com/GBeurier/nirs4all-providers) — Python clients of
+  services: datasets, recipes and a nirs4all server.
+
 :::{important}
 **It only re-exports.** `nirs4all-core` must **never** add a parser, estimator,
 numerical kernel, dataset catalog, or DAG compiler of its own. The upstream
@@ -157,7 +163,7 @@ RELEASE
 
 ## The nirs4all ecosystem
 
-<!-- nirs4all-core re-exports the libraries below. RTD slugs are assumed equal to the repo name; edit a :link: URL if a slug differs at import. -->
+<!-- The cards say which libraries nirs4all-core re-exports. RTD slugs are assumed equal to the repo name; edit a :link: URL if a slug differs at import. -->
 
 ::::{grid} 1 2 2 2
 :gutter: 2
@@ -189,5 +195,13 @@ Reproducible, OOF/leakage-safe ML coordinator (re-exported).
 :::{grid-item-card} dag-ml-data
 :link: https://dag-ml-data.readthedocs.io/en/latest/
 Typed sample-aligned multi-source data contracts (re-exported).
+:::
+:::{grid-item-card} nirs4all-recipes
+:link: https://recipes.nirs4all.org
+Tested, versioned recipes that Core runs.
+:::
+:::{grid-item-card} nirs4all-providers
+:link: https://github.com/GBeurier/nirs4all-providers
+Python clients of services: datasets, recipes and a nirs4all server.
 :::
 ::::

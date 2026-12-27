@@ -207,6 +207,10 @@ not be read as npm/WASM package names or host-language runtime support.
 | `dag_ml` | `metadata` | lazy re-export plus host-local registry delegation |
 | `dag_ml_data` | `metadata` | lazy re-export; execution = upstream-provided |
 
+Two packages are beside these domains, and no binding depends on them.
+`nirs4all-recipes` gives recipes that Core runs. `nirs4all-providers` gives
+clients of services: datasets, recipes and a nirs4all server.
+
 ## What this registry does not claim
 
 Metadata does not certify numerics, a release or a deployed package. Every
