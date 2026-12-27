@@ -481,20 +481,33 @@ def _inner_folds(operator: Any) -> list[str]:
     return sorted(names)
 
 
+# The classes of scikit-learn whose parameter is the number of their columns. The first ones give it or refuse the fit.
+_EXACT = dict.fromkeys(("PCA", "PLSRegression", "PLSCanonical", "PLSSVD", "CCA", "GaussianRandomProjection", "SparseRandomProjection"), "n_components")
+# These give fewer when the rows, or the columns that they receive, are fewer.
+_AT_MOST = {"KernelPCA": "n_components", "Nystroem": "n_components", "TruncatedSVD": "n_components", "SelectKBest": "k"}
+
+
 def _columns(operator: Any) -> dict[str, Any] | None:
-    """How many columns the step gives, or None before a fit. Your own class can say it in its attribute `columns`."""
+    """How many columns the step gives, or None before a fit. Your own class can say it in its attribute `columns`.
+
+    A recipe is refused on the word ``exact``, so only an operator that is known to keep it has it.
+    """
     declared = getattr(operator, "columns", None)
     if isinstance(declared, Mapping) and "form" in declared:
         return dict(declared)
-    bases = {base.__name__ for base in type(operator).__mro__}
-    if "OneToOneFeatureMixin" in bases:
+    cls = type(operator)
+    # A class of a user that extends one of these can give other columns.
+    name = cls.__name__ if cls.__module__.startswith("sklearn.") else ""
+    asked = getattr(operator, _EXACT.get(name) or _AT_MOST.get(name, ""), None)
+    if isinstance(asked, Integral):
+        return {"form": "exact" if name in _EXACT else "at_most", "columns": int(asked)}
+    # The mixins of scikit-learn speak for the class that writes `transform`, not for one that extends it.
+    owner = next((base for base in cls.__mro__ if "transform" in vars(base)), object)
+    same = next((base for base in owner.__bases__ if base.__name__ == "OneToOneFeatureMixin"), None)
+    # `TargetEncoder` has the mixin and names of its own: it gives a column for each class.
+    if same and cls.get_feature_names_out is same.get_feature_names_out:
         return {"form": "exact"}
-    # scikit-learn: the names of the columns of such a class count its components.
-    named = "n_components" if "ClassNamePrefixFeaturesOutMixin" in bases else "k" if "SelectKBest" in bases else ""
-    asked = getattr(operator, named, None)
-    if isinstance(asked, Integral) and not getattr(operator, "remove_zero_eig", False):
-        return {"form": "exact", "columns": int(asked)}
-    return {"form": "at_most"} if "SelectorMixin" in bases or isinstance(asked, float) else None
+    return {"form": "at_most"} if owner.__name__ == "SelectorMixin" or (name == "PCA" and isinstance(asked, float)) else None
 
 
 def _has_own_fit_transform(operator: Any) -> bool:
