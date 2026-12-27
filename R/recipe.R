@@ -1,48 +1,10 @@
-# A recipe of R in the language of DAG-ML. Core reads it: nothing is interpreted here.
+# A recipe of R as JSON. Core reads it: nothing is interpreted here.
 
-.nirs4all_schema <- "dag-ml.pipeline-dsl.v1"
-
-# The text of a recipe, for a run. A record that names its schema, or that has `candidates` or
-# `bases`, is complete, and its text goes unchanged.
-.nirs4all_recipe <- function(recipe, name = "", random_state = NULL, refit = TRUE, selection = NULL, tuning = NULL) {
-  if (.nirs4all_is_path(recipe)) {
-    text <- .nirs4all_recipe_text(recipe)
-    recipe <- .nirs4all_decode(text)
-    if (.nirs4all_is_complete(recipe)) {
-      .nirs4all_no_options(name, random_state, refit, selection, tuning)
-      return(structure(text, stack = !is.null(recipe$bases)))
-    }
-  }
-  if (.nirs4all_is_complete(recipe)) {
-    .nirs4all_no_options(name, random_state, refit, selection, tuning)
-    return(structure(.nirs4all_write_recipe(recipe), stack = !is.null(recipe$bases)))
-  }
-  root <- list()
-  if (!is.null(names(recipe)) && !.nirs4all_is_step(recipe)) {
-    if (sum(c("pipeline", "steps") %in% names(recipe)) != 1L)
-      stop("a recipe is a list of steps, or has this list under `pipeline`", call. = FALSE)
-    root <- recipe[setdiff(names(recipe), c("pipeline", "steps", "name", "_comment"))]
-    recipe <- if (is.null(recipe$pipeline)) recipe$steps else recipe$pipeline
-  } else if (.nirs4all_is_step(recipe)) recipe <- list(recipe)
-  if (is.null(random_state)) random_state <- root$random_state
-  if (is.null(selection)) selection <- root$selection
-  root <- root[setdiff(names(root), c("random_state", "selection"))]
-  if (nzchar(name)) root$id <- name
-  if (!is.null(random_state)) root$root_seed <- random_state
-  record <- list(schema = .nirs4all_schema, dsl = c(root, list(pipeline = Filter(Negate(is.null), unname(recipe)))),
-                 refit = if (is.null(refit)) FALSE else refit)
-  record$selection <- selection
-  record$tuning <- tuning
-  structure(.nirs4all_write_recipe(record), stack = FALSE)
+.nirs4all_recipe <- function(recipe) {
+  if (.nirs4all_is_path(recipe)) return(.nirs4all_recipe_text(recipe))
+  written <- .nirs4all_write(if (.nirs4all_is_step(recipe)) list(recipe) else recipe)
+  .nirs4all_json(if (is.null(written$candidates) && is.null(written$bases)) written else .nirs4all_role_steps(written))
 }
-
-.nirs4all_no_options <- function(name, random_state, refit, selection, tuning) {
-  if (nzchar(name) || !is.null(random_state) || !isTRUE(refit) || !is.null(selection) || !is.null(tuning))
-    stop("this recipe names its schema, so it holds its own name, seed, refit, selection and tuning: write them in it", call. = FALSE)
-}
-
-.nirs4all_is_complete <- function(recipe) is.list(recipe) && !is.data.frame(recipe) &&
-  (!is.null(recipe[["schema"]]) || !is.null(recipe[["candidates"]]) || !is.null(recipe[["bases"]]))
 
 .nirs4all_recipe_text <- function(recipe) {
   if (grepl("^\\s*[[{]", recipe)) return(recipe)
@@ -54,12 +16,6 @@
 # One step by itself: an object of R, of n4m or of nirs4all_operator(), or a list with its class.
 .nirs4all_is_step <- function(value) .nirs4all_is_object(value) ||
   is.list(value) && (inherits(value, "nirs4all_operator") || !is.null(value[["method_id"]]) || !is.null(value[["class"]]))
-
-.nirs4all_write_recipe <- function(record) {
-  written <- .nirs4all_write(record)
-  if (is.null(record$dsl)) written <- .nirs4all_role_steps(written)
-  .nirs4all_json(written)
-}
 
 # The same recipe without R objects. A model that stands alone in a list of steps goes under `model`, and folds under `split`.
 .nirs4all_write <- function(value, under = "") {

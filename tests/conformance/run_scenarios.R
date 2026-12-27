@@ -108,7 +108,7 @@ user_run <- function(plan, work) {
   pipeline <- if (!is.null(recipe$method_id)) list(list(model = nirs4all_operator(paste0("n4m:", recipe$method_id)))) else recipe$pipeline
   if (!is.null(recipe$method_id)) pipeline[[1L]]$model$params <- recipe$params
   rows <- function(data, folds = NULL) nirs4all_dataset(matrix_of(data), vapply(data$y, cell, 0), unlist(data$sample_ids), folds = folds,
-    metadata = if (!is.null(data$metadata)) lapply(data$metadata, unlist),
+    metadata = if (!is.null(data$metadata)) lapply(data$metadata, unlist), aggregate = data$aggregate,
     partition = if (is.null(data$train_rows)) "train" else rep(c("train", "test"), c(data$train_rows, length(data$y) - data$train_rows)))
   splits <- any(vapply(pipeline, function(step) "split" %in% names(step), logical(1)))
   dataset <- rows(data, if (!splits) folds)
@@ -220,7 +220,8 @@ observe <- function(plan, work) {
   if (!several && !plan$route %in% c("native", "native-stack")) stop("unknown route ", plan$route)
   folds <- if (!is.null(plan$folds)) json_of(plan$folds)$folds
   model <- if (several) nirs4all_run_multimodal(data_text, to_json(plan$recipe$pipeline), plan$recipe$source_policies) else
-    quietly(as.character(to_json(plan$recipe)), nirs4all_dataset(data_text, folds = folds, operands = operands),
+    quietly(if (is.null(plan$recipe_file)) as.character(to_json(plan$recipe)) else plan$recipe_file,
+            nirs4all_dataset(data_text, folds = folds, operands = operands),
             save_artifacts = shared, workspace_path = if (shared) file_in(work, "workspace"))
   fit <- owner(model)
   if (shared) {

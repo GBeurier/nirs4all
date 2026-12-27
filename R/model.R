@@ -208,11 +208,10 @@ nirs4all_transform <- function(model, data, step = NULL) {
 nirs4all_retrain <- function(source, data, mode = c("full", "transfer"), new_model = NULL) {
   mode <- match.arg(mode)
   model <- .nirs4all_as_model(source)
-  if (mode == "full" && !is.null(new_model)) stop("`new_model` needs mode = \"transfer\"", call. = FALSE)
   if (inherits(model, "nirs4all_multimodal")) {
     if (mode == "transfer") stop("a multimodal model has no transfer", call. = FALSE)
     made <- .nirs4all_multimodal_retrain(model, data)
-  } else if (mode == "full" && inherits(model, "nirs4all_run")) {
+  } else if (mode == "full" && is.null(new_model) && inherits(model, "nirs4all_run")) {
     data <- .nirs4all_dataset_members(data)
     made <- .nirs4all_run_of(.nirs4all_call("pipeline-retrain", .nirs4all_ask("retrain"), .nirs4all_object(
       model = model$native_json, dataset = data$dataset, operands = data$operands)))
@@ -295,7 +294,7 @@ nirs4all_inspect_n4a <- function(path) .nirs4all_call("n4a-inspect", list(archiv
 #' @export
 nirs4all_run_multimodal <- function(dataset, pipeline, source_policies)
   .nirs4all_multimodal_of(.nirs4all_call("native-multimodal-run", .nirs4all_ask("multimodal"), .nirs4all_object(
-    dataset = .nirs4all_dataset_text(dataset), pipeline = as.vector(.nirs4all_recipe(pipeline)),
+    dataset = .nirs4all_dataset_text(dataset), pipeline = .nirs4all_recipe(pipeline),
     source_policies = .nirs4all_json(unname(source_policies)))))
 
 .nirs4all_multimodal_predict <- function(model, data) {

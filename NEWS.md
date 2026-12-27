@@ -51,6 +51,9 @@ of the DAG functions) cannot be read. Train its recipe again, or keep version 0.
   `aggregate` and validation rows. Core and IO read them, so `nirs4allformats` and `nirs4allio` are not needed.
 - The recipe has words for the usual folds: `kfold`, `stratified_kfold`, `group_kfold`, `leave_one_out`,
   `leave_one_group_out` and `shuffle_split`. Without `shuffle`, the folds are those of scikit-learn.
+- A recipe can have `name`, `random_state`, `refit`, `selection`, `tuning` and `generation` beside its steps, in a list or in a
+  file. An argument of `nirs4all_run()` replaces the one of the recipe.
+- `aggregate` of `nirs4all_dataset()` takes the name of a column. Without `repetition`, the folds keep its rows together.
 - `nirs4all_controller()` also makes a filter (`keep`) and folds (`split`). Your transformation runs under
   `sample_augmentation` too. `split` returns a list of folds, also for one fold: `list(list(train = , validation = ))`.
 - `nirs4all_run(progress = )` calls your function after each task, and `tuning$progress_callback` after each trial of a search.

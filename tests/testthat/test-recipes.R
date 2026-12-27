@@ -288,7 +288,7 @@ test_that("a search keeps its trials, and goes on with them", {
   search(3L, storage = folder)
   expect_length(list.files(folder), 1L)
   expect_identical(search(6L, storage = folder, resume = TRUE), whole)
-  expect_error(search(6L, resume = TRUE), "need `storage`")
+  expect_error(search(6L, resume = TRUE), "`resume` of `tuning` needs `storage`")
 })
 
 test_that("rows apart score the trials, and a recipe can read one source", {
