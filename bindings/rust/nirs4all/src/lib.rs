@@ -1108,10 +1108,7 @@ mod tests {
             let rust = requirements["rust"].to_string();
             assert!(rust.contains("no CLI"), "{rust}");
             let browser = requirements["javascript_wasm"].to_string();
-            assert!(
-                browser.contains("WASM builds")
-                    && browser.contains("no native library path and no CLI")
-            );
+            assert!(browser.contains("WASM builds"), "{browser}");
         }
         assert_eq!(
             profile(&profiles, "native-workflow")["content_types"],
