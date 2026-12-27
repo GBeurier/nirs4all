@@ -225,7 +225,7 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
             samples.place_validation(&request.result);
             match name {
                 "folds" => data::folds(samples, &request.result),
-                _ => data::targets(samples, &request.result),
+                _ => data::targets(samples, &request.result, false),
             }
         }
         name @ ("preprocessing_planes" | "preprocessing_measures" | "dataset_distances") => {

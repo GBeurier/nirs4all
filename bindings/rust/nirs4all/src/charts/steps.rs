@@ -121,9 +121,14 @@ impl StepCharts<'_> {
         let excluded = excluded.filter(|(own, _)| steps.contains(own));
         let excluded = excluded.flat_map(|(_, ids)| ids).cloned();
         let excluded = excluded.collect::<BTreeSet<String>>();
-        let result = json!({"training_outcome": {"effective_plan": {
-            "fold_set": self.outcome.effective_plan.fold_set,
-        }}});
+        // Before the splitter of the recipe there is no fold yet.
+        let splits = |steps: &[Value]| steps.iter().any(|step| step.get("split").is_some());
+        let result = match splits(self.steps) && !splits(steps) {
+            true => Value::Null,
+            false => json!({"training_outcome": {"effective_plan": {
+                "fold_set": self.outcome.effective_plan.fold_set,
+            }}}),
+        };
         let mut chart = if matches!(step.chart, "folds" | "targets") {
             let own = self.outcome.lineage.iter().filter(|record| {
                 place.before.contains(&record.node_id)
@@ -139,7 +144,7 @@ impl StepCharts<'_> {
                 .or_default()
                 .removed
                 .extend(excluded);
-            if step.include_excluded {
+            if step.include_excluded && !step.highlight_excluded {
                 changes
                     .values_mut()
                     .for_each(|change| change.removed.clear());
@@ -157,7 +162,7 @@ impl StepCharts<'_> {
             }
             match step.chart {
                 "folds" => data::folds(table.samples, &result),
-                _ => data::targets(table.samples, &result),
+                _ => data::targets(table.samples, &result, step.highlight_excluded),
             }
         } else {
             let marks = step.include_excluded || step.chart == "exclusion_chart";
