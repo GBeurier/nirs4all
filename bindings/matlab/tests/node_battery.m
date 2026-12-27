@@ -4,8 +4,8 @@ function results = node_battery(declarations, directory, selection)
 %   fixtures/ and hosts/octave.json below DECLARATIONS (default: NIRS4ALL_NODE_BATTERY,
 %   then conformance/batteries of this checkout). Each case is fitted by the
 %   +n4m binding with every declared default, then by nirs4all.run with
-%   the case parameters only. The model is saved as the record of a run and as a
-%   .n4a file; a new process predicts the held-out rows from both files.
+%   the case parameters only. The model is saved as the record of a run, and n4a-produce
+%   trains it into a .n4a file; a new process predicts the held-out rows from both files.
 %   Out-of-fold values are joined by sample ID. Every comparison is exact unless
 %   hosts/octave.json gives a tolerance and its cause.
 %
@@ -48,7 +48,7 @@ end
 
 function result = runCase(node, item, data, prefix, downstream)
 result = struct('id', item.id, 'role', item.role, 'stage', '', 'message', '', 'difference', 0, ...
-    'prefix', prefix, 'expected', []);
+    'archive', '', 'prefix', prefix, 'expected', []);
 refusedByMethods = strcmp(item.direct.outcome, 'refused');
 try
     expected = directCase(node, item, data, downstream);
@@ -81,11 +81,20 @@ if result.difference > 0, result.stage = 'pipeline'; result.message = 'out-of-fo
 xTest = data.x(data.test, :); idsTest = data.ids(data.test); %#ok<NASGU>
 fitted = []; %#ok<NASGU>
 if isempty(model.blocks)
-    nirs4all.export(model, [prefix '.json']); nirs4all.export(model, [prefix '.n4a']);
+    nirs4all.export(model, [prefix '.json']);
 else   % unscored operation: its refit block carries the fitted state
-    blocks = asCells(model.blocks); fitted = blocks{end}.fitted; %#ok<NASGU>
+    blocks = nirs4all.internal.parts(nirs4all.internal.member(nirs4all.nativeJSON(model), 'blocks'));
+    fitted = nirs4all.internal.member(blocks{end}, 'fitted'); %#ok<NASGU>
 end
 save('-v7', [prefix '.mat'], 'xTest', 'idsTest', 'fitted');
+% The archive takes no operands: its recipe and its record hold all fit inputs.
+[recordText, recipe] = pipelineCase(node, item, data, downstream, true);
+flags = struct('recipe', nirs4all.internal.toJSON(recipe, true), 'source_id', 'spectra', 'methods_library', getenv('N4M_LIBRARY_PATH'), ...
+    'methods_library_sha256', getenv('N4M_EXPECTED_LIBRARY_SHA256'), 'run_id', 'run:battery', 'container_id', 'battery', 'archive', [prefix '.n4a']);
+if isfield(data, 'survival'), flags.prediction_names = '["risk"]'; end
+writeText([prefix '.recipe.json'], flags.recipe); flags.recipe = [prefix '.recipe.json'];
+writeText([prefix '.test.json'], record(data, data.test, 'predict', false, false, false));
+try, produced = nirs4all.command('n4a-produce', flags, recordText); writeText([prefix '.sha256'], produced.archive_sha256); catch err, result.archive = err.message; end
 end
 
 function model = trained(recordText, recipe, operands, varargin)
@@ -258,7 +267,9 @@ end
 
 % --------------------------------------------------- the SDK pipeline
 
-function [text, recipe, options] = pipelineCase(node, item, data, downstream)
+function [text, recipe, options] = pipelineCase(node, item, data, downstream, archive)
+% With ARCHIVE, the fit inputs are in the recipe or in the record, not in operands.
+if nargin < 5, archive = false; end
 roles = asCells(node.roles); operands = struct();
 switch item.role
     case 'transform', role = 'transformer'; if any(strcmp('selector', roles)), role = 'selector'; end
@@ -280,10 +291,13 @@ for i = 1:numel(names)
         case 'sample_weight'
             bound.sample_weight = struct('metadata', 'weight');
             operands.metadata.weight = containers.Map(data.ids(data.train), data.weight(data.train));
+            if archive, bound.sample_weight = struct('values', operands.metadata.weight); end
         case 'feature_groups'
             bound.feature_groups = struct('source', true);
             operands.feature_groups = containers.Map(keys, data.featureGroups);
+            if archive, bound.feature_groups = struct('features', operands.feature_groups); end
         case 'target_domain'
+            if archive, bound.target_source = 1; continue; end
             bound.target_domain = 'standards'; rows = containers.Map();
             for r = data.train(end:-1:1).', rows(data.ids{r}) = data.xTarget(r, :); end
             operands.domains.standards = struct('mode', 'paired', 'feature_ids', {keys}, 'rows', rows);
@@ -297,7 +311,8 @@ end
 recipe = struct('steps', {steps}, 'candidates', {{struct()}});
 if isempty(fieldnames(operands)), operands = []; end
 options = {operands}; if isfield(data, 'survival'), options = [options, {'predictionNames', {'risk'}}]; end
-text = record(data, data.train, 'train', ~strcmp(item.role, 'splitter'), isfield(item.inputs, 'groups'));
+text = record(data, data.train, 'train', ~strcmp(item.role, 'splitter'), isfield(item.inputs, 'groups'), ...
+    archive && isfield(item.inputs, 'target_domain'));
 end
 
 function params = pipelineParameters(node, item)
@@ -312,7 +327,7 @@ for i = 1:numel(declared)
 end
 end
 
-function text = record(data, rows, partition, withFolds, withGroups)
+function text = record(data, rows, partition, withFolds, withGroups, withReference)
 n = numel(rows); ids = data.ids(rows); names = {'response'};
 folds = repmat({NaN}, n, 1);
 if withFolds, folds = arrayfun(@(k) sprintf('fold.%d', k), data.fold(rows), 'UniformOutput', false); end
@@ -330,10 +345,15 @@ source = struct('name', 'spectra', 'sample_ids', {ids}, 'representation_id', 'si
     'axes', {{'sample', 'wavelength'}}, 'feature_names', {data.featureNames}, ...
     'axis_units', struct('wavelength', 'nm'), 'axis_coordinates', struct('wavelength', data.axis(:).'), ...
     'array', struct('dtype', 'float64', 'shape', [n size(data.x, 2)], 'values', data.x(rows, :)));
+sources = {source};
+if withReference   % the reference instrument, with its rows in reverse order
+    order = n:-1:1; source.name = 'reference'; source.sample_ids = ids(order);
+    source.array.values = data.xTarget(rows(order), :); sources{2} = source;
+end
 groups = NaN;
 if withGroups, groups = struct('dtype', 'int64', 'shape', {{n}}, 'values', data.groups(rows)); end
 dataset = struct('schema', 'nirs4all.multimodal-dataset', 'schema_version', 1, 'name', 'battery', ...
-    'task_type', task, 'sample_ids', {ids}, 'sources', {{source}}, 'target_names', {names}, 'y', y, ...
+    'task_type', task, 'sample_ids', {ids}, 'sources', {sources}, 'target_names', {names}, 'y', y, ...
     'groups', groups, 'partitions', struct('dtype', '<U7', 'shape', {{n}}, 'values', {repmat({partition}, n, 1)}));
 text = nirs4all.internal.toJSON(struct('schema', 'nirs4all.dataset.v1', 'schema_version', 1, ...
     'origin_ids', {ids}, 'fold_ids', {folds}, 'dataset', dataset), true);
@@ -415,7 +435,7 @@ end
 
 function report(results, host)
 declared = host.refusals; tolerances = host.tolerances; problems = {};
-counts = struct('exact', 0, 'within_tolerance', 0, 'refused_by_methods', 0, 'declared_scope', 0, 'declared_defect', 0);
+counts = struct('exact', 0, 'within_tolerance', 0, 'refused_by_methods', 0, 'declared_scope', 0, 'declared_defect', 0, 'n4a', 0);
 for i = 1:numel(results)
     r = results{i}; entry = []; rule = [];
     if isfield(declared, r.id), entry = declared.(r.id); end
@@ -433,6 +453,8 @@ for i = 1:numel(results)
     if isempty(r.stage), counts.exact = counts.exact + 1;
     elseif ~isempty(rule) && r.difference <= rule.atol, counts.within_tolerance = counts.within_tolerance + 1;
     else, problems{end+1} = sprintf('%s: %s: %s (difference %.3g)', r.id, r.stage, r.message, r.difference); continue; end %#ok<AGROW>
+    if isempty(r.archive), counts.n4a = counts.n4a + 1;
+    else, fprintf('no .n4a for %s: %s\n', r.id, r.archive); end
 end
 disp(counts);
 assert(isempty(problems), '%d of %d cases failed:\n%s', numel(problems), numel(results), strjoin(problems, sprintf('\n')));
@@ -475,4 +497,8 @@ end
 function value = overlay(value, change)
 names = fieldnames(change);
 for i = 1:numel(names), value.(names{i}) = change.(names{i}); end
+end
+
+function writeText(path, text)
+file = fopen(path, 'w'); fwrite(file, unicode2native(text, 'UTF-8'), 'uint8'); fclose(file);
 end
