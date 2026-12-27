@@ -57,6 +57,8 @@ of the DAG functions) cannot be read. Train its recipe again, or keep version 0.
   `FALSE` from the second one stops the search.
 - `nirs4all_results()` reads `compare`, `summary`, `classes` and `steps`, and the weights of the folds.
 - `nirs4all_expand_recipe(changes = TRUE)` says what each variant changes.
+- `nirs4all_pipeline_columns()` gives the number of columns after each step of a recipe, without a fit. A recipe that asks for
+  more components than it has columns is refused before the first fit. `nirs4all_controller(columns = )` declares the number.
 - `nirs4all_operator()` names a function of an R package, and a search can change its parameters. `mixOmics`
   and `pls` have controllers. A model of R receives the weights of the rows, and several targets.
 - A target may be a factor or text. Core orders the classes by name, whatever the order of the levels.

@@ -156,6 +156,26 @@ test_that("generators give the variants", {
   expect_true("finetune_params" %in% nirs4all_get_keyword_registry()$name)
 })
 
+test_that("each step says its number of columns, and too many components are refused", {
+  skip_without_core()
+  snv <- nirs4all_operator("n4m:preprocessing.scatter.snv")
+  pls <- function(n) list(model = nirs4all_operator("n4m:models.pls.pls_regression", n_components = n))
+  first <- nirs4all_controller(transform = function(X) X[, 1:3], columns = list(form = "exact", columns = 3))
+  root <- nirs4all_controller(transform = function(X) sqrt(abs(X)))
+  exact <- function(n) list(form = "exact", columns = n)
+  gives <- function(answer) lapply(answer$steps, `[[`, "gives")
+  expect_equal(gives(nirs4all_pipeline_columns(list(snv, pls(3L)), 200000)), list(exact(200000L), exact(1L)))
+  data <- list(X = example$X, y = example$y)
+  steps <- list(first, root, list(model = nirs4all_operator("n4m:models.regularized.ridge")))
+  expect_equal(gives(nirs4all_pipeline_columns(steps, data))[1:2], list(exact(3L), list(form = "unknown")))
+  result <- nirs4all_run(c(list(list(split = "kfold", params = list(n_splits = 3L))), steps), data)
+  expect_equal(unname(lapply(result$run$shapes, unlist)), list(c(36L, 3L), c(36L, 3L)))
+
+  refused <- "receives 20 columns, and n_components upper bound is 20; got 50"
+  expect_match(nirs4all_pipeline_columns(list(snv, pls(50L)), c(nir = 20))$refusal, refused, fixed = TRUE)
+  expect_error(nirs4all_run(list(snv, pls(50L)), data), "n_components upper bound is 5; got 50", fixed = TRUE)
+})
+
 test_that("several recipes and datasets run together, and refit keeps several models", {
   skip_without_core()
   data <- nirs4all_dataset(example$X, example$y, example$ids, folds = example_folds)

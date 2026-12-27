@@ -136,6 +136,30 @@ nirs4all_expand_recipe <- function(recipe, seed = NULL, sample = NULL, start = 0
     seed = .nirs4all_maybe(seed), sample = .nirs4all_maybe(sample), start = .nirs4all_maybe(start), stop = .nirs4all_maybe(stop))))
 }
 
+#' The number of columns after each step of a recipe
+#'
+#' Nothing is fitted. A step that no language declares is `"unknown"`, and the result of a run has its number. A
+#' [nirs4all_controller()] declares it in `columns`.
+#' @param recipe A recipe, as in [nirs4all_run()].
+#' @param dataset A dataset, a number of columns, or the number of each source, as `c(nir = 200, raman = 900)`.
+#' @param source_id The one source to read of a dataset with several.
+#' @return `steps`: for each step, its number `step`, its `operators`, and in `reads` and `gives` the `form` `"exact"`,
+#'   `"at_most"` or `"unknown"` with the number `columns`. A step that has other numbers in other places has one item for each,
+#'   with its `sources`, its `branch` and its `variants`, whose places in the list `variants` start at 0. `refusal`
+#'   says why no pipeline of the recipe can be fitted.
+#' @examples
+#' \dontrun{
+#' nirs4all_pipeline_columns(list(n4m::n4m_snv(), n4m::n4m_pls_regression(n_components = 50L)), 20)$refusal
+#' }
+#' @export
+nirs4all_pipeline_columns <- function(recipe, dataset, source_id = NULL) {
+  counted <- is.numeric(dataset) && is.null(dim(dataset)) || is.list(dataset) && length(dataset) > 0L && all(vapply(dataset, is.numeric, NA) & lengths(dataset) == 1L)
+  given <- if (!counted) .nirs4all_dataset_members(dataset) else
+    list(columns = .nirs4all_json(if (is.null(names(dataset))) as.integer(dataset) else lapply(as.list(dataset), as.integer)))
+  .nirs4all_call("pipeline-columns", list(source_id = source_id, methods_library = .nirs4all_library()),
+                 do.call(.nirs4all_object, c(given, list(pipeline = as.vector(.nirs4all_recipe(recipe))))))
+}
+
 #' The words of the recipe language
 #' @return A data frame: the place, the status and the meaning of each word.
 #' @export
