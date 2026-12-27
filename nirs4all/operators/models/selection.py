@@ -29,6 +29,8 @@ class ExplicitModelSelector(SourceModelSelector):
     """
 
     def __init__(self, model_names: Sequence[str], strict: bool = True) -> None:
+        if not model_names:
+            raise ValueError("model_names names one model or more")
         self.model_names = list(model_names)
         self.strict = strict
 
@@ -37,13 +39,15 @@ class TopKByMetricSelector(SourceModelSelector):
     """The best models of the validation rows.
 
     Args:
-        k: How many models.
+        k: How many scores. Each model has one for each inner fold, so a model with the two best scores fills `k=2` alone.
         metric: The metric that ranks them, or `val_score` for the metric of the run.
         ascending: Whether a lower value is better. By default, the metric says it.
         per_class: Whether `k` counts for each class of models.
     """
 
     def __init__(self, k: int, metric: str = "val_score", ascending: bool | None = None, per_class: bool = False) -> None:
+        if k < 1:
+            raise ValueError(f"k is at least 1, not {k}")
         self.k = k
         self.metric = metric
         self.ascending = ascending
@@ -54,10 +58,12 @@ class DiversitySelector(SourceModelSelector):
     """The best models of each class of models.
 
     Args:
-        max_per_class: How many models of one class.
+        max_per_class: How many scores of one class. Each model has one for each inner fold.
         preferred_classes: The classes that come first.
     """
 
     def __init__(self, max_per_class: int = 1, preferred_classes: Sequence[str] = ()) -> None:
+        if max_per_class < 1:
+            raise ValueError(f"max_per_class is at least 1, not {max_per_class}")
         self.max_per_class = max_per_class
         self.preferred_classes = list(preferred_classes)

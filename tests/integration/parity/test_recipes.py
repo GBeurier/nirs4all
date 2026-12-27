@@ -105,3 +105,10 @@ def test_a_filter_on_the_target_does_not_choose_the_model_of_new_rows(name: str)
     recipe = case.pipeline
     next(step["branch"] for step in recipe if isinstance(step, dict) and "branch" in step)["steps"] = [roles.SNV()]
     assert nirs4all.run(recipe, data, save_charts=False, verbose=0).num_predictions > 0
+
+
+def test_the_reference_recipe_keeps_its_recorded_scores() -> None:
+    """SNV, a scaled target and a PLS of 10 components. A tolerance of 0.1 on each point can hide a drift of the scores."""
+    result = _run(get("baseline_vertical_slice"), save_artifacts=False)
+    assert result.best_rmse == pytest.approx(13.28643149, abs=1e-3)
+    assert result.best_r2 == pytest.approx(0.54992991, abs=1e-3)
