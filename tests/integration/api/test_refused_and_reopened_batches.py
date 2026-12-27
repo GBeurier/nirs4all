@@ -39,22 +39,32 @@ def test_a_reopened_batch_keeps_each_prediction_with_its_dataset_and_model(tmp_p
             rows = stored.experiment(run["run_id"]).predictions()
             (name,), (model,) = {row["dataset"] for row in rows}, {row["model_name"] for row in rows}
             _, x, y = sets[name]
-            folds = {f"fold{number}": parts for number, parts in enumerate(KFold(3).split(x[:24]))}
+            # The training rows and the validation rows of each fit, and what it predicts for all the rows.
+            fits = {f"fold{number}": parts for number, parts in enumerate(KFold(3).split(x[:24]))} | {"final": (np.arange(24), np.arange(0))}
+            made = {fold: np.ravel(MODELS[model]().fit(x[train], y[train]).predict(x)) for fold, (train, _) in fits.items()}
+
+            def rmse(predicted, places, y=y):
+                return np.sqrt(np.mean((y[places] - predicted[places]) ** 2))
+
             for row in rows:
-                train, shown = {"final": (np.arange(24), np.arange(24, 30))}.get(row["fold_id"], folds.get(row["fold_id"], (None, None)))
-                if train is None or row["partition"] == "train" or (row["partition"] == "test") != (row["fold_id"] == "final"):
-                    continue
+                fold, partition = row["fold_id"], row["partition"]
+                models = [fold] if fold in fits else ["fold0", "fold1", "fold2"]
+                shown = range(24, 30) if partition == "test" else {place for one in models for place in fits[one][partition == "val"]}
                 places = np.asarray(row["sample_indices"])
-                assert sorted(places) == list(shown)
-                predicted = np.ravel(MODELS[model]().fit(x[train], y[train]).predict(x[places]))
+                assert sorted(places) == sorted(shown)
+                # One model holds each validation row out. The averages of the other rows join all the folds, and `w_avg` by their validation errors.
+                if partition == "val":
+                    weights = np.array([np.isin(places, fits[one][1]) for one in models], dtype=float)
+                else:
+                    weights = np.array([1 / rmse(made[one], fits[one][1]) if fold == "w_avg" else 1. for one in models])
+                predicted = np.average([made[one][places] for one in models], axis=0, weights=weights)
                 np.testing.assert_allclose(row["y_true"], y[places], rtol=1e-12)
                 np.testing.assert_allclose(row["y_pred"], predicted, rtol=1e-8)
-                score = row["test_score" if row["fold_id"] == "final" else "val_score"]
-                assert score == pytest.approx(np.sqrt(np.mean((y[places] - predicted) ** 2)))
-                seen.append((name, model, row["fold_id"]))
-    finals = {(name, model) for name, model, fold in seen if fold == "final"}
-    assert {name for name, _ in finals} == {"near", "far"}
-    assert sorted(place for place in seen if place[2] != "final") == sorted((name, model, fold) for name in sets for model in MODELS for fold in ("fold0", "fold1", "fold2"))
+                assert row[f"{partition}_score"] == pytest.approx(np.sqrt(np.mean((y[places] - predicted) ** 2)))
+                seen.append((name, model, fold, partition))
+    places = [(fold, partition) for fold in ("fold0", "fold1", "fold2", "avg", "w_avg") for partition in ("train", "val", "test")]
+    places += [("final", "train"), ("final", "test")]
+    assert sorted(seen) == sorted((name, model, *place) for name in sets for model in MODELS for place in places)
 
 
 @pytest.mark.parametrize("steps,data,error,words", [
