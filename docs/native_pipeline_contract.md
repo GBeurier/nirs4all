@@ -35,6 +35,8 @@ Core adds these rules:
 - A splitter is written `{"split": {"class": "n4m:splitters.kennard_stone",
   "params": {"test_size": 0.25}}}`, before every other step: it receives the raw spectra.
   The splitters of scikit-learn read no spectra, so they can come after other steps.
+- `{"split": "kfold", "params": {"n_splits": 5}}` needs no library: DAG-ML makes the usual folds, whose
+  words are in [Datasets and folds](datasets_and_folds.md#name-the-folds-in-a-recipe).
 - The final model learns from every row that the folds name, also when a splitter gives
   one fold: with 40 rows and `test_size: 0.25`, the fold model learns from 30 rows and the
   final model from 40. `refit_scope: holdout_train` in `split_invocation` keeps the
@@ -736,8 +738,11 @@ A binding can follow a run. It receives one record for each finished task: `node
 `phase`, `variant_id`, `fold_id`, `elapsed_ns`, `folds_done`, `folds_total`, and `pair` in a
 call with several recipes or datasets. It is `runs::watch` in Rust, `progress` in Python and
 JavaScript, and `--progress stderr` on the command line, one line with `nirs4all-task` and
-JSON for each task. An error of the `progress` function stops the run, and Ctrl-C does so in
-Python. A stopped run is an error (`RunError::stopped`): there is no partial result.
+JSON for each task. `--trials stderr` writes the finished trials of a search after each new
+one, in a line with `nirs4all-trials` and JSON, and the run stops when the file of
+`--stop <file>` exists. In R, `nirs4all_run()` has `progress`, and `tuning` has
+`progress_callback`, whose `FALSE` stops the search. An error of the `progress` function stops
+the run, and Ctrl-C does so in Python. A stopped run is an error (`RunError::stopped`): there is no partial result.
 
 `n_jobs` is `nJobs` in JavaScript and Octave. The browser engine has one worker and no file.
 

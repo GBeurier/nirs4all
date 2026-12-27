@@ -251,6 +251,27 @@ fn prepare_operation(
     Ok((controllers, store))
 }
 
+/// Give the class of each training row to stratified folds of DAG-ML. A regression has none, and
+/// DAG-ML then says which folds to write.
+fn give_split_classes(
+    request: &mut TrainingRequest,
+    provider: &DatasetPackageMethodsProvider,
+) -> Result<(), String> {
+    let Some(output) = request.options.outputs.first() else {
+        return Ok(());
+    };
+    if !dag_ml_core::split_reads_classes(request)
+        || output.prediction_kind == dag_ml_core::PredictionKind::RegressionPoint
+    {
+        return Ok(());
+    }
+    let [target] = output.target_names.as_slice() else {
+        return Err("`stratified_kfold` shares out the classes of one target, and this run learns several: write `kfold`".into());
+    };
+    let classes = provider.classes(target)?;
+    dag_ml_core::set_sample_classes(request, &classes).map_err(|error| error.to_string())
+}
+
 /// Run the splitter of the request, when it has one.
 fn split_rows(
     request: &mut TrainingRequest,
@@ -260,6 +281,7 @@ fn split_rows(
     if !needs_split(request) {
         return Ok(false);
     }
+    give_split_classes(request, provider)?;
     let seed = request.campaign.root_seed.unwrap_or_default();
     if let Some(split) = &mut request.campaign.split_invocation {
         let hosted = |id: Option<&Value>| {

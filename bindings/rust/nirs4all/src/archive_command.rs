@@ -38,6 +38,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 #[cfg(not(target_arch = "wasm32"))]
+mod datasets;
+#[cfg(not(target_arch = "wasm32"))]
 mod models;
 #[cfg(not(target_arch = "wasm32"))]
 mod project;
@@ -54,7 +56,10 @@ fn options(
         command = "help".into();
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(allowed) = project::options(&command).or_else(|| models::options(&command)) {
+    if let Some(allowed) = project::options(&command)
+        .or_else(|| models::options(&command))
+        .or_else(|| datasets::options(&command))
+    {
         return named_values(command, allowed, args);
     }
     if !matches!(
@@ -261,6 +266,8 @@ fn options(
             "methods-library",
             "run-id",
             "progress",
+            "trials",
+            "stop",
         ],
         "pipeline-predict" | "pipeline-retrain" => {
             &["input", "output", "source-id", "methods-library", "run-id"]
@@ -433,18 +440,41 @@ fn named_values(
     Ok((command, values))
 }
 
-/// Write one line for each finished task: `nirs4all-task` and a JSON object.
-fn task_lines() -> crate::runs::RunWatcher {
-    crate::runs::RunWatcher {
-        on_task: std::sync::Arc::new(|event| {
-            if let Ok(event) = serde_json::to_string(event) {
-                // A caller that no longer reads the lines still wants the result.
-                let _ = writeln!(std::io::stderr(), "nirs4all-task {event}");
+/// What follows a run. `--progress stderr` writes one line for each finished task,
+/// `nirs4all-task` and a JSON object. `--trials stderr` writes one line with all the finished
+/// trials of a search after each new one, `nirs4all-trials` and a JSON object. The run stops
+/// when the file of `--stop` exists.
+fn follower(values: &BTreeMap<String, OsString>) -> Result<Option<crate::runs::RunWatcher>> {
+    use std::sync::Arc;
+    fn line(word: &str, told: &impl serde::Serialize) {
+        if let Ok(told) = serde_json::to_string(told) {
+            // A caller that no longer reads the lines still wants the result.
+            let _ = writeln!(std::io::stderr(), "{word} {told}");
+        }
+    }
+    let written = |option: &str| match values.get(option) {
+        Some(place) if place == "stderr" => Ok(true),
+        Some(_) => Err(format!("--{option} takes `stderr`")),
+        None => Ok(false),
+    };
+    let (tasks, trials) = (written("progress")?, written("trials")?);
+    let stop = values.get("stop").map(std::path::PathBuf::from);
+    if !tasks && !trials && stop.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(crate::runs::RunWatcher {
+        on_task: Arc::new(move |event| {
+            if tasks {
+                line("nirs4all-task", event);
             }
         }),
-        on_trial: std::sync::Arc::new(|_| ()),
-        stop: std::sync::Arc::new(|| false),
-    }
+        on_trial: Arc::new(move |found| {
+            if trials {
+                line("nirs4all-trials", found);
+            }
+        }),
+        stop: Arc::new(move || stop.as_ref().is_some_and(|file| file.exists())),
+    }))
 }
 
 fn required<'a>(values: &'a BTreeMap<String, OsString>, key: &str) -> Result<&'a OsString> {
@@ -811,6 +841,10 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     #[cfg(not(target_arch = "wasm32"))]
     if project::options(command).is_some() {
         return project::execute(command, values);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if datasets::options(command).is_some() {
+        return datasets::execute(values);
     }
     #[cfg(not(target_arch = "wasm32"))]
     if models::options(command).is_some() {
@@ -1316,9 +1350,8 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                 let run_id = text_option(values, "run-id")?;
                 let run =
                     || crate::pipeline_workflow::run_pipeline(&record, source, library, run_id);
-                match values.get("progress") {
-                    Some(place) if place == "stderr" => crate::runs::watch(task_lines(), run)?,
-                    Some(_) => return Err("--progress takes `stderr`".into()),
+                match follower(values)? {
+                    Some(follower) => crate::runs::watch(follower, run)?,
                     None => run()?,
                 }
             }

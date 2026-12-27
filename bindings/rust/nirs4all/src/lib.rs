@@ -20,6 +20,7 @@ mod clock;
 pub mod conformal;
 pub mod conformal_json;
 pub mod conformal_rows;
+pub mod dataset_read;
 mod durability;
 mod formats_io;
 pub mod generation;
