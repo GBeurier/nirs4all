@@ -14,7 +14,7 @@ from nirs4all_io import dataset_item, metadata_columns, row_names, target_column
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import Rows, SpectroDataset
-from nirs4all.data.inputs import array_rows, names_in_metadata, read_dataset
+from nirs4all.data.inputs import names_in_metadata, read_dataset
 
 from .core_model import core_model
 from .core_model import predict as predict_on_core
@@ -69,37 +69,33 @@ class LabelledRows:
         return {**in_text(dataset_item(rows, matrices, targets_read=True)["dataset"]), "origin_ids": self.sample_ids, **self.origin()}
 
 
-def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed: str = "sample") -> LabelledRows:
-    """Read ``(X, y)``, a mapping with ``X``, ``y``, ``sample_ids``, ``groups`` and ``metadata``, or the selected rows of a dataset.
-
-    Rows without names are ``unnamed`` and their number: give another word to rows of another set.
-    """
-    if (given := _given_arrays(data)) is not None:
-        data = given
-        rows, y, names = array_rows(np.asarray(data["X"], dtype=float)), np.asarray(data["y"]), data.get("sample_ids")
-        metadata = {str(name): np.asarray(cells).tolist() for name, cells in dict(data.get("metadata") or {}).items()}
-        names = names_in_metadata(metadata, len(rows[1][0])) if names is None else names
-        ids = [f"{unnamed}{at}" for at in range(len(rows[1][0]))] if names is None else [str(name) for name in names]
-        if (groups := data.get("groups")) is not None:
-            metadata["groups"] = np.asarray(groups).tolist()
-        return LabelledRows(rows, _column_of(y), ids, metadata, groups=None if groups is None else "groups", named=names is not None)
-    data = _one_dataset(data)
+def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None) -> LabelledRows:
+    """Read the selected rows of arrays, a mapping or a dataset, with their original names or row numbers."""
+    given = _given_arrays(data)
+    data = _one_dataset(given or data)
     chosen = _selected(data, selector)
     # Whole numbers and text are read as they were measured, not as label numbers.
     y = np.asarray(data.y({**chosen, "y": "raw"}, include_augmented=False))
     blocks = data.x(chosen, concat_source=False, include_augmented=False)
     matrices = blocks if isinstance(blocks, list) else [blocks]
     sources = [{**source, "shape": matrix.shape} for source, matrix in zip(data.declared()[0]["sources"], matrices, strict=True)]
-    own = sample_names(data)
-    names = [own[sample] for sample in _samples(data, chosen)]
+    rows: Rows = ({"name": data.name, "sources": sources}, matrices)
     frame = data.metadata(chosen, include_augmented=False)
     metadata = {name: frame[name].to_list() for name in frame.columns}
-    return LabelledRows(({"name": data.name, "sources": sources}, matrices), _column_of(y), names, metadata, data.repetition, data.groups_column, named=row_names(data.declared()[0])[1], origin=cache(lambda: origin_of(data, names)))
+    if given is not None and "sample_ids" in given:
+        # Several scans can have the same sample name. IO gives each scan its own row number.
+        names = [str(name) for name in metadata.pop("sample_ids")]
+        return LabelledRows(rows, _column_of(y), names, metadata, groups=data.groups_column)
+    own = sample_names(data)
+    names = [own[sample] for sample in _samples(data, chosen)]
+    return LabelledRows(rows, _column_of(y), names, metadata, data.repetition, data.groups_column, named=row_names(data.declared()[0])[1], origin=cache(lambda: origin_of(data, names)))
 
 
 def _given_arrays(data: Any) -> dict[str, Any] | None:
     """The arrays of ``(X, y, sample_ids, metadata)`` or of their mapping by name, or None for a dataset."""
     if isinstance(data, tuple):
+        if len(data) == 3 and isinstance(data[2], Mapping):
+            return None  # The partitions of a dataset tuple.
         if len(data) > 4:
             raise ValueError(f"labelled rows are (X, y, sample_ids, metadata), not {len(data)} values")
         data = dict(zip(("X", "y", "sample_ids", "metadata"), data, strict=False))
@@ -112,7 +108,12 @@ def _given_arrays(data: Any) -> dict[str, Any] | None:
     column = names_in_metadata(data.get("metadata"), len(data["y"]))
     if column is not None and data.get("sample_ids") is not None and column != [str(name) for name in data["sample_ids"]]:
         raise ValueError("sample_ids and the metadata column sample_id give other names to the same rows: keep the right ones")
-    return {name: part for name, part in data.items() if part is not None}
+    given = {name: part for name, part in data.items() if part is not None}
+    if isinstance(given["X"], (list, tuple)) and given["X"] and np.ndim(given["X"][0]) == 1:
+        given["X"] = np.asarray(given["X"])
+    if isinstance(given["y"], (list, tuple)):
+        given["y"] = np.asarray(given["y"])
+    return given
 
 
 def _one_dataset(data: Any) -> SpectroDataset:

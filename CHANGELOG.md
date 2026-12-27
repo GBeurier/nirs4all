@@ -10,11 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.11.0] - Unreleased
 
 - Example R03 names the four predictions used by the final forest.
-
+- A chart step and `chart()` accept a `renderer`, a host name or a Python function that returns a matplotlib figure or file content.
 - A model file from an earlier version is refused, so train again or predict with the version that wrote it.
 
 ### Numbers and rows that are checked
 
+- `calibrate` and `robustness` apply `selector` to mappings and tuples before prediction, including for estimators and transferred models.
+- A transferred model and its file now recognize unnamed calibration arrays in the same labelled dataset and refuse intervals for those rows.
 - **`OKLMPLS` and its featurizers left the package: use `n4m.roles.KoopmanPLS`.** The step on the dynamics had the wrong sign,
   and its penalty is in no publication. The new class is the published part, equal to scikit-learn and PyDMD.
 - **`score_data` that holds training samples stops the run also when they are named `s0`, `s1`.** Their own fit was scored.

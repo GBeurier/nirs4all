@@ -555,8 +555,8 @@ Import `chart` from `nirs4all.visualization`.
 | `display_partition`, `score_scope`, `display_agg` | `partition`, `scope`, `aggregate` |
 | The matplotlib figure that a method returned | `chart(...).figure()`. `chart(...).save("chart.svg")` needs no matplotlib |
 | The axes `Feature Index` and `y (sorted)` of the spectra | `Features`, and the name of the target (`Class` for classes). In 3D a spectrum stands at the value of its target, not at its rank |
-| `{"y_chart": {"layout": "stacked"}}` | `"y_chart"`. There is one layout. A chart step has the options `include_excluded` and `highlight_excluded` only |
-| The HTML, CSV and JSON files beside the picture of a chart step | One PNG for each chart. `chart(name, result).description` has the numbers, and `.save("chart.svg")` writes another format |
+| `{"y_chart": {"layout": "stacked"}}` | `"y_chart"`. There is one layout. A chart step takes `renderer`, and spectra and targets also take `include_excluded` and `highlight_excluded` |
+| The HTML, CSV and JSON files beside the picture of a chart step | One picture per chart, PNG by default. `chart(name, result).description` has the numbers, and `.save("chart.svg")` writes another format |
 
 A heatmap shows the metric that ranks, so one call no longer ranks by RMSE and shows R2. It has no Borda ranking and no
 normalised scores. The charts are matplotlib figures only when you ask for them, or when the run has `plots_visible=True`.

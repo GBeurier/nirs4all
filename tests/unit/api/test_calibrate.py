@@ -24,6 +24,7 @@ from nirs4all.api.calibrate import PROFILE
 from nirs4all.api.core_run import record_of
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.data.inputs import read_dataset
 
 NEW = [f"new{at}" for at in range(20)]
 
@@ -235,6 +236,17 @@ def test_a_transferred_model_knows_the_calibration_rows_that_nobody_named(data):
     assert len(nirs4all.predict_calibrated(calibration, nirs4all.predict(moved, other)).interval(0.8).lower) == 20
 
 
+def test_a_transferred_file_recognizes_calibration_arrays_in_a_dataset(data, tmp_path):
+    X, y = data
+    training, held = (X[:30], y[:30]), (X[30:50], y[30:50])
+    result = nirs4all.run([KFold(3), Ridge()], training, verbose=0, save_artifacts=False)
+    path = nirs4all.retrain(result, training, mode="transfer").export(tmp_path / "transfer.n4a")
+    with pytest.warns(UserWarning, match="nobody could check"):
+        calibration = nirs4all.calibrate(path, held, coverages=0.8)
+    with pytest.raises(ValueError, match="20 samples or units were used to calibrate"):
+        nirs4all.predict_calibrated(calibration, nirs4all.predict(path, read_dataset(held)))
+
+
 class _Counting(Ridge):
     """A Ridge that keeps the number of rows of each prediction."""
 
@@ -243,6 +255,35 @@ class _Counting(Ridge):
     def predict(self, X):
         self.asked.append(len(X))
         return super().predict(X)
+
+
+def test_an_estimator_calibrates_only_the_selected_arrays(data):
+    X, y = data
+    model = _Counting().fit(X[:30], y[:30])
+    metadata = {"part": ["other", "cal"] * 10}
+    rows = {"X": X[30:50], "y": y[30:50], "sample_ids": NEW, "metadata": metadata}
+    for given in (rows, (X[30:50], y[30:50], NEW, metadata)):
+        _Counting.asked.clear()
+        calibration = nirs4all.calibrate(model, given, selector={"part": "cal"}, coverages=0.8, training_ids=["other"])
+        assert _Counting.asked == [10]
+        assert calibration["sample_ids"] == NEW[1::2]
+    with pytest.raises(ValueError, match="No sample matches"):
+        nirs4all.calibrate(model, (X, y), selector={"partition": "test"})
+    split = (X, y, {"train": 60, "test": slice(60, None)})
+    calibration = nirs4all.calibrate(model, split, selector={"partition": "test"}, training_ids=())
+    assert calibration["sample_ids"][0] == "s60"
+    # A user can give another sample the name of this row number.
+    nirs4all.predict_calibrated(calibration, [1.0], ["s60"])
+
+
+def test_selected_scans_keep_the_names_given_to_an_estimator(data):
+    X, y = data
+    names = [f"leaf{at // 2}" for at in range(20)]
+    rows = (X[30:50].tolist(), y[30:50].tolist(), names, {"part": ["cal"] * 10 + ["other"] * 10})
+    model = Ridge().fit(X[:30], y[:30])
+    with pytest.warns(UserWarning, match="1 of 5 calibration samples"):
+        calibration = nirs4all.calibrate(model, rows, selector={"part": "cal"}, coverages=0.8, training_ids=["leaf2"])
+    assert calibration["sample_ids"] == names[:10:2]
 
 
 def test_a_transferred_model_predicts_the_selected_rows_alone_and_knows_their_places(data):

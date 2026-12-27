@@ -113,6 +113,8 @@ def run_on_core(
         row = result.cv_best
     if row.get("rank_score") is not None:
         logger.info(f"The best model in validation is {row['model_name']}: {row['rank_metric']} = {row['rank_score']:.4g}")
+    if pictures is None and not visible:
+        return result
     for run in runs:
         for number, step in enumerate(run._record.get("charts", []), start=1):
             try:
@@ -132,16 +134,32 @@ def _draw(run: NativePipeline, number: int, step: Mapping[str, Any], pictures: P
     from nirs4all.visualization.core_charts import Chart
     from nirs4all.visualization.display import keep_or_close_figures
 
-    keyword, picture = step["keyword"], Chart(step["description"])
+    keyword, description = step["keyword"], step["description"]
     file = None if pictures is None else pictures / "charts" / _folder(run) / f"{number:02d}_{keyword}.png"
-    if visible or "3d" in keyword:  # Core has no drawing in three dimensions.
-        figure = picture.figure(projection="3d" if "3d" in keyword else None)
+    if file is not None:
+        file.parent.mkdir(parents=True, exist_ok=True)
+    if "renderer" not in description and (visible or "3d" in keyword):
+        figure = Chart(description).figure(projection="3d" if "3d" in keyword else None)
         if file is not None:
-            file.parent.mkdir(parents=True, exist_ok=True)
             figure.savefig(file, dpi=150, bbox_inches="tight")
         keep_or_close_figures(figure, visible=visible, figure_refs=[])
-    elif file is not None:
-        picture.save(file)
+        return
+
+    from nirs4all_core import draw_chart
+
+    kind, content = draw_chart(description, None, host=run._hosts)
+    if file is not None:
+        file = file.with_suffix(f".{kind}")
+        file.write_bytes(content)
+    if visible:
+        import webbrowser
+        from tempfile import NamedTemporaryFile
+
+        if file is None:
+            with NamedTemporaryFile(suffix=f".{kind}", delete=False) as shown:
+                shown.write(content)
+                file = Path(shown.name)
+        webbrowser.open(file.resolve().as_uri())
 
 
 def _as_written(pipeline: Any, named: bool) -> Any:
