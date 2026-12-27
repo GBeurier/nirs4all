@@ -38,8 +38,7 @@ Repetition reshaping changes the row meaning from scan to physical material. Thi
 | `rep_to_sources` | Four sources, each 30 × 31 | Each repetition needs its own source path |
 | `rep_to_pp` | One source, 30 × 4 × 31 | A view-aware model should retain repeated scans |
 
-For sources with unequal counts or missing observations, see
-[the last section](#sources-with-unequal-repetition-counts).
+When the sources measured a sample another number of times, see {doc}`/user_guide/data/repetitions_by_source`.
 
 ## Worked example: one feature block per repetition
 

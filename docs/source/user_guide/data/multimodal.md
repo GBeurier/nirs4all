@@ -116,5 +116,6 @@ print(prediction.y_pred[:3])
 ## See also
 
 - [U05: Sources of Several Kinds](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U05_sources_of_several_kinds.py): each way on the same leaves, with its errors
+- {doc}`repetitions_by_source`: a source with several rows for a sample
 - {doc}`/user_guide/pipelines/multi_source`: sources that are all matrices
 - {doc}`loading_data`: files

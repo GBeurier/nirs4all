@@ -142,18 +142,16 @@ variation_mode: concat
 
 ---
 
-## Category G: Experimental Source-Aware Repetitions
+## Category G: Another Number of Scans in Each Source
 
-Relation-contract examples for heterogeneous multisource repetitions. They opt into
-`experimental_relation_pipeline: true`, reference `sample_data/heterogeneous/`, and are
-validated by relation-table smoke tests.
+A sample has 2 scans by MIR, 3 by Raman and 2 by NIRS, in `sample_data/heterogeneous/`. `repetitions` joins them.
 
-| Config | Key Options | Description |
-|--------|-------------|-------------|
-| `G01_heterogeneous_per_source_aggregate` | `per_source_aggregate`, `fit_influence: uniform_rows` | MIR=2, RAMAN=3, NIRS=2 pre-aggregation contract |
-| `G02_heterogeneous_late_fusion` | `per_source_observation`, `meta_features.meta_row_domain: sample` | Source-level branches with sample-aligned meta features |
-| `G03_heterogeneous_cartesian_full` | `cartesian_full`, `max_combos_per_sample: 12` | Full feature-level combo contract with sample reducers |
-| `G04_heterogeneous_missing_source` | `missing_source_policy: impute_declared` | Declared missing-source policy and mask/pad representation |
+| Config | `join` | Training rows for 3 samples |
+|--------|--------|-----------------------------|
+| `G01_scans_mean` | `mean` | 3: one for each sample |
+| `G02_scans_rows` | `rows` | 21: one for each scan, for one model for each source |
+| `G03_scans_combinations` | `combinations` | 36: 2 × 3 × 2 for each sample |
+| `G04_scans_columns` | `columns` | 3: each scan is a source |
 
 ---
 

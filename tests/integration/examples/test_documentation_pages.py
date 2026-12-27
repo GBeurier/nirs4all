@@ -34,6 +34,7 @@ PAGES = [
     "concepts/pipelines.md",
     "concepts/cross_validation.md",
     "concepts/augmentation.md",
+    "user_guide/data/repetitions_by_source.md",
     "user_guide/predictions/analyzing_results.md",
     "user_guide/predictions/exporting_models.md",
     "user_guide/predictions/making_predictions.md",
@@ -123,6 +124,8 @@ def reader_folder(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[
     rng = np.random.default_rng(0)
     spectra = np.cumsum(rng.normal(size=(N_TRAIN + N_TEST, N_FEATURES)), axis=1) * 0.1 + 5
     target = 2 * spectra[:, 10] - spectra[:, 30] + rng.normal(0, 0.05, len(spectra))
+    more = np.cumsum(rng.normal(size=(40, N_FEATURES)), axis=1) * 0.1 + 5
+    more_target = 2 * more[:, 10] - more[:, 30] + rng.normal(0, 0.05, len(more))
     classes = np.digitize(target, np.quantile(target, [1 / 3, 2 / 3]))
     for name in ("sample_data/regression", "path/to/data", "data", "new_samples"):
         write_dataset(folder / name, spectra, target)
@@ -145,6 +148,10 @@ def reader_folder(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[
         "X_train": spectra[train],
         "y_train": target[train],
         "y_new": target[test],
+        "X_calibration": more[::2],
+        "y_calibration": more_target[::2],
+        "X_score": more[1::2],
+        "y_score": more_target[1::2],
         "X_wrong_shape": spectra[test][:, :7],
         "dataset": str(folder / "data"),
         "classes": str(folder / "classes"),

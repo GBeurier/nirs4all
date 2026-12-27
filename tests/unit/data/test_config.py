@@ -103,7 +103,8 @@ def test_a_file_is_read_once(files, monkeypatch):
 
 @pytest.mark.parametrize("config, message", [
     (42, "Invalid dataset configuration type: int"), ({"task_type": "regression"}, "names no data"), ("does_not_exist", "does not exist"),
-    ({"train_x": "x.csv", "train_y": "y.csv", "val_x": "v.csv"}, "requires both val_x and val_y"), ({"train_x": "x.csv", "relations": {"a": "b"}}, "`relations` relates sources with different rows"),
+    ({"train_x": "x.csv", "train_y": "y.csv", "val_x": "v.csv"}, "requires both val_x and val_y"), ({"train_x": "x.csv", "relations": {"a": "b"}}, "`sources` lists the sources"),
+    ({"train_x": "x.csv", "fit_influence": "auto"}, "this dataset joins no scans"),
     ({"schema_version": 2, "sources": [{"id": "nir", "input": "X.csv", "role": "features", "partition": "train"}]}, "schema_version 2 is not supported"),
     ({"train_x": "x.csv", "aggregate": {"by": "lot", "exclude_outliers": True, "outlier_threshold": 0.5}}, "outlier_threshold: 0.5 is not supported"),
 ])
@@ -161,7 +162,7 @@ def test_the_declared_samples_stay_together_beside_another_aggregation(files):
 # What the SDK says
 
 
-@pytest.mark.parametrize("key", ["fit_influence", "strict_weight_support", "custom_provenance"])
+@pytest.mark.parametrize("key", ["strict_weight_support", "custom_provenance"])
 def test_a_key_without_effect_is_named(files, key):
     with pytest.warns(UserWarning, match=f"'{key}'.*have no effect"):
         DatasetConfigs({**files, key: True})
