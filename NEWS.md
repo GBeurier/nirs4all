@@ -3,6 +3,8 @@
 An R controller can ask for the spectral axis at fit time and for sample names, groups and metadata
 at fit and prediction time. A transformation that asks for a seed alone no longer receives the target.
 
+`best_params` in a result row returns NaN and infinities as numbers.
+
 The package is now a thin form of nirs4all Core for R: the same functions as in Python, JavaScript and Octave,
 and the controllers of the R packages. The engine that was written in R is gone, with its functions and its files.
 

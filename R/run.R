@@ -160,6 +160,13 @@ print.nirs4all_session <- function(x, ...) {
 
 .nirs4all_result_numbers <- function(values) vapply(values, function(value) if (is.null(value)) NA_real_ else as.numeric(value), 0)
 
+.nirs4all_param_numbers <- function(value) {
+  if (!is.list(value)) return(value)
+  if (identical(names(value), "float") && is.character(value$float) && value$float %in% c("nan", "inf", "-inf"))
+    return(as.numeric(value$float))
+  lapply(value, .nirs4all_param_numbers)
+}
+
 # The arrays of a row, by samples and targets or classes. A row without a target has NA.
 .nirs4all_result_row <- function(row) {
   if (!is.list(row)) return(row)
@@ -171,6 +178,7 @@ print.nirs4all_session <- function(x, ...) {
       values <- matrix(values, shape[[1L]], shape[[2L]], byrow = TRUE)
     row[[name]] <- values
   }
+  if (!is.null(row$best_params)) row$best_params <- .nirs4all_param_numbers(row$best_params)
   if (!is.null(row$weights)) row$weights <- unlist(row$weights)
   row
 }
