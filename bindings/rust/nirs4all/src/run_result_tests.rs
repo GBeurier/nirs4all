@@ -212,6 +212,35 @@ fn the_probabilities_follow_their_sample_and_their_class() {
     assert_eq!(columns(&["b", "d"]), [0.8, 0.2, 0.6, 0.4]);
 }
 
+/// Two outputs of one node, on the same samples and the same fold.
+#[test]
+fn the_probabilities_are_those_of_their_output() {
+    let block = |port: &str| -> PredictionBlock {
+        let block = json!({"producer_node": "model", "producer_port": port, "partition": "test",
+            "fold_id": "f0", "sample_ids": ["a"], "values": [[1.0]], "target_names": ["y"]});
+        serde_json::from_value(block).unwrap()
+    };
+    let probabilities = |(port, first): (&str, f64)| -> ClassificationProbabilityBlock {
+        let block = json!({"producer_node": "model", "producer_port": port, "partition": "test",
+            "fold_id": "f0", "sample_ids": ["a"], "class_labels": [0.0, 1.0],
+            "values": [[first, 1.0 - first]], "point_is_class_label": true});
+        serde_json::from_value(block).unwrap()
+    };
+    let variant = VariantValidationPredictions {
+        variant_id: VariantId::new("v").unwrap(),
+        variant_label: None,
+        predictions: Vec::new(),
+        regression_targets: Vec::new(),
+        unscored: vec![block("one"), block("two")],
+        classification_probabilities: [("one", 0.1), ("two", 0.9)].map(probabilities).to_vec(),
+        oof_average: None,
+        oof_averages: Vec::new(),
+    };
+    let found = variant.unscored.iter();
+    let found = found.map(|block| probabilities_of(&variant, block).unwrap().values[0][0]);
+    assert_eq!(found.collect::<Vec<_>>(), [0.1, 0.9]);
+}
+
 #[test]
 fn a_run_says_its_random_state_who_set_it_and_the_seed_of_each_step() {
     if !crate::methods::test_runtime::available() {

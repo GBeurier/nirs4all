@@ -62,9 +62,16 @@ fn a_ranking_reads_the_validation_rows_unless_the_test_is_named() {
             }
         }
     }
-    let refit = top(json!({"scope": "refit", "partition": "test"})).unwrap();
-    assert_eq!((refit.len(), &refit[0]["partition"]), (1, &json!("test")));
-    assert_eq!(refit[0]["rank_score"], refit[0]["test_score"]);
+    for partition in ["train", "test"] {
+        let request = json!({"scope": "refit", "partition": partition, "arrays": true});
+        let refit = top(request).unwrap();
+        assert_eq!(
+            (refit.len(), &refit[0]["partition"]),
+            (1, &json!(partition))
+        );
+        let score = refit[0]["rank_score"].as_f64().unwrap();
+        assert!((score - rmse(&refit[0])).abs() < 1e-12, "{score}");
+    }
     for (request, expected) in [
         (json!({"metric": "accuracy"}), "no row has the metric"),
         (json!({"metric": "bias"}), "has no direction"),
@@ -393,11 +400,174 @@ fn a_ranking_of_two_datasets_with_one_name_says_so() {
         ranked[1].get("rank_notice").map(Value::to_string)
     };
     assert_eq!(notice(0.0), None);
+    assert_eq!(notice(-0.0), None);
     let notice = notice(40.0).unwrap();
     assert!(
         notice.contains("give each dataset its own name"),
         "{notice}"
     );
+}
+
+/// What `best`, `top`, `compare` and `summary` say of two runs: the refusals of the first and of
+/// the third one, and the notices of the others.
+fn said_of(runs: &Value) -> [Option<String>; 4] {
+    let notice = |request: Value| {
+        let rows = ask(runs, request).unwrap();
+        assert_eq!(rows.len(), 2);
+        rows[0]["rank_notice"].as_str().map(String::from)
+    };
+    let pair = json!([{"model_name": "a"}, {"model_name": "b"}]);
+    [
+        ask(runs, json!({"name": "best"})).err(),
+        notice(json!({"name": "top"})),
+        ask(runs, json!({"name": "compare", "rows": pair})).err(),
+        notice(json!({"name": "summary", "by": ["model_name"], "scope": "cv"})),
+    ]
+}
+
+/// The rows of the two models of a run in two blocks, of which only the second has other values.
+#[test]
+fn every_block_of_a_run_is_compared_in_any_order() {
+    let runs = |other: f64, turned: bool, known: bool| {
+        let run = |recipe: &str, first: f64| {
+            let mut run = run_with_errors(recipe, 0, &[0.1, 0.2]);
+            let mut block = run["predictions"][0].clone();
+            block["fold_id"] = json!("macro");
+            block["sample_ids"] = json!(["big0", "big1"]);
+            block["y_true"] = json!([first, 0.0]);
+            block["y_true_mask"] = json!([known, true]);
+            let rows = run["predictions"].as_array_mut().unwrap();
+            rows.insert(usize::from(!turned), block);
+            run
+        };
+        json!([run("a", 0.0), run("b", other)])
+    };
+    let top = |runs: &Value| ask(runs, json!({"name": "top"})).unwrap();
+    for turned in [false, true] {
+        let said = top(&runs(10.0, turned, true));
+        assert_eq!(said.len(), 4);
+        let notice = said[0]["rank_notice"].as_str().unwrap();
+        assert!(notice.contains("other true values"), "{notice}");
+        // The target has no value there.
+        let said = top(&runs(10.0, turned, false));
+        assert!(said[0].get("rank_notice").is_none());
+    }
+}
+
+#[test]
+fn one_rule_says_whether_two_runs_compare() {
+    // A run with these class numbers, the names of its classes and the points of its cut.
+    let run = |recipe: &str, numbers: [f64; 3], names: Value, points: Value| {
+        let mut run = run_with_errors(recipe, 0, &[0.0; 3]);
+        run["manifest"]["run"]["cut_points"] = points;
+        run["manifest"]["run"]["metric"] = json!("accuracy");
+        let node = json!({"schema_version": 1, "producer_node": recipe, "producer_port": "oof",
+            "variant_id": recipe, "label_type": "str", "label_names": names});
+        run["manifest"]["classification_axes"] = json!([node]);
+        for row in run["predictions"].as_array_mut().unwrap() {
+            row["task_type"] = json!("classification");
+            row["metric"] = json!("accuracy");
+            row["val_score"] = json!(0.5);
+            row["scores"]["val"] = json!({"accuracy": 0.5});
+        }
+        run["predictions"][0]["y_true"] = json!(numbers);
+        run["predictions"][0]["y_pred"] = json!([0.0, 0.0, 0.0]);
+        run
+    };
+    let two = json!(["dry", "wet"]);
+    let one = run("a", [0.0, 1.0, 1.0], two.clone(), Value::Null);
+    let cut = run("a", [0.0, 1.0, 1.0], two.clone(), json!([[0.1]]));
+    let same = |other: Value| said_of(&json!([one, other]));
+    for (said, expected) in [
+        (
+            same(run("b", [0.0, 1.0, 1.0], two.clone(), Value::Null)),
+            None,
+        ),
+        // The other run gives its classes other numbers.
+        (
+            same(run(
+                "b",
+                [1.0, 0.0, 0.0],
+                json!(["wet", "dry"]),
+                Value::Null,
+            )),
+            None,
+        ),
+        (
+            same(run("b", [0.0, 1.0, 0.0], two.clone(), Value::Null)),
+            Some("have other true values for the same samples of `d`"),
+        ),
+        (
+            same(run("b", [0.0, 1.0, 1.0], json!(["no", "yes"]), Value::Null)),
+            Some("have other classes of `d`, [\"dry\",\"wet\"] and [\"no\",\"yes\"]"),
+        ),
+        (
+            same(run("b", [0.0, 1.0, 1.0], two.clone(), json!([[0.1]]))),
+            Some("one of them cuts it into classes, and the other one reads it as the dataset"),
+        ),
+        (
+            said_of(&json!([
+                cut,
+                run("b", [0.0, 1.0, 1.0], two.clone(), json!([[0.5]]))
+            ])),
+            Some("`a` (a) and `b` (b) cut the target of `d` into other classes"),
+        ),
+    ] {
+        for said in said {
+            match expected {
+                None => assert_eq!(said, None),
+                Some(expected) => assert!(said.as_ref().unwrap().contains(expected), "{said:?}"),
+            }
+        }
+    }
+}
+
+/// Another run has its own metric, and the filters leave it out.
+#[test]
+fn a_summary_reads_the_metric_of_the_rows_that_it_keeps() {
+    let mut other = run_with_errors("b", 0, &[0.3; 4]);
+    other["manifest"]["run"]["metric"] = json!("mae");
+    let both = json!([run_with_errors("a", 0, &[0.2; 4]), other]);
+    let summary = |filters: Value| {
+        ask(
+            &both,
+            json!({"name": "summary", "scope": "cv", "filters": filters}),
+        )
+    };
+    let lines = summary(json!({"model_name": "a"})).unwrap();
+    assert!((lines[0]["scores"]["rmse"]["mean"].as_f64().unwrap() - 0.2).abs() < 1e-12);
+    assert!(summary(json!({"model_name": "c"})).unwrap().is_empty());
+    let error = summary(json!({})).unwrap_err();
+    assert!(error.contains("different metrics (mae, rmse)"), "{error}");
+}
+
+/// A model with the errors 9 and 1 on its two outputs, beside one with the error 2 on fewer rows.
+#[test]
+fn each_output_of_a_model_has_its_own_place() {
+    let mut two = run_with_errors("two", 0, &[1.0; 3]);
+    let mut large = run_with_errors("two", 0, &[9.0; 3])["predictions"].take();
+    let large = large.as_array_mut().unwrap();
+    for row in large.iter_mut() {
+        row["score_links"]["val"]["report"]["producer_port"] = json!("large");
+    }
+    let small = two["predictions"].take();
+    let small = small.as_array().unwrap();
+    let other = run_with_errors("other", 1, &[2.0; 2]);
+    for rows in [[&small[..], &large[..]], [&large[..], &small[..]]] {
+        two["predictions"] = json!(rows.concat());
+        let both = json!([two, other]);
+        for scope in ["cv", "refit"] {
+            let ranked = ask(&both, json!({"name": "top", "scope": scope})).unwrap();
+            let common = ranked.iter().map(|row| {
+                let score = row["rank_score_common"].as_f64();
+                (row["output"].as_str().unwrap(), score.unwrap())
+            });
+            let expected = [("oof", 1.0), ("oof", 2.0), ("large", 9.0)];
+            assert_eq!(common.collect::<Vec<_>>(), expected);
+        }
+        let models = ask(&two, json!({"name": "models"})).unwrap();
+        assert_eq!(models[0]["final_entry"]["output"], "oof");
+    }
 }
 
 /// An error on two declared rows and one on the folds of all rows are not one measure.
@@ -601,10 +771,18 @@ fn a_weighted_average_has_the_weight_of_each_fold() {
         return;
     }
     let results = stored(&run(ridges(), &data())["results"]);
-    let variant = results["manifest"]["selected_variant_id"].clone();
+    let averages = rows(&results, json!({"partition": "val", "fold_id": "avg"}));
+    assert_eq!(averages.len(), 2);
+    for average in averages {
+        weights_of(&results, &average["variant_id"]);
+    }
+}
+
+/// The weights of the variant that the run chose, and those of the other one.
+fn weights_of(results: &Value, variant: &Value) {
     let row = |partition: &str, fold: &str| {
         let filters = json!({"variant_id": variant, "partition": partition, "fold_id": fold});
-        rows(&results, filters).remove(0)
+        rows(results, filters).remove(0)
     };
     let folds = ["f0", "f1", "f2"];
     // The inverse of the validation errors, which sum to 1.

@@ -104,6 +104,9 @@ enum RankScope {
     Folds,
     /// The refitted models, by the CV score that selected them.
     Refit,
+    /// The refitted models of `best`, on their test rows when they have some, whatever score ranks.
+    #[serde(skip)]
+    Final,
 }
 
 #[derive(Deserialize)]
@@ -252,6 +255,9 @@ struct Ranking {
     aggregate: Option<BySample>,
     #[serde(default)]
     arrays: bool,
+    /// Refuse runs whose scores do not compare. Without it, a notice says so.
+    #[serde(skip)]
+    one_winner: bool,
 }
 
 fn validation() -> String {
@@ -399,44 +405,103 @@ fn best(
             aggregated: false,
             aggregate: None,
             arrays: true,
+            one_winner: true,
         };
         Ok::<_, String>(top(views, &ranking)?.into_iter().next())
     };
-    one_cut(views, &filters)?;
     let cv = first(RankScope::Cv, "val")?;
     // A run without validation has no score to rank its one model with.
     let partition = if cv.is_some() { "val" } else { "train" };
-    Ok(json!({"final": first(RankScope::Refit, partition)?, "cv": cv}))
+    Ok(json!({"final": first(RankScope::Final, partition)?, "cv": cv}))
 }
 
-/// Refuse a winner among recipes that cut the target of a dataset into other classes: an accuracy
-/// for two classes and one for three do not compare.
-fn one_cut(views: &[NativeResultsView], filters: &Filters) -> Result<(), String> {
-    let mut cuts = BTreeMap::<&str, (&Value, &Value)>::new();
-    for view in views {
-        let run = &view.manifest["run"];
-        let ranked = || {
-            view.predictions
-                .iter()
-                .any(|row| filters.matches(view, row))
+type Found<'a> = (&'a NativeResultsView, &'a NativePredictionRow);
+
+/// The recipe and the model of a row, for a message.
+fn named((view, row): Found<'_>) -> String {
+    let recipe = view.manifest["run"]["pipeline"].as_str();
+    format!("`{}` ({})", recipe.unwrap_or_default(), row.model_name)
+}
+
+/// The classes of a row, and its true values: none where the target has no value. The numbers of
+/// the classes are those of one run, so a class stands here by its place among the sorted names.
+fn target((view, row): Found<'_>) -> (Value, Vec<Option<f64>>) {
+    let names = class_names(view, row);
+    let mut classes = names.clone();
+    if let Some(classes) = classes.as_array_mut() {
+        classes.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
+    }
+    let place = |number: f64| {
+        let name = names.get(number as usize).filter(|name| name.is_string())?;
+        classes.as_array()?.iter().position(|other| other == name)
+    };
+    let mask = row.y_true_mask.as_ref();
+    let truth = row.y_true.iter().enumerate();
+    let truth = truth.map(|(at, value)| {
+        let known = mask.is_none_or(|mask| mask[at]);
+        known.then(|| place(*value).map_or(*value, |place| place as f64))
+    });
+    let truth = truth.collect();
+    (classes, truth)
+}
+
+/// Why the scores of these runs do not compare: on one dataset, their target has other classes, or
+/// other true values for the same samples.
+fn incomparable(rows: &[Found<'_>]) -> Option<String> {
+    let same_run = |one: Found<'_>, other: Found<'_>| std::ptr::eq(one.0, other.0);
+    let mut blocks = rows.to_vec();
+    if blocks.iter().all(|one| same_run(*one, blocks[0])) {
+        return None;
+    }
+    // The variants of a run have the same rows.
+    let mut seen = BTreeSet::new();
+    blocks.retain(|(view, row)| {
+        let run = std::ptr::from_ref(*view);
+        seen.insert((run, &row.dataset, &row.sample_ids))
+    });
+    let targets = blocks.iter().map(|one| target(*one)).collect::<Vec<_>>();
+    let (mut first, mut known) = (BTreeMap::new(), BTreeMap::new());
+    for (one, (classes, truth)) in blocks.iter().zip(&targets) {
+        let (view, row) = one;
+        let cut = &view.manifest["run"][CUT_POINTS];
+        let (other, points, others) = first.entry(&row.dataset).or_insert((one, cut, classes));
+        let both = |reason: &str| {
+            let runs = format!("{} and {}", named(**other), named(*one));
+            Some(format!("{runs} {reason}, so their scores do not compare"))
         };
-        if run[CUT_POINTS].is_null() || !ranked() {
-            continue;
+        let dataset = &row.dataset;
+        if *points != cut {
+            return match points.is_null() || cut.is_null() {
+                false => both(&format!("cut the target of `{dataset}` into other classes")),
+                true => both(&format!(
+                    "do not have the same target of `{dataset}`: one of them cuts it into classes, \
+                     and the other one reads it as the dataset gives it"
+                )),
+            };
         }
-        let dataset = run["dataset"].as_str().unwrap_or_default();
-        let (points, recipe) = cuts
-            .entry(dataset)
-            .or_insert((&run[CUT_POINTS], &run["pipeline"]));
-        if **points != run[CUT_POINTS] {
-            return Err(format!(
-                "{recipe} and {} cut the target of `{dataset}` into other classes, so their \
-                 scores have no common best one: read the result of each run, or all of them with \
-                 `top`",
-                run["pipeline"]
+        if !others.is_null() && !classes.is_null() && *others != classes {
+            return both(&format!(
+                "have other classes of `{dataset}`, {others} and {classes}"
             ));
         }
+        // Rows without any true value have no score.
+        if truth.iter().all(Option::is_none) {
+            continue;
+        }
+        let truth = truth.chunks(row.target_width.max(1) as usize);
+        for (id, own) in row.sample_ids.iter().flatten().zip(truth) {
+            let (other, seen) = known.entry((dataset, id)).or_insert((one, own));
+            if !same_run(**other, *one) && *seen != own {
+                return Some(format!(
+                    "{} and {} have other true values for the same samples of `{dataset}`, so \
+                     their scores do not compare: give each dataset its own name",
+                    named(**other),
+                    named(*one)
+                ));
+            }
+        }
     }
-    Ok(())
+    None
 }
 
 /// One answer for each model name: `cv_entry`, its best row in cross-validation, and
@@ -449,7 +514,7 @@ fn models(views: &[NativeResultsView]) -> Result<Vec<Value>, String> {
     if rows.is_empty() && !last.is_null() {
         rows.push(last.clone());
     }
-    let names = ["run_id", "variant_id", "model_id"];
+    let names = ["run_id", "variant_id", "model_id", "output"];
     let ranking = json!({"n": 1, "scope": "refit", "group_by": names, "arrays": true});
     let ranking = Ranking::deserialize(ranking).map_err(|e| e.to_string())?;
     let mut finals = top(views, &ranking)?;
@@ -513,19 +578,29 @@ fn validate(views: &[NativeResultsView]) -> Value {
     })
 }
 
-/// The node of the model that gave the row, and the name of its output.
-fn output(row: &NativePredictionRow) -> Option<(&str, Option<&str>)> {
-    let links = row.score_links.as_ref()?;
-    let link = [&links.val, &links.train, &links.test];
-    let report = &link.into_iter().flatten().next()?.report;
-    Some((
-        report.producer_node.as_str(),
-        report.producer_port.as_deref(),
-    ))
+/// What a run predicts with: the variant, the node of the model and the name of its output. The rows
+/// with one of them differ by their fold and their partition.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Output<'a> {
+    variant: &'a str,
+    node: Option<&'a str>,
+    port: Option<&'a str>,
+}
+
+pub(crate) fn output(row: &NativePredictionRow) -> Output<'_> {
+    let links = row.score_links.as_ref();
+    let links = links.map(|links| [&links.val, &links.train, &links.test]);
+    let report = links.into_iter().flatten().flatten().next();
+    let report = report.map(|link| &link.report);
+    Output {
+        variant: &row.variant_id,
+        node: report.map(|report| report.producer_node.as_str()),
+        port: report.and_then(|report| report.producer_port.as_deref()),
+    }
 }
 
 pub(crate) fn node(row: &NativePredictionRow) -> Option<&str> {
-    Some(output(row)?.0)
+    output(row).node
 }
 
 pub(crate) fn model<'a>(view: &'a NativeResultsView, row: &NativePredictionRow) -> &'a Value {
@@ -594,7 +669,9 @@ fn shown(
     if row.refit_context.is_empty() {
         fields.insert("refit_context".into(), Value::Null);
     }
-    fields.insert("model_id".into(), json!(node(row)));
+    let own = output(row);
+    fields.insert("model_id".into(), json!(own.node));
+    fields.insert("output".into(), json!(own.port));
     let made = model(view, row);
     fields.insert("preprocessings".into(), made["preprocessings"].clone());
     fields.insert("steps".into(), made["steps"].clone());
@@ -610,8 +687,9 @@ fn shown(
     fields.insert("n_features".into(), width(view, row));
     fields.insert("n_samples".into(), json!(row.y_pred_shape.first()));
     fields.insert("run_id".into(), view.manifest["run_id"].clone());
-    let weights = &view.manifest["run"][dag_ml_core::FOLD_WEIGHTS][row.variant_id.as_str()];
-    let weights = &weights[node(row).unwrap_or_default()][row.partition.as_str()];
+    let weights = &view.manifest["run"][dag_ml_core::FOLD_WEIGHTS][own.variant];
+    let weights = &weights[own.node.unwrap_or_default()][own.port.unwrap_or_default()];
+    let weights = &weights[row.partition.as_str()];
     let weights = (row.source_fold() == "w_avg").then(|| weights.clone());
     fields.insert("weights".into(), weights.unwrap_or_default());
     let recipe = view.manifest["run"]["pipeline"].clone();
@@ -644,9 +722,9 @@ fn compare(ascending: bool, left: Option<f64>, right: Option<f64>) -> Ordering {
     }
 }
 
-/// The candidates of a scope, without the variants that the run did not rank. Those of the
-/// cross-validation are the rows of `partition`. A model without a CV average has its only fold
-/// there.
+/// The candidates of a scope, without the variants that the run did not rank. They are the rows of
+/// `partition`. A model without a CV average has its only fold there. A refitted model has no
+/// validation rows, and shows its test rows, or its training rows without a test, beside the CV score.
 fn candidates<'a>(
     view: &'a NativeResultsView,
     scope: RankScope,
@@ -654,13 +732,12 @@ fn candidates<'a>(
     aggregated: bool,
 ) -> Vec<&'a NativePredictionRow> {
     let whole = |row: &NativePredictionRow| ["avg", "macro"].contains(&row.source_fold());
-    let of = |row: &NativePredictionRow| (row.variant_id.clone(), node(row).map(str::to_owned));
     let level = |row: &&NativePredictionRow| row.aggregation.is_some() == aggregated;
     let rows = || view.predictions.iter().filter(level);
     let averaged = rows().filter(|row| whole(row) && row.partition == partition);
-    let averaged: BTreeSet<_> = averaged.map(of).collect();
+    let averaged: BTreeSet<_> = averaged.map(output).collect();
     let tested = rows().filter(|row| row.source_fold() == REFIT && row.partition == "test");
-    let tested: BTreeSet<_> = tested.map(of).collect();
+    let tested: BTreeSet<_> = tested.map(output).collect();
     let single = |row: &NativePredictionRow| {
         row.partition == partition && ![REFIT, "w_avg"].contains(&row.source_fold()) && !whole(row)
     };
@@ -674,10 +751,13 @@ fn candidates<'a>(
         .filter(|row| match scope {
             RankScope::Folds => single(row),
             RankScope::Cv if row.partition != partition => false,
-            RankScope::Cv => whole(row) || (single(row) && !averaged.contains(&of(row))),
-            RankScope::Refit => {
+            RankScope::Cv => whole(row) || (single(row) && !averaged.contains(&output(row))),
+            RankScope::Refit if partition != "val" => {
+                row.source_fold() == REFIT && row.partition == partition
+            }
+            RankScope::Refit | RankScope::Final => {
                 row.source_fold() == REFIT
-                    && (row.partition == "test" || !tested.contains(&of(row)))
+                    && (row.partition == "test" || !tested.contains(&output(row)))
             }
         })
         .collect()
@@ -702,17 +782,13 @@ fn unpredicted(view: &NativeResultsView) -> u64 {
 
 /// What to tell when recipes with folds and recipes without them are ranked by scores of
 /// different rows.
-fn other_rows(rows: &[(&NativeResultsView, &NativePredictionRow)]) -> Option<String> {
-    let named = |held: bool| {
+fn other_rows(rows: &[Found<'_>]) -> Option<String> {
+    let list = |held: bool| {
         let rows = rows.iter().filter(|(view, _)| held_out(view) == held);
-        let named = rows.map(|(view, row)| {
-            let recipe = view.manifest["run"]["pipeline"].as_str();
-            format!("`{}` ({})", recipe.unwrap_or_default(), row.model_name)
-        });
-        let named = named.collect::<BTreeSet<_>>();
+        let named = rows.map(|found| named(*found)).collect::<BTreeSet<_>>();
         Vec::from_iter(named).join(", ")
     };
-    let (held, folds) = (named(true), named(false));
+    let (held, folds) = (list(true), list(false));
     (!held.is_empty() && !folds.is_empty()).then(|| {
         format!(
             "the scores of these recipes come from different rows and do not compare: {folds} \
@@ -725,7 +801,7 @@ fn other_rows(rows: &[(&NativeResultsView, &NativePredictionRow)]) -> Option<Str
 
 /// The notice for runs on one dataset that were validated on other numbers of rows, as with
 /// declared validation rows in one recipe and folds in another.
-fn uneven(rows: &[(&NativeResultsView, &NativePredictionRow)]) -> Option<String> {
+fn uneven(rows: &[Found<'_>]) -> Option<String> {
     let mut runs = BTreeMap::<_, i64>::new();
     for (view, row) in rows {
         let count = runs.entry((&row.dataset, std::ptr::from_ref(*view)));
@@ -745,25 +821,6 @@ fn uneven(rows: &[(&NativeResultsView, &NativePredictionRow)]) -> Option<String>
                  scores do not compare the models alone: give all of them the same splitter"
             )
         })
-    })
-}
-
-/// The dataset name that two runs share with other true values for the same sample.
-fn one_name<'a>(rows: &[(&'a NativeResultsView, &'a NativePredictionRow)]) -> Option<&'a str> {
-    let mut runs = BTreeMap::new();
-    for (view, row) in rows {
-        runs.entry(std::ptr::from_ref(*view)).or_insert(*row);
-    }
-    let mut known = BTreeMap::new();
-    let several = runs.len() > 1;
-    let runs = runs
-        .values()
-        .filter(|row| several && row.task_type == "regression");
-    runs.into_iter().find_map(|row| {
-        let truth = row.y_true.chunks(row.target_width.max(1) as usize);
-        let mut truth = row.sample_ids.iter().flatten().zip(truth);
-        let other = truth.any(|(id, own)| *known.entry((&row.dataset, id)).or_insert(own) != own);
-        other.then_some(row.dataset.as_str())
     })
 }
 
@@ -840,14 +897,13 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
         )
     });
     let found = rows.iter().map(|(_, found)| *found).collect::<Vec<_>>();
-    let errors = direction == Some(MetricObjective::Minimize);
-    let notice = notice.or_else(|| {
-        let name = one_name(&found).filter(|_| errors)?;
-        Some(format!(
-            "the runs on `{name}` have other true values for the same samples, so their errors do \
-             not compare: give each dataset its own name"
-        ))
-    });
+    let other_targets = incomparable(&found);
+    if let Some(reason) = other_targets.as_ref().filter(|_| ranking.one_winner) {
+        return Err(format!(
+            "{reason}. Read the result of each run, or all of them with `top`"
+        ));
+    }
+    let notice = notice.or(other_targets);
     let apart = (ranking.partition == "val").then(|| other_rows(&found));
     let apart = apart.flatten();
     let folds_first = apart.is_some();
@@ -961,9 +1017,12 @@ fn report_rows(
     let mut rows = Vec::new();
     for summary in summaries {
         let of = |row: &&NativePredictionRow| {
-            let port = summary.producer_port.as_deref();
-            row.variant_id == summary.variant_id
-                && output(row) == Some((&summary.producer_node, port))
+            output(row)
+                == Output {
+                    variant: &summary.variant_id,
+                    node: Some(&summary.producer_node),
+                    port: summary.producer_port.as_deref(),
+                }
         };
         let own = view.predictions.iter().filter(of).collect::<Vec<_>>();
         let first = own[0];

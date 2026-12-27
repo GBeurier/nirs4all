@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::methods::FINAL_MODEL_OF_FOLD;
 use crate::pipeline_workflow::dsl_cut_target::CUT_POINTS;
 use dag_ml_core::plan::RefitScope;
+use dag_ml_core::runtime::VariantValidationPredictions;
 use dag_ml_core::{
     branch_name, joins_models, refit_params, step_text, ClassificationProbabilityBlock, FoldId,
     GraphSpec, NodeId, NodeSpec, PredictionBlock, PredictionLevel, PredictionPartition,
@@ -120,7 +121,6 @@ fn same_samples(probabilities: &ClassificationProbabilityBlock, block: &Predicti
 
 /// Predictions of one model for test rows that have no target to score.
 struct UnscoredTest<'a> {
-    key: ScoreReportKey,
     block: &'a PredictionBlock,
     probabilities: Option<&'a ClassificationProbabilityBlock>,
     /// The model on its training rows.
@@ -142,39 +142,56 @@ impl UnscoredTest<'_> {
     }
 }
 
+/// The report that a block of the predictions of a variant has, or would have.
+fn key_of(variant: &VariantValidationPredictions, block: &PredictionBlock) -> ScoreReportKey {
+    ScoreReportKey {
+        producer_node: block.producer_node.clone(),
+        producer_port: block.producer_port.clone(),
+        variant_id: Some(variant.variant_id.clone()),
+        partition: block.partition.clone(),
+        fold_id: block.fold_id.clone(),
+        level: PredictionLevel::Sample,
+    }
+}
+
+/// The probabilities behind a block of the predictions of a variant.
+fn probabilities_of<'a>(
+    variant: &'a VariantValidationPredictions,
+    block: &PredictionBlock,
+) -> Option<&'a ClassificationProbabilityBlock> {
+    let mut probabilities = variant.classification_probabilities.iter();
+    probabilities.find(|p| {
+        p.producer_node == block.producer_node
+            && p.producer_port == block.producer_port
+            && p.partition == block.partition
+            && p.fold_id == block.fold_id
+            && same_samples(p, block)
+    })
+}
+
 fn unscored_tests<'a>(
     outcome: &'a TrainingOutcome,
     others: &'a [TrainingOutcome],
     reports: &Reports<'a>,
-) -> Vec<UnscoredTest<'a>> {
-    let mut found = Vec::new();
-    for member in std::iter::once(outcome).chain(others) {
-        for block in &member.fold_predictions.1 {
-            let key = |partition| ScoreReportKey {
-                producer_node: block.producer_node.clone(),
-                producer_port: block.producer_port.clone(),
-                variant_id: Some(member.selected_variant_id.clone()),
-                partition,
-                fold_id: block.fold_id.clone(),
-                level: PredictionLevel::Sample,
+) -> BTreeMap<ScoreReportKey, UnscoredTest<'a>> {
+    let mut found = BTreeMap::new();
+    let members = std::iter::once(outcome).chain(others);
+    for variant in members.flat_map(|member| &member.fold_predictions.0) {
+        for block in &variant.unscored {
+            let key = key_of(variant, block);
+            let trained = ScoreReportKey {
+                partition: match &block.fold_id {
+                    Some(_) => PredictionPartition::Train,
+                    None => PredictionPartition::Final,
+                },
+                ..key.clone()
             };
-            let trained = match &block.fold_id {
-                Some(_) => PredictionPartition::Train,
-                None => PredictionPartition::Final,
-            };
-            let own = member.fold_predictions.0.iter();
-            let mut probabilities = own.flat_map(|variant| &variant.classification_probabilities);
-            if let Some(model) = reports.get(&key(trained)).copied() {
+            if let Some(model) = reports.get(&trained).copied() {
                 let (rows, width) = (block.sample_ids.len(), model.target_width);
-                found.push(UnscoredTest {
-                    key: key(PredictionPartition::Test),
+                // Every outcome has the folds of all the pipelines.
+                found.entry(key).or_insert_with(|| UnscoredTest {
                     block,
-                    probabilities: probabilities.find(|p| {
-                        p.producer_node == block.producer_node
-                            && p.partition == block.partition
-                            && p.fold_id == block.fold_id
-                            && same_samples(p, block)
-                    }),
+                    probabilities: probabilities_of(variant, block),
                     model,
                     truth: vec![vec![0.0; width]; rows],
                     observed: vec![vec![false; width]; rows],
@@ -190,29 +207,14 @@ fn scored_arrays(outcome: &TrainingOutcome) -> BTreeMap<ScoreReportKey, Arrays<'
     let mut found = BTreeMap::new();
     for variant in &outcome.fold_predictions.0 {
         for (block, truth) in variant.predictions.iter().zip(&variant.regression_targets) {
-            let key = ScoreReportKey {
-                producer_node: block.producer_node.clone(),
-                producer_port: block.producer_port.clone(),
-                variant_id: Some(variant.variant_id.clone()),
-                partition: block.partition.clone(),
-                fold_id: block.fold_id.clone(),
-                level: PredictionLevel::Sample,
-            };
-            let mut probabilities = variant.classification_probabilities.iter();
             let arrays = Arrays {
                 samples: block.sample_ids.iter().map(|id| id.as_str()).collect(),
                 predicted: &block.values,
                 truth: &truth.values,
                 observed: hidden(&truth.validity_masks),
-                probabilities: probabilities.find(|p| {
-                    p.producer_node == block.producer_node
-                        && p.producer_port == block.producer_port
-                        && p.partition == block.partition
-                        && p.fold_id == block.fold_id
-                        && same_samples(p, block)
-                }),
+                probabilities: probabilities_of(variant, block),
             };
-            found.insert(key, arrays);
+            found.insert(key_of(variant, block), arrays);
         }
     }
     let selected = outcome.oof_averages.iter();
@@ -361,16 +363,18 @@ pub(crate) fn widths(widths: Vec<crate::methods::ModelWidth>) -> Value {
     found
 }
 
-/// The part of each fold in a `w_avg`, by variant, node and partition.
-fn fold_weights(given: &Value, selected: &str) -> Result<Value, String> {
-    let given: Vec<dag_ml_core::FoldWeights> =
-        serde_json::from_value(given.clone()).map_err(|e| e.to_string())?;
+/// The part of each fold in a `w_avg`, by variant, node, output and partition.
+fn fold_weights(given: &Value) -> Result<Value, String> {
+    let given = BTreeMap::<String, Vec<dag_ml_core::FoldWeights>>::deserialize(given);
     let mut found = json!({});
-    for own in given {
-        let role = role(&own.partition).ok_or("the weights of other rows")?;
-        let weights = own.weights.iter();
-        let weights = weights.map(|(fold, weight)| (shown_name(fold.as_str()), json!(weight)));
-        found[selected][own.producer_node.as_str()][role] = Value::Object(weights.collect());
+    for (variant, given) in given.map_err(|e| e.to_string())? {
+        for own in given {
+            let role = role(&own.partition).ok_or("the weights of other rows")?;
+            let weights = own.weights.iter();
+            let weights = weights.map(|(fold, weight)| (shown_name(fold.as_str()), json!(weight)));
+            let port = own.producer_port.as_deref().unwrap_or_default();
+            found[&variant][own.producer_node.as_str()][port][role] = weights.collect();
+        }
     }
     Ok(found)
 }
@@ -528,7 +532,9 @@ pub(crate) fn run_results(
         }
     }
     let unscored = unscored_tests(outcome, facts.others, &reports);
-    order.extend(unscored.iter().map(|test| test.key.clone()));
+    let keys = unscored.keys().cloned();
+    let (folds, finals) = keys.partition::<Vec<_>, _>(|key| key.fold_id.is_some());
+    order.extend(folds.into_iter().chain(finals));
     let mut arrays = scored_arrays(outcome);
     for other in facts.others {
         for (key, rows) in scored_arrays(other) {
@@ -539,8 +545,8 @@ pub(crate) fn run_results(
         let report = reports.get(key);
         report.is_some_and(|report| report.row_count == rows.samples.len())
     });
-    for test in &unscored {
-        arrays.insert(test.key.clone(), test.arrays());
+    for (key, test) in &unscored {
+        arrays.insert(key.clone(), test.arrays());
     }
     let classification = facts.task_type == "classification";
     let classes = classification
@@ -574,10 +580,7 @@ pub(crate) fn run_results(
     let mut rows = Vec::new();
     for key in &order {
         let report = reports.get(key).copied();
-        let report = report.unwrap_or_else(|| {
-            let test = unscored.iter().find(|test| test.key == *key);
-            test.expect("a row without a score").model
-        });
+        let report = report.unwrap_or_else(|| unscored[key].model);
         let name = &models[key.producer_node.as_str()]["name"];
         let context = key.fold_id.is_none().then_some("standalone");
         let mut row = NativePredictionRow {
@@ -714,7 +717,7 @@ pub(crate) fn run_results(
         manifest["run"][HELD_OUT] = json!(true);
     }
     if let Some(weights) = outcome.diagnostics.get(dag_ml_core::FOLD_WEIGHTS) {
-        manifest["run"][dag_ml_core::FOLD_WEIGHTS] = fold_weights(weights, selected.as_str())?;
+        manifest["run"][dag_ml_core::FOLD_WEIGHTS] = fold_weights(weights)?;
     }
     if let Some(models) = outcome.diagnostics.get(FINAL_MODEL_OF_FOLD) {
         manifest["run"][FINAL_MODEL_OF_FOLD] = models.clone();
