@@ -49,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Functions of 1.10 that come back
 
+- A `.n4a` file of 1.10 predicts when its steps or its MBPLS read several sources (`by_source`, then `merge: "concat"`).
+- `predict` and `export` refuse the row of one fold, such as `fold0`: a run keeps no model of a fold, and the final model
+  answered in its place. Give the row of the same model with `fold_id` `final`, or `avg`.
 - `predict` and `load_session` read the files that 1.10 wrote with `engine="native"`, with `{"record": ..., "partition": ...}`
   for an IO record. `inspect_n4a` describes every 1.10 file, and loads no object of Python.
 - A closed session raises `SessionClosedError`. After `close()`, it could still run, and gave errors about a missing model.
