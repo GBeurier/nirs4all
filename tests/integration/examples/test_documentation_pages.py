@@ -34,6 +34,7 @@ PAGES = [
     "concepts/pipelines.md",
     "concepts/cross_validation.md",
     "concepts/augmentation.md",
+    "user_guide/data/repetitions_by_source.md",
     "user_guide/predictions/analyzing_results.md",
     "user_guide/predictions/exporting_models.md",
     "user_guide/predictions/making_predictions.md",
