@@ -24,9 +24,6 @@ logger = get_logger(__name__)
 Selector = Mapping[str, Any]
 #: What a user declared about the rows of a dataset, as `nirs4all_io.dataset_item` reads it, and the matrix of each source.
 Rows = tuple[dict[str, Any], list[np.ndarray]]
-# The names of a unit that a user can write.
-_UNITS = {"cm-1": "cm-1", "cm1": "cm-1", "cm^-1": "cm-1", "cm⁻¹": "cm-1", "wavenumber": "cm-1", "nm": "nm", "nanometer": "nm", "wavelength": "nm",
-          "none": "none", "": "none", "text": "text", "index": "index"}
 _TASKS = {"regression": TaskType.REGRESSION, "binary": TaskType.BINARY_CLASSIFICATION, "multiclass": TaskType.MULTICLASS_CLASSIFICATION}
 
 
@@ -82,8 +79,8 @@ class SpectroDataset:
         self._identity: dict[str, str] = {}
         self._groups_column: str | None = None
         self.independent_unit_ids: str | None = None  # The metadata column whose rows count once in the scores.
-        self._repetition: str | None = None
-        self.aggregate: str | None = None  # The metadata column whose rows get one prediction, or "y".
+        self._repetition: str | Literal[False] | None = None
+        self.aggregate: str | Literal[False] | None = None  # The metadata column whose rows get one prediction. By default the one of the repetition.
         self.aggregate_method: str | None = None
         self.aggregate_exclude_outliers = False
 
@@ -145,8 +142,6 @@ class SpectroDataset:
         if len(given) != len(blocks) or len(declared) != len(blocks):
             raise ValueError(f"{len(blocks)} sources need one list of headers and one header unit each")
         for source, (block, new, name) in enumerate(zip(blocks, given, declared, strict=True)):
-            if name is not None and str(name).lower().strip() not in _UNITS:
-                raise ValueError(f"Invalid header unit {name!r}: write 'nm', 'cm-1', 'none', 'text' or 'index'")
             if new is None:
                 if name is not None and names[source] is None:
                     raise ValueError(f"The header unit {name!r} of source {source} needs headers")
@@ -157,7 +152,7 @@ class SpectroDataset:
             else:
                 names[source] = texts
             if name is not None:
-                units[source] = _UNITS[str(name).lower().strip()]
+                units[source] = nio.header_unit(str(name))
         return names, units
 
     def augment_samples(self, data: Any, processings: str | Sequence[str], augmentation_id: str, selector: Selector | None = None, count: int | Sequence[int] = 1) -> list[Any]:
@@ -579,34 +574,24 @@ class SpectroDataset:
         self.independent_unit_ids = column
 
     @property
-    def sample_name_column(self) -> str | None:
-        """The declared `sample_id` column."""
-        return self._identity.get("sample_id")
-
-    @property
-    def specimen_column(self) -> str | None:
-        """The declared `sample_id` column when it names specimens, which can have several scans, and not rows."""
-        if (column := self.sample_name_column) is None:
-            return None
-        cells = nio.metadata_columns({column: self._metadata[column]})
-        specimen: str | None = nio.specimen_column({"identity": self._identity, "partitions": self._rows["partition"].tolist(), "metadata": cells})
-        return specimen
-
-    @property
     def repetition(self) -> str | None:
-        """The metadata column that names the sample of each scan. The folds keep the scans of a sample together."""
-        return self._repetition or self.specimen_column
+        """The metadata column that names the sample of each scan: the declared one, a `sample_id` with several scans, or the column
+        of `aggregate`. The folds keep the scans of a sample together."""
+        column = self._identity.get("sample_id")
+        cells = nio.metadata_columns({} if column is None else {column: self._metadata[column]})
+        named: str | None = nio.sample_column({"identity": self._identity, "partitions": self._rows["partition"].tolist(), "metadata": cells, **self.settings})
+        return named
 
-    def set_repetition(self, column: str | None) -> None:
-        """Name the metadata column whose equal values are scans of one sample."""
-        if column is not None and len(self._metadata) and column not in self._metadata:
+    def set_repetition(self, column: str | Literal[False] | None) -> None:
+        """Name the metadata column whose equal values are scans of one sample. False refuses the one that `aggregate` gives."""
+        if column and len(self._metadata) and column not in self._metadata:
             logger.warning(f"Repetition column '{column}' not found in metadata. Available columns: {self.metadata_columns}")
         self._repetition = column
 
     @property
     def repetition_groups(self) -> dict[Any, list[int]]:
         """The row numbers of each sample of the repetition column."""
-        if self._repetition is None:
+        if not self._repetition:
             return {}
         groups: dict[Any, list[int]] = {}
         for row, name in enumerate(self.metadata_column(self._repetition, include_augmented=False).tolist()):
@@ -620,9 +605,9 @@ class SpectroDataset:
         known = counts or [0]
         return {"n_groups": len(counts), "min": min(known), "max": max(known), "mean": float(np.mean(known)), "std": float(np.std(known)), "is_variable": len(set(counts)) > 1}
 
-    def set_aggregate(self, value: str | bool | None) -> None:
-        """Join the predictions of the rows with the same value in a metadata column. True joins those with the same target."""
-        self.aggregate = "y" if value is True else value or None
+    def set_aggregate(self, value: str | Literal[False] | None) -> None:
+        """Join the predictions of the rows with the same value in a metadata column. False refuses the column that the repetition gives."""
+        self.aggregate = value
 
     def set_aggregate_method(self, value: str | None) -> None:
         """Join the predictions with "mean", "median" or "vote"."""
@@ -638,6 +623,12 @@ class SpectroDataset:
 
     # What a run reads
 
+    @property
+    def settings(self) -> dict[str, Any]:
+        """The declared `task_type`, `repetition` and `aggregate`. IO completes the last two by each other."""
+        how = {"column": self.aggregate, "method": self.aggregate_method, "exclude_outliers": bool(self.aggregate_exclude_outliers)}
+        return {"task_type": self._task and task_of(self._task), "repetition": self._repetition, "aggregate": False if self.aggregate is False else how}
+
     def declared(self) -> Rows:
         """What the user declared about the rows, as `nirs4all_io.dataset_item` reads it, and the matrix of each source."""
         names = self.source_ids if len(self.source_ids) == len(self._x) else [None] * len(self._x)
@@ -647,9 +638,7 @@ class SpectroDataset:
             "partitions": self._rows["partition"].tolist(), "sample_ids": nio.metadata_cells(self._rows["sample"].tolist()), "copies": self.copied_rows.tolist(),
             "targets": [] if self._raw is None else nio.target_columns(self._raw), "metadata": nio.metadata_columns(self._metadata),
             "folds": [[nio.metadata_cells(list(part)) for part in fold] for fold in self.folds],
-            "task_type": self._task and task_of(self._task), "refuse_missing": self._refuse_missing, "identity": self._identity, "groups": self.groups_column,
-            "independent_unit_ids": self.independent_unit_ids, "repetition": self._repetition,
-            "aggregate": self.aggregate and {"column": self.aggregate, "method": self.aggregate_method, "exclude_outliers": bool(self.aggregate_exclude_outliers)},
+            "refuse_missing": self._refuse_missing, "identity": self._identity, "groups": self.groups_column, "independent_unit_ids": self.independent_unit_ids, **self.settings,
         }, self._x
 
     # Rows that go together

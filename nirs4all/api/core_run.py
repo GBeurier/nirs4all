@@ -278,10 +278,7 @@ def item_of(data: Any) -> dict[str, Any]:
 
 
 def _item(rows: Rows, targets_read: bool) -> dict[str, Any]:
-    declared, matrices = rows
-    if (declared.get("aggregate") or {}).get("column") == "y":
-        raise UnsupportedRecipe("Core joins the predictions of a sample by a metadata column, and not by the target: give the name of the column.")
-    item: dict[str, Any] = dataset_item(declared, matrices, targets_read=targets_read)
+    item: dict[str, Any] = dataset_item(*rows, targets_read=targets_read)
     return item
 
 
