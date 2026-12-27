@@ -28,7 +28,7 @@ to change. No other engine tries it.
 | `BundleLoader`, `BundleGenerator`, `WorkspaceStore` | `nirs4all.predict("model.n4a", X)` and `nirs4all.workspace.open_workspace(path)` |
 | `NIRSPipeline.from_result(result)`, `.from_bundle(path)` | The same names. They have `predict`, `score` and, for classifiers, `predict_proba` |
 | `PredictionAnalyzer`, `chart_2d`, `y_chart` as functions | `nirs4all.visualization.chart(name, result)` |
-| `MultimodalRegressor(target_policy=..., backend=...)` | Remove them. `fusion`, `source_weights` and `missing_source_policy` stay |
+| `MultimodalRegressor(target_policy=..., backend=...)`, and `target_mask` in its `fit` | Remove them. `fusion`, `source_weights` and `missing_source_policy` stay. In place of `target_policy="per_target"`, fit one model for each target, on the rows that have it |
 | `repetition_spec`, `relations` and `representations` in a configuration, `RawMultiSourceDataset`, `{"rep_fusion": ...}` | `repetitions: {sample: ..., repetition: ..., join: ...}` in the file, or in `MultimodalDataset`: see {doc}`/user_guide/data/repetitions_by_source`. `nirs4all.run` of 1.10 refused them |
 | The class `ResidualModel` in a JSON or YAML recipe | The step `{"residual": {"base": ..., "learner": ...}}`. The class stays in Python |
 | `StackingConfig(test_aggregation=TestAggregation.MEAN)`, which read new rows with the final base models | Leave `test_aggregation` out. `MEAN` is now the mean of the models of the folds |
@@ -87,6 +87,7 @@ to change. No other engine tries it.
 | `copy` in `PyBaselineCorrection` | Remove it: `transform` never changes its input |
 | `reason` in `MetadataFilter`, `CompositeFilter` and `SampleFilter`, and `exclusion_reason` | Remove it. `tag_name` names the flag of a `tag` step, and the warning of a run counts the rows that `exclude` removes |
 | `get_excluded_indices`, `get_kept_indices`, `get_filter_stats` and `transform` of a filter | `mask = rule.fit(X, y).get_mask(X, y)`: `np.flatnonzero(~mask)`, `np.flatnonzero(mask)`, `mask.mean()` |
+| `FilteringReportGenerator(dataset).create_report(filters=[...], ...)` | The same mask for each filter: `names[~mask]` are the names of the excluded samples, and `(~mask).sum()` is their number |
 
 Each model that you write has a final model: models one after the other, and the model of each source of a `by_source`
 branch. Of the variants of one model (a sweep, a choice), only the best has one. `refit={"top_k": 3}` adds the three best
@@ -443,7 +444,7 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | `h5py` was installed with nirs4all | MATLAB 7.3 files need it no longer. Install it if your own code imports it |
 | `train_y_filter: [6, 3]` gave the targets in this order | They keep the order of the file. Use their names |
 | `folds` in a configuration was refused | The run uses these folds |
-| Without `header_unit`, the names of the columns were cm⁻¹ | The unit is unknown. `wavelengths_nm()` and the steps that need wavelengths ask for `header_unit` |
+| Without `header_unit`, the names of the columns were cm⁻¹ | The unit is unknown. `wavelengths_nm()` and the steps that need wavelengths ask for `header_unit`. `Resampler` and `SpliceCorrection` read the numbers in the names, and say so |
 | `aggregate_outlier_threshold` was stored, and the scores used 0.95 | Another threshold than 0.95 is refused |
 | `nirs4all.data.loaders`, `parsers`, `detection`, `schema` and `serialization` | Removed. Use `DatasetConfigs`, or `nirs4all_io` for the specification |
 | `DatasetConfigSchema`, `ConfigValidator`, `ConfigNormalizer`, `normalize_config` | `nirs4all_io.to_spec(config)` gives the full specification, or an error that names the wrong value. `DatasetConfigs(config)` warns about a key without effect. On the command line: `nirs4all dataset-check --input data.yaml` |
@@ -560,6 +561,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | `dataset.x({"sample": [id of a copy]})` after `augment_samples` | the spectrum of the origin | the spectrum of the copy | The copy was read as its origin |
 | An empty text among classes | a class | a missing target | |
 | `header_unit: none`, for a file without a row of names | 39 rows | 40 rows | The first sample was read as names |
+| `roles.Resampler` with a grid in cm⁻¹, on two sources or more of which one is in nm | 0.979 | the run stops | The grid is in the unit of each source, as it was for one source. Write `axis_unit="cm-1"` for the old result |
 | `sample_augmentation` with `balance`, then a step and a second augmentation | 5.67 | 3.72 | Most copies had the target of another row |
 | `sample_augmentation` with two augmenters that have a seed | | other copies | The seed of a copy now depends on the sample and on the place of its augmenter in the step |
 | `TopKByMetricSelector(k=2)`, `DiversitySelector` | the two best folds, which one model can have alone | the two best models, by the mean of their folds | One lucky fold made a model win |

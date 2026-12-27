@@ -257,7 +257,7 @@ view. This is a structural transformation, not an average over scans.
 | `expected_reps` | Positive integer; omitted infers count | Validate your acquisition protocol |
 | `on_unequal` | `error` (default), `pad`, `drop`, `truncate` | Policy for unequal counts |
 | `source_names` | Template `rep_{i}` or explicit list | Labels for `rep_to_sources` |
-| `pp_names` | Template with `{i}` and/or `{pp}` | Labels for `rep_to_pp`; lists unsupported |
+| `pp_names` | Template with `{i}` and/or `{pp}`, or explicit list | Labels for `rep_to_pp` |
 | `preserve_order` | True by default | Stored row order determines repetition slots |
 | `aggregate_metadata` | `first`, `validate`, `drop` | Handle metadata differences within a material |
 
