@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+- A complete retraining with declared folds compares the names of the samples first, then the groups, then the origins.
+  Two samples that changed places kept the folds of each other when the groups had the same places.
 - **The rows of a calibration and of a robustness report are those that you ask for.** `partition` takes a name, several
   names or `{"partition": ..., "samples": ...}`, and refuses other keys. The name of a row selects this row alone: it also
   selected the scans of a sample with the same name.

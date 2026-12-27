@@ -200,8 +200,8 @@ pub(crate) fn first_rows(folds: Value, content: Option<&Value>, dataset: &Value)
 }
 
 /// Refuse rows that are not the samples that the listed folds had in the training whose fold set is
-/// `first`: a fold lists numbers of rows. A sample is known by its name or by its group. The number
-/// of a row is no name.
+/// `first`: a fold lists numbers of rows. A sample is known by its name, else by its group, else by its
+/// origin: the name of a sample can be the one of another group. The number of a row is no name.
 fn check_same_samples(listed: &DslListedFolds, first: &Value, rows: &Value) -> Result<(), String> {
     let text = |value: &Value| match value {
         Value::String(text) => text.clone(),
@@ -212,10 +212,12 @@ fn check_same_samples(listed: &DslListedFolds, first: &Value, rows: &Value) -> R
         name.filter(|name| !is_row_number(name))
     };
     let groups = &first["sample_groups"];
+    // The samples, then their groups, which are their origins in a training without groups.
     let names = |ids: &Value| {
-        let ids = ids.as_array().into_iter().flatten();
-        let both = ids.flat_map(|id| [id, &groups[id.as_str().unwrap_or_default()]]);
-        both.filter_map(named).collect::<BTreeSet<_>>()
+        let ids = || ids.as_array().into_iter().flatten();
+        let group = |id: &Value| named(&groups[id.as_str().unwrap_or_default()]);
+        let samples = ids().filter_map(named).collect::<BTreeSet<_>>();
+        [samples, ids().filter_map(group).collect()]
     };
     let all = names(&first["sample_ids"]);
     let folds = first["folds"].as_array().map_or(&[][..], Vec::as_slice);
@@ -234,23 +236,25 @@ fn check_same_samples(listed: &DslListedFolds, first: &Value, rows: &Value) -> R
     }
     let data = &rows["dataset"];
     let columns = [
-        &data["sample_ids"],
-        &data["groups"]["values"],
-        &rows["origin_ids"],
+        (0, &data["sample_ids"]),
+        (1, &data["groups"]["values"]),
+        (1, &rows["origin_ids"]),
+        (0, &rows["origin_ids"]),
     ];
     let (mut unnamed, mut moved, mut other) = (0, false, BTreeSet::new());
     for (numbers, part) in &places {
         for number in *numbers {
             let row = usize::try_from(*number).unwrap_or(usize::MAX);
-            let now = columns.iter().filter_map(|column| named(&column[row]));
+            let now = columns.iter();
+            let now = now.filter_map(|(kind, column)| Some((*kind, named(&column[row])?)));
             let now = now.collect::<Vec<_>>();
-            let is_in = |names: &BTreeSet<String>| now.iter().any(|name| names.contains(name));
-            match (now.first(), part) {
-                (None, _) => unnamed += 1,
-                (_, Some(part)) if is_in(part) => {}
-                _ if is_in(&all) => moved = true,
-                (Some(name), Some(_)) => _ = other.insert(name.clone()),
-                (_, None) => {}
+            let known = now.iter().find(|(kind, name)| all[*kind].contains(name));
+            match (now.first(), part, known) {
+                (None, ..) => unnamed += 1,
+                (_, Some(part), Some((kind, name))) if part[*kind].contains(name) => {}
+                (_, _, Some(_)) => moved = true,
+                (Some((_, name)), Some(_), None) => _ = other.insert(name.clone()),
+                (_, None, None) => {}
             }
         }
     }
