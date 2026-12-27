@@ -17,7 +17,8 @@ const isFunction = (value) => typeof value === 'function';
  * recipe with another name is refused, and a search reads them.
  *
  * `columns` says how many columns a transformation gives, for `pipelineColumns`: `{ form: 'exact' }` for as many as
- * it receives, `{ form: 'exact', columns: 5 }`, `{ form: 'at_most', columns: 5 }`, or a function of the parameters. */
+ * it receives, `{ form: 'exact', columns: 5 }`, `{ form: 'at_most', columns: 5 }`, or a function of the parameters.
+ * `exact` is a promise for every fit: a recipe that needs more columns is refused before the first one. */
 export function controller(given) {
   const made = { task: 'regression', multiOutput: false, weights: false,
     ...options(given, ['fit', 'predict', 'predictProba', 'transform', 'task', 'multiOutput', 'weights', 'params', 'columns']) };

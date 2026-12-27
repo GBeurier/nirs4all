@@ -454,6 +454,69 @@ fn a_model_with_listed_folds_is_trained_again_on_other_rows() {
     }
 }
 
+/// A fold lists numbers of rows, so it counts for the same samples only, in the run and in its file.
+#[test]
+fn listed_folds_are_kept_for_the_same_samples_only() {
+    let old = data();
+    let count = old["dataset"]["sample_ids"].as_array().unwrap().len();
+    let called = |rows: &Value, name: &dyn Fn(usize) -> String| {
+        let (mut rows, names) = (rows.clone(), Vec::from_iter((0..count).map(name)));
+        for place in [
+            "/origin_ids",
+            "/dataset/sample_ids",
+            "/dataset/sources/0/sample_ids",
+        ] {
+            *rows.pointer_mut(place).unwrap() = json!(names);
+        }
+        rows
+    };
+    let last = count - 3;
+    let split = json!({"folds": [{
+        "train": Vec::from_iter(0..last), "val": Vec::from_iter(last..count)
+    }]});
+    let steps = json!([{"split": split}, SCALE, {"model": ridge()}]);
+    let told = |first: &Value, second: &Value| {
+        let run = run(steps.clone(), first).unwrap();
+        let made = retrain_pipeline(&run, second, None, &library(), "folds-again").unwrap();
+        let file = again(&sealed(&run), second, RetrainMode::Full)
+            .unwrap()
+            .warnings
+            .join(" ");
+        let run = made["training_outcome"]["warnings"].to_string();
+        assert_eq!(
+            run.contains("These folds belong"),
+            file.contains("These folds belong")
+        );
+        run
+    };
+    let named = called(&old, &|row| format!("lot {row}"));
+    assert!(!told(&named, &named).contains("These folds belong"));
+    // A training sample and a test sample that change places, and one new training sample.
+    let swapped = called(&old, &|row| match row {
+        row if row == last - 1 => format!("lot {last}"),
+        row if row == last => format!("lot {}", last - 1),
+        row => format!("lot {row}"),
+    });
+    assert!(told(&named, &swapped).contains("in another order"));
+    let one = called(&old, &|row| {
+        if row == 0 {
+            "new".into()
+        } else {
+            format!("lot {row}")
+        }
+    });
+    assert!(told(&named, &one).contains("other samples than"));
+    // Rows without names are the same samples when the dataset is the same.
+    let bare = called(&old, &|row| format!("s{row}"));
+    assert!(!told(&bare, &bare).contains("These folds belong"));
+    let mut other = bare.clone();
+    other["dataset"]["y"]["values"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    assert!(told(&bare, &other).contains("have no names"));
+}
+
 /// A host gives the record of a run or the bytes of a file, and the rows. Core says what the
 /// file holds and answers as `pipeline-predict` does.
 #[test]

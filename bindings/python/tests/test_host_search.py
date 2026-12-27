@@ -1,6 +1,7 @@
 """Core searches the parameters of scikit-learn models. scikit-learn and Optuna, called here
 alone, give the numbers: Core must fit the same folds and choose the same trial."""
 
+import copy
 import json
 import os
 from pathlib import Path
@@ -140,6 +141,21 @@ class Weighted(RegressorMixin, BaseEstimator):
 
     def predict(self, x):
         return self.model_.predict(x)
+
+
+def test_a_search_leaves_the_recipe_and_a_reader_leaves_the_search():
+    step = {"model": PLSRegression(1), "train_params": {"max_iter": 400}, "refit_params": {"tol": 1e-7},
+            "finetune_params": {"engine": "n4m", "sampler": "grid", "n_trials": 4, "model_params": {"scale": [True, False], "n_components": [2, 1]}}}
+    asked = copy.deepcopy({name: value for name, value in step.items() if name != "model"})
+    result = RunResult(run_pipeline(RECORD, [step], host=SklearnHost()))
+    assert json.dumps({name: value for name, value in step.items() if name != "model"}) == json.dumps(asked)
+    assert step["model"].get_params() == PLSRegression(1).get_params()
+
+    chosen = result.tuning_best_params
+    result.searches[-1]["params"]["n_components"] = 1000
+    result.searches[-1]["trials"].clear()
+    result.tuning_best_params["n_components"] = 1000
+    assert result.tuning_best_params == chosen and len(result.searches[-1]["trials"]) == 4
 
 
 def test_a_dictionary_and_the_parameters_of_the_trials_and_of_the_final_model():

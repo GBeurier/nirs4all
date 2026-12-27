@@ -23,7 +23,8 @@ function made = controller(varargin)
 %     params       a struct with the default of each parameter. Core then refuses other names
 %     columns      how many columns transform gives, for nirs4all.pipelineColumns: struct('form', 'exact') for as many
 %                  as it receives, struct('form', 'exact', 'columns', 5), struct('form', 'at_most', 'columns', 5), or a
-%                  function of params that returns one of them
+%                  function of params that returns one of them. 'exact' is a promise for every fit: a recipe that
+%                  needs more columns is refused before the first one
 made = nirs4all.internal.options(struct('fit', [], 'predict', [], 'predictProba', [], 'transform', [], 'task', 'regression', ...
     'multiOutput', false, 'weights', false, 'params', [], 'columns', []), varargin);
 for name = {'fit', 'predict', 'predictProba', 'transform'}

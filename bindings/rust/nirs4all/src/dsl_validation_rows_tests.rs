@@ -255,32 +255,87 @@ fn a_model_and_its_file_know_the_dataset_that_trained_them() {
     assert!(error.contains("the record of a run"), "{error}");
 }
 
+/// Names that mean the same sample in every dataset.
+fn named(mut data: Value) -> Value {
+    let rows = data["dataset"]["sample_ids"].as_array().unwrap().len();
+    let ids = Value::from_iter((0..rows).map(|row| json!(format!("leaf {row}"))));
+    data["origin_ids"] = ids.clone();
+    data["dataset"]["sample_ids"] = ids.clone();
+    data["dataset"]["sources"][0]["sample_ids"] = ids;
+    data
+}
+
+/// The validation rows of one candidate chose nothing, and can calibrate its intervals.
+#[test]
+fn the_rows_that_validate_one_candidate_are_new_to_its_model() {
+    use crate::conformal_rows::{calibrate_container, ConformalOptions, ConformalRows};
+    use crate::n4a::N4aMemoryBudget;
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let one = json!([{"model": {"class": RIDGE, "params": {"alpha": 0.25}}}]);
+    let data = named(mixed(Some("val"), None));
+    let held = HELD.map(|row| {
+        let kept = (0..row).filter(|row| !TEST.contains(row)).count();
+        format!("leaf {kept}")
+    });
+    let options = json!({"coverages": [0.5], "multi_target_policy": "marginal", "small_sample_policy": "error"});
+    let budget = N4aMemoryBudget::host_allocator;
+    for (steps, overlap) in [(one, "none"), (json!([ridge()]), "2 of 2")] {
+        let model = run(steps, &data).unwrap();
+        let archive = crate::n4a_owner_native::recipe_archive(&model, Default::default()).unwrap();
+        let asked =
+            json!({"model": model, "dataset": data, "partition": "val", "options": options});
+        let made = crate::pipeline_uncertainty::conformal_pipeline(
+            &asked.to_string(),
+            None,
+            None,
+            &library(),
+            "calibration",
+            budget(),
+        );
+        let told = made.unwrap()["training_overlap"].to_string();
+        assert!(told.contains(overlap), "{told}");
+        // The same rows with the file of the model.
+        let rows = ConformalRows {
+            sample_ids: held.to_vec(),
+            predictions: vec![vec![0.0]; 2],
+            truth: Some(vec![vec![json!(1.0)]; 2]),
+            ..Default::default()
+        };
+        let options: ConformalOptions = serde_json::from_value(options.clone()).unwrap();
+        let (made, ..) = calibrate_container(&archive, &rows, options, budget()).unwrap();
+        assert!(
+            made.training_overlap.contains(overlap),
+            "{}",
+            made.training_overlap
+        );
+    }
+}
+
 /// The rows of the fixture have numbers for names, as `s03`: another dataset has them too.
 #[test]
 fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
+    use crate::conformal_rows::{calibrate_container, PredictionCalibration};
     use crate::pipeline_robustness::robustness_pipeline;
     use crate::pipeline_uncertainty::conformal_pipeline;
+    use crate::pipeline_uncertainty::ModelCalibration;
     if !crate::methods::test_runtime::available() {
         return;
     }
     let budget = crate::n4a::N4aMemoryBudget::host_allocator;
     let mut other = data();
     other["dataset"]["y"]["values"][0] = json!(0.5);
-    let named = |mut data: Value| {
-        let ids = (0..12).map(|row| json!(format!("leaf {row}")));
-        let ids = Value::from_iter(ids);
-        data["origin_ids"] = ids.clone();
-        data["dataset"]["sample_ids"] = ids.clone();
-        data["dataset"]["sources"][0]["sample_ids"] = ids;
-        data
-    };
     let numbers = run(json!([ridge()]), &data()).unwrap();
     let names = run(json!([ridge()]), &named(data())).unwrap();
-    let (same, part) = (json!({}), json!({"same_names": true}));
+    let part =
+        json!({"partition": {"samples": data()["dataset"]["sample_ids"].as_array().unwrap()[..3]}});
+    let same = json!({});
     for (model, rows, more, overlap, trained) in [
         (&numbers, data(), &same, "12 of 12", json!(12)),
         (&numbers, other.clone(), &same, "not checked", Value::Null),
-        (&numbers, other.clone(), &part, "12 of 12", json!(12)),
+        (&numbers, data(), &part, "3 of 3", json!(3)),
+        (&numbers, other.clone(), &part, "not checked", Value::Null),
         (
             &numbers,
             named(other.clone()),
@@ -291,6 +346,7 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
         (&names, named(other.clone()), &same, "12 of 12", json!(12)),
         (&names, other.clone(), &same, "not checked", Value::Null),
     ] {
+        let asked_rows = rows.clone();
         let mut asked = json!({"model": model, "dataset": rows});
         for (key, value) in more.as_object().unwrap() {
             asked[key] = value.clone();
@@ -301,6 +357,33 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
         let made = conformal_pipeline(&asked, None, None, &library(), "calibration", budget());
         let told = made.unwrap()["training_overlap"].to_string();
         assert!(told.contains(overlap), "{told}");
+        // The file of the model answers as the run.
+        let read: ModelCalibration = serde_json::from_str(&asked).unwrap();
+        let (seen, mut options) = read.calibrate(model, &library(), "file").unwrap();
+        options.training_ids = None;
+        let archive = crate::n4a_owner_native::recipe_archive(model, Default::default()).unwrap();
+        let (made, ..) = calibrate_container(&archive, &seen, options, budget()).unwrap();
+        assert!(
+            made.training_overlap.contains(overlap),
+            "{}",
+            made.training_overlap
+        );
+        // The numbers of a calibration are those of its dataset, and a name is one sample in all.
+        let stored = PredictionCalibration::from_value(json!(made)).unwrap();
+        let apply = |rows: &Value| {
+            let request = json!({"dataset": rows, "calibration": null});
+            let request: ModelCalibration = serde_json::from_value(request).unwrap();
+            request.apply(model, &stored, &library(), "apply")
+        };
+        let mut third = asked_rows.clone();
+        third["dataset"]["y"]["values"][0] = json!(0.25);
+        assert!(apply(&asked_rows)
+            .unwrap_err()
+            .contains("were used to calibrate"));
+        assert_eq!(
+            apply(&third).is_err(),
+            third["dataset"]["sample_ids"][0] != data()["dataset"]["sample_ids"][0]
+        );
         audit["scenarios"] = json!([{"kind": "spectral_offset", "severity": 0.1}]);
         let refit = {
             let mut refit = audit.clone();
@@ -308,7 +391,9 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
             refit["training"] = refit["dataset"].clone();
             refit
         };
-        for (asked, after) in [(audit, &trained), (refit, &json!(12))] {
+        // A refit learns the rows that it reads.
+        let every = json!(if more == &part { 3 } else { 12 });
+        for (asked, after) in [(audit, &trained), (refit, &every)] {
             let asked = asked.to_string();
             let report = robustness_pipeline(&asked, None, &library(), "report", budget()).unwrap();
             assert_eq!(report["reference"]["trained_samples"], trained);

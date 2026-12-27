@@ -53,8 +53,8 @@ pub use pipeline_steps::{transform_pipeline, transform_pipeline_matrix, STEP_ROW
 #[cfg(not(target_arch = "wasm32"))]
 pub use stack_recipe::export_stack_affine;
 pub use stack_recipe::{run_stack, StackKind, StackRecipe};
-pub(crate) use training_dataset::content_of;
 pub use training_dataset::trained_on;
+pub(crate) use training_dataset::{content_of, content_of_package, content_of_plan};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -1216,6 +1216,15 @@ mod operand_tests {
         )
         .unwrap();
         assert_eq!(averages(&named), averages(&supplied));
+        let mut reference = data.clone();
+        reference["dataset"]["sources"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        let request = json!({"model": named, "dataset": reference});
+        let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+        let failure = predict_pipeline(&request, Path::new(&library), "predict").unwrap_err();
+        assert!(failure.contains("it has \"standards\""), "{failure}");
 
         for (fit_inputs, message) in [
             (json!({"target_source":0}), "target_source 0 is `spectra`"),

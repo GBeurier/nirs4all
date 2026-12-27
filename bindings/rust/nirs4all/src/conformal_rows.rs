@@ -7,10 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use dag_ml_core::conformal::aligned::{self, CalibrationScores};
 use dag_ml_core::conformal::minimum_conformal_sample_count;
 use dag_ml_core::{ConformalMultiTargetPolicy, ConformalRadius, ConformalSmallSamplePolicy};
+use nirs4all_io_core::public_dataset::is_row_number;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::n4a::{ArtifactKind, N4aManifest, N4aMember, N4aMemberBytes, N4aMemoryBudget};
+use crate::pipeline_uncertainty::{known_samples, training_samples};
+use crate::pipeline_workflow::content_of_package;
 
 pub(crate) const CALIBRATION_MEMBER: &str = "conformal/calibration.json";
 
@@ -23,6 +26,10 @@ pub struct ConformalRows {
     /// What the user has to know about the rows that the model read.
     #[serde(skip)]
     pub warnings: Vec<String>,
+    /// The content identity of the dataset of the rows. The number of a row without a name says
+    /// nothing outside it.
+    #[serde(skip)]
+    pub dataset: Option<Value>,
     /// Measured sample. Repeated scans of one sample repeat its name.
     pub sample_ids: Vec<String>,
     /// One number per target, or one probability per class.
@@ -36,6 +43,18 @@ pub struct ConformalRows {
     pub unit_ids: Option<Vec<String>>,
     /// Columns that [`ConformalOptions::group_by`] can name.
     pub groups: BTreeMap<String, Vec<Value>>,
+}
+
+impl ConformalRows {
+    pub(crate) fn names(&self) -> impl Iterator<Item = &String> + Clone {
+        let origins = self.origin_ids.iter().flatten();
+        self.sample_ids.iter().chain(origins)
+    }
+
+    /// Whether the rows are in the dataset of this content identity.
+    pub(crate) fn is_of(&self, dataset: Option<&Value>) -> bool {
+        self.dataset.is_some() && self.dataset.as_ref() == dataset
+    }
 }
 
 fn usual_coverages() -> Vec<f64> {
@@ -88,6 +107,9 @@ pub struct PredictionCalibration {
     pub calibrators: Vec<BTreeMap<String, CalibrationScores>>,
     pub sample_ids: BTreeSet<String>,
     pub unit_ids: BTreeSet<String>,
+    /// The content identity of the dataset of these samples, when some have only a number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dataset: Option<Value>,
     /// `active`, or `invalidated` when calibration samples trained the model.
     pub guarantee: String,
     pub training_overlap: String,
@@ -121,6 +143,17 @@ pub(crate) fn label(value: &Value) -> Result<String, String> {
         (_, Some(x)) if x.fract() == 0.0 && x.abs() < 9e15 => Ok((x as i64).to_string()),
         (Value::Bool(_) | Value::Number(_), _) => Ok(value.to_string()),
         _ => Err(format!("{value} cannot name a group or a class")),
+    }
+}
+
+/// With a space around it, a calibration sample would pass as a new one.
+fn check_spaces(name: &str) -> Result<(), String> {
+    match name.trim() == name {
+        true => Ok(()),
+        false => Err(format!(
+            "the name {name:?} has spaces around it: remove them, as `{}` is another name",
+            name.trim()
+        )),
     }
 }
 
@@ -175,6 +208,8 @@ impl ConformalOptions {
             (None, _) => return Err("unit_ids needs the name of the unit in `unit`".into()),
             (Some(unit), _) => return Err(format!("unit_ids must give the {unit} of each row")),
         };
+        let mut names = rows.names().chain(units);
+        names.try_for_each(|name| check_spaces(name))?;
         let truth = rows.truth.as_ref().map_or(count, Vec::len);
         let augmented = rows.augmented.as_ref().map_or(count, Vec::len);
         let lengths = [rows.predictions.len(), samples.len(), units.len()];
@@ -200,7 +235,9 @@ impl ConformalOptions {
             let column =
                 column.ok_or_else(|| format!("groups must give the {name} of each row"))?;
             for (group, value) in groups.iter_mut().zip(column) {
-                group.push(label(value)?);
+                let name = label(value)?;
+                check_spaces(&name)?;
+                group.push(name);
             }
         }
         let groups = groups.iter().map(|group| json!(group).to_string());
@@ -261,8 +298,9 @@ pub fn calibrate_predictions(
     let mut options = options.clone();
     options.coverages.sort_by(f64::total_cmp);
     options.coverages.dedup();
-    let training = options.training_ids.take();
-    let training_units = options.training_unit_ids.take();
+    let clean = |names: BTreeSet<String>| names.iter().map(|name| name.trim().into()).collect();
+    let training: Option<BTreeSet<String>> = options.training_ids.take().map(clean);
+    let training_units: Option<BTreeSet<String>> = options.training_unit_ids.take().map(clean);
     let (levels, groups) = (&options.coverages, Some(ids.groups.as_slice()));
     let truth = rows.truth.as_ref();
     let truth = truth.ok_or("a calibration needs the measured truth")?;
@@ -335,12 +373,14 @@ pub fn calibrate_predictions(
         ("active", "not checked".into())
     };
     warnings.extend(rows.warnings.iter().cloned());
+    let numbered = sample_ids.iter().any(|name| is_row_number(name));
     Ok(PredictionCalibration {
         schema: PREDICTION_CALIBRATION_SCHEMA.into(),
         options,
         width,
         calibrators,
         sample_ids,
+        dataset: rows.dataset.clone().filter(|_| numbered),
         unit_ids: ids.units.iter().cloned().collect(),
         guarantee: guarantee.into(),
         training_overlap,
@@ -358,33 +398,6 @@ pub(crate) fn model_identities(manifest: &N4aManifest) -> BTreeMap<String, Strin
         .collect()
 }
 
-/// Whether equal names mean equal samples in the training rows and in these rows.
-///
-/// A host numbers the rows that have no name: `s12`, or `<content hash>.s12`. Such a number
-/// means something in the same dataset only, which the hash proves and `s12` alone does not.
-fn same_naming(training: &BTreeSet<String>, rows: &[String]) -> bool {
-    fn dataset(name: &str) -> Option<&str> {
-        let (hash, number) = name.rsplit_once('.').unwrap_or(("", name));
-        let digits = number.strip_prefix('s').unwrap_or_default();
-        let numbered = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
-        let hash = hash.strip_prefix("n4a.").unwrap_or(hash);
-        let hashed = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
-        match numbered {
-            true if name == number => None,
-            true if hashed => Some(hash),
-            _ => Some(""),
-        }
-    }
-    let known = training.iter().map(|name| dataset(name));
-    let known = known.collect::<Option<BTreeSet<_>>>();
-    known.is_some_and(|known| {
-        rows.iter().all(|name| match dataset(name) {
-            Some(hash) => known.contains(hash),
-            None => known.contains(""),
-        })
-    })
-}
-
 /// Calibrate the model of a `.n4a` from its predictions. The manifest and the member
 /// [`CALIBRATION_MEMBER`] are those of a copy of the file that holds both.
 pub(crate) fn calibrate_container<C: N4aMemberBytes>(
@@ -400,10 +413,11 @@ pub(crate) fn calibrate_container<C: N4aMemberBytes>(
         .flat_map(|s| s.context.owner_proofs.values());
     for proof in proofs {
         let (mut samples, mut groups) = (BTreeSet::new(), BTreeSet::new());
+        let mut same = false;
         if let Some(package) = proof.predictor_package() {
-            for entry in &package.training_influence.entries {
-                samples.extend(entry.physical_sample_ids.iter().map(ToString::to_string));
-                samples.extend(entry.origin_sample_ids.iter().map(ToString::to_string));
+            same = rows.is_of(content_of_package(package));
+            samples.extend(training_samples(package));
+            for entry in package.influences() {
                 groups.extend(entry.group_ids.iter().map(ToString::to_string));
             }
         }
@@ -414,15 +428,10 @@ pub(crate) fn calibrate_container<C: N4aMemberBytes>(
                 groups.extend(record.group_id.iter().map(ToString::to_string));
             }
         }
-        let mut names = rows
-            .sample_ids
-            .iter()
-            .chain(rows.origin_ids.iter().flatten());
-        let seen = names.any(|name| samples.contains(name));
-        // Without a shared name, "none" needs names that mean the same thing on both sides.
-        if seen || !samples.is_empty() && same_naming(&samples, &rows.sample_ids) {
+        let seen = (!samples.is_empty()).then_some(samples);
+        if let Some(seen) = seen.and_then(|samples| known_samples(samples, rows.names(), same)) {
             let known = options.training_ids.get_or_insert_with(BTreeSet::new);
-            known.extend(samples);
+            known.extend(seen);
         }
         if !groups.is_empty() {
             let known = options.training_unit_ids.get_or_insert_with(BTreeSet::new);
@@ -498,11 +507,13 @@ impl PredictionCalibration {
         let (options, points) = (&self.options, &rows.predictions);
         let ids = options.identities(rows)?;
         check_width(points, self.width, "predictions")?;
-        let samples = ids
-            .samples
-            .iter()
-            .filter(|id| self.sample_ids.contains(*id));
-        let units = ids.units.iter().filter(|id| self.unit_ids.contains(*id));
+        let elsewhere = self.dataset.is_some() && !rows.is_of(self.dataset.as_ref());
+        let same = |id: &&String| !(elsewhere && is_row_number(id));
+        let samples = ids.samples.iter().filter(same);
+        let samples = samples.filter(|id| self.sample_ids.contains(*id));
+        let units = ids.units.iter();
+        let units = units.filter(|id| options.unit.is_some() || same(id));
+        let units = units.filter(|id| self.unit_ids.contains(*id));
         let (seen, names) = named(samples.chain(units));
         if seen > 0 {
             return Err(format!(

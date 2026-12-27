@@ -29,10 +29,11 @@ def pipeline_columns(
 
     A step without a declaration is ``unknown``, and the result of a run has its number. A class of yours
     declares it for `SklearnHost` in its attribute or property ``columns``: ``{"form": "exact"}`` for as many as it
-    receives, ``{"form": "exact", "columns": 5}``, or ``{"form": "at_most", "columns": 5}``.
+    receives, ``{"form": "exact", "columns": 5}``, or ``{"form": "at_most", "columns": 5}``. ``exact`` is a promise for every
+    fit: a recipe that needs more columns is refused before the first one.
     """
     hosts = _hosts(host)
-    counted = isinstance(data, int) or (isinstance(data, Mapping) and "schema" not in data)
+    counted = isinstance(data, (int, float)) or (isinstance(data, Mapping) and "schema" not in data)
     given = {"columns": data} if counted else {"dataset": _record(data)}
     request = {**given, "pipeline": _recipe(pipeline, hosts)}
     return _invoke(None, "pipeline-columns", request, hosts=hosts, source_id=source_id or "", methods_library=_library(methods_library_path))

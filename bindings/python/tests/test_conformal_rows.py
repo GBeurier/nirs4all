@@ -75,7 +75,13 @@ def test_another_process_applies_the_calibration_of_a_file(tmp_path):
     result = subprocess.run([sys.executable, "-c", script, str(calibrated)], capture_output=True, text=True, check=True)
     assert json.loads(result.stdout) == core.apply_calibration(calibration, [0.0], ["d"])
 
+    names = {name: f"leaf {name}" for name in data["dataset"]["sample_ids"]}
+    data["origin_ids"] = data["dataset"]["sample_ids"] = list(names.values())
+    for source in data["dataset"]["sources"]:
+        source["sample_ids"] = [names[name] for name in source["sample_ids"]]
+    named = tmp_path / "named.n4a"
+    core.run(data, archive=named)
     trained = data["dataset"]["sample_ids"][0]
     with pytest.warns(UserWarning, match=f"1 of 3 calibration samples .* model: {trained}"):
         core.calibrate_predictions(MEASURED, PREDICTED, [trained, trained, *SCANS[2:]], coverages=[0.5],
-                                   model=model, archive=tmp_path / "overlap.n4a")
+                                   model=named, archive=tmp_path / "overlap.n4a")

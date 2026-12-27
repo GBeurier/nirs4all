@@ -292,6 +292,26 @@ def test_a_transfer_keeps_the_steps_before_the_model(tmp_path, model, new_model)
     assert not np.allclose(answer["replay"]["outputs"][0]["prediction"]["values"], block["values"])
 
 
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="nothing is closed to this user")
+def test_an_export_that_fails_leaves_the_older_file(tmp_path):
+    result = run_pipeline(RECORD, [StandardScaler(), Ridge()], host=SklearnHost())
+    folder, taken = tmp_path / "closed", tmp_path / "closed" / "taken.n4a"
+    taken.mkdir(parents=True)
+    (taken / "notes.txt").write_text("mine")
+    (folder / "model.n4a").write_bytes(b"older")
+    with pytest.raises((RuntimeError, ValueError)):
+        result.export(taken)
+    folder.chmod(0o555)
+    try:
+        for name in ("model.n4a", "new.n4a"):
+            with pytest.raises((RuntimeError, ValueError)):
+                result.export(folder / name)
+    finally:
+        folder.chmod(0o755)
+    assert sorted(path.name for path in folder.iterdir()) == ["model.n4a", "taken.n4a"]
+    assert (folder / "model.n4a").read_bytes() == b"older"
+
+
 def test_a_transfer_replaces_a_model_written_without_its_key(tmp_path):
     """`[StandardScaler(), Ridge()]` ends in its model too."""
     from hashlib import sha256

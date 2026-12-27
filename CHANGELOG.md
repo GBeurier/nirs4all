@@ -2,6 +2,26 @@
 
 ## [0.11.0] - Unreleased
 
+- **The repeated scans that a dataset declares are one unit of a calibration**, in the four languages: `repetition` is the
+  default `unit` of `calibrate` and of the `calibration` of `robustness`. Only Python had this rule. The
+  `independent_unit_ids` of the dataset come first. When the dataset holds all the training rows, Core also knows the
+  units that trained the model. Commands `conformal-pipeline` and `robustness-pipeline`: `repetition` beside `dataset`.
+- The rows that validate a single candidate chose nothing: a calibration with the `.n4a` file of the model now accepts
+  them, as one with the run did.
+- **One rule says whether a model has seen the rows of a calibration**, for a run and for its `.n4a` file. The number of
+  a row without a name says nothing outside its dataset. A file trained on named rows answered `none` for its own
+  training rows given without names, and a file trained on rows without names answered `invalidated` for new ones: both
+  are `not checked` now. A calibration keeps the content identity of its dataset (`dataset`) when its rows have no
+  names, so new rows without names are no longer refused as rows that calibrated.
+- `partition` of `calibrate_pipeline` and `pipeline_robustness` can be `{"samples": names}`, the names of the rows to
+  use: Core then sees the whole dataset and compares it. `same_names`, which only Python gave, is removed.
+- A calibration refuses a sample, a unit or a group whose name has a space before or after it, when it is made and when
+  it is applied: `"c1 "` passed as a new sample beside the calibration sample `c1`.
+- `explain` refuses an option that its method does not read: `n_permutations` is for `permutation` (and `auto`),
+  `n_coalitions` for `kernel` and `lime`. It refuses an empty `group_ranges`, and a `seed` of 2^53 or more, which
+  JavaScript and R cannot write.
+- `RunResult.searches` and `tuning_best_params` give copies: a change of the answer changed the result itself.
+- A calibration pairs targets without names, `y0` and `y1`, by their place with those of a file.
 - **The JavaScript and MATLAB/Octave packages are thin forms of Core.** They have the functions of Python and
   R under the same names. They give the data to Core, and run your own models. In JavaScript the recipe now
   comes first, `run(recipe, data, options)`, columns and targets count from 0, and settings such as the
@@ -45,7 +65,10 @@
   fit, from a dataset or from the numbers of columns alone. Each number is exact, the largest possible one, or unknown.
   Methods answers for its methods, and a host for its operators with `columns` in the answer to `describe`. The
   function is `pipeline_columns` in Python, `pipelineColumns` in JavaScript and Octave, and a controller of these
-  languages declares `columns`.
+  languages declares `columns`. An exact number is a promise for every fit, and what a host declares is passed as it
+  is. `SklearnHost` promises it for a short list of classes, as `PCA`; `KernelPCA`, `Nystroem`, `TruncatedSVD` and
+  `SelectKBest` give at most their number, and `FastICA` is unknown. From numbers of columns alone, the targets, the
+  classes and the rows are unknown, and nothing is refused for them. No table is made: 200,000 columns take no memory.
 - A recipe whose pipelines all ask for more than their columns can give, such as 50 components of 20 columns, is
   refused before the first fit. The text names the step, the number asked and the columns that it receives. When one
   pipeline of a comparison can be fitted, the run goes on without the others, as before.
@@ -199,9 +222,10 @@
 - `retrain_model(model, data, mode, new_model)` of Python replaces `transfer`.
 - With `join: rows`, the warning on a source without rows counts the samples and not their scans, names them, and
   says when every training sample had this source.
-- A full training of a model on other rows checks its listed folds by the names of the samples and of their
-  groups. The new rows get folds of their own, with a warning, when the samples are others or when they are in another
-  order: a listed fold holds numbers of rows.
+- **A full retrain keeps the folds that the recipe lists for the same samples only**: the same dataset, or rows whose
+  names or groups are those of the first training at every listed place, training and validation. One new sample, a
+  training sample that changed place with a test sample, or other rows without names give folds of their own, with a
+  warning: a listed fold holds numbers of rows.
 - `aggregate` and `repetition` take rows without a target value: the score of a sample reads its rows with a value.
 - **Changed order.** `predict` and `predictCalibrated` of the JavaScript workflow give the rows in the
   order of your query, as every other language. They sorted them by sample name. The field
@@ -250,6 +274,12 @@
   block, without a word. `fit_inputs: {"blocks": [...]}` still gives other blocks.
 - `variation_scope` of `sample_augmentation` applies to every augmenter, also to one without this parameter, such as
   a linear drift, and to an operator of a host library. The step was refused, even with `sample`.
+- An operator of a host library that writes its own `variation_scope` keeps it. The step decided, or its absence: a
+  Python `Shift(variation_scope="sample")` made one draw for all the rows.
+- A model with a step fitted against a second source (`target_source`) no longer predicts from this source. A dataset
+  that held it alone was read as the predictors, without a word. The refusal names the source that the model reads and
+  those of the dataset. One source without a name is still accepted. `reference` of the configuration, also in the
+  `.n4a` file, is the name of the second source.
 - A transform of several blocks, such as OnPLS, that reads each source alone now says to write
   `{"merge": {"sources": "concat"}}` before it.
 - A transfer on a file of several sources predicts. It stopped with `facet mismatch`.

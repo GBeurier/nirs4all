@@ -348,6 +348,20 @@ fn parent_directory(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
+/// Version 1.10 and earlier ones kept their runs in `store.sqlite`. An empty file holds none.
+fn refuse_old_workspace(root: &Path) -> Result<()> {
+    let old = fs::metadata(root.join("store.sqlite")).is_ok_and(|file| file.len() > 0);
+    if old && !root.join(CATALOG).try_exists()? {
+        return Err(
+            "nirs4all 1.10 or an earlier version wrote it, and this version cannot read \
+                    it. To read its scores or export its models to .n4a, use that version. For \
+                    new runs, rename this folder or give another one"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 fn create(root: &Path, project: &str, allow_existing_directory: bool) -> Result<()> {
     identifier(project)?;
     // Frameworks often allocate a directory before starting a run. Reserve
@@ -1021,6 +1035,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
     {
         return Err("revision_not_applicable".into());
     }
+    refuse_old_workspace(root)?;
     match &request.operation {
         Create {
             project_id,
@@ -1515,6 +1530,31 @@ mod tests {
             db.query_row("SELECT project FROM workspace", [], |row| row.get(0))?;
         assert_eq!(project, "lab");
         assert_eq!(fs::read_to_string(note)?, "untouched");
+        Ok(())
+    }
+
+    #[test]
+    fn a_workspace_of_1_10_is_refused_and_stays_as_it_was() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        let request = |operation: serde_json::Value| {
+            serde_json::json!({"schema": SCHEMA, "operation": operation}).to_string()
+        };
+        let create = request(serde_json::json!({
+            "name": "create", "project_id": "lab", "allow_existing_directory": true
+        }));
+        fs::write(root.join("store.sqlite"), "runs of 1.10")?;
+        for wanted in [&create, &request(serde_json::json!({"name": "identity"}))] {
+            let text = execute(root, wanted, None).unwrap_err().to_string();
+            assert!(
+                text.contains("nirs4all 1.10 or an earlier version wrote it"),
+                "{text}"
+            );
+        }
+        assert_eq!(fs::read_dir(root)?.count(), 1);
+        // The `sqlite3` command leaves an empty file, which holds no run.
+        fs::write(root.join("store.sqlite"), "")?;
+        execute(root, &create, None)?;
         Ok(())
     }
 
