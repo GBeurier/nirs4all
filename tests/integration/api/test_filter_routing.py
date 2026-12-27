@@ -7,16 +7,14 @@ from typing import Any
 
 import numpy as np
 import pytest
-from dag_ml import DagMlRuntimeError
 from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
-from nirs4all import RunResult
 from nirs4all.operators.filters.base import SampleFilter
-from tests._core_reads import predict_stored, score_set
+from tests._core_reads import predict_stored
 
 
 class _UsesResponse(SampleFilter):

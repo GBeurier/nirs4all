@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import hashlib
 import json
-import subprocess
-import warnings
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +11,6 @@ from sklearn.model_selection import ShuffleSplit
 
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
-from nirs4all.sklearn import NIRSPipeline
 from nirs4all.workspace import open_workspace
 from tests._core_reads import predict_stored
 from tests.integration.parity._datasets import dataset_path

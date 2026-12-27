@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.pipeline import make_union

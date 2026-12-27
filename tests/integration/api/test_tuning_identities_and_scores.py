@@ -150,5 +150,5 @@ def test_search_without_a_completed_trial_says_so(tmp_path: Path) -> None:
     for alpha in (-1.0, -2.0):
         with pytest.raises(ValueError, match="alpha"):
             Ridge(alpha=alpha).fit(X[TRAIN], Y[TRAIN])
-    with pytest.raises(ValueError, match="The 'alpha' parameter of Ridge must be a float in the range"):
+    with pytest.raises(ValueError, match=r"The 'alpha' parameter of Ridge must be a float in the range(.|\n)*This error occurred in trial 0 "):
         _tune([{"model": Ridge()}], "alpha", [-1.0, -2.0], tmp_path / "search", (X[TRAIN], Y[TRAIN]))

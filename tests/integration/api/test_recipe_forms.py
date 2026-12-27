@@ -15,6 +15,7 @@ from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
 import nirs4all
 from nirs4all.operators.models import MetaModel
 from nirs4all.workspace import open_workspace
+from tests._core_reads import predict_stored
 
 _RNG = np.random.default_rng(1)
 _T = _RNG.normal(size=(60, 4))
@@ -69,6 +70,9 @@ def test_a_recipe_with_an_infinite_parameter_is_stored(tmp_path):
         exported = result.export(tmp_path / "model.n4a")
     expected = make_pipeline(selector, Ridge(5)).fit(X, Y).predict(X)
     np.testing.assert_allclose(np.asarray(nirs4all.predict(exported, X).y_pred).ravel(), expected, rtol=1e-4)
+    with open_workspace(tmp_path / "ws") as workspace:
+        (run,) = workspace.runs()
+    np.testing.assert_allclose(np.ravel(predict_stored(tmp_path / "ws", run["run_id"], X).y_pred), expected, rtol=1e-4)
 
 
 class _Scaled(RegressorMixin, BaseEstimator):

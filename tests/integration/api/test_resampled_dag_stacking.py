@@ -91,10 +91,12 @@ def test_resampled_stacking_outer_target_poison_does_not_enter_its_model():
     poisoned = y.copy()
     poisoned[first_validation] += 10000
     after = _run(X, poisoned)
-    left = before.runs[-1].predictions.filter_predictions(fold_id="fold0", partition="val")[0]
-    right = after.runs[-1].predictions.filter_predictions(fold_id="fold0", partition="val")[0]
-    assert set(left["sample_indices"]) == set(first_validation)
-    np.testing.assert_array_equal(left["y_pred"], right["y_pred"])
+    left, right = (result.predictions.filter_predictions(fold_id="fold0", partition="val") for result in (before, after))
+    assert {row["branch_name"] for row in left} == {"low", "high", None}
+    for clean, other in zip(left, right, strict=True):
+        assert clean["branch_name"] == other["branch_name"]
+        assert set(clean["sample_indices"]) == set(first_validation)
+        np.testing.assert_array_equal(clean["y_pred"], other["y_pred"])
     before.close()
     after.close()
 

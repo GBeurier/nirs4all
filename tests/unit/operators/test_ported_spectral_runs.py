@@ -50,6 +50,7 @@ def test_resampled_spectra_are_interpolated_on_the_declared_axis(tmp_path: Path,
             expected = Ridge().fit(resampled[fit], y[fit]).predict(resampled[ids])
             np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, **TOLERANCE)
         (final,) = result.predictions.filter_predictions(partition="test", fold_id="final")
+        assert final["n_features"] == len(grid)
         expected = Ridge().fit(resampled[:24], y[:24]).predict(resampled[24:])
         np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, **TOLERANCE)
 

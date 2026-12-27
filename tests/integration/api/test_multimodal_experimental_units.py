@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import shutil
 from collections import Counter
-from copy import deepcopy
 from functools import wraps
 from pathlib import Path
 from typing import Any

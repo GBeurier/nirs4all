@@ -1,12 +1,8 @@
 """Regression witnesses for DGC-01/02 and DGB-01/03 at helper and public boundaries."""
 
-import json
 
 import numpy as np
-import pandas as pd
 import pytest
-from n4m import roles
-from sklearn.base import clone
 from sklearn.linear_model import LogisticRegression
 
 from nirs4all.data import SpectroDataset

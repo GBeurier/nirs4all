@@ -7,7 +7,7 @@ from sklearn.model_selection import KFold
 from sklearn.neighbors import KNeighborsRegressor
 from sklearn.preprocessing import StandardScaler
 
-from tests._core_reads import score_set
+from tests._core_reads import predict_stored, score_set
 
 
 def _run(X, y):
@@ -29,8 +29,13 @@ def test_named_stacking_double_digit_branches_keep_numeric_identity():
     y = X @ np.array([1.0, 2.0, 3.0])
     branches = {f"alias-{index}": [Ridge(alpha=index + 0.1)] for index in range(11)}
     result = nirs4all.run([KFold(3), {"branch": branches}, {"merge": "predictions"}, Ridge()], (X, y), save_artifacts=False)
-    for index, child in enumerate(result.runs[:-1]):
-        assert {row["branch_name"] for row in child.predictions.filter_predictions()} == {f"alias-{index}"}
+    rows = result.predictions.filter_predictions()
+    assert {row["branch_name"] for row in rows} == {*branches, None}
+    for index in range(11):
+        own = [row for row in rows if row["branch_name"] == f"alias-{index}"]
+        assert {row["params"]["alpha"] for row in own} == {index + 0.1}
+        final, = [row for row in own if row["fold_id"] == "final"]
+        np.testing.assert_allclose(np.ravel(final["y_pred"]), Ridge(alpha=index + 0.1).fit(X, y).predict(X), atol=1e-10)
     result.close()
 
 
@@ -68,8 +73,10 @@ def test_every_view_of_a_run_holds_the_best_model_when_a_stack_is_involved(tmp_p
     with nirs4all.run(recipe, data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         assert (result.best["model_name"], result.best["fold_id"], result.best["partition"]) == (best, "final", "test" if tested else "train")
         assert np.isfinite(result.best_score) == tested
+        run_id = result.best["run_id"]
         archive = result.export(tmp_path / "model.n4a")
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, new).y_pred), expected, atol=1e-6)
+    np.testing.assert_allclose(np.ravel(predict_stored(tmp_path / "workspace", run_id, new).y_pred), expected, atol=1e-6)
     with nirs4all.retrain(archive, (X, y), verbose=0, save_charts=False) as again:
         np.testing.assert_allclose(np.ravel(nirs4all.predict(again.export(tmp_path / "again.n4a"), new).y_pred), expected, atol=1e-6)
 

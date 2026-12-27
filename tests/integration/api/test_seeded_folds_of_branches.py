@@ -68,15 +68,16 @@ def _forest_run(random_state=None, steps=()):
     return nirs4all.run(pipeline, data, random_state=random_state, save_charts=False, verbose=0), data
 
 
-@pytest.mark.parametrize(("random_state", "recorded"), [(None, 0), (7, 7)])
+@pytest.mark.parametrize(("random_state", "recorded"), [(None, 91), (7, 7)])
 def test_the_archive_holds_the_seed_and_retrain_uses_it(tmp_path, random_state, recorded):
     result, data = _forest_run(random_state)
+    assert result.random_state["seed"] == recorded
     archive = result.export(tmp_path / "model.n4a")
     np.random.seed(5)
     before = np.random.get_state()
     again = nirs4all.retrain(archive, data, verbose=0)
     np.testing.assert_equal(np.random.get_state(), before)
-    assert again.cv_best_score == result.cv_best_score
+    assert again.cv_best_score == result.cv_best_score != _forest_run(3)[0].cv_best_score
     expected, repeated = (nirs4all.predict(path, data[0]).y_pred for path in (archive, again.export(tmp_path / "again.n4a")))
     np.testing.assert_array_equal(repeated, expected)
 

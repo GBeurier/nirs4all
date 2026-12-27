@@ -1,7 +1,6 @@
 """Shared preprocessing is a fold-local prefix of each stacked base learner."""
 
 import numpy as np
-import pytest
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
