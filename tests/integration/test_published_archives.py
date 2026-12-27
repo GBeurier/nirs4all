@@ -5,7 +5,6 @@ packages. ``expected.npz`` holds the predictions of the exporting version. Never
 values of the current version: a difference here is a regression.
 """
 
-import hashlib
 import importlib.util
 import json
 import zlib
@@ -16,7 +15,6 @@ from zipfile import ZipFile
 import numpy as np
 import pytest
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
-from nirs4all_core import write_n4a_file
 
 import nirs4all
 from nirs4all import archive_1_10

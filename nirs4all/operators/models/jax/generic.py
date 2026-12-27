@@ -1,8 +1,7 @@
 from collections.abc import Sequence
-from typing import Any, Optional
+from typing import Any
 
 import flax.linen as nn
-import jax.numpy as jnp
 
 
 class JaxMLPRegressor(nn.Module):

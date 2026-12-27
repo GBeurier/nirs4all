@@ -1,20 +1,14 @@
 """Composite sklearn models retain their actual constructor graph through DAG."""
 
-import json
-from dataclasses import dataclass
 
 import numpy as np
 import pytest
 from sklearn.base import clone
-from sklearn.ensemble import StackingClassifier, StackingRegressor, VotingRegressor
-from sklearn.feature_selection import SelectFdr, f_classif, f_regression
+from sklearn.ensemble import StackingClassifier, StackingRegressor
 from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge
 from sklearn.model_selection import KFold
-from sklearn.multioutput import MultiOutputRegressor
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import StandardScaler
 
-from tests._core_reads import predict_stored, score_set
 
 
 @pytest.mark.parametrize("model", [

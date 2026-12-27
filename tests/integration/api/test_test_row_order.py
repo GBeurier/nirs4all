@@ -6,13 +6,11 @@ are direct fits, compared by position with the caller's own arrays.
 """
 
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pytest
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 

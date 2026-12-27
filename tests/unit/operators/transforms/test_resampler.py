@@ -3,8 +3,6 @@ Step 7 Tests: Resampler with Header Units
 Test that Resampler properly handles nm and cm-1 data with automatic conversion.
 """
 import numpy as np
-import pytest
-from n4m import roles
 
 from nirs4all.data.dataset import SpectroDataset
 

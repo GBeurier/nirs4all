@@ -8,8 +8,6 @@ identity-keyed invariant), entirely in-process with no CLI / execution / FFI.
 
 from __future__ import annotations
 
-import json
-import re
 
 import numpy as np
 import pytest
@@ -17,7 +15,6 @@ import pytest
 from nirs4all.data.config import DatasetConfigs
 
 from ._datasets import dataset_path
-from ._registry import get
 
 pytestmark = [pytest.mark.parity]
 

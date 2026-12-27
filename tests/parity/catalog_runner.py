@@ -7,7 +7,6 @@ import ctypes
 import json
 import math
 import os
-import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager

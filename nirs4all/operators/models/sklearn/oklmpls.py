@@ -109,8 +109,6 @@ fixed or updated more infrequently.
 
 from __future__ import annotations
 
-from functools import partial
-from typing import Literal, Union
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -509,7 +507,6 @@ def _get_jax_oklmpls_functions():
     """Lazy import and create JAX OKLM-PLS functions."""
     import jax
     import jax.numpy as jnp
-    from jax import lax
 
     jax.config.update("jax_enable_x64", True)
 

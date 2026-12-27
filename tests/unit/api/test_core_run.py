@@ -1,7 +1,6 @@
 """`nirs4all.run` through Core: what the SDK writes for Core, and the refusals."""
 
 import json
-import warnings
 
 import matplotlib.pyplot as plt
 import numpy as np
