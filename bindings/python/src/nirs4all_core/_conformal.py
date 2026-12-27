@@ -133,7 +133,7 @@ def apply_calibration(calibration: dict[str, Any] | str | Path, y_pred: Any, sam
     return _invoke(cli, "conformal-predictions", {"rows": rows, "calibration": calibration})
 
 
-def _on_dataset(model: Any, data: Any, partition: str | None, host: Any, cli: Any, library: Any,
+def _on_dataset(model: Any, data: Any, partition: str | dict[str, Any] | None, host: Any, cli: Any, library: Any,
                 archive: Any = None, command: str = "conformal-pipeline", **request: Any) -> dict[str, Any]:
     """The answer of a command that reads rows with a model, whose warnings are shown."""
     pipeline = model.pipeline if isinstance(model, RunResult) else model
@@ -153,32 +153,35 @@ def _on_dataset(model: Any, data: Any, partition: str | None, host: Any, cli: An
 
 
 def _options(coverages: Any = (0.9,), unit: str | None = None, group_by: Any = (), multi_target_policy: str = "marginal",
-             small_sample_policy: str = "error", training_unit_ids: Any = None) -> dict[str, Any]:
+             small_sample_policy: str = "error", training_unit_ids: Any = None, training_ids: Any = None) -> dict[str, Any]:
     return {"coverages": [coverages] if isinstance(coverages, (int, float)) else _column(coverages),
             "multi_target_policy": multi_target_policy, "small_sample_policy": small_sample_policy,
             "unit": unit, "group_by": [group_by] if isinstance(group_by, str) else list(group_by),
-            "training_unit_ids": _column(training_unit_ids)}
+            "training_unit_ids": _column(training_unit_ids), "training_ids": _column(training_ids)}
 
 
 def calibrate_pipeline(model: NativePipeline | RunResult | str | Path, data: Any, *, coverages: Any = (0.9,),
                        multi_target_policy: str = "marginal", small_sample_policy: str = "error",
-                       unit: str | None = None, group_by: Any = (), partition: str | None = None,
-                       training_unit_ids: Any = None, archive: str | Path | None = None, same_names: bool = False,
+                       unit: str | None = None, group_by: Any = (), partition: str | dict[str, Any] | None = None,
+                       training_ids: Any = None, training_unit_ids: Any = None, archive: str | Path | None = None,
+                       repetition: str | None = None,
                        host: Any = None, methods_library_path: str | Path | None = None,
                        cli: str | Path | None = None) -> dict[str, Any]:
     """Calibrate the model of a recipe run on a labelled dataset that it never saw.
 
     ``unit`` and ``group_by`` name metadata columns, with the meaning of
     ``calibrate_predictions``. ``partition`` keeps the rows of one partition, such as
-    ``"test"``. The samples that fitted or selected the model invalidate the guarantee when
+    ``"test"``, or ``{"samples": names}`` the rows of these names. The samples that fitted or selected the model invalidate the guarantee when
     they are calibration rows too. When ``model`` is a ``.n4a`` file, ``archive`` names the
     new file that holds the model and its calibration.
 
     Rows without names have numbers, which Core compares with those of the training rows when ``data``
-    is the whole dataset of the run. ``same_names`` says that ``data`` is a part of this dataset.
+    is the whole dataset of the run: choose its rows with ``partition``. ``training_ids`` are more
+    samples that the model has seen.
+    ``repetition`` is the metadata column that names the sample of repeated scans, the default ``unit``.
     """
-    options = _options(coverages, unit, group_by, multi_target_policy, small_sample_policy, training_unit_ids)
-    return _on_dataset(model, data, partition, host, cli, methods_library_path, archive, options=options, same_names=same_names)
+    options = _options(coverages, unit, group_by, multi_target_policy, small_sample_policy, training_unit_ids, training_ids)
+    return _on_dataset(model, data, partition, host, cli, methods_library_path, archive, options=options, repetition=repetition)
 
 
 def predict_intervals(model: NativePipeline | RunResult | str | Path, data: Any, calibration: dict[str, Any] | None = None, *,

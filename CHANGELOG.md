@@ -2,8 +2,20 @@
 
 ## [0.11.0] - Unreleased
 
+- **The repeated scans that a dataset declares are one unit of a calibration**, in the four languages: `repetition` is the
+  default `unit` of `calibrate` and of the `calibration` of `robustness`. Only Python had this rule. The
+  `independent_unit_ids` of the dataset come first. When the dataset holds all the training rows, Core also knows the
+  units that trained the model. Commands `conformal-pipeline` and `robustness-pipeline`: `repetition` beside `dataset`.
 - The rows that validate a single candidate chose nothing: a calibration with the `.n4a` file of the model now accepts
   them, as one with the run did.
+- **One rule says whether a model has seen the rows of a calibration**, for a run and for its `.n4a` file. The number of
+  a row without a name says nothing outside its dataset. A file trained on named rows answered `none` for its own
+  training rows given without names, and a file trained on rows without names answered `invalidated` for new ones: both
+  are `not checked` now. A calibration keeps the content identity of its dataset (`dataset`) when its rows have no
+  names, so new rows without names are no longer refused as rows that calibrated.
+- `partition` of `calibrate_pipeline` and `pipeline_robustness` can be `{"samples": names}`, the names of the rows to
+  use: Core then sees the whole dataset and compares it. `same_names`, which only Python gave, is removed.
+- A calibration pairs targets without names, `y0` and `y1`, by their place with those of a file.
 - **The JavaScript and MATLAB/Octave packages are thin forms of Core.** They have the functions of Python and
   R under the same names. They give the data to Core, and run your own models. In JavaScript the recipe now
   comes first, `run(recipe, data, options)`, columns and targets count from 0, and settings such as the

@@ -38,15 +38,16 @@ def _audit(calibration: Any, slice_by: Any, training_ids: Any) -> dict[str, Any]
              "training_ids": _column(training_ids)}
     if isinstance(calibration, dict) and "dataset" in calibration:
         options = dict(calibration)
-        data, partition = dataset(options.pop("dataset")).to_dict(), options.pop("partition", None)
-        return audit | {"calibration": {"dataset": data, "partition": partition, "options": _options(**options)}}
+        beside = {name: options.pop(name, None) for name in ("partition", "repetition")}
+        data = dataset(options.pop("dataset")).to_dict()
+        return audit | {"calibration": {"dataset": data, **beside, "options": _options(**options)}}
     return audit if calibration is None else audit | {"calibrated": calibration}
 
 
 def pipeline_robustness(model: NativePipeline | RunResult | str | Path, data: Any, scenarios: Any, *,
-                        mode: str = "clean_frozen", partition: str | None = None, slice_by: Any = (),
+                        mode: str = "clean_frozen", partition: str | dict[str, Any] | None = None, slice_by: Any = (),
                         calibration: dict[str, Any] | None = None, training: Any = None, sources: Any = None,
-                        training_ids: Any = None, operands: dict[str, Any] | None = None, same_names: bool = False,
+                        training_ids: Any = None, operands: dict[str, Any] | None = None,
                         host: Any = None, methods_library_path: str | Path | None = None,
                         cli: str | Path | None = None) -> dict[str, Any]:
     """Errors of the model of a recipe run on a labelled dataset, as it is and after each scenario.
@@ -58,14 +59,14 @@ def pipeline_robustness(model: NativePipeline | RunResult | str | Path, data: An
     augmentation instead: ``{"operator": {"class": "n4m:augmentation...", "params": {...}}}``.
 
     ``calibration`` is ``{"dataset": ..., "coverages": ..., "unit": ...}`` with the options of
-    ``calibrate_pipeline``. In the mode ``clean_frozen`` it is made once, on unchanged spectra, and
+    ``calibrate_pipeline``, also ``partition`` and ``repetition``. In the mode ``clean_frozen`` it is made once, on unchanged spectra, and
     can also be a calibration that exists. ``matched_recalibration`` calibrates again on the
     changed spectra. ``structural_refit`` fits the recipe again on ``training`` after the change,
     then calibrates on changed spectra. ``slice_by`` names metadata columns whose values have
-    their own results. ``same_names`` is the one of ``calibrate_pipeline``, for all the datasets.
+    their own results.
     """
     request = _audit(calibration, slice_by, training_ids) | {
-        "mode": mode, "scenarios": _column(list(scenarios)), "sources": sources, "operands": operands, "same_names": same_names,
+        "mode": mode, "scenarios": _column(list(scenarios)), "sources": sources, "operands": operands,
         "training": None if training is None else dataset(training).to_dict()}
     return _on_dataset(model, data, partition, host, cli, methods_library_path, command="robustness-pipeline", **request)
 

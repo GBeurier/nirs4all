@@ -1,6 +1,6 @@
 // How far a model can be trusted: intervals, class sets and robustness. Core calculates them.
 import { ask, call, fullPath, onPage, warned } from './core.js';
-import { datasetText, matrix, namesOf, options, predictedRows } from './dataset.js';
+import { asDataset, datasetText, matrix, namesOf, options, predictedRows } from './dataset.js';
 import { answered, exactJson, list, object, optional, textOf, tokens } from './json.js';
 import { asModel, isModelFile, source } from './model.js';
 import { saveRecord, loadRecord } from './workspace.js';
@@ -37,7 +37,8 @@ async function onDataset(command, value, data, partition, request, archive) {
  * model of a `.n4a` file, `archive` is the path of a new file with the calibration, or true to answer its bytes. */
 export async function calibrate(value, data, given) {
   const { partition, archive, ...how } = options(given, ['coverages', 'unit', 'groupBy', 'multiTargetPolicy', 'smallSamplePolicy', 'trainingUnitIds', 'partition', 'archive']);
-  return onDataset('conformal-pipeline', value, data, partition, { options: calibrationOptions(how) }, archive);
+  const rows = await asDataset(data);
+  return onDataset('conformal-pipeline', value, rows, partition, { options: calibrationOptions(how), repetition: rows.beside.repetition }, archive);
 }
 
 /** The same from predictions that you made yourself. `model` and `archive` copy the `.n4a` file of the model with its
@@ -93,9 +94,10 @@ export async function conformalMetrics(prediction, yTrue, given) {
 // `calibration` is a result of `calibrate`, or its arguments: `{ data, ...options }`.
 async function audited({ mode = 'clean_frozen', partition, sliceBy = [], trainingIds, calibration }) {
   const { data, partition: part, ...how } = calibration?.data === undefined ? {} : calibration;
+  const rows = data && await asDataset(data);
   return {
     mode: optional(mode), partition: optional(partition), slice_by: list(sliceBy), training_ids: some(trainingIds),
-    calibration: data && object({ dataset: await datasetText(data), partition: optional(part), options: calibrationOptions(how) }),
+    calibration: rows && object({ dataset: rows.record, repetition: rows.beside.repetition, partition: optional(part), options: calibrationOptions(how) }),
     calibrated: calibration && !data ? textOf(calibration) : undefined,
   };
 }

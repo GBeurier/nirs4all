@@ -66,6 +66,9 @@ options = {'coverages', wanted.calibrate.options.coverages, 'groupBy', wanted.ca
 calibration = nirs4all.calibrate(best, text('calibration'), options{:});
 record = jsondecode(nirs4all.nativeJSON(calibration), 'makeValidName', false);
 for site = fieldnames(radii).', close(record.calibrators.(site{1}).radii(1).value, radii.(site{1})); end
+% The repeated scans of a dataset are one unit.
+repeated = nirs4all.calibrate(best, nirs4all.dataset(text('calibration'), [], 'repetition', 'site'), 'smallSamplePolicy', 'unbounded');
+assert(strcmp(repeated.options.unit, 'site'));
 full = fullfile(place, 'calibrated.n4a'); nirs4all.calibrate(file, text('calibration'), options{:}, 'archive', full);
 cell_ = wanted.intervals.cells; site = metadata(text('new'), 'site');
 for given = {calibration, full}

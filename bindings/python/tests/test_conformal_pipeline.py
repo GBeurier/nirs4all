@@ -119,6 +119,36 @@ def test_validation_rows_that_chose_the_model_do_not_calibrate(data, alphas, gua
     assert calibration["guarantee"] == guarantee
 
 
+def test_the_scans_that_a_dataset_declares_are_one_unit(data):
+    known = record("t", *data["train"])
+    x, y = data["calibration"]
+    rows = record("c", x, y, leaf=data["leaf"])
+    model = core.run_pipeline(known, [{"model": NATIVE}])
+    with pytest.warns(UserWarning, match="nobody could check"):
+        expected = core.calibrate_pipeline(model, rows, coverages=0.8, unit="leaf")
+    with pytest.warns(UserWarning, match="nobody could check"):
+        assert core.calibrate_pipeline(model, rows, coverages=0.8, repetition="leaf") == expected
+    # A column that is not there names no unit.
+    assert core.calibrate_pipeline(model, rows, coverages=0.8, repetition="plant")["options"].get("unit") is None
+    # The units of the record come first.
+    rows["dataset"]["independent_unit_ids"] = [f"plot{row}" for row in range(120)]
+    with pytest.warns(UserWarning, match="nobody could check"):
+        made = core.calibrate_pipeline(model, rows, coverages=0.8, repetition="leaf")
+    assert made["options"]["unit"] == "independent_unit_ids"
+
+    # A record with the training rows says which units have trained the model: one new scan of a known leaf.
+    whole = record("w", np.concatenate([data["train"][0], x]), np.concatenate([data["train"][1], y]), leaf=[f"old{row}" for row in range(30)] + data["leaf"].tolist())
+    names = known["dataset"]["sample_ids"] + rows["dataset"]["sample_ids"]
+    whole["origin_ids"] = whole["dataset"]["sample_ids"] = whole["dataset"]["sources"][0]["sample_ids"] = names
+    whole["dataset"]["partitions"]["values"] = ["train"] * 30 + ["test"] * 120
+    for leaf, overlap in (("leaf0", "none"), ("old0", "3 of 120")):
+        whole["dataset"]["metadata"]["leaf"][30:33] = [leaf] * 3
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            made = core.calibrate_pipeline(model, whole, coverages=0.8, repetition="leaf", partition="test")
+        assert overlap in made["training_overlap"], made["training_overlap"]
+
+
 def test_one_partition_calibrates(data):
     (x, y), (more, truth) = data["train"], data["calibration"]
     whole = record("t", np.vstack([x, more[::3]]), np.concatenate([y, truth[::3]]))

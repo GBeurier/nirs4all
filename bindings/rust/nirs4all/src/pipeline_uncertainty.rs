@@ -26,16 +26,23 @@ pub(crate) struct ModelCalibration {
     /// The record of the run. A `.n4a` file can hold it instead.
     pub model: Option<Value>,
     pub dataset: Value,
-    /// The rows of one partition of the dataset; every row without it.
+    /// Every row of the dataset without it.
     #[serde(default)]
-    pub partition: Option<String>,
+    pub partition: Option<Part>,
     /// The metadata columns are `unit` and `group_by`; the model gives `classes`.
     pub options: Option<ConformalOptions>,
     pub calibration: Option<Value>,
-    /// The host found the rows of `dataset` in the dataset of the run: equal names are the
-    /// same rows. Without it, see [`known_samples`].
+    /// The repeated scans that `dataset` declares, see [`unit_of_scans`].
     #[serde(default)]
-    pub same_names: bool,
+    pub repetition: Value,
+}
+
+/// The rows of a dataset that a request reads: those of one partition, or `{"samples": names}`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Part {
+    Partition(String),
+    Samples { samples: BTreeSet<String> },
 }
 
 impl ModelCalibration {
@@ -48,17 +55,14 @@ impl ModelCalibration {
         let options = self.options.clone();
         let mut options = options.ok_or("a calibration needs `options`")?;
         let mut pipeline = FittedPipeline::open(model, library, run_id)?;
-        let rows = self.rows(model, &mut pipeline, &mut options, run_id)?;
-        let same = self.same_names || {
-            let given = io::labelled_dataset_content_identity(&self.dataset).ok();
-            given.is_some() && given.as_ref() == content_of(model)
-        };
-        let names = rows
-            .sample_ids
-            .iter()
-            .chain(rows.origin_ids.iter().flatten());
+        let (mut points, record) = Points::of(model, &mut pipeline, &self.dataset, run_id)?;
+        points.dataset = io::labelled_dataset_content_identity(&self.dataset).ok();
+        unit_of_scans(&mut options, &record, &self.repetition);
+        let part = self.partition.as_ref();
+        let rows = points.rows(&record, part, &mut options, &[])?.rows;
         let trained = training_samples(pipeline.package());
-        if let Some(known) = known_samples(trained, names, same) {
+        if let Some(known) = known_samples(trained, rows.names(), rows.is_of(content_of(model))) {
+            know_units(&mut options, &record, &known);
             let ids = options.training_ids.get_or_insert_with(BTreeSet::new);
             ids.extend(known);
         }
@@ -74,24 +78,13 @@ impl ModelCalibration {
     ) -> Result<Value, String> {
         let mut options = calibration.options.clone();
         let mut pipeline = FittedPipeline::open(model, library, run_id)?;
-        let rows = self.rows(model, &mut pipeline, &mut options, run_id)?;
+        let (mut points, record) = Points::of(model, &mut pipeline, &self.dataset, run_id)?;
+        points.dataset = io::labelled_dataset_content_identity(&self.dataset).ok();
+        let part = self.partition.as_ref();
+        let rows = points.rows(&record, part, &mut options, &[])?.rows;
         let mut answer = calibration.apply(&rows)?;
         answer["warnings"] = json!(rows.warnings);
         Ok(answer)
-    }
-
-    fn rows(
-        &self,
-        model: &Value,
-        pipeline: &mut FittedPipeline,
-        options: &mut ConformalOptions,
-        run_id: &str,
-    ) -> Result<ConformalRows, String> {
-        let (points, record) = Points::of(model, pipeline, &self.dataset, run_id)?;
-        let part = self.partition.as_deref();
-        points
-            .rows(&record, part, options, &[])
-            .map(|seen| seen.rows)
     }
 }
 
@@ -146,8 +139,7 @@ pub fn conformal_pipeline(
     }
 }
 
-/// Samples that fitted the model, and those whose score selected it. DAG-ML records the
-/// selection of a single candidate too, which chose nothing.
+/// Samples that fitted the model, and those whose score selected it.
 pub(crate) fn training_samples(package: &PortablePredictorPackage) -> BTreeSet<String> {
     let samples = package.influences().flat_map(|entry| {
         let samples = entry.physical_sample_ids.iter();
@@ -158,8 +150,8 @@ pub(crate) fn training_samples(package: &PortablePredictorPackage) -> BTreeSet<S
 
 /// The samples of `trained` that the `names` of other rows can be compared with, or `None` when
 /// nobody can know whether the model has seen these rows. A row without a name has its number,
-/// as `s0`, which is the same row in the `same` dataset alone. A name that is in both is one
-/// sample in every dataset.
+/// as `s0`, which is the same row in the `same` dataset alone. Release 1.10 wrote the content hash
+/// of the dataset before it, `<hash>.s0`. Another name that is in both is one sample everywhere.
 pub(crate) fn known_samples<'a>(
     mut trained: BTreeSet<String>,
     mut names: impl Iterator<Item = &'a String> + Clone,
@@ -167,11 +159,60 @@ pub(crate) fn known_samples<'a>(
 ) -> Option<BTreeSet<String>> {
     // The rows apart of a search have their part before the number: `score:s0`.
     let numbered = |name: &String| io::is_row_number(name.rsplit(':').next().unwrap_or(name));
-    if same || !trained.iter().any(numbered) && !names.clone().any(numbered) {
+    let hashed = |name: &String| {
+        let parts = name.rsplit_once('.');
+        parts.is_some_and(|(before, number)| {
+            let hash = before.rsplit('.').next().unwrap_or(before);
+            let hex = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
+            hex && io::is_row_number(number)
+        })
+    };
+    let number = |name: &String| numbered(name) || hashed(name);
+    if same || !trained.iter().any(number) && !names.clone().any(number) {
         return Some(trained);
     }
     trained.retain(|name| !numbered(name));
     names.any(|name| trained.contains(name)).then_some(trained)
+}
+
+/// The scans of one sample are one unit of a calibration that names none: `repetition` is their
+/// column. The units that the record has itself come first.
+pub(crate) fn unit_of_scans(options: &mut ConformalOptions, record: &Value, repetition: &Value) {
+    let raw = &record["dataset"];
+    if options.unit.is_none() && raw[OWN_UNITS].is_null() {
+        let column = repetition.as_str();
+        let column = column.filter(|column| raw["metadata"][*column].is_array());
+        options.unit = column.map(String::from);
+    }
+}
+
+/// Add the units of the samples that `trained` the model, when the record holds all these samples.
+pub(crate) fn know_units(
+    options: &mut ConformalOptions,
+    record: &Value,
+    trained: &BTreeSet<String>,
+) {
+    let (Some(unit), None, Ok(labelled)) = (
+        &options.unit,
+        &options.training_unit_ids,
+        Labelled::of(record),
+    ) else {
+        return;
+    };
+    let (mut at, mut found) = (Vec::new(), BTreeSet::new());
+    for (name, row) in &labelled.place {
+        let names = [*name, labelled.origins[*row].as_str()];
+        let known = names.into_iter().filter(|name| trained.contains(*name));
+        let known = known.collect::<Vec<_>>();
+        if !known.is_empty() {
+            at.push(*row);
+        }
+        found.extend(known);
+    }
+    if found.len() == trained.len() {
+        let units = labelled.units(&at, unit).ok();
+        options.training_unit_ids = units.map(|units| units.into_iter().collect());
+    }
 }
 
 /// What a model predicts for the rows of a dataset.
@@ -193,6 +234,9 @@ pub(crate) struct Points {
     /// What the user has to know about the rows.
     #[serde(skip)]
     pub warnings: Vec<String>,
+    /// The content identity of the dataset of the rows, see [`known_samples`].
+    #[serde(skip)]
+    pub dataset: Option<Value>,
 }
 
 impl Points {
@@ -276,7 +320,7 @@ impl Points {
     pub(crate) fn rows(
         &self,
         record: &Value,
-        partition: Option<&str>,
+        partition: Option<&Part>,
         options: &mut ConformalOptions,
         others: &[String],
     ) -> Result<Observed, String> {
@@ -288,13 +332,22 @@ impl Points {
         let labelled = Labelled::of(record)?;
         let (mut at, mut rows) = (Vec::new(), ConformalRows::default());
         rows.warnings.clone_from(&self.warnings);
+        rows.dataset.clone_from(&self.dataset);
         let mut seen = Vec::new();
         for (place, (name, values)) in self.sample_ids.iter().zip(&self.values).enumerate() {
             let row = labelled.place.get(name.as_str()).copied();
             let row =
                 row.ok_or_else(|| format!("the prediction names an unknown sample {name}"))?;
-            let part = &record["dataset"]["partitions"]["values"][row];
-            if partition.is_none_or(|kept| part == kept) {
+            let kept = match partition {
+                Some(Part::Partition(part)) => {
+                    record["dataset"]["partitions"]["values"][row] == part.as_str()
+                }
+                Some(Part::Samples { samples }) => {
+                    samples.contains(name) || samples.contains(&labelled.origins[row])
+                }
+                None => true,
+            };
+            if kept {
                 at.push(row);
                 rows.sample_ids.push(name.clone());
                 rows.predictions.push(values.clone());
@@ -302,8 +355,12 @@ impl Points {
             }
         }
         if at.is_empty() {
-            let part = partition.unwrap_or("any");
-            return Err(format!("the dataset has no row in the partition {part}"));
+            return Err(match partition {
+                Some(Part::Partition(part)) => {
+                    format!("the dataset has no row in the partition {part}")
+                }
+                _ => "the dataset has none of these rows".into(),
+            });
         }
         rows.origin_ids = Some(at.iter().map(|at| labelled.origins[*at].clone()).collect());
         rows.truth = labelled.truth(&at, &self.targets(record))?;
@@ -366,6 +423,7 @@ impl Observed {
         Self {
             rows: ConformalRows {
                 warnings: Vec::new(),
+                dataset: rows.dataset.clone(),
                 sample_ids: part(&rows.sample_ids, at),
                 predictions: part(&rows.predictions, at),
                 truth: rows.truth.as_ref().map(|cells| part(cells, at)),
@@ -439,13 +497,22 @@ impl<'a> Labelled<'a> {
             return Ok(None);
         }
         let known = names(&self.raw["target_names"]);
-        let column = |name: &String| match known.iter().position(|known| known == name) {
-            Some(column) => Ok(column),
-            // The one target of a new dataset can have another name.
-            None if known.len() == 1 && targets.len() == 1 => Ok(0),
-            None => Err(format!("the dataset has no target {name}")),
+        // IO numbers the targets of arrays, which have no names.
+        let numbered = |names: &[String]| {
+            let mut names = names.iter().enumerate();
+            names.all(|(at, name)| *name == format!("y{at}"))
         };
-        let columns = targets.iter().map(column).collect::<Result<Vec<_>, _>>()?;
+        // The one target of a new dataset can have another name.
+        let by_place = known.len() == targets.len()
+            && (known.len() == 1 || numbered(&known) || numbered(targets));
+        let column = |(at, name): (usize, &String)| {
+            let named = known.iter().position(|known| known == name);
+            named
+                .or(by_place.then_some(at))
+                .ok_or_else(|| format!("the dataset has no target {name}"))
+        };
+        let columns = targets.iter().enumerate().map(column);
+        let columns = columns.collect::<Result<Vec<_>, _>>()?;
         let mask = &self.raw["target_mask"]["values"];
         let cell = |values: &Value, row: usize, column: usize| match &values[row] {
             Value::Array(cells) => cells[column].clone(),

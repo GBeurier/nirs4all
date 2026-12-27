@@ -5,7 +5,8 @@ if isstruct(calibration) && isfield(calibration, 'data')
     partition = ''; rest = rmfield(calibration, 'data');
     if isfield(rest, 'partition'), partition = jsonencode(rest.partition); rest = rmfield(rest, 'partition'); end
     given = [fieldnames(rest) struct2cell(rest)].';
-    plan = nirs4all.internal.object('dataset', nirs4all.internal.datasetText(calibration.data), 'partition', partition, 'options', nirs4all.internal.calibrationOptions(given{:}));
+    data = nirs4all.internal.asDataset(calibration.data);
+    plan = nirs4all.internal.object('dataset', data.record, 'repetition', data.beside.repetition, 'partition', partition, 'options', nirs4all.internal.calibrationOptions(given{:}));
 elseif ~isempty(calibration)
     calibrated = nirs4all.internal.untouched(calibration);
 end

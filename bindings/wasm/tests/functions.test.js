@@ -91,6 +91,9 @@ test('intervals follow the calibration', { skip }, async () => {
   const { coverages, group_by: groupBy } = wanted.calibrate.options, archive = join(place, 'calibrated.n4a');
   const calibration = await n4a.calibrate(best, text('calibration'), { coverages, groupBy });
   for (const [site, radius] of Object.entries(wanted.calibrate.radii)) close(calibration.calibrators[0][site].radii[0].value, radius);
+  // The repeated scans of a dataset are one unit.
+  const repeated = await n4a.calibrate(best, await n4a.dataset(text('calibration'), undefined, { repetition: 'site' }), { smallSamplePolicy: 'unbounded' });
+  assert.equal(repeated.options.unit, 'site');
   await n4a.calibrate(file, text('calibration'), { coverages, groupBy, archive });
   const { site } = JSON.parse(text('new')).dataset.metadata, cells = wanted.intervals.cells.flat();
   for (const [from, model] of [[calibration, best], [archive, archive]]) {
@@ -141,7 +144,7 @@ test('a session keeps its options and its last model', { skip }, async () => {
   close(found.y_pred, y.slice(0, 3), 0.1);
   assert.deepEqual((await n4a.predict(saved, X.slice(0, 3))).y_pred, found.y_pred);
   await assert.rejects(session.run({ X, y }, { njobs: 2 }), /nJobs/);
-  await assert.rejects(session.run({ X, y, sampleIds: X.map(() => 'a') }), /Duplicate/);
+  await assert.rejects(session.run({ X, y, sampleIds: X.map(() => 'a') }), /'a' is on several rows/);
   await assert.rejects(n4a.predict(session, X.map((row) => row.slice(1))), /4/);
   const seen = [];
   await session.run({ X, y }, { progress: (task) => seen.push(task) });

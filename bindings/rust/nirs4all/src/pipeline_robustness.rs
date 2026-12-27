@@ -20,7 +20,9 @@ use crate::n4a_file::open_n4a_file;
 use crate::n4a_owner_native::recipe_record;
 use crate::n4m_roles::{recipe_step, scalars, uses_axis};
 use crate::native_methods_replay::configure_methods_runtime_for_source;
-use crate::pipeline_uncertainty::{known_samples, training_samples, Observed, Points};
+use crate::pipeline_uncertainty::{
+    know_units, known_samples, training_samples, unit_of_scans, Observed, Part, Points,
+};
 use crate::pipeline_workflow::dsl_series::tables;
 use crate::pipeline_workflow::dsl_sources::with_training_bands;
 use crate::pipeline_workflow::{content_of, retrain_pipeline, FittedPipeline};
@@ -212,8 +214,11 @@ pub(crate) enum Mode {
 #[serde(deny_unknown_fields)]
 struct Cohort {
     dataset: Value,
-    partition: Option<String>,
+    partition: Option<Part>,
     options: ConformalOptions,
+    /// The repeated scans that `dataset` declares, see [`unit_of_scans`].
+    #[serde(default)]
+    repetition: Value,
 }
 
 /// What to read on each scenario.
@@ -224,7 +229,7 @@ struct Audit {
     mode: Mode,
     /// The labelled rows to predict.
     dataset: Value,
-    partition: Option<String>,
+    partition: Option<Part>,
     /// Metadata columns: each combination of their values has its own results.
     #[serde(default)]
     slice_by: Vec<String>,
@@ -271,9 +276,11 @@ impl Audit {
             return stored.map(PredictionCalibration::from_value).transpose();
         };
         let mut options = cohort.options.clone();
-        let part = cohort.partition.as_deref();
+        unit_of_scans(&mut options, &record, &cohort.repetition);
+        let part = cohort.partition.as_ref();
         let rows = points.rows(&record, part, &mut options, &[])?.rows;
         if let Some(known) = known {
+            know_units(&mut options, &record, known);
             let all = options.training_ids.get_or_insert_with(BTreeSet::new);
             all.extend(known.iter().cloned());
         }
@@ -289,7 +296,7 @@ impl Audit {
         shifted: bool,
     ) -> Result<Value, String> {
         let mut options = calibration.map_or_else(no_intervals, |c| c.options.clone());
-        let part = self.partition.as_deref();
+        let part = self.partition.as_ref();
         let seen = points.rows(record, part, &mut options, &self.slice_by)?;
         let every = (0..seen.rows.sample_ids.len()).collect::<Vec<_>>();
         let targets = points.targets(record);
@@ -434,9 +441,6 @@ struct ModelRobustness {
     /// The rows that `structural_refit` changes and fits the recipe on.
     training: Option<Value>,
     operands: Option<Value>,
-    /// The host found the rows in the dataset of the run: equal names are the same rows.
-    #[serde(default)]
-    same_names: bool,
 }
 
 /// Read the model of a run on the rows of a labelled dataset, as they are and after each
@@ -474,14 +478,11 @@ pub fn robustness_pipeline(
     if refit != request.training.is_some() {
         return Err("`training` is the dataset that structural_refit fits again; give it with this mode alone".into());
     }
-    let predict = |model: &Value, opened: &mut FittedPipeline, dataset: &Value, step: &str| {
-        Points::of(model, opened, dataset, &format!("{run_id}:{step}"))
-    };
-    // `same`: the rows are in the dataset that fitted the model.
-    let known = |pipeline: &FittedPipeline, rows: &Predicted, same: bool| {
+    // `fitted`: the content of the dataset that fitted the model.
+    let known = |pipeline: &FittedPipeline, rows: &Predicted, fitted: Option<&Value>| {
         let trained = training_samples(pipeline.package());
         let names = rows.0.every_name(&rows.1);
-        let same = same || request.same_names;
+        let same = rows.0.dataset.is_some() && rows.0.dataset.as_ref() == fitted;
         let known = known_samples(trained, names.iter(), same).into_iter();
         let given = audit.training_ids.iter().cloned();
         known.chain(given).reduce(|mut all, more| {
@@ -506,19 +507,22 @@ pub fn robustness_pipeline(
         *dataset = read.0;
         warnings.extend(read.1);
     }
-    let same = |at: usize, fitted: Option<&Value>| {
-        contents[at].is_some() && contents[at].as_ref() == fitted
-    };
+    let predict =
+        |model: &Value, opened: &mut FittedPipeline, dataset: (usize, &Value), step: &str| {
+            let mut rows = Points::of(model, opened, dataset.1, &format!("{run_id}:{step}"))?;
+            rows.0.dataset.clone_from(&contents[dataset.0]);
+            Ok::<_, String>(rows)
+        };
     let cohort = audit.calibration.as_ref().map(|cohort| &cohort.dataset);
     let of_run = content_of(model);
     let rows = cohort
-        .map(|dataset| predict(model, &mut opened, dataset, "calibration"))
+        .map(|dataset| predict(model, &mut opened, (1, dataset), "calibration"))
         .transpose()?;
     let trained = rows.as_ref();
-    let trained = trained.and_then(|rows| known(&opened, rows, same(1, of_run)));
+    let trained = trained.and_then(|rows| known(&opened, rows, of_run));
     let calibration = audit.calibrate(rows, trained.as_ref())?;
-    let clean = predict(model, &mut opened, &audit.dataset, "reference")?;
-    let trained = known(&opened, &clean, same(0, of_run));
+    let clean = predict(model, &mut opened, (0, &audit.dataset), "reference")?;
+    let trained = known(&opened, &clean, of_run);
     let reference = audit.read(&clean, calibration.as_ref(), trained.as_ref(), false)?;
     let mut results = Vec::new();
     for (at, scenario) in request.scenarios.iter().enumerate() {
@@ -553,15 +557,20 @@ pub fn robustness_pipeline(
         let learned = learned.map_or(of_run, Option::as_ref);
         let own = match recalibrated {
             Some(_) => {
-                let rows = predict(model, opened, &changed[1], &format!("calibration:{at}"))?;
-                let trained = known(opened, &rows, same(1, learned));
+                let rows = predict(
+                    model,
+                    opened,
+                    (1, &changed[1]),
+                    &format!("calibration:{at}"),
+                )?;
+                let trained = known(opened, &rows, learned);
                 audit.calibrate(Some(rows), trained.as_ref())?
             }
             None => None,
         };
-        let rows = predict(model, opened, &changed[0], &format!("scenario:{at}"))?;
+        let rows = predict(model, opened, (0, &changed[0]), &format!("scenario:{at}"))?;
         let shifted = own.is_none();
-        let trained = known(opened, &rows, same(0, learned));
+        let trained = known(opened, &rows, learned);
         let mut result = audit.read(
             &rows,
             own.as_ref().or(calibration.as_ref().filter(|_| !refit)),

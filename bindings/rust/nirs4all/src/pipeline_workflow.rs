@@ -50,8 +50,8 @@ pub use pipeline_steps::{transform_pipeline, transform_pipeline_matrix, STEP_ROW
 #[cfg(not(target_arch = "wasm32"))]
 pub use stack_recipe::export_stack_affine;
 pub use stack_recipe::{run_stack, StackKind, StackRecipe};
-pub(crate) use training_dataset::content_of;
 pub use training_dataset::trained_on;
+pub(crate) use training_dataset::{content_of, content_of_package};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
