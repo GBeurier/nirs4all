@@ -24,6 +24,7 @@ from enum import Enum
 from functools import cache
 from importlib import import_module, metadata
 from itertools import count
+from numbers import Integral
 from typing import Any
 from uuid import uuid4
 
@@ -151,7 +152,7 @@ class SklearnHost:
                 made = self._make(name, call["params"])
                 if hasattr(made, "_parameter_constraints"):
                     made._validate_params()
-                described = described and {**described, "inner_folds": _inner_folds(made)}
+                described = described and {**described, "inner_folds": _inner_folds(made), "columns": _columns(made)}
                 if getattr(made, "reads_metadata_only", False):
                     described = {**described, "inputs": {"x": "none", "y": "none", "metadata": "required"}}
             return json.dumps({"operator": described}), None
@@ -478,6 +479,22 @@ def _inner_folds(operator: Any) -> list[str]:
             if not _reads_groups(value):
                 names.add(type(owner).__name__)
     return sorted(names)
+
+
+def _columns(operator: Any) -> dict[str, Any] | None:
+    """How many columns the step gives, or None before a fit. Your own class can say it in its attribute `columns`."""
+    declared = getattr(operator, "columns", None)
+    if isinstance(declared, Mapping) and "form" in declared:
+        return dict(declared)
+    bases = {base.__name__ for base in type(operator).__mro__}
+    if "OneToOneFeatureMixin" in bases:
+        return {"form": "exact"}
+    # scikit-learn: the names of the columns of such a class count its components.
+    named = "n_components" if "ClassNamePrefixFeaturesOutMixin" in bases else "k" if "SelectKBest" in bases else ""
+    asked = getattr(operator, named, None)
+    if isinstance(asked, Integral) and not getattr(operator, "remove_zero_eig", False):
+        return {"form": "exact", "columns": int(asked)}
+    return {"form": "at_most"} if "SelectorMixin" in bases or isinstance(asked, float) else None
 
 
 def _has_own_fit_transform(operator: Any) -> bool:

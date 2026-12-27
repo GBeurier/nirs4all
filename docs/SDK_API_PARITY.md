@@ -68,6 +68,7 @@ Limits of the shared functions:
 | Find the columns that hold the bands of the training | `core.training_columns` | `nirs4all_training_columns` | `trainingColumns` | `trainingColumns` |
 | Say what each variant of a recipe changes from the first one | `core.generator.describe_variants` | `nirs4all_expand_recipe` with `changes = TRUE` | `expandRecipe(..., 'changes', true)` | `expandRecipe(recipe, { changes: true })` |
 | List the recipes that a recipe with generators stands for | `core.generator.expand_spec` | `nirs4all_expand_recipe` | `expandRecipe` | `expandRecipe` |
+| Know the number of columns after each step of a recipe, before a run | `core.pipeline_columns` | `nirs4all_pipeline_columns` | `pipelineColumns` | `pipelineColumns` |
 | List the words of the recipe language | `core.generator.recipe_keywords` | `nirs4all_get_keyword_registry` | `getKeywordRegistry` | `getKeywordRegistry` |
 
 - These functions give the same numbers in each language. `conformance/functions` holds the data

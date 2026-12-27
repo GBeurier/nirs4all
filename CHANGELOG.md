@@ -41,6 +41,14 @@
 | `upstreams`, `requireUpstream`, `upstream`, `importUpstream`, `loadPortableStack`, `formats`, `io`, `datasets`, `methods`, `dagMl`, `dagMlData` and their `load` functions | `upstreams` and `loadDagMlWasm`, `loadDagMlDataWasm`, `loadDataIoWasm`, `loadDatasetsWasm`, `loadMethodsWasm` in JavaScript, or an `import` of the package. Octave has none: `+dagml` and `+n4m` are packages of their own |
 | the other functions of `+nirs4all`, as `nativeCli`, `workflowCli`, `matrixJSON` | none: they were parts of the functions above |
 
+- The command `pipeline-columns` gives the number of columns that each step of a recipe receives and gives, without a
+  fit, from a dataset or from the numbers of columns alone. Each number is exact, the largest possible one, or unknown.
+  Methods answers for its methods, and a host for its operators with `columns` in the answer to `describe`. The
+  function is `pipeline_columns` in Python, `pipelineColumns` in JavaScript and Octave, and a controller of these
+  languages declares `columns`.
+- A recipe whose pipelines all ask for more than their columns can give, such as 50 components of 20 columns, is
+  refused before the first fit. The text names the step, the number asked and the columns that it receives. When one
+  pipeline of a comparison can be fitted, the run goes on without the others, as before.
 - Charts of a run whose recipe has `steps`, or of `run_multimodal`, work when some targets are missing. They show the
   measured values only. They were refused: "dense result projection cannot represent masked targets".
 - A workspace gives the scores of a stack with a single split. They were refused: "primary metric must cover the same

@@ -21,8 +21,11 @@ function made = controller(varargin)
 %     multiOutput  true when y may have several columns
 %     weights      true when fit reads info.weights
 %     params       a struct with the default of each parameter. Core then refuses other names
+%     columns      how many columns transform gives, for nirs4all.pipelineColumns: struct('form', 'exact') for as many
+%                  as it receives, struct('form', 'exact', 'columns', 5), struct('form', 'at_most', 'columns', 5), or a
+%                  function of params that returns one of them
 made = nirs4all.internal.options(struct('fit', [], 'predict', [], 'predictProba', [], 'transform', [], 'task', 'regression', ...
-    'multiOutput', false, 'weights', false, 'params', []), varargin);
+    'multiOutput', false, 'weights', false, 'params', [], 'columns', []), varargin);
 for name = {'fit', 'predict', 'predictProba', 'transform'}
     if ~isempty(made.(name{1})) && ~isa(made.(name{1}), 'function_handle')
         error('nirs4all:Argument', '%s must be a function handle', name{1});

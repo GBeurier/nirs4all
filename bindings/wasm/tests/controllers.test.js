@@ -66,6 +66,14 @@ test('a search changes a declared parameter, and another name is refused', { ski
   await assert.rejects(n4a.run([folds, { model: line.fit }], data, quiet), /operator\('\.\/file\.mjs#fit'\)/);
 });
 
+test('a transformation says how many columns it gives', { skip }, async () => {
+  const steps = [named('firstColumns', { count: 3 }), named('unitRange'), { model: named('line') }];
+  const answer = await n4a.pipelineColumns(steps, { X, y });
+  assert.deepEqual(answer.steps.slice(0, 2).map(({ gives }) => gives), [{ form: 'exact', columns: 3 }, { form: 'unknown' }]);
+  const { shapes } = (await n4a.run([folds, ...steps], { X, y }, { ...quiet, randomState: 1 })).run;
+  assert.deepEqual(Object.values(shapes), [[20, 3], [20, 3]]);
+});
+
 test('a controller says what it needs', () => {
   assert.throws(() => n4a.controller({ predict: () => [] }), /needs fit/);
   assert.throws(() => n4a.controller({ ...line, taks: 'regression' }), /taks/);
