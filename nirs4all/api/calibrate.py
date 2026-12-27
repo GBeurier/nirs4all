@@ -15,6 +15,7 @@ from nirs4all.hosts import PythonHost
 from nirs4all.workspace.records import read_record, save_record
 
 from ._model_rows import core_run_of, labelled_rows, metadata_column, names, predictor, rows_of_a_run
+from .predict import predict
 from .results import PredictionInterval, PredictResult, row_names
 
 #: The profile of the calibrations in a workspace.
@@ -79,11 +80,14 @@ def calibrate(
                          "`classes` to nirs4all.calibrate_predictions")
     rows.learn_task(points)
     unit = unit if unit is not None else rows.unit
+    # The numbers of rows without names belong to the whole dataset, which a model of Core identifies.
+    known = rows.spectro is not None and "row_identity" in points.metadata
+    identity = predict(model, data).metadata["row_identity"] if known else None
     return _calibrated(
         core.calibrate_predictions, rows.y, points.y_pred, rows.sample_ids, coverages=coverages, multi_target_policy=multi_target_policy,
         small_sample_policy=small_sample_policy, unit=unit, unit_ids=None if unit is None else metadata_column(rows, unit),
         group_by=names(group_by), groups={name: metadata_column(rows, name) for name in names(group_by)},
-        training_ids=None if training_ids is None else sorted(training_ids), training_unit_ids=training_unit_ids,
+        training_ids=None if training_ids is None else sorted(training_ids), training_unit_ids=training_unit_ids, row_identity=identity,
         model=None if archive is None else model, archive=archive)
 
 
@@ -105,7 +109,8 @@ def predict_calibrated(
     Args:
         calibration: What :func:`calibrate` returned, or a ``.n4a`` file that holds its calibration.
         y_pred: Predictions of the calibrated model for new samples, or the result of :func:`nirs4all.predict`.
-        sample_ids: The names of these samples. They must not be calibration samples.
+        sample_ids: The names of these samples. They must not be calibration samples. Rows that nobody named are compared
+            with those of the calibration in the same dataset alone.
         unit_ids: The unit of each row, when the calibration has a ``unit``.
         groups: The columns of ``group_by``, when the calibration has some.
 
@@ -119,7 +124,7 @@ def predict_calibrated(
     ids = _names_of(result, sample_ids)
     if ids is None:
         raise ValueError("predict_calibrated needs sample_ids, the names of the new samples")
-    applied = _apply(calibration, result.y_pred, ids, unit_ids=unit_ids, groups=groups)
+    applied = _apply(calibration, result, ids, unit_ids=unit_ids, groups=groups)
     if applied["classes"]:
         raise ValueError("this calibration gives sets of classes: use nirs4all_core.apply_calibration")
     columns = {"unit_ids": None if unit_ids is None else np.asarray(unit_ids).tolist(), "groups": {name: np.asarray(cells).tolist() for name, cells in (groups or {}).items()}}
@@ -150,8 +155,8 @@ def guarantee_status(calibration: Mapping[str, Any]) -> dict[str, Any]:
     return {"status": calibration["guarantee"], "coverages": calibration["options"]["coverages"], "training_overlap": calibration["training_overlap"]}
 
 
-def _apply(calibration: Any, y_pred: Any, sample_ids: Sequence[str], **columns: Any) -> dict[str, Any]:
-    return cast(dict[str, Any], core.apply_calibration(calibration, y_pred, sample_ids, **columns))
+def _apply(calibration: Any, prediction: PredictResult, sample_ids: Sequence[str], **columns: Any) -> dict[str, Any]:
+    return cast(dict[str, Any], core.apply_calibration(calibration, prediction.y_pred, sample_ids, row_identity=prediction.metadata.get("row_identity"), **columns))
 
 
 def _intervals(applied: Mapping[str, Any], shape: tuple[int, ...]) -> dict[float, PredictionInterval]:
@@ -185,7 +190,7 @@ def conformal_metrics(prediction: PredictResult, y_true: Any, *, sample_ids: Any
     if calibration is None or prediction.sample_ids is None:
         raise ValueError("this prediction has no calibration or no sample_ids: use the result of nirs4all.predict_calibrated")
     columns = prediction.metadata["calibration_columns"]
-    applied = _apply(calibration, prediction.y_pred, _names_of(prediction, sample_ids) or [], y_true=y_true, **columns)
+    applied = _apply(calibration, prediction, _names_of(prediction, sample_ids) or [], y_true=y_true, **columns)
     return [{name: value for name, value in result.items() if name != "cells"} for result in applied["results"]]
 
 
