@@ -4,7 +4,7 @@
  "methods": {
   "package": "1.11.0",
   "abi": "2.32.0",
-  "library_sha256": "9c54caaf8474db3ecd97477cb5850c959a24e0b874951903d1600d3130521e39"
+  "library_sha256": "7ba0f290d534ab0276097d9dab2fb420ab07e931faae312e6d4e216606d9a6f7"
  },
  "downstream": {
   "regression": {
@@ -26,7 +26,7 @@
    "classifier": 16,
    "multi_source": 6
   },
-  "excluded": 51
+  "excluded": 52
  },
  "nodes": [
   {
@@ -17790,7 +17790,33 @@
      "type": "double",
      "required": false,
      "default": 3,
-     "min": 0
+     "min": 0,
+     "active_when": {
+      "parameter": "kernel",
+      "values": [
+       "gaussian"
+      ]
+     }
+    },
+    {
+     "name": "kernel",
+     "type": "enum",
+     "required": false,
+     "default": "gaussian",
+     "choices": [
+      "gaussian",
+      "grunwald_letnikov"
+     ]
+    },
+    {
+     "name": "preset",
+     "type": "enum",
+     "required": false,
+     "default": "none",
+     "choices": [
+      "none",
+      "differint"
+     ]
     }
    ],
    "refusals": [
@@ -23572,6 +23598,10 @@
   },
   {
    "id": "diagnostics.model_selection",
+   "reason": "generic procedure: no pipeline node kind in the Methods manifest"
+  },
+  {
+   "id": "diagnostics.paired_bootstrap",
    "reason": "generic procedure: no pipeline node kind in the Methods manifest"
   },
   {

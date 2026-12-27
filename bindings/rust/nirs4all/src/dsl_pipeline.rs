@@ -25,8 +25,8 @@ use super::dsl_metadata_filter::{excluded_rows, REASON};
 use super::dsl_repetitions::{applied_step, one_row_per_sample};
 use super::dsl_roles::place_operators;
 use super::dsl_rows::{
-    hold_out_fold, hold_out_split, listed_folds_of, read_validation, recipe_for_rows, rows_of,
-    unplaced_rows, EXCLUDED_ROWS,
+    first_rows, hold_out_fold, hold_out_split, listed_folds_of, read_validation, recipe_for_rows,
+    rows_of, unplaced_rows, EXCLUDED_ROWS,
 };
 use super::dsl_series::{has_series, summarized};
 use super::dsl_sources::{beside_reference, Features, LACKED};
@@ -742,8 +742,10 @@ pub(super) fn run_dsl_pipeline(
     let (dataset, mut fields) = split_record(record)?;
     let written = crate::written_recipe::read(&record["pipeline"], record)?;
     crate::written_recipe::place(written, &mut fields)?;
-    if let Some(first) = record["retrain_of"].pointer("/training_outcome/effective_plan/fold_set") {
-        fields.insert(FIRST_ROWS.into(), first.clone());
+    let first = &record["retrain_of"];
+    if let Some(folds) = first.pointer("/training_outcome/effective_plan/fold_set") {
+        let first = first_rows(folds.clone(), super::content_of(first), dataset);
+        fields.insert(FIRST_ROWS.into(), first);
     }
     run_dsl_fields(dataset, fields.into(), source_id, library, run_id)
 }
@@ -936,7 +938,7 @@ fn fit_dsl_fields(
         .as_object_mut()
         .and_then(|recipe| recipe.shift_remove(FIRST_ROWS));
     if let Some(first) = first {
-        let (kept, warning) = recipe_for_rows(&recipe["pipeline"], dataset, &first, true)?;
+        let (kept, warning) = recipe_for_rows(&recipe["pipeline"], dataset, Some(&first))?;
         recipe["pipeline"] = kept;
         warnings.extend(warning);
     }

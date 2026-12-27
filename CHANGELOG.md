@@ -213,9 +213,10 @@
 - `retrain_model(model, data, mode, new_model)` of Python replaces `transfer`.
 - With `join: rows`, the warning on a source without rows counts the samples and not their scans, names them, and
   says when every training sample had this source.
-- A full training of a model on other rows checks its listed folds by the names of the samples and of their
-  groups. The new rows get folds of their own, with a warning, when the samples are others or when they are in another
-  order: a listed fold holds numbers of rows.
+- **A full retrain keeps the folds that the recipe lists for the same samples only**: the same dataset, or rows whose
+  names or groups are those of the first training at every listed place, training and validation. One new sample, a
+  training sample that changed place with a test sample, or other rows without names give folds of their own, with a
+  warning: a listed fold holds numbers of rows.
 - `aggregate` and `repetition` take rows without a target value: the score of a sample reads its rows with a value.
 - **Changed order.** `predict` and `predictCalibrated` of the JavaScript workflow give the rows in the
   order of your query, as every other language. They sorted them by sample name. The field
