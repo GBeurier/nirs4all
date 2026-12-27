@@ -76,6 +76,25 @@ def test_resampler_keeps_distinct_source_axes(tmp_path):
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, dataset).y_pred)[-4:], np.ravel(final["y_pred"]), rtol=1e-9)
 
 
+@pytest.mark.parametrize("resampled", ["nm", "cm-1"])
+def test_one_source_is_resampled_on_its_own_axis(tmp_path, resampled):
+    """Each second band stays as it was, and the other source keeps its bands and its values."""
+    rng, axes = np.random.default_rng(4), {"nm": np.linspace(1000, 1800, 9), "cm-1": np.linspace(4000, 6000, 5)}
+    blocks = {unit: rng.normal(size=(18, len(axis))) for unit, axis in axes.items()}
+    y = blocks["nm"][:, 2] - 2 * blocks["cm-1"][:, 1]
+    dataset = SpectroDataset("two_axes")
+    dataset.add_samples(list(blocks.values()), {"partition": "train"}, headers=[[str(value) for value in axis] for axis in axes.values()], header_unit=list(axes))
+    dataset.add_targets(y)
+    steps = {f"source_{number}": [roles.Resampler(target_wavelengths=axis[::2])] if unit == resampled else [] for number, (unit, axis) in enumerate(axes.items())}
+    kept = np.hstack([block[:, ::2] if unit == resampled else block for unit, block in blocks.items()])
+    with nirs4all.run([{"branch": {"by_source": True, "steps": steps}}, {"merge": {"sources": "concat"}}, KFold(2), Ridge()], dataset) as result:
+        archive = result.export(tmp_path / "resampled.n4a")
+        for number, (train, held) in enumerate(KFold(2).split(kept)):
+            row, = result.filter(fold_id=f"fold{number}", partition="val")
+            np.testing.assert_allclose(np.ravel(row["y_pred"])[np.argsort(row["sample_indices"])], Ridge().fit(kept[train], y[train]).predict(kept[held]), atol=1e-9)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, dataset).y_pred), Ridge().fit(kept, y).predict(kept), atol=1e-9)
+
+
 def test_chained_resamplers_match_legacy(tmp_path):
     dataset, held_out = _dataset()
     pipeline = [

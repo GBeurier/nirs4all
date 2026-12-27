@@ -4,7 +4,7 @@
 import numpy as np
 import pytest
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold
+from sklearn.model_selection import GroupKFold, KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -159,3 +159,21 @@ def test_the_training_predictions_are_those_of_the_measured_rows(tmp_path, split
             np.testing.assert_array_equal(row["sample_indices"], fit)
             np.testing.assert_allclose(np.ravel(row["y_true"]), Y[fit])
             np.testing.assert_allclose(np.ravel(row["y_pred"]), _direct(fit, fit, 2), rtol=0, atol=2e-6)
+
+
+def test_the_groups_of_the_measured_rows_make_the_folds(tmp_path) -> None:
+    """Some rows only have copies, and a copy has no group of its own to give."""
+    plots = np.random.default_rng(5).permutation(np.repeat(np.arange(10), 3))
+    data = SpectroDataset("synthetic")
+    data.add_samples(X[:TRAIN], {"partition": "train"})
+    data.add_targets(Y[:TRAIN])
+    data.add_metadata(plots.reshape(-1, 1), headers=["plot"])
+    copied = np.arange(TRAIN) % 3 == 0
+    data.augment_samples(NOISY[copied, 0], ["raw"], "noise", count=copied.astype(int).tolist())
+    with nirs4all.run([{"split": GroupKFold(3), "group_by": "plot"}, Ridge()], data, workspace_path=tmp_path) as result:
+        for fold, (fit, validation) in enumerate(GroupKFold(3).split(X[:TRAIN], groups=plots)):
+            row, = result.filter(partition="val", fold_id=f"fold{fold}")
+            assert sorted(row["sample_indices"]) == sorted(validation)
+            parents = fit[copied[fit]]
+            model = Ridge().fit(np.concatenate([X[fit], NOISY[parents, 0]]), np.concatenate([Y[fit], Y[parents]]))
+            np.testing.assert_allclose(np.ravel(row["y_pred"]), model.predict(X[row["sample_indices"]]), rtol=0, atol=1e-9)

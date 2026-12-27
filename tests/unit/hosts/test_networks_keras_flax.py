@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -209,3 +210,35 @@ def test_the_rows_that_watch_do_not_train(model):
         return np.abs(np.ravel(network.predict(X)) - Y)[5:].max()
 
     assert error(watch) < 5 < error(None)
+
+
+@framework("tensorflow")
+def recorded(input_shape, params):
+    """Notes the calls of a training, in place of a network of Keras."""
+    calls = params["calls"]
+    return SimpleNamespace(output_shape=(None, 1), loss="mae", compile=lambda **given: calls.append(given), fit=lambda x, y, **given: calls.append({**given, "rows": len(x)}))
+
+
+def test_the_settings_of_a_step_reach_compile_and_fit_of_keras(monkeypatch):
+    """Without TensorFlow: the classes of Keras are names here, and the network keeps what it receives."""
+    from nirs4all.hosts.tensorflow import TensorFlowNetwork
+
+    kinds = {name: type(name, (), {"__init__": lambda self, **given: vars(self).update(given)}) for name in ("EarlyStopping", "ReduceLROnPlateau", "Callback")}
+    optimizers = SimpleNamespace(SGD=lambda learning_rate: ("SGD", learning_rate))
+    library = SimpleNamespace(keras=SimpleNamespace(callbacks=SimpleNamespace(**kinds), optimizers=optimizers), random=SimpleNamespace(set_seed=lambda seed: None))
+    monkeypatch.setitem(sys.modules, "tensorflow", library)
+    calls: list[dict] = []
+    options = {
+        "compile": {"optimizer": "sgd", "learning_rate": 0.01, "loss": "mae"}, "fit": {"epochs": 1, "batch_size": 4},
+        "early_stopping": {"patience": 3}, "reduce_lr_on_plateau": True, "reduce_lr_on_plateau_params": {"factor": 0.1, "min_lr": 0.0005}, "best_model_memory": False,
+    }
+    for watch, rows in ((np.arange(4), ROWS - 4), (None, ROWS)):  # A fold, whose rows are watched, and the last fit.
+        calls.clear()
+        TensorFlowNetwork(f"{__name__}.recorded", {**options, "calls": calls}).fit(X, Y, watch)
+        compiled, fitted = calls
+        assert (compiled["optimizer"], compiled["loss"]) == (("SGD", 0.01), "mae")
+        assert (fitted["epochs"], fitted["batch_size"], fitted["rows"]) == (1, 4, rows)
+        assert ("validation_data" in fitted) == (watch is not None)
+        stop, rate = fitted["callbacks"]
+        assert (type(stop).__name__, stop.patience, stop.restore_best_weights) == ("EarlyStopping", 3, True)
+        assert (type(rate).__name__, rate.factor, rate.min_lr) == ("ReduceLROnPlateau", 0.1, 0.0005)
