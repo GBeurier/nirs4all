@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
-from nirs4all_core import FittedModel, NativePipeline, RunResult, SklearnHost, load_model, run_pipelines, transfer
+from nirs4all_core import FittedModel, NativePipeline, RunResult, SklearnHost, load_model, retrain_model, run_pipelines
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 from test_sklearn_host import RECORD, X, Y, predicted
@@ -30,13 +30,13 @@ def test_a_transfer_keeps_the_steps_and_its_file_predicts(tmp_path):
     new = copy.deepcopy(RECORD)
     new["dataset"]["y"]["values"] = [2 * value for value in RECORD["dataset"]["y"]["values"]]
     scaler = StandardScaler().fit(X)
-    model = transfer(made, new, Ridge(alpha=3.0))
+    model = retrain_model(made, new, "transfer", Ridge(alpha=3.0))
     np.testing.assert_allclose(values(model, X), Ridge(alpha=3.0).fit(scaler.transform(X), 2 * Y).predict(scaler.transform(X)), rtol=1e-9)
     # The same from the file of the run, and with the model of the recipe.
     path = made.export(tmp_path / "run.n4a")
     loaded = load_model(path, host=SklearnHost())
     assert isinstance(loaded, NativePipeline)
-    again = transfer(loaded, new)
+    again = retrain_model(loaded, new, "transfer")
     np.testing.assert_allclose(values(again, X), Ridge(alpha=0.5).fit(scaler.transform(X), 2 * Y).predict(scaler.transform(X)), rtol=1e-9)
     stored = load_model(again.export(tmp_path / "fit.n4a"), host=SklearnHost())
     assert isinstance(stored, FittedModel)

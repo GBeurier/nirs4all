@@ -1,6 +1,6 @@
-// A recipe as the record that Core reads. Core knows the words of a recipe; this file knows its outside.
+// A recipe as JSON. Core reads it: nothing is interpreted here.
 import { ask, call, fullPath, isPath, needsNode, warned } from './core.js';
-import { exactJson, object, optional, tokens } from './json.js';
+import { exactJson, optional } from './json.js';
 import { options } from './dataset.js';
 
 /** A step of a recipe: the name of a method and its parameters. Without a language, `name` is a
@@ -29,28 +29,11 @@ export async function recipeText(recipe) {
 }
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-export const isComplete = (recipe) => isObject(recipe) && ['schema', 'candidates', 'bases'].some((name) => name in recipe);
-export const isStep = (value) => isObject(value) && ('class' in value || 'method_id' in value || typeof value.methodId === 'string');
+const isStep = (value) => isObject(value) && ('class' in value || 'method_id' in value || typeof value.methodId === 'string');
 
-/** One recipe of a run as `{ text, stack, own }`: `own` says that it is a complete recipe without a schema. */
-export async function recipeRecord(recipe, { name, randomState, refit = true, selection, tuning }) {
-  const text = await recipeText(recipe), read = tokens(text);
-  if (isComplete(read)) {
-    if (name !== undefined || randomState !== undefined || refit !== true || selection || tuning)
-      throw new TypeError('This recipe names its schema, so it holds its own name, seed, refit, selection and tuning: write them in it');
-    return { text, stack: 'bases' in read, own: !('schema' in read) };
-  }
-  let root = {}, list = isStep(read) ? [read] : read;
-  if (isObject(read) && !isStep(read)) {
-    const { pipeline, steps: other, name: own, _comment, random_state: seed, selection: rule, ...rest } = read;
-    if ((pipeline === undefined) === (other === undefined)) throw new TypeError('A recipe is a list of steps, or has this list under pipeline');
-    list = pipeline ?? other; root = rest; randomState ??= seed; selection ??= rule;
-  }
-  const dsl = { ...root, id: name, root_seed: randomState, pipeline: list };
-  return { stack: false, own: false, text: object({
-    schema: '"dag-ml.pipeline-dsl.v1"', dsl: exactJson(dsl, true), refit: exactJson(refit ?? false), selection: optional(selection), tuning: optional(tuning),
-  }) };
-}
+/** Whether an item of a list is a recipe, and not a step. */
+export const isRecipe = (value) => !isStep(value) && (typeof value === 'string' || Array.isArray(value)
+  || isObject(value) && ['pipeline', 'steps', 'schema', 'dsl', 'candidates', 'bases'].some((name) => name in value));
 
 const expand = async (recipe, whole, given) => {
   const { seed, sample, start = 0, stop, changes } = options(given, ['seed', 'sample', 'start', 'stop', 'changes']);

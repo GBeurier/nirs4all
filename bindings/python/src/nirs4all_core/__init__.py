@@ -39,7 +39,7 @@ from ._conformal import (
     predict_intervals,
 )
 from ._dataset import Dataset, dataset
-from ._fitted_model import FittedModel, load_model, transfer
+from ._fitted_model import FittedModel, load_model, retrain_model
 from ._execution import PortableDataset, parse_execution_plan, run_portable_pipeline
 from ._host_worker import HostWorker
 from ._metrics import classification_diagnostics, regression_diagnostics, validation_diagnostics
@@ -177,7 +177,7 @@ __all__ = [
     "formats",
     "generate",
     "training_columns",
-    "transfer",
+    "retrain_model",
     "import_upstream",
     "import_workspace",
     "inspect_methods_archive_v2_predictors",

@@ -36,6 +36,55 @@ fn the_results_name_the_charts_of_a_recipe() {
     }
 }
 
+/// A run takes a recipe as its author wrote it, with options beside it or not, as the record of
+/// DAG-ML. Several recipes share the options.
+#[test]
+fn a_run_reads_the_recipe_and_the_options_of_its_author() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let choice = json!({"_or_": [{"class": RIDGE, "params": {"alpha": 1.0}}, {"class": RIDGE, "params": {"alpha": 100.0}}]});
+    let steps = json!([SNV, {"model": choice}]);
+    let options = json!({"name": "corn", "random_state": 5, "refit": {"top_k": 2}, "selection": {"metric": "mae"}});
+    let mut whole = options.clone();
+    whole["steps"] = steps.clone();
+    whole["description"] = json!("Two ridges");
+    let mut half = options.clone();
+    half["refit"] = Value::Null;
+    half["pipeline"] = steps.clone();
+    let record = json!({
+        "schema": "dag-ml.pipeline-dsl.v1", "refit": {"top_k": 2}, "selection": {"metric": "mae"},
+        "dsl": {"id": "corn", "root_seed": 5, "pipeline": steps},
+    });
+    let ask = |recipe: &Value, options: &Value| {
+        let mut request = options.clone();
+        request["dataset"] = data.clone();
+        request["pipeline"] = recipe.clone();
+        run_pipeline(&request, "spectra", &library(), "dsl-test")
+    };
+    let expected = ask(&record, &json!({})).unwrap();
+    let seed = &expected["results"]["manifest"]["run"]["random_state"]["seed"];
+    assert_eq!(*seed, 5);
+    let rest = json!({"refit": {"top_k": 2}, "charts": false});
+    for (recipe, options) in [(&steps, &options), (&whole, &json!({})), (&half, &rest)] {
+        let made = ask(recipe, options).unwrap();
+        assert_eq!(made["config"], expected["config"]);
+        assert_eq!(oof(&made), oof(&expected));
+        assert_eq!(predict(&made), predict(&expected));
+    }
+    let other = ask(&whole, &json!({"random_state": 6})).unwrap();
+    let seed = &other["results"]["manifest"]["run"]["random_state"]["seed"];
+    assert_eq!(*seed, 6);
+    let mut several = options.clone();
+    several["datasets"] = json!([{"dataset": data}]);
+    several["pipelines"] = json!([steps, half]);
+    let runs = run_pipeline(&several, "spectra", &library(), "dsl-test").unwrap();
+    for made in runs["runs"].as_array().unwrap() {
+        assert_eq!(oof(made), oof(&expected));
+    }
+}
+
 fn model(options: Value) -> Value {
     let mut step = json!({"model": {"class": RIDGE, "params": {"alpha": 1.0}}});
     let options = options.as_object().unwrap().clone();

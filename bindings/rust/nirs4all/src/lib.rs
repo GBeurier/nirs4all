@@ -97,6 +97,7 @@ pub mod runs;
 mod test_fixture;
 pub mod tuning;
 mod workflow;
+mod written_recipe;
 pub use crate::methods::{MethodsRuntime, MethodsRuntimeIdentity, MethodsRuntimeLinkage};
 pub use archive_storage::ArchiveStoreError;
 pub use archive_view::{native_package_view, ArchiveViewError};
@@ -256,7 +257,7 @@ pub fn load_pipeline_definition_str(input: &str) -> Result<Value, String> {
                 .to_string(),
         );
     }
-    strip_comments_in_place(pipeline);
+    written_recipe::strip_comments_in_place(pipeline);
 
     let classes = portable_class_names(&value);
     let mut unsupported = Vec::new();
@@ -734,28 +735,6 @@ fn normalize_pipeline_root(value: &mut Value) -> Result<(), String> {
                 .to_string(),
         ),
     }
-}
-
-fn strip_comments_in_place(value: &mut Value) {
-    match value {
-        Value::Array(items) => {
-            items.retain(|item| !is_comment_step(item));
-            for item in items {
-                strip_comments_in_place(item);
-            }
-        }
-        Value::Object(map) => {
-            map.remove("_comment");
-            for item in map.values_mut() {
-                strip_comments_in_place(item);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn is_comment_step(value: &Value) -> bool {
-    matches!(value, Value::Object(map) if map.len() == 1 && map.contains_key("_comment"))
 }
 
 fn collect_classes(value: &Value, output: &mut Vec<String>) {
