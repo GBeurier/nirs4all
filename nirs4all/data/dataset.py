@@ -7,8 +7,11 @@ the classes or the unit of the bands, are those of `nirs4all_io`.
 
 from __future__ import annotations
 
+import operator
+import re
 import warnings
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from functools import partial
 from typing import Any, Literal
 
 import nirs4all_io as nio
@@ -27,9 +30,39 @@ Rows = tuple[dict[str, Any], list[np.ndarray]]
 _TASKS = {"regression": TaskType.REGRESSION, "binary": TaskType.BINARY_CLASSIFICATION, "multiclass": TaskType.MULTICLASS_CLASSIFICATION}
 
 
+def real_array(values: Any) -> np.ndarray:
+    """The values as numbers in double precision. A conversion of NumPy would drop the imaginary parts."""
+    if np.iscomplexobj(values):
+        raise ValueError("The samples have real numbers, and not complex ones: give np.abs(X), X.real, or both parts as columns.")
+    return np.asarray(values, dtype=float)
+
+
+_COMPARISONS = {">": operator.gt, ">=": operator.ge, "<": operator.lt, "<=": operator.le, "==": operator.eq, "=": operator.eq, "!=": operator.ne, "<>": operator.ne}
+_NUMBER = r"\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*"
+
+
+def _compared(compare: Callable[[Any, Any], Any], number: float, cell: Any) -> bool:
+    return bool(compare(cell, number))
+
+
+def _condition(wanted: Any) -> Callable[[Any], bool] | None:
+    """What a condition as `"> 0.5"`, `"0.3..0.7"`, `"0.3.."` or a function says of one value, or None for a value."""
+    if callable(wanted):
+        return lambda cell: bool(wanted(cell))
+    if not isinstance(wanted, str):
+        return None
+    if match := re.fullmatch(rf"\s*([<>=!]=?|<>){_NUMBER}", wanted):
+        sign, number = match.groups()
+        return partial(_compared, _COMPARISONS[sign], float(number)) if sign in _COMPARISONS else None
+    if (match := re.fullmatch(rf"(?:{_NUMBER})?\.\.(?:{_NUMBER})?", wanted)) and any(match.groups()):
+        low, high = match.groups()
+        return lambda cell: (low is None or cell >= float(low)) and (high is None or cell <= float(high))
+    return None
+
+
 def matrices_of(data: Any) -> list[np.ndarray]:
     """The matrix of each source, from one matrix or from a list with one for each source."""
-    blocks = [np.asarray(block, dtype=float) for block in (data if isinstance(data, (list, tuple)) else [data])]
+    blocks = [real_array(block) for block in (data if isinstance(data, (list, tuple)) else [data])]
     if not blocks or any(block.ndim != 2 for block in blocks):
         raise ValueError(f"The samples are a matrix of rows and columns for each source, and not arrays of shape {[block.shape for block in blocks]}")
     return blocks
@@ -50,7 +83,9 @@ class SpectroDataset:
     The number of a row is its place in that order, and its sample id when the user gives none.
 
     A selector names the rows to read: `{"partition": "train"}`, `{"sample": [0, 4]}`, or a metadata column or a tag with
-    a value or a list of values, as `{"site": ["A", "B"]}`. Several entries select the rows that match all of them.
+    a value or a list of values, as `{"site": ["A", "B"]}`. A column of numbers also takes `"> 0.5"` and `"0.3..0.7"`, with
+    both ends, `"0.3.."` or `"..0.7"`, and any column takes a function of one value. A row without a value meets no
+    condition. Several entries select the rows that match all of them.
 
     Examples:
         >>> dataset = SpectroDataset("wheat")
@@ -176,7 +211,7 @@ class SpectroDataset:
         if len(counts) != len(copied):
             raise ValueError(f"count must be a number or a list with one number for each of the {len(copied)} selected rows")
         origins = np.repeat(copied, counts)
-        blocks = [np.asarray(block, dtype=float) for block in (data if isinstance(data, (list, tuple)) else [data])]
+        blocks = [real_array(block) for block in (data if isinstance(data, (list, tuple)) else [data])]
         blocks = [block[:, 0] if block.ndim == 3 and block.shape[1] == 1 else block for block in blocks]
         if (shapes := [block.shape for block in blocks]) != (expected := [(len(origins), x.shape[1]) for x in self._x]):
             raise ValueError(f"The copies of {len(copied)} rows have the shapes {expected}, and not {shapes}")
@@ -222,6 +257,10 @@ class SpectroDataset:
                 cells = self._metadata[key].reindex(origins)
             else:
                 raise ValueError(f"Unknown selector {key!r}. Rows are selected by 'partition', 'sample', a tag or a metadata column: {self.metadata_columns + self.tags}")
+            present = cells.notna().to_numpy()
+            if (meets := _condition(wanted)) and (callable(wanted) or all(isinstance(cell, (int, float, np.number)) for cell in cells[present])):
+                kept &= np.array([bool(there) and meets(cell) for cell, there in zip(cells, present, strict=True)], dtype=bool)
+                continue
             values = list(wanted) if isinstance(wanted, (list, tuple, set, np.ndarray)) else [wanted]
             missing = cells.isna().to_numpy() if any(value is None for value in values) else False
             kept &= cells.isin([value for value in values if value is not None]).to_numpy() | missing
@@ -436,7 +475,9 @@ class SpectroDataset:
     # Metadata
 
     def add_metadata(self, data: Any, headers: Sequence[str] | None = None) -> None:
-        """Add metadata rows after the others, as a DataFrame, or as an array with the names of its columns in `headers`."""
+        """Add metadata rows after the others, as a DataFrame, or as an array with the names of its columns in `headers`. None adds nothing."""
+        if data is None:
+            return
         if isinstance(data, pd.DataFrame):
             table = data.reset_index(drop=True).rename(columns=str)
         elif isinstance(data, np.ndarray):

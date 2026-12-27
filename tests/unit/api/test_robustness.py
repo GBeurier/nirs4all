@@ -17,6 +17,7 @@ from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
+from nirs4all.api.core_run import record_of
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.workspace import open_workspace
 
@@ -95,8 +96,32 @@ def test_a_run_result_and_its_file_on_a_dataset(data, tmp_path):
             assert score(report["scenarios"][0]) == pytest.approx(rmse(y[40:], expected), rel=1e-5)
         assert from_run["reference"]["trained_samples"] == 0
         assert seen["reference"]["trained_samples"] == 40
-        with pytest.raises(ValueError, match="No sample matches the selector .*partitions of this dataset are: test, train"):
-            nirs4all.robustness(result, dataset, selector={"partition": "val"})
+        # Core chooses the rows of a partition, of a dataset and of its record.
+        for rows in (dataset, record_of(dataset)):
+            again = nirs4all.robustness(result, rows, selector={"partition": "test"})["reference"]
+            assert again["metrics"][0]["n_samples"] == 20
+            assert score(again) == score(from_run["reference"])
+            assert nirs4all.calibrate(result, rows, selector={"partition": "test"}, coverages=0.8)["guarantee"] == "active"
+            with pytest.raises(ValueError, match="no row in the partition val. Its partitions are: test, train"):
+                nirs4all.robustness(result, rows, selector={"partition": "val"})
+        with pytest.raises(ValueError, match="unknown field `site`"):
+            nirs4all.robustness(result, record_of(dataset), selector={"site": "north"})
+
+
+def test_the_name_of_a_row_selects_this_row_alone(data):
+    """The sample of two training scans has the name of a test row."""
+    X, y = data
+    dataset = SpectroDataset("trees")
+    dataset.add_samples(X, {"sample": [f"leaf{at}" for at in range(60)], "partition": ["train"] * 40 + ["test"] * 20})
+    dataset.add_targets(y)
+    dataset.add_metadata(np.array(["leaf40"] * 2 + [f"tree{at // 2}" for at in range(2, 60)]), headers=["tree"])
+    dataset.set_repetition("tree")
+    dataset.set_tag("late", list(dataset.index_column("sample")), [at >= 40 for at in range(60)])
+    with nirs4all.run([KFold(3), Ridge()], dataset, verbose=0, random_state=0, save_artifacts=False) as result:
+        for selector in ({"partition": "test"}, {"late": True}):
+            reference = nirs4all.robustness(result, dataset, selector=selector)["reference"]
+            assert reference["metrics"][0]["n_samples"] == 20
+            assert score(reference) == pytest.approx(rmse(y[40:], nirs4all.predict(result, X[40:]).y_pred))
 
 
 def test_a_result_of_core_is_fitted_again(data):

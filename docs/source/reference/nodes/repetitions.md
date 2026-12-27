@@ -14,6 +14,10 @@ an independent evaluation. Split the specimens before assigning rows to
 partitions. A reshape refuses any group spanning multiple partitions,
 even if the grouping column is specified only in the reshape step.
 
+A material has the target of its first scan. When the targets of its scans differ, or
+the first one has none, a warning gives the number of these materials. Version 1.10
+refused a missing target here.
+
 A step after `rep_to_sources` reads each scan alone: SNV normalizes each scan,
 and the model reads the scans side by side. After `rep_to_pp` a step reads one
 vector containing the joined scans, and SNV normalizes this whole vector. To fit

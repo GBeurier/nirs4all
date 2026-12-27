@@ -79,6 +79,7 @@ The `source_models` parameter controls which base models contribute to the meta-
 |------|--------|-------------|
 | All Previous | `source_models="all"` (default) | Use all models before the MetaModel |
 | Explicit | `source_models=["PLS_3", "PLS_5"]` | Use the models with these names |
+| Without some classes | `selector=AllPreviousModelsSelector(exclude_classnames=["Ridge"])` | Use all models before the MetaModel, except those of these classes |
 | Best models | `selector=TopKByMetricSelector(k=3, metric="r2")` | Keep the best models by a validation metric |
 | Diversity | `selector=DiversitySelector(max_per_class=1)` | Keep the best models of each class |
 

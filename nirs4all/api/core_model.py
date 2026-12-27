@@ -14,7 +14,7 @@ import numpy as np
 from nirs4all_core import FittedModel, NativePipeline, RunResult, StepRows, load_model, open_n4a_file, retrain_model
 from nirs4all_io import dataset_item, metadata_cells, metadata_column
 
-from nirs4all.data.dataset import SpectroDataset
+from nirs4all.data.dataset import SpectroDataset, real_array
 from nirs4all.data.inputs import rows_of
 from nirs4all.hosts import PythonHost
 
@@ -108,7 +108,7 @@ def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
         data = data["X"]
     if isinstance(data, tuple) and data and isinstance(data[0], np.ndarray):
         data = data[0]
-    rows = np.asarray(data, dtype=float)
+    rows = real_array(data)
     if "metadata" in names:
         names["metadata"] = {name: metadata_column(metadata_cells(cells)) for name, cells in dict(names["metadata"]).items()}
     return rows[None, :] if rows.ndim == 1 else rows, names

@@ -68,6 +68,20 @@ def test_a_selector_names_the_rows(dataset, wanted, rows):
     assert dataset.metadata_column("site", wanted).tolist() == dataset.metadata()["site"].iloc[rows].tolist()
 
 
+@pytest.mark.parametrize("wanted, rows", [
+    ("> 0.5", [3, 4]), (">=0.5", [2, 3, 4]), ("< 0", [0]), ("!= 0.5", [0, 1, 3, 4]), ("0.3..0.7", [1, 2, 3]), ("-1..0.3", [0, 1]), ("0.7..", [3, 4]), ("..-0.5", [0]),
+    (lambda score: score in (-0.5, 0.9), [0, 4]), ([0.5, 0.9], [2, 4]),
+])
+def test_a_condition_selects_rows_by_their_numbers(dataset, wanted, rows):
+    dataset.set_tag("score", [0, 1, 2, 3, 4], [-0.5, 0.3, 0.5, 0.7, 0.9])  # The last row has none.
+    dataset.add_metadata_column("size", [-0.5, 0.3, 0.5, 0.7, 0.9, None])
+    for column in ("score", "size"):
+        assert dataset.index_column("sample", {column: wanted}) == rows
+        assert dataset.index_column("sample", {column: wanted, "partition": "test"}) == [row for row in rows if row > 3]
+    dataset.add_metadata_column("lot", ["0..1", "> 0.5", "a", "b", "c", "d"])
+    assert dataset.index_column("sample", {"lot": "0..1"}) == [0] and dataset.index_column("sample", {"lot": "> 0.5"}) == [1]
+
+
 @pytest.mark.parametrize("read, message", [
     (lambda d: d.x({"farm": 1}), "Unknown selector 'farm'"), (lambda d: d.x({"sample": [9]}), "no sample 9"), (lambda d: d.x(layout="3d"), "layout '3d' is not supported"),
     (lambda d: d.y({"y": "scaled"}), "Unknown targets 'scaled'"), (lambda d: d.index_column("site2"), "Unknown index column 'site2'"),
@@ -79,12 +93,28 @@ def test_what_is_not_there_is_refused_by_its_name(dataset, read, message):
         read(dataset)
 
 
+def test_sources_with_other_numbers_of_rows_change_nothing(dataset):
+    uneven = [np.ones((6, 3)), np.ones((5, 2))]
+    empty, two = SpectroDataset(), SpectroDataset()
+    two.add_samples([np.zeros((2, 3)), np.ones((2, 2))])
+    for data, rows, sources in ((empty, 0, 0), (two, 2, 2)):
+        with pytest.raises(ValueError, match=r"same sample count, got \[6, 5\]"):
+            data.add_samples(uneven)
+        assert (data.num_samples, data.n_sources) == (rows, sources)
+    np.testing.assert_array_equal(two.x(), [[0, 0, 0, 1, 1]] * 2)
+
+
+def test_a_new_dataset_is_empty():
+    data = SpectroDataset()
+    assert (data.name, data.num_samples, data.n_sources, data.task_type, data.folds) == ("Unknown_dataset", 0, 0, None, [])
+
+
 @pytest.mark.parametrize("data, options, message", [
     (np.ones((1, 4)), {}, "Feature dimension mismatch"), ([np.ones((1, 3)), np.ones((1, 2))], {}, "Expected 1 sources, got 2"), (np.ones(3), {}, "not arrays of shape"),
     (np.ones((1, 3)), {"indexes": {"sample": [0]}}, "stands on several rows"), (np.ones((2, 3)), {"indexes": {"partition": ["train"]}}, "one partition and one sample id each"),
     (np.ones((1, 3)), {"indexes": {"group": [1]}}, "and not 'group'"), (np.ones((1, 3)), {"headers": ["1", "2"]}, "3 columns and 2 feature headers"),
     (np.ones((1, 3)), {"headers": ["1020", "1010", "1000"]}, "have other headers"), (np.ones((1, 3)), {"header_unit": "inch"}, "header_unit: 'inch' is not valid"),
-    (np.ones((1, 2, 3)), {}, "not arrays of shape"),
+    (np.ones((1, 2, 3)), {}, "not arrays of shape"), (np.ones((1, 3)) + 1j, {}, "real numbers, and not complex ones"),
 ])
 def test_refused_rows_leave_the_dataset_as_it_was(dataset, data, options, message):
     with pytest.raises(ValueError, match=message):
@@ -132,6 +162,25 @@ def test_bands_need_a_declared_unit(dataset):
         bare.wavelengths_nm()
 
 
+def test_each_source_keeps_its_bands_and_their_unit():
+    data = SpectroDataset()
+    data.add_samples([np.ones((2, 3)), np.ones((2, 2))], headers=[["1000.5", "2000.3", "3000.7"], ["780", "1000"]], header_unit=["cm-1", "nm"])
+    for number in range(2):
+        data.augment_samples([np.full((2, 3), number), np.full((2, 2), number)], ["raw"], f"noise_{number}", {"partition": "train"})
+    assert data.num_samples == 6 and data.headers(1) == ["780", "1000"] and [data.header_unit(source) for source in (0, 1)] == ["cm-1", "nm"]
+    assert data.float_headers(0).tolist() == [1000.5, 2000.3, 3000.7]
+    np.testing.assert_allclose(data.wavelengths_cm1(1), [12820.512820512822, 10000])
+    np.testing.assert_allclose(data.wavelengths_nm(0), [9995.002498750625, 4999.250112483127, 3332.555736994701])
+
+
+def test_the_signal_of_a_source_is_found_in_its_own_spectra():
+    spectra = np.random.default_rng(0).uniform(0.2, 0.9, (30, 50))
+    data = SpectroDataset()
+    data.add_samples([spectra, spectra * 100])
+    found = [data.detect_signal_type(source, force_redetect=True) for source in (0, 1)]
+    assert found == [detect_signal_type(spectra), detect_signal_type(spectra * 100)] and found[0][0] != found[1][0]
+
+
 def test_the_signal_is_declared_or_found():
     spectra = np.random.default_rng(0).uniform(0.2, 0.9, (30, 50))
     data = SpectroDataset()
@@ -172,6 +221,48 @@ def test_the_targets_decide_the_task_unless_the_user_declares_it(values, task):
     assert data.is_regression and data.y().ravel().tolist() == values
     with pytest.raises(ValueError, match="Unknown task_type 'ranking'"):
         data.set_task_type("ranking")
+
+
+@pytest.mark.parametrize("task", [None, "regression"])
+def test_targets_of_two_calls_keep_every_digit(task):
+    data = SpectroDataset()
+    data.add_samples(np.zeros((4, 1)))
+    if task:
+        data.set_task_type(task)
+    data.add_targets(np.float32([0.1, 0.3]))
+    data.add_targets(np.array([1, 1 + 1e-10]))
+    assert data.is_regression and data.y().dtype == np.float64
+    assert data.y().ravel().tolist() == [float(np.float32(0.1)), float(np.float32(0.3)), 1, 1 + 1e-10]
+    data.y({"y": "raw"})[0, 0] = 99  # The view gives a copy.
+    assert data.y({"y": "raw"})[0, 0] == np.float32(0.1)
+
+
+def test_refused_targets_leave_nothing():
+    data = SpectroDataset()
+    data.add_samples(np.zeros((2, 1)))
+    data.set_task_type("regression")
+    with pytest.raises(ValueError, match="must contain numeric values"):
+        data.add_targets(["cat", "dog"])
+    assert data.y().size == 0
+    data.add_targets([1.5, 2.5])
+    assert data.y().ravel().tolist() == [1.5, 2.5]
+
+
+@pytest.mark.parametrize("labels, task", [([1, 0, 1], "binary_classification"), ([1, 0, 2], "multiclass_classification")])
+def test_a_classification_counts_its_classes(labels, task):
+    data = SpectroDataset()
+    data.add_samples(np.zeros((3, 1)))
+    data.add_targets(labels)
+    data.set_task_type("clf")
+    assert data.task_type.value == task
+
+
+def test_the_texts_that_numpy_writes_for_a_missing_value_are_no_class():
+    data = SpectroDataset()
+    data.add_samples(np.zeros((5, 1)))
+    data.add_targets(np.array(["pear", "nan", "apple", "NaN", "Nan"]))
+    np.testing.assert_array_equal(data.y().ravel(), [2, np.nan, 1, np.nan, 0])
+    assert data.num_classes == 3
 
 
 def test_a_missing_target_is_nan_and_a_partition_can_have_none(dataset):
@@ -232,6 +323,9 @@ def test_metadata_is_a_pandas_table_with_the_cells_of_the_user(dataset):
     assert isinstance(table, pd.DataFrame) and table["site"].tolist() == ["A", "C"]
     assert dataset.metadata(columns=["scan"]).columns.tolist() == ["scan"] and dataset.metadata_columns == ["site", "scan"]
     dataset.add_metadata_column("height", [1.5, 2, 3, 4, 5, 6])
+    assert dataset.metadata_columns == ["site", "scan", "height"] and dataset.metadata_column("height").tolist() == [1.5, 2, 3, 4, 5, 6]
+    dataset.add_metadata(None)
+    assert len(dataset.metadata()) == 6
     dataset.update_metadata("site", ["X", "Y"], {"partition": "test"})
     assert dataset.metadata_column("site").tolist() == ["A", "A", "B", "B", "X", "Y"]
     for add, message in (
@@ -258,6 +352,42 @@ def test_metadata_of_several_calls_and_kinds():
     assert data.metadata_columns == ["meta_0", "meta_1"]
 
 
+def test_metadata_can_come_before_the_spectra():
+    data = SpectroDataset()
+    data.add_metadata(np.array([["a"], ["b"]]), headers=["group"])
+    assert data.metadata_columns == ["group"]
+    data.add_samples(np.zeros((2, 1)))
+    assert data.metadata_column("group").tolist() == ["a", "b"]
+
+
+def test_metadata_goes_to_the_samples_that_have_none():
+    data = SpectroDataset()
+    names = [f"s{row}" for row in range(30)]
+    for batch in range(3):
+        data.add_samples(np.full((10, 1), batch), {"partition": "train"})
+    for rows in (slice(0, 10), slice(10, 30)):  # The rows of two batches can come together.
+        data.add_targets(np.arange(30.0)[rows])
+        data.add_metadata(pd.DataFrame({"name": names[rows]}))
+    data.check_row_counts()
+    assert data.y()[:, 0].tolist() == list(range(30)) and data.metadata_column("name").tolist() == names
+    data.add_samples(np.zeros((5, 1)), {"partition": "test"})  # A partition without metadata has one missing cell for each sample.
+    assert data.metadata_column("name", {"partition": "train"}).tolist() == names
+    assert data.metadata({"partition": "test"})["name"].tolist() == [None] * 5
+    data.add_samples(np.zeros((5, 1)), {"partition": "predict"})
+    with pytest.warns(UserWarning, match="The 5 rows of metadata belong to the partition 'test', which had samples without metadata, and not to 'predict'"):
+        data.add_metadata(pd.DataFrame({"name": list("abcde")}))
+
+
+def test_a_dataset_without_metadata():
+    data = SpectroDataset()
+    data.add_samples(np.zeros((2, 1)))
+    data.add_metadata(None)
+    assert data.metadata().empty and data.metadata_columns == []
+    for ask in (lambda: data.metadata_column("a"), lambda: data.metadata_numeric("a"), lambda: data.update_metadata("a", [1, 2]), lambda: data.add_metadata_column("a", [1, 2])):
+        with pytest.raises(ValueError, match="No metadata available"):
+            ask()
+
+
 def test_metadata_as_numbers(dataset):
     values, how = dataset.metadata_numeric("site")
     assert values.tolist() == [0, 0, 1, 1, 0, 2] and how == {"method": "label", "classes": ["A", "B", "C"]}
@@ -275,9 +405,13 @@ def test_tags_mark_rows_and_select_them(dataset):
     assert dataset.tags == ["outlier", "grade"]
     assert dataset.get_tag("outlier").tolist() == [True, None, None, None, None, True]
     assert dataset.index_column("sample", {"outlier": True, "partition": "test"}) == [5]
+    dataset.set_tag("seen", range(6), [True, False, True, False, False, True])
+    assert dataset.get_tag("seen", {"partition": "train"}).tolist() == [True, False, True, False] and dataset.get_tag("seen", {"partition": "test"}).tolist() == [False, True]
+    dataset.set_tag("seen", [], True)
+    assert dataset.get_tag("seen").tolist() == [True, False, True, False, False, True]
     dataset.add_samples(np.ones((1, 3)))
     assert dataset.get_tag("grade").tolist() == [None, "a", "b", None, None, None, None]
-    for mark, message in ((lambda: dataset.set_tag("site", [0], 1), "already has a column"), (lambda: dataset.set_tag("grade", [0, 1], ["a"]), "2 rows and 1 values"), (lambda: dataset.get_tag("no"), "Unknown tag")):
+    for mark, message in ((lambda: dataset.set_tag("site", [0], 1), "already has a column"), (lambda: dataset.set_tag("sample", [0], 1), "already has a column"), (lambda: dataset.set_tag("grade", [0, 1], ["a"]), "2 rows and 1 values"), (lambda: dataset.get_tag("no"), "Unknown tag")):
         with pytest.raises(ValueError, match=message):
             mark()
 
@@ -366,6 +500,8 @@ def test_how_predictions_are_joined(dataset):
     dataset.set_aggregate_method("median")
     dataset.set_aggregate_exclude_outliers(True)
     assert (dataset.aggregate, dataset.aggregate_method, dataset.aggregate_exclude_outliers) == ("site", "median", True)
+    dataset.set_aggregate_method(None)
+    assert dataset.aggregate_method is None
     dataset.set_aggregate(None)
     assert dataset.aggregate is None
     with pytest.raises(ValueError, match="Invalid aggregation method: sum"):

@@ -12,18 +12,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Numbers and rows that are checked
 
 - A run with AutoGluon names its library as `autogluon.tabular` when the package has no version. It was `None`.
+- `run` of a regression and a classification, or of recipes with other metrics or other classes, gives its result again. It
+  raised an error after the training. `result.runs` has the result of each recipe.
+- Complex numbers in the samples are refused. Their imaginary parts were dropped without a message.
+- `SpectroDataset.add_metadata(None)` does nothing, as in 1.10. It was an error.
 - `procedure_outputs` takes `sample_ids` and `target_ids` again: `paired=True` compares the rows of the same samples.
 - Ctrl+C stops a command of `nirs4all`, with the status 130. A command of Core did not stop.
 - `MultimodalRegressor` and `MultimodalClassifier` refuse `source_masks` that leave a source out, or that are no list of
   True and False with one value for each row: the hidden rows of this source taught the model.
 - The same models refuse new rows whose source has another shape than in the training, also when all the sources together
-  have as many columns, a weight that is negative or not finite, and an image without a transform.
+  have as many columns, a weight that is negative or not finite, and an image without a transform
+  for a model that reads one matrix.
   `MultimodalClassifier` refuses a regressor as its `model`, and targets that are no classes. These checks and the search
   for a source without a training row come before the first transform learns.
 - A table of `MultimodalRegressor` and `MultimodalClassifier` reaches its transform with the names of its columns.
   `source_names_`, `input_shapes_`, `output_widths_` and `source_weights_` are back, and a model without `fit` raises
   `NotFittedError`.
 - `MetadataFilter.get_mask` refuses a metadata column with another number of values than the rows.
+- `robustness` and `calibrate` on a dataset record use the rows of `selector={"partition": "test"}`. They used all rows,
+  the training rows too, and an unknown partition was not refused.
+- `predict` reads `{"sample_ids": ids, "sources": {"nir": {"sample_ids": ..., "values": ...}, ...}}` again, for a live result and
+  for a `.n4a` file: the rows of each source are found by their `sample_ids`. `feature_axis_cm1` of a source gives its bands.
+- A selector of a dataset takes conditions on numbers again, as `{"score": "> 0.5"}`, `{"score": "0.3..0.7"}` or a function, for
+  tags and for metadata columns. They selected no row, without a message.
+- A workbook with several sheets gives a warning with the sheet that is read, and files that are paired by position give one when
+  their sample names differ in some rows.
 - `robustness` refuses predictions with other `sample_ids` or another number of rows than the data. It scored them
   against the targets of other samples. A model of `retrain(mode="transfer")` gets the names of the rows.
 - `PredictResult.to_dataframe` refuses interval limits that do not have the shape of the predictions, and `repr` lists
@@ -46,6 +59,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Rules that IO and Core have now
 
+- DAG-ML finds the models that a `MetaModel` reads, by name and by class, in each generated pipeline. A model written as
+  `{"class": ...}` was left out by `AllPreviousModelsSelector` and by `ExplicitModelSelector(..., strict=False)`, without
+  a word. `AllPreviousModelsSelector` follows `allow_meta_sources` too.
+- Core gives a residual model its name when you give none: a base written as a class path was `Residual_str+str`.
+- A choice in one branch does not repeat the models of the other branches in the results, and a choice between numbers of
+  folds is refused with several models too.
 - The targets of a file keep the names of their columns in the results and in the `.n4a` file, as `protein`. The name was
   lost, as in 1.10, which wrote `y0`. Arrays have them with `{"X": X, "y": y, "target_names": ["protein", "moisture"]}`.
 - A model of several sources reads a matrix with their columns side by side, in the order of the training, as in 1.10.
@@ -909,9 +928,9 @@ libraries. These parts left it:
     file. Declare `has_header: false` for a file without a row of band names:
     if its first sample is read as names, the data can now be refused.
   - *What stays.* Data without band names on one side is matched by position. So
-    are names written differently (`X1000`, `1000 nm`, rounded, `V1`) or in
-    another unit, with a warning: check these columns. `1000` and `1000.0` are
-    one name. A model file made by SDK 1.10.0 does not hold its bands, so new data for it
+    are names written differently (rounded, `V1`), with a warning: check these
+    columns. `1000`, `1000.0`, `1000 nm` and `X1000` are one name. Files in two
+    units, as nm and cm-1, are refused: write the bands of both in one unit. A model file made by SDK 1.10.0 does not hold its bands, so new data for it
     is not compared.
 - **Check every result obtained with `na_policy: remove_feature` when training
   and new data had gaps in different bands.** The policy removes a band on the
@@ -975,8 +994,7 @@ libraries. These parts left it:
     changes nothing; with `header_unit: "nm"` it changed test spectra by up
     to 0.09. Declare the unit. The configuration page wrongly gave `"auto"`
     as the default.
-  - Two files name the same bands differently, such as `1000` and `X1000`, or
-    one of them only counts its columns (`V1`, `V2`). They are matched by
+  - One of two files only counts its columns (`V1`, `V2`). They are matched by
     position, and the warning shows the first names that differ.
 - **Recheck the test scores when one targets file served the training and the
   test rows.** With `sources` that have `train_x` and `test_x`, and
@@ -1050,9 +1068,9 @@ libraries. These parts left it:
   model alone or after `{"merge": "features"}`, or remove `fit_inputs`.
 - **Recheck runs on a dataset configuration with `fit_influence`.** The pages
   said that it gives each sample the same influence, but no run reads it: every
-  row has weight 1, also in `cartesian_full` tables. The numbers stay. A warning
-  now says that `fit_influence` and `strict_weight_support` have no effect, and
-  the page on heterogeneous repetitions shows how to give equal weights.
+  row has weight 1, also in `cartesian_full` tables. The numbers stay. A
+  configuration with `fit_influence` and without `repetitions` is now refused:
+  remove the key.
 - `fit_inputs` inside a component, as in `{"class": "n4m.roles.EPO",
   "fit_inputs": {...}}`, has no effect, as in SDK 1.10.0. A warning now says so.
   Write it beside `model` or `preprocessing`.

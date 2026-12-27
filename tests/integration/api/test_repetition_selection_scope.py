@@ -71,10 +71,8 @@ def test_grouped_selection_uses_oof_and_refits_only_the_winner(tmp_path: Path, m
             variants[name], = {row["variant_id"] for row in cv}
             for fold, (fit, valid) in enumerate(folds):
                 for part, indices in (("train", fit), ("val", valid)):
-                    found = [r for r in cv if r["fold_id"] == f"fold{fold}" and r["partition"] == part]
-                    assert len(found) == (part == "val" or name == "strong")  # only the chosen model has training rows
-                    for row in found:
-                        assert sorted(row["sample_indices"]) == list(indices)
+                    row, = [r for r in cv if r["fold_id"] == f"fold{fold}" and r["partition"] == part]
+                    assert sorted(row["sample_indices"]) == list(indices)
             avg, = [row for row in cv if row["fold_id"] == "avg" and row["partition"] == "val"]
             ids = avg["sample_indices"]
             assert sorted(ids) == list(train)

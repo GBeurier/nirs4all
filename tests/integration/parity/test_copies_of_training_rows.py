@@ -8,9 +8,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import pytest
 from n4m import roles
 from nirs4all_core.methods import UnsupportedRecipe
@@ -18,7 +20,7 @@ from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.metrics import root_mean_squared_error
-from sklearn.model_selection import KFold
+from sklearn.model_selection import GroupKFold, KFold
 from sklearn.pipeline import make_pipeline, make_union
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
@@ -193,4 +195,19 @@ def test_the_copies_of_resampled_rows() -> None:
         return FunctionTransformer(lambda rows: np.array([np.interp(target, axis, row) for row in rows]))
 
     expected = _scores((x[:16], y[:16], x[16:], y[16:]), resampled, Ridge, folds=KFold(2))
+    assert (result.cv_best_score, result.best_rmse) == pytest.approx(expected, abs=1e-8)
+
+
+def test_copies_made_before_the_split_leave_the_groups_of_their_rows() -> None:
+    x = np.random.default_rng(57).normal(size=(20, 12))
+    y, batch = x[:, 2] - x[:, 5], np.tile(["b", "a", "d", "c", "a"], 4)
+    dataset = SpectroDataset("batches")
+    dataset.add_samples(x[:16], {"partition": "train"})
+    dataset.add_samples(x[16:], {"partition": "test"})
+    dataset.add_targets(y)
+    dataset.add_metadata(pd.DataFrame({"batch": [*batch[:16], "t", "t", "t", "t"]}))
+    steps = [_copies(), Seen(), {"split": GroupKFold(3), "group_by": "batch"}, {"model": Ridge()}]
+    result = nirs4all.run(steps, dataset, save_charts=False, verbose=0)
+    folds = SimpleNamespace(split=lambda rows: GroupKFold(3).split(rows, groups=batch[:16]))
+    expected = _scores((x[:16], y[:16], x[16:], y[16:]), _same, Ridge, folds=folds)
     assert (result.cv_best_score, result.best_rmse) == pytest.approx(expected, abs=1e-8)

@@ -42,6 +42,9 @@ with open_workspace(nirs4all.workspace.get_active_workspace()) as workspace:
 
 The command `nirs4all workspace-export-model` does the same.
 
+The workspace keeps the best final model of a run. Write the others with `result.export(..., source=row)` before you leave
+the result.
+
 ## Look into a file
 
 ```python

@@ -61,8 +61,7 @@ def test_the_run_is_the_one_of_the_chosen_steps(tmp_path: Path) -> None:
 
 
 def test_a_choice_of_two_steps_predicts_from_the_workspace(tmp_path: Path) -> None:
-    """Each pair of a generator is one candidate, whose two steps give their columns side by side. The pair that was
-    chosen meets three other rows in another order."""
+    """Each pair of a generator is one candidate, with the columns of its steps side by side. The chosen one meets three other rows in another order."""
     x, y = two_instruments()
     pair = {"_or_": [StandardScaler(with_std=False), RobustScaler(quantile_range=(20.0, 80.0)), roles.SNV()], "pick": 2}
     result = run([{"auto_transfer_preproc": {"preprocessing_spec": pair, "n_components": 3, "top_k": 1}}], x, y, tmp_path / "search")

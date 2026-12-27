@@ -36,7 +36,7 @@ class Tuning:
         given = tuning.to_dict() if hasattr(tuning, "to_dict") else tuning
         if not isinstance(given, Mapping):
             raise TypeError("`tuning` is a mapping of options.")
-        given = {key: value for key, value in given.items() if value is not None and not (key == "n_jobs" and value == 1)}
+        given = {key: value for key, value in given.items() if value is not None and not (key == "n_jobs" and value == 1 and value is not True)}
         self._callback = given.pop("progress_callback", None)
         if self._callback is not None and not callable(self._callback):
             raise TypeError("`progress_callback` of `tuning` must be a function.")

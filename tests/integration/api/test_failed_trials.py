@@ -29,7 +29,7 @@ def _search(model, values, **options):
 
 
 @pytest.mark.parametrize("engine", [{}, {"sampler": "random"}], ids=["n4m", "random"])
-@pytest.mark.parametrize("how, error", [("fit", "ValueError: no fit today"), ("nan", "non-finite")])
+@pytest.mark.parametrize("how, error", [("fit", "ValueError: no fit today"), ("runtime", "RuntimeError: no fit today"), ("nan", "non-finite")])
 def test_a_failed_trial_is_marked_and_the_search_goes_on(engine, how, error):
     values = {"alpha": [0.1, 10.0], "how": ["ok", how]}
     result, texts = _run([FOLDS, _search(FailingModel("ok"), values, **engine)])

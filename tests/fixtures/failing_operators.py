@@ -9,6 +9,8 @@ def _fail(how, step):
     np.random.random(7)
     if how == step:
         raise ValueError(f"no {step} today.\nSecond line")
+    if how == "runtime":
+        raise RuntimeError("no fit today")
     if how == "import":
         import a_package_that_is_not_installed  # noqa: F401
     if how == "memory":
@@ -25,7 +27,7 @@ class FailingModel(RegressorMixin, BaseEstimator):
 
     def fit(self, X, y):
         self.fails_ = self.without is None or self.without not in np.asarray(y)
-        if self.fails_ and self.how in ("fit", "import", "memory"):
+        if self.fails_ and self.how in ("fit", "runtime", "import", "memory"):
             _fail(self.how, "fit")
         self.model_ = Ridge(self.alpha).fit(X, y)
         return self

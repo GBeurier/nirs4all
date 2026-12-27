@@ -39,7 +39,7 @@ def robustness(
             ``nirs4all_core.run_pipeline``.
         data: Rows that did not train the model: ``(X, y)``, a mapping with ``X``, ``y``,
             ``sample_ids`` and ``metadata``, or a dataset with ``selector``. A result of Core
-            also accepts a public dataset record.
+            also accepts a public dataset record, with ``partition`` and ``samples`` in the selector.
         scenarios: Mappings such as ``{"kind": "spectral_noise", "severity": 0.1, "seed": 1}``.
             The kinds are ``spectral_noise`` (``severity`` times the standard deviation of each
             spectrum), ``spectral_offset`` (added), ``spectral_slope`` (from ``-severity / 2`` to
