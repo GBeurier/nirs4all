@@ -226,6 +226,41 @@ fn a_folder_of_results_gets_one_experiment_for_each_run() {
 }
 
 #[test]
+fn a_run_that_cannot_be_written_keeps_its_result_with_a_warning() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let plain = run(
+        &json!({"dataset": data(), "pipeline": recipe("a", 1)}),
+        "run:a",
+    )
+    .unwrap();
+    for (option, reason) in [
+        ("workspace", "the run is not saved: "),
+        ("results_path", "the results are not written: "),
+    ] {
+        let folder = temp.path().join(option);
+        let options = json!({ option: folder });
+        // The folder is lost while the run trains.
+        let made = crate::run_options::with_options(&options, || {
+            kept("run:a", &Value::Null, &Value::Null, || {
+                let _ = std::fs::remove_dir_all(&folder);
+                std::fs::write(&folder, "a file").unwrap();
+                Ok(plain.clone())
+            })
+        });
+        let made = made.unwrap_or_else(|error| panic!("{option}: {}", error.message));
+        let warnings = &made["results"]["manifest"]["run"]["warnings"];
+        let warnings = warnings.as_array().unwrap();
+        let last = warnings.last().unwrap().as_str().unwrap();
+        assert!(last.starts_with(reason), "{last}");
+        assert!(last.ends_with("export it to keep it"), "{last}");
+        crate::n4a_owner_native::recipe_archive(&made, Default::default()).unwrap();
+    }
+}
+
+#[test]
 fn programs_that_create_the_same_workspace_at_once_all_get_it() {
     for _ in 0..20 {
         let folder = tempfile::tempdir().unwrap();

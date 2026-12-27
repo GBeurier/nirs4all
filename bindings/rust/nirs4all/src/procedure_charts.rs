@@ -71,7 +71,7 @@ pub(crate) fn procedure_outputs(result: &roles::MethodResult) -> Result<Vec<dag:
     crate::bridge::procedure_outputs(result).map_err(owner)
 }
 #[cfg(target_arch = "wasm32")]
-fn procedure_chart_runtime() -> Result<ProcedureChartRuntime> {
+pub(crate) fn procedure_chart_runtime() -> Result<ProcedureChartRuntime> {
     crate::bridge::procedure_chart_runtime().map_err(owner)
 }
 /// Default identity of the Rust chart controller. A recipe names the controller

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after, before } from 'node:test';
 import * as n4a from '../src/index.js';
+import { explained, finetuned, same, tuned } from './browser-search.mjs';
 
 const methods = await import('@nirs4all/methods').catch(() => null);
 const skip = !methods && '@nirs4all/methods is not installed', both = skip || !process.env.NIRS4ALL_CORE_CLI && 'needs NIRS4ALL_CORE_CLI, the program of Core';
@@ -63,9 +64,64 @@ test('a page reads the rows of a user as IO does, and follows its run', { skip }
   await n4a.run([folds, { model }], data);
 });
 
+test('a page searches and explains with the numbers of the program of Core', { skip: both }, async () => {
+  for (const [ask, limit] of [[finetuned, 1e-10], [tuned, 1e-10], [explained, 1e-9]]) {
+    const page = await ask(n4a);
+    n4a.useWasm(false);
+    try { same(page, await ask(n4a), limit); } finally { n4a.useWasm({ methods }); }
+  }
+});
+
+test('the callback of the trials stops a page, and the trials have no file there', { skip }, async () => {
+  const tuning = { n_trials: 6, metric: 'rmse', space: { 'ridge.alpha': { type: 'float', low: 0.01, high: 10, log: true } } }, counts = [];
+  const search = (more) => n4a.run([{ split: 'kfold', params: { n_splits: 3 } }, { model: n4a.operator('n4m:models.regularized.ridge'), name: 'ridge' }], { X, y }, { randomState: 3, tuning: { ...tuning, ...more } });
+  await assert.rejects(search({ progressCallback: ({ checkpoint }) => counts.push(checkpoint.trials.length) < 2 }), /cancelled/);
+  assert.deepEqual(counts, [1, 2]);
+  await assert.rejects(search({ progressCallback: () => { throw new Error('enough'); } }), /enough/);
+  await assert.rejects(search({ storage: 'trials' }), /use Node\.js/);
+});
+
 test('a page says what it cannot do', { skip }, async () => {
-  for (const call of [() => n4a.run(recipe, { X, y }, { saveArtifacts: true }), () => n4a.openWorkspace('ws'), () => n4a.chart('top_k'), () => n4a.loadModel('model.n4a'),
+  for (const call of [() => n4a.run(recipe, { X, y }, { saveArtifacts: true }), () => n4a.openWorkspace('ws'), () => n4a.loadModel('model.n4a'),
     () => n4a.run('recipe.yaml', { X, y })]) await assert.rejects(call(), /use Node\.js/);
+});
+
+test('a page reads the calibration of a file as the program of Core', { skip: both }, async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'n4a-test-')), names = X.map((_, i) => `n${i}`), fresh = { X: X.map((row) => row.map((value) => value * 1.01)), y, sampleIds: names };
+  n4a.useWasm(false);
+  try {
+    const run = await n4a.run(recipe, { X, y }, { randomState: 4, saveArtifacts: false }), plain = await n4a.export(run, join(folder, 'model.n4a')), path = join(folder, 'calibrated.n4a');
+    await n4a.calibrate(plain, fresh, { coverages: 0.8, archive: path });
+    const audit = async (file) => {
+      const found = await n4a.predictCalibrated(file, await n4a.predict(file, queries));
+      return [found.intervals[0].lower, found.intervals[0].upper, await n4a.robustnessRows(await n4a.robustness(file, { ...fresh, sampleIds: names.map((name) => `other ${name}`) }, { kind: 'spectral_offset', severity: 0.1 }))];
+    };
+    const native = await audit(path), [bytes, bare] = [path, plain].map((name) => new Uint8Array(readFileSync(name)));
+    n4a.useWasm({ methods });
+    same(await audit(bytes), native, 1e-10);
+    await assert.rejects(n4a.applyCalibration(bare, [1], ['q']), /no readable calibration/);
+  } finally { n4a.useWasm({ methods }); await rm(folder, { recursive: true }); }
+});
+
+test('a page draws the pictures of the program of Core', { skip: both }, async () => {
+  const data = { X, y }, options = { randomState: 4, saveArtifacts: false }, page = await n4a.run(recipe, data, options);
+  const names = ['observed_predicted', 'residuals', 'top_models', 'score_heatmap', 'score_distribution', 'candlestick', 'pipeline_diagram', 'spectra', 'spectral_distribution', 'folds', 'targets'];
+  const drawn = async () => {
+    const found = {};
+    for (const name of names) found[name] = await n4a.chart(name, { result: page, dataset: data });
+    return [found, await n4a.chart(found.top_models, { format: 'svg' })];
+  };
+  const [charts, picture] = await drawn();
+  assert.match(picture, /^<svg/);
+  await assert.rejects(n4a.chart('spectra', { dataset: data, file: 's.svg' }), /writes no file/);
+  await assert.rejects(n4a.chart('no_such_chart', { result: page }), /no_such_chart/);
+  n4a.useWasm(false);
+  try {
+    const [native, other] = await drawn();
+    same(charts, native, 1e-9);
+    assert.equal(await n4a.chart(charts.top_models, { format: 'svg' }), picture);
+    assert.equal(other.length > 1000, true);
+  } finally { n4a.useWasm({ methods }); }
 });
 
 test('a page opens the files of an experiment', { skip: both }, async () => {

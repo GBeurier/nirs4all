@@ -17,7 +17,6 @@ pub(crate) mod dsl_repetitions;
 mod dsl_roles;
 #[path = "dsl_rows.rs"]
 pub(crate) mod dsl_rows;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "dsl_search.rs"]
 pub(crate) mod dsl_search;
 #[path = "dsl_series.rs"]
@@ -32,7 +31,6 @@ mod dsl_transfer;
 mod dsl_units;
 #[path = "fitted_pipeline.rs"]
 mod fitted_pipeline;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "pipeline_explain.rs"]
 mod pipeline_explain;
 #[path = "pipeline_result.rs"]
@@ -46,7 +44,6 @@ mod training_dataset;
 #[cfg(not(target_arch = "wasm32"))]
 pub use dsl_transfer::transfer_choice;
 pub(crate) use fitted_pipeline::FittedPipeline;
-#[cfg(not(target_arch = "wasm32"))]
 pub use pipeline_explain::explain_pipeline;
 pub use pipeline_result::*;
 pub use pipeline_steps::{transform_pipeline, transform_pipeline_matrix, STEP_ROWS_SCHEMA};

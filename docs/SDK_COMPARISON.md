@@ -13,8 +13,8 @@ lists the public functions.
 <table class="docutils align-default">
 <thead><tr><th class="head"></th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
-<tr><td>Passes the shared scenario</td><td><strong>270</strong> of 270</td><td><strong>264</strong> of 270</td><td><strong>265</strong> of 270</td><td><strong>265</strong> of 270</td><td><strong>261</strong> of 270</td></tr>
-<tr><td>Pending scenario</td><td>0</td><td>6</td><td>5</td><td>5</td><td>9</td></tr>
+<tr><td>Passes the shared scenario</td><td><strong>272</strong> of 272</td><td><strong>266</strong> of 272</td><td><strong>267</strong> of 272</td><td><strong>267</strong> of 272</td><td><strong>264</strong> of 272</td></tr>
+<tr><td>Pending scenario</td><td>0</td><td>6</td><td>5</td><td>5</td><td>8</td></tr>
 <tr><td>Method cases without a refusal or defect of the SDK</td><td><strong>343</strong> of 346</td><td><strong>345</strong> of 346</td><td><strong>346</strong> of 346</td><td><strong>334</strong> of 346</td><td><strong>346</strong> of 346</td></tr>
 <tr><td>Pipeline equals the direct call</td><td>337</td><td>339</td><td>340</td><td>340</td><td>340</td></tr>
 <tr><td>Archive equals the direct call</td><td>337</td><td>339</td><td>340</td><td>328</td><td>340</td></tr>
@@ -80,12 +80,11 @@ most cases comes first. The reasons are those of the conformance files.
 <thead><tr><th class="head">SDK (cases)</th><th class="head">Status and declared reason</th></tr></thead>
 <tbody>
 <tr><td>R (1)<br>Octave (1)<br>Node/WASM (1)<br>Rust (1)</td><td>Pending: Only Python searches scikit-learn models; native.tune.topology is the same search with Methods operators, and every SDK passes it</td></tr>
-<tr><td>R (1)<br>Octave (1)<br>Node/WASM (1)<br>Rust (1)</td><td>Pending: Only Python searches scikit-learn models, and only with GroupKFold; the search of native.tune.topology accepts every split when the rows have no groups</td></tr>
 </tbody>
 </table>
 </div>
 
-<p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.tune.topology.yaml">host.tune.topology</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.tune.topology_without_groups_refused.yaml">host.tune.topology_without_groups_refused</a></p>
+<p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.tune.topology.yaml">host.tune.topology</a></p>
 
 ### Shared scenarios: `repeated_cv`
 
@@ -104,6 +103,21 @@ most cases comes first. The reasons are those of the conformance files.
 </div>
 
 <p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.overlap.yaml">repeated_cv.overlap</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.row_outside_folds.yaml">repeated_cv.row_outside_folds</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.two_repeats.yaml">repeated_cv.two_repeats</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.unequal_visits.yaml">repeated_cv.unequal_visits</a></p>
+
+### Shared scenarios: `dataset`
+
+<span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span> No entry for: Python, Rust.
+
+<div class="table-wrapper docutils container">
+<table class="docutils align-default">
+<thead><tr><th class="head">SDK (cases)</th><th class="head">Status and declared reason</th></tr></thead>
+<tbody>
+<tr><td>R (1)<br>Octave (1)<br>Node/WASM (1)</td><td>Pending: The launcher of this host has no route for a file yet</td></tr>
+</tbody>
+</table>
+</div>
+
+<p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/dataset.one_table.yaml">dataset.one_table</a></p>
 
 ### Shared scenarios: `native.workspace`
 
@@ -165,11 +179,12 @@ The number of scenarios that each host passes. A family is the first part of the
 <table class="docutils align-default">
 <thead><tr><th class="head">Family</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
+<tr><td><a href="#scenarios-dataset">dataset</a></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">1/2</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">1/2</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">1/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td></tr>
 <tr><td><a href="#scenarios-host-languages">host.languages</a></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td></tr>
 <tr><td><a href="#scenarios-host-residual">host.residual</a></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td></tr>
 <tr><td><a href="#scenarios-host-sklearn">host.sklearn</a></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td></tr>
 <tr><td><a href="#scenarios-host-transfer">host.transfer</a></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td></tr>
-<tr><td><a href="#scenarios-host-tune">host.tune</a></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/2</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/2</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/2</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/2</span></td></tr>
+<tr><td><a href="#scenarios-host-tune">host.tune</a></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/1</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/1</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/1</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/1</span></td></tr>
 <tr><td><a href="#scenarios-native-augmentation">native.augmentation</a></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td></tr>
 <tr><td><a href="#scenarios-native-branch">native.branch</a></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td></tr>
 <tr><td><a href="#scenarios-native-classification">native.classification</a></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td></tr>
@@ -189,7 +204,7 @@ The number of scenarios that each host passes. A family is the first part of the
 <tr><td><a href="#scenarios-native-residual">native.residual</a></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td></tr>
 <tr><td><a href="#scenarios-native-ridge">native.ridge</a></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td></tr>
 <tr><td><a href="#scenarios-native-rows">native.rows</a></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td></tr>
-<tr><td><a href="#scenarios-native-scans">native.scans</a></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td></tr>
+<tr><td><a href="#scenarios-native-scans">native.scans</a></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td></tr>
 <tr><td><a href="#scenarios-native-sources">native.sources</a></td><td><span class="sd-badge sd-outline-success sd-text-success">10/10</span></td><td><span class="sd-badge sd-outline-success sd-text-success">10/10</span></td><td><span class="sd-badge sd-outline-success sd-text-success">10/10</span></td><td><span class="sd-badge sd-outline-success sd-text-success">10/10</span></td><td><span class="sd-badge sd-outline-success sd-text-success">10/10</span></td></tr>
 <tr><td><a href="#scenarios-native-splitter">native.splitter</a></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td></tr>
 <tr><td><a href="#scenarios-native-stack">native.stack</a></td><td><span class="sd-badge sd-outline-success sd-text-success">13/13</span></td><td><span class="sd-badge sd-outline-success sd-text-success">13/13</span></td><td><span class="sd-badge sd-outline-success sd-text-success">13/13</span></td><td><span class="sd-badge sd-outline-success sd-text-success">13/13</span></td><td><span class="sd-badge sd-outline-success sd-text-success">13/13</span></td></tr>
@@ -212,6 +227,21 @@ The number of scenarios that each host passes. A family is the first part of the
 </tbody>
 </table>
 </div>
+
+<details>
+<summary>dataset: 2 scenarios</summary>
+<div id="scenarios-dataset">
+<div class="table-wrapper docutils container">
+<table class="docutils align-default">
+<thead><tr><th class="head">Scenario</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
+<tbody>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/dataset.arrays.yaml">dataset.arrays</a><br>A dataset from the arrays of a NumPy file and of a MATLAB file</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/dataset.one_table.yaml">dataset.one_table</a><br>One table with names, a target and spectra: the texts are metadata, and a column of numbers named by a word stays a feature with a warning<br><small>R, Octave, Node/WASM. Pending: The launcher of this host has no route for a file yet</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</details>
 
 <details>
 <summary>host.languages: 1 scenario</summary>
@@ -279,14 +309,13 @@ The number of scenarios that each host passes. A family is the first part of the
 </details>
 
 <details>
-<summary>host.tune: 2 scenarios</summary>
+<summary>host.tune: 1 scenario</summary>
 <div id="scenarios-host-tune">
 <div class="table-wrapper docutils container">
 <table class="docutils align-default">
 <thead><tr><th class="head">Scenario</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.tune.topology.yaml">host.tune.topology</a><br>A search over two preprocessing topologies and two models finds the best pipeline<br><small>R, Octave, Node/WASM, Rust. Pending: Only Python searches scikit-learn models; native.tune.topology is the same search with Methods operators, and every SDK passes it</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.tune.topology_without_groups_refused.yaml">host.tune.topology_without_groups_refused</a><br>A search over topologies without a group split is refused<br><small>The expected result is a refusal.</small><br><small>R, Octave, Node/WASM, Rust. Pending: Only Python searches scikit-learn models, and only with GroupKFold; the search of native.tune.topology accepts every split when the rows have no groups</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
 </tbody>
 </table>
 </div>
@@ -685,7 +714,7 @@ The number of scenarios that each host passes. A family is the first part of the
 </details>
 
 <details>
-<summary>native.scans: 2 scenarios</summary>
+<summary>native.scans: 3 scenarios</summary>
 <div id="scenarios-native-scans">
 <div class="table-wrapper docutils container">
 <table class="docutils align-default">
@@ -693,6 +722,7 @@ The number of scenarios that each host passes. A family is the first part of the
 <tbody>
 <tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.scans.combinations.yaml">native.scans.combinations</a><br>Two sources with another number of scans, joined as every pair of scans of a sample</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
 <tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.scans.mean.yaml">native.scans.mean</a><br>Two sources with another number of scans, joined as the mean of the scans of a sample</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.scans.stack_rows.yaml">native.scans.stack_rows</a><br>Two sources with another number of scans, each scan a row, under a stack of one model for each source</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
 </tbody>
 </table>
 </div>

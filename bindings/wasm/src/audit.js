@@ -42,10 +42,9 @@ export async function calibratePredictions(yTrue, yPred, sampleIds, given) {
 /** Apply a calibration, or the one of a `.n4a` file, to new predictions. With `yTrue`, its coverage. */
 export async function applyCalibration(calibration, yPred, sampleIds, given) {
   const o = options(given, ['yTrue', 'unitIds', 'groups', 'originIds']), stored = isModelFile(calibration);
-  if (stored) needsNode('the calibration of a .n4a file');
   const classes = stored ? Array.from(o.yTrue ?? []).some((value) => typeof value === 'string') : Boolean(calibration.options?.classes?.length);
   return call('conformal-predictions', { rows: predictedRows(yPred, sampleIds, o.yTrue, classes, o), calibration: stored ? undefined : textOf(calibration) },
-    { archive: stored ? await fullPath(calibration) : undefined });
+    { archive: stored ? calibration : undefined });
 }
 
 const givenNames = ({ sample_ids: known, y_pred: yPred }, given) => {

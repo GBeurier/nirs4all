@@ -42,6 +42,16 @@ fn save(root: &Path, record: &Value) -> Result<(), String> {
     call(root, operation).map(drop)
 }
 
+/// The run whose copy is not written, with a warning: the training can have taken hours.
+fn unsaved(mut record: Value, reason: &str) -> Value {
+    if let Some(warnings) = record["results"]["manifest"]["run"]["warnings"].as_array_mut() {
+        warnings.push(json!(format!(
+            "{reason}. This result exists only in the program that made it: export it to keep it"
+        )));
+    }
+    record
+}
+
 /// Call `run`, one recipe on the dataset `dataset_name`. A run that the caller stopped, or that this
 /// version cannot run, is no failed run.
 pub(crate) fn kept(
@@ -54,8 +64,10 @@ pub(crate) fn kept(
         let record = run()?;
         if let Some(folder) = crate::run_options::results_path() {
             let folder = folder.join(run_id.replace(':', "-"));
-            crate::results::save_run(&record, folder)
-                .map_err(|error| format!("the results are not written: {error}"))?;
+            if let Err(error) = crate::results::save_run(&record, folder) {
+                let reason = format!("the results are not written: {error}");
+                return Ok(unsaved(record, &reason));
+            }
         }
         Ok(record)
     };
@@ -66,8 +78,10 @@ pub(crate) fn kept(
     let started = crate::clock::now();
     let mut error = match run() {
         Ok(record) => {
-            save(&root, &record).map_err(|error| format!("the run is not saved: {error}"))?;
-            return Ok(record);
+            return Ok(match save(&root, &record) {
+                Ok(()) => record,
+                Err(error) => unsaved(record, &format!("the run is not saved: {error}")),
+            });
         }
         Err(error) => error,
     };

@@ -18,21 +18,21 @@
 | `exportWorkflow`, `exportBundle`, `n4aWrite`, `writeNativePredictorPackage`, `writeNativeRefitPackage` | `export`; `command('n4a-write', ...)`. The two package writers stay in Rust and Python |
 | `n4aInspect`, `n4aProduce`, `n4aPredict`, `n4aRetrain` of Octave | `inspectN4a`; `command('n4a-produce', ...)`, `command('n4a-predict', ...)` and `command('n4a-retrain', ...)` for the files that `n4a-produce` writes; `predict` and `retrain` for those of `export` |
 | `predictBrowserPipeline`, `predictMultimodalArchive` | `predict` |
-| `transfer`, `pipelineTransform`, `pipelineExplain` | `retrain` with `mode: 'transfer'`, `transform`, `explain` (Node.js) |
+| `transfer`, `pipelineTransform`, `pipelineExplain` | `retrain` with `mode: 'transfer'`, `transform`, `explain` |
 | `pipelineResults`, `pipelineModel`, `pipelineSave` | `results`, `model`, `saveExperiment` (Node.js) |
 | `resultView`, `resultCompare`, `resultPredictions` of Octave | `openExperiment`, `results(run, 'compare')`, `results(run, 'query')` |
 | `calibratePipeline`, `calibrateNativePackage`, `CalibratedWorkflow`, `predictIntervals` | `calibrate`, `predictCalibrated` |
-| `loadCalibrated`, `exportCalibrated` | `command('conformal-load', ...)`, `command('conformal-calibrate', ...)`, which writes the file (Node.js) |
+| `loadCalibrated`, `exportCalibrated` | `command('conformal-load', ...)`; `command('conformal-calibrate', ...)`, which writes the file (Node.js) |
 | `pipelineRobustness` | `robustness` |
 | `tune`, `resumeTuning`, `loadTuning`, `exportTuning`, `NativeTuningResult` | `run` with `tuning` or `finetune_params`; `command('tuning-run', ...)`, `command('tuning-load', ...)` (Node.js) |
-| `tuneBrowser`, `loadBrowserTuning`, `BrowserTuningResult` | none on a page: write the values with `_range_` or `_or_`, which compares each of them, or use Node.js. Core has no search in WebAssembly |
+| `tuneBrowser`, `loadBrowserTuning`, `BrowserTuningResult` | `run` with `tuning` or `finetune_params`, and `progressCallback` for the finished trials. A page saves no search |
 | `generate`, `recipeKeywords` | `generateVariants`, `getKeywordRegistry` |
 | `loadPipelineDefinition`, `portableClassNames`, `portableOperatorClasses` of Octave | `expandRecipe`, which reads every recipe. JavaScript keeps the first two |
 | `nativeWorkspace`, `Workspace`, `openWorkspaceExperiment`, `nativeWorkspaceCapabilities` | `workspace(folder, 'query', ...)`, `openWorkspace`, `command('workspace-capabilities')` (Node.js) |
 | `openWorkspace` of JavaScript with the bytes of a snapshot, `WorkspaceSnapshot` | `importWorkspace` (Node.js). On a page, `openExperiment` reads one experiment: Core has no reader of a whole snapshot in WebAssembly |
 | `WorkspaceSession` | `session`, `loadSession` (Node.js) |
 | `runNumericalProcedure`, `runBrowserNumericalProcedure` | `command('numerical-procedure-run', ...)` |
-| `runProcedureCharts` | `command('procedure-charts-run', ...)`, or `chart` for a drawing (Node.js) |
+| `runProcedureCharts` | `command('procedure-charts-run', ...)`, or `chart` for a drawing |
 | `replayProcedureCharts`, `reproduceProcedureChartResults`, `sealProcedureChartResults`, `openProcedureChartResults`, `validateProcedureChartRecord` | none in JavaScript: Rust has them, and no command of Core |
 | `roleOperation`, `N4mRolePipeline`, `n4mRoleCapabilities` and the `N4M_` constants | `command('role-fit', ...)`, `command('role-apply', ...)` (Node.js), or `RolePipeline` of `@nirs4all/methods` |
 | `createN4mModelController`, `createRandomForestController` | `nirs4all/methods/n4m-controller`; `createMlJsEstimator` of `nirs4all/classic-ml` |
@@ -53,6 +53,11 @@
   arrays of a host with what it says about their rows. `dataset`, `run` and `predict` of JavaScript and Octave
   use it: they read files too (Node.js), take the rows of each partition, and join the rows without a group
   in one block with a warning, where they refused them before. On a page, the same command takes arrays.
+  It reads the numbers and texts of `.npy`, `.npz` and `.mat` files in every language, and the shared scenario
+  `dataset.arrays` compares the languages on them.
+- `dataset-read` reads one table with names, a target and spectra from its `target` alone: a column of texts is
+  metadata, with a warning. `metadata` beside `target`, or `metadata_columns` of a configuration, names the
+  columns that are no spectra. The shared scenario `dataset.one_table` shows it, with the new route `dataset`.
 - `pipeline-run` takes `--trials stderr`, which writes the finished trials of a search after each new one, and
   `--stop FILE`, which stops the run when this file exists. JavaScript and Octave have the function `progress`
   for the finished tasks, also on a page, and `progressCallback` (`progress_callback` in Octave) of `tuning` for the
@@ -152,8 +157,12 @@
   of a run or of one fit, and the request `notes` of `results-read` gives the warnings, the notices
   and the failed recipes. Python reads its notes there too.
 - JavaScript also runs on a page, in the WebAssembly engine, with the bytes of a `.n4a` file in
-  place of its path. A page refuses `explain`, `saveExperiment`, `workspace`, `checkpoint`, `nJobs`, `tuning`,
-  `finetune_params` and the calibration that a `.n4a` file holds, and says why.
+  place of its path. A page refuses `saveExperiment`, `workspace`, `checkpoint`, `nJobs` and the `storage` of a
+  search, and says why.
+- `tuning`, `finetune_params`, `explain` and `chart` run on a page with the numbers of the other languages. Methods
+  draws the trials and computes the explanations in its own WebAssembly module, which must be the one of this
+  release. `chart` has the option `format: 'svg'`, which gives the text of the picture, also in Node.js; a page
+  draws no PNG. The page also reads the calibration that a `.n4a` file holds.
 - `docs/SDK_API_PARITY.md` has a line for each of these functions. A test refuses a name that a language
   does not export.
 - A calibration request can leave out its options: coverage 0.9, `marginal` targets, and `error` for a

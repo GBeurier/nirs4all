@@ -18,4 +18,4 @@ expect:
   outcome:
     refused:
       default: "Duplicate identities"
-      python: "source sample_ids contains duplicate sample IDs"
+      python: "dataset sample_ids contains duplicate sample IDs"

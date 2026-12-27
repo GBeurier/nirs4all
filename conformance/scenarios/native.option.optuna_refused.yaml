@@ -18,6 +18,3 @@ recipe:
       finetune_params: {engine: optuna, n_trials: 4, sampler: tpe, metric: rmse, model_params: {n_components: [int, 1, 6]}}
 expect:
   outcome: {refused: "`engine: optuna` needs the Python SDK; write `engine: n4m`, which runs in every language"}
-hosts:
-  browser:
-    pending: {refused: "a page does not search with trials", gap: "The WebAssembly engine has no search; the Node.js functions run it"}

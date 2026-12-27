@@ -13,13 +13,14 @@ use dag_ml_core::{
 };
 use serde_json::{json, Value};
 
+pub(crate) use crate::conformal_rows::CALIBRATION_MEMBER;
 pub use crate::conformal_rows::{
     calibrate_predictions, conformal_request, ConformalOptions, ConformalRows,
     PredictionCalibration,
 };
-use crate::conformal_rows::{ConformalRequest, PREDICTION_CALIBRATION_SCHEMA};
+use crate::conformal_rows::{model_identities, ConformalRequest, PREDICTION_CALIBRATION_SCHEMA};
 use crate::io_training::{DatasetPackage, DatasetPackageMethodsProvider};
-use crate::n4a::{ArtifactKind, N4aManifest, N4aMember, N4aMemoryBudget};
+use crate::n4a::{N4aMember, N4aMemoryBudget};
 use crate::n4a_file::{
     open_n4a_file, write_n4a_file, N4aStreamBase, N4aStreamInput, N4aStreamRequest,
 };
@@ -373,17 +374,6 @@ pub fn calibrate_archive_from_file(
     )
 }
 
-pub(crate) const CALIBRATION_MEMBER: &str = "conformal/calibration.json";
-
-/// Identity of each model of a file: a calibration belongs to these models only.
-fn model_identities(manifest: &N4aManifest) -> BTreeMap<String, String> {
-    let models = manifest.artifacts.iter();
-    let models = models.filter(|a| matches!(a.kind, ArtifactKind::Model | ArtifactKind::FullRefit));
-    models
-        .map(|a| (a.id.clone(), a.identity.fingerprint.clone()))
-        .collect()
-}
-
 /// Whether equal names mean equal samples in the training rows and in these rows.
 ///
 /// A host numbers the rows that have no name: `s12`, or `<content hash>.s12`. Such a number
@@ -501,15 +491,7 @@ pub fn load_n4a_calibration(
     budget: N4aMemoryBudget,
 ) -> Result<PredictionCalibration, String> {
     let file = open_n4a_file(path, budget).map_err(|e| e.to_string())?;
-    let bytes = file
-        .read_member(CALIBRATION_MEMBER, budget)
-        .map_err(|e| format!("the file has no readable calibration of predictions: {e}"))?;
-    let value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    let calibration = PredictionCalibration::from_value(value)?;
-    if calibration.models != model_identities(file.metadata().manifest()) {
-        return Err("the models of the file changed after their calibration".into());
-    }
-    Ok(calibration)
+    PredictionCalibration::of_file(&file)
 }
 
 /// [`conformal_request`] with a `.n4a`: `options` calibrate its model and write both to

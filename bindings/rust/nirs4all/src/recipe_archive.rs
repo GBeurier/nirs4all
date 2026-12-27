@@ -7,6 +7,7 @@ use crate::n4a::{write_n4a_owned, N4aMember, N4aMemberBytes, N4aMemberInput, N4a
 use crate::n4a_native_package::read_native_package;
 use crate::native_pipeline_contract::{validate_parts, validate_run, DSL_PIPELINE_SCHEMA};
 use crate::pipeline_workflow::dsl_pipeline::{fit_dsl_pipeline, DslFit};
+use crate::pipeline_workflow::dsl_rows::recipe_for_rows;
 use crate::pipeline_workflow::run_pipeline;
 use dag_ml_core::{DslTrainingRecipe, GraphSpec, NodeKind, StateBytes, DSL_TRAINING_RECIPE_SCHEMA};
 use serde::Deserialize;
@@ -241,6 +242,7 @@ fn refit(
         RetrainMode::Full => None,
     };
     let recipe = winning_recipe(stored, recipe, new_model).map_err(NativeActionError::Record)?;
+    let (recipe, _) = recipe_for_rows(&json!(recipe), rows, false).map_err(untrained)?;
     let transfer = matches!(request.mode, RetrainMode::Transfer { .. });
     let keep = |graph: &GraphSpec| match transfer {
         true => kept_states(stored, graph),
@@ -299,10 +301,12 @@ pub(super) fn retrain(
         return Err(untrained(detail));
     }
     let (written, scored) = written.for_other_rows();
-    let recipe = &match scored {
+    let recipe = match scored {
         0 => recipe.clone(),
         _ => json!(written),
     };
+    let (recipe, other_folds) = recipe_for_rows(&recipe, &rows, true).map_err(untrained)?;
+    let recipe = &recipe;
     let run = run_pipeline(
         &json!({"dataset": rows, "pipeline": recipe}),
         &stored.source_id,
@@ -325,6 +329,7 @@ pub(super) fn retrain(
     )?;
     let container = with_recipe(container, recipe, request.memory_budget)?;
     let mut warnings = outcome.warnings.clone();
+    warnings.extend(other_folds);
     if scored > 0 {
         warnings.push(format!("the {scored} rows that scored the trials belong to the first data: the search scores on folds of the new rows"));
     }

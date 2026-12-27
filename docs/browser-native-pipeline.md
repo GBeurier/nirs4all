@@ -26,12 +26,34 @@ Methods, pass it with `useWasm({ methods })`.
 
 | Function | On a page |
 | --- | --- |
-| `finetune_params` and `tuning` in a recipe | write the values with `_range_` or `_or_`: Core compares each of them |
+| `storage` of `tuning`, which saves a search and resumes it | run the whole search on the page |
 | paths of files, `workspacePath`, `checkpoint`, `resultsPath` | give values, and keep the bytes of `export` |
 | `openWorkspace` and `workspace` | `openExperiment(files)` with the files of one experiment |
-| `calibrate(..., { archive })` | `calibrate` without `archive`; the answer holds the calibration, and `nativeJSON` its text |
-| `chart`, `explain`, `runMultimodal`, several workers | no replacement yet |
+| `calibrate(..., { archive })`, which writes a file | `calibrate` without `archive`; the answer holds the calibration, and `nativeJSON` its text. A page reads a file that holds one |
+| `chart(..., { file })` | `chart(..., { format: 'svg' })`, which gives the text of the picture. A page draws no PNG |
+| `runMultimodal`, several workers | no replacement yet |
 | a model of JavaScript named in a recipe | `createJsEstimatorController`, which DAG-ML calls in the page: see [classical models](CLASSIC_ML_JS.md) |
+
+## Search and explain
+
+`tuning` and `finetune_params` give the trials, the scores and the winner of the other languages for the same
+seed. `progressCallback` receives the finished trials after each new one, and its `false` stops the search. The page
+does not answer while a run computes: run it in a worker.
+
+```js
+import { run, explain, chart } from 'nirs4all';
+
+const search = [
+  { split: 'kfold', params: { n_splits: 4 } },
+  { model: { class: 'n4m:models.regularized.ridge' }, name: 'ridge' },
+];
+const tuning = {
+  n_trials: 20, metric: 'rmse', space: { 'ridge.alpha': { type: 'float', low: 0.001, high: 10, log: true } },
+};
+const best = await run(search, { X, y }, { randomState: 3, tuning });
+const values = await explain(best, X.slice(0, 5), { method: 'linear' });
+const svg = await chart('observed_predicted', { result: best, format: 'svg' });
+```
 
 ## Copies of training rows
 

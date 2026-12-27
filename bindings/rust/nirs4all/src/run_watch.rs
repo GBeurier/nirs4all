@@ -35,6 +35,7 @@ thread_local! {
 }
 
 /// Whether the caller stopped the run of this thread.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn is_stopped() -> bool {
     let asked = ASKED.with_borrow(Clone::clone);
     asked.is_some_and(|asked| asked.load(Ordering::SeqCst))

@@ -248,7 +248,8 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
   and take its bands. IO joins them to it, and the run is that of the one dataset. A row with
   only a number gets another name, `score:s0` or `test:s0`. A name in two datasets is refused.
 - A retrain searches again on the new rows, with the same seed.
-- The browser engine refuses `tuning`. Each pipeline has one model: a stack is refused.
+- A page searches too, and refuses `search_checkpoint`, which is a file. Each pipeline has one model:
+  a stack is refused.
 
 ### Search the parameters inside each fold
 
@@ -293,7 +294,7 @@ for each fold, then once for the final model:
   the 3 folds, and 3 for the final model.
 - A retrain searches again on the new rows, with the same seed.
 - Refused: a search on a step that is not a model (use `tuning`), a
-  model in a branch or a stack, `tuning` in the same recipe, and the browser engine.
+  model in a branch or a stack, and `tuning` in the same recipe.
 
 ### Rows of a filter in their own branch
 
@@ -753,7 +754,7 @@ JSON for each task. `--trials stderr` writes the finished trials of a search aft
 one, in a line with `nirs4all-trials` and JSON, and the run stops when the file of
 `--stop <file>` exists. In R, `nirs4all_run()` has `progress`, and `tuning` has
 `progress_callback`, whose `FALSE` stops the search. JavaScript has the same options, with
-`progressCallback` (a page follows its tasks too, and has no search), and Octave has those of R. An error of the `progress` function stops
+`progressCallback`, also on a page, and Octave has those of R. An error of the `progress` function stops
 the run, and Ctrl-C does so in Python. A stopped run is an error (`RunError::stopped`): there is no partial result.
 
 `n_jobs` is `nJobs` in JavaScript and Octave. The browser engine has one worker and no file.

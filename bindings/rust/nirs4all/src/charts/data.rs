@@ -1,7 +1,7 @@
 //! Charts of a public dataset record: spectra, folds and targets.
 use std::collections::{BTreeMap, BTreeSet};
 
-use nirs4all_io_crate::core::public_dataset::normalize_dataset;
+use nirs4all_io_core::public_dataset::normalize_dataset;
 use serde_json::{json, Value};
 
 use super::numbers::{bins, principal_plane, summary, Summary};

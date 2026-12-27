@@ -355,6 +355,46 @@ fn a_transfer_keeps_the_states_before_the_model() {
     }
 }
 
+/// The folds of a list or of a file name the rows of the first data.
+#[test]
+fn a_model_with_listed_folds_is_trained_again_on_other_rows() {
+    let mut old = data();
+    old["fold_ids"] = json!(vec![Value::Null; 12]);
+    let count = old["dataset"]["sample_ids"].as_array().unwrap().len();
+    let part = |keep: fn(usize) -> bool| (0..count).filter(|row| keep(*row)).collect::<Vec<_>>();
+    let (even, odd) = (part(|row| row % 2 == 0), part(|row| row % 2 == 1));
+    let folds = json!([{"train": even, "val": odd}, {"train": odd, "val": even}]);
+    let mut new = old.clone();
+    new["dataset"]["partitions"]["values"] = json!((0..count)
+        .map(|row| if row + 3 < count { "train" } else { "test" })
+        .collect::<Vec<_>>());
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("folds.json");
+    std::fs::write(&file, folds.to_string()).unwrap();
+    for split in [json!({"folds": folds}), json!(file)] {
+        let host = toy("toy");
+        let steps = json!([{"split": split}, SCALE, {"model": ridge()}]);
+        let archive = sealed(&hosted(&host, steps, &old, json!({})).unwrap());
+        let retrain = |archive: &OwnedN4a, data: &Value, mode| {
+            with_toys(&[&host], || again(archive, data, mode)).unwrap()
+        };
+        let transfer = retrain(&archive, &new, RetrainMode::Transfer { new_model: None });
+        assert!(transfer.outcome.is_none());
+        retrain(&transfer.container, &new, RetrainMode::Full);
+        let other = retrain(&archive, &new, RetrainMode::Full)
+            .warnings
+            .join(" ");
+        assert!(
+            other.contains("These folds belong to the first data"),
+            "{other}"
+        );
+        let same = retrain(&archive, &old, RetrainMode::Full)
+            .warnings
+            .join(" ");
+        assert!(!same.contains("These folds belong"), "{same}");
+    }
+}
+
 /// A host gives the record of a run or the bytes of a file, and the rows. Core says what the
 /// file holds and answers as `pipeline-predict` does.
 #[test]

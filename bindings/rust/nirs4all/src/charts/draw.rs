@@ -16,6 +16,7 @@ pub fn draw_svg(chart: &Chart) -> Result<String> {
 }
 
 /// Draw a description as PNG, two pixels for each unit of the SVG.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn draw_png(chart: &Chart) -> Result<Vec<u8>> {
     let png = kuva::PngBackend::new().with_scale(2.0);
     png.render_scene(&scene(chart)?)

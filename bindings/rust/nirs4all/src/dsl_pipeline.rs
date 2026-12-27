@@ -906,10 +906,10 @@ fn fit_dsl_fields(
     }
     let dataset = series.as_ref().map_or(dataset, |(record, _)| record);
     let mut needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
-    if cfg!(target_arch = "wasm32") && needs.searches {
+    if cfg!(target_arch = "wasm32") && input.search_checkpoint.is_some() {
         return Err(RunError::unsupported(
-            "a page does not search with trials: write the values in the recipe with `_range_` \
-             or `_or_`, which compare each of them, or use Node.js",
+            "a page has no file for the trials of `tuning`: leave out `search_checkpoint`, or \
+             use Node.js",
         ));
     }
     if input.search_checkpoint.is_some() && input.pipeline.tuning.is_none() {
@@ -941,7 +941,6 @@ fn fit_dsl_fields(
     let mut dsl = Value::Null;
     let (mut repetitions, mut unplaced) = (None, UnplacedRows::default());
     let (mut excluded, mut cut_points) = (BTreeMap::new(), None);
-    #[cfg(not(target_arch = "wasm32"))]
     let mut drawn_rows = None;
     // DAG-ML gives the order, and each rule reads the dataset that the one before leaves.
     for rule in needs.dataset_rules() {
@@ -1060,7 +1059,6 @@ fn fit_dsl_fields(
                 warnings.extend(repetitions.iter().flat_map(|made| made.warnings.clone()));
                 let made = repetitions.as_ref().map(|made| &made.record);
                 unplaced = unplaced_rows(made.unwrap_or(&given), &input.pipeline)?;
-                #[cfg(not(target_arch = "wasm32"))]
                 if !input.pipeline.charts.is_empty() {
                     drawn_rows = Some(crate::charts::Rows::new(&given, made));
                 }
@@ -1070,7 +1068,6 @@ fn fit_dsl_fields(
                 for (step, rows) in excluded_rows(&needs.excludes, made.unwrap_or(&given))? {
                     let reasons = rows.iter().map(|id| (id.clone(), REASON.to_owned()));
                     excluded.extend(reasons);
-                    #[cfg(not(target_arch = "wasm32"))]
                     if let Some(drawn) = &mut drawn_rows {
                         drawn
                             .excluded
@@ -1403,7 +1400,6 @@ fn fit_dsl_fields(
     }
     request.request_fingerprint = request.compute_fingerprint().map_err(|e| e.to_string())?;
     request.validate().map_err(|e| e.to_string())?;
-    #[cfg(not(target_arch = "wasm32"))]
     let search = input
         .pipeline
         .tuning
@@ -1422,8 +1418,6 @@ fn fit_dsl_fields(
             )
         })
         .transpose()?;
-    #[cfg(target_arch = "wasm32")]
-    let search: Option<dag_ml_core::StructureSearchOutcome> = None;
     let request = search
         .as_ref()
         .map_or(&request, |search| &search.request)
@@ -1516,9 +1510,7 @@ fn fit_dsl_fields(
     if !charts.is_empty() {
         results.manifest["run"]["charts"] = json!(charts);
     }
-    #[cfg(not(target_arch = "wasm32"))]
     let mut pictures = Vec::new();
-    #[cfg(not(target_arch = "wasm32"))]
     if let Some(rows) = &drawn_rows {
         let _runtime = crate::methods::configure_methods_runtime_for_source(library)
             .map_err(|e| e.to_string())?;
@@ -1571,7 +1563,6 @@ fn fit_dsl_fields(
     };
     let mut run = record(&training, format!("package:{run_id}"))?;
     run["results"] = json!(results);
-    #[cfg(not(target_arch = "wasm32"))]
     if drawn_rows.is_some() {
         // For the caller only: a workspace keeps the results, not the spectra.
         run["charts"] = json!(pictures);
