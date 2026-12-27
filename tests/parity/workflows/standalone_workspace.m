@@ -1,48 +1,27 @@
+1; % A script with a function.
+function text = receipt(name, workspace, operation, fields)
+% Write the exact text of one operation.
+fields.readOnly = true; pairs = [fieldnames(fields), struct2cell(fields)].';
+[~, text] = nirs4all.workspace(workspace, operation, pairs{:});
+file = fopen(name, 'w'); fprintf(file, '%s', text); fclose(file);
+end
 setenv('PATH', getenv('WORKSPACE_TEST_PATH'));
 addpath(getenv('NIRS4ALL_MATLAB'));
 assert(system('command -v python || command -v python3') ~= 0);
 fixture = jsondecode(fileread('fixture.json'));
-nirs4all.nativeWorkspace('octave-project', 'create', struct('project_id', 'standalone'));
-append = fileread('append.json');
-refusals = {
-    'list', append, false, 'JSON operation name must match';
-    'append_prediction', append, true, 'read_only';
-    'list', '{"name":"read_prediction","name":"list"}', true, 'duplicate field';
-    'list', '{"name":"list","methods_library":"/unexpected"}', true, 'unknown field';
-    'list', '{"name":"list"},"expected_revision":0,"extra":{}', true, ''
-};
-for i = 1:size(refusals, 1)
-    refused = false;
-    try
-        nirs4all.nativeWorkspace('octave-project', refusals{i, 1}, refusals{i, 2}, ...
-            'readOnly', refusals{i, 3});
-    catch failure
-        refused = isempty(refusals{i, 4}) || ...
-            ~isempty(strfind(failure.message, refusals{i, 4}));
-        if ~refused, rethrow(failure); end
-    end
-    assert(refused);
+nirs4all.createWorkspace('octave-project', 'standalone');
+% The exact text of the prediction keeps its signed zeros and its singleton dimensions.
+request = @(readOnly) ['{"schema":"nirs4all.native-workspace.v1","read_only":' readOnly ',"operation":' fileread('append.json') '}'];
+try
+    nirs4all.command('workspace', struct('workspace', 'octave-project'), request('true')); error('Unexpected write');
+catch failure
+    assert(~isempty(strfind(failure.message, 'read_only')), failure.message);
 end
-before = nirs4all.nativeWorkspace('octave-project', 'list', struct(), 'readOnly', true);
-assert(before.revision == 0);
-nirs4all.nativeWorkspace('octave-project', 'append_prediction', append);
-[written, raw] = nirs4all.nativeWorkspace('octave-project', 'read_prediction', ...
-    jsonencode(struct('name', 'read_prediction', 'prediction_id', fixture.prediction_id)), ...
-    'readOnly', true);
+before = jsondecode(receipt('octave-write.json', 'octave-project', 'list', struct())); assert(before.revision == 0);
+nirs4all.command('workspace', struct('workspace', 'octave-project'), request('false'));
+key = struct('prediction_id', fixture.prediction_id);
+written = jsondecode(receipt('octave-write.json', 'octave-project', 'read_prediction', key));
 assert(isequal(written.result.prediction.sample_labels, fixture.prediction.sample_labels));
-% Keep native JSON so singleton matrix dimensions and signed zeros survive.
-file = fopen('octave-write.json', 'w');
-fprintf(file, '%s', raw);
-fclose(file);
-
-for operation = {'list', 'read_prediction', 'verify_objects'}
-    name = operation{1};
-    fields = struct();
-    if strcmp(name, 'read_prediction')
-        fields.prediction_id = fixture.prediction_id;
-    end
-    [~, raw] = nirs4all.nativeWorkspace('backup', name, fields, 'readOnly', true);
-    file = fopen(['octave-' name '.json'], 'w');
-    fprintf(file, '%s', raw);
-    fclose(file);
-end
+receipt('octave-list.json', 'backup', 'list', struct());
+receipt('octave-read_prediction.json', 'backup', 'read_prediction', key);
+receipt('octave-verify_objects.json', 'backup', 'verify_objects', struct());

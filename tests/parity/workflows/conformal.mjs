@@ -1,36 +1,28 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {pathToFileURL} from 'node:url';
+import { pathToFileURL } from 'node:url';
 
-const core = await import(pathToFileURL(process.env.NIRS4ALL_RAGGED_NODE));
-const methods = await import(pathToFileURL(process.env.NIRS4ALL_METHODS_JS));
+const core = await import(pathToFileURL(process.env.NIRS4ALL_RAGGED_NODE).href), read = (name) => JSON.parse(fs.readFileSync(name, 'utf8'));
+const save = (value) => fs.writeFileSync('js.json', JSON.stringify(value));
 if (process.argv[2] === 'rank') {
-  const archive = fs.readFileSync('model.n4a');
-  const data = JSON.parse(fs.readFileSync('calibration.json', 'utf8'));
-  const finite = await core.calibrate(archive, data, { methods, coverages: [0.92], smallSamplePolicy: 'error' });
+  const calibrate = (coverages, archive) => core.command('conformal-calibrate', { input: 'calibration.json', archive: 'model.n4a', destination: archive,
+    methodsLibrary: process.env.N4M_LIBRARY_PATH, sourceId: 'spectra', runId: 'conformal:rank', smallSamplePolicy: '"error"', coverages: JSON.stringify(coverages) });
+  const { calibration } = await calibrate([0.92], 'js-finite.n4a');
   let refusal;
-  await assert.rejects(
-    () => core.calibrate(archive, data, { methods, coverages: [0.93], smallSamplePolicy: 'error' }),
-    error => {
-      refusal = error instanceof Error ? error.message : String(error);
-      return /finite-sample rank 13 exceeds calibration size 12/.test(refusal);
-    },
-  );
-  fs.writeFileSync('js-finite.n4a', core.exportCalibrated(finite));
-  fs.writeFileSync('js.json', JSON.stringify({ calibration: finite.calibration, refusal }));
+  await assert.rejects(calibrate([0.93], 'js-refused.n4a'), (error) => { refusal = error.message; return /finite-sample rank 13 exceeds calibration size 12/.test(refusal); });
+  assert.ok(fs.existsSync('js-finite.n4a') && !fs.existsSync('js-refused.n4a'));
+  save({ calibration, refusal });
   process.exit(0);
 }
-const model = await core.loadCalibrated(fs.readFileSync('calibrated.n4a'));
-const record = JSON.parse(fs.readFileSync('predict.json', 'utf8'));
-const input = JSON.parse(fs.readFileSync('input.json', 'utf8'));
-const prediction = await core.predictCalibrated(model, record, {methods});
-const result = {prediction};
+const input = read('input.json');
+const prediction = await core.command('conformal-predict', { archive: 'calibrated.n4a', methodsLibrary: process.env.N4M_LIBRARY_PATH, runId: 'conformal:js' },
+  { x: input.x, sample_ids: input.sample_ids });
+const result = { prediction };
 if (Object.hasOwn(input, 'y')) {
-  const truth = {sample_ids: input.sample_ids, values: input.y.map(y => [y])};
-  result.metrics = await core.conformalMetrics(model, prediction, truth);
-  await assert.rejects(core.conformalMetrics(model, prediction, {
-    ...truth, sample_ids: [...truth.sample_ids].reverse()
-  }), /identities/);
+  const { calibration } = await core.command('conformal-load', { archive: 'calibrated.n4a' });
+  const measure = (sample_ids) => core.command('conformal-metrics', {}, { calibration, intervals: prediction.interval_block, truth: { sample_ids, values: input.y.map((y) => [y]) } });
+  result.metrics = await measure(input.sample_ids);
+  await assert.rejects(measure([...input.sample_ids].reverse()), /identities/);
   result.refused = 'identities';
 }
-fs.writeFileSync('js.json', JSON.stringify(result));
+save(result);

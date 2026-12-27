@@ -43,68 +43,50 @@ function predictData(dataset) {
   copy.fold_ids.fill(null);
   return copy;
 }
+core.useWasm({ methods: m, methodsWasmSha256: options.methodsWasmSha256 });
 export async function exchange(text, data) {
-  if (text) return (await core.loadBrowserPipeline(text)).predict(predictData(data), options);
-  return (await core.runBrowserPipeline(data.dataset, { ...options, pipeline: data.pipeline })).export();
+  if (text) return core.predict(await core.loadModel(text), predictData(data));
+  return core.nativeJSON(await core.run(data.pipeline, data.dataset));
+}
+/** The model of a terminal block of a run, in Methods. */
+function restore({ recipe, states, feature_names: featureNames }) {
+  const bytes = states.map(({ n4me_base64: text }) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0)));
+  const steps = recipe.pipeline.map((step) => (typeof step === 'string' ? { class: step } : step));
+  return m.RolePipeline.fromStates(steps.map((step) => ({ method_id: (step.method_id ?? step.class).replace(/^n4m:/, ''), params: step.params ?? {} })), bytes,
+    { featureNames, classNames: states.at(-1)?.class_names });
 }
 async function sdk(c, replay) {
   if (c.operation) {
-    const r = await core.runProcedureCharts({ operation: c.operation }, c.source, options);
-    return { record: { record_json: r.recordJson } };
+    const { x, ...source } = c.source;
+    const { record_json } = await core.command('procedure-charts-run', {}, {
+      ...source, x: Array.from(x, (value) => (Number.isFinite(value) ? value : null)), package_id: 'package:wasm:catalog', operation: c.operation,
+    });
+    return { record: { record_json } };
   }
   if (c.numerical) {
     const operation = structuredClone(c.numerical);
     if (operation.background) {
-      const p = await core.N4mRolePipeline.fit(
-        { pipeline: ['n4m:' + ridge] },
-        { X: bg, rows: 4, cols: 2, y: target },
-        options,
-      );
-      try {
-        operation.fitted = p.toJSON();
-      } finally {
-        p.dispose();
-      }
+      const made = await core.run({ steps: [{ method_id: ridge, role: 'regressor', params: {} }], candidates: [{}] },
+        await core.dataset(rows({ data: bg, rows: 4, cols: 2 }), Array.from(target)), { predictionNames: ['y'] });
+      operation.fitted = made.blocks.at(-1).fitted;
     }
-    return {
-      record: await core.runBrowserNumericalProcedure(
-        { source: c.source, operation, sample_ids: c.sample_ids },
-        options,
-      ),
-    };
+    return { record: await core.command('numerical-procedure-run', {}, { source: c.source, operation, sample_ids: c.sample_ids }) };
   }
-  const opts = {
-    ...options,
-    pipeline: c.pipeline,
-    operands: c.operands,
-    stack: c.stack,
-    predictionNames: c.prediction_names,
-  };
-  const run =
-    c.stack || c.pipeline.steps[0].params?.refit_per_head_top_k
-      ? core.runStagedSelectionPipeline
-      : core.runBrowserPipeline;
-  const model = await run(c.dataset, opts);
+  const model = await core.run(c.stack ?? c.pipeline, await core.dataset(c.dataset, null, { operands: c.operands }), { predictionNames: c.prediction_names });
   if (model.blocks) {
     if (!replay) return { record: model };
-    const pipeline = await core.N4mRolePipeline.fromJSON(model.blocks.at(-1).fitted, options);
+    const pipeline = restore(model.blocks.at(-1).fitted);
     try {
-      const X = mat(c.dataset.dataset.sources[0].array.values);
-      const y = pipeline.predict({ X: X.data, rows: X.rows, cols: X.cols });
-      const cold = { values: y.labels ? Array.from(y.labels, (v) => [v]) : rows(y) };
-      const prob = y.labels
-        ? { classes: pipeline.pipeline.classes(), probabilities: rows(pipeline.pipeline.predictProba(X)) }
-        : undefined;
+      const X = mat(c.dataset.dataset.sources[0].array.values), classifier = pipeline.stepsInfo().at(-1).role === 'classifier';
+      const cold = { values: classifier ? Array.from(pipeline.predictLabels(X), (v) => [v]) : rows(pipeline.predict(X)) };
+      const prob = classifier ? { classes: pipeline.classes(), probabilities: rows(pipeline.predictProba(X)) } : undefined;
       return { record: model, cold, prob };
     } finally {
       pipeline.dispose();
     }
   }
-  const cold =
-    replay || c.stack
-      ? await (await core.loadBrowserPipeline(model.export())).predict(predictData(c.dataset), options)
-      : undefined;
-  return { record: c.stack ? parseExact(model.export()) : { training_outcome: model.outcome }, cold };
+  const cold = replay || c.stack ? await core.predict(await core.loadModel(core.nativeJSON(model)), predictData(c.dataset)) : undefined;
+  return { record: c.stack ? parseExact(core.nativeJSON(model)) : { training_outcome: model.outcome }, cold };
 }
 function inputs(d) {
   const a = {};

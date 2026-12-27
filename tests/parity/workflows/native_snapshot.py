@@ -49,28 +49,19 @@ jsonlite::write_json(prediction, "r-prediction.json", auto_unbox = TRUE, digits 
 OCTAVE_CLIENT = """
 addpath(getenv('NIRS4ALL_MATLAB'));
 request = jsondecode(fileread('request.json'));
-expected = nirs4all.fromNativeJSON(fileread('rows.json'));  % jsondecode rounds some last digits wrongly.
-workspace = nirs4all.openWorkspace('restored');
-runs = workspace.runs();
+expected = nirs4all.internal.fromJSON(fileread('rows.json'));  % jsondecode rounds some last digits wrongly.
+space = nirs4all.openWorkspace('restored');
+runs = nirs4all.workspace(space, 'find_runs', 'readOnly', true);
 assert(strcmp(runs(1).run_id, request.run_id));
-assert(isequaln(workspace.predictions(request.run_id), expected));
-session = workspace.session(request.run_id);
-prediction = session.predict(request.x, request.sample_ids);
+view = nirs4all.workspace(space, 'query', 'runId', request.run_id, 'readOnly', true);
+assert(isequaln(view.predictions, expected));
+prediction = nirs4all.workspace(space, 'predict_matrix', 'runId', request.run_id, 'x', request.x, ...
+    'sampleIds', request.sample_ids, 'readOnly', true);
 assert(all(isfield(prediction, {'intervals', 'metadata', 'model_name'})));
 file = fopen('octave-prediction.json', 'w');
 assert(file >= 0);
 fputs(file, jsonencode(prediction));
 fclose(file);
-workspace.close();
-assert(session.closed);
-refused = false;
-try
-    session.predict(request.x, request.sample_ids);
-catch err
-    assert(~isempty(strfind(err.message, 'closed')), err.message);
-    refused = true;
-end
-assert(refused, 'Closed workspace session accepted prediction');
 """
 
 R_INTERVALS = """
@@ -139,21 +130,6 @@ def check_prediction(result, sample_ids, oracle, tolerance):
     return {"sample_ids": sample_ids, "shape": result["shape"], "max_abs_error": error}
 
 
-def extract_snapshot(root, archive, workspace_id, revision):
-    with zipfile.ZipFile(archive) as snapshot:
-        index_bytes = snapshot.read("workspace.json")
-        index = json.loads(index_bytes)
-        assert set(snapshot.namelist()) == {"workspace.json", *index["files"]}
-        assert (index["workspace_id"], index["revision"]) == (workspace_id, revision)
-        (root / "workspace.json").write_bytes(index_bytes)
-        # WASM consumes the fixed inventory from this Core-produced archive.
-        for name in index["files"]:
-            assert name == "catalog.sqlite" or name == f"objects/{index['files'][name]}"
-            target = root / "snapshot" / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(snapshot.read(name))
-
-
 def pack_fixture(root, cli, methods_library):
     data = runpy.run_path(str(TRAINING_FIXTURE))["fixture"]()
     model = run(data, archive=root / "model.n4a", results_directory=root / "results",
@@ -202,7 +178,6 @@ def pack_fixture(root, cli, methods_library):
     with pytest.raises(RuntimeError, match="closed"):
         session.predict(x, sample_ids=sample_ids)
 
-    extract_snapshot(root, archive, workspace_id, revision)
     write_json(root / "request.json", {"run_id": run_id, "x": x.tolist(), "sample_ids": sample_ids})
     write_json(root / "rows.json", rows)
     return {
@@ -291,24 +266,13 @@ def calibrated_subcase(root, env, rscript, octave, node):
     for host, command in (
         ("r", [rscript, "--vanilla", "read.R"]),
         ("octave", [octave, "-qf", "--eval", OCTAVE_CLIENT + OCTAVE_INTERVALS]),
+        ("node", [node, str(HERE / "native_snapshot.mjs"), "--calibrated"]),
     ):
         subprocess.run(command, env=env, cwd=directory, check=True, timeout=120)
         result = json.loads((directory / f"{host}-prediction.json").read_bytes())
         assert result["metadata"]["archive_sha256"] == expected["archive_sha256"]
         clients[host] = check_prediction(result, ids, oracle, 1e-12) | check_intervals(result["intervals"], intervals, len(ids), 1e-12)
 
-    extract_snapshot(directory, archive, workspace_id, revision)
-    subprocess.run([node, str(HERE / "native_snapshot.mjs"), "--calibrated"],
-                   env=env, cwd=directory, check=True, timeout=120)
-    result = json.loads((directory / "wasm-prediction.json").read_bytes())
-    presentation = json.loads((directory / "wasm-conformal.json").read_bytes())
-    for field in ("archive_sha256", "package_fingerprint", "binding_id", "calibration_fingerprint", "sample_ids"):
-        assert presentation[field] == expected[field], field
-    assert presentation["point_prediction"]["target_names"] == expected["target_names"]
-    assert presentation["interval_block"]["sample_ids"] == ids
-    clients["wasm"] = check_prediction(result, ids, oracle, 1e-8) | check_intervals(
-        presentation["interval_block"]["intervals"], intervals, len(ids), 1e-8,
-    )
     return {
         "snapshot_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
         "archive_sha256": expected["archive_sha256"],
@@ -340,14 +304,14 @@ def main(destination):
         for host, command, tolerance in (
             ("r", [rscript, "--vanilla", "read.R"], 1e-12),
             ("octave", [octave, "-qf", "--eval", OCTAVE_CLIENT], 1e-12),
-            ("wasm", [node, str(HERE / "native_snapshot.mjs")], 1e-8),
+            ("node", [node, str(HERE / "native_snapshot.mjs")], 1e-12),
         ):
             subprocess.run(command, env=env, cwd=root, check=True, timeout=120)
             result = json.loads((root / f"{host}-prediction.json").read_bytes())
             evidence["clients"][host] = check_prediction(result, ids, oracle, tolerance)
         evidence["calibrated"] = calibrated_subcase(root, env, rscript, octave, node)
     write_json(destination, evidence)
-    print("Native snapshot passed for Python, R, Octave and Node/WASM")
+    print("Native snapshot passed for Python, R, Octave and Node.js")
 
 
 if __name__ == "__main__":

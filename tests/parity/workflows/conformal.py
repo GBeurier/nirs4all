@@ -329,8 +329,7 @@ def strict_rank(root, archive, calibration):
     ]
     rows = []
     for host, result in clients:
-        receipt = result["native"] if host == "octave" else result
-        (quantile,) = receipt["calibration"]["quantiles"]
+        (quantile,) = result["calibration"]["quantiles"]
         (bound,) = quantile["radii"]
         assert quantile["coverage"] == levels[0] and quantile["rank"] == ranks[0], host
         assert bound["status"] == "finite", host

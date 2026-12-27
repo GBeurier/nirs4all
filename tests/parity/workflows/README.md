@@ -224,8 +224,7 @@ target policy.
 
 ## U07 four-source predictor
 
-Use the same installed clients, Node 22, and the Methods Octave package with
-its MEX built. Set `NIRS4ALL_METHODS_MATLAB` to that package directory.
+Use the same installed clients and Node 22.
 `NIRS4ALL_IO_JS` and `NIRS4ALL_METHODS_JS` are absolute module paths for
 IO public-dataset and Methods with its WASM assets. Use a new fixture
 directory and a matching full Python SDK installation and checkout.

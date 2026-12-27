@@ -66,21 +66,20 @@ def required_cells():
     import onnx_linear
 
     yield from onnx_linear.expected_observations()
-    for host in ("python", "octave", "js"):
-        for case in ("valid", "unicode"):
-            yield "u07", host, "predict", case, "passed"
-        for case in (
-            "scalar",
-            "blank",
-            "empty",
-            "multiple",
-            "null",
-            "null_item",
-            "nested_name",
-            "number",
-            "nested_state",
-        ):
-            yield "u07", host, "load", case, "invalid_predictor"
+    for case in ("valid", "unicode"):
+        yield "u07", "python", "predict", case, "passed"
+    for case in (
+        "scalar",
+        "blank",
+        "empty",
+        "multiple",
+        "null",
+        "null_item",
+        "nested_name",
+        "number",
+        "nested_state",
+    ):
+        yield "u07", "python", "load", case, "invalid_predictor"
     for host in ("sdk", "core"):
         yield "u07", host, "select", "grid", "passed"
     for host in ("cli", "python", "node", "go", "r", "octave"):

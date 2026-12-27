@@ -54,47 +54,50 @@ fclose(fid);
 end
 
 function [text,cold,prob] = sdk(root,r)
-cold = false; prob = false;
+cold = false; prob = false; library = struct('methodsLibrary',getenv('N4M_LIBRARY_PATH'));
 if isfield(r,'operation')
-    s = r.source;
-    [~,text] = nirs4all.runProcedureCharts([], [], reshape(s.x,s.cols,[]).', ...
-        s.sample_ids, 'operation', r.operation);
+    s = r.source; matrix = fullfile(root,'matrix');
+    file = fopen(matrix,'wb','ieee-le'); fwrite(file,s.x,'double'); fclose(file);
+    record = nirs4all.internal.toJSON(struct('sample_ids',{s.sample_ids(:).'},'cols',s.cols,'package_id','package:octave:catalog'),true);
+    operation = r.operation; if ~ischar(operation), operation = nirs4all.internal.toJSON(operation,true); end
+    [~,text] = nirs4all.command('procedure-charts-run', struct('matrix',matrix,'methodsLibrary',getenv('N4M_LIBRARY_PATH'), ...
+        'methodsLibrarySha256',getenv('N4M_EXPECTED_LIBRARY_SHA256')), [record(1:end-1) ',"operation":' operation '}']);
 elseif isfield(r,'numerical')
     request = r.numerical;
     if strcmp(r.op.method_id,'diagnostics.explain.model_agnostic')
-        [~,fitted] = nirs4all.roleOperation('fit', ...
+        [~,fitted] = nirs4all.command('role-fit', library, ...
             ['{"recipe":{"pipeline":["n4m:models.regularized.ridge"]},' ...
              '"sample_ids":["b0","b1","b2","b3"],"x":[[0,0],[0,1],[1,0],[1,1]],"y":[[0],[1],[2],[6]]}']);
         request = [request(1:end-2) ',"fitted":' fitted '}}'];
     end
-    [~,text] = nirs4all.runNumericalProcedure(request);
+    [~,text] = nirs4all.command('numerical-procedure-run', library, request);
 else
-    args = {};
-    if isfield(r,'operands'), args = {'operands',r.operands}; end
+    operands = []; args = {'saveArtifacts',false};
+    if isfield(r,'operands'), operands = r.operands; end
     if isfield(r,'prediction_names'), args = [args {'predictionNames',r.prediction_names}]; end
     if isfield(r,'stack'), recipe = r.stack; else, recipe = r.pipeline; end
-    model = nirs4all.runPipeline(r.dataset,recipe,args{:});
-    text = model.nativeJson;
+    model = nirs4all.run(recipe,nirs4all.dataset(r.dataset,[],'operands',operands),args{:});
+    text = nirs4all.nativeJSON(model);
     if r.replay || isfield(r,'stack')
         data = jsondecode(r.dataset).dataset;
         x = reshape(r.replayValues, data.sources.array.shape(2), []).';
-        if isstruct(model)
+        if ~isempty(model.blocks)
             b = cells(model.blocks);
             fitted = b{3}.fitted;
             fitted.states = cells(fitted.states);
             fitted.recipe.pipeline = cells(fitted.recipe.pipeline);
             request = struct('fitted',fitted,'x',x);
-            [~,replay] = nirs4all.roleOperation('apply',request);
+            [~,replay] = nirs4all.command('role-apply', library, request);
             if isfield(b{1},'probabilities')
                 request.probabilities = true;
-                [~,p] = nirs4all.roleOperation('apply', request);
+                [~,p] = nirs4all.command('role-apply', library, request);
                 saveText(root,'prob',p);
                 prob = true;
             end
         else
-            [~,replay] = model.predict(x,'sampleIds',data.sample_ids);
+            replay = nirs4all.nativeJSON(nirs4all.predict(model,x,'sampleIds',data.sample_ids));
             if isfield(r, "stack")
-                bytes = model.exportAffine();
+                bytes = uint8(nirs4all.command('stack-export-affine', library, text).n4mm);
                 assert(isequal(char(reshape(bytes(1:4),1,4)), "N4MM"));
             end
         end

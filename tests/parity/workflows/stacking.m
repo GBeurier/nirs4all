@@ -1,9 +1,5 @@
 addpath(getenv('NIRS4ALL_MATLAB'));
 query = jsondecode(fileread('query.json'));
-fitted = nirs4all.runPipeline(fileread('data.json'), fileread('stack.json'));
-fitted.export('octave-model.json');
-loaded = nirs4all.NativePipeline.load('octave-model.json');
-[~, receipt] = loaded.predict(query.x, 'sampleIds', query.sample_ids);
-file = fopen('octave-replay.json', 'w');
-fprintf(file, '%s', receipt);
-fclose(file);
+nirs4all.export(nirs4all.run('stack.json', 'data.json', 'saveArtifacts', false), 'octave-model.json');
+replay = nirs4all.predict(nirs4all.loadModel('octave-model.json'), query.x, 'sampleIds', query.sample_ids);
+file = fopen('octave-replay.json', 'w'); fprintf(file, '%s', nirs4all.nativeJSON(replay)); fclose(file);

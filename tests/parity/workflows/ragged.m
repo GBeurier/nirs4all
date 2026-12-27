@@ -1,67 +1,34 @@
-% The native transport keeps ragged arrays, missing targets and singleton axes.
 setenv('PATH', getenv('WORKSPACE_TEST_PATH'));
 addpath(getenv('NIRS4ALL_MATLAB'));
 assert(system('command -v python || command -v python3') ~= 0);
-
+% The native transport keeps ragged arrays, missing targets and singleton axes.
+library = getenv('N4M_LIBRARY_PATH'); read = @(name) strtrim(fileread(name));
+ask = @(command, runId, record) nirs4all.command(command, struct('methodsLibrary', library, 'runId', runId), record);
+fit = @(data, pipeline, runId) ask('native-multimodal-run', runId, sprintf('{"dataset":%s,"pipeline":%s,"source_policies":%s}', read(data), read(pipeline), read('policies.json')));
+write = @(name, value) nirs4all.internal.writeBytes(name, uint8(nirs4all.nativeJSON(value)));
 switch getenv('NIRS4ALL_RAGGED_ACTION')
     case 'fit'
-        policies = jsondecode(fileread('policies.json'));
-        model = nirs4all.runMultimodal(fileread('train.json'), ...
-            fileread('pipeline.json'), policies, 'runId', 'run:octave');
-        model.export('octave.json');
+        write('octave.json', fit('train.json', 'pipeline.json', 'run:octave'));
     case 'reopen'
-        records = {fileread('predict.json'), fileread('predict-fresh.json')};
-        labels = {'original', 'fresh'};
-        models = struct();
+        predict = @(model, data, runId) ask('native-multimodal-predict', runId, sprintf('{"model":%s,"dataset":%s}', read(model), read(data)));
         for producer = {'python', 'r', 'octave', 'node'}
-            host = producer{1};
-            model = nirs4all.NativeMultimodal.load(['selected-' host '.json']);
-            models.(host) = model;
-            for k = 1:numel(records)
-                [~, raw] = model.predict(records{k}, 'runId', ...
-                    ['run:octave:' host ':' labels{k}]);
-                file = fopen(['octave-from-' host '-' labels{k} '.json'], 'wb');
-                assert(file >= 0);
-                fprintf(file, '%s', raw);
-                assert(fclose(file) == 0);
+            host = producer{1}; model = ['selected-' host '.json'];
+            write(['octave-from-' host '-original.json'], predict(model, 'predict.json', ['run:octave:' host ':original']));
+            write(['octave-from-' host '-fresh.json'], predict(model, 'predict-fresh.json', ['run:octave:' host ':fresh']));
+            write(['retrained-octave-from-' host '.json'], ask('native-multimodal-retrain', ['run:retrain:octave:from:' host], ...
+                sprintf('{"model":%s,"dataset":%s}', read(model), read('train.json'))));
+        end
+        for item = jsondecode(read('scope-cases.json')).'
+            write(['scope-octave-' item{1} '.json'], fit(['scope-' item{1} '.json'], 'scope-pipeline.json', ['run:scope:octave:' item{1}]));
+            if strcmp(item{1}, 'target_refit')
+                write('refit-octave.json', predict('scope-octave-target_refit.json', 'predict-fresh.json', 'run:octave:refit:fresh'));
             end
         end
-        training = fileread('train.json');
-        for producer = fieldnames(models)'
-            host = producer{1};
-            model = models.(host);
-            retrained = model.retrain(training, ...
-                'runId', ['run:retrain:octave:from:' host]);
-            retrained.export(['retrained-octave-from-' host '.json']);
-        end
-        policies = jsondecode(fileread('policies.json'));
-        cases = jsondecode(fileread('scope-cases.json'));
-        for k = 1:numel(cases)
-            model = nirs4all.runMultimodal(fileread(['scope-' cases{k} '.json']), ...
-                fileread('scope-pipeline.json'), policies, 'runId', ['run:scope:octave:' cases{k}]);
-            model.export(['scope-octave-' cases{k} '.json']);
-            if strcmp(cases{k}, 'target_refit')
-                model = nirs4all.NativeMultimodal.load('scope-octave-target_refit.json');
-                [~, raw] = model.predict(records{2}, 'runId', 'run:octave:refit:fresh');
-                file = fopen('refit-octave.json', 'wb');
-                assert(file >= 0);
-                fprintf(file, '%s', raw);
-                assert(fclose(file) == 0);
-            end
-        end
-        refusals = jsondecode(fileread('scope-refusals.json'));
-        for k = 1:numel(refusals)
-            name = refusals{k};
-            try
-                nirs4all.runMultimodal(fileread(['scope-' name '.json']), ...
-                    fileread('scope-pipeline.json'), policies, 'runId', ['run:scope:octave:' name]);
-            catch err
-                file = fopen(['scope-octave-' name '.txt'], 'wb');
-                fwrite(file, err.message);
-                fclose(file);
-                continue;
-            end
-            error('Accepted invalid origin for %s', name);
+        for item = jsondecode(read('scope-refusals.json')).'
+            refusal = '';
+            try, fit(['scope-' item{1} '.json'], 'scope-pipeline.json', ['run:scope:octave:' item{1}]); catch err, refusal = err.message; end
+            if isempty(refusal), error('Accepted invalid origin for %s', item{1}); end
+            file = fopen(['scope-octave-' item{1} '.txt'], 'wb'); fwrite(file, refusal); fclose(file);
         end
     otherwise
         error('Expected NIRS4ALL_RAGGED_ACTION fit or reopen');
