@@ -77,9 +77,38 @@ def test_a_torch_stack_of_1_10_predicts_the_same_values() -> None:
     _assert_same(result.y_pred[:, None], _expected("1.10.0", "torch_late_fusion/y_pred"))
 
 
+def test_the_files_of_the_native_engine_of_1_10_predict_the_same_values() -> None:
+    rows, names = make.spectra(50, make.NEW), [f"new{at}" for at in range(make.NEW)]
+    result = nirs4all.predict(ROOT / "1.10.0" / "native_engine.n4a", rows, sample_ids=names)
+    _assert_same(result.y_pred, _expected("1.10.0", "native_engine/y_pred").ravel())
+    assert result.sample_ids == names
+    result = nirs4all.predict(ROOT / "1.10.0" / "canonical.n4a", {"record": make.record(rows, None, "predict"), "partition": "predict"})
+    _assert_same(result.y_pred, _expected("1.10.0", "canonical/y_pred").ravel())
+    assert result.sample_ids == [f"predict{at}" for at in range(make.NEW)]
+
+
+@pytest.mark.parametrize("name", ["preprocessing", "native_engine"])
+def test_a_session_of_a_1_10_archive_keeps_what_it_read(name: str, tmp_path: Path) -> None:
+    path = tmp_path / "model.n4a"
+    path.write_bytes((ROOT / "1.10.0" / f"{name}.n4a").read_bytes())
+    session = nirs4all.load_session(path)
+    path.write_bytes(b"another file")
+    rows = make.new_rows({})
+    _assert_same(session.predict(rows).y_pred, _expected("1.10.0", f"{name}/y_pred").ravel())
+    _assert_same(nirs4all.predict(session.save(tmp_path / "copy.n4a"), rows).y_pred, _expected("1.10.0", f"{name}/y_pred").ravel())
+    with pytest.raises(ValueError, match="not a model"):
+        nirs4all.load_session(path)
+
+
+def test_inspection_loads_no_object_of_a_1_10_archive(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("nirs4all.archive_1_10._Reader", None)
+    manifest = nirs4all.inspect_n4a(ROOT / "1.10.0" / "preprocessing.n4a")["readability"]["manifest"]
+    assert "host/bundle_manifest.json" in {member["path"] for member in manifest["members"]}
+
+
 def test_1_10_archives_predict_only() -> None:
     archive = ROOT / "1.10.0" / "preprocessing.n4a"
-    for call in (lambda: nirs4all.retrain(archive, make.RETRAIN_DATA), lambda: nirs4all.explain(archive, make.new_rows({})), lambda: nirs4all.load_session(archive)):
+    for call in (lambda: nirs4all.retrain(archive, make.RETRAIN_DATA), lambda: nirs4all.explain(archive, make.new_rows({})), lambda: nirs4all.load_session(archive).retrain(make.RETRAIN_DATA)):
         with pytest.raises(ValueError, match="nirs4all 1.11 or later"):
             call()
 

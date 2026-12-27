@@ -47,7 +47,7 @@ def _model_of_row(row: Mapping[str, Any]) -> NativePipeline:
 
 def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str, Any]) -> PredictResult:
     """Predict new rows. `options` are those of `nirs4all.predict`; an option that Core does not have is refused."""
-    _refuse(options)
+    refuse(options)
     given, names = _given(data)
     answer = model.predict(**given)
     (block,) = answer["outputs"][0]["predictions"]
@@ -137,13 +137,14 @@ def retrain(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
     A full training has folds and scores, and gives a `RunResult`. A transfer is one fit on all the rows, without
     scores, and gives the model.
     """
-    _refuse(options)
+    refuse(options)
     record = record_of(data)
     if mode == "full" and new_model is None and isinstance(model, NativePipeline):
         return RunResult(model.retrain(record))
     return retrain_model(model, record, mode, new_model, methods_library_path=methods_library(), host=PythonHost())
 
 
-def _refuse(options: Mapping[str, Any]) -> None:
+def refuse(options: Mapping[str, Any]) -> None:
+    """Refuse an option that nothing would read."""
     if asked := [name for name, value in options.items() if value not in (None, False)]:
         raise ValueError(f"A model of Core does not take the option `{asked[0]}`.")
