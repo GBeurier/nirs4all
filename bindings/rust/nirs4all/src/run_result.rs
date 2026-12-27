@@ -9,7 +9,7 @@ use dag_ml_core::{
     branch_name, joins_models, ClassificationProbabilityBlock, FoldId, GraphSpec, NodeId, NodeSpec,
     PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
     RegressionMetricReport, SampleRelationSet, ScoreReportKey, TrainingOutcome, VariantId,
-    GROUP_MODELS_METADATA_KEY, UNPREDICTED_ROWS,
+    GROUP_MODELS_METADATA_KEY, UNCOMPARED_ROWS, UNPREDICTED_ROWS,
 };
 use dag_ml_results::{
     NativePredictionRow, NativeResultsView, ScoreLink, ScoreLinks, ScorePurpose,
@@ -681,6 +681,9 @@ pub(crate) fn run_results(
     }
     if let Some(rows) = outcome.diagnostics.get(UNPREDICTED_ROWS) {
         manifest["run"][UNPREDICTED_ROWS] = rows.clone();
+    }
+    if outcome.diagnostics.contains_key(UNCOMPARED_ROWS) {
+        manifest["run"][UNCOMPARED_ROWS] = json!(true);
     }
     let members = std::iter::once(outcome).chain(facts.others);
     let failed = members.flat_map(|member| &member.test_rows_without_prediction);

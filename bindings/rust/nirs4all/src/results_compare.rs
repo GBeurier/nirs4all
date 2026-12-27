@@ -230,7 +230,7 @@ impl Comparison {
         }
         let units = units(first.0, &left);
         let scores = [(first.0, left), (second.0, right)].map(|(view, row)| {
-            let score = self.score(view, row, metric)?;
+            let score = score(view, row, self.aggregate.as_ref(), metric)?;
             score.ok_or_else(|| format!("a row has no `{metric}` on the common samples"))
         });
         let [left, right] = scores;
@@ -263,56 +263,56 @@ impl Comparison {
             "n_rows": common.len(), "n_units": units,
         }))
     }
+}
 
-    /// DAG-ML scores the row again.
-    fn score(
-        &self,
-        view: &NativeResultsView,
-        mut row: NativePredictionRow,
-        metric: &str,
-    ) -> Result<Option<f64>, String> {
-        // A run that scores independent units does it here too.
-        let units = &view.manifest["independent_units"];
-        let method = &units["policy"]["method"];
-        let method = match row.independent_units.take() {
-            Some(_) => RowReduction::deserialize(method).map_err(|error| error.to_string())?,
-            None => RowReduction::default(),
-        };
-        let ids = row.sample_ids.iter().flatten();
-        let unit = |id: &String| {
-            units["unit_by_sample"][id]
-                .as_str()
-                .unwrap_or(id)
-                .to_string()
-        };
-        let units = AggregationUnits {
-            by: "sample".into(),
-            unit_by_sample: ids.map(|id| (id.clone(), unit(id))).collect(),
-            method,
-            exclude_outliers: false,
-        };
-        let mut one = NativeResultsView {
-            manifest: view.manifest.clone(),
-            score_set: view.score_set.clone(),
-            predictions: vec![row],
-        };
-        let scored = match &self.aggregate {
-            Some(by) => by.view(&one)?,
-            None => {
-                one.aggregate(&units).map_err(|error| error.to_string())?;
-                one.add_further_scores();
-                one
-            }
-        };
-        let made = scored.predictions.iter().rev();
-        let mut made = made.filter(|row| row.aggregation.is_some());
-        let made = made.next().ok_or("the row has no score")?;
-        Ok(made.scores[&made.partition][metric].as_f64())
-    }
+/// DAG-ML scores the row again, one prediction for each sample with `aggregate`.
+pub(super) fn score(
+    view: &NativeResultsView,
+    mut row: NativePredictionRow,
+    aggregate: Option<&BySample>,
+    metric: &str,
+) -> Result<Option<f64>, String> {
+    // A run that scores independent units does it here too.
+    let units = &view.manifest["independent_units"];
+    let method = &units["policy"]["method"];
+    let method = match row.independent_units.take() {
+        Some(_) => RowReduction::deserialize(method).map_err(|error| error.to_string())?,
+        None => RowReduction::default(),
+    };
+    let ids = row.sample_ids.iter().flatten();
+    let unit = |id: &String| {
+        units["unit_by_sample"][id]
+            .as_str()
+            .unwrap_or(id)
+            .to_string()
+    };
+    let units = AggregationUnits {
+        by: "sample".into(),
+        unit_by_sample: ids.map(|id| (id.clone(), unit(id))).collect(),
+        method,
+        exclude_outliers: false,
+    };
+    let mut one = NativeResultsView {
+        manifest: view.manifest.clone(),
+        score_set: view.score_set.clone(),
+        predictions: vec![row],
+    };
+    let scored = match aggregate {
+        Some(by) => by.view(&one)?,
+        None => {
+            one.aggregate(&units).map_err(|error| error.to_string())?;
+            one.add_further_scores();
+            one
+        }
+    };
+    let made = scored.predictions.iter().rev();
+    let mut made = made.filter(|row| row.aggregation.is_some());
+    let made = made.next().ok_or("the row has no score")?;
+    Ok(made.scores[&made.partition][metric].as_f64())
 }
 
 /// The row with these samples only.
-fn cut(row: &NativePredictionRow, common: &BTreeSet<&String>) -> NativePredictionRow {
+pub(super) fn cut(row: &NativePredictionRow, common: &BTreeSet<&String>) -> NativePredictionRow {
     let ids = row.sample_ids.iter().flatten();
     let kept = Vec::from_iter(ids.map(|id| common.contains(id)));
     fn keep<T: Clone>(values: &[T], kept: &[bool]) -> Vec<T> {
