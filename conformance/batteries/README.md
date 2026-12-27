@@ -93,12 +93,12 @@ from the fixture unless the node is a splitter.
 | `augmenter` | training-only augmentation, downstream | One child per training row, in the training rows of a fold only when its parent is there. See below |
 | `splitter` | node, downstream | The folds of the pipeline equal the direct folds, by sample ID |
 
-An SDK draws augmented rows either once on all training rows, before the folds,
-or once per fold. State which in `augmentation_scope` and compose the reference
-the same way. If the SDK draws before the folds, also check that a child does
-not depend on the other rows: change some rows, and the children of the
-unchanged rows must stay the same. If the SDK stores features as float32, round
-the children of the reference to float32 as well.
+Core makes the augmented rows from the training rows of each fit, after the
+original rows. A step with `augmentation_policy` calls the node once, with the
+seed of the case. `sample_augmentation` calls it for each row, with a seed that
+comes from the name of the row, or once with `variation_scope: batch` and for a
+node that reads several rows. State the form in `augmentation_scope` and compose
+the reference the same way.
 
 Compare for every case:
 
@@ -119,7 +119,7 @@ entry with its cause in `hosts/<host>.json`.
 {
   "schema": "nirs4all.node-battery-host.v0",
   "host": "python",
-  "augmentation_scope": "once, before the folds",
+  "augmentation_scope": "training rows of each fold",
   "refusals": {
     "<case id>": {"stage": "pipeline", "message": "<exact substring>", "kind": "scope", "reason": "<one sentence>"}
   },
@@ -133,7 +133,7 @@ entry with its cause in `hosts/<host>.json`.
 ```
 
 The two forms of a `multi_source` case have the keys `<case id>@sources` and
-`<case id>@blocks`. An augmenter without a `variation_scope` parameter also runs
+`<case id>@blocks`. An augmenter that Python calls for each row also runs
 with one call for all rows; that case has the key `<case id>@batch`. A tolerance for a whole role has the key `role:<role>`.
 
 `hosts/r.json` gives a list of refusals for each case, and names the stages of the
