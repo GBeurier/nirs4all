@@ -21,6 +21,8 @@ to change. No other engine tries it.
 | A run that was killed: its finished models were in the workspace | `run(..., checkpoint="run.checkpoint")` keeps each finished fold. The same call goes on after a stop. The workspace gets the run when it ends |
 | `n_jobs` in `finetune_params` or `tuning` | `run(..., n_jobs=4)`: the folds run at the same time, and the trials follow each other |
 | `"engine": "native"`, `"methods"` or `"libn4m"` in `finetune_params` | `"engine": "n4m"`, which is the default |
+| `model.alpha` in the `space` of `tuning`, for the model inside a `MultimodalRegressor` | `model__alpha`. `model.alpha` names a parameter of the `MultimodalRegressor` itself, and is refused |
+| `tuning` over a choice between one model and a stack | `tuning` needs one model in each choice. Give each model its own search: `{"_or_": [[{"merge": {"sources": "concat"}}, {"model": Ridge(), "finetune_params": {...}}], [{"branch": {"by_source": True, "steps": [{"model": Ridge(), "finetune_params": {...}}]}}, {"merge": "predictions"}, {"model": Ridge()}]]}` |
 | `tuning` in `run` with `finetune_params` in the recipe | One of them. `tuning` searches the parameters of all the steps: `"space": {"scale__with_std": [True, False], "model__alpha": [0.1, 1.0]}` for the steps `("scale", StandardScaler())` and `("model", Ridge())` |
 | `PipelineRunner`, `PipelineOrchestrator`, `PipelineConfigs`, `nirs4all.pipeline` | `nirs4all.run(recipe, dataset)` |
 | `register_controller`, `OperatorController`, `nirs4all.controllers` | A class with `fit` and `transform` or `predict`: see {doc}`/developer/architecture` |
@@ -159,9 +161,11 @@ another order.
 | `result.best_final` | `result.final` |
 | `result.get("best_rmse")` and other uses of a result as a mapping | The attribute: `result.best_rmse`. A row such as `result.best` is still a mapping |
 | `result.per_dataset["corn"]["run_predictions"]` | `result.per_dataset["corn"]` is a result, with `top`, `best` and `predictions` |
-| `result.models["Ridge"].cv_score`, `.cv_entry`, `.final_entry` | `result.models["Ridge"]["cv_score"]`, `["cv_entry"]`, `["final_entry"]` |
+| `result.models["Ridge"].cv_score`, `.cv_entry`, `.final_entry` | `result.models["Ridge"]["cv_score"]`, `["cv_entry"]`, `["final_entry"]`. The name is the key: `for name, entry in result.models.items()`. The class `ModelRefitResult` is gone |
+| `result.models` was empty with `refit=False` | It has each model of the cross-validation. `entry["final_entry"] is None` says that no final model was trained |
 | `RunResult(predictions, per_dataset)` | `nirs4all.run` makes it. `RunResult(pipeline)` takes a run of `nirs4all_core.run_pipeline`, or a list of them |
 | The partition `prediction` in the workspace: the predictions of the rows without a target | Ask for them: `nirs4all.predict(result, X[np.isnan(y)])` |
+| `result.per_dataset["corn"]["target_missing"]`: the rows without a target | `np.flatnonzero(np.isnan(y))`. `result.warnings` gives their number |
 | `result.tuning_result`, `tuning_id` | `result.searches`: one mapping for each search, with its `trials` |
 | `result.export(path, source=row)` with the row of a base model of a stack | The same call. The file keeps the complete recipe, and answers with this base model |
 | `predict(row, X)` or `export(path, source=row)` with the row of one fold of several (`fold0`), which gave the final model | The row `final` or `avg` of this pipeline, as `result.cv_best`: `nirs4all.predict(result.cv_best, X)`. The row of one fold is refused, since a run keeps no model of a single fold |
@@ -201,6 +205,13 @@ another order.
 | `save_workspace_predict_result`, `load_workspace_predict_result(s)` | `prediction.to_dataframe().to_csv(path)`, then `pandas.read_csv(path)`. The workspace keeps the predictions of its runs: `open_workspace(path).predictions()` |
 | `save_workspace_tuning_result`, `load_workspace_tuning_result` | Each run of a workspace keeps its searches: `open_workspace(path).experiment(run_id).view["manifest"]["run"]["searches"]`, the same list as `result.searches` |
 | `result.top(5)` had the final models among its rows | The average of the folds for each candidate. `result.top(5, score_scope="refit")` ranks the final models, by their score on the test rows. For their validation score, `sorted(result.filter(fold_id="final"), key=lambda row: row["val_score"])` |
+| `config_name` of the final model ended with `_refit` | `row["fold_id"] == "final"`. `config_name` is the `variant_id`, the same for the folds and the final model of a variant |
+| `query_aggregated_predictions()` of the store, with `model_class` in each row | `result.filter()` or `result.report()`: `model_name` is the name of the model, and `row["params"]["method_id"]` its class, as `python:sklearn.linear_model.Ridge` |
+| `best_params` of a variant of `_grid_` or `_or_` in the store | `row["params"]`, such as `{"alpha": 2, ...}`. `best_params` has what a search chose |
+| `query_top_aggregated_predictions(metric="rmse")` ranked by the mean of the errors of the folds | `result.top()` ranks by the error of all the validation rows together, which can give another order. For the mean of the folds: `sorted(result.report(), key=lambda row: row["cv_fold_mean"])` |
+| A `UserWarning` for a ranking of errors over several datasets | `result.top(1)[0].get("rank_notice")` is the text, or `None`. `result.top(1, group_by=["dataset"])` ranks inside each dataset |
+| `row["preprocessings"] == "SNV"` for `roles.SNV()` | `"snv"`, the name of the method of n4m |
+| `filter_predictions(partition="val")` had the outer folds of a stack | The rows of the inner folds are there too, as `fold0.inner.fold1`. For the outer ones: `[row for row in rows if ".inner." not in row["fold_id"]]` |
 | `best_params` on the rows of the final model only | The row of each fold has the parameters of its own search too. `result.final["best_params"]` has those of the final model |
 | `top(..., by_repetition="plot")` with an unknown column gave a warning | An error that names the columns of the metadata |
 | Two models one after the other in a recipe were two runs of a workspace | One run. `open_workspace(path).predictions(run_id).filter_predictions(model_name="second")` has the rows of one model |
@@ -534,6 +545,7 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | `mode` beside `feature_augmentation`, and other keys that a step does not read | `action`: `{"feature_augmentation": [...], "action": "add"}`. Remove a key without effect |
 | Two operators in one step, such as `{"y_processing": ..., "exclude": ...}`: only one ran | One step for each |
 | `aggregate_method: "median"` for classes | `"vote"`, or `"mean"` for the mean of the probabilities |
+| Complex numbers in `X` or `y`: the imaginary parts were dropped | Give real numbers, as `np.abs(X)`, or both parts as columns: `np.hstack([X.real, X.imag])` |
 | Regression targets written `1,234.5` or `1234,5` | Write `1234.5` |
 | Classes that are whole numbers above 2**53, such as 9007199254740993 | Write them as text: `y.astype(str)`. The predictions have the same texts |
 | `exclude` with a filter that flags every training row: one row stayed | Choose another threshold. A model needs rows |
@@ -762,7 +774,8 @@ A file written by `result.export` of 1.10 predicts the same values in 1.11. It o
 recipe with 1.11. The files of `engine="native"` are read too. One that was trained on an IO record predicts a partition
 of a record: `predict("model.n4a", {"record": "record.json", "partition": "test"})`. `load_session` opens all these files to
 predict. The objects of scikit-learn or Torch in a file need the versions of these packages that wrote it: another version of scikit-learn
-gives a warning, and can fail. Three kinds are refused, with a message: means of classifiers, AOM models other than
+gives a warning, and can fail. A file of a version before 1.10 is refused, and its message names the version that wrote it: predict with this one, or train again.
+Three kinds of 1.10 are refused, with a message: means of classifiers, AOM models other than
 `AOMPLSRegressor`, `POPPLSRegressor` and `AOMPLSAomlibRegressor`, and what `retrain` wrote for a model of `engine="native"`. Predict with 1.10, or train again. A model trained by
 one of the errors above keeps that error: train it again.
 
