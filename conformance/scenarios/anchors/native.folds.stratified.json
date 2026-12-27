@@ -1,0 +1,118 @@
+{
+ "provenance": {
+  "kind": "independent-reference",
+  "source": "tools/derive_fold_scenarios.py: StratifiedKFold, PLSSVD and NumPy",
+  "numpy": "2.4.6",
+  "scikit_learn": "1.9.1"
+ },
+ "names": [
+  "Avoine",
+  "bl\u00e9",
+  "orge",
+  "\u00e9peautre"
+ ],
+ "selection": {
+  "ranked_scores": [
+   0.5833333333333333
+  ]
+ },
+ "other_scores": {
+  "kfold": 0.2777777777777778
+ },
+ "oof": {
+  "nir-07": 3.0,
+  "nir-30": 2.0,
+  "nir-13": 2.0,
+  "nir-36": 2.0,
+  "nir-19": 2.0,
+  "nir-25": 2.0,
+  "nir-08": 2.0,
+  "nir-37": 3.0,
+  "nir-20": 3.0,
+  "nir-26": 0.0,
+  "nir-09": 0.0,
+  "nir-32": 1.0,
+  "nir-31": 3.0,
+  "nir-14": 3.0,
+  "nir-03": 1.0,
+  "nir-15": 1.0,
+  "nir-21": 1.0,
+  "nir-04": 1.0,
+  "nir-16": 1.0,
+  "nir-39": 1.0,
+  "nir-34": 0.0,
+  "nir-06": 2.0,
+  "nir-29": 2.0,
+  "nir-12": 2.0,
+  "nir-27": 1.0,
+  "nir-10": 1.0,
+  "nir-33": 1.0,
+  "nir-22": 1.0,
+  "nir-05": 1.0,
+  "nir-28": 0.0,
+  "nir-17": 3.0,
+  "nir-00": 3.0,
+  "nir-23": 2.0,
+  "nir-35": 2.0,
+  "nir-18": 2.0,
+  "nir-01": 2.0
+ },
+ "folds": [
+  [
+   "nir-07",
+   "nir-30",
+   "nir-13",
+   "nir-36",
+   "nir-19",
+   "nir-25",
+   "nir-08",
+   "nir-37",
+   "nir-20",
+   "nir-26",
+   "nir-09",
+   "nir-32"
+  ],
+  [
+   "nir-31",
+   "nir-14",
+   "nir-03",
+   "nir-15",
+   "nir-21",
+   "nir-04",
+   "nir-16",
+   "nir-39",
+   "nir-34",
+   "nir-06",
+   "nir-29",
+   "nir-12"
+  ],
+  [
+   "nir-27",
+   "nir-10",
+   "nir-33",
+   "nir-22",
+   "nir-05",
+   "nir-28",
+   "nir-17",
+   "nir-00",
+   "nir-23",
+   "nir-35",
+   "nir-18",
+   "nir-01"
+  ]
+ ],
+ "replay": {
+  "sample_ids": [
+   "nir-17",
+   "nir-02",
+   "nir-13",
+   "unseen"
+  ],
+  "values": [
+   3.0,
+   2.0,
+   2.0,
+   0.0
+  ]
+ }
+}

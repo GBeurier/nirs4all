@@ -41,6 +41,15 @@
 | `upstreams`, `requireUpstream`, `upstream`, `importUpstream`, `loadPortableStack`, `formats`, `io`, `datasets`, `methods`, `dagMl`, `dagMlData` and their `load` functions | `upstreams` and `loadDagMlWasm`, `loadDagMlDataWasm`, `loadDataIoWasm`, `loadDatasetsWasm`, `loadMethodsWasm` in JavaScript, or an `import` of the package. Octave has none: `+dagml` and `+n4m` are packages of their own |
 | the other functions of `+nirs4all`, as `nativeCli`, `workflowCli`, `matrixJSON` | none: they were parts of the functions above |
 
+- A recipe names the usual folds by a word: `{"split": "kfold", "params": {"n_splits": 5}}`. The words are
+  `kfold`, `stratified_kfold`, `group_kfold`, `leave_one_out`, `leave_one_group_out` and `shuffle_split`. They need
+  no library and work in every language. See `docs/datasets_and_folds.md`.
+- The command `dataset-read` gives the dataset of a run from a file, a folder, a configuration, or the
+  arrays of a host with what it says about their rows.
+- `pipeline-run` takes `--trials stderr`, which writes the finished trials of a search after each new one, and
+  `--stop FILE`, which stops the run when this file exists.
+- The end to end scripts `consume_repository_descriptor.py` and `run_multimodal_roundtrip.py` no longer
+  run R: the scenarios `portable.*` compare R with the other languages.
 - The execution profiles name the functions of the R SDK 0.12, which calls the command line for
   everything. `generate_capability_profiles.py` no longer writes a file in `nirs4all-r`, and its options
   `--r-root`, `--no-r` and `--require-r` are gone.

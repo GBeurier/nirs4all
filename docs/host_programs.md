@@ -47,7 +47,7 @@ the call. The command line has no such host, so write `python:` there.
 | Language | Name | Operators |
 | --- | --- | --- |
 | `python:` | `sklearn.linear_model.Ridge` | the classes that the Python SDK runs |
-| `r:` | `mixOmics::pls` | the models in the help of `nirs4all_host()`, and each function of a package that returns a `nirs4all_controller()` |
+| `r:` | `mixOmics::pls` | the models in the help of `nirs4all_host()`, and each function of a package that returns a `nirs4all_controller()`: a model, a transformation, a filter or folds |
 | `octave:` | `mymodel` | a function without arguments that returns a `nirs4all.controller(...)`. `rand` and `randn` start from the seed of the step |
 | `javascript:` | `./models.js#ridge` | a `controller({fit, predict})`. `Math.random` takes no seed: make the random numbers from `info.seed`, the fourth argument of `fit` |
 
@@ -86,6 +86,8 @@ wavenumbers are in `nm`).
 | `describe` | `operator`: `roles`, `capabilities`, `inputs`, `params`, `library`; `null` for an unknown one. With a role in the task, the program also checks `params` |
 | `fit` | `handle`; `classes` for a classifier; `seeded`, the parameters that received the seed; `components`, `{"model", "asked", "found"}`, for a PLS whose rows have fewer components than it was asked for |
 | `predict`, `transform`, `predict_proba` | `shape` and a block of numbers |
+| `split` | `folds`: `{"train": [...], "validation": [...]}` for each fold, with the numbers of the rows from 0; `seeded` |
+| `mask` | `shape` and a block with 1 for each row that a filter keeps and 0 for the others. A filter whose `inputs` have `"x": "none"`, `"y": "none"` and `"metadata": "required"` receives no spectra, and its rows leave the run before the folds |
 | `export` | a block: the bytes of the fitted model |
 | `load` | as `fit`, from the bytes of `export` |
 | `release` | nothing; the model of this `handle` is not needed any more |

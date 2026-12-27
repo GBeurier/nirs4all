@@ -1,0 +1,97 @@
+# Datasets and folds in every language
+
+## Read a dataset
+
+One request gives the dataset of a run, whatever the language. IO has the rules, and Core has the
+command `dataset-read`.
+
+```sh
+nirs4all-core-archive dataset-read --input request.json --output dataset.json
+```
+
+The request has `input` or `matrices`:
+
+```json
+{"input": "wheat.csv", "target": "protein"}
+```
+
+```json
+{
+  "matrices": [[[0.1, 0.2], [0.3, null], [0.2, 0.4], [0.5, 0.1]]],
+  "rows": {
+    "sources": [{"name": "nir", "headers": ["1100", "1102"]}],
+    "targets": [[9.1, 9.4, 10.2, 8.8]],
+    "metadata": {"plot": ["a", "a", "b", "b"]},
+    "groups": "plot",
+    "partitions": ["train", "train", "train", "test"]
+  }
+}
+```
+
+| Field | What it is |
+| --- | --- |
+| `input` | The path of a table, of a file of an instrument, of a folder, or of a configuration in YAML or JSON; a list of paths; or the configuration itself, as `{"train_x": "X.csv", "train_y": "y.csv"}` |
+| `target` | The column of the target, when `input` is one table |
+| `base_dir` | The folder of the relative paths of a configuration |
+| `matrices` | One matrix for each source, row after row. `null` is a missing value |
+| `rows` | What you say about the rows: `name`, `sources` (`name`, `headers`, `unit`), `sample_ids`, `targets` (one list for each column), `target_names`, `task_type`, `metadata`, `groups` (a column name, or one value for each row), `repetition`, `independent_unit_ids`, `partitions`, `folds` and `aggregate`. With `input`, they replace what the files say |
+| `operands` | The other inputs of the steps, by name |
+
+The answer has `dataset`, a record that every command reads, and beside it the members of a run:
+`folds`, `repetition`, `aggregate`, `row_numbers` and `operands`. `summary` counts the rows, and
+`warnings` says what the reading left out. `--record record.json` writes the record in its own file.
+
+## Name the folds in a recipe
+
+A recipe names the usual folds by a word. They need no library: DAG-ML makes them.
+
+| Word | Folds | Options with their default |
+| --- | --- | --- |
+| `kfold` | Parts of the same size, one after the other | `n_splits` 5, `shuffle` false, `n_repeats` 1, `random_state` |
+| `stratified_kfold` | Parts that have the shares of the classes | the same |
+| `group_kfold` | Whole groups, in parts of about the same number of rows | `n_splits` 5 |
+| `leave_one_out` | One sample in each | |
+| `leave_one_group_out` | One group in each | |
+| `shuffle_split` | Random splits | `n_splits` 10, `test_size` 0.1, `random_state` |
+
+- Every word keeps the rows of a group together: the groups of the dataset, or those of `group_by`
+  beside `split`. The repetitions of a sample stay together too.
+- `group_kfold` and `leave_one_group_out` need groups, and `stratified_kfold` needs classes. They refuse a
+  dataset without them.
+- Without `shuffle`, the folds are those of scikit-learn on the same rows. With `shuffle`, or for
+  `shuffle_split`, the seed is `random_state`, or else the one of the run, and the result records it.
+- A splitter of a library stays available: `{"split": {"class": "n4m:splitters.spxy_fold", "params":
+  {"n_splits": 5}}}`.
+
+The same recipe in each language:
+
+```yaml
+pipeline:
+  - {split: kfold, params: {n_splits: 5, shuffle: true}, group_by: plot}
+  - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 5}}}
+```
+
+```python
+nirs4all.run([{"split": "kfold", "params": {"n_splits": 5, "shuffle": True}, "group_by": "plot"},
+              {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 5}}}], data)
+```
+
+```r
+nirs4all_run(list(list(split = "kfold", params = list(n_splits = 5, shuffle = TRUE), group_by = "plot"),
+                  list(model = nirs4all_operator("n4m:models.pls.pls_regression", n_components = 5))), data)
+```
+
+```octave
+pls = struct('class', 'n4m:models.pls.pls_regression', 'params', struct('n_components', 5));
+folds = struct('split', 'kfold', 'params', struct('n_splits', 5, 'shuffle', true), 'group_by', 'plot');
+recipe = struct('schema', 'dag-ml.pipeline-dsl.v1', 'dsl', struct('pipeline', {{folds, struct('model', pls)}}));
+model = nirs4all.runPipeline(data, recipe);
+```
+
+```javascript
+const recipe = { schema: 'dag-ml.pipeline-dsl.v1', dsl: { pipeline: [
+  { split: 'kfold', params: { n_splits: 5, shuffle: true }, group_by: 'plot' },
+  { model: { class: 'n4m:models.pls.pls_regression', params: { n_components: 5 } } },
+] } };
+const model = await runPipeline(data, recipe);
+```

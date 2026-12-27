@@ -163,7 +163,11 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
 ];
 
 /// Commands of the other modules that a person uses too.
-const OTHERS: [(&str, &str); 23] = [
+const OTHERS: &[(&str, &str)] = &[
+    (
+        "dataset-read",
+        "Read files, a folder, a configuration or arrays as the dataset of a run",
+    ),
     ("pipeline-run", "Run a recipe on a dataset"),
     ("pipeline-predict", "Predict with the record of a run"),
     ("pipeline-retrain", "Fit the recipe of a run on new data"),

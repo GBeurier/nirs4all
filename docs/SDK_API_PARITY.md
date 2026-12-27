@@ -64,7 +64,7 @@ Limits of the shared functions:
 | Read the `.n4a` file of a run or of one fit | `core.load_model` | `nirs4all_load_model` | `loadModel` | `loadModel` |
 | Know whether a run trained on a dataset | `core.NativePipeline.trained_on` | `nirs4all_trained_on` | `trainedOn` | `trainedOn` |
 | Find the columns that hold the bands of the training | `core.training_columns` | `nirs4all_training_columns` | `trainingColumns` | `trainingColumns` |
-| Say what each variant of a recipe changes from the first one | `core.generator.describe_variants` | — | `expandRecipe(..., 'changes', true)` | `expandRecipe(recipe, { changes: true })` |
+| Say what each variant of a recipe changes from the first one | `core.generator.describe_variants` | `nirs4all_expand_recipe` with `changes = TRUE` | `expandRecipe(..., 'changes', true)` | `expandRecipe(recipe, { changes: true })` |
 | List the recipes that a recipe with generators stands for | `core.generator.expand_spec` | `nirs4all_expand_recipe` | `expandRecipe` | `expandRecipe` |
 | List the words of the recipe language | `core.generator.recipe_keywords` | `nirs4all_get_keyword_registry` | `getKeywordRegistry` | `getKeywordRegistry` |
 
@@ -89,7 +89,7 @@ Limits of the shared functions:
 | Predict with the result of `run_pipeline` | `core.NativePipeline.predict` | `nirs4all_predict` | `predict` | `predict` |
 | Retrain a complete recipe on new data | `nirs4all.retrain`, `core.retrain` | `nirs4all_retrain` | `retrain` | `retrain` |
 | Keep the fitted preprocessing and fit the model on new data | `core.transfer`, `nirs4all.retrain` with `mode="transfer"` | `nirs4all_retrain` with `mode = "transfer"` | `retrain` with `'mode', 'transfer'` | `retrain` with `mode: 'transfer'` |
-| Fine-tune a fitted model | `nirs4all.retrain` with `mode="finetune"` | — | — | — |
+| Fine-tune a fitted model | `nirs4all.retrain` with `mode="finetune"` | No model of R goes on with the weights of a fitted one | — | — |
 
 ## Tune
 
@@ -144,7 +144,7 @@ its intervals is marked `invalidated`: the coverage is then a measure, not a pro
 
 | Task | Python | R | MATLAB/Octave | JavaScript |
 | --- | --- | --- | --- | --- |
-| New rows after the fitted steps of a pipeline or an archive (command `pipeline-transform`) | `nirs4all.transform`, `core.NativePipeline.transform` | — | `transform` | `transform` |
+| New rows after the fitted steps of a pipeline or an archive (command `pipeline-transform`) | `nirs4all.transform`, `core.NativePipeline.transform` | `nirs4all_transform` | `transform` | `transform` |
 | SHAP values of the predictions of a pipeline or an archive (command `pipeline-explain`) | `nirs4all.explain`, `core.NativePipeline.explain` | `nirs4all_explain` | `explain` | `explain` in Node.js |
 | Linear SHAP values from the coefficients of a model (`diagnostics.explain.linear_shap`) | `nirs4all.explain` | `nirs4all_command("numerical-procedure-run", ...)` | `command('numerical-procedure-run', ...)` | `command('numerical-procedure-run', ...)` |
 
@@ -159,9 +159,9 @@ models. They are not connected to the `nirs4all` package.
 | Train and write a standard `.n4a` file | `core.produce_n4a_native` | `nirs4all_command("n4a-produce", ...)` | `command('n4a-produce', ...)` | `produceN4aNative` |
 | Predict from it | `core.predict_n4a_native` | `nirs4all_command("n4a-predict", ...)` | `command('n4a-predict', ...)` | `predictN4aNative` |
 | Retrain from it | `core.retrain_n4a_native` | `nirs4all_command("n4a-retrain", ...)` | `command('n4a-retrain', ...)` | `retrainN4aNative` |
-| Export a trained pipeline with models of the language | `core.RunResult.export` | `nirs4all_export` | — | — |
-| Write a linear model in ONNX | `nirs4all.export_onnx_linear` | — | — | `writeOnnxLinear`, from an ONNX graph that you supply |
-| Predict from that ONNX model | `core.predict_onnx_linear` | — | — | `predictOnnxLinear` |
+| Export a trained pipeline with models of the language | `core.RunResult.export` | `nirs4all_export` | `export` | `export` in Node.js |
+| Write a linear model in ONNX | `nirs4all.export_onnx_linear` | None: it converts the models of scikit-learn. `nirs4all_export` writes the `.n4a` file of a run | — | `writeOnnxLinear`, from an ONNX graph that you supply |
+| Predict from that ONNX model | `core.predict_onnx_linear` | None: R has no ONNX Runtime of its own | — | `predictOnnxLinear` |
 
 There are two kinds of `.n4a` files. Open each one with the functions of its row:
 
