@@ -3,6 +3,7 @@
 ## [0.11.0] - Unreleased
 
 - The rows of a residual model have the name that the user gave it. They had the identifier of a node.
+- Python: a splitter of your own with `split(X, y=None)` alone runs in a recipe, without `get_n_splits` and `groups`.
 - **The repeated scans that a dataset declares are one unit of a calibration**, in the four languages: `repetition` is the
   default `unit` of `calibrate` and of the `calibration` of `robustness`. Only Python had this rule. The
   `independent_unit_ids` of the dataset come first. When the dataset holds all the training rows, Core also knows the

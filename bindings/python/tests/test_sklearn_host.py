@@ -188,6 +188,31 @@ def test_a_splitter_of_scikit_learn_gives_the_folds():
         run_pipeline(record, [GroupKFold(3), Ridge()], host=SklearnHost())
 
 
+class ByFirstBand:
+    """A splitter of the user, without `get_n_splits` and without `groups`."""
+
+    seen = []
+
+    def split(self, X, y=None):
+        self.seen.append(np.array(X))
+        order = np.argsort(X[:, 0])
+        for held in np.array_split(order, 3):
+            yield np.setdiff1d(order, held), held
+
+
+def test_a_splitter_needs_the_method_split_only():
+    """It reads the steps before it, and not those after it."""
+    record = json.loads(json.dumps(RECORD))
+    record["fold_ids"] = [None] * 14
+    ByFirstBand.seen.clear()
+    result = run_pipeline(record, [StandardScaler(), ByFirstBand(), PCA(2), Ridge()], host=SklearnHost())
+    scaled, = ByFirstBand.seen
+    np.testing.assert_allclose(scaled, StandardScaler().fit_transform(X[:12]), atol=1e-12)
+    folds = list(ByFirstBand().split(scaled))
+    np.testing.assert_allclose(held_out(result), by_hand(lambda: make_pipeline(StandardScaler(), PCA(2), Ridge()), folds), rtol=0, atol=1e-9)
+    assert not SklearnHost().owns("a text has a method split too")
+
+
 def test_a_splitter_that_reads_no_feature_can_follow_the_scaler():
     data = json.loads(json.dumps(RECORD))
     data["fold_ids"] = [None] * len(data["fold_ids"])

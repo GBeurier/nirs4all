@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import warnings
 from collections.abc import Callable, Mapping
 from enum import Enum
@@ -53,7 +54,7 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
         return value
     if _is_n4m(value):
         return n4m_reference(value)
-    if hasattr(value, "test_fold") and _is_splitter(value) and not isinstance(value, type):  # `PredefinedSplit` holds its folds.
+    if hasattr(value, "test_fold") and is_splitter(value) and not isinstance(value, type):  # `PredefinedSplit` holds its folds.
         return {"folds": [{"train": train.tolist(), "val": held_out.tolist()} for train, held_out in value.split()]}
     return reference(value, role="transformer") if _transforms and _is_both(value) else reference(value)
 
@@ -223,8 +224,10 @@ def _is_model(operator: Any) -> bool:
     return hasattr(operator, "predict") and (_is_n4m(operator) or hasattr(operator, "fit"))
 
 
-def _is_splitter(operator: Any) -> bool:
-    return hasattr(operator, "split") and hasattr(operator, "get_n_splits")
+def is_splitter(operator: Any) -> bool:
+    """Whether an object or a class makes folds. A method `split` written in Python is enough; a text has one too."""
+    split = getattr(operator if isinstance(operator, type) else type(operator), "split", None)
+    return hasattr(operator, "split") and (hasattr(operator, "get_n_splits") or inspect.isfunction(split))
 
 
 def _imported(name: str) -> Any:
