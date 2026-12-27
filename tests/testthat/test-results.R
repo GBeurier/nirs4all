@@ -40,6 +40,8 @@ test_that("each final model predicts, and its record and its archive predict the
   expect_warning(same(values(nirs4all_predict(best, X, ids)), wanted$predict$best), bands)
   second <- nirs4all_model(runs, rows[[2L]])
   same(values(nirs4all_predict(second, text("new"))), wanted$predict$second)
+  fold <- nirs4all_results(runs, "query", filters = list(partition = "val", fold_id = "fold0"))[[1L]]
+  expect_error(nirs4all_model(runs, fold), "no model of a single fold")
   for (suffix in c(".json", ".n4a")) {
     file <- tempfile(fileext = suffix)
     nirs4all_export(best, file)
