@@ -30,7 +30,7 @@
   kinds <- list(transformation = changes, filter = "sample_filter", splitter = "splitter")
   describe <- function(roles, params = list(), open = FALSE, stateless = FALSE) list(
     roles = as.list(roles), capabilities = as.list(c(if (open) "open_params", if (stateless) "stateless")),
-    inputs = .nirs4all_host_inputs(roles, made), params = params, library = paste(package, utils::packageVersion(package)))
+    inputs = .nirs4all_host_inputs(roles, made), columns = made$columns, params = params, library = paste(package, utils::packageVersion(package)))
   if (operator %in% .nirs4all_saved) {
     kind <- names(.nirs4all_saved)[.nirs4all_saved == operator]
     roles <- if (kind != "model") kinds[[kind]] else if (is.null(made)) both else roles_of(made$task)

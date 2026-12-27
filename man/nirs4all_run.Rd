@@ -45,7 +45,7 @@ one, that you set with \code{\link[=nirs4all_set_active_workspace]{nirs4all_set_
 \code{result$run$random_state} has it, and the model file too.}
 
 \item{refit}{\code{TRUE} trains the final model on all the training rows, \code{list(top_k = 3)} one for each of the three best variants,
-and \code{FALSE} none.}
+and \code{FALSE} none. By default what the recipe says, or \code{TRUE}.}
 
 \item{selection}{The score of the validation rows that chooses the variant, as \code{list(metric = "r2")}. By default
 \code{rmse}, or \code{balanced_accuracy} for classes.}
