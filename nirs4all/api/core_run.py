@@ -45,7 +45,7 @@ def run_on_core(
     *,
     name: str = "",
     random_state: int | None = None,
-    refit: Any = True,
+    refit: Any = None,
     charts: bool = True,
     visible: bool = False,
     workspace: Path | None = None,
@@ -59,7 +59,7 @@ def run_on_core(
             folder with the scores, the predictions and the model of each run.
         name: The name of the recipes.
         random_state: The seed of the runs.
-        refit: `True`, `False`, or what the final models are, as `{"top_k": 3}`.
+        refit: `True`, `False`, or what the final models are, as `{"top_k": 3}`. None: what the recipe says, or `True`.
         charts: Whether the chart steps draw. Their pictures go to `charts/` of the workspace.
         visible: Whether they also open a window.
         workspace: The folder that keeps the runs.
@@ -69,7 +69,7 @@ def run_on_core(
     """
     options = dict(options or {})
     tuning, results_path = options.pop("tuning", None), options.pop("results_path", None)
-    beside = {"name": name, "random_state": random_state, "refit": refit or False, "selection": options.pop("selection", None)}
+    beside = {"name": name, "random_state": random_state, "refit": refit, "selection": options.pop("selection", None)}
     computing = {key: options.pop(key, None) for key in ("n_jobs", "checkpoint", "progress")}
     if asked := [option for option, value in options.items() if value is not None]:
         raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run`.")
