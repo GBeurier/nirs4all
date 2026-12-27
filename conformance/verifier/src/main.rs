@@ -647,6 +647,22 @@ fn check_scores(outcome: &Value, data: &Value, labels: &Labels, spec: &Value, ch
     }
 }
 
+/// The record that the host read from files has the rows of `data`, bit for bit.
+fn check_dataset(read: &Value, data: &Value, checks: &mut Checks) {
+    let (read, data) = (&read["dataset"], &data["dataset"]);
+    for (name, field) in [("sample_ids", &["sample_ids"][..]), ("partitions", &["partitions", "values"])] {
+        let of = |record: &Value| strings(field.iter().fold(record, |value, key| &value[key]));
+        push(checks, &format!("dataset.{name}"), !of(read).is_empty() && of(read) == of(data), format!("{:?}", of(read)));
+    }
+    let bits = |array: &Value| -> Vec<Option<u64>> { flat(&array["values"]).into_iter().map(|v| v.map(f64::to_bits)).collect() };
+    let same = |a: &Value, b: &Value| a["shape"] == b["shape"] && !bits(a).contains(&None) && bits(a) == bits(b);
+    push(checks, "dataset.targets", same(&read["y"], &data["y"]), short(&read["y"]["values"]));
+    let sources = |record: &Value| record["sources"].as_array().cloned().unwrap_or_default();
+    let (found, want) = (sources(read), sources(data));
+    let ok = found.len() == want.len() && found.iter().zip(&want).all(|(a, b)| same(&a["array"], &b["array"]));
+    push(checks, "dataset.sources", ok, format!("{} sources", found.len()));
+}
+
 /// Class values of the observed training labels, in increasing order.
 fn vocabulary(labels: &Labels, part: &Partition) -> Vec<f64> {
     let mut classes: Vec<f64> = part.train.iter().filter_map(|id| *labels.get(id)?.first()?).collect();
@@ -1385,9 +1401,40 @@ fn verdict(scenario_path: &Path, observation_path: &Path) -> (Value, bool) {
     (json!({"scenario": scenario["id"], "host": host, "verdict": name, "checks": checks}), ok)
 }
 
+/// The record of a table against the cells of its file, column by column.
+fn check_dataset(fit: &Value, file: &Path, spec: &Value, checks: &mut Checks) {
+    let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("cannot read {}: {e}", file.display()));
+    let mut rows = text.lines().map(|line| line.split(';').collect::<Vec<_>>());
+    let header = rows.next().unwrap_or_default();
+    let rows: Vec<Vec<&str>> = rows.collect();
+    let column = |name: &str| {
+        let place = header.iter().position(|own| *own == name).unwrap_or_else(|| panic!("the file has no column {name}"));
+        rows.iter().map(|row| row[place]).collect::<Vec<_>>()
+    };
+    let cells = |name: &str| column(name).iter().map(|cell| cell.parse::<f64>().ok()).collect::<Vec<_>>();
+    let (data, features) = (&fit["dataset"]["dataset"], strings(&spec["features"]));
+    let source = &data["sources"][0];
+    push(checks, "dataset.features", source["feature_names"] == spec["features"], source["feature_names"].to_string());
+    let columns: Vec<_> = features.iter().map(|name| cells(name)).collect();
+    let expected: Vec<Option<f64>> = (0..rows.len()).flat_map(|row| columns.iter().map(move |column| column[row])).collect();
+    push(checks, "dataset.values", flat(&source["array"]["values"]) == expected, format!("{} cells", expected.len()));
+    let target = cells(spec["target"].as_str().unwrap_or(""));
+    push(checks, "dataset.targets", flat(&data["y"]["values"]) == target, data["y"]["values"].to_string());
+    let metadata = strings(&spec["metadata"]).into_iter().map(|name| (name.clone(), json!(column(&name))));
+    push(checks, "dataset.metadata", data["metadata"] == Value::Object(metadata.collect()), data["metadata"].to_string());
+    let (found, wanted) = (strings(&fit["warnings"]), strings(&spec["warnings"]));
+    let said = found.len() == wanted.len() && wanted.iter().all(|want| found.iter().any(|one| one.contains(want)));
+    push(checks, "dataset.warnings", said, format!("{found:?}"));
+}
+
 /// Judge an executed run.
 fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks: &mut Checks) {
     let expect = &scenario["expect"];
+    // The only route whose data is a file of a user.
+    if scenario["route"] == "dataset" {
+        let file = relative(scenario_path, &scenario["data"]).unwrap_or_default();
+        return check_dataset(&observation["fit"], &file, &expect["dataset"], checks);
+    }
     let input = |value: &Value| relative(scenario_path, value).map(|p| read_json(&p)).unwrap_or(Value::Null);
     // A host with a declared difference has its own expected values.
     let difference = &scenario["hosts"][observation["host"].as_str().unwrap_or("")]["difference"];
@@ -1402,6 +1449,9 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
             let anchor = native_anchor(anchor, &input(&scenario["query"]));
             let outcome = training_outcome(&observation["fit"]);
             check_outcome(outcome, &anchor, &data, &labels(&data, None), expect, checks);
+            if expect.get("dataset").is_some() {
+                check_dataset(&observation["dataset"], &data, checks);
+            }
             if expect.get("replay").is_some() {
                 check_replay(&observation["replay"], &anchor, &vocabulary(&labels(&data, None), &partition(&data)), &expect["replay"], checks);
                 check_names(outcome, &observation["replay"], &data, None, checks);
@@ -1443,6 +1493,13 @@ fn projection(scenario: &Value, observation: &Value) -> Map<String, Value> {
             out.insert("points".into(), fit["prediction"]["point_prediction"]["values"].clone());
             out.insert("intervals".into(), fit["prediction"]["interval_block"]["intervals"].clone());
             out.insert("metrics".into(), fit["metrics"]["coverages"].clone());
+        }
+        // The names of the dataset and of its file in the warnings belong to the host.
+        Some("dataset") => {
+            let data = &observation["fit"]["dataset"]["dataset"];
+            for field in ["sources", "y", "target_names", "metadata", "sample_ids", "partitions"] {
+                out.insert(field.into(), data[field].clone());
+            }
         }
         Some("fold-cv") | Some("host") | Some("conformal-rows") => {
             out.insert("fit".into(), observation["fit"].clone());
@@ -1546,6 +1603,8 @@ fn plan(scenario_path: &Path) -> Value {
         "operations": scenario["operations"],
         "recipe": scenario["recipe"],
         "data": absolute("data"),
+        // A dataset configuration whose files the host reads in place of `data`.
+        "dataset_files": absolute("dataset_files"),
         "query": absolute("query"),
         // Optional inputs: operands, retraining data and an unchanged recipe file
         // (JSON or YAML) passed by path.

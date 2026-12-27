@@ -3,7 +3,7 @@
 The same analysis must give the same result in Python, R, Octave, JavaScript and Rust.
 This folder holds the tests that prove it, once for all five SDKs.
 
-- **`scenarios/`**: 270 scenarios. Each one names a dataset, a recipe, the
+- **`scenarios/`**: 273 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
 - **`verifier/`**: `n4t-verify`, the only program that judges a result.
 - **`batteries/`**: the declaration of every Methods node, which each SDK runs
@@ -108,13 +108,14 @@ complete example.
 | `origin` | Where the case comes from, with any `adaptation` |
 | `route` | The public operation to call, see below |
 | `data`, `query` | Dataset in the format of its owner, and the rows to predict |
+| `dataset_files` | A dataset configuration. The host reads its files with its own function and trains on them, not on `data`, which has the same rows for the verifier |
 | `sample_rows` | The rows that the training must have, for the verifier, when the recipe or `repetitions` of the dataset changes those of `data` |
 | `operands`, `folds`, `retrain_data`, `recipe_file`, `calibration`, `query_record` | Optional inputs of some routes |
 | `operations` | `fit`, `export`, `load`, `predict`, `retrain`, `calibrate`, `metrics`. `workspace`: run into a workspace of the scenario folder, then read those of every language |
 | `recipe` | The recipe of the owner, unchanged. Never code of a language |
 | `expect.outcome` | `run`, `{refused: text}` or `{pending: {refused: text, gap: reason}}` |
 | `expect.anchor` | File of stored values |
-| `expect.<check>` | The checks to run and their tolerance: `selection`, `search`, `fold_searches`, `oof`, `scores`, `probabilities`, `final`, `fit_scope`, `fit_rows`, `replay`, `retrain`, `variants`, `conformal`, `conformal_rows`, `repeated_cv`, `host_run`, `workspace` |
+| `expect.<check>` | The checks to run and their tolerance: `dataset` (the record read from `dataset_files`, bit for bit, or from the table of a user on the route `dataset`), `selection`, `search`, `fold_searches`, `oof`, `scores`, `probabilities`, `final`, `fit_scope`, `fit_rows`, `replay`, `retrain`, `variants`, `conformal`, `conformal_rows`, `repeated_cv`, `host_run`, `workspace` |
 | `expect.cross_host` | Fields that must be identical on all hosts, and a numeric tolerance (0 means equal bits) |
 | `hosts.<host>.difference` | A declared difference of one host whose result is also valid, with its `reason`. `anchor` names its own expected values; without it, the host must match those of the scenario. It is not compared with the others. |
 | `hosts.<host>.pending` | A gap of one host: `refused` (text of the refusal) or `failing` (the checks that fail, by prefix), and `gap`, the reason |
@@ -132,6 +133,7 @@ when hosts word it differently.
 | `conformal-rows` | Calibration and its application to the predictions of any model. `data` holds the rows of both, and `recipe` the options |
 | `portable` | Portable pipeline document on a dense dataset or a dataset record |
 | `fold-cv` | Cross-validation on a fold list given by the user, refit, replay |
+| `dataset` | The reading of a file of a user, `data`, with the request in `recipe`. `fit` is `{"dataset", "warnings"}`: the record and what the reading said |
 | `host` | A form that not every SDK has. Python runs it with `nirs4all.run` and `nirs4all.retrain`, the others with their functions for `.n4a` files |
 
 ## Add a scenario
@@ -201,6 +203,7 @@ For each `<out>/<id>/plan.json` the launcher writes `<out>/<id>/<host>.observati
   "sample_ids", "values"}], "average": {"sample_ids", "values"}, "rmse"}` and
   `replay` is `{"sample_ids", "values"}`. Write `null` for what the SDK does not return.
   `host` gives the same shape.
+- With `dataset_files`, `dataset` is the record that the host read from them.
 - Export, then load the file again before the prediction.
 
 The Python launcher, `tests/conformance/run_scenarios.py` in the `nirs4all`

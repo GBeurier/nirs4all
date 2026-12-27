@@ -54,6 +54,32 @@ def check(searches, model, folds=INNER, given=None):
         assert search["params"] | (given or {}) == search["trials"][int(np.argmin([trial["score"] for trial in search["trials"]]))]["params"]
 
 
+class OpenRidge(RegressorMixin, BaseEstimator):
+    """Only `get_params` names its parameters, as for the models of XGBoost."""
+
+    def __init__(self, **options):
+        self.options = options
+
+    def get_params(self, deep=True):
+        return {"alpha": 1.0, "fit_intercept": True, **self.options}
+
+    def set_params(self, **options):
+        self.options |= options
+        return self
+
+    def fit(self, X, y):
+        self.model_ = Ridge(**self.get_params()).fit(X, y)
+        return self
+
+    def predict(self, X):
+        return self.model_.predict(X)
+
+
+def test_a_class_that_takes_its_parameters_through_kwargs_is_searched():
+    options = {"n_trials": 5, "seed": 4, "model_params": {"alpha": ("float_log", 1e-3, 1e2)}}
+    check(searched({"class": f"{__name__}.OpenRidge"}, options)[1], Ridge)
+
+
 def test_the_default_engine_searches_a_host_model():
     options = {"n_trials": 12, "seed": 4, "model_params": {"alpha": ("float_log", 1e-3, 1e2), "fit_intercept": [True, False]}}
     pipeline, searches = searched(Ridge(), options)

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import subprocess
 import sys
@@ -688,8 +689,36 @@ def c_inner_score(o):
     search["trials"][0]["score"] += 1e-9
 
 
+def c_word_column_lost(o):
+    source = o["fit"]["dataset"]["dataset"]["sources"][0]
+    source["feature_names"].pop(0)
+    source["array"]["values"] = [row[1:] for row in source["array"]["values"]]
+    o["fit"]["warnings"].pop()
+
+
+def c_targets_exchanged(o):
+    values = o["fit"]["dataset"]["dataset"]["y"]["values"]
+    values[0], values[1] = values[1], values[0]
+
+
+def c_names_lost(o):
+    o["fit"]["dataset"]["dataset"]["metadata"] = {}
+
+
 def c_no_warning(o):
     outcome(o["fit"])["warnings"].pop(0)
+
+
+def c_read_columns(o):
+    # The MATLAB matrix is read by rows: the values of the two test rows are mixed.
+    rows = o["dataset"]["dataset"]["sources"][0]["array"]["values"]
+    a, b = rows[-2:]
+    rows[-2:] = [[a[0], a[2], b[1]], [a[1], b[0], b[2]]]
+
+
+def c_read_target(o):
+    values = o["dataset"]["dataset"]["y"]["values"]
+    values[-1] = math.nextafter(values[-1], 0)
 
 
 CONTROLS = [
@@ -836,6 +865,11 @@ CONTROLS = [
     ("native.conformal.training_overlap@rust", "Overlap forgotten by the prediction", c_overlap_forgotten, ["conformal_rows.guarantee"]),
     ("native.conformal.training_overlap@rust", "Overlap without a warning", c_warning_lost, ["conformal_rows.warnings"]),
     ("native.conformal.class_sets@rust", "One of two tied classes dropped", c_top_class_alone, ["conformal_rows.sets[0.5]"]),
+    ("dataset.arrays", "MATLAB matrix read by rows", c_read_columns, ["dataset.sources"]),
+    ("dataset.arrays", "Last bit of a target read from the MATLAB file", c_read_target, ["dataset.targets"]),
+    ("dataset.one_table", "Column of numbers left out without a word", c_word_column_lost, ["dataset.features", "dataset.values", "dataset.warnings"]),
+    ("dataset.one_table", "Two targets exchanged", c_targets_exchanged, ["dataset.targets"]),
+    ("dataset.one_table", "Names of the samples lost", c_names_lost, ["dataset.metadata"]),
     ("native.multimodal.absent_source", "Rows without the source dropped from the fit", c_rows_without_source_dropped, ["response/replay.values"]),
 ]
 

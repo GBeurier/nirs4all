@@ -1108,10 +1108,7 @@ mod tests {
             let rust = requirements["rust"].to_string();
             assert!(rust.contains("no CLI"), "{rust}");
             let browser = requirements["javascript_wasm"].to_string();
-            assert!(
-                browser.contains("WASM builds")
-                    && browser.contains("no native library path and no CLI")
-            );
+            assert!(browser.contains("WASM builds"), "{browser}");
         }
         assert_eq!(
             profile(&profiles, "native-workflow")["content_types"],
@@ -1126,7 +1123,7 @@ mod tests {
             serde_json::json!([{
                 "schema": "nirs4all.calibrated.v1",
                 "owner": "nirs4all-core",
-                "carried_in": "Core calibration wrapper JSON, only on the content_routes that name this schema: the Rust calibrate_archive return value, the CLI fit/load responses and the MATLAB struct. The JS/WASM host object and the Python host object carry no schema id; import/export transfer the native DAG Package V2 (scientific package schema2) carried in the owner-neutral Core V1 container (physical schema1) via native-methods-package@1"
+                "carried_in": "Core calibration wrapper JSON, only on the content_routes that name this schema: the Rust calibrate_archive return value, and the CLI fit/load responses. The host objects of JavaScript, MATLAB/Octave and Python carry no schema id; import/export transfer the native DAG Package V2 (scientific package schema2) carried in the owner-neutral Core V1 container (physical schema1) via native-methods-package@1"
             }])
         );
 
@@ -1177,7 +1174,7 @@ mod tests {
         let routes = profile(&profiles, "native-conformal")["content_routes"]
             .as_array()
             .unwrap();
-        assert_eq!(routes.len(), 21);
+        assert_eq!(routes.len(), 17);
         assert!(profile(&profiles, "native-workflow")["content_routes"]
             .as_array()
             .unwrap()

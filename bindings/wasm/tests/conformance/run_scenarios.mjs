@@ -140,13 +140,13 @@ async function observe(plan, recipe, work) {
     return { fit, replay: owner(await n4a.command('workflow-predict', { ...library(), archive, runId: 'run:predict' }, { x, sample_ids })) };
   }
   const operands = plan.operands && json(plan.operands), folder = join(work, `${host}.workspace`);
-  let model;
+  let model, data;
   if (route === 'native-multimodal') model = await n4a.runMultimodal(read(plan.data), recipe.pipeline, recipe.source_policies);
   else if (route === 'native' || route === 'native-stack') {
-    const data = await n4a.dataset(read(plan.data), undefined, { operands, folds: plan.folds && json(plan.folds).folds });
+    data = await n4a.dataset(plan.dataset_files ?? read(plan.data), undefined, { operands, folds: plan.folds && json(plan.folds).folds });
     model = await n4a.run(recipe, data, host === 'browser' && !asks('workspace') ? {} : { saveCharts: false, ...asks('workspace') ? { workspacePath: folder } : { saveArtifacts: false } });
   } else throw new Error(`unknown route ${route}`);
-  const answer = { fit: owner(model) };
+  const answer = { fit: owner(model), ...plan.dataset_files && { dataset: exact(data.record) } };
   if (asks('workspace')) {
     await n4a.workspace(folder, 'save_recipe', { recipeId: 'shared', pipeline: recipe });
     const found = readdirSync(work).filter((name) => name.endsWith('.workspace'));
@@ -200,5 +200,5 @@ for (const work of readdirSync(output).sort().map((id) => join(output, id))) {
     status = 'refused'; message = String(error?.message ?? error);
   }
   writeFileSync(join(work, `${host}.observation.json`), encode({ schema: 'nirs4all.test-observation.v0', scenario: plan.id, host,
-    versions: { nirs4all: version, node: process.version }, status, message, fit: seen.fit ?? null, replay: seen.replay ?? null, retrain: seen.retrain ?? null }));
+    versions: { nirs4all: version, node: process.version }, status, message, fit: seen.fit ?? null, replay: seen.replay ?? null, retrain: seen.retrain ?? null, dataset: seen.dataset }));
 }

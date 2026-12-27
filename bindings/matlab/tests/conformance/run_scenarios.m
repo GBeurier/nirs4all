@@ -167,8 +167,8 @@ function values = truth(part)
 values = part.truth; if iscell(values), values = cellfun(@(row) row{1}, values(:), 'UniformOutput', false); end
 end
 
-function [fit, replay, retrain] = observe(plan, plan_text, work)
-replay = 'null'; retrain = 'null'; recipe = member(plan_text, 'recipe');
+function [fit, replay, retrain, dataset] = observe(plan, plan_text, work)
+replay = 'null'; retrain = 'null'; dataset = ''; recipe = member(plan_text, 'recipe');
 if strcmp(plan.route, 'archive'), fit = saved_file(plan, work); return; end
 if any(strcmp(plan.route, {'host', 'fold-cv'})), [fit, replay] = user_run(plan, recipe, work); return; end
 data = read(plan.data);
@@ -230,7 +230,9 @@ elseif any(strcmp(plan.route, {'native', 'native-stack'}))
     if given(plan, 'operands'), more = {'operands', json(plan.operands)}; end
     if given(plan, 'folds'), more = [more {'folds', getfield(json(plan.folds), 'folds')}]; end %#ok<GFLD>
     if asks(plan, 'workspace'), saved = {'workspacePath', own}; end
-    model = nirs4all.run(recipe, nirs4all.dataset(data, [], more{:}), 'saveCharts', false, saved{:});
+    if given(plan, 'dataset_files'), data = plan.dataset_files; end
+    data = nirs4all.dataset(data, [], more{:}); model = nirs4all.run(recipe, data, 'saveCharts', false, saved{:});
+    if given(plan, 'dataset_files'), dataset = data.record; end
 else
     error('unknown route %s', plan.route);
 end
@@ -273,13 +275,13 @@ for path = sort(glob(fullfile(output, '*', 'plan.json'))).'
     work = fileparts(path{1}); plan_text = fileread(path{1}); plan = jsondecode(plan_text);
     status = 'ok'; message = '';
     try
-        [fit, replay, retrain] = observe(plan, plan_text, work);
+        [fit, replay, retrain, dataset] = observe(plan, plan_text, work);
     catch err  % A public API refusal is an observation.
-        status = 'refused'; message = err.message; fit = 'null'; replay = 'null'; retrain = 'null';
+        status = 'refused'; message = err.message; fit = 'null'; replay = 'null'; retrain = 'null'; dataset = '';
     end
     file = fopen(fullfile(work, 'octave.observation.json'), 'w');
     fprintf(file, '%s', object('schema', '"nirs4all.test-observation.v0"', 'scenario', jsonencode(plan.id), 'host', '"octave"', ...
         'versions', object('octave', jsonencode(version())), 'status', jsonencode(status), 'message', jsonencode(message), ...
-        'fit', fit, 'replay', replay, 'retrain', retrain));
+        'fit', fit, 'replay', replay, 'retrain', retrain, 'dataset', dataset));
     fclose(file);
 end

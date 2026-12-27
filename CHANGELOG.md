@@ -44,6 +44,8 @@
 - `merge: all` after branches that hold only a model gives the next step the columns of each branch, then the
   predictions, as nirs4all 1.10.0 does. The columns came once, or three times with a step between the
   merge and the model. These recipes give other numbers.
+- Python: `finetune_params` searches a model that a recipe names by its class when only `get_params` names its
+  parameters, as `xgboost.XGBRegressor`. It was refused: "no model of the recipe has this parameter".
 - A recipe names the usual folds by a word: `{"split": "kfold", "params": {"n_splits": 5}}`. The words are
   `kfold`, `stratified_kfold`, `group_kfold`, `leave_one_out`, `leave_one_group_out` and `shuffle_split`. They need
   no library and work in every language. See `docs/datasets_and_folds.md`.
@@ -51,6 +53,11 @@
   arrays of a host with what it says about their rows. `dataset`, `run` and `predict` of JavaScript and Octave
   use it: they read files too (Node.js), take the rows of each partition, and join the rows without a group
   in one block with a warning, where they refused them before. On a page, the same command takes arrays.
+  It reads the numbers and texts of `.npy`, `.npz` and `.mat` files in every language, and the shared scenario
+  `dataset.arrays` compares the languages on them.
+- `dataset-read` reads one table with names, a target and spectra from its `target` alone: a column of texts is
+  metadata, with a warning. `metadata` beside `target`, or `metadata_columns` of a configuration, names the
+  columns that are no spectra. The shared scenario `dataset.one_table` shows it, with the new route `dataset`.
 - `pipeline-run` takes `--trials stderr`, which writes the finished trials of a search after each new one, and
   `--stop FILE`, which stops the run when this file exists. JavaScript and Octave have the function `progress`
   for the finished tasks, also on a page, and `progressCallback` (`progress_callback` in Octave) of `tuning` for the
