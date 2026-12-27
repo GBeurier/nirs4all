@@ -269,6 +269,34 @@ fn a_stored_residual_model_gives_the_predictions_of_its_refit() {
     assert_eq!(predict_rows(&other, &held), predict_rows(&record, &held));
 }
 
+/// The rows of the sum of both models have the name of the user. The learner predicts what the base
+/// leaves, so its rows say that they are those of the learner.
+#[test]
+fn a_residual_model_has_the_name_of_the_user() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    for (options, name) in [
+        (json!({"gate": false, "name": "mine"}), "mine"),
+        (json!({"gate": false}), "Residual_pls_regression+ridge"),
+    ] {
+        let record = run(residual_dsl(options), &full_table()).unwrap();
+        let rows = record["results"]["predictions"].as_array().unwrap().iter();
+        let rows = rows.filter(|row| row["partition"] == "val" && row["fold_id"] == "avg");
+        let rows = rows.map(|row| (row["model_name"].as_str().unwrap(), row));
+        let rows = rows.collect::<BTreeMap<_, _>>();
+        let learner = format!("{name} (learner)");
+        let expected = BTreeSet::from(["pls_regression", name, learner.as_str()]);
+        assert_eq!(rows.keys().copied().collect::<BTreeSet<_>>(), expected);
+        let names = serde_json::from_value::<Vec<String>>(rows[name]["sample_ids"].clone());
+        let values = serde_json::from_value::<Vec<f64>>(rows[name]["y_pred"].clone());
+        let own = names.unwrap().into_iter().zip(values.unwrap());
+        let sum = oof_rows(&record, 0).into_iter();
+        let sum = sum.map(|(row, value)| (self::name(row), value));
+        assert_eq!(own.collect::<BTreeMap<_, _>>(), sum.collect());
+    }
+}
+
 #[test]
 fn a_residual_model_competes_and_predicts_several_targets() {
     if !crate::methods::test_runtime::available() {
