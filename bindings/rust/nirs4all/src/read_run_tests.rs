@@ -31,6 +31,50 @@ fn a_run_gives_the_classes_of_its_final_model() {
     assert_eq!(read(&two), json!([["a", "b"], [3, 5]]));
 }
 
+/// The rows of a run say its folds. A file with these folds gives the same run.
+#[test]
+fn a_fold_file_made_from_the_rows_of_a_run_gives_the_same_run() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    data["fold_ids"] = json!(vec![Value::Null; 12]);
+    let fit = |split: Value| {
+        let model = json!({"model": {"class": RIDGE, "params": {"alpha": 0.5}}});
+        let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [split, model]});
+        run(json!({"dataset": data, "pipeline": recipe, "random_state": 3}))
+    };
+    let first = fit(json!({"split": "kfold", "n_splits": 3, "shuffle": true}));
+    let rows = first["results"]["predictions"].as_array().unwrap();
+    let folds = (0..3).map(|fold| {
+        let of = |part: &str| {
+            let fold = format!("fold{fold}");
+            let mut rows = rows.iter();
+            let row = rows.find(|row| row["partition"] == part && row["fold_id"] == fold);
+            row.unwrap()["sample_indices"].clone()
+        };
+        json!({"train": of("train"), "val": of("val")})
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("folds.json");
+    std::fs::write(&file, Value::from_iter(folds).to_string()).unwrap();
+    let again = fit(json!({"split": file}));
+    let read = |run: &Value| {
+        let rows = run["results"]["predictions"].as_array().unwrap().iter();
+        let read = rows.map(|row| {
+            json!([
+                row["partition"],
+                row["fold_id"],
+                row["sample_indices"],
+                row["y_pred"],
+                row["val_score"]
+            ])
+        });
+        Vec::from_iter(read)
+    };
+    assert_eq!(read(&again), read(&first));
+}
+
 #[test]
 fn a_row_names_its_final_model_and_the_notes_name_the_failed_recipe() {
     if !crate::methods::test_runtime::available() {

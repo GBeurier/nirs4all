@@ -633,6 +633,30 @@ fn a_model_of_each_source_is_a_candidate_that_needs_this_source_alone() {
     assert_eq!(oof(&fit(merged, &data).unwrap()), oof(&record));
 }
 
+/// The best model of each source learns from every row, also the one that is not the best of all.
+#[test]
+fn each_source_has_its_own_final_model() {
+    use crate::read_run::{final_model, read_run};
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = two();
+    let record = fit(json!([by_source(json!([ridge()]))]), &data).unwrap();
+    let rows = read_run(&record, &json!({"name": "top"})).unwrap();
+    assert_eq!(rows.len(), 2);
+    for source in data["dataset"]["sources"].as_array().unwrap() {
+        let row = rows
+            .iter()
+            .find(|row| row["branch_name"] == source["name"])
+            .unwrap();
+        let model = final_model(&record, Some(row)).unwrap();
+        let mut alone = data.clone();
+        alone["dataset"]["sources"] = json!([source]);
+        let expected = ask(&fit(json!([ridge()]), &alone).unwrap(), &alone).unwrap();
+        assert_eq!(ask(&model, &alone).unwrap(), expected);
+    }
+}
+
 /// The blocks are the columns that each source has after its own steps.
 #[test]
 fn a_model_of_several_blocks_reads_one_for_each_source() {
