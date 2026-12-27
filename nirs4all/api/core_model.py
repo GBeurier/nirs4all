@@ -13,7 +13,6 @@ import numpy as np
 from nirs4all_core import FittedModel, NativePipeline, RunResult, StepRows, load_model, retrain_model
 from nirs4all_io import dataset_item, metadata_cells, metadata_column
 
-from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.inputs import rows_of
 from nirs4all.hosts import PythonHost
