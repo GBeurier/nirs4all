@@ -113,10 +113,6 @@ def c_winner(o):
     fit["variants"][2]["predictions"][0] += 1e-6
 
 
-def c_gap_closed(o):
-    o.update(status="ok", message="")
-
-
 def c_rotate_ids(o):
     ids = o["fit"]["identities"]["sample_ids"]
     ids.append(ids.pop(0))
@@ -629,10 +625,9 @@ def c_rows_without_source_dropped(o):
     block["values"] = [[v] for v in stored(o)["other_replays"]["rows_without_the_source_dropped"]]
 
 
-def c_average_appears(o):
-    anchor = json.loads((PACK / "scenarios/anchors" / f"{o['scenario']}.json").read_text())
-    o["fit"]["average"] = {"sample_ids": list(anchor["average"]), "values": list(anchor["average"].values())}
-    o["fit"]["rmse"] = anchor["rmse"]
+def c_average_missing(o):
+    o["fit"]["average"] = None
+    o["fit"]["rmse"] = None
 
 
 def listed(o):
@@ -737,7 +732,6 @@ CONTROLS = [
     ("native.ridge.candidates", "Unexpected refusal", c_refusal, ["outcome.run"]),
     ("portable.pls.range_sweep", "Portable split order changed", c_split_order, ["split.train"]),
     ("portable.pls.range_sweep", "Wrong winner, prediction + 1e-6", c_winner, ["selection.winner", "variants[2].values"]),
-    ("native.pending.rep_to_pp", "Pending gap silently closed", c_gap_closed, ["pending.refusal"]),
     ("portable.ks.snv_ks_scaler_pls3", "Declared IDs rotated", c_rotate_ids, ["identities.sample_ids", "split.train"]),
     ("portable.ks.snv_ks_scaler_pls3_validation_labels", "Validation target + 1e-6", c_targets, ["split.targets"]),
     ("portable.ks.snv_ks_pls10", "Split geometry prefix dropped", c_splitter, ["portable.splitter"]),
@@ -826,8 +820,6 @@ CONTROLS = [
     ("native.conformal.split_ordered@node", "Point prediction of the sorted rows + 1e-6", c_conformal_point, ["conformal.points"]),
     ("portable.pls.range_sweep", "Another component count reported", c_components, ["variants[0].n_components"]),
     ("portable.ks.snv_ks_pls10", "Selection rows reported as an independent test", c_evaluation, ["portable.evaluation"]),
-    ("repeated_cv.two_repeats@r", "Host gap closed without updating the scenario", c_empty_run, ["host.pending"]),
-    ("repeated_cv.two_repeats@r", "Host gap refused for another reason", c_wrong_refusal, ["host.pending"]),
     ("repeated_cv.two_repeats", "Last fold of the second repeat missing", c_fold_dropped, ["folds.declared", "average.mean_of_visits"]),
     ("repeated_cv.two_repeats", "Training row reported as validated", c_fold_row, ["folds.validation_rows", "folds.values_by_id"]),
     ("repeated_cv.two_repeats", "One visit + 1e-9", c_fold_value, ["folds.values_by_id"]),
@@ -837,15 +829,17 @@ CONTROLS = [
     ("repeated_cv.unequal_visits", "Average given for a row never validated", c_average_of_unvalidated_row, ["average.validated_rows_only", "average.values_by_id"]),
     ("repeated_cv.unequal_visits", "Refit prediction + 1e-9", c_refit_value, ["replay.refit_on_every_row"]),
     ("repeated_cv.overlap", "Fold that trains on a validation row accepted", c_empty_run, ["refusal.message"]),
-    ("repeated_cv.two_repeats@node", "Node average appears without updating the scenario", c_average_appears, ["host.pending"]),
+    ("repeated_cv.two_repeats@node", "No average over the visits", c_average_missing, ["average.validated_rows_only", "score.rmse_of_averages"]),
+    ("repeated_cv.two_repeats@rust", "Last visit kept instead of the average", c_last_visit, ["average.mean_of_visits", "average.values_by_id"]),
     ("repeated_cv.row_outside_folds", "Refit on the row that no fold names", c_other_replay("every_row"), ["replay.refit_on_every_row"]),
     ("host.residual.oof", "Learner fitted on residuals of fitted rows", c_other_score("residuals_of_the_fitted_rows"), ["score.rmse_of_averages"]),
+    ("host.residual.oof@r", "Score of the base model alone", c_other_score("base_only"), ["score.rmse_of_averages"]),
     ("native.residual.oof", "Base model given without its correction", c_base_alone, ["oof.values_by_id"]),
-    ("host.residual.oof@r", "Host gap closed without updating the scenario", c_empty_run, ["host.pending"]),
     ("host.transfer.frozen", "Scaler fitted again on the new data", c_other_replay("scaler_fitted_again"), ["replay.refit_on_every_row"]),
     ("host.transfer.frozen", "First model kept", c_other_replay("first_model_kept"), ["replay.refit_on_every_row"]),
     ("host.transfer.then_full", "Scaler of the first model kept", c_other_replay("transfer_alone"), ["replay.refit_on_every_row"]),
     ("host.tune.topology", "Refit prediction + 1e-4", c_refit_value_single, ["replay.refit_on_every_row"]),
+    ("host.tune.topology_without_groups_refused", "Search accepted without the batch column", c_empty_run, ["refusal.message"]),
     ("native.tune.topology", "Another value tried", c_trial_value, ["search.proposals"]),
     ("native.tune.topology", "Pooled score given for a trial", c_trial(6, "score", 0.4227997006143069), ["search.scores"]),
     ("native.tune.topology", "Last of three equal trials wins", c_best_trial, ["search.best_trial"]),
@@ -878,6 +872,14 @@ CONTROLS = [
     ("native.multimodal.absent_source", "Rows without the source dropped from the fit", c_rows_without_source_dropped, ["response/replay.values"]),
 ]
 
+# Declare gaps only in a temporary copy. A fixed SDK must still fail a stale declaration.
+GAPS = [
+    ("Pending gap silently closed", "pending.refusal", "refused: missing", "ok"),
+    ("Host gap silently closed", "host.pending", "refused: missing", "ok"),
+    ("Host refused for another reason", "host.pending", "refused: missing", "refused"),
+    ("Host now gives the right columns", "host.pending", "failing: [columns.steps]", "ok"),
+]
+
 # Pairs of observations that `compare` must refuse to call equivalent.
 COMPARISONS = [
     ("native.ridge.candidates", "R replay value + 1e-6", lambda o: bump(o["replay"]["outputs"][0]["predictions"][0]["values"], 0, 1e-6)),
@@ -886,7 +888,7 @@ COMPARISONS = [
 
 
 def verdict(verifier, command, scenario, *observations):
-    path = PACK / "scenarios" / f"{scenario}.yaml"
+    path = scenario if isinstance(scenario, Path) else PACK / "scenarios" / f"{scenario}.yaml"
     result = subprocess.run([verifier, command, path, *observations], capture_output=True, text=True)
     return json.loads(result.stdout)
 
@@ -914,6 +916,22 @@ def main() -> int:
             # `fit_rows.model` stands for `fit_rows.model[<fold>]`.
             ok = result["verdict"] == "fail" and all(any(f == e or f.startswith(e + "[") for f in failed) for e in expected)
             report(ok, name, fault, sorted(failed))
+        # This scenario holds all its inputs, so its copy needs no data files.
+        source = (PACK / "scenarios/columns.sources.yaml").read_text()
+        copy_path = Path(work) / "columns.sources.yaml"
+        for fault, check, symptom, status in GAPS:
+            pending = "{pending: {gap: test, " + symptom + "}}"
+            if check == "pending.refusal":
+                copy_path.write_text(source.replace("outcome: run", "outcome: " + pending))
+            else:
+                copy_path.write_text(source + "\nhosts:\n  python: " + pending + "\n")
+            observation = json.loads((run / "columns.sources/python.observation.json").read_text())
+            if status == "refused":
+                c_refusal(observation)
+            path.write_text(json.dumps(observation))
+            result = verdict(verifier, "check", copy_path, path)
+            failed = [c["check"] for c in result["checks"] if not c["ok"]]
+            report(result["verdict"] == "fail" and check in failed, "columns.sources", fault, failed)
         for scenario, fault, apply in COMPARISONS:
             reference = run / scenario / "python.observation.json"
             other = json.loads((run / scenario / "r.observation.json").read_text())
@@ -923,7 +941,7 @@ def main() -> int:
             path.write_text(json.dumps(other))
             after = verdict(verifier, "compare", scenario, reference, path)
             report(before and not after["equivalent"], scenario, fault, after["pairs"])
-    total = len(CONTROLS) + len(COMPARISONS)
+    total = len(CONTROLS) + len(GAPS) + len(COMPARISONS)
     print(f"{total - failures} of {total} controls rejected")
     return 1 if failures else 0
 

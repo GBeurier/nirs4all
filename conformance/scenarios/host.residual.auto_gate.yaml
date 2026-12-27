@@ -13,10 +13,10 @@ query: data/composition.query.json
 operations: [fit, export, predict]
 recipe:
   pipeline:
-    - {class: sklearn.preprocessing.StandardScaler}
+    - {class: "python:sklearn.preprocessing.StandardScaler"}
     - residual:
-        base: {class: sklearn.cross_decomposition.PLSRegression, params: {n_components: 1}}
-        learner: {class: sklearn.linear_model.Ridge, params: {alpha: 1.0}}
+        base: {class: "python:sklearn.cross_decomposition.PLSRegression", params: {n_components: 1}}
+        learner: {class: "python:sklearn.linear_model.Ridge", params: {alpha: 1.0}}
         gate: auto
 # The learner has weight 0 in two folds, 0.618 in the third and 0.717 in the refit (see `gates` in the
 # anchor). nirs4all 1.10.0 agrees within 1e-5: it stored single precision.
@@ -25,12 +25,3 @@ expect:
   anchor: anchors/host.residual.auto_gate.json
   host_run: {atol: 1.0e-9}
   cross_host: {numeric_atol: 1.0e-9}
-hosts:
-  r:
-    pending: {refused: "the R SDK has no public function for this recipe", gap: "The models are scikit-learn models, which only Python runs; native.residual.auto_gate has the Methods models"}
-  octave:
-    pending: {refused: "the Octave SDK has no public function for this recipe", gap: "The models are scikit-learn models, which only Python runs; native.residual.auto_gate has the Methods models"}
-  node:
-    pending: {refused: "the JavaScript SDK has no public function for this recipe", gap: "The models are scikit-learn models, which only Python runs; native.residual.auto_gate has the Methods models"}
-  rust:
-    pending: {refused: "the Rust SDK has no public function for this recipe", gap: "The models are scikit-learn models, which only Python runs; native.residual.auto_gate has the Methods models"}

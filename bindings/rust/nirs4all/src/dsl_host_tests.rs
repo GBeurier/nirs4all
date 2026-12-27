@@ -1069,6 +1069,9 @@ fn a_host_receives_only_the_columns_that_all_the_rows_of_a_call_were_given() {
     more["dataset"]["sample_ids"] = json!(others);
     more["dataset"]["sources"][0]["sample_ids"] = json!(others);
     more["dataset"]["metadata"] = json!({"both": cells("b"), "new": cells("d")});
+    // With the same targets they would be the same rows.
+    let target = more.pointer_mut("/dataset/y/values/0").unwrap();
+    *target = json!(target.as_f64().unwrap() + 1.0);
     for grouped in [0, 1, 2] {
         let (mut own, mut more) = (own.clone(), more.clone());
         own["numbered_rows"] = json!(true);

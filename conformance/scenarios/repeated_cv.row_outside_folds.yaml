@@ -16,8 +16,3 @@ expect:
   anchor: anchors/repeated_cv.row_outside_folds.json
   repeated_cv: {atol: 1.0e-12}
   cross_host: {numeric_atol: 1.0e-12}
-hosts:
-  rust:
-    pending:
-      refused: "the Rust SDK has no public function for a model of the host"
-      gap: "The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.row_outside_folds)"

@@ -3,7 +3,7 @@
 The same analysis must give the same result in Python, R, Octave, JavaScript and Rust.
 This folder holds the tests that prove it, once for all five SDKs.
 
-- **`scenarios/`**: 278 scenarios. Each one names a dataset, a recipe, the
+- **`scenarios/`**: 279 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
 - **`verifier/`**: `n4t-verify`, the only program that judges a result.
 - **`batteries/`**: the declaration of every Methods node, which each SDK runs
@@ -40,9 +40,9 @@ conformance/run_all.sh <out>
 ```
 
 - Every host needs `NIRS4ALL_CORE_CLI`, `NIRS4ALL_DAGML_CLI` and
-  `N4M_LIBRARY_PATH`, as for the workflow examples. Rust needs only the last one.
-- The scenarios `host.sklearn.*` and `host.languages.*` name operators of Python or R, on every
-  host. `NIRS4ALL_HOST_PYTHON` names a Python with `nirs4all-core` and scikit-learn, and
+  `N4M_LIBRARY_PATH`, as for the workflow examples. Rust needs only the last one for Methods recipes.
+- The scenarios `host.sklearn.*`, `host.languages.*`, `host.residual.*` and `host.tune.*` name
+  operators of Python or R on every host. `NIRS4ALL_HOST_PYTHON` names a Python with `nirs4all-core` and scikit-learn, and
   `NIRS4ALL_HOST_R` the `Rscript` of an R with `nirs4all` and `pls`: see
   [Operators of several languages](../docs/host_programs.md). A host prints `SKIP` for the
   scenarios that need an absent one.
@@ -135,7 +135,7 @@ when hosts word it differently.
 | `fold-cv` | Cross-validation on a fold list given by the user, refit, replay |
 | `dataset` | The reading of a file of a user, `data`, with the request in `recipe`. `fit` is `{"dataset", "warnings"}`: the record and what the reading said |
 | `columns` | The number of columns after each step, without a fit. `recipe` holds the `pipeline` and the `columns` of the sources |
-| `host` | A form that not every SDK has. Python runs it with `nirs4all.run` and `nirs4all.retrain`, the others with their functions for `.n4a` files |
+| `host` | Run a recipe on arrays, export the model and optionally retrain it |
 
 ## Add a scenario
 
@@ -238,25 +238,19 @@ SCENARIOS='archive.*' <run.sh of a host> <out>
   operation: only the Python SDK runs a model of the Python SDK. When a host learns
   to run a kind, remove its line.
 
-## Forms that only one SDK has
+## Recipes on arrays
 
-The route `host` is for a form that one SDK runs and the others do not have yet. The
-scenario is shared all the same: the host that has the form is judged, and each other
-host declares the missing function under `hosts.<host>.pending`.
+The route `host` gives each SDK a recipe as `{"pipeline": [...], "run": {...}, "retrain": {...}}`.
+The last two members are the options of the run and of a retrain, with a list of options for
+several retrains in a row. The launcher passes the declared folds unless the pipeline has a
+`split` step. The data file holds `x`, `y` and `sample_ids`, and optionally `metadata`,
+`aggregate` or `train_rows`, the number of rows before the Test rows.
 
-The Python recipe is `{"pipeline": [...], "run": {...}, "retrain": {...}}`: the pipeline
-and the options of `nirs4all.run` and `nirs4all.retrain`, with a list of options for
-several retrains in a row. A new form needs a scenario and
-no change in the launcher. The launcher adds the folds of `folds` as the first step,
-unless the pipeline has a `split` step. The data file holds `x`, `y` and `sample_ids`,
-and optionally `metadata` or `train_rows`, the number of rows before the Test rows.
-
-When another SDK gets the form, add its call to its launcher and remove its declaration.
-Every SDK runs a transfer (`host.transfer.*`). Only Python runs a search over topologies
-(`host.tune.*`) and residual models with scikit-learn models (`host.residual.*`):
-`native.residual.*` has the same rows and folds with Methods models, for every SDK.
-In `host.sklearn.*`, Core runs the recipe and calls Python for the scikit-learn operators:
-the launcher gives a `SklearnHost()` to `run_pipeline`. The other SDKs have no such host.
+In `host.residual.*` and `host.tune.*`, Core calls Python for the scikit-learn operators
+as in `host.sklearn.*`. The topology search splits the rows by batch.
+For a residual model, the base, learner and sum share a variant. The launcher reads the
+validation rows of the selected model within that variant. The `native.residual.*` and
+`native.tune.topology` scenarios use Methods operators on the same folds.
 
 ## Repeated cross-validation
 
@@ -282,9 +276,9 @@ In `native.validation_rows.holdout`, the dataset has rows of the partition `val`
 rows win: they are the only fold (`fit_scope: {folds: validation}`), and the final model does
 not learn them.
 
-`repeated_cv.*` itself uses the models of the host. Python runs these cases. Node runs the
-folds and the refit but returns no average. R and Octave take no fold list on that route.
-Rust has no such route.
+`repeated_cv.*` gives the same Methods PLS model and the list of folds to each SDK.
+The launcher reads each fold, the average and its score from the results of the run,
+then predicts with the exported model.
 
 ## Seeded augmentation follows the order of the rows
 
