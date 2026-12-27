@@ -1148,6 +1148,7 @@ fn fit_dsl_fields(
     purpose: Purpose<'_>,
 ) -> Result<DslFit, RunError> {
     let mut warnings = Vec::new();
+    let own_rows = super::training_dataset::parent(dataset);
     let (mut joined, mut not_given) =
         super::dsl_more_rows::join(dataset, &mut recipe, &mut warnings)?;
     let unlabelled = &joined.as_ref().unwrap_or(dataset)["dataset"];
@@ -1658,6 +1659,7 @@ fn fit_dsl_fields(
     let metadata = &mut request.campaign.metadata;
     metadata.insert("raw_source_schema".into(), schema);
     metadata.extend(identity);
+    metadata.extend(own_rows);
     metadata.insert(NUMBERED.into(), json!(unnamed));
     if undeclared {
         metadata.insert(LEARNED_TASK.into(), json!(task));

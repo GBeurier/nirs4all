@@ -20,8 +20,10 @@
   names for no declared `s0`, `s1`. `rows` of `conformal-predictions` has this member.
 - **The rows of a matrix have the names of the metadata column `sample_id`** when a prediction gives no `sample_ids`, as IO
   reads them in a dataset. A model that reads the names received `predict:1`.
-- **`score_data`, `calibration_data` and `test_data` without names are refused when their spectra are those of the dataset or of
-  one another.** Rows that nobody named get another number when a new row has it as its name: `dataset:s0`.
+- **Two rows of `dataset`, `score_data`, `calibration_data` and `test_data` are the same when they have one place in one dataset, or
+  one name that the user gave.** They are refused, and the error says how many there are. The spectra and the targets tell a
+  dataset, whatever its names, and `parent` of a record says which rows of which dataset it has. The same spectra with other
+  targets are other rows. Rows that nobody named get another number when a new row has it as its name: `dataset:s0`.
 - A search goes on with its trials when the recipe writes the default of a parameter of the searched model.
 - **Declared sample names `s0`, `s1` are compared as any other name.** Core took them for the numbers of rows without a
   name: a calibration on the training samples kept its intervals `active`, a retrain on corrected targets replaced the

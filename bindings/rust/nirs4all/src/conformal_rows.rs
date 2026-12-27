@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use crate::n4a::{ArtifactKind, N4aManifest, N4aMember, N4aMemberBytes, N4aMemoryBudget};
 use crate::pipeline_uncertainty::{known_samples, training_samples};
 use crate::pipeline_workflow::dsl_sources::{given_names, numbers_of_new_rows};
-use crate::pipeline_workflow::{content_of_plan, unnamed_of_plan};
+use crate::pipeline_workflow::{parent_of_plan, unnamed_of_plan};
 
 pub(crate) const CALIBRATION_MEMBER: &str = "conformal/calibration.json";
 
@@ -27,15 +27,21 @@ pub(crate) const ROW_IDENTITY: &str = "row_identity";
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RowIdentity {
-    /// The content identity of the dataset of the rows.
+    /// The dataset of the rows, see [`io::row_parent`].
     pub dataset: Option<Value>,
     /// The names of this dataset that nobody gave. They say nothing outside it.
     pub numbered_rows: BTreeSet<String>,
 }
 
 impl RowIdentity {
-    /// The `count` new rows of a request: its `dataset`, or a matrix, which has no identity. The
-    /// identity of a dataset serves its numbers alone.
+    /// The dataset that the rows of a record come from, for the numbers of those without a name.
+    pub(crate) fn dataset_of(record: &Value) -> Option<Value> {
+        let numbers = !io::unnamed_rows(record).is_empty();
+        let parent = numbers.then(|| io::row_parent(record).ok()).flatten();
+        parent.map(|mut parent| parent["dataset"].take())
+    }
+
+    /// The `count` new rows of a request: its `dataset`, or a matrix, which has no identity.
     pub(crate) fn of_new_rows(rows: &Value, count: usize) -> Self {
         let Some(dataset) = rows.get("dataset") else {
             let numbers = given_names(rows, count).is_none();
@@ -45,16 +51,18 @@ impl RowIdentity {
                 numbered_rows: numbers.into_iter().flatten().collect(),
             };
         };
-        let numbered_rows = io::unnamed_rows(dataset);
-        let numbers = !numbered_rows.is_empty();
-        let identity = numbers.then(|| io::labelled_dataset_content_identity(dataset).ok());
+        Self::of_dataset(dataset)
+    }
+
+    /// The rows of a record.
+    pub(crate) fn of_dataset(record: &Value) -> Self {
         Self {
-            dataset: identity.flatten(),
-            numbered_rows,
+            dataset: Self::dataset_of(record),
+            numbered_rows: io::unnamed_rows(record),
         }
     }
 
-    /// Whether the rows are in the dataset of this content identity.
+    /// Whether the rows are in this dataset.
     pub(crate) fn is_of(&self, dataset: Option<&Value>) -> bool {
         self.dataset.is_some() && self.dataset.as_ref() == dataset
     }
@@ -145,7 +153,7 @@ pub struct PredictionCalibration {
     /// Those of `sample_ids` that nobody gave: they name rows of `dataset` alone.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub numbered_rows: BTreeSet<String>,
-    /// The content identity of the dataset of `numbered_rows`.
+    /// The dataset of `numbered_rows`, see [`RowIdentity`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dataset: Option<Value>,
     /// `active`, or `invalidated` when calibration samples trained the model.
@@ -479,7 +487,7 @@ pub(crate) fn calibrate_container<C: N4aMemberBytes>(
                 groups.extend(record.group_id.iter().map(ToString::to_string));
             }
         }
-        let same = rows.row_identity.is_of(plan.and_then(content_of_plan));
+        let same = rows.row_identity.is_of(plan.and_then(parent_of_plan));
         let unnamed = plan.and_then(unnamed_of_plan);
         let numbers = &rows.row_identity.numbered_rows;
         let seen = (!samples.is_empty()).then_some(samples);
