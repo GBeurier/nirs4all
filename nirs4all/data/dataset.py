@@ -684,6 +684,7 @@ class SpectroDataset:
             "sources": [nio.source_rows(x, name=name, headers=headers, unit=unit) for x, name, headers, unit in zip(self._x, names, self._headers, self._units, strict=True)],
             "partitions": self._rows["partition"].tolist(), "sample_ids": nio.metadata_cells(self._rows["sample"].tolist()), "copies": self.copied_rows.tolist(),
             "targets": [] if self._raw is None else nio.target_columns(self.y({"y": "raw"}, include_augmented=False)),
+            "target_dtype": None if self._raw is None else self._raw.dtype.name,
             "target_names": self.target_names if self._raw is not None and len(self.target_names) == self._raw.shape[1] else [], "metadata": nio.metadata_columns(self._metadata),
             "folds": [[nio.metadata_cells(list(part)) for part in fold] for fold in self.folds],
             "refuse_missing": self._refuse_missing, "identity": self._identity, "groups": self.groups_column, "independent_unit_ids": self.independent_unit_ids, **self.settings,
