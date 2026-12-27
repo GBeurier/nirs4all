@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### Rules that IO and Core have now
+
+- The targets of a file keep the names of their columns in the results and in the `.n4a` file, as `protein`. The name was
+  lost, as in 1.10, which wrote `y0`.
+- The default unit of a calibration, the samples that trained a model, the count of the rows of targets and metadata, and
+  the type of a metadata column come from IO and Core. The other languages have the same rules.
+
 ### One way for a dataset
 
 - nirs4all-io reads every form of a dataset and writes its record for Core, with the rules on names,
