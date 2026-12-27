@@ -84,3 +84,7 @@ export const column = {
   params: { index: 0 }, fit: (x, y, params) => params.index,
   predict: (index, x) => Array.from({ length: x.rows }, (_, i) => x.values[i * x.cols + index]),
 };
+
+export function spectra(chart) {
+  return `<svg><text>${chart.panels[0].series[0].y.length} spectra</text></svg>`;
+}

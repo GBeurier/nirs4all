@@ -109,9 +109,12 @@ async function draw(text, workspace) {
     const { mkdir } = await import('node:fs/promises'), folder = await fullPath(`${workspace}/charts/${manifest.run_id.replaceAll(':', '-')}`);
     await mkdir(folder, { recursive: true });
     for (const [place, { keyword, description }] of charts.entries()) {
-      const output = `${folder}/${String(place + 1).padStart(2, '0')}_${keyword}.png`;
-      await ask('chart', exactJson(description), { output, flags: { format: 'png' } });
-      pictures.push(output);
+      const destination = `${folder}/${String(place + 1).padStart(2, '0')}_${keyword}.png`;
+      try {
+        pictures.push(await call('chart', exactJson(description), { flags: { destination } }));
+      } catch (error) {
+        console.warn(`The chart ${keyword} was not drawn: ${error.message}`);
+      }
     }
   }
   return pictures;

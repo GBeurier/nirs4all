@@ -56,6 +56,8 @@ pub enum HostAction {
     /// Answers `operator`, or nothing when the host does not have it. With a role in the task,
     /// the host also makes the operator of this step with its parameters, or refuses them.
     Describe,
+    /// Draw `params.chart` and answer its file format in `result` and its bytes in the block.
+    Render,
     /// Answers `handle`, and `classes` for a classifier. With a `state`, only for an operator
     /// with the capability `warm_start`: the fit starts from the weights of this fitted model.
     /// A transformer that gives the rows of its own fit another form than `Transform`, as one
@@ -187,8 +189,8 @@ pub struct HostAnswer {
     pub handle: Option<u64>,
     pub classes: Option<Vec<i64>>,
     pub folds: Vec<SplitFoldIndices>,
-    /// The answer of an optimiser. For the `Fit` of a `discretizer`, the points of its cut
-    /// for each column.
+    /// The file format of a picture, or the answer of an optimiser. For the `Fit` of a
+    /// `discretizer`, the points of its cut for each column.
     pub result: Option<Value>,
     /// What received `task.seed`: parameters, or a global generator of the library.
     pub seeded: Vec<String>,
@@ -425,6 +427,15 @@ impl HostSession {
         self.hosts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// A name without a language belongs to the first host of the call.
+    fn reference(&self, name: &str) -> Option<String> {
+        match (language(name), &self.caller) {
+            (Some(_), _) => Some(name.into()),
+            (None, Some(caller)) => Some(format!("{caller}:{name}")),
+            _ => None,
+        }
+    }
+
     /// The host of the language of this reference: one of the caller, or the program that the
     /// environment names.
     pub(crate) fn host(&self, reference: &str) -> Option<Arc<dyn Host>> {
@@ -578,6 +589,30 @@ pub(crate) fn with_same_hosts<T>(run: impl FnOnce() -> T) -> T {
         Some(session) => session.with(Arc::clone(&session.hosts), run),
         None => run(),
     }
+}
+
+/// A renderer needs no fit or handle. Look up its program only when drawing.
+pub(crate) fn render(name: &str, params: &BTreeMap<String, Value>) -> Result<HostAnswer, String> {
+    let session = host_session().unwrap_or_else(|| HostSession::new(None, Hosts::default()));
+    let reference = session
+        .reference(name)
+        .ok_or_else(|| session.refusal(name))?;
+    let host = session
+        .host(&reference)
+        .ok_or_else(|| session.refusal(&reference))?;
+    host.call(&HostCall {
+        action: HostAction::Render,
+        operator: &reference[host.language().len() + 1..],
+        params,
+        task: &HostTask {
+            role: Some("chart_renderer"),
+            ..HostTask::default()
+        },
+        handle: None,
+        rows: HostRows::default(),
+        state: None,
+    })
+    .map_err(|error| error.message)
 }
 
 /// The operator `reference` of a host, as a method beside those of Methods.
@@ -838,10 +873,8 @@ pub(crate) fn bind_references(
         if text.starts_with("n4m:") || !text.contains(['.', ':']) {
             return Ok(());
         }
-        let reference = match (language(text), &session.caller) {
-            (Some(_), _) => text.clone(),
-            (None, Some(caller)) => format!("{caller}:{text}"),
-            (None, None) => return Ok(()),
+        let Some(reference) = session.reference(text) else {
+            return Ok(());
         };
         if !found.contains_key(&reference) {
             let Some(method) = host_method(session, &reference)? else {

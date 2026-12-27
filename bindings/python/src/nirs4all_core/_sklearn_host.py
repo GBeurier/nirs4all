@@ -87,6 +87,13 @@ class SklearnHost:
 
         `role` is the one that the recipe asks for, as `transformer` for an `RFE` in a `preprocessing` step.
         """
+        if role == "chart_renderer":
+            own = value if inspect.isfunction(value) else type(value)
+            name = f"{own.__module__}.{own.__qualname__}"
+            if self._find(name, renderer=True) is not value:
+                name = f"object.{_digest(value)}.{name}"
+                self._objects[name] = value
+            return f"python:{name}"
         if isinstance(value, type):
             return f"python:{self._name(value, role)}"
         try:
@@ -146,6 +153,19 @@ class SklearnHost:
 
         call = json.loads(fields)
         action, name, rows, fitted = call["action"], call["operator"], call["rows"], self._fitted.get(call["handle"])
+        if action == "render":
+            draw = self._find(name, renderer=True)
+            if not callable(draw):
+                raise ValueError(f"Python has no renderer named `{name}`")
+            picture = draw(call["params"]["chart"])
+            if hasattr(picture, "savefig"):
+                from io import BytesIO
+
+                kind, stream = call["params"]["format"], BytesIO()
+                picture.savefig(stream, format=kind)
+                return json.dumps({"result": kind}), stream.getvalue()
+            content = picture["content"]
+            return json.dumps({"result": picture["format"]}), content.encode() if isinstance(content, str) else bytes(content)
         if action == "open_study":
             from ._optuna_host import OptunaStudy
 
@@ -289,7 +309,7 @@ class SklearnHost:
         points = [[float(point) for point in edges[1:-1]] for edges in getattr(fitted, "bin_edges_", ())]
         return {"handle": handle, "classes": classes, "seeded": seeded, "result": points or None, "components": _fewer_components(fitted)}
 
-    def _find(self, name: str) -> Any:
+    def _find(self, name: str, *, renderer: bool = False) -> Any:
         """The object or the class of a reference, or None. A module that exists and does not load raises its own error."""
         name = _bare(name)
         if name in self._objects:
@@ -304,7 +324,7 @@ class SklearnHost:
             if absent and not f"{module}.".startswith(f"{absent}."):  # A package that this module imports.
                 raise
             return None
-        return found if isinstance(found, type) else None
+        return found if renderer or isinstance(found, type) else None
 
     def _describe(self, name: str) -> dict[str, Any] | None:
         # An object of another session is known by its class, which is enough to load its fitted state.

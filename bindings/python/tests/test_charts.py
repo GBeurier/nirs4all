@@ -59,3 +59,22 @@ def test_datasets_are_compared_before_and_after_a_preprocessing():
     assert [panel["title"] for panel in chart("preprocessing_planes", found)["panels"]] == ["raw", "half"]
     with pytest.raises(ValueError, match="draws the answer of `compare_preprocessings`"):
         chart("preprocessing_planes")
+
+
+def draw(chart):
+    return {"format": "svg", "content": f'<svg>{chart["panels"][0]["x"]["label"]}</svg>'}
+
+
+def test_named_and_local_renderers_receive_the_description():
+    for renderer in (f"python:{__name__}.draw", lambda chart: draw(chart)):
+        description = chart("spectra", dataset=_dataset(), renderer=renderer)
+        assert draw_chart(description) == b"<svg>Wavelength</svg>"
+
+
+def test_a_renderer_needs_a_name_but_the_program_can_come_later(monkeypatch):
+    with pytest.raises(ValueError, match="renderer"):
+        chart("spectra", dataset=_dataset(), renderer="")
+    monkeypatch.delenv("NIRS4ALL_HOST_OCTAVE", raising=False)
+    description = chart("spectra", dataset=_dataset(), renderer="octave:lines")
+    with pytest.raises(ValueError, match="octave:lines.*NIRS4ALL_HOST_OCTAVE"):
+        draw_chart(description)

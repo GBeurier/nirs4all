@@ -145,7 +145,7 @@ export function saveWorkspaceRobustnessReport(workspace: WorkspacePlace, report:
 export function loadWorkspaceRobustnessReport(workspace: WorkspacePlace, id: string): Promise<Answer>;
 
 export function command(name: string, options?: Record<string, unknown>, record?: unknown): Promise<any>;
-export function chart(name: string | Answer, options?: { result?: unknown; dataset?: Data; [option: string]: unknown }): Promise<any>;
+export function chart(name: string | Answer, options?: { result?: unknown; dataset?: Data; renderer?: string | Step; [option: string]: unknown }): Promise<any>;
 export function resolvePythonRuntime(requirements: unknown, python: string, uv: string, wheelhouse: string): Promise<Answer>;
 export function resolveRRuntime(requirements: unknown, bundle: string): Promise<Answer>;
 export function preparePythonRuntime(lock: unknown, destination: string, python: string, uv: string, wheelhouse: string, restoreInventorySha256?: string): Promise<Answer>;
