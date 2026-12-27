@@ -44,8 +44,6 @@ import nirs4all
 # Sample files of the examples folder (or use your own dataset path)
 dataset = "sample_data/regression.yaml"
 
-# Define the pipeline as a list of steps
-
 # Run with one simple call
 result = nirs4all.run(
     pipeline=[
@@ -213,7 +211,7 @@ chart("score_distribution", result, scope="cv").save("scores.svg")
 - Setting up a classification pipeline
 - Using multiple classifiers (Random Forest, XGBoost)
 - Confusion matrix visualization
-- Classification metrics (accuracy, balanced recall)
+- Classification metrics (accuracy, macro recall)
 
 ### Classification Pipeline Structure
 
@@ -235,7 +233,6 @@ pipeline = [
     StandardScaler(),
     ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
 
-    # Classifier
     {"model": RandomForestClassifier(n_estimators=50, max_depth=8)}
 ]
 ```
@@ -245,14 +242,14 @@ pipeline = [
 | Metric | Description | Use Case |
 |--------|-------------|----------|
 | `accuracy` | Overall correct predictions | Balanced classes |
-| `balanced_recall` | Average recall per class | Imbalanced classes |
+| `recall_macro` | Average recall per class | Imbalanced classes |
 | `balanced_accuracy` | Average accuracy per class | Class imbalance |
 
 ### Confusion Matrix Visualization
 
 ```python
-# Plot confusion matrices for top 4 classifiers
-chart("confusion_matrix", result, k=4, metric="accuracy", partition="test").save("confusion.svg")
+classes = nirs4all.run(pipeline, "sample_data/classification")
+chart("confusion_matrix", classes, k=1, metric="accuracy", partition="test").save("confusion.svg")
 ```
 
 ---

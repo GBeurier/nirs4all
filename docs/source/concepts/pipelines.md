@@ -5,6 +5,10 @@ ordered list of steps, everything that should happen to your data -- from
 preprocessing through model training.
 
 ```python
+import nirs4all
+from sklearn.preprocessing import MinMaxScaler
+from sklearn.cross_decomposition import PLSRegression
+
 result = nirs4all.run(
     pipeline=[MinMaxScaler(), PLSRegression(10)],
     dataset="sample_data/regression.yaml",

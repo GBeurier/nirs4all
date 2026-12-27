@@ -70,6 +70,8 @@ SpectroDataset by hand -- the library creates one for you:
 | DatasetConfigs object     | Full configuration with loader settings       |
 
 ```python
+import nirs4all
+
 # Simplest: point at a folder
 result = nirs4all.run(pipeline=pipeline, dataset="sample_data/regression_2")
 

@@ -2,11 +2,8 @@
 
 ## Overview
 
-Sample filtering in nirs4all provides a non-destructive mechanism for identifying and excluding problematic samples from training datasets. Unlike traditional data deletion, sample filtering marks samples as "excluded" in the indexer while preserving the original data, allowing for:
-
-- **Reversibility**: Exclusions can be undone at any time
-- **Auditability**: Full tracking of what was excluded and why
-- **Non-destructive operations**: Original data remains intact
+An `exclude` step leaves rows out of training. It keeps the original dataset intact.
+The run warns how many rows it left out. To mark rows and keep them in training, use `tag`.
 
 ## Quick Start
 
@@ -290,7 +287,7 @@ on quality and outlier roles to inspect `fit_result_`.
 
 ### SampleFilter Base Class
 
-All filters inherit from `SampleFilter` and provide:
+Filters provide these methods.
 
 | Method | Description |
 |--------|-------------|
@@ -307,7 +304,7 @@ All filters inherit from `SampleFilter` and provide:
 
 ```{seealso}
 **Related Examples:**
-- [U03: Sample Exclusion](../../../examples/user/05_cross_validation/U03_sample_filtering.py) - Outlier detection with exclude keyword
-- [U05: Tagging Analysis](../../../examples/user/05_cross_validation/U05_tagging_analysis.py) - Mark samples with tag for analysis
-- [U06: Exclusion Strategies](../../../examples/user/05_cross_validation/U06_exclusion_strategies.py) - Advanced exclusion strategies
+- [U03: Sample Exclusion](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U03_sample_filtering.py) - Outlier detection with exclude keyword
+- [U05: Tagging Analysis](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U05_tagging_analysis.py) - Mark samples with tag for analysis
+- [U06: Exclusion Strategies](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U06_exclusion_strategies.py) - Advanced exclusion strategies
 ```

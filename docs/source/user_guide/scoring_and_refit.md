@@ -164,9 +164,8 @@ direction.
 
 ## Recipes With and Without Folds
 
-A recipe without a splitter has one validation score, on the rows of the partition `val`. A
-recipe with folds validates on every training row. These scores come from different rows and do
-not compare, so a run that has both ranks the recipes with folds first, and a notice says so.
+Without a splitter, Core uses the `val` rows if present. Otherwise it makes two folds of the training rows.
+When one run compares folds with a fixed validation partition, it ranks the recipes with folds first and says so.
 
 ---
 
@@ -251,6 +250,10 @@ choose folds that together contain all of them.
 The `refit` parameter in `nirs4all.run()` controls refit behavior:
 
 ```python
+import nirs4all
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import KFold
+
 # Default: refit the best variant by RMSECV
 result = nirs4all.run(pipeline=pipeline, dataset=dataset)
 
@@ -269,10 +272,8 @@ result = nirs4all.run(
 with `fold_id="final"`. The `train` and `test` rows of the folds hold predictions for
 the best variant only. For the other selected variants, they hold only scores.
 
-A `top_k` above 1 works for a `_grid_` of model parameters and for an `_or_` of
-preprocessing steps. A `_range_` or `_or_` sweep of one model parameter, an
-`_or_` of models, separate models, branches and stacking refuse it before
-training. In these cases, use the default `refit=True`.
+A `_range_` of component counts works too. With `refit=True`, each model in
+the recipe has a final fit for its best variant.
 
 Another criterion in `ranking`, and a list of criteria, are refused.
 

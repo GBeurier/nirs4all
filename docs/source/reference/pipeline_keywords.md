@@ -42,6 +42,11 @@ graph compiler of DAG-ML reads a `plan` word: a training recipe refuses it. The 
 Searches the parameters of the model of this step.
 
 ```python
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.linear_model import Ridge
+from sklearn.ensemble import RandomForestRegressor
+
 {
     "model": PLSRegression(),
     "finetune_params": {

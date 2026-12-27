@@ -124,11 +124,10 @@ A distance is measured on the `r_components` common components: it does not coun
 
 ```python
 chart("pipeline_diagram", result).save("pipeline.svg")
-chart("branch_summary", result, scope="cv", partition="val")
+chart("branch_summary", branched, scope="cv", partition="val")
 ```
 
-Each box is a step of the pipeline that won. It has the rows and columns that leave the step in the final fit, and a
-model has its scores.
+Each box shows the shape after a step. For the summary, `branched` is a run with a model in each branch.
 
 ![Diagram of a pipeline with two branches](../../assets/run_diagram.png)
 
@@ -136,20 +135,20 @@ model has its scores.
 
 ## Classes
 
-For classification, the axes have the classes of the dataset, such as `clay` and `sand`:
+For a classification run `classes`, the axes show the class names.
 
 ```python
-chart("confusion_matrix", result, k=4)
+chart("confusion_matrix", classes, k=4)
 ```
 
 ![Confusion matrix](../../assets/confusion_matrix.png)
 
 ## Several scans of a sample
 
-`by_repetition` joins the predictions of the scans of a sample before the chart, as `result.top` does:
+For a run `scans` with a `sample_id` column, join the predictions of each sample before drawing.
 
 ```python
-chart("top_models", result, by_repetition="sample_id")   # The metadata column that names the sample
+chart("top_models", scans, by_repetition="sample_id")
 ```
 
 `repetition_method` is `"mean"`, `"median"` or `"vote"`, and `repetition_exclude_outliers=True` leaves out the
@@ -217,6 +216,6 @@ table.boxplot(column="rmse", by="model")
 
 ```{seealso}
 **Related Examples:**
-- [U04: Visualization](../../../examples/user/01_getting_started/U04_visualization.py) - All charts of a run
-- [U02: Basic Regression](../../../examples/user/01_getting_started/U02_basic_regression.py) - Charts of a first run
+- [U04: Visualization](https://github.com/GBeurier/nirs4all/blob/main/examples/user/01_getting_started/U04_visualization.py) - All charts of a run
+- [U02: Basic Regression](https://github.com/GBeurier/nirs4all/blob/main/examples/user/01_getting_started/U02_basic_regression.py) - Charts of a first run
 ```

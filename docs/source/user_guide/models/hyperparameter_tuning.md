@@ -356,7 +356,7 @@ from n4m import roles
 
 result = nirs4all.run(pipeline=[
     # Generate preprocessing variants
-    {"feature_augmentation": [roles.SNV, Detrend, FirstDerivative], "action": "extend"},
+    {"feature_augmentation": [roles.SNV, roles.Detrend, FirstDerivative], "action": "extend"},
 
     ShuffleSplit(n_splits=3, random_state=42),
 
@@ -511,8 +511,8 @@ new search.
 
 ```{seealso}
 **Related Examples:**
-- [U02: Hyperparameter Tuning](../../../examples/user/04_models/U02_hyperparameter_tuning.py) - Grid, random, Bayesian search
-- [U05: Advanced Finetuning](../../../examples/user/04_models/U05_advanced_finetuning.py) - Multi-phase, custom metrics, force-params
-- [U08: Native Finetuning](../../../examples/user/04_models/U08_native_finetuning.py) - The portable `n4m` optimizer engine
-- [D01: Generator Syntax](../../../examples/developer/02_generators/D01_generator_syntax.py) - Generator syntax for parameter sweeps
+- [U02: Hyperparameter Tuning](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U02_hyperparameter_tuning.py) - Grid, random, Bayesian search
+- [U05: Advanced Finetuning](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U05_advanced_finetuning.py) - Multi-phase, custom metrics, force-params
+- [U08: Native Finetuning](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U08_native_finetuning.py) - The portable `n4m` optimizer engine
+- [D01: Generator Syntax](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D01_generator_syntax.py) - Generator syntax for parameter sweeps
 ```

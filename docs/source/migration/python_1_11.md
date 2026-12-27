@@ -133,6 +133,13 @@ With `fusion="intermediate"`, the model gets one matrix for each source, in the 
 the training loop in an estimator, and give an image or a series as its columns, which its encoder shapes again:
 
 ```python
+import numpy as np
+import nirs4all
+import torch
+from sklearn.preprocessing import StandardScaler
+from nirs4all.operators.models import MultimodalRegressor
+from sklearn.base import BaseEstimator, RegressorMixin
+
 class TwoEncoders(RegressorMixin, BaseEstimator):
     def __init__(self, epochs=200):
         self.epochs = epochs

@@ -351,6 +351,10 @@ In a recipe, it is the first step that reads a source of series: the first step 
 alone, else the first step of the source in a `by_source` branch. New rows and the exported model go through it too.
 
 ```python
+from sklearn.preprocessing import StandardScaler
+from sklearn.model_selection import KFold
+from sklearn.linear_model import Ridge
+from nirs4all.operators.transforms import RaggedSeriesEncoder
 steps = [
     KFold(3),
     {"branch": {"by_source": True, "steps": {

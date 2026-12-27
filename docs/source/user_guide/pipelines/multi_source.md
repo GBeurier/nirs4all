@@ -26,6 +26,12 @@ dataset = {"X": [X_nir, X_markers], "y": y}
 ### From files
 
 ```python
+import nirs4all
+from sklearn.preprocessing import StandardScaler
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import KFold, ShuffleSplit
+from sklearn.linear_model import Ridge
+from n4m import roles
 from nirs4all.data import DatasetConfigs
 
 dataset = DatasetConfigs({
@@ -235,6 +241,6 @@ All sources must have the same number of rows, in the same sample order.
 
 ```{seealso}
 **Related Examples:**
-- [U03: Multi-Source](../../../examples/user/02_data_handling/U03_multi_source.py) - Basic multi-source data handling
-- [D04: Merge Sources](../../../examples/developer/01_advanced_pipelines/D04_merge_sources.py) - Advanced multi-source branching and merging
+- [U03: Multi-Source](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U03_multi_source.py) - Basic multi-source data handling
+- [D04: Merge Sources](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D04_merge_sources.py) - Advanced multi-source branching and merging
 ```

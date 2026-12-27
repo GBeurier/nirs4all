@@ -48,6 +48,11 @@ NIRS4ALL accepts datasets in multiple formats:
 ### Simplest Approach: Direct Arrays
 
 ```python
+import nirs4all
+from sklearn.preprocessing import StandardScaler
+from sklearn.model_selection import KFold
+from n4m import roles
+from nirs4all.visualization import chart
 import numpy as np
 from sklearn.linear_model import Ridge
 
@@ -257,9 +262,9 @@ result = nirs4all.run(
 For per-source preprocessing (covered in Developer examples):
 
 ```python
-# Different preprocessing per source, named in the order of the files
+from sklearn.feature_selection import VarianceThreshold
 {"branch": {"by_source": True, "steps": {
-    "source_0": [roles.SNV(), FirstDerivative()],
+    "source_0": [roles.SNV(), roles.FirstDerivative()],
     "source_1": [VarianceThreshold()],
 }}}
 

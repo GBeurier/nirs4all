@@ -48,6 +48,8 @@ Sample augmentation generates new training rows by applying random
 perturbations to existing spectra.
 
 ```python
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import ShuffleSplit
 from n4m import roles
 
 pipeline = [

@@ -344,10 +344,15 @@ Use a `by_source` branch to apply different preprocessing to each source. The
 sources are named `source_0`, `source_1`, … in the order of the list:
 
 ```python
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import KFold, ShuffleSplit
+from n4m import roles
+
 pipeline = [
     KFold(n_splits=5),  # This branch needs a splitter
     {"branch": {"by_source": True, "steps": {
-        "source_0": [roles.SNV(), FirstDerivative()],  # NIR source
+        "source_0": [roles.SNV(), roles.FirstDerivative()],  # NIR source
         "source_1": [StandardScaler()],                            # Markers source
     }}},
     {"merge": {"sources": "concat"}},  # Combine sources
@@ -476,7 +481,7 @@ dataset = DatasetConfigs([
     {"train_x": "custom/spectra.csv", "train_y": "custom/targets.csv"}
 ])
 
-# Results will include predictions for all datasets
+pipeline = [KFold(3), Ridge()]
 result = nirs4all.run(pipeline, dataset)
 ```
 
@@ -528,7 +533,7 @@ dataset = DatasetConfigs({
     "test_x": "data/test_spectra.csv",
     "test_y": "data/test_targets.csv",
 
-    # Training file parameters
+    "test_x_params": {"delimiter": ","},
     "train_x_params": {
         "header_unit": "nm",
         "signal_type": "reflectance",
@@ -675,6 +680,6 @@ dataset = DatasetConfigs({
 
 ```{seealso}
 **Related Examples:**
-- [U01: Flexible Inputs](../../../examples/user/02_data_handling/U01_flexible_inputs.py) - All data input formats and options
-- [U02: Multi-Datasets](../../../examples/user/02_data_handling/U02_multi_datasets.py) - Analyze multiple datasets in one run
+- [U01: Flexible Inputs](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U01_flexible_inputs.py) - All data input formats and options
+- [U02: Multi-Datasets](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U02_multi_datasets.py) - Analyze multiple datasets in one run
 ```

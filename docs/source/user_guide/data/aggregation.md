@@ -231,11 +231,12 @@ chart("score_heatmap", result, x="model", y="steps", by_repetition="sample_id").
 ## Units That Count Once
 
 A repetition keeps the scans of a sample together, and each scan counts once in the scores. When some plants have
-15 rows and others have one, the scores follow the first ones. `set_independent_unit_ids` gives every plant the same
+15 rows and others have one, the scores follow the first ones. With a `plant` column, give every plant the same
 weight in the scores of the run and in the choice of the best model:
 
 ```python
-dataset.set_independent_unit_ids("plant")   # a metadata column
+spectra = dataset.get_dataset_at(0)
+spectra.set_independent_unit_ids("plant")
 ```
 
 The rows of a unit must have one target, and stay in one partition. Use a splitter that keeps them in one fold, such as
@@ -353,7 +354,7 @@ the same settings as constructor options.
 
 ```{seealso}
 **Related Examples:**
-- [U04: Repetition Aggregation](../../../examples/user/05_cross_validation/U04_aggregation.py) - Handle repeated measurements with aggregation
-- [U02: Group Splitting](../../../examples/user/05_cross_validation/U02_group_splitting.py) - Group-aware cross-validation
-- [D03: Repetition Transform](../../../examples/developer/05_advanced_features/D03_repetition_transform.py) - Advanced repetition handling strategies
+- [U04: Repetition Aggregation](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U04_aggregation.py) - Handle repeated measurements with aggregation
+- [U02: Group Splitting](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U02_group_splitting.py) - Group-aware cross-validation
+- [D03: Repetition Transform](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/05_advanced_features/D03_repetition_transform.py) - Advanced repetition handling strategies
 ```

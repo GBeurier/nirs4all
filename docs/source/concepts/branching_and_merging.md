@@ -35,6 +35,11 @@ and (optionally) its own model. This is the default when you pass a list of
 sub-pipelines:
 
 ```python
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import ShuffleSplit
+from sklearn.linear_model import Ridge
+from sklearn.ensemble import RandomForestRegressor
 from n4m import roles
 {"branch": [
     [roles.SNV(), PLSRegression(10)],
@@ -74,7 +79,7 @@ that it flags. Each group has its own preprocessing, `concat` joins the rows
 again, and one model follows:
 
 ```python
-{"tag": {"noisy": SpectralQualityFilter(max_value=2.0)}},
+{"tag": {"noisy": roles.SpectralQualityFilter(max_value=2.0)}},
 {"branch": {
     "by_tag": "noisy",
     "values": {"clean": False, "flagged": True},

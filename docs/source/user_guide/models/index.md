@@ -34,6 +34,8 @@ tabpfn_nirs
 ## Quick Example
 
 ```python
+import nirs4all
+from sklearn.preprocessing import MinMaxScaler
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 

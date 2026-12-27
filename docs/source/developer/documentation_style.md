@@ -10,6 +10,11 @@ Write a pipeline **inline, in one shot, inside `run()`** — no external variabl
 **when the pipeline is simple**:
 
 ```python
+import nirs4all
+from sklearn.preprocessing import MinMaxScaler
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import ShuffleSplit
+
 result = nirs4all.run(
     pipeline=[MinMaxScaler(), ShuffleSplit(n_splits=3, random_state=42), {"model": PLSRegression(n_components=10)}],
     dataset="sample_data/regression.yaml",

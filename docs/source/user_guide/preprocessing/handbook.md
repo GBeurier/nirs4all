@@ -278,6 +278,8 @@ minimal_layers = [
 After concatenating multi-layer preprocessing, apply **per-channel** scaling:
 
 ```python
+import numpy as np
+
 # ❌ WRONG: Global scaler on all channels
 all_channels = np.concatenate([ch1, ch2, ch3], axis=1)
 scaler.fit_transform(all_channels)

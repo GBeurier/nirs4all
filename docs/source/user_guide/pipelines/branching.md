@@ -18,23 +18,26 @@ Branching is useful when you want to:
 The simplest form uses a list of lists:
 
 ```python
+import nirs4all
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.ensemble import RandomForestRegressor
 from n4m import roles
+from sklearn.decomposition import PCA
+from sklearn.model_selection import GroupKFold, ShuffleSplit
 pipeline = [
     ShuffleSplit(n_splits=5, random_state=42),
     {"branch": [
         [roles.SNV()],           # Branch 0
         [roles.MSC()],           # Branch 1
-        [FirstDerivative()],  # Branch 2
+        [roles.FirstDerivative()],  # Branch 2
     ]},
     PLSRegression(n_components=5),  # Runs on EACH branch
 ]
 ```
 
-The model is fitted 5 times per branch, once per fold.
+Each branch has five validation fits and one final fit.
 
 ### Named Branches (Dictionary Syntax)
-
-For better tracking, use named branches:
 
 ```python
 from n4m import roles
@@ -43,10 +46,11 @@ pipeline = [
     {"branch": {
         "snv_pca": [roles.SNV(), PCA(n_components=10)],
         "msc_detrend": [roles.MSC(), roles.Detrend()],
-        "derivative": [FirstDerivative()],
+        "derivative": [roles.FirstDerivative()],
     }},
     PLSRegression(n_components=5),
 ]
+result = nirs4all.run(pipeline, dataset)
 ```
 
 Named branches appear in predictions and visualizations with their given names.
@@ -84,7 +88,7 @@ pipeline = [
     {"branch": {
         "snv_pls": [roles.SNV(), PLSRegression(n_components=5)],
         "msc_pls": [roles.MSC(), PLSRegression(n_components=10)],
-        "derivative_rf": [FirstDerivative(), RandomForestRegressor()],
+        "derivative_rf": [roles.FirstDerivative(), RandomForestRegressor()],
     }},
 ]
 ```
@@ -103,7 +107,7 @@ pipeline = [
         [roles.SNV(), PCA(n_components=10)],
         [roles.MSC(), roles.Detrend()],
     ]},
-    PLSRegression(n_components=5),  # Trains twice: once per branch
+    PLSRegression(n_components=5),  # One model per branch
 ]
 ```
 
@@ -111,10 +115,8 @@ The PLSRegression trains on:
 - Branch 0: SNV→PCA features
 - Branch 1: MSC→Detrend features
 
-Each branch gives its own model. The run refits the best one, or two of them with
-`refit={"top_k": 2}`, and `result.export(path, source=row)` writes the model of a row. Put every other step inside the branches.
-`run` refuses a preprocessing step between the branch and the model, and a second
-model.
+The run refits each model on each branch. You can put several models after the
+branch. To export one of them, use `result.export(path, source=row)` with its final row.
 
 ## What Can Precede a Branch
 
@@ -125,8 +127,7 @@ model.
 ## What Can Stand Inside a Branch
 
 - When each branch ends with its own model, a branch accepts `y_processing`, an
-  `_or_` choice of steps and a swept model. The choice is a search: one final
-  model is kept, the one of the best branch.
+  `_or_` choice of steps and a swept model. Each model keeps its best variant.
 - When the branches share a later model, a branch holds transforms, or a choice of
   transforms. Put `y_processing` before the branch.
 - A branch has at least one step. For a branch that changes nothing, use
@@ -195,7 +196,7 @@ preprocessing with every model setting, generators alone are shorter:
 from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=3, random_state=42),
-    {"_or_": [roles.SNV(), roles.MSC(), FirstDerivative()]},                         # 3 options
+    {"_or_": [roles.SNV(), roles.MSC(), roles.FirstDerivative()]},                         # 3 options
     {"_range_": [5, 15, 5], "param": "n_components", "model": PLSRegression},  # 3 options
 ]
 # 9 variants, each fitted on 3 folds
@@ -212,8 +213,8 @@ pipeline = [
     {"branch": [
         [roles.SNV()],
         [roles.MSC()],
-        [FirstDerivative()],
-        [SecondDerivative()],
+        [roles.FirstDerivative()],
+        [roles.SecondDerivative()],
     ]},
     PLSRegression(n_components=10),
 ]
@@ -244,8 +245,8 @@ pipeline = [
         "raw": [FunctionTransformer()],  # No preprocessing
         "snv": [roles.SNV()],
         "msc": [roles.MSC()],
-        "d1": [FirstDerivative()],
-        "d2": [SecondDerivative()],
+        "d1": [roles.FirstDerivative()],
+        "d2": [roles.SecondDerivative()],
         "savgol_d1": [roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=1, mode="interp")],
         "savgol_d2": [roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=2, mode="interp")],
     }},
@@ -262,6 +263,6 @@ pipeline = [
 
 ```{seealso}
 **Related Examples:**
-- [D01: Branching Basics](../../../examples/developer/01_advanced_pipelines/D01_branching_basics.py) - Duplication and separation branches
-- [D06: Separation Branches](../../../examples/developer/01_advanced_pipelines/D06_separation_branches.py) - One model per group of samples
+- [D01: Branching Basics](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D01_branching_basics.py) - Duplication and separation branches
+- [D06: Separation Branches](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D06_separation_branches.py) - One model per group of samples
 ```

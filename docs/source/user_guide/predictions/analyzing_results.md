@@ -3,6 +3,8 @@
 ## The best model
 
 ```python
+import nirs4all
+
 result = nirs4all.run(pipeline, dataset)
 
 result.cv_best_score    # the cross-validation score that chose the model
@@ -102,6 +104,6 @@ table[table["partition"] == "test"].to_csv("test_scores.csv")
 - {doc}`/reference/predictions_api` - All fields and methods
 
 ```{seealso}
-- [U02: Basic Regression](../../../examples/user/01_getting_started/U02_basic_regression.py)
-- [U04: Visualization](../../../examples/user/01_getting_started/U04_visualization.py)
+- [U02: Basic Regression](https://github.com/GBeurier/nirs4all/blob/main/examples/user/01_getting_started/U02_basic_regression.py)
+- [U04: Visualization](https://github.com/GBeurier/nirs4all/blob/main/examples/user/01_getting_started/U04_visualization.py)
 ```
