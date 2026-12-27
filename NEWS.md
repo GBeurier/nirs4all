@@ -6,6 +6,8 @@ and the controllers of the R packages. The engine that was written in R is gone,
 **Breaking.** A model saved by an earlier version (`nirs4all_save()`, `.rds`, the envelopes and the archives
 of the DAG functions) cannot be read. Train its recipe again or predict with the version that wrote it.
 
+The shared tests now check residual models and grouped searches with scikit-learn operators through `NIRS4ALL_HOST_PYTHON`.
+
 The scans of one sample are one unit of a calibration: `repetition` of the data is the default `unit` of `nirs4all_calibrate()` and
 of the `calibration` of `nirs4all_robustness()`.
 
