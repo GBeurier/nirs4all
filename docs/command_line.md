@@ -60,12 +60,12 @@ Every command takes `--workspace DIR`.
 | --- | --- |
 | `workspace-create` | Creates an empty workspace. The folder can hold other files. |
 | `workspace-inspect` | Gives the identity and the revision, and counts the runs, failed runs, recipes, datasets, predictions and records. |
-| `workspace-runs` | Lists the runs by date with their name, status (`finished` or `failed`), dates, datasets, models, metric, number of variants and selected variant, or their error. |
-| `workspace-best` | Ranks the models of all runs. |
+| `workspace-runs` | Lists the runs by date with their name, status (`finished` or `failed`), dates, datasets, models, metric, number of variants and selected variant, or their error. `failed_variants` counts the candidates that failed, and `warnings` says why. |
+| `workspace-best` | Ranks the models of all runs. `test_score` is that of the mean of the folds, and `final_test_score` that of the final model. |
 | `workspace-predictions` | Lists the predictions with their scores, without their values. Options: `--run-id`, `--dataset`, `--model`, `--partition`, `--fold`, and `--min-score` and `--max-score`, which act on the metric that selected the model. |
 | `workspace-statistics` | Counts the models of each dataset and gives the mean, lowest and highest score. |
 | `workspace-searches` | Lists the parameter searches (`finetune_params`, `tuning`) of the runs: the model, the best parameters and score, and the number of trials. The search without `fold_id` is the one of the final model. `--run-id` shows those of one run with their trials, and `--dataset` keeps one dataset. |
-| `workspace-records` | Lists the saved tuning, conformal and robustness results. `--profile` keeps one kind. |
+| `workspace-records` | Lists the saved tuning, conformal and robustness results, with their name and metadata. `--profile` keeps one kind. |
 | `robustness-report --input report.json` | Writes a robustness report as a page: one row for each scenario, slice, target and coverage. `--format` is `markdown`, `html`, or `json` for the rows with every metric. `--workspace trial --record-id leaves` reads a report of a workspace instead. |
 | `workspace-record` | Shows one of them: `--profile` and `--record-id`. |
 | `workspace-recipes` | Lists the named recipes. Options: `--category`, `--tag`, `--text`. |

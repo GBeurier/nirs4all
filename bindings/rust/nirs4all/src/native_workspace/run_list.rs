@@ -51,5 +51,7 @@ fn measured(results: &Value, dataset: Option<&str>) -> Result<Option<Value>> {
         "task_types": each("task_type"), "metrics": each("metric"),
         "variants": each("variant_id").len(),
         "selected_variant": manifest["selected_variant_id"],
+        "failed_variants": results["score_set"]["failed_variants"].as_array().map_or(0, Vec::len),
+        "warnings": run["warnings"],
     })))
 }

@@ -521,7 +521,12 @@ fn ranked(experiments: &[Experiment], values: &Values, metric: &str) -> Result<V
     let mut refusal = None;
     for (id, results, _) in experiments {
         match read_results(results, &request) {
-            Ok(rows) => ranked.extend(rows.into_iter().map(|row| with_run(id, row))),
+            Ok(mut rows) => {
+                if request["scope"] == "cv" {
+                    final_scores(results, &mut rows)?;
+                }
+                ranked.extend(rows.into_iter().map(|row| with_run(id, row)));
+            }
             // The other runs can have the metric.
             Err(error) => refusal = Some(error),
         }
@@ -531,6 +536,25 @@ fn ranked(experiments: &[Experiment], values: &Values, metric: &str) -> Result<V
         Some(refusal) if ranked.is_empty() => Err(refusal.into()),
         _ => Ok(ranked),
     }
+}
+
+/// Give each model the test score of its final fit, beside the one of its folds.
+fn final_scores(results: &Value, rows: &mut [Value]) -> Result<()> {
+    let request = json!({"name": "query", "filters": {"fold_id": "final", "partition": "test"}});
+    let finals = read_results(results, &request)?;
+    for row in rows {
+        let mut same = finals.iter().filter(|last| {
+            ["variant_id", "model_id"]
+                .iter()
+                .all(|name| row[*name] == last[*name])
+        });
+        let metric = row["rank_metric"].as_str().unwrap_or_default();
+        let score = same
+            .next()
+            .map(|last| last["scores"]["test"][metric].clone());
+        row["final_test_score"] = score.unwrap_or_default();
+    }
+    Ok(())
 }
 
 fn with_run(id: &Value, mut row: Value) -> Value {
@@ -561,6 +585,8 @@ struct Workspace<'a> {
 impl<'a> Workspace<'a> {
     fn open(root: &'a Path) -> Result<Self> {
         if !root.join(CATALOG).is_file() {
+            native_workspace::refuse_old_workspace(root)
+                .map_err(|error| format!("{}: {error}", root.display()))?;
             return Err(format!(
                 "{} is no workspace. Create one with workspace-create",
                 root.display()
@@ -740,12 +766,24 @@ impl<'a> Workspace<'a> {
         Ok(found.into())
     }
 
+    /// The saved records, with the name and the notes that the user gave them.
     fn records(&self, values: &Values) -> Result<Value> {
         let wanted = text(values, "profile")?;
         let records = self.entries("records");
         let records =
             records.filter(|record| wanted.is_none_or(|wanted| record["profile"] == wanted));
-        Ok(records.cloned().collect())
+        let described = |record: &Value| {
+            let mut record = record.clone();
+            let mut saved = self.read(json!({"name": "read_record",
+                "profile": record["profile"], "record_id": record["record_id"]}))?;
+            let payload = saved["payload_json"].take();
+            let mut payload: Value = serde_json::from_str(payload.as_str().unwrap_or("null"))?;
+            for name in ["name", "metadata"] {
+                record[name] = payload[name].take();
+            }
+            Ok(record)
+        };
+        records.map(described).collect()
     }
 
     fn record(&self, values: &Values) -> Result<Value> {
@@ -1150,6 +1188,15 @@ mod tests {
         };
         let missing = run("workspace-runs", &[]).unwrap_err();
         assert!(missing.contains("workspace-create"), "{missing}");
+        let old = temp.path().join("old");
+        std::fs::create_dir(&old).unwrap();
+        std::fs::write(old.join("store.sqlite"), "runs").unwrap();
+        let refused = super::Workspace::open(&old).err().unwrap().to_string();
+        assert!(
+            refused.contains("1.10 or an earlier version wrote it"),
+            "{refused}"
+        );
+        assert_eq!(std::fs::read_dir(&old).unwrap().count(), 1);
         run("workspace-create", &[]).unwrap();
         assert!(run("workspace-create", &[])
             .unwrap_err()
@@ -1158,7 +1205,7 @@ mod tests {
         for operation in [
             json!({"name": "import_experiment", "artifact": experiment}),
             json!({"name": "append_record", "profile": "test.note.v1", "record_id": "one",
-                "fingerprint": "a".repeat(64), "payload_json": "{\"text\":\"kept\"}"}),
+                "fingerprint": "a".repeat(64), "payload_json": "{\"text\":\"kept\",\"name\":\"May\",\"metadata\":{\"lab\":\"north\"}}"}),
         ] {
             let request = json!({"schema": "nirs4all.native-workspace.v1", "operation": operation});
             native_workspace::execute(&root, &request.to_string(), None).unwrap();
@@ -1181,6 +1228,17 @@ mod tests {
         assert!(score(&best[0]) <= score(&best[1]));
         assert_eq!(best[0]["variant_id"], runs[0]["selected_variant"]);
         assert_eq!(best[0]["run_id"], runs[0]["run_id"]);
+        // The final fit of the best model reads the test rows once. The folds have their mean.
+        let request = json!({"name": "query", "filters": {"fold_id": "final"}, "arrays": true});
+        let finals = read_results(&record["results"], &request).unwrap();
+        let tested = finals
+            .iter()
+            .find(|row| row["partition"] == "test")
+            .unwrap();
+        let expected = fitted::rmse(tested);
+        assert!((best[0]["final_test_score"].as_f64().unwrap() - expected).abs() < 1e-12);
+        assert_ne!(best[0]["final_test_score"], best[0]["test_score"]);
+        assert!(best[1]["final_test_score"].is_null());
         let first = run("workspace-best", &[("count", "1"), ("metric", "rmse")]).unwrap();
         assert_eq!(first[0]["variant_id"], best[0]["variant_id"]);
         assert_eq!(first[0]["rank_score"], best[0]["rank_score"]);
@@ -1228,13 +1286,15 @@ mod tests {
 
         let records = run("workspace-records", &[("profile", "test.note.v1")]).unwrap();
         assert_eq!(records[0]["record_id"], "one");
+        assert_eq!(records[0]["name"], "May");
+        assert_eq!(records[0]["metadata"], json!({"lab": "north"}));
         assert_eq!(
             run("workspace-records", &[("profile", "other")]).unwrap(),
             json!([])
         );
         let named = |id| [("profile", "test.note.v1"), ("record-id", id)];
         let record = run("workspace-record", &named("one")).unwrap();
-        assert_eq!(record["payload"], json!({"text": "kept"}));
+        assert_eq!(record["payload"]["text"], "kept");
         assert!(run("workspace-record", &named("two"))
             .unwrap_err()
             .contains("no record two"));

@@ -114,6 +114,33 @@ fn the_workspace_of_a_run_keeps_its_success_and_its_failure() {
     assert!(command(&root, "workspace-remove-run", &[("run-id", "other")]).is_err());
 }
 
+/// The list of runs tells which run left a model out, and why.
+#[test]
+fn a_run_without_one_of_its_models_says_so_in_the_list() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let class = "n4m:models.pls.pls_regression";
+    let model =
+        |components| json!({"model": {"class": class, "params": {"n_components": components}}});
+    let steps = json!([{"class": SCALE}, model(2), model(500)]);
+    let recipe =
+        json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": {"id": "two", "pipeline": steps}});
+    let request = json!({"dataset": data(), "pipeline": recipe, "workspace": temp.path()});
+    run(&request, "run:two").unwrap();
+    let runs = command(temp.path(), "workspace-runs", &[]).unwrap();
+    assert_eq!(
+        (&runs[0]["status"], &runs[0]["failed_variants"]),
+        (&json!("finished"), &json!(1))
+    );
+    let warnings = runs[0]["warnings"].to_string();
+    assert!(
+        warnings.contains("1 of 2 variants failed") && warnings.contains("500"),
+        "{warnings}"
+    );
+}
+
 /// The names of the classes come back from the workspace, for the rows and for its model file.
 #[test]
 fn a_workspace_keeps_the_names_of_the_classes() {

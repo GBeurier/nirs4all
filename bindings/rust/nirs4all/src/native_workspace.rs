@@ -350,7 +350,7 @@ fn parent_directory(path: &Path) -> &Path {
 
 /// Version 1.10 and earlier ones kept their runs in `store.sqlite`. An empty file holds none.
 /// The first versions had `store.duckdb`, or a manifest in `runs/<run>/<pipeline>`.
-fn refuse_old_workspace(root: &Path) -> Result<()> {
+pub(crate) fn refuse_old_workspace(root: &Path) -> Result<()> {
     if root.join(CATALOG).try_exists()? {
         return Ok(());
     }
