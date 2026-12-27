@@ -29,7 +29,7 @@ use super::dsl_rows::{
     rows_of, unplaced_rows, EXCLUDED_ROWS,
 };
 use super::dsl_series::{has_series, summarized};
-use super::dsl_sources::{paired_sources, Features, LACKED, REFERENCE};
+use super::dsl_sources::{paired_sources, read_sources, Features, LACKED, REFERENCE};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -48,8 +48,9 @@ const FIT_INPUTS: &str = "fit_inputs";
 const COLUMN_INPUTS: [&str; 3] = ["sample_weight", "groups", "external_parameter"];
 const ALLOW_TRAINING_ROWS: &str = "allow_training_rows_in_artifact";
 /// Parameters of a step that Core writes.
-const RESERVED: [&str; 5] = [
+const RESERVED: [&str; 6] = [
     host::HOST_SEED_PARAM,
+    host::OPERATOR_SOURCES,
     "unsafe_flags",
     "native_target_index",
     crate::methods::NEAREST_CLASS,
@@ -244,6 +245,8 @@ struct Operators<'a> {
     weigh_units: bool,
     /// The dataset has several sources.
     several_sources: bool,
+    /// The folds come from the spectra of every source.
+    splits_spectra: bool,
     /// The operators of a host that make folds of their own from the rows of a fit.
     inner_folds: BTreeSet<String>,
     columns: ColumnRules,
@@ -263,6 +266,7 @@ impl<'a> Operators<'a> {
             target_step: false,
             weigh_units: false,
             several_sources: false,
+            splits_spectra: false,
             inner_folds: BTreeSet::new(),
             columns: ColumnRules::default(),
         }
@@ -328,6 +332,7 @@ impl<'a> Operators<'a> {
             true => before_split,
             false => None,
         };
+        self.splits_spectra |= operator.kind == NodeKind::Split && reads_spectra()?;
         if operator.split_after_steps && reads_spectra()? {
             return Err(format!(
                 "`{method_id}` chooses the folds from the spectra, and the steps before it are no \
@@ -411,6 +416,8 @@ impl<'a> Operators<'a> {
             }
         }
         let searched = !operator.searched.is_empty();
+        let tuned = |(_, values): &_| matches!(values, DslSearchedParameter::Values(_));
+        let tuned = operator.searched.iter().any(tuned);
         if searched {
             let method = self.catalog.method(method_id)?;
             write_searched(operator.searched, method, params)?;
@@ -453,8 +460,13 @@ impl<'a> Operators<'a> {
         };
         self.columns
             .note(method_id, params, searched, described.as_ref());
-        let inner = described.into_iter().flat_map(|step| step.inner_folds);
-        self.inner_folds.extend(inner);
+        if let Some(step) = described {
+            self.inner_folds.extend(step.inner_folds);
+            // A trial can read other sources than the written operator.
+            if self.several_sources && !tuned && !step.sources.is_empty() {
+                params.insert(host::OPERATOR_SOURCES.into(), json!(step.sources));
+            }
+        }
 
         params.extend(before_split.map(|steps| (SPLIT_STEPS_PARAM.into(), steps)));
         params.extend(fill.map(|value| (dag_ml_core::FILL_MISSING_PARAM.into(), value)));
@@ -1399,6 +1411,11 @@ fn fit_dsl_fields(
         (request, places) = compile(&mut operators, &provider, &facts, &targets)?;
     }
     check_terminal_role(&request, chosen)?;
+    if transfer.is_none() && !operators.splits_spectra {
+        features.check_rows(read_sources(&request.graph))?;
+    } else {
+        features.check_rows(None)?;
+    }
     warnings.extend(inner_folds_warning(
         &operators.inner_folds,
         provider.relations(),

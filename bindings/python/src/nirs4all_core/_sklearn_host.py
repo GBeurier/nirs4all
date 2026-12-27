@@ -48,7 +48,8 @@ class SklearnHost:
     A source with an image, a series or words comes to its step in this form, as an array of
     any rank or a table of objects. An operator with the attribute ``reads_sources`` takes
     every source: ``X`` is then a dictionary of the blocks by name, and ``source_masks`` says
-    which samples each source has when some lack one.
+    which samples each source has when some lack one. When this attribute is a tuple of names, the
+    model needs these sources only.
     """
 
     language = "python"
@@ -155,7 +156,7 @@ class SklearnHost:
                 made = self._make(name, call["params"])
                 if hasattr(made, "_parameter_constraints"):
                     made._validate_params()
-                described = described and {**described, "inner_folds": _inner_folds(made), "columns": _columns(made)}
+                described = described and {**described, "inner_folds": _inner_folds(made), "sources": _named_sources(made), "columns": _columns(made)}
                 if getattr(made, "reads_metadata_only", False):
                     described = {**described, "inputs": {"x": "none", "y": "none", "metadata": "required"}}
             return json.dumps({"operator": described}), None
@@ -521,6 +522,12 @@ def _named(operator: Any, action: str, rows: Mapping[str, Any]) -> dict[str, Any
     if "metadata" in takes and (columns := rows.get("metadata")):
         given["metadata"] = [dict(zip(columns, cells, strict=True)) for cells in zip(*columns.values(), strict=True)]
     return given
+
+
+def _named_sources(operator: Any) -> list[str]:
+    """The sources that this operator reads, when its attribute ``reads_sources`` names them."""
+    names = getattr(operator, "reads_sources", ())
+    return list(names) if isinstance(names, (tuple, list)) else []
 
 
 def _inner_folds(operator: Any) -> list[str]:

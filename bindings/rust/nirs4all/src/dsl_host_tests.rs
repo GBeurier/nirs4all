@@ -109,6 +109,10 @@ fn operator(name: &str) -> Option<Value> {
     match name {
         "lib.Center" => answer["columns"] = json!({"form": "exact"}),
         "lib.Best" => answer["columns"] = json!({"form": "exact", "columns": 3}),
+        "lib.Fusion" => {
+            let reads = json!({"name": "reads", "type": "any", "default": []});
+            answer["params"].as_array_mut().unwrap().push(reads);
+        }
         "lib.Kept" => answer["columns"] = json!({"form": "at_most"}),
         "lib.Shift" => {
             let scope = json!({"name": "variation_scope", "type": "any", "default": "batch"});
@@ -319,6 +323,10 @@ impl Host for Toy {
                 // The filter of a step says what it reads, and its class does not.
                 if let (None, Some(class)) = (call.task.role, &mut answer.operator) {
                     class.inputs.remove("metadata");
+                }
+                if let (Some(reads), Some(step)) = (call.params.get("reads"), &mut answer.operator)
+                {
+                    step.sources = serde_json::from_value(reads.clone()).unwrap();
                 }
             }
             HostAction::Fit => return self.fit(call),
@@ -1629,4 +1637,59 @@ fn a_host_says_how_many_columns_its_operators_give() {
     let steps = json!([{"class": "lib.Best"}, {"model": ridge()}]);
     assert_eq!(gives(steps, 2), [exact(3)]);
     assert!(calls(&toy, "fit").is_empty());
+}
+
+/// A run needs the rows and the columns of the sources that its recipe reads, and no other.
+#[test]
+fn a_source_that_nothing_reads_can_be_absent() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let host = toy("toy");
+    let complete = two_sources(0..3, 3..7);
+    let some = sources::lacking(complete.clone(), &[1, 4]);
+    let run = |steps: Value, data: &Value| {
+        let pipeline = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
+        let record = json!({"dataset": data, "pipeline": pipeline});
+        with_toys(&[&host], || {
+            run_pipeline(&record, "", &library(), "host-unread")
+        })
+    };
+    let reads = |names: Value| json!({"class": "toy:lib.Fusion", "params": {"reads": names}});
+    let predicted = |model: &Value, data: &Value| {
+        let rows = json!({"model": model, "dataset": data});
+        let answer = with_toys(&[&host], || {
+            predict_pipeline(&rows, &library(), "host-unread")
+        });
+        answer.map(|answer| answer["outputs"][0]["predictions"][0]["values"].clone())
+    };
+    let snv = json!({"class": SNV});
+    for steps in [
+        json!([{"merge": {"sources": ["swir"]}}, ridge()]),
+        json!([snv, {"merge": {"sources": ["swir"]}}, ridge()]),
+        json!([{"model": reads(json!(["swir"]))}]),
+    ] {
+        let model = run(steps.clone(), &some).unwrap_or_else(|e| panic!("{steps}: {e}"));
+        let mut alone = complete.clone();
+        alone["dataset"]["sources"].as_array_mut().unwrap().pop();
+        let all = predicted(&model, &complete).unwrap();
+        assert_eq!(predicted(&model, &alone).unwrap(), all, "{steps}");
+        assert_eq!(predicted(&model, &some).unwrap(), all, "{steps}");
+    }
+    let spxy = json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 2}}});
+    let read = json!({"model": reads(json!(["swir"]))});
+    for steps in [
+        json!([ridge()]),
+        json!([{"model": reads(json!([]))}]),
+        json!([{"model": reads(json!(["nir"]))}]),
+        json!([{"_or_": [read, {"model": reads(json!(["nir"]))}]}]),
+        // The folds come from the spectra of both.
+        json!([spxy, read]),
+    ] {
+        let error = run(steps.clone(), &some).unwrap_err().to_string();
+        assert!(
+            error.contains(r#""nir" has no row for 2 sample(s)"#),
+            "{steps}: {error}"
+        );
+    }
 }

@@ -266,6 +266,10 @@ pub struct HostOperator {
     /// themselves and read no groups, as a search with its own `cv`.
     #[serde(default)]
     pub inner_folds: Vec<String>,
+    /// For the operator of a step that reads each source apart: the names of those that it
+    /// reads. Empty: every one.
+    #[serde(default)]
+    pub sources: Vec<String>,
     /// For the transformer of a step: how many columns it gives. Absent: not known before a fit.
     #[serde(default)]
     pub columns: Option<HostColumns>,
@@ -558,6 +562,9 @@ pub(crate) fn not_given() -> Value {
     json!({"not_given": true})
 }
 
+/// The parameter with the sources that the operator of a step reads, when it names them.
+pub(crate) const OPERATOR_SOURCES: &str = "operator_sources";
+
 /// The parameters of a step that its operator reads.
 pub(crate) fn operator_params(params: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
     use crate::methods::{
@@ -570,6 +577,7 @@ pub(crate) fn operator_params(params: &BTreeMap<String, Value>) -> BTreeMap<Stri
         METHODS_ESTIMATOR_UNSAFE_FLAGS_PARAM,
         "native_target_index",
         crate::methods::NEAREST_CLASS,
+        OPERATOR_SOURCES,
         dag_ml_core::COMBINED_FILTERS_PARAM,
         dag_ml_core::SPLIT_STEPS_PARAM,
         dag_ml_core::GROUP_VALUES_PARAM,

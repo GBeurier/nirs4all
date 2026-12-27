@@ -2,6 +2,12 @@
 
 ## [0.11.0] - Unreleased
 
+- **A run needs the rows of the sources that its recipe reads, and no others.** A row that another source lacks stopped the
+  fit. An operator of a host that takes its sources apart can name them in `reads_sources`: its model then predicts
+  from these sources alone.
+- **`scoring_targets` cuts new measured values into the classes of the training**, for the score of a model that cuts its
+  target: `nirs4all_scoring_targets` in R, `scoringTargets` in JavaScript and Octave. A missing or a masked value has no class.
+- Rows of `score_data` with the declared names `s0`, `s1` of training samples stop the run, as other names do.
 - **A chart by specimen joins the scans with the method that the dataset declares**, and `by_repetition=True` finds the
   declared column. It used the mean, so a run with the median showed another RMSE.
 - A chart of several runs shows the models of all of them: the `result` of a request can be a list. The option `dataset`
