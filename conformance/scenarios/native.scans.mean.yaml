@@ -1,0 +1,30 @@
+schema: nirs4all.test-scenario.v0
+id: native.scans.mean
+title: "Two sources with another number of scans, joined as the mean of the scans of a sample"
+families: [T04, T08]
+origin:
+  kind: definition
+  ref: "Each source gives a sample the mean of its scans, and the sample is one row"
+route: native
+data: data/native_scans_2x3.mean.json
+query_record: data/native_scans_2x3.mean.query_record.json
+sample_rows: data/native_scans_2x3.mean.samples.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 0.5, scale_x: false}}}
+# The scans of a source come in a mixed order, and six samples lack one or two of them.
+expect:
+  outcome: run
+  anchor: anchors/native.scans.mean.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

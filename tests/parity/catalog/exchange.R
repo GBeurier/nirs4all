@@ -1,14 +1,14 @@
 library(nirs4all)
 setwd(commandArgs(trailingOnly = TRUE)[[1]])
-read_json <- function(path) readLines(path, warn = FALSE)
+read_json <- function(path) paste(readLines(path, warn = FALSE), collapse = "\n")
 ids <- jsonlite::fromJSON(read_json("names"))
 x <- matrix(readBin("probe.bin", "double", n = length(ids) * 8L, endian = "little"),
             nrow = length(ids), byrow = TRUE)
-replay <- function(model, path) {
-  result <- nirs4all_pipeline_predict(model, x, sample_ids = ids)
-  writeLines(attr(result, "native_json"), path)
-}
-replay(nirs4all_pipeline_load("incoming"), "received")
-trained <- nirs4all_run_pipeline(read_json("dataset"), read_json("pipeline"))
-nirs4all_pipeline_export(trained, "outgoing")
+replay <- function(model, path)
+  writeLines(nirs4all_native_json(nirs4all_predict(model, x, sample_ids = ids)), path)
+file.copy("incoming", "incoming.json")
+replay("incoming.json", "received")
+trained <- nirs4all_run(read_json("pipeline"), read_json("dataset"), save_artifacts = FALSE)
+nirs4all_export(trained, "outgoing.json")
+file.rename("outgoing.json", "outgoing")
 replay(trained, "local")

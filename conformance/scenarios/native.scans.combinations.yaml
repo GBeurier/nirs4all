@@ -1,0 +1,30 @@
+schema: nirs4all.test-scenario.v0
+id: native.scans.combinations
+title: "Two sources with another number of scans, joined as every pair of scans of a sample"
+families: [T04, T05, T08, T16]
+origin:
+  kind: definition
+  ref: "The n pairs of a sample weigh 1/n in a fit and stay in one fold; a score takes the mean prediction of each sample"
+route: native
+data: data/native_scans_2x3.combinations.json
+query_record: data/native_scans_2x3.combinations.query_record.json
+sample_rows: data/native_scans_2x3.combinations.samples.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - {model: {class: "n4m:models.regularized.weighted_pls", params: {n_components: 4, center_x: true, center_y: true, scale_x: false, scale_y: false}}}
+# A sample has two, four or six pairs. A pair in both parts of a fold, or a weight of one for each pair, changes the scores.
+expect:
+  outcome: run
+  anchor: anchors/native.scans.combinations.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, by: independent_unit_ids, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

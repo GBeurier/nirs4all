@@ -1160,7 +1160,7 @@ fn a_stack_of_classifiers_keeps_groups_whole_and_every_class_in_each_fit() {
     unknown["dataset"]["target_mask"] = json!({"dtype": "bool", "shape": [40], "values": known});
     let error = run(dsl, &unknown).unwrap_err();
     assert!(
-        error.contains("has no class; a stack of classifiers needs it"),
+        error.contains("has no class; a stack of classifiers and `stratified_kfold` need it"),
         "{error}"
     );
 }

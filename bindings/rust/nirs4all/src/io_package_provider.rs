@@ -947,7 +947,7 @@ impl DatasetPackageMethodsProvider {
         let classes = rows.sample_ids.into_iter().enumerate().map(|(row, id)| {
             if masks.as_ref().is_some_and(|masks| !masks[row][column]) {
                 return Err(format!(
-                    "`{id}` has no class; a stack of classifiers needs it"
+                    "`{id}` has no class; a stack of classifiers and `stratified_kfold` need it"
                 ));
             }
             let code = y.values[row * y.cols + column];

@@ -125,13 +125,13 @@ and `N4M_EXPECTED_LIBRARY_SHA256` to the verified Methods digest.
 Set `NIRS4ALL_IO_JS` to the absolute path of the IO public-dataset module.
 Set `NIRS4ALL_MATLAB` to the unpacked directory containing `+nirs4all`.
 Use `R_LIBS_USER`, `RSCRIPT`, `OCTAVE` and `OCTAVE_HOME` as needed.
-The installed R client must export both `nirs4all_native_workspace` and
-`nirs4all_native_workspace_capabilities`. Check the exports on the selected
-installation because candidate and release builds can have the same version.
+The installed R client must export `nirs4all_command` and `nirs4all_workspace`. Check
+the exports on the selected installation, because candidate and release builds can have
+the same version.
 
 ```sh
 "${RSCRIPT:-Rscript}" --vanilla -e '
-  required <- c("nirs4all_native_workspace", "nirs4all_native_workspace_capabilities")
+  required <- c("nirs4all_command", "nirs4all_workspace")
   stopifnot(all(required %in% getNamespaceExports("nirs4all")))'
 ```
 
@@ -240,7 +240,7 @@ python bindings/python/tests/qualification/check_multimodal_oracle.py \
 python tests/parity/workflows/raw_u07.py
 ```
 
-All four consumers read the same JSON files. The test checks nine malformed
+The three consumers, Python, Octave and JavaScript, read the same JSON files. The test checks nine malformed
 envelopes and compares the two valid predictions against both the original
 output (absolute tolerance 1e-8) and the independent sklearn computation
 (relative and absolute tolerance 2e-7). Sample IDs must match the input in
@@ -514,12 +514,12 @@ no SDK path, compiler path or Methods library at runtime.
 For a machine-readable receipt, add `WORKFLOW_EVIDENCE=/new/path/report.json`.
 The parent must exist. The runner records only the named cases and
 never overwrites an existing file. Its index in `qualify.py` requires all
-409 observations, including the expected refusals. It checks that a missing
+426 observations, including the expected refusals. It checks that a missing
 observation fails even if another result replaces it.
 
 | Input | Operations | Required observations |
 | --- | --- | --- |
-| U07 | Two target labels for prediction and nine malformed envelopes refused on load by Python, R, Octave and JS | 44 |
+| U07 | Two target labels for prediction and nine malformed envelopes refused on load by Python, Octave and JS | 33 |
 | U07 | Grouped grid selection via the installed Python SDK and direct Core Python controller | 2 |
 | Ragged regression | Python, R, Octave and Node fit. Octave, Node and Go query the initial Python and R runs | 10 |
 | Ragged regression | Four hosts replay each of the four exports on the original rows and four unseen samples with irregular timing and an absent signal | 32 |

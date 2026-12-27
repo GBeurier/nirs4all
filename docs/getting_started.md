@@ -215,40 +215,30 @@ the smallest one, with two samples and three wavelengths:
 
 ### R
 
-`nirs4all_from_formats()` reads the CSV file. It gives a matrix `X` and a vector `y`,
-which the function `record()` below writes as a data record.
+R writes the recipe as a list. The first step makes the five folds, and `_or_` gives the
+numbers of components to compare:
 
 ```r
 library(nirs4all)
-record <- function(file, X, y = NULL) {
-  ids <- I(rownames(X)); n <- I(nrow(X)); empty <- setNames(list(), character())
-  part <- if (is.null(y)) "predict" else "train"
-  source <- list(name = "spectra", sample_ids = ids, representation_id = "signal_1d",
-    axes = c("sample", "wavelength"), feature_names = NULL, axis_units = empty, axis_coordinates = empty,
-    array = list(dtype = "float64", shape = dim(X), values = unname(X)))
-  dataset <- list(schema = "nirs4all.multimodal-dataset", schema_version = 1, name = "protein",
-    sample_ids = ids, sources = list(source),
-    y = if (!is.null(y)) list(dtype = "float64", shape = n, values = I(unname(y))),
-    target_names = I("protein"), groups = NULL,
-    partitions = list(dtype = paste0("<U", nchar(part)), shape = n, values = I(rep(part, n))))
-  value <- list(schema = "nirs4all.dataset.v1", schema_version = 1, origin_ids = ids,
-    fold_ids = I(rep(NA, n)), dataset = dataset)
-  writeLines(jsonlite::toJSON(value, auto_unbox = TRUE, null = "null", na = "null", digits = NA), file)
-}
-train <- nirs4all_from_formats("spectra.csv", target = "protein")
-record("train.json", train$X, train$y)
-record("new.json", nirs4all_from_formats("new.csv")$X)
+train <- read.csv2("spectra.csv", row.names = 1, check.names = FALSE)
+new <- read.csv2("new.csv", row.names = 1, check.names = FALSE)
+data <- nirs4all_dataset(as.matrix(train[names(new)]), train$protein, sample_ids = rownames(train))
 
-model <- nirs4all_n4a_produce("train.json", "recipe.json", "model.n4a")
-for (score in model$report$training_outcome$score_set$reports)
-  if (identical(score$partition, "validation") && identical(score$fold_id, "avg"))
-    cat(score$variant_id, "RMSE", score$metrics$rmse, "\n")
+recipe <- list(
+  list(split = "n4m:splitters.spxy_fold", n_splits = 5),
+  "n4m:preprocessing.scatter.snv",
+  list(model = "n4m:models.pls.pls_regression", n_components = list(`_or_` = 2:5)))
+result <- nirs4all_run(recipe, data)
+for (row in nirs4all_results(result, "top"))
+  cat(row$params$n_components, "components, RMSE", row$rank_score, "\n")
+nirs4all_export(result, "model.n4a")
 
-prediction <- nirs4all_n4a_predict(model, record = "new.json", partition = "predict")
-data.frame(sample = prediction$sample_ids, protein = prediction$values[, 1])
+prediction <- nirs4all_predict("model.n4a", as.matrix(new), sample_ids = rownames(new))
+data.frame(sample = prediction$sample_ids, protein = prediction$y_pred)
 ```
 
-To open a file made in another language, use `model <- nirs4all_n4a_inspect("model.n4a")`.
+This file holds a run. See
+[which predict function opens which file](#which-predict-function-opens-which-file).
 
 ### JavaScript (Node.js)
 
@@ -417,10 +407,14 @@ print(prediction["replay"]["outputs"][0]["predictions"][0])
 
 ### Which predict function opens which file
 
-The functions of this section write the standard `.n4a` file. The shorter functions
-`run` (Python `core.run`, JavaScript, Octave) and `nirs4all_native_run` (R) write another
+The functions of this section write the standard `.n4a` file, except those of R. The file of
+`nirs4all_run` in R holds a run, as the file of `nirs4all.run` in Python: open it with
+`nirs4all_predict` in R, `core.load_model` in Python and `loadModel` in JavaScript and
+Octave. In R, `nirs4all_command("n4a-predict", ...)` opens the standard file.
+
+The shorter function `run` (Python `core.run`, JavaScript, Octave) writes another
 kind of `.n4a` file, for a fixed SNV, Savitzky-Golay and PLS recipe. Open that one with
-`predict` or `nirs4all_native_predict`. The functions for the standard file refuse it with
+`predict`. The functions for the standard file refuse it with
 the message `UnknownRequiredFeatures(["native-methods-package@1"])`. A file that the JavaScript
 `run` wrote opens in JavaScript only. To exchange models between languages, use the
 functions of this section.

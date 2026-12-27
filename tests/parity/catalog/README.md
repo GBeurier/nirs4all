@@ -178,17 +178,15 @@ Only this optional compression check uses an error budget of
 `1e-12 * (1 + abs(graph_prediction))` because flattening affine maps changes
 the order of operations. The comparisons with the uncompressed graph are exact.
 
-## Installed R and Octave
+## Installed Octave
 
-Build R's `n4m` and Octave's `+n4m` against the same full Methods image.
-Install the R SDK in the active library and add both Octave namespaces to
-the search path. With the CLI, runner and crosswalk above, run
+Build Octave's `+n4m` against the same full Methods image and add both Octave namespaces
+to the search path. The R SDK runs the shared node battery of `conformance/` instead: it
+sends the recipe to Core and has no numerical path of its own. With the CLI, runner and crosswalk above, run
 
 ```sh
 export N4M_LIBRARY_PATH="$NIRS4ALL_METHODS_LIB"
 export OCTAVE_PATH="$PWD/bindings/matlab:$PWD/../nirs4all-methods/bindings/matlab"
-python tests/parity/catalog/run.py "$TMPDIR/profiles.json" "$runner" "$TMPDIR/r" \
-  --sdk r --entry ../nirs4all-r/tests/qualification/catalog.R
 python tests/parity/catalog/run.py "$TMPDIR/profiles.json" "$runner" "$TMPDIR/octave" \
   --sdk octave --entry tests/parity/catalog/catalog_octave.m
 ```
@@ -225,12 +223,12 @@ projects DAG memberships and generated identities. The exchange test loads
 native and browser states in both runtimes and compares predictions for five
 new, target-free rows with an absolute tolerance of 1e-12.
 
-## Complete five-host comparison
+## Complete four-host comparison
 
 Start with the same Methods commit for the native library, Python wheels,
-R and Octave bindings, Rust crate and browser build. Use the same Core CLI,
+Octave binding, Rust crate and browser build. Use the same Core CLI,
 projection helper and fixtures for the entire run. Install the Python SDK
-with Core's native extension and the R package. Put both Octave packages
+with Core's native extension. The R package is needed for the exchange test only. Put both Octave packages
 on the search path and stage the browser peers as above.
 
 ```sh
@@ -241,7 +239,6 @@ python ../nirs4all-methods/catalog/scripts/render_profile_crosswalk.py --output 
 driver=tests/parity/catalog
 python "$driver/run.py" "$out/crosswalk.json" "$runner" "$out/rust"
 python "$driver/run.py" "$out/crosswalk.json" "$runner" "$out/python" --sdk python --entry ../nirs4all/tests/parity/catalog_runner.py
-python "$driver/run.py" "$out/crosswalk.json" "$runner" "$out/r" --sdk r --entry ../nirs4all-r/tests/qualification/catalog.R
 python "$driver/run.py" "$out/crosswalk.json" "$runner" "$out/octave" --sdk octave --entry "$driver/catalog_octave.m"
 python "$driver/run.py" "$out/crosswalk.json" "$runner" "$out/wasm" --sdk wasm --entry "$driver/catalog_wasm.mjs"
 python "$driver/aggregate.py" "$out"

@@ -16,22 +16,33 @@ expected <- read_json(file.path(output, "expected.json"))
 targets <- unlist(expected$target_names, use.names = FALSE)
 stopifnot(identical(targets, c("protein", "moisture")),
           identical(sha(archive), expected$archive_sha256))
-info <- nirs4all_n4a_inspect(archive, expected_sha256 = expected$archive_sha256)
+methods <- list(methods_library = Sys.getenv("N4M_LIBRARY_PATH"),
+                methods_library_sha256 = sha(Sys.getenv("N4M_LIBRARY_PATH")))
+replay <- function(archive, sha256, path) {
+  found <- nirs4all_command("n4a-predict", c(list(archive = archive, expected_archive_sha256 = sha256,
+    entrypoint = "predict-external", input = path, source_id = "spectra", partition = "predict",
+    request_id = "req:r:predict", run_id = "run:r:predict"), methods))
+  found$sample_ids <- unlist(found$sample_ids)
+  found$target_names <- unlist(found$target_names)
+  found$values <- matrix(unlist(found$values), length(found$sample_ids), byrow = TRUE,
+                         dimnames = list(found$sample_ids, found$target_names))
+  found
+}
+info <- nirs4all_inspect_n4a(archive)
 stopifnot(identical(info$executability, "not_evaluated"),
           identical(info$readability$storage, "verified"),
-          identical(info$archive_sha256, expected$archive_sha256),
+          identical(info$readability$container_sha256, expected$archive_sha256),
           identical(info$readability$manifest$schema, "nirs4all.n4a.container.v1"))
-mismatch <- tryCatch(nirs4all_n4a_inspect(archive, expected_sha256 = strrep("0", 64L)),
-                     nirs4all_n4a_refusal = identity)
-stopifnot(inherits(mismatch, "nirs4all_n4a_refusal"),
-          grepl("archive bytes changed", mismatch$detail, fixed = TRUE))
+mismatch <- tryCatch(nirs4all_command("n4a-inspect", list(archive = archive, expected_archive_sha256 = strrep("0", 64L))),
+                     error = conditionMessage)
+stopifnot(grepl("archive bytes changed", mismatch, fixed = TRUE))
 results <- list()
 for (name in queries) {
   path <- file.path(fixture, paste0(name, ".json"))
   ids <- unlist(read_json(path)$dataset$sample_ids, use.names = FALSE)
   python <- expected$predictions[[name]]
   values <- do.call(rbind, lapply(python$values, unlist, use.names = FALSE))
-  result <- nirs4all_n4a_predict(info, path)
+  result <- replay(archive, expected$archive_sha256, path)
   stopifnot(identical(ids, unlist(python$sample_ids, use.names = FALSE)),
             identical(result$sample_ids, ids), identical(result$target_names, targets),
             identical(dimnames(result$values), list(ids, targets)),
@@ -51,11 +62,12 @@ stopifnot(!identical(rownames(a), rownames(b)), max(abs(a - b)) > 1e-6,
 cat("Python export -> R inspect and CPU multi-target replay passed\n")
 
 # R to Python: the same recipe and rows, trained and archived by R.
-own <- nirs4all_n4a_produce(file.path(fixture, "train.json"), file.path(fixture, "recipe.json"),
-                            file.path(output, "r.n4a"))
-stopifnot(identical(sha(own$path), own$archive_sha256))
+path <- file.path(output, "r.n4a")
+own <- nirs4all_command("n4a-produce", c(list(input = file.path(fixture, "train.json"), recipe = file.path(fixture, "recipe.json"),
+  source_id = "spectra", run_id = "run:r:produce", container_id = "r-n4a", archive = path), methods))
+stopifnot(identical(sha(path), own$archive_sha256))
 predictions <- lapply(stats::setNames(queries, queries), function(name) {
-  result <- nirs4all_n4a_predict(own, file.path(fixture, paste0(name, ".json")))
+  result <- replay(path, own$archive_sha256, file.path(fixture, paste0(name, ".json")))
   list(sample_ids = result$sample_ids, values = unname(result$values))
 })
 writeLines(jsonlite::toJSON(list(archive_sha256 = jsonlite::unbox(own$archive_sha256),

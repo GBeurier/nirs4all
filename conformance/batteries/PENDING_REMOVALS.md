@@ -13,7 +13,7 @@ new binary. "Fails" says whether a test reports a forgotten entry.
 
 The entries that Core a27f176, 7c0a74e and 2c58379 closed are already out of
 `hosts/r.json` and `hosts/octave.json`.
-`nirs4all-r/tests/fixtures/node_battery_r.json` is a copy of `hosts/r.json`:
+`nirs4all-r/tests/testthat/battery_refusals.json` is a copy of `hosts/r.json`:
 change both together.
 
 ## To regenerate, not to remove

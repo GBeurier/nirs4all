@@ -739,30 +739,28 @@ package = "nirs4all"
 core_runtime_surface = false
 status = "externally-federated"
 profiles = ["native-workflow", "native-conformal", "native-methods-package", "native-n4a-canonical", "n4a-container"]
-contracts = ["R/native_pipeline.R", "R/conformal.R", "R/n4a.R"]
+contracts = ["R/command.R", "R/run.R", "R/model.R"]
 evidence = [
-  "tests/native-cross-language.R",
-  "tests/conformal-native.R",
-  "tests/execution-profiles.R",
-  "tests/n4a-canonical.R",
-  "tests/n4a-exchange.R",
+  "tests/testthat/test-command.R",
+  "tests/testthat/test-recipes.R",
+  "tests/testthat/test-results.R",
 ]
 entrypoints = [
-  { profile = "native-workflow", operation = "fit", symbol = "nirs4all_run_pipeline" },
-  { profile = "native-workflow", operation = "predict", symbol = "nirs4all_pipeline_predict" },
-  { profile = "native-workflow", operation = "import", symbol = "nirs4all_pipeline_load" },
-  { profile = "native-workflow", operation = "export", symbol = "nirs4all_pipeline_export" },
+  { profile = "native-workflow", operation = "fit", symbol = "nirs4all_run" },
+  { profile = "native-workflow", operation = "predict", symbol = "nirs4all_predict" },
+  { profile = "native-workflow", operation = "import", symbol = "nirs4all_load_model" },
+  { profile = "native-workflow", operation = "export", symbol = "nirs4all_export" },
   { profile = "native-conformal", operation = "fit", symbol = "nirs4all_calibrate" },
   { profile = "native-conformal", operation = "predict", symbol = "nirs4all_predict_calibrated" },
-  { profile = "native-conformal", operation = "import", symbol = "nirs4all_load_calibrated" },
-  { profile = "native-conformal", operation = "export", symbol = "nirs4all_export_calibrated" },
-  { profile = "native-n4a-canonical", operation = "produce", symbol = "nirs4all_n4a_produce" },
-  { profile = "native-n4a-canonical", operation = "inspect", symbol = "nirs4all_n4a_inspect" },
-  { profile = "native-n4a-canonical", operation = "predict", symbol = "nirs4all_n4a_predict" },
-  { profile = "native-n4a-canonical", operation = "retrain", symbol = "nirs4all_n4a_retrain" },
-  { profile = "n4a-container", operation = "inspect", symbol = "nirs4all_n4a_inspect" },
-  { profile = "n4a-container", operation = "read", symbol = "nirs4all_n4a_read" },
-  { profile = "n4a-container", operation = "write", symbol = "nirs4all_n4a_write" },
-  { profile = "n4a-container", operation = "update", symbol = "nirs4all_n4a_write" },
+  { profile = "native-conformal", operation = "import", symbol = "nirs4all_load_model" },
+  { profile = "native-conformal", operation = "export", symbol = "nirs4all_export" },
+  { profile = "native-n4a-canonical", operation = "produce", symbol = "nirs4all_command" },
+  { profile = "native-n4a-canonical", operation = "inspect", symbol = "nirs4all_inspect_n4a" },
+  { profile = "native-n4a-canonical", operation = "predict", symbol = "nirs4all_command" },
+  { profile = "native-n4a-canonical", operation = "retrain", symbol = "nirs4all_command" },
+  { profile = "n4a-container", operation = "inspect", symbol = "nirs4all_inspect_n4a" },
+  { profile = "n4a-container", operation = "read", symbol = "nirs4all_command" },
+  { profile = "n4a-container", operation = "write", symbol = "nirs4all_command" },
+  { profile = "n4a-container", operation = "update", symbol = "nirs4all_command" },
 ]
-note = "R levels, fixtures and numerics are owned and evidenced by nirs4all-r. The canonical adapters in R/n4a.R call the n4a-* CLI commands and declare no calibration; their executed evidence is stated by nirs4all-r. nirs4all_n4a_write and nirs4all_n4a_read are the owner-neutral storage adapters over n4a-write and n4a-read (n4a-container); their evidence is owned by nirs4all-r, not by Core. Core records the pointer only and makes no claim about R numerics."
+note = "R levels, fixtures and numerics are owned and evidenced by nirs4all-r. Every function of R calls one command of the Core program: nirs4all_command names it (n4a-produce, n4a-predict, n4a-retrain, n4a-read, n4a-write), and R declares no calibration of a canonical archive. Core records the pointer only and makes no claim about R numerics."

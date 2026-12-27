@@ -34,18 +34,16 @@ R_CLIENT = """
 library(nirs4all)
 request <- jsonlite::read_json("request.json", simplifyVector = TRUE)
 expected <- jsonlite::read_json("rows.json", simplifyVector = FALSE, bigint_as_char = TRUE)
-workspace <- nirs4all_open_workspace("restored")
+methods <- Sys.getenv("N4M_LIBRARY_PATH")
+ask <- function(name, ...) nirs4all_command("workspace", list(workspace = "restored", methods_library = methods),
+  list(schema = "nirs4all.native-workspace.v1", read_only = TRUE, operation = list(name = name, ...)))
+exact <- function(answer) jsonlite::fromJSON(nirs4all_native_json(answer), simplifyVector = FALSE, bigint_as_char = TRUE)
 run_id <- request$run_id
-stopifnot(identical(nirs4all_workspace_runs(workspace)[[1L]]$run_id, run_id),
-          identical(nirs4all_workspace_predictions(workspace, run_id), expected))
-session <- nirs4all_workspace_session(workspace, run_id)
-prediction <- nirs4all_workspace_predict(session, request$x, request$sample_ids)
+stopifnot(identical(ask("list")$result$runs[[1L]]$run_id, run_id),
+          identical(exact(ask("query", run_id = run_id))$result$predictions, expected))
+prediction <- ask("predict_matrix", run_id = run_id, x = request$x, sample_ids = request$sample_ids)$result
 stopifnot(all(c("intervals", "metadata", "model_name") %in% names(prediction)))
-jsonlite::write_json(prediction, "r-prediction.json", auto_unbox = TRUE, digits = I(17L))
-nirs4all_workspace_close(workspace)
-stopifnot(isTRUE(session$closed),
-          inherits(try(nirs4all_workspace_predict(session, request$x, request$sample_ids),
-                       silent = TRUE), "try-error"))
+jsonlite::write_json(prediction, "r-prediction.json", auto_unbox = TRUE, digits = I(17L), null = "null")
 """
 
 OCTAVE_CLIENT = """
