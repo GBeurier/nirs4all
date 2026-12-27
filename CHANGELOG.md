@@ -2,6 +2,9 @@
 
 ## [0.11.0] - Unreleased
 
+- `predict_rows`, and `FittedModel.predict` in Python, read the `.n4a` files of `engine="native"` of the Python package
+  1.10 too.
+- The library of Methods is hashed once for each process and file.
 - A complete retraining with declared folds compares the names of the samples first, then the groups, then the origins.
   Two samples that changed places kept the folds of each other when the groups had the same places.
 - **The rows of a calibration and of a robustness report are those that you ask for.** `partition` takes a name, several
