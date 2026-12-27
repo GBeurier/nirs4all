@@ -86,6 +86,7 @@ print(result.tuning_best_value, result.best_rmse)
 | `"scatter": [...]` | The operators that the step `scatter` can be. `"passthrough"` leaves it out |
 | `"model.n_components": ["int", 2, 20]` | A parameter of the model. A trial with `Ridge` ignores it, because `Ridge` does not have it |
 | `"derivative.window_length": [7, 11, 15]` | A parameter of the step `derivative` |
+| `"pls.n_components": [2, 5]`, `"last.alpha": [0.1, 1]` | In a {doc}`stack <stacking>`, the models `pls` and `last`. Give each model that is searched a `name` |
 
 Without `sampler`, the search uses TPE: each trial learns from those before. `random`, `grid` and the others are in
 {doc}`/user_guide/models/hyperparameter_tuning`.
@@ -110,7 +111,8 @@ on them. `finetune_params` searches inside each training fold, so its cross-vali
 ## Stop and go on
 
 `"storage": "trials"`, `"study_name": "wheat"` and `"resume": True` in `tuning` keep the finished trials in the folder
-`trials`. The same call goes on after a stop, with the same data and the same recipe.
+`trials`. The same call goes on after a stop, with the same data and the same recipe. Without `resume`, a `study_name` that exists is
+refused, and its trials stay. With `resume`, a name that does not exist starts a new search, and `result.notices` says so.
 
 ## See also
 

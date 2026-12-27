@@ -9,10 +9,11 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import platform
 import zlib
 from collections.abc import Mapping
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
 from zipfile import ZipFile, is_zipfile
 
@@ -20,6 +21,7 @@ import nirs4all_core as core
 import numpy as np
 import pandas as pd
 from joblib.numpy_pickle import NumpyUnpickler
+from packaging.version import InvalidVersion, Version
 
 if TYPE_CHECKING:
     from nirs4all.api.results import PredictResult
@@ -42,42 +44,38 @@ class Archive:
 
         with ZipFile(io.BytesIO(self._content)) as file:
             if MANIFEST not in file.namelist():
-                return self._predict_native(data, json.loads(file.read(NATIVE)))
+                return self._predict_native(data)
         model, manifest = _load(self.path, self._content)
         rows, names = _rows(data)
         values = np.asarray(model.predict(rows))
-        probabilities = model.class_scores(rows)
+        probabilities, points = model.class_scores(rows), model.cut_points()
         return PredictResult(
-            y_pred=values[:, 0] if values.ndim == 2 and values.shape[1] == 1 else values, sample_ids=names, metadata={"target_names": manifest.get("target_names")},
+            y_pred=values[:, 0] if values.ndim == 2 and values.shape[1] == 1 else values, sample_ids=names,
+            metadata={"target_names": manifest.get("target_names"), **({} if points is None else {"cut_points": points})},
             y_proba=None if probabilities is None else probabilities[0], class_names=None if probabilities is None else probabilities[1],
         )
 
-    def _predict_native(self, data: Any, package: dict[str, Any]) -> PredictResult:
+    def _predict_native(self, data: Any) -> PredictResult:
         """Predict rows, or the partition of a record: ``{"record": record, "partition": name}``."""
         from nirs4all.api.core_run import methods_library
         from nirs4all.api.results import PredictResult
 
-        library = methods_library()
-        runtime = {"methods_library_path": library, "methods_library_sha256": hashlib.sha256(Path(library).read_bytes()).hexdigest(), "request_id": "replay:nirs4all", "run_id": "run:nirs4all"}
-        targets = package["output_bindings"][0]["target_names"]
+        model = core.FittedModel(self._content, methods_library())
         if isinstance(data, Mapping) and "record" in data:
-            record = data["record"]
-            record = Path(record).read_bytes() if isinstance(record, (str, Path)) else record if isinstance(record, bytes) else json.dumps(core.dataset(record).to_dict()).encode()
-            source = core.inspect_n4a_bytes(self._content)["training"]["source_id"]
-            answer = core.predict_n4a_native(self._content, record=record, entrypoint="predict-external", source_id=source, partition=data["partition"], **runtime)
-            given = names = answer["sample_ids"]
-            outcome = answer["replay"]
+            record, name = data["record"], data["partition"]
+            if isinstance(record, (str, Path, bytes)):
+                record = json.loads(record if isinstance(record, bytes) else Path(record).read_bytes())
+            record = core.dataset(record).to_dict()
+            kept = np.asarray(record["dataset"]["partitions"]["values"]) == name
+            if not kept.any():
+                raise ValueError(f"the record has no row in the partition {name!r}")
+            (block,) = model.predict(dataset=record)["outputs"][0]["predictions"]
+            values, given = np.asarray(block["values"])[kept], np.asarray(block["sample_ids"])[kept].tolist()
         else:
             rows, given = _rows(data)
-            names = [f"row{at}" for at in range(len(rows.x))] if given is None else [str(name) for name in given]
-            with TemporaryDirectory() as folder:
-                path = Path(folder) / "model.n4a"
-                path.write_bytes(self._content)
-                outcome = core.predict_methods_archive_v2_matrix(path, names, rows.x.tolist(), targets, outcome_id="outcome:nirs4all", **runtime)
-        (block,) = outcome["outputs"][0]["predictions"]
-        found = dict(zip(block["sample_ids"], block["values"], strict=True))
-        values = np.array([found[name] for name in names])
-        return PredictResult(y_pred=values[:, 0] if values.shape[1] == 1 else values, sample_ids=given, metadata={"target_names": targets})
+            (block,) = model.predict(rows.x, sample_ids=given)["outputs"][0]["predictions"]
+            values = np.asarray(block["values"])
+        return PredictResult(y_pred=values[:, 0] if values.shape[1] == 1 else values, sample_ids=given, metadata={"target_names": block["target_names"]})
 
     def export(self, path: str | Path) -> Path:
         """Write the same file at another place."""
@@ -99,17 +97,42 @@ def _load(path: str, content: bytes) -> tuple[Any, dict[str, Any]]:
 
     with ZipFile(io.BytesIO(content)) as file:
         manifest = json.loads(file.read(MANIFEST))
-        version = manifest.get("nirs4all_version")
-        if version is None or not version.startswith("1.10."):
-            raise ValueError(f"nirs4all {version or 'before 1.10'} wrote `{path}`, and this version reads the files of 1.10 and of 1.11 or later. Predict with the version that wrote it, or train again.")
+        writer = manifest.get("nirs4all_version")
+        if writer is None or not writer.startswith("1.10."):
+            raise ValueError(f"nirs4all {writer or 'before 1.10'} wrote `{path}`, and this version reads the files of 1.10 and of 1.11 or later. Predict with the version that wrote it, or train again.")
         members = [name for name in file.namelist() if name.startswith("artifacts/") and name.endswith(".joblib")]
+        if not members:
+            raise ValueError(f"`{path}` lacks its fitted model `{', '.join(manifest.get('artifact_integrity', {}))}`: the file was changed or damaged. Take the original file again.")
         packed = file.read(members[0])
     if manifest.get("artifact_integrity", {}).get(members[0]) != f"sha256:{hashlib.sha256(packed).hexdigest()}":
         raise ValueError(f"The fitted model of `{path}` is not the one that nirs4all wrote: the file was changed or damaged. Take the original file again.")
+    _check_packages(path, manifest.get("multimodal_host") or {})
     model = _Reader(path, io.BytesIO(zlib.decompress(packed) if packed[:1] == b"x" else packed), ensure_native_byte_order=True).load()
     if not isinstance(model, Model):
         raise ValueError(f"`{path}` has a `{type(model).__name__}`, which this version does not read. Predict with nirs4all 1.10, or train again.")
     return model, manifest
+
+
+def _check_packages(path: str, written_with: Mapping[str, Any]) -> None:
+    """Refuse a package of the fitted objects that is missing or older than the one that wrote them, before they are loaded."""
+    needed: dict[str, str] = written_with.get("dependencies", {})
+    python = platform.python_version()
+    # Such a file holds the code of its classes, which another Python does not read.
+    if "cloudpickle" in needed and written_with["python"].split(".")[:2] != python.split(".")[:2]:
+        raise ImportError(f"`{path}` needs Python {written_with['python']}, and this is Python {python}. Predict with that version, or train again.")
+    for package, wanted in needed.items():
+        if package.startswith(("nirs4all", "dag-ml")):  # This package reads what they wrote.
+            continue
+        try:
+            found: str | None = version(package)
+        except PackageNotFoundError:
+            found = None
+        try:
+            enough = found is not None and Version(found) >= Version(wanted)
+        except InvalidVersion:
+            enough = found == wanted
+        if not enough:
+            raise ImportError(f"`{path}` needs {package} {wanted} or later, and this environment has {found or 'no such package'}. Install it, or train again.")
 
 
 class _Reader(NumpyUnpickler):

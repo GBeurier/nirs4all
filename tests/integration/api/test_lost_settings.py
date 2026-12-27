@@ -198,7 +198,7 @@ def test_a_compiled_keras_network_keeps_its_optimizer_and_loss(tmp_path):
     keras = pytest.importorskip("keras")
 
     def score(network, **train_params):
-        fit = {"epochs": 20, "batch_size": 8, "patience": 1000, "best_model_memory": False, **train_params}
+        fit = {"epochs": 20, "batch_size": 8, "validation_split": 0, "best_model_memory": False, "fit": {"shuffle": False}, **train_params}
         with _run([KFold(3), {"model": network, "train_params": fit}], tmp_path) as result:
             return result.cv_best_score
 
@@ -208,11 +208,39 @@ def test_a_compiled_keras_network_keeps_its_optimizer_and_loss(tmp_path):
     predicted = np.empty(len(Y))
     for train, test in KFold(3).split(X):
         model = compiled()
-        model.fit(X[train].astype("float32"), Y[train], validation_split=0.2, epochs=20, batch_size=8, verbose=0)
+        model.fit(X[train].astype("float32"), Y[train], epochs=20, batch_size=8, shuffle=False, verbose=0)
         predicted[test] = model.predict(X[test].astype("float32"), verbose=0).ravel()
     by_hand = float(np.sqrt(np.mean((predicted - Y) ** 2)))
-    # The run shuffles the rows of an epoch with its own seed.
-    assert score(compiled()) == pytest.approx(by_hand, rel=0.05)
+    assert score(compiled()) == pytest.approx(by_hand, rel=1e-4)
+
+
+@pytest.mark.tensorflow
+def test_the_settings_of_a_step_replace_only_those_that_they_name(tmp_path):
+    keras = pytest.importorskip("keras")
+    sgd, labels = keras.optimizers.SGD, np.digitize(Y, np.quantile(Y, [1 / 3, 2 / 3])).astype(int)
+
+    def predicted(network, y, **named):
+        with _run([KFold(3), {"model": network, "train_params": {"epochs": 5, "batch_size": 8, **named}}], tmp_path, (X, y)) as result:
+            answer = nirs4all.predict(result, X)
+            return np.ravel(answer.y_proba if y is labels else answer.y_pred)
+
+    def compiled(rate):
+        return _network(optimizer=sgd(rate, momentum=0.5), loss="mae")
+
+    schedule = keras.optimizers.schedules.ExponentialDecay(0.05, 20, 0.5)
+    by_hand = predicted(compiled(0.02), Y)
+    np.testing.assert_array_equal(predicted(compiled(schedule), Y, learning_rate=0.02), by_hand)
+    assert not np.allclose(by_hand, predicted(compiled(schedule), Y))
+
+    def classes(loss):
+        return predicted(_network(3, "softmax", optimizer=sgd(0.05), loss=loss), labels)
+
+    expected = classes("sparse_categorical_crossentropy")
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*class numbers.*")
+        np.testing.assert_array_equal(classes("categorical_crossentropy"), expected)
+    with pytest.warns(UserWarning, match="trained with 'sparse_categorical_crossentropy'"):
+        np.testing.assert_array_equal(classes(keras.losses.CategoricalCrossentropy(label_smoothing=0.2)), expected)
 
 
 def test_an_unknown_key_at_the_root_of_a_recipe_is_refused(tmp_path):

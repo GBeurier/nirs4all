@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -83,7 +84,8 @@ def test_the_final_network_starts_from_the_weights_of_the_named_fold(model):
 
 
 @needs["jax"]
-def test_a_flax_network_starts_from_the_seed_of_each_fit():
+@pytest.mark.parametrize("loss", [None, "mse", "mae"])
+def test_a_flax_network_starts_from_the_seed_of_each_fit(loss):
     import jax
     import jax.numpy as jnp
     import optax
@@ -100,9 +102,10 @@ def test_a_flax_network_starts_from_the_seed_of_each_fit():
     from nirs4all.hosts.jax import JaxHost
 
     seeds: list = []
-    result = run_pipeline(data(), [{"model": flax_line, "params": {"epochs": 5, "batch_size": 64, "lr": 0.05}}], host=Spy((JaxHost(), SklearnHost())))
+    result = run_pipeline(data(), [{"model": flax_line, "params": {"epochs": 5, "batch_size": 64, "lr": 0.05, **({"loss": loss} if loss else {})}}], host=Spy((JaxHost(), SklearnHost())))
     expected = np.empty(ROWS)
     network = flax_line((6, 1), {})
+    error = jnp.abs if loss == "mae" else jnp.square
     for fold, seed in seeds[:3]:
         train, held = FOLDS[int(fold.rsplit(":", 1)[1])]
         rows, target = jnp.array(X[train][:, :, None], jnp.float32), jnp.array(Y[train][:, None], jnp.float32)
@@ -111,7 +114,7 @@ def test_a_flax_network_starts_from_the_seed_of_each_fit():
         adam = optax.adam(0.05)
         state = adam.init(params)
         for _ in range(5):
-            gradient = jax.grad(lambda p, rows=rows, target=target: jnp.mean((network.apply({"params": p}, rows) - target) ** 2))(params)
+            gradient = jax.grad(lambda p, rows=rows, target=target: jnp.mean(error(network.apply({"params": p}, rows) - target)))(params)
             step, state = adam.update(gradient, state, params)
             params = optax.apply_updates(params, step)
         expected[held] = np.asarray(network.apply({"params": params}, jnp.array(X[held][:, :, None], jnp.float32)))[:, 0]
@@ -188,9 +191,11 @@ def test_logits_are_read_with_the_loss_of_the_network():
 
 
 @needs["jax"]
-def test_a_flax_network_has_one_optimizer():
+def test_a_flax_network_has_one_optimizer_and_the_losses_of_its_task():
     with pytest.raises(ValueError, match="trains with Adam"):
         run([{"model": flax_line, "params": {"optimizer": "SGD"}}])
+    with pytest.raises(ValueError, match="Unknown JAX loss 'mse' for a classification. Use 'crossentropy'"):
+        run([{"model": flax_line, "params": {"loss": "mse", "outputs": 3}}], np.arange(ROWS) % 3)
 
 
 @pytest.mark.parametrize("model", FACTORIES)
@@ -209,3 +214,35 @@ def test_the_rows_that_watch_do_not_train(model):
         return np.abs(np.ravel(network.predict(X)) - Y)[5:].max()
 
     assert error(watch) < 5 < error(None)
+
+
+@framework("tensorflow")
+def recorded(input_shape, params):
+    """Notes the calls of a training, in place of a network of Keras."""
+    calls = params["calls"]
+    return SimpleNamespace(output_shape=(None, 1), loss="mae", compile=lambda **given: calls.append(given), fit=lambda x, y, **given: calls.append({**given, "rows": len(x)}))
+
+
+def test_the_settings_of_a_step_reach_compile_and_fit_of_keras(monkeypatch):
+    """Without TensorFlow: the classes of Keras are names here, and the network keeps what it receives."""
+    from nirs4all.hosts.tensorflow import TensorFlowNetwork
+
+    kinds = {name: type(name, (), {"__init__": lambda self, **given: vars(self).update(given)}) for name in ("EarlyStopping", "ReduceLROnPlateau", "Callback")}
+    optimizers = SimpleNamespace(SGD=lambda learning_rate: ("SGD", learning_rate))
+    library = SimpleNamespace(keras=SimpleNamespace(callbacks=SimpleNamespace(**kinds), optimizers=optimizers), random=SimpleNamespace(set_seed=lambda seed: None))
+    monkeypatch.setitem(sys.modules, "tensorflow", library)
+    calls: list[dict] = []
+    options = {
+        "compile": {"optimizer": "sgd", "learning_rate": 0.01, "loss": "mae"}, "fit": {"epochs": 1, "batch_size": 4},
+        "early_stopping": {"patience": 3}, "reduce_lr_on_plateau": True, "reduce_lr_on_plateau_params": {"factor": 0.1, "min_lr": 0.0005}, "best_model_memory": False,
+    }
+    for watch, rows in ((np.arange(4), ROWS - 4), (None, ROWS)):  # A fold, whose rows are watched, and the last fit.
+        calls.clear()
+        TensorFlowNetwork(f"{__name__}.recorded", {**options, "calls": calls}).fit(X, Y, watch)
+        compiled, fitted = calls
+        assert (compiled["optimizer"], compiled["loss"]) == (("SGD", 0.01), "mae")
+        assert (fitted["epochs"], fitted["batch_size"], fitted["rows"]) == (1, 4, rows)
+        assert ("validation_data" in fitted) == (watch is not None)
+        stop, rate = fitted["callbacks"]
+        assert (type(stop).__name__, stop.patience, stop.restore_best_weights) == ("EarlyStopping", 3, True)
+        assert (type(rate).__name__, rate.factor, rate.min_lr) == ("ReduceLROnPlateau", 0.1, 0.0005)

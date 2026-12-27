@@ -122,13 +122,12 @@ print(f"Best score: {result.best_score:.4f}")
 | `random` | Random sampling | Quick baseline, large spaces |
 | `tpe` | Tree-Parzen Estimator (Bayesian) | Medium to large spaces (default) |
 | `cmaes` | CMA Evolution Strategy (needs `pip install cmaes`) | Continuous parameters |
-| `auto` | Automatic selection based on parameter types | When unsure |
+| `auto` | `tpe`. With `engine: optuna`, `grid` when every parameter is a list | When unsure |
 
 Optuna's explicit `grid` accepts categorical choices and finite linear
 integer ranges. For example, `("int", 1, 3)` visits the same choices as
 `[1, 2, 3]`. List the desired values for continuous or log-spaced axes.
-Use `auto` to let the SDK choose TPE for ranges. Optuna materializes the
-Cartesian product up front, even if the trial budget stops the search early.
+Optuna builds the complete grid first, even if the trial budget stops the search early.
 When `n_trials` is smaller than the grid, a warning gives both numbers.
 
 ### Pruning
@@ -476,6 +475,14 @@ or `poly`; `degree` only for `poly`. Conditions **nest**: a conditional attribut
 can itself decide on others. Use `tpe` for these spaces. Only `n4m` reads this clause.
 
 To choose between operators, write them as choices of `_or_` in the recipe, each with its own `finetune_params`.
+
+## Stop and go on
+
+`"storage": "trials"`, `"study_name": "wheat"` and `"resume": True` in `finetune_params` keep the finished trials in the
+folder `trials`, with one file for the search of each fold and one for the final model. The same call goes on after a
+stop, with the same data and the same recipe. A larger `n_trials` adds trials.
+Without `resume`, a `study_name` that exists is refused, and its trials stay. With `resume`, a name that does not exist
+starts a new search, and `result.notices` says so.
 
 ## Best Practices
 

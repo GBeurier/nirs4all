@@ -7,8 +7,8 @@ picture in the workspace.
 |------|-------|
 | `chart_2d` | The spectra |
 | `chart_3d` | The spectra, along the target in a third dimension |
-| `spectral_distribution` | The range, the quartiles and the mean of the training and test spectra |
-| `y_chart`, or `chart_y` | The target values |
+| `spectral_distribution` | The range, the quartiles and the mean of the training and validation spectra of each fold, and of the training and test spectra. The copies of an augmentation are left out: `augment_chart` shows them |
+| `y_chart`, or `chart_y` | The target values. After `y_processing`, those that the model learns |
 | `fold_chart`, or `chart_fold` | The training and validation rows of each fold, with the colors of the targets |
 | `fold_<column>` | The folds, with the colors of a metadata column, such as `fold_breed` |
 | `exclusion_chart` | The rows that the `exclude` steps before it removed, among those that stay |
@@ -100,7 +100,8 @@ result = nirs4all.run(pipeline, (X, y), workspace_path="workspace")
 ![The copies of each operator](../../assets/augment_details_chart.png)
 
 After an `exclude`, a chart leaves the removed rows out. `include_excluded` shows them too, and `highlight_excluded`
-gives them their own colour. Write such a chart before a step that changes the columns, because a removed row does not
+gives them their own colour. `chart_2d` and `y_chart` have these two options. A chart before the splitter shows no fold.
+Write such a chart before a step that changes the columns, because a removed row does not
 go through the next steps.
 
 A chart never changes a fit, a fold or a score. A chart that cannot be drawn leaves the run as it is, and
@@ -111,6 +112,7 @@ A chart never changes a fit, a fold or a score. A chart that cannot be drawn lea
 | Option of `run` | Effect |
 |---|---|
 | `save_charts=False` | The chart steps draw nothing |
+| `save_artifacts=False` | The pictures are written, and the run is not saved |
 | `plots_visible=True` | The charts also open in windows |
 
 ## See Also

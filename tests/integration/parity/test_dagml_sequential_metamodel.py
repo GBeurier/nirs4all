@@ -53,11 +53,11 @@ def test_multiple_probability_sources_feed_native_metamodel(source_models):
         save_artifacts=False, save_charts=False, verbose=0,
     )
     assert np.isfinite(native.cv_best_score)
-    scores = {row["model_name"]: row["val_score"] for row in native.filter(partition="val", fold_id="avg")}
-    assert set(scores) == {"LogisticRegression", "RandomForestClassifier", "MetaModel_LogisticRegression"}
-    # A stack stands for the models that it reads. It competes with the logistic regression when it does not read it.
-    competing = ["MetaModel_LogisticRegression"] + ["LogisticRegression"] * (source_models != "all")
-    assert native.cv_best["model_name"] == max(competing, key=scores.__getitem__)
+    scores = {row["model_name"] for row in native.filter(partition="val", fold_id="avg")}
+    # A model that no stack reads is not trained, and a stack stands for the models that it reads.
+    others = {"LogisticRegression"} if source_models == "all" else set()
+    assert scores == {"RandomForestClassifier", "MetaModel_LogisticRegression"} | others
+    assert native.cv_best["model_name"] == "MetaModel_LogisticRegression"
 
 
 def test_sequential_classification_metamodel_learns_from_the_probabilities():

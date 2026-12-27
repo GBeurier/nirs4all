@@ -1,6 +1,8 @@
 """Release smoke tests refuse stale SDK code and package data."""
 
 import importlib.util
+import re
+import tomllib
 from importlib.metadata import PathDistribution
 from pathlib import Path
 
@@ -52,3 +54,9 @@ def test_installed_wheel_payload_matches_source(
         assert f"absent from its source tree:\n{extra}" in str(exc.value)
     if changed:
         assert f"differ from their source bytes or are missing:\n{changed}" in str(exc.value)
+
+
+def test_the_extra_explain_installs_the_engines_that_explain_names() -> None:
+    project = tomllib.loads((SCRIPT.parents[1] / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    names = {re.split(r"[<>=\[ ]", requirement)[0] for requirement in project["optional-dependencies"]["explain"]}
+    assert {"shap", "lime"} <= names

@@ -184,3 +184,9 @@ def test_classifier_stack_after_a_scaler_reads_probabilities(cohort: Any, tmp_pa
     np.testing.assert_allclose(np.asarray(final["y_proba"]).reshape(-1, 2), meta.predict_proba(future), atol=1e-6)
 
 
+def test_an_unknown_source_model_is_refused_before_any_fit(cohort: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    x, y = cohort
+    monkeypatch.setattr(Ridge, "fit", lambda *args, **options: pytest.fail("a refused stack was trained"))
+    steps = [SCALE, {"model": Ridge(), "name": "Base"}, {"model": Ridge(), "name": "R"}, {"model": MetaModel(Ridge(), source_models=["Ridge"])}]
+    with pytest.raises(ValueError, match="(?s)Ridge.*Base.*R"):
+        nirs4all.run([KFold(3), *steps], (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0)

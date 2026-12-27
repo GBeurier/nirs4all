@@ -14,16 +14,9 @@ supported branch types and provides clear error messages for unsupported
 scenarios.
 """
 
-import warnings
-from pathlib import Path
-from unittest.mock import MagicMock, patch
 
-import numpy as np
 import pytest
-from sklearn.cross_decomposition import PLSRegression
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.linear_model import LinearRegression, Ridge
-from sklearn.model_selection import KFold
+from sklearn.linear_model import Ridge
 
 from nirs4all.operators.models.meta import BranchScope, MetaModel, StackingConfig
 

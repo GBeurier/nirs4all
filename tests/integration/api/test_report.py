@@ -30,3 +30,13 @@ def test_a_classifier():
         (pooled,) = result.predictions.filter_predictions(partition="val", fold_id="avg")
     assert (row["names"]["cv_score"], row["names"]["test_score"]) == ("CV_BalAcc", "Test_BalAcc")
     assert row["cv_score"] == pytest.approx(balanced_accuracy_score(np.ravel(pooled["y_true"]), np.ravel(pooled["y_pred"])))
+
+
+def test_a_row_with_two_targets_counts_once() -> None:
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(40, 5))
+    y = x[:, :2] + rng.normal(size=(40, 2)) * 0.1
+    data = {"train_x": x[:30], "train_y": y[:30], "test_x": x[30:], "test_y": y[30:]}
+    (line, *_) = nirs4all.run([KFold(3), Ridge()], data, verbose=0, save_charts=False).report()
+    counts = {one["partition"]: one["statistics"]["sample_count"] for one in line["partitions"]}
+    assert counts["val"] == 30 and counts["test"] == 10

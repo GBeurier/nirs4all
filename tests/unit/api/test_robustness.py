@@ -7,14 +7,17 @@ Core tests the changes, the metrics, the calibration and the three modes
 from __future__ import annotations
 
 import json
+from importlib import import_module
 
 import numpy as np
 import pytest
+from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
+from nirs4all.api.core_run import record_of
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.workspace import open_workspace
 
@@ -93,8 +96,32 @@ def test_a_run_result_and_its_file_on_a_dataset(data, tmp_path):
             assert score(report["scenarios"][0]) == pytest.approx(rmse(y[40:], expected), rel=1e-5)
         assert from_run["reference"]["trained_samples"] == 0
         assert seen["reference"]["trained_samples"] == 40
-        with pytest.raises(ValueError, match="No sample matches the selector .*partitions of this dataset are: test, train"):
-            nirs4all.robustness(result, dataset, selector={"partition": "val"})
+        # Core chooses the rows of a partition, of a dataset and of its record.
+        for rows in (dataset, record_of(dataset)):
+            again = nirs4all.robustness(result, rows, selector={"partition": "test"})["reference"]
+            assert again["metrics"][0]["n_samples"] == 20
+            assert score(again) == score(from_run["reference"])
+            assert nirs4all.calibrate(result, rows, selector={"partition": "test"}, coverages=0.8)["guarantee"] == "active"
+            with pytest.raises(ValueError, match="no row in the partition val. Its partitions are: test, train"):
+                nirs4all.robustness(result, rows, selector={"partition": "val"})
+        with pytest.raises(ValueError, match="unknown field `site`"):
+            nirs4all.robustness(result, record_of(dataset), selector={"site": "north"})
+
+
+def test_the_name_of_a_row_selects_this_row_alone(data):
+    """The sample of two training scans has the name of a test row."""
+    X, y = data
+    dataset = SpectroDataset("trees")
+    dataset.add_samples(X, {"sample": [f"leaf{at}" for at in range(60)], "partition": ["train"] * 40 + ["test"] * 20})
+    dataset.add_targets(y)
+    dataset.add_metadata(np.array(["leaf40"] * 2 + [f"tree{at // 2}" for at in range(2, 60)]), headers=["tree"])
+    dataset.set_repetition("tree")
+    dataset.set_tag("late", list(dataset.index_column("sample")), [at >= 40 for at in range(60)])
+    with nirs4all.run([KFold(3), Ridge()], dataset, verbose=0, random_state=0, save_artifacts=False) as result:
+        for selector in ({"partition": "test"}, {"late": True}):
+            reference = nirs4all.robustness(result, dataset, selector=selector)["reference"]
+            assert reference["metrics"][0]["n_samples"] == 20
+            assert score(reference) == pytest.approx(rmse(y[40:], nirs4all.predict(result, X[40:]).y_pred))
 
 
 def test_a_result_of_core_is_fitted_again(data):
@@ -124,13 +151,51 @@ def test_refusals_name_what_to_give(data):
         nirs4all.robustness(model, (X, y), calibration={"coverages": 0.8})
     with pytest.raises(ValueError, match="need their measured targets"):
         nirs4all.robustness(model, {"X": X})
-    with pytest.raises(ValueError, match="accept X, y, sample_ids and metadata, not groups"):
-        nirs4all.robustness(model, {"X": X, "y": y, "groups": y})
+    with pytest.raises(ValueError, match="accept X, y, sample_ids, groups and metadata, not weights"):
+        nirs4all.robustness(model, {"X": X, "y": y, "weights": y})
     with pytest.raises(RuntimeError, match="unknown scenario kind prediction_bias"):
         nirs4all.robustness(model, (X, y), scenarios=[{"kind": "prediction_bias", "severity": 1.0}])
 
 
-def test_a_report_in_a_workspace(data, tmp_path):
+@pytest.mark.parametrize(("answer", "message"), [
+    (lambda y, names: nirs4all.PredictResult(y[::-1], sample_ids=names[::-1]), "another order than the rows"),
+    (lambda y, names: nirs4all.PredictResult(y[:1]), "1 predictions for 2 rows"),
+    (lambda y, names: nirs4all.PredictResult(np.repeat(y, 2)), "4 predictions for 2 rows"),
+])
+def test_predictions_that_do_not_follow_the_rows_are_refused(monkeypatch, answer, message):
+    rows = {"X": np.array([[1.0], [2.0]]), "y": np.array([1.5, 2.5]), "sample_ids": ["berry-B", "berry-A"]}
+    monkeypatch.setattr(import_module("nirs4all.api.robustness"), "predictor", lambda model: lambda given, X: answer(X[:, 0], given.sample_ids))
+    with pytest.raises(ValueError, match=message):
+        nirs4all.robustness(Ridge(), rows, scenarios=[OFFSET])
+
+
+class ReadsTheNames(RegressorMixin, BaseEstimator):
+    """Its prediction is the number in the name of the sample."""
+
+    def fit(self, X, y):
+        self.fitted_ = True
+        return self
+
+    def predict(self, X, sample_ids=None):
+        return np.array([float(name.strip("p")) if name.startswith("p") else -1.0 for name in sample_ids or ["unnamed"] * len(X)])
+
+
+def test_a_transferred_model_reads_the_names_of_the_changed_rows(data):
+    X, y = data
+    result = nirs4all.run([KFold(3), {"model": ReadsTheNames()}], data, save_artifacts=False, save_charts=False, verbose=0)
+    model = nirs4all.retrain(result, data, mode="transfer")
+    rows = {"X": X[:3], "y": np.array([10.0, 20.0, 30.0]), "sample_ids": ["p10", "p20", "p30"]}
+    report = nirs4all.robustness(model, rows, scenarios=[OFFSET])
+    assert nirs4all.robustness_rows(report)["rmse"].tolist() == [0.0, 0.0]
+
+
+def test_a_retrain_without_its_final_model_is_refused(data):
+    result = nirs4all.run([KFold(3), {"model": Ridge()}], data, save_artifacts=False, save_charts=False, verbose=0)
+    with pytest.raises(ValueError, match="does not take the option `refit`"):
+        nirs4all.retrain(result, data, refit=False)
+
+
+def test_a_report_in_a_workspace(data, tmp_path, tmp_path_factory):
     X, y = data
     report = nirs4all.robustness(Ridge().fit(X[:30], y[:30]), (X[30:], y[30:]), scenarios=[OFFSET])
     key = nirs4all.save_workspace_robustness_report(tmp_path, report, name="offsets", robustness_id="first")
@@ -141,3 +206,11 @@ def test_a_report_in_a_workspace(data, tmp_path):
     assert (record["record_id"], json.loads(record["payload_json"])["name"]) == ("first", "offsets")
     with pytest.raises(KeyError, match="has no record 'other'"):
         nirs4all.load_workspace_robustness_report(tmp_path, "other")
+
+    # A calibration can have the same ID. A copy of the workspace has both.
+    calibration = nirs4all.calibrate(Ridge().fit(X[:30], y[:30]), (X[30:], y[30:]), coverages=[0.8], training_ids=())
+    assert nirs4all.save_workspace_calibrated_result(tmp_path, calibration, conformal_id="first") == "first"
+    with open_workspace(tmp_path) as workspace:
+        copy = workspace.backup(tmp_path_factory.mktemp("backup") / "copy")
+    assert nirs4all.load_workspace_robustness_report(copy, "first") == report
+    assert nirs4all.load_workspace_calibrated_result(copy, "first") == calibration

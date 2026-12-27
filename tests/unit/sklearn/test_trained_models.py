@@ -41,6 +41,18 @@ def test_a_regression_model_predicts_and_scores_as_scikit_learn(regression, tmp_
         assert model.score(X, y) == pytest.approx(r2_score(y, expected))
 
 
+def test_the_package_shap_explains_its_predictions(regression):
+    shap = pytest.importorskip("shap")
+    model = NIRSPipeline.from_result(regression)
+    background = shap.kmeans(X, 4)
+    values = np.asarray(shap.KernelExplainer(lambda rows: np.ravel(model.predict(rows)), background).shap_values(X[:6], silent=True))
+    assert values.shape == (6, 5)
+    # The values of a linear model with this background: the slope times the distance to the mean of the centers.
+    slopes = Ridge().fit(StandardScaler().fit_transform(X), X[:, 0] - 0.5 * X[:, 1] ** 2).coef_ / X.std(axis=0)
+    center = np.average(background.data, axis=0, weights=background.weights)
+    np.testing.assert_allclose(values, slopes * (X[:6] - center), rtol=1e-6, atol=1e-6)
+
+
 def test_a_clone_and_a_copy_predict_as_the_trained_model(regression):
     model = NIRSPipeline.from_result(regression)
     expected = model.predict(X)
@@ -76,3 +88,23 @@ def test_an_estimator_without_model_says_how_to_get_one(kind, tmp_path):
         empty.fit(X, X[:, 0])
     with pytest.raises(FileNotFoundError, match="missing.n4a"):
         kind.from_bundle(tmp_path / "missing.n4a")
+
+
+def test_the_text_of_an_estimator_names_its_model_and_classes(regression):
+    assert repr(NIRSPipeline()) == "NIRSPipeline(not fitted)"
+    assert repr(NIRSPipeline.from_result(regression)) == "NIRSPipeline(fitted, model='Ridge')"
+    kinds = NIRSPipelineClassifier.from_result(_train(LogisticRegression(), np.where(X[:, 0] > 50, "ripe", "green")))
+    assert repr(kinds) == "NIRSPipelineClassifier(fitted, model='LogisticRegression', n_classes=2)"
+    labels = kinds.predict(X.tolist())
+    assert isinstance(labels, np.ndarray) and labels.shape == (90,)
+    np.testing.assert_array_equal(labels, kinds.predict(X))
+
+
+@pytest.mark.parametrize("kind", [NIRSPipeline, NIRSPipelineClassifier])
+def test_a_closed_run_and_an_unknown_parameter_are_refused(kind):
+    with _train(Ridge(), X[:, 0]) as closed:
+        pass
+    with pytest.raises(ValueError, match="no predictions"):
+        kind.from_result(closed)
+    with pytest.raises(ValueError, match="'depth'"):
+        kind().set_params(depth=3)

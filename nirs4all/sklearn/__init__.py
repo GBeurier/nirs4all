@@ -38,6 +38,8 @@ class _TrainedModel(BaseEstimator):
     @classmethod
     def from_result(cls, result: RunResult, source: Mapping[str, Any] | None = None) -> Self:
         """The selected model of a result, or the one of the row `source`."""
+        if source is None and not result.num_predictions:
+            raise ValueError("This result has no predictions, so it has no model to take.")
         return cls(result if source is None else result.model_of(source))
 
     @classmethod
@@ -53,6 +55,12 @@ class _TrainedModel(BaseEstimator):
 
     def __sklearn_is_fitted__(self) -> bool:
         return self.model is not None
+
+    def __repr__(self, N_CHAR_MAX: int = 700) -> str:
+        parts = ["not fitted"] if self.model is None else ["fitted", f"model={self.model_name!r}"]
+        if classes := len(getattr(self, "classes_", ())):
+            parts.append(f"n_classes={classes}")
+        return f"{type(self).__name__}({', '.join(parts)})"
 
     @property
     def model_name(self) -> str:

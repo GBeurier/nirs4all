@@ -103,7 +103,7 @@ class AutoGluonHost(SklearnHost):
     def _describe(self, name: str) -> dict[str, Any] | None:
         if find_spec("autogluon") is None:
             return None
-        library = None
+        library = "autogluon.tabular"
         with suppress(metadata.PackageNotFoundError):
             library = f"autogluon.tabular {metadata.version('autogluon.tabular')}"
         return {"roles": ["regressor", "classifier"], "capabilities": ["open_params", "predict_proba"], "inputs": {"y": "required"}, "params": [], "library": library}

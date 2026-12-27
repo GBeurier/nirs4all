@@ -56,6 +56,14 @@ def test_distinct_chains_cannot_route_using_held_out_targets(tmp_path: Path, by_
         nirs4all.run(_pipeline(_UsesResponse(tag_name="flag"), by_tag), (X, X[:, 0], {"train": 24}), workspace_path=tmp_path, verbose=0)
 
 
+def test_a_filter_that_leaves_no_row_is_named() -> None:
+    x = np.random.default_rng(5).normal(size=(30, 4))
+    y = np.repeat([0.0, 1.0], 15)  # Every target is one standard deviation from the mean.
+    steps = [{"exclude": roles.XOutlierFilter()}, {"exclude": roles.YOutlierFilter(method="zscore", threshold=0.5)}, Ridge()]
+    with pytest.raises(ValueError, match="`filters.y_outlier` of `exclude` removed every training row"):
+        nirs4all.run(steps, (x, y), save_artifacts=False, save_charts=False, verbose=0)
+
+
 def test_an_x_outlier_filter_excludes_rows_before_an_augmentation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The run fits a copy: a fitted X outlier filter has no stored form, and the recipe of the user must stay storable."""
     X = np.random.default_rng(42).normal(size=(40, 5)).astype("f")

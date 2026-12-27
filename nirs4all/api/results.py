@@ -27,16 +27,21 @@ class PredictResult:
 
     Attributes:
         y_pred: The predicted values, or the labels of a classifier. One column for each target when there are several.
-        metadata: More about the predictions, as the names of the targets.
+        metadata: More about the predictions, as the names of the targets, and `cut_points` when the model cuts its
+            target into classes.
         model_name: The name of the final model.
         sample_ids: The names of the rows, when the user gave some.
         y_proba: One column of probabilities for each class, for a classifier that has them.
         class_names: The class of each column of `y_proba`, as written in `y_pred`.
         intervals: The limits of :func:`nirs4all.predict_calibrated`, by coverage.
 
-    Example:
+    Examples:
         >>> result = nirs4all.predict("model.n4a", X_new)
         >>> result.to_dataframe()
+
+        >>> calibrated = nirs4all.predict_calibrated(calibration, result)
+        >>> calibrated.interval_coverages, calibrated.conformal_guarantee_status
+        >>> calibrated.interval(0.9).lower
     """
 
     y_pred: np.ndarray
@@ -91,6 +96,36 @@ class PredictResult:
             raise KeyError(f"There is no interval at the coverage {coverage}. The coverages are: {', '.join(map(str, self.interval_coverages)) or 'none'}")
         return self.intervals[coverage]
 
+    def scoring_targets(self, raw_targets: Any, validity_mask: Any = None) -> dict[str, Any] | None:
+        """The classes of new measured values, for a score of `y_pred`, when a step of the model cuts its target.
+
+        The points of the cut are those of the training.
+
+        Args:
+            raw_targets: The measured values of the predicted rows, in their order.
+            validity_mask: False for the values to leave out, as a missing one is.
+
+        Returns:
+            `values`, the class numbers, with NaN for a value left out, `validity_mask` and `task_type`. None when no
+            step cuts the target: the measured values compare with `y_pred` as they are.
+        """
+        points = self.metadata.get("cut_points")
+        if points is None:
+            return None
+        raw = np.asarray(raw_targets, dtype=float)
+        if raw.size != self.y_pred.size or len(raw) != len(self):
+            raise ValueError(f"the measured values have the shape {raw.shape}, and the predictions {self.shape}")
+        mask = np.isfinite(raw)
+        if validity_mask is not None:
+            if np.shape(validity_mask) != raw.shape:
+                raise ValueError(f"validity_mask has the shape {np.shape(validity_mask)}, and the measured values {raw.shape}")
+            mask &= np.asarray(validity_mask, dtype=bool)
+        columns = raw.reshape(len(raw), -1)
+        cuts = points if len(points) == columns.shape[1] else points * columns.shape[1]
+        classes = np.column_stack([np.digitize(column, cut) for column, cut in zip(columns.T, cuts, strict=True)]).reshape(raw.shape)
+        several = max(map(len, points)) > 1
+        return {"values": np.where(mask, classes, np.nan), "validity_mask": mask, "task_type": "multiclass_classification" if several else "binary_classification"}
+
     def to_numpy(self) -> np.ndarray:
         """The same as `y_pred`."""
         return self.y_pred
@@ -108,6 +143,8 @@ class PredictResult:
         columns: dict[str, Any] = {} if self.sample_ids is None else {"sample_id": self.sample_ids}
 
         def add(name: str, values: np.ndarray) -> None:
+            if np.shape(values) != self.shape:
+                raise ValueError(f"{name} has the shape {np.shape(values)}, and the predictions have the shape {self.shape}")
             if self.is_multioutput:
                 columns.update({f"{name}_{column}": values[:, column] for column in range(values.shape[1])})
             else:
@@ -120,7 +157,10 @@ class PredictResult:
         return pd.DataFrame(columns)
 
     def __repr__(self) -> str:
-        return f"PredictResult(shape={self.shape}, model={self.model_name!r})"
+        intervals = f", coverages={self.interval_coverages}" if self.intervals else ""
+        if self.intervals and (promised := self.conformal_guarantee_status):
+            intervals += f", guarantee={promised['status']!r}"
+        return f"PredictResult(shape={self.shape}, model={self.model_name!r}{intervals})"
 
 
 def row_names(given: Any, rows: int) -> list[str]:

@@ -186,3 +186,20 @@ def test_the_search_of_a_stack_runs_with_the_two_engines(tmp_path):
     assert scores[0] == pytest.approx(scores[1], rel=1e-12)
     written = [_score([*stack, {"model": MetaModel(Ridge(alpha))}], tmp_path) for alpha in params["model_params"]["alpha"]]
     assert min(written) * 0.99 <= scores[0] < max(written)
+
+
+def test_an_array_of_steps_is_a_list_of_steps(tmp_path):
+    steps = [KFold(3), StandardScaler(), Ridge(5)]
+    assert _score(np.array(steps, dtype=object), tmp_path / "array") == pytest.approx(_rmse(*steps[1:]), rel=1e-9)
+
+
+def test_the_targets_keep_the_names_that_the_arrays_declare(tmp_path):
+    y = np.c_[Y, Y**2]
+    data = {"X": X, "y": y, "target_names": ["protein", "moisture"]}
+    result = nirs4all.run([KFold(3), Ridge(5)], data, verbose=0, save_charts=False, workspace_path=tmp_path / "ws")
+    answer = nirs4all.predict(result.export(tmp_path / "model.n4a"), X)
+    assert answer.metadata["target_names"] == ["protein", "moisture"]
+    np.testing.assert_allclose(answer.y_pred, Ridge(5).fit(X, y).predict(X), rtol=1e-9)
+    for names, message in ((["protein"], "2 targets need one name each"), (["protein", "protein"], r'2 targets need one name each, got \["protein","protein"\]')):
+        with pytest.raises(ValueError, match=message):
+            nirs4all.run([KFold(3), Ridge(5)], {**data, "target_names": names}, verbose=0, save_charts=False, save_artifacts=False)

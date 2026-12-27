@@ -60,7 +60,7 @@ result.predictions.to_dataframe()                # all rows without their arrays
 | `scores` | All metrics of each partition |
 | `task_type` | `regression`, `binary_classification` or `multiclass_classification` |
 | `n_samples`, `n_features` | The rows of this partition and the columns of the dataset |
-| `y_true`, `y_pred`, `y_proba` | The measured values, the predictions, and the probabilities in the order of `class_names` |
+| `y_true`, `y_pred`, `y_proba` | The measured values, the predictions, and the probabilities in the order of `class_names`. A class that only test rows have comes after the trained ones, and has no column |
 | `sample_ids`, `sample_indices` | The names and the numbers of the rows |
 
 Join the rows to your own table with `sample_ids` or `sample_indices`: validation rows come fold by fold.

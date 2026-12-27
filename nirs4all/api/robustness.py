@@ -39,7 +39,7 @@ def robustness(
             ``nirs4all_core.run_pipeline``.
         data: Rows that did not train the model: ``(X, y)``, a mapping with ``X``, ``y``,
             ``sample_ids`` and ``metadata``, or a dataset with ``selector``. A result of Core
-            also accepts a public dataset record.
+            also accepts a public dataset record, with ``partition`` and ``samples`` in the selector.
         scenarios: Mappings such as ``{"kind": "spectral_noise", "severity": 0.1, "seed": 1}``.
             The kinds are ``spectral_noise`` (``severity`` times the standard deviation of each
             spectrum), ``spectral_offset`` (added), ``spectral_slope`` (from ``-severity / 2`` to
@@ -105,6 +105,10 @@ def _spectra(record: Mapping[str, Any]) -> np.ndarray:
 def _points(result: PredictResult, record: Mapping[str, Any]) -> dict[str, Any]:
     points: dict[str, Any] = {"sample_ids": record["dataset"]["sample_ids"]}
     y_pred = np.asarray(result.y_pred)
+    if len(y_pred) != len(points["sample_ids"]):
+        raise ValueError(f"the model gives {len(y_pred)} predictions for {len(points['sample_ids'])} rows")
+    if result.sample_ids not in (None, points["sample_ids"], record["origin_ids"]):
+        raise ValueError("the model gives its predictions in another order than the rows: their sample_ids differ")
     if result.y_proba is None and result.class_names is None:
         return points | {"values": y_pred.reshape(len(points["sample_ids"]), -1)}
     points["labels"] = y_pred.reshape(-1)

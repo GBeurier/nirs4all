@@ -111,7 +111,7 @@ The measures and the rank of each chain are in the results of the run, under `tr
 - a candidate that needs the target, such as OSC: the choice reads no target;
 - a candidate of your list that fails, or that gives a value that is not finite. A default candidate
   that needs more columns is left out with a warning;
-- a dataset without test rows, or with several sources and no name to choose one;
+- a dataset without test rows;
 - the step inside a branch or a generator, or after a step that is not a plain transformer.
 
 ## Common mistakes

@@ -32,7 +32,7 @@ each fold and carry the fitted axis into subsequent operations at full precision
 | --- | --- |
 | `target_wavelengths` | Increasing target coordinates. Alternatively use `tgt_min`, `tgt_step` and `tgt_n` together. The two forms are mutually exclusive. |
 | `method` | `linear`, `nearest`, `cubic`, `quadratic` or `zero`. Use `linear` for a first-order spline. |
-| `axis_unit` | `nm`, `um`, `cm-1` or `unspecified`. Declaring the unit does not convert values. |
+| `axis_unit` | The unit of the grid: `nm`, `um`, `cm-1` or `unspecified`. In a run, the axis of the spectra is converted to it. Without it, the grid has the unit of the spectra, and a grid that lies wholly outside their axis stops the run. With `fit_transform`, give `axis` in this unit. |
 | `use_crop` | Set to `True` with `crop_min` and `crop_max` to restrict the source region before interpolation. |
 | `bounds_error` | Set to `True` to reject targets outside the source range. |
 | `fill_value` | Fixed value outside the range, zero by default. Choose `extrapolate=True` explicitly for extrapolation. |

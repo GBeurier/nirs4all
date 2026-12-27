@@ -8,9 +8,11 @@ import numpy as np
 import pandas as pd
 import pytest
 from n4m import roles
+from nirs4all_core.methods import UnsupportedRecipe
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold, cross_val_score
+from sklearn.model_selection import KFold, ShuffleSplit, cross_val_score
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
@@ -19,6 +21,7 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.hosts import PythonHost
 from nirs4all.operators.filters import MetadataFilter
 from nirs4all.visualization import chart
+from nirs4all.workspace import open_workspace
 
 RNG = np.random.default_rng(0)
 X = RNG.normal(size=(30, 6))
@@ -229,12 +232,35 @@ def test_the_charts_of_the_rows_go_to_the_workspace(tmp_path):
     assert sorted(file.name for file in folder.iterdir()) == ["01_chart_2d.png", "02_fold_lot.png", "03_y_chart.png"]
 
 
+def test_the_charts_need_no_saved_model_and_the_log_names_the_best_one(tmp_path, capfd):
+    steps = ["chart_2d", KFold(3), {"model": {"_or_": [Ridge(alpha=1000.0), Ridge(alpha=0.1)]}}]
+    result = nirs4all.run(steps, dataset(), workspace_path=tmp_path, save_artifacts=False, verbose=1)
+    assert [path.name for path in tmp_path.rglob("*") if path.is_file()] == ["01_chart_2d.png"]
+    written = capfd.readouterr()
+    assert f"The best model in validation is Ridge: rmse = {result.cv_best_score:.4g}" in written.out + written.err
+
+
 @pytest.mark.parametrize("keyword", ["chart_2d", "chart_3d"])
 def test_a_run_keeps_its_result_when_its_charts_cannot_be_written(tmp_path, keyword):
     (tmp_path / "charts").write_text("a file with the name of the folder")
-    with pytest.warns(UserWarning, match="The charts are not written: "):
+    with pytest.warns(UserWarning, match=f"The chart `{keyword}` \\(number 1\\) is not drawn: "):
         result = nirs4all.run([keyword, KFold(3), {"model": Ridge()}], dataset(), workspace_path=tmp_path)
     assert result.final is not None
+
+
+def test_a_chart_that_fails_leaves_the_others(tmp_path, monkeypatch):
+    draw = core_run._draw
+
+    def broken(run, number, step, *place):
+        if number == 1:
+            raise IndexError("no band")
+        draw(run, number, step, *place)
+
+    monkeypatch.setattr(core_run, "_draw", broken)
+    with pytest.warns(UserWarning, match="is not drawn") as told:
+        result = nirs4all.run(["chart_2d", KFold(3), "y_chart", {"model": Ridge()}], dataset(), workspace_path=tmp_path)
+    assert [str(one.message) for one in told if "chart" in str(one.message)] == ["The chart `chart_2d` (number 1) is not drawn: no band"]
+    assert result.final is not None and [file.name for file in tmp_path.glob("charts/*/*.png")] == ["02_y_chart.png"]
 
 
 def test_a_chart_shows_what_the_filters_and_the_scaler_of_python_leave(tmp_path):
@@ -279,6 +305,27 @@ def test_tuning_keeps_the_metadata_of_the_rows():
     assert set(samples["metadata"]["site"]) == {"a", "b"}
 
 
+NAMED_CLASSES = {"steps": [
+    {"name": "scale", "class": "sklearn.preprocessing.StandardScaler", "params": {"with_mean": False}},
+    {"name": "ridge", "class": "sklearn.linear_model.Ridge", "params": {"fit_intercept": False}},
+]}
+
+
+@pytest.mark.parametrize(("recipe", "space", "expected"), [
+    ([("identity", "passthrough"), {"name": "same", "transform": None}, ("still", {"kind": "passthrough"}), ("ridge", Ridge())],
+     {"ridge.alpha": [5.0]}, Ridge(alpha=5.0)),
+    (("ridge", Ridge()), {"ridge.alpha": [5.0]}, Ridge(alpha=5.0)),
+    ("sklearn.dummy.DummyRegressor", {"strategy": ["median"]}, DummyRegressor(strategy="median")),
+    (NAMED_CLASSES, {"scale.with_std": [False], "ridge.alpha": [5.0]}, Ridge(alpha=5.0, fit_intercept=False)),
+], ids=["passthrough", "named step", "class name", "steps of classes"])
+def test_the_short_forms_of_a_searched_recipe(recipe, space, expected):
+    tuning = {"engine": "n4m", "sampler": "grid", "metric": "rmse", "space": space, "score_data": (X[20:], Y[20:])}
+    result = nirs4all.run(recipe, (X[:20], Y[:20]), tuning=tuning, save_artifacts=False)
+    predicted = expected.fit(X[:20], Y[:20]).predict(X[20:])
+    assert result.tuning_best_value == pytest.approx(np.sqrt(np.mean((np.ravel(predicted) - Y[20:]) ** 2)), rel=1e-9)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(result, X[20:]).y_pred), np.ravel(predicted), rtol=1e-9)
+
+
 @pytest.mark.parametrize("names", [{"sample_ids": "leaf"}, {"metadata": "leaf", "repetition": "leaf"}, {"groups": "leaf"}], ids=lambda names: "-".join(names))
 def test_an_option_of_the_search_does_not_change_the_reading_of_the_training_rows(names, tmp_path):
     """Two scans of each leaf, which a fold keeps together with and without `storage`."""
@@ -302,7 +349,36 @@ def test_an_option_of_the_search_does_not_change_the_reading_of_the_training_row
     assert scored.tuning_best_value == pytest.approx(min(expected), rel=1e-9)
 
 
-def test_a_search_on_the_width_of_the_intervals():
+LINE, SCORED = (np.arange(1.0, 7.0)[:, None], 2 * np.arange(1.0, 7.0)), ([[3.0], [4.0]], [6.0, 8.0])
+
+
+@pytest.mark.parametrize(("recipe", "space", "best"), [
+    ("sklearn.linear_model.Ridge", {"alpha": [10.0, 0.0]}, {"alpha": 0.0}),
+    ([{"name": "nothing", "transform": None}, {"name": "ridge", "model": Ridge()}], {"ridge__alpha": [10.0, 0.0]}, {"ridge__alpha": 0.0}),
+    ([{"name": "scale", "class": "sklearn.preprocessing.StandardScaler"}, {"name": "ridge", "class": "sklearn.linear_model.Ridge"}],
+     {"scale__with_mean": [False], "ridge__alpha": [10.0, 0.0]}, {"scale__with_mean": False, "ridge__alpha": 0.0}),
+], ids=["name of a class", "empty step", "classes"])
+@pytest.mark.parametrize("scored", [[*SCORED, ["a", "b"]], {"X": SCORED[0], "y": SCORED[1]}], ids=["list", "mapping"])
+def test_a_search_reads_each_form_of_a_recipe_and_of_its_scored_rows(recipe, space, best, scored):
+    """The targets are twice the spectra: only the ridge without a penalty has no error, and the final model keeps it."""
+    result = nirs4all.run(recipe, LINE, tuning={"space": space, "sampler": "grid", "metric": "rmse", "score_data": scored}, save_artifacts=False)
+    assert result.tuning_best_params == best
+    assert result.tuning_best_value == pytest.approx(0.0, abs=1e-12)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(result, np.array(SCORED[0])).y_pred), SCORED[1], rtol=1e-12)
+
+
+@pytest.mark.parametrize(("scored", "message"), [
+    ((SCORED[0],), "takes arrays"),
+    ((*SCORED, None, None, None, "more"), "takes arrays"),
+    ({"dataset": LINE}, "'selector'"),
+    ({"dataset": LINE, "selector": {"partition": "train"}, "X": SCORED[0], "y": SCORED[1]}, "the option `X`"),
+], ids=["one field", "six fields", "no selector", "rows and arrays"])
+def test_scored_rows_that_can_be_read_in_two_ways_are_refused(scored, message):
+    with pytest.raises(ValueError, match=message):
+        nirs4all.run([Ridge()], LINE, tuning={"space": {"model.alpha": [0.0, 1.0]}, "metric": "rmse", "score_data": scored}, save_artifacts=False)
+
+
+def test_a_search_on_the_width_of_the_intervals(tmp_path):
     """The half width is the residual of rank ceil((6 + 1) * 0.8) of the calibration rows, which no model learns from."""
     alphas = [0.1, 5.0, 500.0]
     parts = {"train": slice(0, 14), "calibration_data": slice(14, 20), "score_data": slice(20, 28)}
@@ -311,8 +387,14 @@ def test_a_search_on_the_width_of_the_intervals():
     models = [Ridge(alpha=alpha).fit(X[parts["train"]], Y[parts["train"]]) for alpha in alphas]
     held = parts["calibration_data"]
     widths = [2 * np.sort(np.abs(model.predict(X[held]) - Y[held]))[5] for model in models]
-    result = nirs4all.run([Ridge()], (X[parts["train"]], Y[parts["train"]]), tuning=tuning, save_artifacts=False)
+    result = nirs4all.run([Ridge()], (X[parts["train"]], Y[parts["train"]]), tuning=tuning, workspace_path=tmp_path, save_charts=False)
     assert result.tuning_best_value == pytest.approx(min(widths), rel=1e-10)
+    # A reopened workspace has the same metric, the score of each trial and the parameters that won.
+    with open_workspace(tmp_path) as workspace:
+        search, = workspace.experiment(result.run_id).view["manifest"]["run"]["searches"]
+    assert result.searches[0].items() >= search.items()
+    assert search["metric"] == "conformal_mean_width"
+    assert [trial["score"] for trial in search["trials"]] == pytest.approx(widths, rel=1e-10)
     best = int(np.argmin(widths))
     assert result.tuning_best_params == {"model.alpha": alphas[best]}
     np.testing.assert_allclose(np.ravel(nirs4all.predict(result, X[28:]).y_pred), models[best].predict(X[28:]), rtol=1e-9)
@@ -459,3 +541,49 @@ def test_a_closed_result_says_that_it_is_closed(tmp_path):
         assert len(np.ravel(nirs4all.predict(result, X[:3]).y_pred)) == 3
     with pytest.raises(ValueError, match="This result is closed"):
         result.predict(X[:3])
+
+
+def test_the_best_row_of_the_folds_predicts_with_its_final_model(tmp_path):
+    """`cv_best` is the mean of the folds (`avg`): its model learned every training row."""
+    recipe = [KFold(3), {"model": {"_or_": [Ridge(alpha=0.1), Ridge(alpha=50.0)]}}]
+    result = nirs4all.run(recipe, (X, Y, PARTS), save_artifacts=False)
+    expected = Ridge(alpha=0.1).fit(X[:24], Y[:24]).predict(X[24:])
+    rows = [result.cv_best, result.top(1)[0], *result.predictions.filter_predictions(partition="val", fold_id="w_avg", variant_id=result.cv_best["variant_id"])]
+    assert len(rows) == 3 and result.cv_best["fold_id"] == "avg"
+    for row in rows:
+        archive = result.export(tmp_path / "best.n4a", source=row)
+        for model in (row, archive):
+            np.testing.assert_allclose(np.ravel(nirs4all.predict(model, X[24:]).y_pred), expected, rtol=1e-6)
+
+
+def test_the_row_of_the_only_fold_predicts_with_the_final_model():
+    """The mean over a single split is its only fold, and both rows are those of the final model."""
+    result = nirs4all.run([ShuffleSplit(1, test_size=0.25, random_state=0), {"model": Ridge()}], (X, Y, PARTS), save_artifacts=False)
+    expected = Ridge().fit(X[:24], Y[:24]).predict(X[24:])
+    for fold in ("fold0", "avg"):
+        row, = result.predictions.filter_predictions(partition="val", fold_id=fold)
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(row, X[24:]).y_pred), expected, rtol=1e-6)
+
+
+def test_the_row_of_one_fold_is_refused(tmp_path):
+    """The final model learned other rows than the model of `fold0`, so it does not answer for it."""
+    result = nirs4all.run([KFold(3), {"model": Ridge()}], (X, Y, PARTS), save_artifacts=False)
+    row = result.predictions.filter_predictions(partition="val", fold_id="fold0")[0]
+    for use in (lambda: nirs4all.predict(row, X[24:]), lambda: result.export(tmp_path / "fold.n4a", source=row)):
+        with pytest.raises(ValueError, match="keeps no model of a single fold. Take the row `final` or `avg`"):
+            use()
+
+
+def test_complex_numbers_are_refused_and_not_cut_to_their_real_part():
+    result = nirs4all.run([KFold(3), Ridge()], (X, Y), save_artifacts=False, verbose=0)
+    for call in (lambda: nirs4all.run([KFold(3), Ridge()], (X + 1j, Y), verbose=0), lambda: nirs4all.run([KFold(3), Ridge()], (X, Y + 1j), verbose=0),
+                 lambda: nirs4all.predict(result, X + 1j)):
+        with pytest.raises(ValueError, match="real numbers, and not complex ones"):
+            call()
+
+
+def test_the_number_of_jobs_of_a_search_is_no_truth_value():
+    tuning = {"sampler": "grid", "space": {"model.alpha": [0.1, 50.0]}}
+    with pytest.raises(UnsupportedRecipe, match="`n_jobs` of `tuning`"):
+        nirs4all.run([KFold(3), Ridge()], (X, Y), tuning={**tuning, "n_jobs": True}, save_artifacts=False)
+    assert nirs4all.run([KFold(3), Ridge()], (X, Y), tuning={**tuning, "n_jobs": 1}, save_artifacts=False).tuning_best_params == {"model.alpha": 0.1}

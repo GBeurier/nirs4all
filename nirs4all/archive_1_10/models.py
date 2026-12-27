@@ -45,6 +45,10 @@ class Model:
         """The probabilities and their classes, or None for a regression."""
         return None
 
+    def cut_points(self) -> list[list[float]] | None:
+        """The points where the training cut a measured target into classes, or None."""
+        return None
+
 
 class ExportedModel(Model):
     """An estimator of scikit-learn or n4m with the transform of its target."""
@@ -68,11 +72,17 @@ class ExportedModel(Model):
     def class_scores(self, rows: Rows) -> tuple[np.ndarray, list[Any]] | None:
         if isinstance(self.estimator, Model):
             return self.estimator.class_scores(rows)
-        if not hasattr(self.estimator, "predict_proba"):
+        # The classes of several targets are a list for each: as in 1.10, there is no single table of probabilities.
+        if not hasattr(self.estimator, "predict_proba") or isinstance(self.estimator.classes_, list):
             return None
         numbers = np.asarray(self.estimator.classes_).reshape(-1, 1)
         classes = self.y_transform.decoder.inverse_transform(numbers) if isinstance(self.y_transform, LabelTransform) else numbers
         return self.probabilities(rows), np.asarray(classes).ravel().tolist()
+
+    def cut_points(self) -> list[list[float]] | None:
+        if isinstance(self.estimator, Model):
+            return self.estimator.cut_points()
+        return self.y_transform.points() if isinstance(self.y_transform, ClassTransform) else None
 
 
 class MeanModel(Model):
@@ -165,6 +175,9 @@ class StackedModel(Model):
     def class_scores(self, rows: Rows) -> tuple[np.ndarray, list[Any]] | None:
         return self.meta_member.class_scores(self._features(rows))
 
+    def cut_points(self) -> list[list[float]] | None:
+        return self.meta_member.cut_points()
+
 
 class ResidualModel(Model):
     """A model and a second one on what the first leaves."""
@@ -219,10 +232,28 @@ class FittedChain:
         return np.hstack([_apply(steps, block) for steps, block in zip(self.source_steps, blocks, strict=True)])
 
 
+def _by_source(X: np.ndarray, widths: tuple[int, ...], chains: list[list[Any]]) -> list[np.ndarray]:
+    """The sources of a matrix, each after its own steps."""
+    if X.shape[1] != sum(widths):
+        raise ValueError(f"The model reads {len(widths)} sources with {list(widths)} columns, and the new rows have {X.shape[1]} columns.")
+    return [_apply(steps, part) for steps, part in zip(chains, np.split(X, np.cumsum(widths)[:-1], axis=1), strict=True)]
+
+
 def _apply(steps: list[Any], X: Any) -> np.ndarray:
     for step in steps:
         X = step.transform(X)
     return np.asarray(X.toarray() if hasattr(X, "toarray") else X)
+
+
+class JoinedSources:
+    """The steps of each source, and one model on their columns side by side."""
+
+    _model: Any
+    _source_chains: list[list[Any]]
+    _source_widths: tuple[int, ...]
+
+    def predict(self, X: Any) -> np.ndarray:
+        return np.asarray(self._model.predict(np.hstack(_by_source(X, self._source_widths, self._source_chains))))
 
 
 class MergedBranches(FittedStep):
@@ -238,6 +269,22 @@ class MergedBranches(FittedStep):
         return np.concatenate(blocks, axis=1)
 
 
+class FilterRouter(FittedStep):
+    """Two branches: a filter chooses the one that reads each row."""
+
+    predicate_: Any
+    branches_: list[list[Any]]
+    width_: int
+
+    def transform(self, X: Any) -> np.ndarray:
+        keep = np.asarray(self.predicate_.get_mask(X), dtype=bool)
+        result = np.empty((len(X), self.width_))
+        for steps, rows in zip(self.branches_, (keep, ~keep), strict=True):
+            if rows.any():
+                result[rows] = _apply(steps, X[rows])
+        return result
+
+
 class LabelTransform(FittedStep):
     """The transform of a target with text labels. The `decoder` gives these labels."""
 
@@ -251,8 +298,20 @@ class LabelTransform(FittedStep):
 class ClassTransform(FittedStep):
     """A target cut into classes. A prediction is the number of a class."""
 
+    transformer: Any
+
     def inverse_transform(self, y: Any) -> np.ndarray:
         return np.asarray(y)
+
+    def points(self) -> list[list[float]] | None:
+        """The points of the cut of each target: written, or learned by scikit-learn or n4m."""
+        if hasattr(self.transformer, "edges"):
+            return [list(self.transformer.edges)]
+        learned = getattr(self.transformer, "bin_edges_", None)
+        if learned is None and "bin_edges" in (fitted := getattr(self.transformer, "fit_result_", {})):
+            ends = np.asarray(fitted["bin_offsets"][1:-1], dtype=int) + np.arange(1, len(fitted["bin_offsets"]) - 1)
+            learned = np.split(np.ravel(fitted["bin_edges"]), ends)
+        return None if learned is None else [np.asarray(edges)[1:-1].tolist() for edges in learned]
 
 
 class StandardNormalVariate(FittedStep):
@@ -290,12 +349,16 @@ class SourceEstimator:
 
 
 class MultimodalEstimator(SourceEstimator):
-    """The sources in their order, for a multimodal regressor."""
+    """The sources in their order, for a multimodal regressor, or for a model of n4m on blocks of columns."""
 
-    source_names: tuple[str, ...]
+    source_names: tuple[str, ...] | None
     _model: Any
+    _block_chains: list[list[Any]]
+    _source_widths: tuple[int, ...]
 
     def predict(self, rows: Rows) -> np.ndarray:
+        if self.source_names is None:
+            return np.asarray(self._model.predict(np.hstack(_by_source(rows.x, self._source_widths, self._block_chains))))
         if missing := sorted(set(self.source_names) - set(rows.sources)):
             raise ValueError(f"The model reads the source {missing[0]!r}, and the new rows do not have it.")
         return np.asarray(self._model.fused(rows.sources))
@@ -381,7 +444,9 @@ CLASSES: dict[str, type] = {
     "_FrozenTransform": FrozenStep,
     "FrozenTransferTransform": TransferredStep,
     "_FittedXChain": FittedChain,
+    "_SourceConcatEstimator": JoinedSources,
     "DuplicationBranchMergeTransformer": MergedBranches,
+    "FilterRouter": FilterRouter,
     "CapturedTargetTransform": LabelTransform,
     "CategoricalTargetTransform": ClassTransform,
     "FlexibleLabelEncoder": LabelEncoder,

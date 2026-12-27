@@ -80,3 +80,23 @@ def test_declared_folds_on_independent_rows_are_not_checked(tmp_path):
     dataset = _dataset(np.arange(len(PLANT)) // 3)
     with nirs4all.run([PredefinedSplit(PLANT), Ridge()], dataset, verbose=0, save_charts=False, workspace_path=tmp_path / "workspace") as result:
         assert np.isfinite(result.cv_best_score)
+
+
+@pytest.mark.filterwarnings("ignore:6 of 66 training rows are in no fold")
+def test_rows_in_no_declared_fold_stay_out_of_the_search(tmp_path):
+    """Other targets on these rows change no trial and no choice, in the search of each fold and in the final one."""
+    kept = np.arange(len(PLANT)) % 11 != 4
+    path = tmp_path / "folds.json"
+    path.write_text(json.dumps(_rows(PLANT, kept)))
+    searches = []
+    for shift in (0.0, 100.0):
+        dataset = SpectroDataset("declared")
+        dataset.add_samples(X, {"partition": "train"})
+        dataset.add_targets(Y + shift * ~kept)
+        steps = [{"split": str(path)}, StandardScaler(), {"model": Ridge(), "finetune_params": {"sampler": "grid", "model_params": {"alpha": ALPHAS}}}]
+        with nirs4all.run(steps, dataset, verbose=0, save_charts=False, workspace_path=tmp_path / str(shift)) as result:
+            searches.append([(search["params"], [trial["score"] for trial in search["trials"]]) for search in result.searches])
+    assert len(searches[0]) == 5 and searches[0] == searches[1]
+    rows = np.flatnonzero(kept)
+    chosen = [_search(part, PredefinedSplit(PLANT[part])).best_params_["ridge__alpha"] for part in (*(rows[PLANT[rows] != k] for k in range(4)), rows)]
+    assert [params["alpha"] for params, _ in searches[0]] == chosen

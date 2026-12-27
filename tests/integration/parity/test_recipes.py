@@ -12,6 +12,8 @@ from typing import Any
 import numpy as np
 import pytest
 from n4m import roles
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import ShuffleSplit
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
@@ -21,8 +23,10 @@ from ._registry import PipelineCase, all_cases, by_tag, get
 
 pytestmark = [pytest.mark.parity, pytest.mark.slow]
 
-#: The target of the regressions goes from 0 to 140.
-CLOSE = 0.1
+#: The target of the regressions goes from 0 to 140. The numbers of 32 bits of 1.10 moved a derivative after SNV, and a
+#: ridge almost without a penalty, more than the other models.
+CLOSE = 0.001
+WIDER = {"log_range": 0.1, "uniform": 0.004, "pick": 0.004, "multistep": 0.004, "cartesian": 0.004, "count_seed": 0.004, "combined": 0.004}
 #: 1.10 refused them too: a filter that reads the target cannot choose the branch of a new row.
 REFUSED = ["branch_separation_by_tag", "branch_separation_by_filter"]
 #: Recipes whose numbers changed on purpose, with the reason.
@@ -75,7 +79,9 @@ def test_a_recipe_runs_and_predicts_as_before(case: PipelineCase) -> None:
     assert now["model_name"] == rows[0]["model_name"]
     before, after = _points(rows[0]), _points(now)
     assert before.keys() == after.keys()
-    np.testing.assert_allclose([after[row] for row in before], list(before.values()), rtol=0, atol=CLOSE)
+    close = max([CLOSE, *(limit for word, limit in WIDER.items() if word in case.name)])
+    np.testing.assert_allclose([after[row] for row in before], list(before.values()), rtol=0, atol=close)
+    assert now["test_score"] == pytest.approx(rows[0]["final_test_metrics"]["rmse"], abs=close)
 
 
 @pytest.mark.parametrize("case", by_tag("round_trip"), ids=lambda case: case.name)
@@ -86,11 +92,22 @@ def test_the_file_of_a_recipe_predicts_as_its_result(case: PipelineCase, tmp_pat
     np.testing.assert_allclose(from_file, nirs4all.predict(result, data).values, rtol=1e-12)
 
 
-def test_a_file_trains_again_from_zero(tmp_path: Path) -> None:
+def test_a_file_trains_again_from_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (case,) = by_tag("retrain")
     data = DatasetConfigs(dataset_path(case.dataset_key), **case.dataset_kwargs)
     result = _run(case, workspace_path=tmp_path / "workspace")
-    again = nirs4all.retrain(result.export(tmp_path / "model.n4a"), data)
+    path, learned = result.export(tmp_path / "model.n4a"), []
+    fit = PLSRegression.fit
+    monkeypatch.setattr(PLSRegression, "fit", lambda self, x, y, *more, **options: learned.append(np.column_stack([x, y])) or fit(self, x, y, *more, **options))
+    again = nirs4all.retrain(path, data)
+    # Each fold learns from its own training rows, and the final model once from all of them.
+    dataset = data.get_dataset_at(0)
+    x, y = dataset.x({"partition": "train"}), dataset.y({"partition": "train"})
+    rows = np.column_stack([(x - x.mean(axis=1, keepdims=True)) / x.std(axis=1, keepdims=True), y])
+    splits = [train for train, _ in ShuffleSplit(n_splits=3, random_state=42).split(x)]
+    assert [len(one) for one in learned] == [117, 117, 117, 130]
+    for found, train in zip(learned, [*splits, np.arange(130)], strict=True):
+        np.testing.assert_allclose(found[np.lexsort(found.T)], rows[np.sort(train)][np.lexsort(rows[np.sort(train)].T)], rtol=1e-9)
     assert again.cv_best_score == pytest.approx(result.cv_best_score, rel=1e-12)
     np.testing.assert_allclose(nirs4all.predict(again, data).values, nirs4all.predict(result, data).values, rtol=1e-9)
 
@@ -105,3 +122,10 @@ def test_a_filter_on_the_target_does_not_choose_the_model_of_new_rows(name: str)
     recipe = case.pipeline
     next(step["branch"] for step in recipe if isinstance(step, dict) and "branch" in step)["steps"] = [roles.SNV()]
     assert nirs4all.run(recipe, data, save_charts=False, verbose=0).num_predictions > 0
+
+
+def test_the_reference_recipe_keeps_its_recorded_scores() -> None:
+    """SNV, a scaled target and a PLS of 10 components."""
+    result = _run(get("baseline_vertical_slice"), save_artifacts=False)
+    assert result.best_rmse == pytest.approx(13.28643149, abs=1e-3)
+    assert result.best_r2 == pytest.approx(0.54992991, abs=1e-3)

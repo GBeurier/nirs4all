@@ -15,12 +15,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
 from nirs4all.core.logging import reset_logging
-from nirs4all.data import DatasetConfigs, SpectroDataset
+from nirs4all.data import DatasetConfigs
 
 
 class TestFoldFileLoadingIntegration:

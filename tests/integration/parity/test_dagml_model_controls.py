@@ -82,33 +82,29 @@ def test_tensorflow_custom_callbacks_refused_before_fit(tmp_path, monkeypatch) -
             "epochs": 1, "batch_size": 4, "custom_callbacks": [Probe()],
         }},
     ]
-    with pytest.raises(ValueError, match="not JSON serializable"):
+    with pytest.raises(ValueError, match="Probe` for Core"):
         nirs4all.run(pipeline, (x, y), workspace_path=tmp_path / "dagml", save_charts=False, verbose=0)
 
 
 @pytest.mark.tensorflow
 @pytest.mark.parity
-def test_tensorflow_cyclic_lr_is_refused_before_fit(tmp_path, monkeypatch) -> None:
-    """The native path rejects the legacy cyclic learning-rate declaration."""
+def test_the_learning_rate_of_tensorflow_goes_up_and_down(monkeypatch) -> None:
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "-1")
-    tf = pytest.importorskip("tensorflow")
-    if not isinstance(tf.keras.optimizers.Adam().learning_rate.dtype, str):
-        pytest.skip("this Keras version does not have the Keras 3 learning-rate variable")
-    import nirs4all
-    from nirs4all.operators.models.tensorflow.nicon import customizable_decon
+    keras = pytest.importorskip("keras")
+    from nirs4all.hosts.tensorflow import callbacks
 
-    rng = np.random.default_rng(2402)
-    x = rng.uniform(0, 1, (8, 64)).astype(np.float32)
-    y = rng.uniform(0, 1, (8, 1)).astype(np.float32)
-    pipeline = [
-        KFold(2),
-        {"model": customizable_decon, "train_params": {
-            "epochs": 1, "batch_size": 2, "verbose": 0, "best_model_memory": False,
-            "cyclic_lr": True, "cyclic_lr_params": {"base_lr": 0.0001, "max_lr": 0.001, "step_size": 1},
-        }},
-    ]
-    with pytest.raises(ValueError, match="cyclic_lr"):
-        nirs4all.run(pipeline, (x, y), workspace_path=tmp_path / "dagml", save_charts=False, verbose=0)
+    rates = []
+
+    class Rates(keras.callbacks.Callback):
+        def on_train_batch_end(self, batch, logs=None):
+            rates.append(float(self.model.optimizer.learning_rate))
+
+    options = {"best_model_memory": False, "cyclic_lr": True, "cyclic_lr_params": {"base_lr": 0.0001, "max_lr": 0.0011, "step_size": 2}}
+    network = keras.Sequential([keras.layers.Input((3,)), keras.layers.Dense(1)])
+    network.compile(loss="mse")
+    x = np.random.default_rng(2402).uniform(size=(8, 3))
+    network.fit(x, x[:, 0], epochs=2, batch_size=2, verbose=0, callbacks=[*callbacks(options, [], 0), Rates()])
+    assert rates == pytest.approx([0.0006, 0.0011, 0.0006, 0.0001] * 2)
 
 
 @pytest.mark.parity

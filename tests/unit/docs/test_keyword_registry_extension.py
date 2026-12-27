@@ -37,6 +37,14 @@ def test_keyword_registry_extension_writes_static_json_artifact(tmp_path) -> Non
     assert {"name": "_or_", "place": "generator"}.items() <= next(word for word in words if word["name"] == "_or_").items()
 
 
+def test_a_changed_copy_of_the_words_changes_no_other_copy() -> None:
+    words = get_keyword_registry()
+    before = json.dumps(words)
+    words[0]["text"] = "changed"
+    words.pop()
+    assert json.dumps(get_keyword_registry()) == before
+
+
 def test_keyword_registry_extension_skips_static_json_after_failed_build(tmp_path) -> None:
     """A failed docs build must not publish a misleading fresh registry artifact."""
 

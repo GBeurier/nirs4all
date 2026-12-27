@@ -94,3 +94,6 @@ def test_a_metadata_rule_needs_one_criterion_and_its_column():
         rule.get_mask(X)
     with pytest.raises(KeyError, match="'quality' not found.*other"):
         rule.get_mask(X, metadata={"other": np.arange(10)})
+    with pytest.raises(ValueError, match="'quality' has 3 values for 5 rows"):
+        rule.get_mask(X[:5], metadata={"quality": QUALITY[:3]})
+    assert isinstance(rule, SampleFilter)

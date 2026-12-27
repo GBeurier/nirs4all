@@ -68,7 +68,7 @@ The JSON, YAML and Python examples here require the nirs4all Python library. See
 
 | Form/control | Effect |
 |---|---|
-| `tag` with one filter | Add its boolean flag column |
+| `tag` with one filter | Flag the rows for the branch `by_tag` that comes just after |
 | `tag` with one named filter, `{"name": filter}` | Name the flag for the branch `by_tag` that comes just after. `run` refuses a name without this branch |
 | Several `tag` steps | One flag for each filter |
 | `tag` without a name | The flag takes the class name of the filter, such as `YOutlierFilter` |
@@ -92,6 +92,8 @@ A tag judges the original spectra and the target in its original unit, wherever 
 
 
 The filter mask uses `True = keep`, and the tag uses `True = flagged`. Write one `tag` step for each filter: each gives its own flag.
+
+A run gives the flags to a `by_tag` branch, and does not return them. To read them, ask the filter, with the positions `train` of the training rows: `flagged = ~rule.fit(X[train], y[train]).get_mask(X, y)`. A rule fitted on all rows takes its limits from the held-out rows too, and can miss them.
 
 The filter learns from the training rows, then tags every row. A saved model keeps the fitted filter, so new rows are compared with the limits of the training.
 

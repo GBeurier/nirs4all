@@ -8,7 +8,6 @@ Tests end-to-end pipeline execution with wavelength-aware transformers.
 import numpy as np
 import pandas as pd
 import pytest
-from dag_ml import DagMlRuntimeError
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -158,6 +157,15 @@ class TestSpectraTransformerPipeline:
         assert WavelengthRecordingTransformer.get_fit_wavelengths() is None
         assert WavelengthRecordingTransformer.get_transform_wavelengths() is None
 
+    def test_the_error_names_the_source_without_wavelengths(self):
+        """The first source has its wavelengths, and the second one has positions."""
+        data = SpectroDataset("two")
+        x = np.random.default_rng(1).normal(size=(12, 4))
+        data.add_samples([x, x + 1], {"partition": ["train"] * 12}, headers=[["1000", "1010", "1020", "1030"], ["0", "1", "2", "3"]], header_unit=["nm", "index"])
+        data.add_targets(x[:, 0])
+        with pytest.raises(ValueError, match="WavelengthRecordingTransformer.*__source_1.*requires wavelengths"):
+            nirs4all.run([WavelengthRecordingTransformer(), ShuffleSplit(n_splits=2, random_state=1), {"model": PLSRegression(2)}], data, save_artifacts=False, save_charts=False, verbose=0)
+
     def test_spectra_transformer_in_simple_pipeline(self, measured_spectra):
         """Test that SpectraTransformerMixin receives wavelengths in a simple pipeline."""
         dataset = measured_spectra
@@ -219,7 +227,7 @@ class TestSpectraTransformerPipeline:
         # Verify pipeline ran successfully
         assert predictions.num_predictions > 0
 
-    def test_wavelength_dependent_transformation(self):
+    def test_wavelength_dependent_transformation(self, tmp_path):
         """Apply a unit-sensitive transform and independently check the final held-out predictions."""
         x = np.random.default_rng(42).normal(size=(30, 12)).astype(np.float32)
         y = (x[:, 0] + x[:, 1] ** 2).astype(np.float32)
@@ -246,6 +254,9 @@ class TestSpectraTransformerPipeline:
         with nirs4all.run(pipeline, data, save_artifacts=False, save_charts=False, verbose=0) as result:
             assert result.predictions.num_predictions > 0
             final, indices = _assert_refit_rows(result, data)
+            archive = result.export(tmp_path / "model.n4a")
+        # A matrix without names of bands gets the wavelengths of the training.
+        np.testing.assert_allclose(nirs4all.predict(archive, x[held]).y_pred.ravel(), oracle.ravel(), atol=1e-8, rtol=0)
         assert final["sample_ids"] == [ids[i] for i in indices]
         np.testing.assert_allclose(np.asarray(final["y_pred"]).ravel(), oracle[indices - 24], atol=1e-8, rtol=0)
 

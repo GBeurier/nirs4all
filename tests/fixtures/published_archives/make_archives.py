@@ -1,6 +1,6 @@
 """Write the archives of this folder with a published nirs4all. The data are synthetic.
 
-    python make_archives.py <folder>            one archive per recipe of DAG
+    python make_archives.py <folder>            one archive per recipe of DAG that has none
     python make_archives.py <folder> retrain    a model retrained with mode="transfer"
     python make_archives.py <folder> defaults   models of n4m whose defaults changed later, and their full retrain
     python make_archives.py <folder> native     the two profiles of engine="native", whose models Core reads
@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
-from n4m.roles import IntegerKBinsDiscretizer
+from n4m.roles import MBPLS, IntegerKBinsDiscretizer
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold, StratifiedKFold
@@ -48,14 +48,17 @@ def wide_spectra(seed: int) -> np.ndarray:
     return 2 + rng.uniform(0, 1, (ROWS, 4)) @ peaks + rng.uniform(-0.2, 0.2, (ROWS, 1)) + rng.normal(scale=0.02, size=(ROWS, 30))
 
 
-def dataset(target: str = "number", sources: int = 1, sites: bool = False) -> SpectroDataset:
+def dataset(target: str = "number", sources: int = 1, sites: bool = False, widths: tuple[int, ...] = ()) -> SpectroDataset:
     blocks = [spectra(seed, ROWS) for seed in range(sources)]
     y = 5 + 3 * blocks[0][:, 2] - 2 * blocks[0][:, 7]
     if target == "two":
         y = np.column_stack([y, 1 - y / 2 + blocks[0][:, 4]])
+    elif target == "two classes":
+        y = (np.argsort(np.argsort(y))[:, None] * [3, 2] // ROWS).astype(float)
     elif target != "number":
         names = np.array(["dry", "wet"] if target == "binary" else ["high", "low", "medium"], dtype=object)
         y = names[np.argsort(np.argsort(y)) * len(names) // ROWS]
+    blocks = [block[:, :width] for block, width in zip(blocks, widths)] or blocks
     data = SpectroDataset("published")
     # 1.10.0 exports a mean of branches only when the dataset has test rows.
     for part, rows in (("train", slice(0, TRAIN)), ("test", slice(TRAIN, None))):
@@ -75,6 +78,8 @@ RETRAIN_DATA = (spectra(3, ROWS) - 1, spectra(3, ROWS)[:, 5])
 WIDE_RETRAIN_DATA = (wide_spectra(1), wide_spectra(1)[:, [5, 20]] @ [3, -2])
 TWO = {"branch": {"a": [StandardNormalVariate(), PLSRegression(2)], "b": [StandardScaler(), Ridge()]}}
 SOURCES = {"branch": {"by_source": True, "steps": [StandardNormalVariate(), PLSRegression(2)]}}
+OWN_STEPS = {"source_2": [StandardScaler()], "source_0": [StandardNormalVariate()], "source_1": [StandardScaler(), StandardNormalVariate()]}
+THREE = {"sources": 3, "widths": (7, 5, 6)}
 SITES = {"branch": {"by_metadata": "site", "steps": [StandardScaler(), Ridge()]}}
 DAG = {
     "preprocessing": ([StandardNormalVariate(), StandardScaler(), FOLDS, PLSRegression(2)], {}),
@@ -84,6 +89,9 @@ DAG = {
     "mean_branches": ([FOLDS, TWO, {"merge": "mean"}], {}),
     "mean_branches_two_targets": ([FOLDS, TWO, {"merge": "mean"}], {"target": "two"}),
     "mean_sources": ([FOLDS, SOURCES, {"merge": "mean"}], {"sources": 2}),
+    "joined_sources": ([FOLDS, {"branch": {"by_source": True, "steps": OWN_STEPS}}, {"merge": "concat"}, Ridge()], THREE),
+    "joined_sources_same_steps": ([FOLDS, {"branch": {"by_source": True, "steps": [StandardNormalVariate()]}}, {"merge": "concat"}, Ridge()], THREE),
+    "blocks_of_sources": ([StandardScaler(), FOLDS, {"model": MBPLS(n_components=2)}], THREE),
     "branches_without_merge": ([FOLDS, TWO], {}),
     "stacked_branches": ([FOLDS, TWO, {"merge": "predictions"}, Ridge()], {}),
     "features_and_predictions": ([FOLDS, TWO, {"merge": "all"}, Ridge()], {}),
@@ -92,8 +100,12 @@ DAG = {
     "learned_target_bins": ([{"y_processing": KBinsDiscretizer(3, encode="ordinal", strategy="uniform")}, FOLDS, LogisticRegression(C=1000)], {}),
     "native_target_bins": ([{"y_processing": IntegerKBinsDiscretizer(n_bins=3, strategy="uniform", return_centers=True)}, FOLDS, LogisticRegression(C=1000)], {}),
     "residual_after_features_and_predictions": ([FOLDS, TWO, {"merge": "all"}, {"model": ResidualModel(Ridge(), PLSRegression(2))}], {}),
+    "three_and_two_classes": ([KNeighborsClassifier(3)], {"target": "two classes"}),
     "model_per_site": ([FOLDS, SITES, {"merge": "concat"}], {"sites": True}),
 }
+
+
+MEASURED = np.array([7.0, 8.6, np.nan, 8.7, 9.4, 9.5, 12.0])
 
 
 def example_exports(folder: Path, expected: dict) -> None:
@@ -202,6 +214,7 @@ def native_exports(folder: Path, expected: dict) -> None:
 def new_rows(options: dict) -> dict | np.ndarray:
     """Unseen rows. No target."""
     blocks = [spectra(50 + seed, NEW) for seed in range(options.get("sources", 1))]
+    blocks = [block[:, :width] for block, width in zip(blocks, options.get("widths", ()))] or blocks
     if options.get("sites"):
         return {"X": blocks[0], "metadata": {"site": np.array(["A", "B", "A", "A", "B", "B", "A"], dtype=object)}}
     return {"X": blocks} if len(blocks) > 1 else blocks[0]
@@ -222,9 +235,14 @@ def main(folder: Path, mode: str) -> None:
         defaults_exports(folder, expected)
     for name, (steps, options) in (DAG if mode == "dag" else {}).items():
         archive, rows = folder / f"{name}.n4a", new_rows(options)
+        if archive.exists():
+            continue
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as workspace:
             nirs4all.run(steps, dataset(**options), workspace_path=workspace, verbose=0, save_charts=False).export(archive)
-        values = nirs4all.predict(archive, rows).y_pred
+        result = nirs4all.predict(archive, rows)
+        if "target_bins" in name:
+            expected[f"{name}/scoring"] = result.scoring_targets(MEASURED)["values"]
+        values = result.y_pred
         expected[f"{name}/y_pred"] = np.asarray(values).astype(str) if np.asarray(values).dtype == object else np.asarray(values)
     np.savez_compressed(known, **expected)
 

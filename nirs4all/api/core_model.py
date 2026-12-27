@@ -6,18 +6,19 @@ A model of Core is the result of `nirs4all.run`, a row of this result, or its `.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from nirs4all_core import FittedModel, NativePipeline, RunResult, StepRows, load_model, retrain_model
-from nirs4all_io import MultimodalDataset, dataset_item, metadata_cells, metadata_column
+from nirs4all_core import FittedModel, NativePipeline, RunResult, StepRows, load_model, open_n4a_file, retrain_model
+from nirs4all_io import dataset_item, metadata_cells, metadata_column
 
-from nirs4all.data import DatasetConfigs
-from nirs4all.data.dataset import SpectroDataset
+from nirs4all.data.dataset import SpectroDataset, real_array
 from nirs4all.data.inputs import rows_of
 from nirs4all.hosts import PythonHost
 
+from .archive import refuse_web_model
 from .core_run import bands_in, in_text, methods_library, record_of
 from .results import PredictResult
 
@@ -31,7 +32,13 @@ def core_model(source: Any) -> NativePipeline | FittedModel | None:
     if isinstance(source, Mapping) and {"run_id", "variant_id", "refit_context"} <= source.keys():
         return _model_of_row(source)
     if isinstance(source, (str, Path)) and Path(source).suffix == ".n4a" and Path(source).is_file():
-        return load_model(source, methods_library_path=methods_library(), host=PythonHost())
+        model = load_model(source, methods_library_path=methods_library(), host=PythonHost())
+        if model is None:
+            manifest: Mapping[str, Any] = {}
+            with suppress(ValueError), open_n4a_file(source) as file:  # A file of 1.10 is no container.
+                manifest = file.view()["readability"]["manifest"]
+            refuse_web_model(source, manifest)
+        return model
     return None
 
 
@@ -40,7 +47,7 @@ def _model_of_row(row: Mapping[str, Any]) -> NativePipeline:
     if run is None:
         raise ValueError("This row does not hold its run. Pass the row as the result gives it, the result, or the `.n4a` file that `result.export` writes.")
     final = RunResult(run).final or {}
-    if all(row[name] == final.get(name) for name in ("variant_id", "model_id")):
+    if all(row[name] == final.get(name) for name in ("variant_id", "model_id", "fold_id")):
         return run
     return RunResult(run).model_of(row)
 
@@ -59,7 +66,7 @@ def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
     scores = (answer.get("classification_probabilities") or [None])[0]
     return PredictResult(
         y_pred=values[:, 0] if values.ndim == 2 and values.shape[1] == 1 else values,
-        metadata={"target_names": block.get("target_names")},
+        metadata={"target_names": block.get("target_names"), **({"cut_points": answer["cut_points"]} if "cut_points" in answer else {})},
         model_name=name_of(model) if isinstance(model, NativePipeline) else "",
         sample_ids=list(names["sample_ids"]) if "sample_ids" in names else None,
         y_proba=np.asarray(scores["values"]) if scores else None,
@@ -96,10 +103,12 @@ def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
     names = {}
     if isinstance(data, Mapping):
         names = {key: data[key] for key in ("sample_ids", "metadata") if data.get(key) is not None}
+        if "sample_ids" in names:
+            names["sample_ids"] = [str(name) for name in names["sample_ids"]]
         data = data["X"]
     if isinstance(data, tuple) and data and isinstance(data[0], np.ndarray):
         data = data[0]
-    rows = np.asarray(data, dtype=float)
+    rows = real_array(data)
     if "metadata" in names:
         names["metadata"] = {name: metadata_column(metadata_cells(cells)) for name, cells in dict(names["metadata"]).items()}
     return rows[None, :] if rows.ndim == 1 else rows, names
@@ -135,16 +144,19 @@ def retrain(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
     """Fit the recipe of a model on new data (`full`), or its last model only (`transfer`).
 
     A full training has folds and scores, and gives a `RunResult`. A transfer is one fit on all the rows, without
-    scores, and gives the model.
+    scores, and gives the model. The option `random_state` is the seed of a full training.
     """
+    options = dict(options)
+    seed = options.pop("random_state", None)
     refuse(options)
     record = record_of(data)
     if mode == "full" and new_model is None and isinstance(model, NativePipeline):
-        return RunResult(model.retrain(record))
-    return retrain_model(model, record, mode, new_model, methods_library_path=methods_library(), host=PythonHost())
+        return RunResult(model.retrain(record, random_state=seed))
+    return retrain_model(model, record, mode, new_model, random_state=seed, methods_library_path=methods_library(), host=PythonHost())
 
 
 def refuse(options: Mapping[str, Any]) -> None:
     """Refuse an option that nothing would read."""
-    if asked := [name for name, value in options.items() if value not in (None, False)]:
+    # A run without its final model is not what these functions make.
+    if asked := [name for name, value in options.items() if value not in (None, False) or name == "refit" and value is False]:
         raise ValueError(f"A model of Core does not take the option `{asked[0]}`.")

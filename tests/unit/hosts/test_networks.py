@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import io
 import json
 import os
@@ -18,9 +19,16 @@ from nirs4all.hosts import PythonHost
 from nirs4all.utils.backend import framework
 
 torch = pytest.importorskip("torch")
+from sklearn.feature_selection import SelectKBest, f_regression  # noqa: E402
+from sklearn.linear_model import Ridge  # noqa: E402
+from sklearn.metrics import r2_score  # noqa: E402
+from sklearn.model_selection import KFold  # noqa: E402
 from sklearn.preprocessing import StandardScaler  # noqa: E402
 
+from nirs4all.hosts import pytorch  # noqa: E402
+from nirs4all.hosts.networks import Network, NetworkHost  # noqa: E402
 from nirs4all.hosts.pytorch import TorchHost  # noqa: E402
+from nirs4all.operators.models.residual import ResidualModel  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
 
@@ -254,6 +262,114 @@ def test_a_last_batch_of_one_row_joins_the_batch_before_it(size, batches):
         run([{"model": normalized, "params": {"epochs": 1, "batch_size": 1}}])
 
 
+def counted_network():
+    return torch.nn.Sequential(torch.nn.Linear(6, 3), Counted(3), torch.nn.Linear(3, 1))
+
+
+def test_the_training_options_of_the_step_make_the_final_network():
+    """The trials change the size of the batches. The step gives its own, which the fits of the folds and the last one use."""
+    BATCHES.clear()
+    step = {"model": counted_network(), "train_params": {"batch_size": 8, "epochs": 1, "verbose": 0}, "finetune_params": {"sampler": "grid", "train_params": {"batch_size": [2, 4], "epochs": 1}}}
+    nirs4all.run([KFold(2), step], (X, Y), save_artifacts=False)
+    assert {2, 4} <= set(BATCHES)  # Those of the trials.
+    assert BATCHES[-3:] == [8, 8, 8]  # The last fit reads the 24 rows.
+
+
+def test_the_learner_of_a_residual_reads_its_training_options(tmp_path):
+    BATCHES.clear()
+    model = ResidualModel(base=Ridge(10.0), learner=counted_network(), gate=1.0, train_params={"epochs": 2, "batch_size": 6})
+    result = nirs4all.run([KFold(2), model], (X, Y))
+    assert set(BATCHES) == {6}
+    assert BATCHES[-8:] == [6] * 8  # Two passes over the 24 rows.
+    final, = result.filter(fold_id="final", partition="train", model_name="Residual_Ridge+Sequential")
+    np.testing.assert_allclose(nirs4all.predict(result.export(tmp_path / "residual.n4a"), X).y_pred.ravel()[final["sample_indices"]], np.ravel(final["y_pred"]), atol=1e-6)
+    base = Ridge(10.0).fit(X, Y).predict(X)
+    assert np.abs(np.ravel(final["y_pred"]) - base[final["sample_indices"]]).max() > 1e-3
+
+
+@pytest.mark.parametrize("targets", [2, 3])
+def test_a_network_gives_one_column_for_each_target_in_their_order(tmp_path, targets):
+    y = np.column_stack([Y, 100 - 3 * Y + X[:, 5], X[:, 1]])[:, :targets]
+    network = torch.nn.Sequential(torch.nn.Linear(6, targets))
+    torch.nn.init.zeros_(network[0].weight)
+    torch.nn.init.zeros_(network[0].bias)
+    new = np.random.default_rng(8).normal(size=(3, 6))
+    result = nirs4all.run([KFold(3), {"model": network, "train_params": {**OPTIONS, "verbose": 0}}], (X, y))
+    archive = result.export(tmp_path / "network.n4a")
+    # The loss is the mean over the targets, so each of them learns with a part of the rate.
+    expected = np.column_stack([descent(X, column, 30, 0.05 / targets)(new) for column in y.T])
+    np.testing.assert_allclose(nirs4all.predict(archive, new).y_pred, expected, atol=1e-4)
+    for number, (train, held) in enumerate(KFold(3).split(X)):
+        fold, = result.filter(fold_id=f"fold{number}", partition="val")
+        told = np.column_stack([descent(X[train], column[train], 30, 0.05 / targets)(X[held]) for column in y.T])
+        np.testing.assert_allclose(np.asarray(fold["y_pred"])[np.argsort(fold["sample_indices"])], told, atol=1e-4)
+        assert fold["scores"]["val"]["r2"] == pytest.approx(r2_score(y[held], told), abs=1e-4)
+
+
+class OneChannel(torch.nn.Module):
+    """A network of the user with a convolution, which reads rows x channels x columns."""
+
+    def __init__(self):
+        super().__init__()
+        self.convolution, self.head = torch.nn.Conv1d(1, 2, 3), torch.nn.Linear(8, 1)
+
+    def forward(self, x):
+        SEEN.append(np.array(x.shape[1:]))
+        return self.head(self.convolution(x).flatten(1))
+
+
+def test_a_convolution_of_the_user_reads_one_channel(tmp_path):
+    SEEN.clear()
+    result = nirs4all.run([KFold(2), {"model": OneChannel(), "train_params": {"epochs": 1}}], (X, Y))
+    final, = result.filter(fold_id="final", partition="train")
+    archive = result.export(tmp_path / "network.n4a")
+    np.testing.assert_allclose(nirs4all.predict(archive, X).y_pred.ravel()[final["sample_indices"]], np.ravel(final["y_pred"]), atol=1e-6)
+    assert {tuple(shape) for shape in SEEN} == {(1, 6)}
+
+
+@framework("columns_last")
+def total(input_shape, params):
+    SEEN.append(tuple(input_shape))
+
+
+class TotalNetwork(Network):
+    """A library whose networks read rows x columns x channels, as TensorFlow and JAX. The network adds its columns."""
+
+    framework, framework_module, library, training = "columns_last", "numpy", "numpy", frozenset()
+    is_model = staticmethod(lambda cls: False)
+
+    def _train(self, network, rows, watch):
+        return lambda x: x.sum(axis=(1, 2))
+
+    def _values(self, x):
+        SEEN.append(x.shape[1:])
+        return self.model(x).reshape(-1, 1)
+
+    def _weights(self):
+        return {}
+
+    def _with_weights(self, network, weights):
+        return self._train(network, None, None)
+
+
+class TotalHost(NetworkHost):
+    network = TotalNetwork
+
+
+def test_a_network_reads_the_columns_chosen_in_its_fold():
+    SEEN.clear()
+    result = run_pipeline(data(), [SelectKBest(f_regression, k=3), {"model": total}], host=PythonHost((TotalHost(), SklearnHost())))
+    expected, chosen = np.empty(ROWS), set()
+    for train, held in FOLDS:
+        selector = SelectKBest(f_regression, k=3).fit(X[train], Y[train])
+        chosen.add(tuple(selector.get_support(indices=True)))
+        expected[held] = selector.transform(X[held]).sum(axis=1)
+    assert len(chosen) > 1  # The folds do not choose the same columns.
+    np.testing.assert_allclose(held_out(result), expected, atol=1e-6)
+    np.testing.assert_allclose(predicted(result), SelectKBest(f_regression, k=3).fit(X, Y).transform(X).sum(axis=1), atol=1e-6)
+    assert set(SEEN) == {(3, 1)}
+
+
 def test_a_saved_network_predicts_and_retrains_in_another_process(tmp_path):
     for name, model in {"factory": line, "object": torch.nn.Sequential(torch.nn.Linear(6, 3), torch.nn.BatchNorm1d(3), torch.nn.Linear(3, 1))}.items():
         result = run([StandardScaler(), {"model": model, "params": {"epochs": 4}}])
@@ -274,6 +390,22 @@ for name in ("factory", "object"):
 """
     done = subprocess.run([sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True, cwd=os.getcwd(), check=False)
     assert done.returncode == 0, done.stderr[-3000:]
+
+
+def test_a_saved_network_without_the_module_of_its_factory_names_it(tmp_path, monkeypatch):
+    source = tmp_path / "n4a_user_network.py"
+    source.write_text("from tests.unit.hosts.test_networks import framework, line\n\n\n@framework('pytorch')\ndef mine(input_shape, params):\n    return line(input_shape, params)\n")
+    monkeypatch.syspath_prepend(tmp_path)
+    result = run([{"model": importlib.import_module("n4a_user_network").mine, "params": {"epochs": 2}}])
+    result.export(tmp_path / "mine.n4a")
+    expected = predicted(result)
+    np.testing.assert_array_equal(predicted(NativePipeline.load(tmp_path / "mine.n4a", host=PythonHost())), expected)
+    source.unlink()
+    monkeypatch.delitem(sys.modules, "n4a_user_network")
+    importlib.invalidate_caches()
+    monkeypatch.setattr(TorchHost.network, "_with_weights", lambda *_: pytest.fail("the weights were loaded"))
+    with pytest.raises(ValueError, match="n4a_user_network"):
+        predicted(NativePipeline.load(tmp_path / "mine.n4a", host=PythonHost()))
 
 
 def test_the_state_of_a_network_is_its_recipe_and_its_weights():
@@ -329,8 +461,6 @@ def by_source(input_shape, params):
 
 
 def test_a_stack_of_sources_gives_one_channel_to_each():
-    from sklearn.model_selection import KFold
-
     from nirs4all.data.dataset import SpectroDataset
 
     x = np.random.default_rng(4).normal(size=(20, 6)).astype(np.float32)
@@ -340,3 +470,12 @@ def test_a_stack_of_sources_gives_one_channel_to_each():
     recipe = [{"merge": {"sources": "stack"}}, KFold(2), {"model": by_source, "train_params": {"epochs": 1, "lr": 0.0}}]
     result = nirs4all.run(recipe, data, save_artifacts=False)
     assert result.cv_best_score == pytest.approx(0, abs=1e-6)
+
+
+@pytest.mark.parametrize("device, asked", [("cpu", 0), (None, 1)])
+def test_a_named_device_asks_for_no_gpu(monkeypatch, device, asked):
+    calls = []
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: bool(calls.append(1)))
+    network = pytorch.train(torch.nn.Linear(6, 1), (X.astype(np.float32), Y.astype(np.float32)[:, None]), None, classes=None, lr=0.01, epochs=1, device=device)
+    assert next(network.parameters()).device.type == "cpu"
+    assert len(calls) == asked
