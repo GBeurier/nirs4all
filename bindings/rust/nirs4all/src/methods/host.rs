@@ -15,7 +15,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use dag_ml_core::runtime::NumericMatrix;
 use dag_ml_core::{
-    DagMlError, GraphSpec, NodeKind, RefitArtifactRecord, SampleId, SplitFoldIndices, StateBytes,
+    ColumnCount, DagMlError, GraphSpec, NodeKind, RefitArtifactRecord, SampleId, SplitFoldIndices,
+    StateBytes,
 };
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{json, Value};
@@ -258,6 +259,38 @@ pub struct HostOperator {
     /// themselves and read no groups, as a search with its own `cv`.
     #[serde(default)]
     pub inner_folds: Vec<String>,
+    /// For the transformer of a step: how many columns it gives. Absent: not known before a fit.
+    #[serde(default)]
+    pub columns: Option<HostColumns>,
+}
+
+/// How many columns a transformer of a host gives.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostColumns {
+    pub form: HostColumnsForm,
+    /// Absent: the number of columns that the operator receives.
+    pub columns: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum HostColumnsForm {
+    Exact,
+    AtMost,
+}
+
+impl HostColumns {
+    /// The answer for these columns and training rows. An operator that is asked for more than
+    /// it receives, as more components, often gives fewer: the number is then the largest one.
+    pub(crate) fn of(self, columns: usize, rows: Option<usize>) -> ColumnCount {
+        let given = self.columns.unwrap_or(columns);
+        let received = given <= columns && rows.is_none_or(|rows| given <= rows);
+        match self.form == HostColumnsForm::Exact && (self.columns.is_none() || received) {
+            true => ColumnCount::Exact(given),
+            false => ColumnCount::AtMost(given),
+        }
+    }
 }
 
 #[derive(Debug)]

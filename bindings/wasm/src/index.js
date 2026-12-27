@@ -4,7 +4,7 @@ import { executionProfilesData } from './capability-profiles.js';
 
 export { useWasm } from './core.js';
 export { dataset } from './dataset.js';
-export { operator, expandRecipe, generateVariants, getKeywordRegistry } from './recipe.js';
+export { operator, expandRecipe, generateVariants, getKeywordRegistry, pipelineColumns } from './recipe.js';
 export {
   session, run, runMultimodal, predict, transform, retrain, results, model, explain, exportModel as export, loadModel, loadSession,
   inspectN4a, trainedOn, trainingColumns, nativeJSON, getActiveWorkspace, setActiveWorkspace,

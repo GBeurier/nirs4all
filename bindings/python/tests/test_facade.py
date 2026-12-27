@@ -32,6 +32,7 @@ class FacadeImportSurfaceTests(unittest.TestCase):
             "write_recipe",
             "FittedModel",
             "load_model",
+            "pipeline_columns",
             "retrain_model",
             "training_columns",
             "SklearnHost",

@@ -19,6 +19,7 @@ use serde::Deserialize;
 use serde_json::{json, Map};
 
 use super::dsl_aggregation::Aggregate;
+use super::dsl_columns::{self, ColumnRules, RecipeColumns};
 use super::dsl_cut_target::{Cut, CUT_POINTS};
 use super::dsl_metadata_filter::{excluded_rows, REASON};
 use super::dsl_repetitions::{applied_step, one_row_per_sample};
@@ -242,6 +243,7 @@ struct Operators<'a> {
     weigh_units: bool,
     /// The operators of a host that make folds of their own from the rows of a fit.
     inner_folds: BTreeSet<String>,
+    columns: ColumnRules,
 }
 
 impl<'a> Operators<'a> {
@@ -258,6 +260,7 @@ impl<'a> Operators<'a> {
             target_step: false,
             weigh_units: false,
             inner_folds: BTreeSet::new(),
+            columns: ColumnRules::default(),
         }
     }
 
@@ -442,6 +445,8 @@ impl<'a> Operators<'a> {
             Err(_) if searched => None,
             described => described?,
         };
+        self.columns
+            .note(method_id, params, searched, described.as_ref());
         let inner = described.into_iter().flat_map(|step| step.inner_folds);
         self.inner_folds.extend(inner);
 
@@ -793,6 +798,8 @@ pub(crate) enum DslFit {
     ),
     /// The folds of the splitter, before any model.
     Split(dag_ml_core::FoldSet),
+    /// The columns of each step, before any fit.
+    Columns(Value),
 }
 
 /// What the recipe is read for.
@@ -802,6 +809,10 @@ enum Purpose<'a> {
     Retrain(KeepSteps<'a>),
     /// The folds of its splitter alone.
     Split,
+    /// The columns of its steps alone. `rows`: the dataset is one of the user.
+    Columns {
+        rows: bool,
+    },
 }
 
 /// The states that a fit without folds loads, for the graph of its recipe.
@@ -819,6 +830,46 @@ pub(crate) fn fit_dsl_pipeline(
     let (dataset, fields) = split_record(record)?;
     let purpose = keep.map_or(Purpose::Run, Purpose::Retrain);
     fit_dsl_fields(dataset, fields.into(), source_id, library, run_id, purpose)
+}
+
+/// The columns that each step of a recipe gives, without a fit. The record is the one of a run,
+/// or it has `columns` in place of `dataset`: a number, or the number of each source.
+pub fn pipeline_columns(
+    record: &Value,
+    source_id: &str,
+    library: &Path,
+) -> Result<Value, RunError> {
+    if crate::written_recipe::is_native(&record["pipeline"]) {
+        return Err("pipeline-columns reads a recipe that is a list of steps".into());
+    }
+    let mut record = Cow::Borrowed(record);
+    let numbers = record.get("columns").cloned();
+    if let Some(columns) = &numbers {
+        if record.get("dataset").is_some() {
+            return Err("pipeline-columns reads `dataset` or `columns`, not both".into());
+        }
+        let fields = record.to_mut().as_object_mut();
+        let fields = fields.expect("it has the field `columns`");
+        fields.remove("columns");
+        fields.insert("dataset".into(), dsl_columns::dataset_of(columns)?);
+    }
+    let (dataset, mut fields) = split_record(&record)?;
+    let written = crate::written_recipe::read(&record["pipeline"], &record)?;
+    crate::written_recipe::place(written, &mut fields)?;
+    let purpose = Purpose::Columns {
+        rows: numbers.is_none(),
+    };
+    match fit_dsl_fields(
+        dataset,
+        fields.into(),
+        source_id,
+        library,
+        "columns",
+        purpose,
+    )? {
+        DslFit::Columns(answer) => Ok(answer),
+        _ => unreachable!("the purpose is the columns"),
+    }
 }
 
 /// Name the language and write the step of each operator of a recipe, and give those of the
@@ -886,9 +937,10 @@ fn fit_dsl_fields(
     let hosted = read_operators(&mut recipe["pipeline"], &manifest)?;
     let mut input: Input = Deserialize::deserialize(&recipe)
         .map_err(|e: serde_json::Error| format!("pipeline-run with a DSL recipe: {e}"))?;
-    let charts = match input.charts {
-        true => input.pipeline.charts()?,
-        false => Vec::new(),
+    let (steps, charts) = match (purpose, input.charts) {
+        (Purpose::Columns { .. }, _) => input.pipeline.after_each_step()?.into_iter().unzip(),
+        (_, true) => (Vec::new(), input.pipeline.charts()?),
+        _ => Default::default(),
     };
     let columns = &dataset["dataset"]["metadata"];
     let mut colours = charts.iter().filter_map(|chart| chart.column.as_ref());
@@ -1395,6 +1447,21 @@ fn fit_dsl_fields(
         warnings.extend(provider.unused_input_warnings());
         let recipe = Box::new(input.pipeline);
         return Ok(DslFit::Unscored(Box::new(package), recipe, warnings));
+    }
+    if let Purpose::Run | Purpose::Columns { .. } = purpose {
+        let rows = provider.relations().records.len();
+        let rows = (!matches!(purpose, Purpose::Columns { rows: false })).then_some(rows);
+        let source = (source_id, provider.feature_count());
+        let facts = dsl_columns::facts(&features.columns, source, task, targets.len());
+        let rules = &operators.columns;
+        let _runtime = crate::methods::configure_methods_runtime_for_source(library)
+            .map_err(|e| e.to_string())?;
+        let columns = RecipeColumns::of(&request.graph, rules, &catalog.manifest, &facts, rows)?;
+        if let Purpose::Columns { .. } = purpose {
+            let answer = columns.answer(&steps, &places, &request.campaign.metadata)?;
+            return Ok(DslFit::Columns(answer));
+        }
+        columns.admit()?;
     }
     let charts = std::mem::take(&mut input.pipeline.charts);
     let nodes = places

@@ -51,3 +51,9 @@ export const unitRange = {
 
 /** A stateless step, which a recipe can also place before the folds. */
 export const half = { transform: (_, x) => Array.from({ length: x.rows }, (_, row) => Array.from(x.values.slice(row * x.cols, (row + 1) * x.cols), (value) => value / 2)) };
+
+/** The first `count` columns, whose number `pipelineColumns` knows. */
+export const firstColumns = {
+  transform: ({ count }, x) => Array.from({ length: x.rows }, (_, row) => x.values.slice(row * x.cols, row * x.cols + count)),
+  params: { count: 2 }, columns: ({ count }) => ({ form: 'exact', columns: count }),
+};

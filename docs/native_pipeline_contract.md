@@ -788,6 +788,9 @@ sample names, groups, weights, metadata, axis) and blocks (`x`, `y`, the bytes o
 - Before the first fit, Core asks the host to describe each operator of each variant with its
   role and its parameters, and the host makes it. A name that does not exist, or a parameter
   that the class refuses, stops the run there, also in one choice of a generator.
+- The host can say there how many columns a transformer gives: `columns` is `{"form": "exact"}` for as many as it
+  receives, `{"form": "exact", "columns": 5}`, or `{"form": "at_most"}` with or without a number. Without `columns`,
+  the number is unknown until the run. `pipeline-columns` shows them, see [the command line](command_line.md).
 - An operator alone in a list of steps takes the step of the role that its host describes: a
   splitter makes the folds, and a regressor or a classifier is a model.
 - A network that stops early declares `watched_training`. DAG-ML draws the rows that watch its
