@@ -62,8 +62,7 @@ the files of people you trust.
 | Operators of `n4m` only | Python, R, Octave, JavaScript and the command line |
 | Operators of a Python library | Python, with the library installed. Give your own classes with the file |
 
-A file of version 1.10 predicts, and does nothing else. To train or explain it again, run the recipe with this
-version: see {doc}`/migration/python_1_11`.
+A model file from an earlier version is refused, so train again or predict with the version that wrote it.
 
 ## Give a model to scikit-learn
 

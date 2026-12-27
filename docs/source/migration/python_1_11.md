@@ -4,7 +4,7 @@ This page is for people with scripts written for nirs4all 1.10. It says what to 
 to do with saved work. The [changelog](https://github.com/GBeurier/nirs4all/blob/main/CHANGELOG.md) has the full list,
 with the rare cases and the reasons. Version 1.11 is not released yet.
 
-**Before you upgrade**, export the models you still need with 1.10: see [Saved work](#saved-work).
+**Before you upgrade**, keep the environment you used for your [saved work](#saved-work).
 
 ## What left the package
 
@@ -40,7 +40,7 @@ to change. No other engine tries it.
 | `sources` in a selection of `{"merge": {"predictions": [...]}}` | 1.10 read the word and did not use it. Give the source to the branch: `{"branch": {"by_source": True, "steps": {...}}}` |
 | `top(display_metrics=..., display_partition=...)`, `row["rmse"]` | `row["scores"]["val"]["rmse"]`, `row["val_score"]` |
 | `result.failed_variants` | `result.warnings` |
-| `BundleLoader`, `BundleGenerator`, `WorkspaceStore` | `nirs4all.predict("model.n4a", X)` and `nirs4all.workspace.open_workspace(path)`. `predict` refuses the file that `write_single_model_bundle` wrote for an estimator alone, as in 1.10: read it with the `BundleLoader` of 1.10, or train again |
+| `BundleLoader`, `BundleGenerator`, `WorkspaceStore` | `nirs4all.predict("model.n4a", X)` and `nirs4all.workspace.open_workspace(path)` |
 | `NIRSPipeline.from_result(result)`, `.from_bundle(path)` | The same names. They have `predict`, `score` and, for classifiers, `predict_proba` |
 | `PredictionAnalyzer`, `chart_2d`, `y_chart` as functions | `nirs4all.visualization.chart(name, result)` |
 | `MultimodalRegressor(target_policy=..., backend=...)`, `source_schemas` and `target_mask` in its `fit`, its `close()` | Remove them. `fusion`, `source_weights` and `missing_source_policy` stay, and the `MultimodalDataset` has the mask of the targets. In place of `target_policy="per_target"`, fit one model for each target, on the rows that have it |
@@ -100,7 +100,7 @@ to change. No other engine tries it.
 | `"eval_mode": "robust_best"` in `finetune_params` | `"best"` |
 | `"engine": "grid"`, `"native"` or `"dagml"` in `finetune_params`, and `{"_range_": [2, 6, 2]}` in its `model_params` | `"sampler": "grid"` and the values: `{"sampler": "grid", "n_trials": 3, "model_params": {"n_components": [2, 4, 6]}}` |
 | `n_jobs` in `finetune_params` | `n_jobs` of `run`: the workers share the folds, and the trials of one search follow each other |
-| `MultimodalRegressor(..., fusion="intermediate")` with a Torch module or factory that reads its inputs by their names | An estimator with both parts: see [below](#one-torch-network-on-several-sources). A 1.10 file with such a network is not read |
+| `MultimodalRegressor(..., fusion="intermediate")` with a Torch module or factory that reads its inputs by their names | An estimator with both parts: see [below](#one-torch-network-on-several-sources) |
 | `"warm_start_fold": "best"`, `"last"` or `"fold_1"` | The name of a fold: `"fold0"`, `"fold1"` |
 | The path of a saved operator as a step, `{"model": "model.joblib"}` | `{"model": joblib.load("model.joblib")}` |
 | `"approach": "individual"` in `finetune_params` | `"grouped"`, the default, or `"single"`. Each outer fold always has its own search |
@@ -465,7 +465,7 @@ result.interval(0.9).lower, result.interval(0.9).upper
 
 The model must not have seen the calibration samples. A result of a run and its `.n4a` file know their samples. They compare
 names: give them in a `sample_id` column of the metadata, for the run and for the calibration rows. For an estimator, give
-`training_ids`. Without names, the calibration says `not checked`, except for rows of the dataset of the run itself. Calibrations saved by 1.10 are not read: make them again.
+`training_ids`. Without names, the calibration says `not checked`, except for rows of the dataset of the run itself.
 
 ### Robustness reports
 
@@ -503,7 +503,7 @@ nirs4all.robustness_rows(report).to_csv("report.csv", index=False)
 Two severities have another meaning. For `spectral_noise` it is a part of the standard deviation of each spectrum, and
 was an absolute value: divide by that standard deviation. A positive `spectral_shift` moves to higher columns: change
 its sign. `prediction_noise` and `prediction_bias` are removed, because they changed the predictions and not the
-spectra. Reports saved in a workspace by 1.10 are not read: make them again.
+spectra.
 
 ### Synthetic spectra
 
@@ -742,8 +742,7 @@ whole = {**data, "train_y": grade[:90], "test_y": grade[90:]}
 print(nirs4all.run([KFold(3), PLSRegression(4)], whole, **quiet).cv_best_score)  # 1.10: 0.457   1.11: 2.287
 ```
 
-Train again, and do not compare the two errors. An old `.n4a` model still predicts ranks, and nothing in the file shows
-it. Classifiers do not change.
+Train again, and do not compare the two errors. Classifiers do not change.
 
 ### Recipes without a splitter
 
@@ -878,11 +877,8 @@ Version 1.11 does not open a workspace of 1.10 (a directory with `store.sqlite`)
 there stops with `nirs4all 1.10 or an earlier version wrote it, and this version cannot read it`. The directory is
 not changed. The shortest way on is to rename it, for example to `workspace-1.10`, and to run the script again.
 
-1. **With 1.10**, export each model you need, in the script that trains it: `result.export("model.n4a")`. If the run
-   is over, run the script again with this line. Do not use `WorkspaceStore.export_chain` of 1.10 there: no version
-   can predict with the file that it writes.
-2. **Keep the 1.10 environment** to read old scores, and to predict with a stored model that you did not export.
-3. **With 1.11**, work in a new directory, or give `workspace_path="project"`. The default is still `./workspace`.
+Keep the 1.10 environment to read old scores. With 1.11, work in a new directory or give
+`workspace_path="project"`. The default is still `./workspace`.
 
 Loading a model of scikit-learn or Torch can run Python code. Do it only for a workspace that you, or people you trust,
 have written.
@@ -905,18 +901,7 @@ A `SpectroDataset` of 1.10 that was saved with `pickle` cannot be read. With 1.1
 
 ### Archives `.n4a`
 
-A file written before 1.10 is refused. Predict with the version that wrote it, or train again.
-
-A file written by `result.export` of 1.10 predicts the same values in 1.11. It only predicts: to train again, run the
-recipe with 1.11. The files of `engine="native"` are read too. One that was trained on an IO record predicts a partition
-of a record: `predict("model.n4a", {"record": "record.json", "partition": "test"})`. `load_session` opens all these files to
-predict. The objects of scikit-learn or Torch in a file need the versions of these packages that wrote it: another version of scikit-learn
-gives a warning, and can fail. A file of a version before 1.10 is refused, and its message names the version that wrote it: predict with this one, or train again.
-Six kinds of 1.10 are refused, with a message: means of classifiers, `OKLMPLS` and its featurizers, AOM models other than
-`AOMPLSRegressor`, `POPPLSRegressor` and `AOMPLSAomlibRegressor`, a stack whose `test_aggregation` is `BEST_FOLD` or `WEIGHTED_MEAN`,
-a `MultimodalRegressor` with `backend="methods"`, and what `retrain` wrote for a model of `engine="native"`. Predict with 1.10, or train again.
-A model on the named sources of a `MultimodalDataset` finds them by name, in any order. A model trained by
-one of the errors above keeps that error: train it again.
+A model file from an earlier version is refused, so train again or predict with the version that wrote it.
 
 ### Recipes in JSON or YAML
 

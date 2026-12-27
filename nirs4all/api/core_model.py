@@ -6,19 +6,17 @@ A model of Core is the result of `nirs4all.run`, a row of this result, or its `.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from nirs4all_core import FittedModel, NativePipeline, RunResult, StepRows, load_model, open_n4a_file, retrain_model
+from nirs4all_core import FittedModel, NativePipeline, RunResult, StepRows, load_model, retrain_model
 from nirs4all_io import dataset_item, metadata_cells, metadata_column
 
 from nirs4all.data.dataset import SpectroDataset, real_array
 from nirs4all.data.inputs import rows_of
 from nirs4all.hosts import PythonHost
 
-from .archive import refuse_web_model
 from .core_run import bands_in, in_text, methods_library, record_of
 from .results import PredictResult
 
@@ -31,14 +29,8 @@ def core_model(source: Any) -> NativePipeline | FittedModel | None:
         return source.pipeline
     if isinstance(source, Mapping) and {"run_id", "variant_id", "refit_context"} <= source.keys():
         return _model_of_row(source)
-    if isinstance(source, (str, Path)) and Path(source).suffix == ".n4a" and Path(source).is_file():
-        model = load_model(source, methods_library_path=methods_library(), host=PythonHost())
-        if model is None:
-            manifest: Mapping[str, Any] = {}
-            with suppress(ValueError), open_n4a_file(source) as file:  # A file of 1.10 is no container.
-                manifest = file.view()["readability"]["manifest"]
-            refuse_web_model(source, manifest)
-        return model
+    if isinstance(source, (str, Path)):
+        return load_model(source, methods_library_path=methods_library(), host=PythonHost())
     return None
 
 

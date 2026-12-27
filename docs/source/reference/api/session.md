@@ -39,8 +39,6 @@ later.retrain((X_train, y_train))
 A closed session raises `nirs4all.SessionClosedError` when you use it again. A session keeps the model that it read:
 another file at the same path changes nothing.
 
-`load_session` also opens the files of nirs4all 1.10, to predict and to save.
-
 A `.n4a` file with operators of Python libraries holds their fitted objects, and opening it can run code. Open only
 the files of people you trust.
 
