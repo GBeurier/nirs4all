@@ -1,6 +1,6 @@
 import * as core from 'nirs4all';
 import * as m from '@nirs4all/methods';
-import { parseExact, exactJson } from '/src/methods/browser-operations.mjs';
+import { parseExact, exactJson } from '/src/json.js';
 
 await m.loadModule();
 const sha = async (file) =>

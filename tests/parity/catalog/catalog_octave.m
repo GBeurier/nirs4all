@@ -26,7 +26,7 @@ while true
         for i = 1:numel(blocks)
             blocks{i} = direct(r, r.direct(i));
         end
-        saveText(root, 'cli', nirs4all.nativeJSON(blocks));
+        saveText(root, 'cli', nirs4all.internal.toJSON(blocks, true));
         cli = struct('status','pass');
     catch exception
         cli = struct('status','fail','reason',exception.message);
@@ -73,7 +73,7 @@ elseif isfield(r,'numerical')
     [~,text] = nirs4all.command('numerical-procedure-run', library, request);
 else
     operands = []; args = {'saveArtifacts',false};
-    if isfield(r,'operands'), operands = r.operands; end
+    if isfield(r,'operands'), operands = nirs4all.internal.fromJSON(r.operands); end
     if isfield(r,'prediction_names'), args = [args {'predictionNames',r.prediction_names}]; end
     if isfield(r,'stack'), recipe = r.stack; else, recipe = r.pipeline; end
     model = nirs4all.run(recipe,nirs4all.dataset(r.dataset,[],'operands',operands),args{:});

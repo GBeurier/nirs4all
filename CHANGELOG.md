@@ -16,7 +16,7 @@
 | `NativeMultimodal`, `MultimodalPredictor`, `PublicDataset` | `runMultimodal`, then the functions of every model; `dataset`. A file that `MultimodalPredictor` wrote opens in Python |
 | `load`, `loadWorkflow`, `loadBrowserPipeline`, `n4aRead` | `loadModel`; `command('n4a-read', ...)` for the members of a file |
 | `exportWorkflow`, `exportBundle`, `n4aWrite`, `writeNativePredictorPackage`, `writeNativeRefitPackage` | `export`; `command('n4a-write', ...)`. The two package writers stay in Rust and Python |
-| `n4aInspect`, `n4aProduce`, `n4aPredict`, `n4aRetrain` of Octave | `inspectN4a`, `command('n4a-produce', ...)`, `predict`, `retrain` |
+| `n4aInspect`, `n4aProduce`, `n4aPredict`, `n4aRetrain` of Octave | `inspectN4a`; `command('n4a-produce', ...)`, `command('n4a-predict', ...)` and `command('n4a-retrain', ...)` for the files that `n4a-produce` writes; `predict` and `retrain` for those of `export` |
 | `predictBrowserPipeline`, `predictMultimodalArchive` | `predict` |
 | `transfer`, `pipelineTransform`, `pipelineExplain` | `retrain` with `mode: 'transfer'`, `transform`, `explain` (Node.js) |
 | `pipelineResults`, `pipelineModel`, `pipelineSave` | `results`, `model`, `saveExperiment` (Node.js) |
