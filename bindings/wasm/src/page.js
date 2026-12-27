@@ -10,17 +10,25 @@ export async function methodsHost(native, settings = {}) {
   return N4mWasmEstimatorControllers.bindMethods(methods, native, settings);
 }
 
-export async function pageCommand(command, request, { archive, run, source, numeric, settings }) {
+export async function pageCommand(command, request, { archive, run, source, numeric, settings, progress }) {
   const native = await loadArchiveV2Native();
   if (command === 'recipe-expand') return { text: native.expand_recipe_json(request) };
   if (command === 'recipe-keywords') return { text: native.recipe_keywords_json() };
   const host = numeric ? await methodsHost(native, settings) : undefined;
-  const [text, made] = native.browser_command(command, request, source ?? '', run ?? '', archive, host);
+  let thrown;
+  const followed = progress && ((name, ...args) => {
+    if (name !== 'nirs4all-task') return host(name, ...args);
+    try { progress(JSON.parse(args[0])); } catch (error) { thrown = { error }; throw error; }
+  });
+  let answer;
+  try { answer = native.browser_command(command, request, source ?? '', run ?? '', archive, followed ?? host, Boolean(followed)); }
+  catch (error) { throw thrown ? thrown.error : error; }
+  const [text, made] = answer;
   // The program shows these warnings itself.
   if (command === 'pipeline-run' || command === 'pipeline-retrain') {
-    const answer = JSON.parse(text);
-    for (const one of [...answer.runs ?? [], answer]) for (const warning of one.training_outcome?.warnings ?? []) console.warn(warning);
-    for (const warning of answer.warnings ?? []) console.warn(warning);
+    const read = JSON.parse(text);
+    for (const one of [...read.runs ?? [], read]) for (const warning of one.training_outcome?.warnings ?? []) console.warn(warning);
+    for (const warning of read.warnings ?? []) console.warn(warning);
   }
   return { text, made };
 }

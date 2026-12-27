@@ -8,7 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const root = new URL('../../../', import.meta.url), read = (file) => fs.readFileSync(new URL(file, root), 'utf8');
-const pages = ['bindings/wasm/README.md', 'docs/getting_started.md', 'docs/native_workspace.md', 'docs/WORKSPACE_BROWSER_TRANSPORT.md', 'docs/browser-native-pipeline.md'];
+const pages = ['bindings/wasm/README.md', 'docs/getting_started.md', 'docs/datasets_and_folds.md', 'docs/native_workspace.md', 'docs/WORKSPACE_BROWSER_TRANSPORT.md', 'docs/browser-native-pipeline.md'];
 const { NIRS4ALL_CORE_CLI: cli, N4M_LIBRARY_PATH: library } = process.env;
 const found = await Promise.all(['@nirs4all/methods', '@nirs4all/formats-wasm'].map((name) => import(name).then(() => null, () => name)));
 const missing = [!cli && 'NIRS4ALL_CORE_CLI', !library && 'N4M_LIBRARY_PATH', ...found].filter(Boolean);
@@ -23,6 +23,7 @@ async function files() {
   const head = ['sample_id', ...X[0].map((_, j) => 1100 + 20 * j)].join(';');
   fs.writeFileSync('spectra.csv', [`${head};protein`, ...table(X.map((row, i) => [...row, y[i]]), 's')].join('\n'));
   fs.writeFileSync('new.csv', [head, ...table(X.slice(0, 3), 'n')].join('\n'));
+  fs.writeFileSync('wheat.csv', [`plot,${X[0].map((_, j) => 1100 + 20 * j)},protein`, ...X.map((row, i) => `p${i % 6},${row},${y[i]}`)].join('\n'));
   await createWorkspace('fruit', 'fruit');
   const recipe = [{ split: 'n4m:splitters.spxy_fold', params: { n_splits: 3 } }, { model: operator('n4m:models.regularized.ridge') }];
   await saveExperiment(await run(recipe, { X, y }, { workspacePath: 'fruit' }), 'experiment');
@@ -53,6 +54,9 @@ const examples = [
   { has: 'openExperiment(files)', page: true, inputs: experiment, check: ({ rows, prediction }) => { assert.ok(rows.length); assert.equal(prediction.y_pred.length, 2); } },
   { has: 'const bytes = await save(model); // a .n4a', page: true, inputs: () => ({ X, y }), check: ({ prediction }) => assert.equal(prediction.y_pred.length, 2) },
   { has: 'onTrainingAugmentation', page: true, inputs: () => ({ X, y, keep: (receipt) => receipts.push(receipt) }), check: () => assert.ok(receipts.length) },
+  { has: 'const data = await dataset(wheat', check: ({ data }) => assert.equal(data.toJSON().dataset.groups.values[6], 'p0') },
+  { has: "group_by: 'plot'", inputs: async () => ({ data: { X, y, metadata: { plot: X.map((_, i) => `p${i % 6}`) }, groups: 'plot' } }),
+    check: ({ result }) => assert.equal(result.outcome.effective_plan.fold_set.folds.length, 5) },
   { has: 'nativeJSON(view)', check: ({ exact, view }) => assert.deepEqual(Object.keys(JSON.parse(exact)), Object.keys(view)) },
 ];
 

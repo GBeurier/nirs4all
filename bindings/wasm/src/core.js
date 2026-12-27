@@ -30,14 +30,15 @@ const NUMERIC = new Set([...RUNS, 'robustness-datasets', 'robustness-predictions
 
 /** Ask Core. `request` is a JSON text, or the JSON texts of its members. `archive` is the path or the bytes of
  * a `.n4a` file, `makes` asks for the bytes of the file that the command writes, and `output` is a
- * path that takes the answer. The result is `{ text, made }`. */
-export async function ask(command, request, { archive, makes, output, flags = {}, progress } = {}) {
+ * path that takes the answer. `follow` has the functions that receive the finished tasks (`task`) and
+ * the finished trials (`trials`) of a run. The result is `{ text, made }`. */
+export async function ask(command, request, { archive, makes, output, flags = {}, follow = {} } = {}) {
   const record = request !== null && typeof request === 'object' ? object(request) : request;
   const run = RUNS.has(command) ? `run:javascript:${command}:${globalThis.crypto.randomUUID()}` : undefined;
   if (onPage()) {
     if (typeof archive === 'string') throw new TypeError('A page reads a .n4a file from its bytes, a Uint8Array');
     const { pageCommand } = await import('./page.js');
-    return pageCommand(command, record ?? '', { archive, run, source: flags.source_id, numeric: NUMERIC.has(command), settings: page ?? {} });
+    return pageCommand(command, record ?? '', { archive, run, source: flags.source_id, numeric: NUMERIC.has(command), settings: page ?? {}, progress: follow.task });
   }
   const [{ mkdtemp, writeFile, readFile, rm }, { tmpdir }, { join }] = await Promise.all([
     import('node:fs/promises'), import('node:os'), import('node:path')]);
@@ -49,23 +50,24 @@ export async function ask(command, request, { archive, makes, output, flags = {}
     if (typeof archive === 'string') given.archive = archive;
     else if (archive) await writeFile(given.archive = join(folder, 'model.n4a'), archive);
     if (makes) given.destination = join(folder, 'made.n4a');
-    if (progress) given.progress = 'stderr';
+    if (follow.task) given.progress = 'stderr';
+    if (follow.trials) given.trials = 'stderr';
+    if (follow.task || follow.trials) given.stop = join(folder, 'stop');
     await execute([command, ...Object.entries(given).filter(([, value]) => value !== undefined && value !== '')
-      .flatMap(([name, value]) => [`--${name.replaceAll('_', '-')}`, String(value)])], progress);
+      .flatMap(([name, value]) => [`--${name.replaceAll('_', '-')}`, String(value)])], follow, given.stop);
     return { text: output ? undefined : await readFile(answer, 'utf8'), made: makes && new Uint8Array(await readFile(given.destination)) };
   } finally { await rm(folder, { recursive: true, force: true }); }
 }
 
-const TASK = 'nirs4all-task ';
-
-/** Run the program. It writes its warnings, and its finished tasks, on the error stream. */
-async function execute(args, progress) {
-  const [{ spawn }, { createInterface }] = await Promise.all([import('node:child_process'), import('node:readline')]);
+/** Run the program. It writes its warnings, its finished tasks and its trials on the error stream. An error of the
+ * functions of `follow` makes the file `stop`, which ends the run, and so does `false` from `trials`. */
+async function execute(args, follow, stop) {
+  const [{ spawn }, { createInterface }, { writeFileSync }] = await Promise.all([import('node:child_process'), import('node:readline'), import('node:fs')]);
   const program = process.env.NIRS4ALL_CORE_CLI || 'nirs4all-core-archive';
   // The models of JavaScript in a recipe run in this Node.js.
   const env = { NIRS4ALL_HOST_JAVASCRIPT: process.execPath, ...process.env };
   const child = spawn(program, args, { stdio: ['ignore', 'ignore', 'pipe'], env }), said = [];
-  let thrown;
+  let thrown, ends = false;
   const ended = new Promise((resolve, reject) => {
     child.on('error', (error) => reject(error.code !== 'ENOENT' ? error
       : new Error(`The program of Core, ${program}, is not there: set NIRS4ALL_CORE_CLI to its path`)));
@@ -73,8 +75,11 @@ async function execute(args, progress) {
   });
   const read = (async () => {
     for await (const line of createInterface({ input: child.stderr })) {
-      if (!progress || !line.startsWith(TASK)) { said.push(line); continue; }
-      try { if (!thrown) progress(JSON.parse(line.slice(TASK.length))); } catch (error) { thrown = { error }; child.kill(); }
+      const [, word, told] = /^nirs4all-(task|trials) (.*)$/.exec(line) ?? [];
+      if (!word) { said.push(line); continue; }
+      if (ends) continue;
+      try { ends = follow[word](JSON.parse(told)) === false && word === 'trials'; } catch (error) { thrown = { error }; ends = true; }
+      if (ends) writeFileSync(stop, '');
     }
   })();
   const status = await ended;

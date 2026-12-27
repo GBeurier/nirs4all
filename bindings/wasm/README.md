@@ -42,7 +42,13 @@ console.log(prediction.y_pred);
 
 The other languages read `model.n4a` too. `NaN` is a missing value, and text in `y` makes a classification. A
 dataset can also have `sampleIds`, `metadata`, `groups`, `wavelengths`, several sources and your own `folds`: see
-`DatasetOptions` in the types of the package.
+`DatasetOptions` in the types of the package. In Node.js it can be a file, a folder or a configuration:
+`run(recipe, { X: 'wheat.csv', target: 'protein' })`. See
+[datasets and folds](https://github.com/GBeurier/nirs4all-core/blob/main/docs/datasets_and_folds.md).
+
+The option `progress` is a function that receives each finished task, with `folds_done` and `folds_total`. In a
+search, `tuning.progressCallback` receives the finished trials, and `false` stops the search. An error of these
+functions stops the run too.
 
 `run` keeps its results in a workspace, the folder that `await getActiveWorkspace()` names. `saveArtifacts: false`
 keeps them in memory only.

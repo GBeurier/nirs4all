@@ -1,6 +1,8 @@
 //! The commands of the Core program that a page runs: the same functions, with the bytes of a
 //! `.n4a` file in place of its path.
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use js_sys::{Array, Function, Uint8Array};
 use serde_json::{json, Value};
@@ -18,10 +20,11 @@ use crate::pipeline_workflow::{
 };
 use crate::{conformal, conformal_rows, results_read, robustness_page};
 use crate::{pipeline_robustness, pipeline_uncertainty, portable_execution};
-use crate::{procedure_charts, procedure_page, read_run};
+use crate::{dataset_read, procedure_charts, procedure_page, read_run};
 
 /// `[answer, archive]`: the JSON answer of `command`, and the `.n4a` file that it makes. A
-/// command that needs Methods has its `host`.
+/// command that needs Methods has its `host`. With `follow`, the host also receives each finished
+/// task of a run, and its error stops the run.
 #[wasm_bindgen]
 pub fn browser_command(
     command: &str,
@@ -30,8 +33,9 @@ pub fn browser_command(
     run: &str,
     archive: Option<Vec<u8>>,
     host: Option<Function>,
+    follow: bool,
 ) -> Result<Array, JsError> {
-    let act = || execute(command, request, source, run, archive);
+    let act = || execute(command, request, source, run, archive, follow);
     let (answer, made) = match host {
         Some(host) => crate::bridge::with_host(host, act)?,
         None => act().map_err(|error| JsError::new(&error))?,
@@ -44,6 +48,23 @@ pub fn browser_command(
 
 type Made = (String, Option<Box<[u8]>>);
 
+/// Call `run`, whose finished tasks go to the host. An error of the host stops the run.
+fn followed<T>(run: impl FnOnce() -> T) -> T {
+    let stopped = Arc::new(AtomicBool::new(false));
+    let asked = Arc::clone(&stopped);
+    let listener = dag_ml_core::RunListener {
+        on_task: Arc::new(move |event| {
+            let event = serde_json::to_string(event).map_err(text);
+            let told = event.and_then(|event| crate::bridge::call("nirs4all-task", &[event.into()]));
+            if told.is_err() {
+                stopped.store(true, Ordering::SeqCst);
+            }
+        }),
+        stop: Arc::new(move || asked.load(Ordering::SeqCst)),
+    };
+    dag_ml_core::observe_tasks(listener, run)
+}
+
 fn text(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
@@ -54,6 +75,7 @@ fn execute(
     source: &str,
     run: &str,
     archive: Option<Vec<u8>>,
+    follow: bool,
 ) -> Result<Made, String> {
     let budget = N4aMemoryBudget::host_allocator();
     let library = Path::new("wasm");
@@ -69,6 +91,9 @@ fn execute(
         _ => serde_json::from_str(request).map_err(text)?,
     };
     let answer = match command {
+        "pipeline-run" if follow => {
+            followed(|| run_pipeline(&input, source, library, run))?
+        }
         "pipeline-run" => run_pipeline(&input, source, library, run)?,
         "pipeline-model" => {
             let row = input.get("row").filter(|row| !row.is_null());
@@ -100,6 +125,12 @@ fn execute(
         "numerical-procedure-run" => {
             let request = serde_json::from_value(input).map_err(text)?;
             procedure_charts::run_numerical_procedure(&request).map_err(text)?
+        }
+        "dataset-read" => {
+            let (mut answer, warnings) = dataset_read::read_dataset(input)?;
+            answer["summary"] = dataset_read::summary(&answer["dataset"]);
+            answer["warnings"] = json!(warnings);
+            answer
         }
         "procedure-charts-run" => procedure_page::run(request).map_err(text)?,
         "n4a-inspect" => {

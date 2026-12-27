@@ -12,14 +12,21 @@ export type Answer = Record<string, any>;
 
 export interface Fold { fold_id: string; train_sample_ids: readonly string[]; validation_sample_ids: readonly string[] }
 export interface DatasetOptions {
-  sampleIds?: Names; metadata?: Metadata; groups?: string | readonly (string | number)[]; repetition?: string;
-  partition?: string | readonly string[]; wavelengths?: Numbers; unit?: string; featureNames?: Names; targetNames?: readonly string[];
+  sampleIds?: Names; metadata?: Metadata; groups?: string | readonly (string | number | null)[]; repetition?: string;
+  /** The metadata column of a unit larger than the sample: its rows count once in the scores. */
+  independentUnitIds?: string;
+  /** One name for all rows, one for each, or the numbers of the rows of each partition, from 0. */
+  partition?: string | readonly string[] | Record<string, Numbers>;
+  /** The column of the target, when `X` is the path of one table. */
+  target?: string; wavelengths?: Numbers; unit?: string; featureNames?: Names; targetNames?: readonly string[];
   taskType?: 'regression' | 'classification'; folds?: readonly Fold[]; aggregate?: unknown; operands?: unknown; name?: string;
 }
 export interface Dataset { readonly record: string; toJSON(): Answer }
-/** A dataset, its record or its file, a matrix, or the arguments of `dataset` in one object. */
-export type Data = Dataset | string | Matrix | { X: Matrix | Record<string, Matrix>; y?: Targets } & DatasetOptions | Answer;
-export function dataset(X: Data | Record<string, Matrix>, y?: Targets | null, options?: DatasetOptions): Promise<Dataset>;
+/** Files that IO reads (not on a page): a table, a file of an instrument, a folder, several files, or a configuration. */
+export type Files = string | readonly string[] | Record<string, unknown>;
+/** A dataset, its record, its files, a matrix, or the arguments of `dataset` in one object. */
+export type Data = Dataset | string | Matrix | { X: Matrix | Record<string, Matrix> | Files; y?: Targets } & DatasetOptions | Answer;
+export function dataset(X: Data | Record<string, Matrix> | Files, y?: Targets | null, options?: DatasetOptions): Promise<Dataset>;
 
 /** A recipe: its steps, an object that holds them, JSON text, or the path of a JSON or YAML file. */
 export type Recipe = string | readonly unknown[] | Record<string, unknown>;
@@ -31,11 +38,16 @@ export function expandRecipe(recipe: Recipe, options?: ExpandOptions): Promise<A
 export function generateVariants(recipe: unknown, options?: ExpandOptions): Promise<unknown[]>;
 export function getKeywordRegistry(): Promise<Answer[]>;
 
+export interface Tuning {
+  /** Receives the finished trials after each new one. `false` stops the search. */
+  progressCallback?: (found: { checkpoint: Answer }) => boolean | void;
+  [option: string]: unknown;
+}
 export interface RunOptions {
-  name?: string; randomState?: number | bigint; refit?: unknown; selection?: unknown; tuning?: Record<string, unknown>; nJobs?: number;
+  name?: string; randomState?: number | bigint; refit?: unknown; selection?: unknown; tuning?: Tuning; nJobs?: number;
   checkpoint?: string; saveArtifacts?: boolean; workspacePath?: string; saveCharts?: boolean; resultsPath?: string; testData?: Data;
   sourceId?: string; predictionNames?: readonly string[];
-  /** Receives each finished task. An error that it throws ends the run. */
+  /** Receives each finished task. An error that it throws stops the run. */
   progress?: (task: Answer) => void;
 }
 export interface Model {

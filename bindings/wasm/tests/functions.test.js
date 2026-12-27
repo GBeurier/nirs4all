@@ -141,8 +141,14 @@ test('a session keeps its options and its last model', { skip }, async () => {
   close(found.y_pred, y.slice(0, 3), 0.1);
   assert.deepEqual((await n4a.predict(saved, X.slice(0, 3))).y_pred, found.y_pred);
   await assert.rejects(session.run({ X, y }, { njobs: 2 }), /nJobs/);
+  await assert.rejects(session.run({ X, y, sampleIds: X.map(() => 'a') }), /Duplicate/);
   await assert.rejects(n4a.predict(session, X.map((row) => row.slice(1))), /4/);
   const seen = [];
   await session.run({ X, y }, { progress: (task) => seen.push(task) });
-  assert.ok(seen.length);
+  assert.ok(seen.length && seen.at(-1).folds_done <= seen.at(-1).folds_total);
+  await assert.rejects(session.run({ X, y }, { progress: () => { throw new Error('enough'); } }), /enough/);
+  const counts = [], tuning = { n_trials: 6, metric: 'rmse', space: { 'ridge.alpha': { type: 'float', low: 0.01, high: 10, log: true } },
+    progressCallback: ({ checkpoint }) => { counts.push(checkpoint.trials.length); return counts.length < 2; } };
+  await assert.rejects(n4a.run([{ split: 'kfold', params: { n_splits: 3 } }, { model, name: 'ridge' }], { X, y }, { ...quiet, randomState: 3, tuning }), /cancelled/);
+  assert.equal(counts.length, 2);
 });

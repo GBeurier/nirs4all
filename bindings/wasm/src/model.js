@@ -76,7 +76,9 @@ export async function run(pipeline, data, given) {
   const o = options(given, RUN), { nJobs, checkpoint, resultsPath, saveArtifacts = !onPage(), saveCharts = true } = o;
   for (const [name, value] of Object.entries({ nJobs, checkpoint, resultsPath, workspacePath: o.workspacePath, saveArtifacts: saveArtifacts || undefined, storage: o.tuning?.storage }))
     if (value !== undefined) needsNode(name);
-  const { storage, study_name, resume, score_data, calibration_data, ...tuning } = o.tuning ?? {};
+  const { storage, study_name, resume, score_data, calibration_data, progressCallback, ...tuning } = o.tuning ?? {}, follow = { task: o.progress };
+  if (progressCallback) follow.trials = (checkpoint) => progressCallback({ checkpoint });
+  for (const [name, one] of Object.entries({ progress: o.progress, progressCallback })) if (one !== undefined && typeof one !== 'function') throw new TypeError(`${name} is a function`);
   if (storage === undefined && (study_name !== undefined || resume !== undefined)) throw new TypeError('resume and study_name need storage, the folder of the trials');
   const search = storage === undefined ? undefined : exactJson({ storage: await fullPath(storage), study_name, resume });
   const recipes = !o.tuning && Array.isArray(pipeline) && pipeline.length && pipeline.every(isRecipe) ? pipeline : [pipeline];
@@ -95,7 +97,7 @@ export async function run(pipeline, data, given) {
     if (stack || own) { delete item.charts; delete item.repetition; }
     request = { ...item, [stack ? 'stack' : 'pipeline']: text, prediction_names: o.predictionNames && list(o.predictionNames), ...computing };
   } else request = { datasets: `[${items.map(object)}]`, pipelines: `[${records.map(({ text }) => text)}]`, ...computing };
-  const { text } = await ask('pipeline-run', request, { flags: { source_id: o.sourceId }, progress: o.progress });
+  const { text } = await ask('pipeline-run', request, { flags: { source_id: o.sourceId }, follow });
   const made = new Model('datasets' in request ? 'runs' : 'run', { text });
   if (saveCharts && saveArtifacts) made.charts = await draw(text, workspace);
   return made;
@@ -171,7 +173,7 @@ export async function transform(value, data, step, given) {
  * `newModel`, a step of the recipe language. */
 export async function retrain(value, data, given) {
   const { mode = 'full', newModel } = options(given, ['mode', 'newModel']), { kind, model: text, archive } = await source(value);
-  const { record, operands } = await asDataset(data);
+  const { record, beside: { operands } } = await asDataset(data);
   if (!['full', 'transfer'].includes(mode)) throw new TypeError('mode is full or transfer');
   if (mode === 'full' && newModel !== undefined) throw new TypeError('newModel needs mode transfer');
   let made;
@@ -179,7 +181,7 @@ export async function retrain(value, data, given) {
     if (mode !== 'full') throw new TypeError('A multimodal model has no transfer');
     made = new Model(kind, await ask('native-multimodal-retrain', { model: text, dataset: record }));
   } else if (kind === 'run' && mode === 'full') {
-    made = new Model(kind, await ask('pipeline-retrain', { model: text, dataset: record, operands: optional(operands) }));
+    made = new Model(kind, await ask('pipeline-retrain', { model: text, dataset: record, operands }));
   } else {
     const answer = await ask('model-retrain', { mode: optional(mode), model: text, dataset: record, new_model: newModel && await recipeText(newModel) }, { archive, makes: true });
     warned(JSON.parse(answer.text));

@@ -1,11 +1,15 @@
 // Numbers, names, missing values and shapes on their way to Core.
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import * as n4a from '../src/index.js';
 import { exactJson, parseExact } from '../src/json.js';
 import { recipeText } from '../src/recipe.js';
 
 const recordOf = async (...given) => (await n4a.dataset(...given)).toJSON();
+const skip = !process.env.NIRS4ALL_CORE_CLI && 'needs NIRS4ALL_CORE_CLI, the program of Core';
 const refused = (given, message) => assert.rejects(n4a.dataset(...given), message);
 
 test('no number loses a digit', () => {
@@ -16,18 +20,20 @@ test('no number loses a digit', () => {
   assert.throws(() => exactJson([Infinity]), /finite/);
 });
 
-test('rows come from lists, typed arrays and one block', async () => {
+test('rows come from lists, typed arrays and one block', { skip }, async () => {
   const lists = (await n4a.dataset([[1, 2], [3, 4]])).record;
   assert.equal((await n4a.dataset([Float32Array.of(1, 2), Float64Array.of(3, 4)])).record, lists);
   assert.equal((await n4a.dataset({ data: Float64Array.of(1, 2, 3, 4), rows: 2, cols: 2 })).record, lists);
   assert.equal((await n4a.dataset([[1n, 2], [3, 4]])).record, lists);
-  await refused([[[1, 2], [3]]], /same length/);
+  assert.deepEqual((await recordOf([[1e17, 2 ** 60]], [2 ** 62])).dataset.sources[0].array.values, [[1e17, 2 ** 60]]);
+  await refused([[[1, 2], [3]]], /2 columns in its first row and 1/);
+  await refused([[1, 2]], /one sample/);
   await refused([[[1, 'a']]], /no number/);
   await refused([[[1, Infinity]]], /infinite/);
-  await refused([[]], /no rows/);
+  await refused([[]], /empty/);
 });
 
-test('a record has the missing values, the classes, the names and the wavelengths', async () => {
+test('a record has the missing values, the classes, the names and the wavelengths', { skip }, async () => {
   const { dataset } = await recordOf([[1, NaN], [3, 4]], ['blé', 'orge'], { sampleIds: ['x', 'y'], metadata: { site: ['n', undefined] }, wavelengths: [1100, 1102] });
   const [source] = dataset.sources;
   assert.deepEqual(source.array.values, [[1, null], [3, 4]]);
@@ -35,22 +41,48 @@ test('a record has the missing values, the classes, the names and the wavelength
   assert.deepEqual([dataset.task_type, dataset.y.values, dataset.metadata.site], ['classification', ['blé', 'orge'], ['n', null]]);
   const measured = (await recordOf([[1, 2], [3, 4]], [NaN, 2])).dataset;
   assert.deepEqual([measured.sample_ids, measured.target_mask.values], [['s0', 's1'], [false, true]]);
-  assert.equal(measured.task_type, undefined);
+  assert.equal(measured.task_type, null);
 });
 
-test('names stay text or whole numbers', async () => {
+test('names stay text or whole numbers', { skip }, async () => {
   const X = [[1, 2], [3, 4]];
   assert.deepEqual((await recordOf(X, undefined, { sampleIds: [9007199254740993n, 2] })).dataset.sample_ids, ['9007199254740993', '2']);
-  await refused([X, [1, 2, 3]], /3 values for 2 rows/);
-  await refused([X, [1, 2], { sampleIds: ['a'] }], /1 names for 2 rows/);
+  await refused([X, [1, 2, 3]], /same number of rows/);
+  await refused([X, [1, 2], { sampleIds: ['a'] }], /1 for 2 rows/);
   await refused([X, [1, 2], { sampleIds: [1.5, 2] }], /whole numbers/);
-  await refused([X, [1, 2], { sampleIds: ['a', 'a'] }], /different/);
   await refused([X, [1, 2], { groups: ['a'] }], /groups/);
   await refused([X, [1, 2], { colour: 1 }], /colour/);
-  await refused([X, [1, 'a']], /mixes/);
+  assert.deepEqual((await recordOf(X, [true, false])).dataset.y.values, ['true', 'false']);
 });
 
-test('Core gives back every digit, and names in UTF-8', { skip: !process.env.NIRS4ALL_CORE_CLI && 'needs NIRS4ALL_CORE_CLI, the program of Core' }, async () => {
+test('IO reads files, and has the rules on groups and partitions', { skip }, async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'files-')), table = join(folder, 'wheat.csv');
+  try {
+    await writeFile(table, '1100,1102,protein\n0.1,0.2,9\n0.3,0.4,10\n0.5,0.6,11\n');
+    await writeFile(join(folder, 'X.csv'), 'a;b\n1;2\n3;4\n');
+    await writeFile(join(folder, 'y.csv'), 'y\n1\n2\n');
+    const { dataset } = await recordOf(table, undefined, { target: 'protein', sampleIds: ['p', 'q', 'r'] });
+    assert.deepEqual([dataset.name, dataset.y.values, dataset.sample_ids], ['wheat', [9, 10, 11], ['p', 'q', 'r']]);
+    const pair = { train_x: join(folder, 'X.csv'), train_y: join(folder, 'y.csv') };
+    assert.deepEqual((await recordOf(pair)).dataset.y.values, [1, 2]);
+    assert.deepEqual((await recordOf(JSON.stringify(pair))).dataset.y.values, [1, 2]);
+    await refused([join(folder, 'none.csv')], /there is no file/);
+  } finally { await rm(folder, { recursive: true }); }
+  const X = [[1, 2], [3, 4], [5, 6]], y = [1, 2, 3], said = [], { warn } = console;
+  console.warn = (message) => said.push(message);
+  try {
+    const { groups } = (await recordOf(X, y, { groups: ['a', null, null] })).dataset;
+    assert.equal(groups.values[1], groups.values[2]);
+  } finally { console.warn = warn; }
+  assert.match(said.join(), /2 of 3 training rows have no label/);
+  const parts = (await recordOf(X, y, { partition: { test: [0], train: [1, 2] } })).dataset;
+  assert.deepEqual([parts.partitions.values, parts.y.values], [['test', 'train', 'train'], [1, 2, 3]]);
+  const folds = [{ fold_id: 'mine', train_sample_ids: ['s0', 's1'], validation_sample_ids: ['s2'] }];
+  assert.deepEqual(JSON.parse((await n4a.dataset(X, y, { folds })).beside.folds), folds);
+  await refused([await n4a.dataset(X, y), y], /already holds/);
+});
+
+test('Core gives back every digit, and names in UTF-8', { skip }, async () => {
   const digits = [1 / 3, 1 + 2 ** -52, 2 ** -60, Math.PI * 1e-300], name = 'blé "1"';
   const [back] = await n4a.changeSpectra(await n4a.dataset([digits], [1], { sampleIds: [name] }), { kind: 'spectral_offset', severity: 0 });
   const { dataset } = JSON.parse(back);

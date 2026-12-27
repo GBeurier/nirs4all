@@ -53,7 +53,7 @@ const givenNames = ({ sample_ids: known, y_pred: yPred }, given) => {
     if (!known) throw new TypeError('Give sampleIds, the names of the new samples');
     return known;
   }
-  const names = namesOf(given, yPred.length, 'sampleIds');
+  const names = namesOf(given, 'sampleIds');
   if (known && exactJson(known) !== exactJson(names)) throw new TypeError('sampleIds must match the names of the predictions, in their order');
   return names;
 };
@@ -104,7 +104,7 @@ export async function robustness(value, data, scenarios, given) {
 
 const points = ({ sample_ids: ids, values, classes }) => {
   const rows = matrix(Array.isArray(values[0]) || ArrayBuffer.isView(values[0]) || !Array.isArray(values) ? values : values.map((value) => [value]), 'values');
-  return object({ sample_ids: list(namesOf(ids, rows.length, 'sample_ids')), values: exactJson(rows), classes: some(classes) });
+  return object({ sample_ids: list(namesOf(ids, 'sample_ids')), values: exactJson(rows), classes: some(classes) });
 };
 const caseText = ({ scenario, points: made, calibration }) => object({ scenario: optional(scenario), points: made && points(made), calibration: calibration && points(calibration) });
 

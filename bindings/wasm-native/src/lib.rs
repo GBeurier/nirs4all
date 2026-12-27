@@ -1431,6 +1431,9 @@ mod read_run;
 #[path = "../../rust/nirs4all/src/results_read.rs"]
 mod results_read;
 #[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/dataset_read.rs"]
+mod dataset_read;
+#[cfg(target_arch = "wasm32")]
 mod procedure_page;
 #[cfg(target_arch = "wasm32")]
 #[allow(dead_code)]

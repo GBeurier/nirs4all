@@ -53,6 +53,16 @@ test('a page trains again, transfers, calibrates and measures robustness', { ski
   assert.ok((await n4a.getKeywordRegistry()).length > 10);
 });
 
+test('a page reads the rows of a user as IO does, and follows its run', { skip }, async () => {
+  const data = await n4a.dataset(X, y, { groups: X.map((_, row) => row % 4), partition: { train: X.map((_, row) => row).slice(1), test: [0] } });
+  assert.deepEqual([data.toJSON().dataset.partitions.values.at(-1), data.toJSON().dataset.y.values.at(-1)], ['test', y[0]]);
+  const seen = [], folds = { split: 'group_kfold', params: { n_splits: 3 } }, model = n4a.operator('n4m:models.regularized.ridge');
+  await n4a.run([folds, { model }], data, { progress: (task) => seen.push(task) });
+  assert.equal(seen.at(-1).folds_total, 3);
+  await assert.rejects(n4a.run([folds, { model }], data, { progress: () => { throw new Error('enough'); } }), /enough/);
+  await n4a.run([folds, { model }], data);
+});
+
 test('a page says what it cannot do', { skip }, async () => {
   for (const call of [() => n4a.run(recipe, { X, y }, { saveArtifacts: true }), () => n4a.openWorkspace('ws'), () => n4a.chart('top_k'), () => n4a.loadModel('model.n4a'),
     () => n4a.run('recipe.yaml', { X, y })]) await assert.rejects(call(), /use Node\.js/);
