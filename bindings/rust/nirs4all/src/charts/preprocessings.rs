@@ -35,6 +35,8 @@ pub struct PreprocessingComparison {
 pub struct PreprocessingMeasures {
     pub dataset: String,
     pub preprocessing: String,
+    /// Components of the comparison: those asked, or fewer with few rows or columns.
+    pub components: usize,
     /// Share of the variance that the components explain.
     pub explained_raw: f64,
     pub explained_preprocessed: f64,
@@ -97,10 +99,12 @@ pub fn compare_preprocessings(sets: &PreprocessingSets) -> Result<PreprocessingC
                 ));
             }
             let found = transfer(raw, rows, sets, true)?;
-            let same_width = width(raw)? == width(rows)?;
+            let (before, after) = (width(raw)?, width(rows)?);
+            let same_width = before == after;
             measures.push(PreprocessingMeasures {
                 dataset: dataset.clone(),
                 preprocessing: preprocessing.clone(),
+                components: sets.components.min(raw.len()).min(before).min(after),
                 explained_raw: scalar(&found, "evr_source")?,
                 explained_preprocessed: scalar(&found, "evr_target")?,
                 cka: scalar(&found, "cka_similarity")?,

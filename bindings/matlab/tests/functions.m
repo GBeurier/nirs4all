@@ -29,6 +29,9 @@ state = nirs4all.results(runs, 'validate'); assert(isempty(nirs4all.results(runs
 best = nirs4all.model(runs, rows{1}); second = nirs4all.model(runs, rows{2}); overall = nirs4all.model(runs);
 assert(overall.run.random_state.seed == wanted.seed && strcmp(overall.outcome.selected_variant_id, wanted.best_variant));
 predicts(best, text('new'), wanted.predict.best); predicts(second, text('new'), wanted.predict.second);
+fold = nirs4all.results(runs, 'query', 'filters', struct('partition', 'val', 'fold_id', 'fold0')); refused = '';
+try, nirs4all.model(runs, fold{1}); catch refusal, refused = refusal.message; end
+assert(~isempty(strfind(refused, 'no model of a single fold')));
 for suffix = {'.json', '.n4a'}
     file = nirs4all.export(best, fullfile(place, ['model' suffix{1}])); predicts(nirs4all.loadModel(file), text('new'), wanted.predict.best);
 end

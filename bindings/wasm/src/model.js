@@ -245,7 +245,7 @@ export async function model(from, row = {}) {
   }
   const read = from instanceof Session ? from.model : from;
   if (!(read instanceof Model) || read.text === undefined) throw new TypeError('model reads the result of run');
-  const names = ['run_id', 'variant_id', 'model_id', 'model_name'].filter((name) => place[name] !== undefined && place[name] !== null);
+  const names = ['run_id', 'variant_id', 'model_id', 'model_name', 'fold_id'].filter((name) => place[name] !== undefined && place[name] !== null);
   return new Model('run', await ask('pipeline-model', { model: read.text, row: names.length ? exactJson(Object.fromEntries(names.map((name) => [name, place[name]]))) : undefined }));
 }
 

@@ -660,6 +660,45 @@ def test_n4m_operators_are_written_for_core():
     assert np.isfinite(held_out(result)).all()
 
 
+def test_a_selector_by_the_id_of_its_method_selects_as_alone():
+    selection = pytest.importorskip("n4m.feature_selection")
+    selector = selection.Selector("selection.spa", 2)
+    result = run_pipeline(RECORD, [selector, Ridge(alpha=0.25)], host=SklearnHost())
+    expected = by_hand(lambda: make_pipeline(selection.Selector(**selector.get_params()), Ridge(alpha=0.25)))
+    np.testing.assert_allclose(held_out(result), expected, rtol=1e-8)
+    with pytest.raises(ValueError, match="n_components must be a positive integer"):
+        write_recipe([selection.Selector("selection.spa", 0, {"n_components": 2})], str)
+
+
+def test_a_splitter_of_methods_has_a_short_id():
+    ids = [{"split": {"class": name, "params": {"test_size": 0.25}}} for name in ("splitters.spxy", "n4m:splitters.spxy")]
+    short, full = (run_pipeline(without_folds(), [split, Ridge()], host=SklearnHost()) for split in ids)
+    assert folds_of(short) == folds_of(full) and len(folds_of(short)[0][1]) == 3
+
+
+@pytest.mark.parametrize("names", [("metadata", "params"), ("name", "metadata")])
+def test_a_branch_can_have_any_name(names):
+    chains = [[StandardScaler(), Ridge(alpha=0.25)], [MinMaxScaler(), Ridge()]]
+
+    def scores(names):
+        steps = [{"branch": dict(zip(names, chains, strict=True))}, {"merge": "predictions"}, Ridge()]
+        return held_out(run_pipeline(RECORD, steps, host=SklearnHost()))
+
+    np.testing.assert_array_equal(scores(names), scores(("nir", "mir")))
+    groups = [names[row % 2] for row in range(12)]
+    steps = [{"branch": {"by_metadata": "site", "steps": dict(zip(names, chains, strict=True))}}, {"merge": "concat"}]
+    result = RunResult(run_pipeline(without_folds(site=groups) | {"fold_ids": RECORD["fold_ids"]}, steps, host=SklearnHost()))
+    (row,) = [row for row in result.predictions.filter_predictions(partition="val", fold_id="avg") if row["branch_name"] is None]
+    found = np.ravel(row["y_pred"])[np.argsort([int(name[1:]) for name in row["sample_ids"]])]
+    expected = np.empty(12)
+    for train, held in FOLDS:
+        for name, chain in zip(names, chains, strict=True):
+            own = [row for row in train if groups[row] == name]
+            rows = [row for row in held if groups[row] == name]
+            expected[rows] = np.ravel(make_pipeline(*map(clone, chain)).fit(X[own], Y[own]).predict(X[rows]))
+    np.testing.assert_allclose(found, expected, rtol=1e-8)
+
+
 def without_folds(**metadata):
     record = json.loads(json.dumps(RECORD))
     record["fold_ids"] = [None] * 14

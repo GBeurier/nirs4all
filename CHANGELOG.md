@@ -2,6 +2,20 @@
 
 ## [0.11.0] - Unreleased
 
+- A model asked with the row of one fold (`fold0`) is refused, in the four languages: a run keeps no model of a single
+  fold, and the final model answered in its place. The rows `final`, `avg` and `w_avg` give the final model, as before.
+- `by_repetition=True` groups the rows by the `repetition` that the dataset declares, also after a reopening. It
+  was refused.
+- **Seeded searches with `engine: optuna` and the pruner `hyperband` give the same trials each time.** The study had a
+  random name, which decides the bracket of each trial.
+- A search accepts the type `sorted_tuple`, a `grid` on whole numbers or with a `step`, a phase with a `grid`, and a
+  dictionary of parameters that is `None` in the model.
+- `pick` in `auto_transfer_preproc` evaluates its steps side by side, on the spectra of the dataset. They were applied
+  one after the other.
+- `compare_preprocessings` gives in `components` the number of components that each comparison used.
+- A branch can have the name `metadata`, `params` or `name`, a splitter of Methods a short name (`splitters.spxy`), and a
+  `Selector` the identifier of its method.
+- The charts `observed_predicted` and `residuals` show the test rows of the refitted models with `scope="refit"`.
 - **The repeated scans that a dataset declares are one unit of a calibration**, in the four languages: `repetition` is the
   default `unit` of `calibrate` and of the `calibration` of `robustness`. Only Python had this rule. The
   `independent_unit_ids` of the dataset come first. When the dataset holds all the training rows, Core also knows the

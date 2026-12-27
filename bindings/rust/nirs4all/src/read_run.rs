@@ -4,6 +4,7 @@ use dag_ml_core::{without_states, NodeId};
 use serde_json::{json, Value};
 
 use crate::results_read::read_results;
+use crate::run_result::{HELD_OUT, REFIT};
 
 /// The records of the runs of an answer: those of `runs`, or the record itself.
 fn records(answer: &Value) -> Vec<&Value> {
@@ -94,7 +95,8 @@ pub fn read_run(answer: &Value, request: &Value) -> Result<Vec<Value>, String> {
 
 /// The record of the final model of the pipeline that `row` of the results names. Without a
 /// row, the run of the best model, with its other refitted pipelines. A row with a `run_id` alone
-/// names a run. A model whose predictions another one reads keeps the complete recipe.
+/// names a run. A model whose predictions another one reads keeps the complete recipe. A row of
+/// one fold is refused, unless the final model learns the rows of the only fold.
 pub fn final_model(answer: &Value, row: Option<&Value>) -> Result<Value, String> {
     let runs = records(answer);
     if let (None, [run]) = (row, runs.as_slice()) {
@@ -126,6 +128,16 @@ pub fn final_model(answer: &Value, row: Option<&Value>) -> Result<Value, String>
     let facts = &first["results"]["manifest"]["run"]["models"][named];
     // The model of a group comes with those of the other groups.
     let node = facts["group_of"].as_str().unwrap_or(named);
+    let fold = wanted["fold_id"].as_str().unwrap_or(REFIT);
+    let fold = fold.strip_suffix("_agg").unwrap_or(fold);
+    let same_rows = first["results"]["manifest"]["run"][HELD_OUT] == true;
+    if row.is_some() && ![REFIT, "avg", "w_avg", "macro"].contains(&fold) && !same_rows {
+        return Err(format!(
+            "this row is the model of the fold `{fold}` alone, and a run keeps no model of a single \
+             fold. Take the row `{REFIT}` or `avg` of this pipeline: its model learned every \
+             training row"
+        ));
+    }
     let models = std::iter::once(&first).chain(others.into_iter().flatten());
     let models = models.filter(|model| {
         !model["package"].is_null()
