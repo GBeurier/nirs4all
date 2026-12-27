@@ -1544,12 +1544,14 @@ fn fit_dsl_fields(
         columns.admit()?;
     }
     let charts = std::mem::take(&mut input.pipeline.charts);
-    let nodes = places
-        .charts
-        .iter()
-        .flatten()
-        .flat_map(|place| place.shown.iter().cloned());
-    let shown = Arc::new(ShownSteps::of(nodes.collect()));
+    let nodes = places.charts.iter().flatten();
+    let nodes = nodes.flat_map(|place| place.shown.iter().cloned());
+    let mut steps = request.graph.nodes.iter();
+    let scaled = steps.any(|node| node.kind == NodeKind::YTransform);
+    let scaled = scaled && charts.iter().any(|chart| chart.chart == "targets");
+    let targets = drawn_rows.as_ref().filter(|_| scaled);
+    let targets = targets.map(crate::charts::Rows::targets);
+    let shown = Arc::new(ShownSteps::of(nodes.collect(), targets));
     provider.shown = Some(Arc::clone(&shown));
     split_rows(&mut request, &provider, library)?;
     if let Purpose::Split = purpose {

@@ -312,6 +312,12 @@ def test_an_export_that_fails_leaves_the_older_file(tmp_path):
     assert (folder / "model.n4a").read_bytes() == b"older"
 
 
+def test_an_export_makes_its_folder(tmp_path):
+    result = run_pipeline(RECORD, [StandardScaler(), Ridge()], host=SklearnHost())
+    made = NativePipeline.load(result.export(tmp_path / "new" / "deep" / "model.n4a"), host=SklearnHost())
+    np.testing.assert_allclose(predicted(made, X), predicted(result, X), rtol=1e-12)
+
+
 def test_a_transfer_replaces_a_model_written_without_its_key(tmp_path):
     """`[StandardScaler(), Ridge()]` ends in its model too."""
     from hashlib import sha256

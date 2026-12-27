@@ -9,6 +9,8 @@ type OfVariant<T> = BTreeMap<(Option<VariantId>, dag_ml_core::NodeId), T>;
 /// The steps to show, and what the final fits gave for them.
 pub(crate) struct ShownSteps {
     nodes: BTreeSet<dag_ml_core::NodeId>,
+    /// The targets of the rows of the dataset, for a chart after a step on them. No fit reads them.
+    targets: Option<NumericMatrix>,
     /// The columns of a stored model, for the rows of a prediction. The final fit of a run has
     /// them in its data.
     columns: Option<ReadColumns>,
@@ -26,6 +28,8 @@ pub(super) struct Notes {
     removed: OfVariant<StepRows>,
     copies: BTreeMap<String, StepCopy>,
     shapes: OfVariant<[usize; 2]>,
+    /// The first target of the rows of the dataset after each step on the target.
+    targets: BTreeMap<Option<VariantId>, Vec<Vec<f64>>>,
     pub(super) widths: Vec<ModelWidth>,
 }
 
@@ -91,9 +95,10 @@ impl StepRows {
 }
 
 impl ShownSteps {
-    pub(crate) fn of(nodes: BTreeSet<dag_ml_core::NodeId>) -> Self {
+    pub(crate) fn of(nodes: BTreeSet<dag_ml_core::NodeId>, targets: Option<NumericMatrix>) -> Self {
         Self {
             nodes,
+            targets,
             columns: None,
             notes: Mutex::default(),
         }
@@ -114,7 +119,7 @@ impl ShownSteps {
         }
         let shown = Arc::new(Self {
             columns: Some(columns),
-            ..Self::of(nodes)
+            ..Self::of(nodes, None)
         });
         let _before = Restore(ASKED.replace(Some(Arc::clone(&shown))));
         (predict(), shown)
@@ -174,6 +179,14 @@ impl ShownSteps {
         let y = given.fit.y.as_ref().filter(|_| given.mixed_targets);
         rows.mixed = y.map(|y| y.values.chunks(y.cols).map(|row| row[0]).collect());
         Some(rows)
+    }
+
+    /// The first target of the rows of the dataset after the first `steps` steps on it, as the
+    /// final fit of `variant` learned them.
+    pub(crate) fn targets(&self, variant: Option<&VariantId>, steps: usize) -> Option<Vec<f64>> {
+        let notes = self.notes();
+        let after = notes.targets.get(&variant.cloned())?;
+        after.get(steps.checked_sub(1)?).cloned()
     }
 
     /// The training rows that the filter `node` removed, as the filter read them.
@@ -241,6 +254,40 @@ impl SharedState {
             });
             note.add();
         }
+    }
+
+    /// Note the targets of the dataset after each step that the final model fitted on its own.
+    pub(super) fn note_targets(
+        &self,
+        task: &NodeTask,
+        context: &Context,
+        index: Option<usize>,
+        steps: &[Fitted],
+    ) -> Result<()> {
+        let shown = self.shown(task).filter(|_| index.unwrap_or(0) == 0);
+        let Some((shown, y)) = shown.and_then(|shown| Some((shown, shown.targets.as_ref()?)))
+        else {
+            return Ok(());
+        };
+        let cols = index.map_or(y.cols, |_| 1);
+        let rows = y.values.chunks(y.cols).map(|row| &row[..cols]);
+        let known = rows.map(|row| row.iter().all(|cell| cell.is_finite()).then_some(row));
+        let known = known.collect::<Vec<_>>();
+        let mut values = NumericMatrix {
+            values: known.iter().flatten().copied().flatten().copied().collect(),
+            rows: known.iter().flatten().count(),
+            cols,
+        };
+        let mut after = Vec::new();
+        for step in steps {
+            values = step.transform(context, &values, &[])?;
+            let mut made = values.values.chunks(values.cols).map(|row| row[0]);
+            let first = |row: &Option<&[f64]>| row.and_then(|_| made.next()).unwrap_or(f64::NAN);
+            after.push(known.iter().map(first).collect());
+        }
+        let variant = task.variant_id.clone();
+        shown.notes().targets.entry(variant).or_insert(after);
+        Ok(())
     }
 
     /// Note the output of a step of the final fit.

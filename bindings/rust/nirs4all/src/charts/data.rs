@@ -403,6 +403,9 @@ pub(super) fn spectral_distribution(tables: &[Table], result: &Value) -> Result<
             sets.push((String::new(), vec![train, test]));
         } else if !test.1.is_empty() {
             sets.push((", test rows".into(), vec![train, test]));
+        } else if !samples.copies.is_empty() {
+            // The copies of the final fit are in no fold.
+            sets.push((", final fit".into(), vec![train]));
         }
         for (suffix, sides) in sets {
             let mut series = Vec::new();

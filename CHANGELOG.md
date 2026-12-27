@@ -33,6 +33,16 @@
 - A branch can have the name `metadata`, `params` or `name`, a splitter of Methods a short name (`splitters.spxy`), and a
   `Selector` the identifier of its method.
 - The charts `observed_predicted` and `residuals` show the test rows of the refitted models with `scope="refit"`.
+- A `y_chart` after `y_processing` shows the targets that the model learns, as in nirs4all 1.10. It showed the raw ones.
+  A `spectral_distribution` in a recipe has a panel for each fold: its validation rows were among the training rows.
+- The summary of a series names the unit of its duration (`duration:s`). A model that learned seconds read milliseconds, or
+  a number of observations, without a word: such rows are refused now. New rows of which none has a series are predicted
+  by a model that accepts missing sources, and `include_presence` works with `zero_with_indicator`.
+- A stored calibration has a `fingerprint` of its content, and one that was changed by hand is refused, also when only the names of its groups
+  moved. `sample_ids` gives the calibration rows in the order of the data, each name once.
+- An export makes the folder of its file when it is missing, as in nirs4all 1.10. It failed after the training.
+- Python: `result.searches` lists the searches of every recipe of the run, with their `run_id`. It had those of the best recipe only.
+  `sample_ids` of a prediction can be numbers: they are read as texts, as in the training.
 - **The repeated scans that a dataset declares are one unit of a calibration**, in the four languages: `repetition` is the
   default `unit` of `calibrate` and of the `calibration` of `robustness`. Only Python had this rule. The
   `independent_unit_ids` of the dataset come first. When the dataset holds all the training rows, Core also knows the

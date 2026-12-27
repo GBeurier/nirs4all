@@ -2707,6 +2707,8 @@ impl MethodsEstimatorController {
             }
             _ => (None, self.hydrated_target(task, &context, &steps)?),
         };
+        self.shared
+            .note_targets(task, &context, method.target_index, &target.0)?;
         let fit = learned.as_ref().unwrap_or(fit);
         let (estimator, mut surfaces) = match task.phase {
             Phase::FitCv => {

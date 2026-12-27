@@ -258,6 +258,18 @@ fn a_run_that_cannot_be_written_keeps_its_result_with_a_warning() {
         assert!(last.ends_with("export it to keep it"), "{last}");
         crate::n4a_owner_native::recipe_archive(&made, Default::default()).unwrap();
     }
+    // The error of a run that fails stays the first one.
+    let folder = temp.path().join("failed");
+    let made = crate::run_options::with_options(&json!({ "workspace": folder }), || {
+        kept("run:b", &Value::Null, &Value::Null, || {
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::write(&folder, "a file").unwrap();
+            Err(RunError::from("the model did not fit"))
+        })
+    });
+    let message = made.unwrap_err().message;
+    let first = "the model did not fit. The failed run is not recorded: ";
+    assert!(message.starts_with(first), "{message}");
 }
 
 #[test]

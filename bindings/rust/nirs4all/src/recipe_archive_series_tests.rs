@@ -209,3 +209,88 @@ fn a_sample_without_a_series_needs_a_rule() {
         &in_the_run(&record),
     );
 }
+
+/// The trained model of a summary with these parameters, and new rows of 12 samples with times.
+fn timed(params: Value) -> (OwnedN4a, Value) {
+    let mut data = with(series, false);
+    let rows = data["dataset"]["sources"][1]["array"]["shape"][0].as_u64();
+    let times = (0..rows.unwrap()).map(|row| row as f64 * 0.5);
+    let source = &mut data["dataset"]["sources"][1];
+    source["time_unit"] = json!("s");
+    source["time_coordinates"] =
+        json!({"dtype": "float64", "shape": [rows], "values": times.collect::<Vec<_>>()});
+    let lanes = json!({"swir": [SNV], "kinetics": [{"class": SUMMARY, "params": params}]});
+    let merge =
+        json!({"sources": {"strategy": "concat", "missing_source_policy": "zero_with_indicator"}});
+    let steps = json!([
+        {"branch": {"by_source": true, "steps": lanes}}, {"merge": merge},
+        {"model": {"class": RIDGE, "params": {"alpha": 0.5}}},
+    ]);
+    (sealed(&trained(&steps, &data).unwrap()), data)
+}
+
+/// A duration in milliseconds, or in observations, would be read as one in seconds.
+#[test]
+fn a_duration_keeps_the_unit_of_the_training() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let (archive, data) = timed(json!({"include_duration": true, "include_presence": true}));
+    replayed(&archive, &data).unwrap();
+    for (field, value, named) in [
+        ("time_unit", json!("ms"), "duration:s"),
+        ("time_coordinates", Value::Null, "duration:s"),
+    ] {
+        let mut other = data.clone();
+        other["dataset"]["sources"][1][field] = value;
+        let error = replayed(&archive, &other).unwrap_err();
+        assert!(
+            error.contains(named) && error.contains("kinetics"),
+            "{error}"
+        );
+    }
+    // The other statistics do not read the times.
+    let (archive, mut data) = timed(json!({"include_duration": false}));
+    let expected = replayed(&archive, &data).unwrap().0;
+    data["dataset"]["sources"][1]["time_unit"] = json!("ms");
+    close(&replayed(&archive, &data).unwrap().0, &expected);
+}
+
+#[test]
+fn a_file_keeps_the_limits_of_a_summary_and_predicts_without_any_series() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let (archive, data) = timed(json!({
+        "include_duration": false, "min_observations": 3, "channel_bounds": [-20, 20, -2, 2],
+    }));
+    let whole = replayed(&archive, &data).unwrap().0;
+    let source = |change: &dyn Fn(&mut Value)| {
+        let mut data = data.clone();
+        change(&mut data["dataset"]["sources"][1]);
+        replayed(&archive, &data)
+    };
+    let error = source(&|own| own["array"]["values"][0][1] = json!(2.5)).unwrap_err();
+    assert!(error.contains("channel_bounds"), "{error}");
+    // The first series has more observations than its neighbour, which keeps two.
+    let error = source(&|own| {
+        let second = own["offsets"]["values"][2].as_u64().unwrap();
+        own["offsets"]["values"][1] = json!(second - 2);
+    });
+    let error = error.unwrap_err();
+    assert!(error.contains("min_observations"), "{error}");
+    let none = source(&|own| {
+        own["array"] = json!({"dtype": "float64", "shape": [0, 2], "values": []});
+        own["time_coordinates"] = json!({"dtype": "float64", "shape": [0], "values": []});
+        own["offsets"]["values"] = json!(vec![0; 13]);
+        own["presence_mask"]["values"] = json!(vec![false; 12]);
+    });
+    let (rows, warnings) = none.unwrap();
+    assert!(rows.values().flatten().all(|cell| cell.is_finite()) && rows != whole);
+    assert!(
+        warnings
+            .iter()
+            .any(|text| text.contains("no row for 12 of 12")),
+        "{warnings:?}"
+    );
+}

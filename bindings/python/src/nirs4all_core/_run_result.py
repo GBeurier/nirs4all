@@ -379,19 +379,20 @@ class RunResult:
 
     @property
     def searches(self) -> list[dict[str, Any]]:
-        """The searches of the recipe: the one of `tuning`, or those of `finetune_params`.
+        """The searches of every recipe: the one of `tuning`, or those of `finetune_params`.
 
         `finetune_params` has one search for each fold, then one without `fold_id` for the
-        final model. Each has its `engine`, `sampler`, `seed`, `metric` and `direction`, the
+        final model. Each has the `run_id` of its recipe, its `engine`, `sampler`, `seed`, `metric` and `direction`, the
         chosen `params` with their `score`, and its `trials`: `params`, `status`, `score`
         and `elapsed_ns`.
         """
-        return copy.deepcopy(self.pipeline._record["results"]["manifest"]["run"]["searches"])
+        manifests = [run._record["results"]["manifest"] for run in self.pipelines]
+        return [{"run_id": manifest["run_id"], **copy.deepcopy(search)} for manifest in manifests for search in manifest["run"]["searches"]]
 
     @property
     def _search(self) -> dict[str, Any]:
-        """The search of the final model, when there is one."""
-        found = [search for search in self.searches if search.get("fold_id") is None]
+        """The search of the final model of `best`, when there is one."""
+        found = [search for search in self.searches if search.get("fold_id") is None and search["run_id"] == self.run_id]
         return found[0] if len(found) == 1 else {}
 
     @property
