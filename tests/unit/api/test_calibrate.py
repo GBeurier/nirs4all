@@ -194,6 +194,24 @@ def test_a_calibrated_prediction_in_a_workspace(data, tmp_path):
     assert (stored["name"], stored["metadata"]) == ("dryer", metadata)
 
 
+def test_a_column_and_a_vector_of_targets_have_the_same_coverage():
+    """Half width 1 from three errors: a value inside, one below and one above."""
+    calibration = nirs4all.calibrate_predictions([1.0, 1.0, 2.0], np.zeros(3), list("abc"), coverages=0.5)
+    prediction = nirs4all.predict_calibrated(calibration, np.array([10.0, 20.0, 30.0]), list("xyz"))
+    np.testing.assert_array_equal(limits(prediction, 0.5), ([9, 19, 29], [11, 21, 31]))
+    truth = np.array([10.5, 18.0, 32.0])
+    for observed in (truth, truth[:, None]):
+        for points in (prediction.y_pred.ravel(), prediction.y_pred.reshape(-1, 1)):
+            prediction.y_pred = points
+            [metrics] = nirs4all.conformal_metrics(prediction, observed)
+            assert (metrics["n_units"], metrics["unit_coverage"]) == (3, pytest.approx(1 / 3))
+    with pytest.raises(RuntimeError, match="needs 1 values"):
+        nirs4all.conformal_metrics(prediction, np.c_[truth, truth])
+    prediction.sample_ids = None
+    with pytest.raises(ValueError, match="sample_ids"):
+        nirs4all.conformal_metrics(prediction, truth)
+
+
 def test_two_names_for_one_row_are_refused(data):
     """With the other name, a row that trained the model would pass as a new one."""
     X, y = data

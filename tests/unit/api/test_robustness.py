@@ -130,7 +130,7 @@ def test_refusals_name_what_to_give(data):
         nirs4all.robustness(model, (X, y), scenarios=[{"kind": "prediction_bias", "severity": 1.0}])
 
 
-def test_a_report_in_a_workspace(data, tmp_path):
+def test_a_report_in_a_workspace(data, tmp_path, tmp_path_factory):
     X, y = data
     report = nirs4all.robustness(Ridge().fit(X[:30], y[:30]), (X[30:], y[30:]), scenarios=[OFFSET])
     key = nirs4all.save_workspace_robustness_report(tmp_path, report, name="offsets", robustness_id="first")
@@ -141,3 +141,11 @@ def test_a_report_in_a_workspace(data, tmp_path):
     assert (record["record_id"], json.loads(record["payload_json"])["name"]) == ("first", "offsets")
     with pytest.raises(KeyError, match="has no record 'other'"):
         nirs4all.load_workspace_robustness_report(tmp_path, "other")
+
+    # A calibration can have the same ID. A copy of the workspace has both.
+    calibration = nirs4all.calibrate(Ridge().fit(X[:30], y[:30]), (X[30:], y[30:]), coverages=[0.8], training_ids=())
+    assert nirs4all.save_workspace_calibrated_result(tmp_path, calibration, conformal_id="first") == "first"
+    with open_workspace(tmp_path) as workspace:
+        copy = workspace.backup(tmp_path_factory.mktemp("backup") / "copy")
+    assert nirs4all.load_workspace_robustness_report(copy, "first") == report
+    assert nirs4all.load_workspace_calibrated_result(copy, "first") == calibration

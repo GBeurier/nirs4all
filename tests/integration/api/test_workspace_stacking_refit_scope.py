@@ -127,6 +127,36 @@ def test_retained_stack_uses_ordered_oof_for_refit_and_never_uses_test_targets(
         np.testing.assert_allclose(np.ravel(replay.y_pred), points, atol=1e-5, rtol=1e-5)
 
 
+def test_a_stack_without_test_rows_is_stored_with_its_validation_predictions(tmp_path: Path) -> None:
+    rng = np.random.default_rng(42)
+    x, new = rng.normal(size=(48, 6)), rng.normal(size=(5, 6))
+    y = x @ np.arange(1.0, 7.0) + rng.normal(size=48)
+    folds = list(KFold(3).split(x))
+    bases = [PLSRegression(2, scale=False), Ridge(100)]
+    recipe = [KFold(3), {"branch": [[base] for base in bases]}, {"merge": "predictions"}, {"model": Ridge(2), "name": "last"}]
+    result = nirs4all.run(recipe, (x, y), workspace_path=tmp_path / "ws", verbose=0, save_charts=False)
+
+    held = np.empty((48, 2))
+    for fit, out in folds:
+        held[out] = np.c_[tuple(np.ravel(clone(base).fit(x[fit], y[fit]).predict(x[out])) for base in bases)]
+    last = Ridge(2).fit(held, y)
+    expected = last.predict(np.c_[tuple(np.ravel(clone(base).fit(x, y).predict(new)) for base in bases)])
+    with open_workspace(tmp_path / "ws") as workspace:
+        every = workspace.predictions().filter_predictions(partition="val")
+        rows = workspace.predictions().filter_predictions(model_name="last")
+        file = workspace.export_model(result.run_id, tmp_path / "stored.n4a")
+    for path in (file, result.export(tmp_path / "live.n4a")):
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(path, new).y_pred), expected, rtol=1e-9)
+    assert not [row for row in rows if row["partition"] == "test"]
+    assert all(row["test_score"] is None for row in rows)
+    assert {row["fold_id"] for row in rows if row["partition"] == "val"} >= {"fold0", "fold1", "fold2", "avg"}
+    for column, name in enumerate(("PLSRegression", "Ridge")):  # What the last model learned from.
+        for index, (_, out) in enumerate(folds):
+            (row,) = [row for row in every if row["model_name"] == name and row["fold_id"] == f"fold{index}"]
+            np.testing.assert_allclose(np.ravel(row["y_pred"]), held[row["sample_indices"], column], rtol=1e-9)
+            assert sorted(row["sample_indices"]) == out.tolist()
+
+
 def test_grouped_single_base_stack_keeps_repeated_specimens_together(tmp_path: Path) -> None:
     rng = np.random.default_rng(216)
     spectra = rng.normal(size=(24, 4)).astype(np.float32)
