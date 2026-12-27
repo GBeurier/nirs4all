@@ -86,7 +86,7 @@ portable <- function(recipe, dataset) {
   owner(nirs4all_command("portable-pipeline-run", list(methods_library = methods), request))
 }
 
-quietly <- function(recipe, dataset, ...) nirs4all_run(recipe, dataset, save_artifacts = FALSE, save_charts = FALSE, ...)
+quietly <- function(recipe, dataset, ..., save_artifacts = FALSE) nirs4all_run(recipe, dataset, save_artifacts = save_artifacts, save_charts = FALSE, ...)
 
 # The out-of-fold rows of the selected variant.
 cross_validation <- function(result, folds) {
@@ -133,9 +133,27 @@ user_run <- function(plan, work) {
 # The dataset, read from the files of the scenario when it has some.
 dataset_text <- function(plan) if (is.null(plan$dataset_files)) read_text(plan$data) else nirs4all_dataset(plan$dataset_files)$record
 
+# A file of a user: the recipe holds the options.
+user_table <- function(plan) {
+  said <- character()
+  table <- withCallingHandlers(do.call(nirs4all_dataset, c(list(plan$data), plan$recipe)), warning = function(warning) {
+    said <<- c(said, conditionMessage(warning))
+    invokeRestart("muffleWarning")
+  })
+  list(fit = to_json(list(dataset = raw(table$record), warnings = as.list(said)), json_verbatim = TRUE), replay = raw("null"))
+}
+
+# What a workspace holds, whichever language wrote it: its catalog, its run and its recipe.
+stored <- function(folder) {
+  ask <- function(...) nirs4all_workspace(folder, ..., read_only = TRUE)
+  catalog <- ask("list")
+  to_json(list(catalog = catalog, results = ask("query", run_id = catalog$runs[[1L]]$run_id), recipe = ask("read_recipe", recipe_id = "shared")))
+}
+
 observe <- function(plan, work) {
   if (identical(plan$route, "archive")) return(saved_file(plan, work))
   if (plan$route %in% c("host", "fold-cv")) return(user_run(plan, work))
+  if (identical(plan$route, "dataset")) return(user_table(plan))
   data_text <- dataset_text(plan)
   operands <- if (!is.null(plan$operands)) json_of(plan$operands)
   query <- if (!is.null(plan$query)) json_of(plan$query)
@@ -196,11 +214,20 @@ observe <- function(plan, work) {
     return(list(fit = owner(model), replay = replay))
   }
   several <- identical(plan$route, "native-multimodal")
+  shared <- "workspace" %in% plan$operations
   if (!several && !plan$route %in% c("native", "native-stack")) stop("unknown route ", plan$route)
   folds <- if (!is.null(plan$folds)) json_of(plan$folds)$folds
   model <- if (several) nirs4all_run_multimodal(data_text, to_json(plan$recipe$pipeline), plan$recipe$source_policies) else
-    quietly(if (is.null(plan$recipe_file)) as.character(to_json(plan$recipe)) else plan$recipe_file, nirs4all_dataset(data_text, folds = folds, operands = operands))
+    quietly(if (is.null(plan$recipe_file)) as.character(to_json(plan$recipe)) else plan$recipe_file,
+            nirs4all_dataset(data_text, folds = folds, operands = operands),
+            save_artifacts = shared, workspace_path = if (shared) file_in(work, "workspace"))
   fit <- owner(model)
+  if (shared) {
+    nirs4all_workspace(file_in(work, "workspace"), "save_recipe", recipe_id = "shared", pipeline = plan$recipe)
+    folders <- Sys.glob(file.path(work, "*.workspace"))
+    found <- lapply(stats::setNames(folders, sub("[.]workspace$", "", basename(folders))), stored)
+    return(list(fit = fit, replay = to_json(found, json_verbatim = TRUE)))
+  }
   if ("export" %in% plan$operations)
     model <- nirs4all_load_model(nirs4all_export(model, file_in(work, "model.json")))
   retrain <- if ("retrain" %in% plan$operations)
