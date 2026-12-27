@@ -232,11 +232,16 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
 - `metric` in `tuning` can be a measure of the prediction intervals: `conformal_mean_width`,
   `conformal_median_width`, `conformal_mean_interval_score` (also `conformal_interval_score`),
   `conformal_abs_coverage_gap`, `conformal_missed_rate` or `conformal_observed_coverage`. It needs
-  `score_sample_ids`, and `calibration_sample_ids` with other training rows. Each trial predicts the
-  calibration rows, takes from them the half width for `coverage` (0.9), measures the intervals on
-  the score rows, and drops this calibrator. No model learns from the calibration rows, and they
-  are in no score. The results keep the ordinary metrics. For intervals on new rows, calibrate the
-  final model with `pipeline-calibrate` and other rows.
+  `calibration_sample_ids`, training rows from which no model learns. Each trial predicts them, takes
+  from them the half width for `coverage` (0.9), and drops this calibrator. The rows of one sample or
+  group give one score. The two widths need nothing else: the calibration rows then validate the only
+  fold. The other metrics are measured on `score_sample_ids`, which are other training rows, and the
+  calibration rows are in no score. The results keep the ordinary metrics.
+- A search on the coverage gap, the missed rate or the observed coverage runs with a warning: every
+  trial has the asked coverage by construction, so the metric ranks the draw of the score rows. Use
+  `conformal_interval_score` or a width.
+- A notice says which rows chose the parameters. They cannot calibrate the final intervals:
+  `pipeline-calibrate` on them gives a warning and the guarantee `invalidated`. Give it other rows.
 - `score_data` beside `pipeline` is a dataset with these rows, when they are not in the first
   one, `calibration_data` is the same for `calibration_sample_ids`, and `test_data` is a
   dataset with test rows. They have the sources of the first dataset
@@ -683,7 +688,8 @@ ranking: give `metric`, or the `dataset` to rank.
 
 A request with `model`, the answer of `pipeline-run`, in place of `results` reads the runs that it
 holds, one or several. `notes` needs it. `pipeline-model` takes the same `model`, and a `row` of
-these answers, and gives the record of the model of that row. Without `row`, it is the best model.
+these answers, and gives the record of the model of that row. Without `row`, it is the best model. The record of a base
+model of a stack keeps the complete recipe, and predicts with the base model.
 
 In Python:
 
@@ -850,6 +856,9 @@ objects. The new rows of a prediction bring their own words.
 - A model of the host with the attribute `reads_sources`, such as `MultimodalRegressor` of the
   Python SDK, takes all the sources apart, by their names. A search names its parameters as
   those of any model: `model__alpha`, `transformers__image__n_components`.
+- A source of series of different lengths (`source_kind: ragged_series`) is read by
+  `n4m:utilities.ragged_summary`, as the first step of the recipe or of the list of this source. It
+  gives one row for each series: the statistics of each channel, and the number of observations.
 - Another step refuses the source by its name.
 
 A prediction takes `dataset` instead of `sample_ids` and `x`: a record with these sources by

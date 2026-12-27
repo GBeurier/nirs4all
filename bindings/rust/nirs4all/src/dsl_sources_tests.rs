@@ -684,3 +684,48 @@ fn a_model_after_a_branch_reads_the_steps_of_each_source() {
     let alone = alone.map(|steps| oof(&fit(steps, &two()).unwrap()).remove(0));
     assert_eq!(oof(&record), alone);
 }
+
+/// Each branch gives the columns of all the sources to `merge: all`, also without a step.
+#[test]
+fn a_merge_reads_the_sources_of_every_branch() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    use super::stack::{held_out, neutral};
+    let neutral = neutral();
+    let other = json!({"model": {"class": RIDGE, "params": {"alpha": 5.0, "scale_x": false}}});
+    let (plain, all) = (
+        json!({"branch": [[ridge()], [other]]}),
+        json!({"merge": "all"}),
+    );
+    let stepped = json!({"branch": [[neutral, ridge()], [neutral, other]]});
+    let expected = fit(json!([stepped, all, ridge()]), &two()).unwrap();
+    let (rows, new) = (held_out(&expected), ask(&expected, &two()).unwrap());
+    for dsl in [
+        json!([plain, all, ridge()]),
+        json!([plain, all, neutral, ridge()]),
+    ] {
+        let record = fit(dsl, &two()).unwrap();
+        for (id, value) in held_out(&record) {
+            assert!(
+                (value - rows[&id]).abs() < 1e-9,
+                "{id}: {value} {}",
+                rows[&id]
+            );
+        }
+        let found = ask(&record, &two()).unwrap();
+        for (a, b) in found
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(new.as_array().unwrap())
+        {
+            assert!((a[0].as_f64().unwrap() - b[0].as_f64().unwrap()).abs() < 1e-9);
+        }
+    }
+    let once = json!({"merge": {"predictions": "all", "include_original": true}});
+    let once = held_out(&fit(json!([plain, once, ridge()]), &two()).unwrap());
+    assert!(once
+        .iter()
+        .any(|(id, value)| (value - rows[id]).abs() > 1e-4));
+}

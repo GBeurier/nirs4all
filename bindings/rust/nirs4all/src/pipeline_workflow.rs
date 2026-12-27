@@ -5,10 +5,6 @@
 pub(crate) mod dsl_aggregation;
 #[path = "dsl_cut_target.rs"]
 pub(crate) mod dsl_cut_target;
-#[path = "dsl_fold_file.rs"]
-mod dsl_fold_file;
-#[path = "dsl_groups.rs"]
-mod dsl_groups;
 #[path = "dsl_metadata_filter.rs"]
 mod dsl_metadata_filter;
 #[path = "dsl_more_rows.rs"]
@@ -19,23 +15,21 @@ pub(crate) mod dsl_pipeline;
 pub(crate) mod dsl_repetitions;
 #[path = "dsl_roles.rs"]
 mod dsl_roles;
+#[path = "dsl_rows.rs"]
+pub(crate) mod dsl_rows;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "dsl_search.rs"]
 pub(crate) mod dsl_search;
+#[path = "dsl_series.rs"]
+pub(crate) mod dsl_series;
 #[path = "dsl_sources.rs"]
 pub(crate) mod dsl_sources;
 #[path = "dsl_task.rs"]
 pub(crate) mod dsl_task;
-#[path = "dsl_test_split.rs"]
-mod dsl_test_split;
 #[path = "dsl_transfer.rs"]
 mod dsl_transfer;
 #[path = "dsl_units.rs"]
 mod dsl_units;
-#[path = "dsl_unplaced_rows.rs"]
-pub(crate) mod dsl_unplaced_rows;
-#[path = "dsl_validation_rows.rs"]
-mod dsl_validation_rows;
 #[path = "fitted_pipeline.rs"]
 mod fitted_pipeline;
 #[cfg(not(target_arch = "wasm32"))]
@@ -80,7 +74,7 @@ use crate::run_options::{with_options, RUN_OPTIONS};
 use crate::runs::RunError;
 
 use crate::io_training::{DatasetPackage, DatasetPackageMethodsProvider};
-use crate::n4a_owner_portable::io_package_provider::bind_reference_source;
+use crate::n4a_owner_portable::io_package_provider::{bind_reference_source, listed_folds};
 use crate::n4a_owner_portable::{
     canonical_export_training_request, check_training_retention, provider_linear_facts, StoredFit,
     UnscoredRetrain, CLASS_LABELS_METADATA, PREDICTION_NAMES_METADATA, TRANSFER_OF_METADATA,
@@ -658,7 +652,11 @@ fn run_record(
         )?);
     }
     if dsl {
-        return dsl_pipeline::run_dsl_pipeline(record, source_id, library, run_id);
+        let run = dsl_pipeline::run_dsl_pipeline(record, source_id, library, run_id)?;
+        return Ok(match crate::read_run::inner_output(&record["retrain_of"]) {
+            Some(node) => crate::read_run::with_output(&run, node)?,
+            None => run,
+        });
     }
     let source_id = &named_source(record, source_id)?;
     Ok(run_pipeline_with_contract(
@@ -706,7 +704,8 @@ pub(crate) fn retrain_pipeline(
         retrain["operands"] = operands.clone();
     }
     // Release 1.10 wrote this schema. A stack takes no method with a changed default.
-    if model["schema"] == "nirs4all.native-pipeline.v1" {
+    let former = model["schema"] == "nirs4all.native-pipeline.v1";
+    if former || crate::read_run::inner_output(model).is_some() {
         retrain["retrain_of"] = model.clone();
     }
     let source = config["source_id"].as_str();
@@ -780,7 +779,7 @@ fn execute_native(
     )?
     .refuse_copies()?
     .with_unused_operands(&unused)
-    .with_folds(record.get("folds"))?;
+    .with_folds(listed_folds(record.get("folds"))?)?;
     let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
     if recipe.has_model() {
         dsl_units::weigh_recipe(library, &provider, &mut recipe.steps)?;
@@ -901,6 +900,7 @@ pub(crate) fn listed_classes(classes: &[Vec<String>]) -> Value {
 /// columns are not read. A `dataset` holds the rows with their sources and metadata;
 /// a model of several sources needs it.
 pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
+    runtime_for_series(record, library)?;
     let rows = read_rows(record, "pipeline-predict", &[], None)?;
     FittedPipeline::open(&record["model"], library, run_id)?.answer(rows, run_id)
 }
@@ -914,6 +914,16 @@ pub fn predict_pipeline_matrix(
 ) -> Result<Value, String> {
     let rows = read_rows(record, "pipeline-predict", &[], Some(x))?;
     FittedPipeline::open(&record["model"], library, run_id)?.answer(rows, run_id)
+}
+
+/// Methods summarizes the series of `dataset` before a model reads them, so its runtime comes
+/// first.
+fn runtime_for_series(record: &Value, library: &Path) -> Result<(), String> {
+    let source = record["model"]["config"]["source_id"].as_str();
+    if dsl_series::has_series(&record["dataset"], source.unwrap_or_default()) {
+        crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// The rows that a request of `command` gives to its model, beside its `optional` keys.

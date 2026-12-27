@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use super::data::{Block, Change, Table};
 use super::*;
 use crate::methods::{ShownSteps, StepRows};
-use crate::pipeline_workflow::dsl_unplaced_rows::EXCLUDED_ROWS;
+use crate::pipeline_workflow::dsl_rows::EXCLUDED_ROWS;
 
 /// What a run reads: the dataset as the user gave it, the one after its repetitions are joined,
 /// and the training rows that an `exclude` step on the metadata removed before the folds.

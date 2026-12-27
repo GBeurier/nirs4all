@@ -9,8 +9,8 @@ use crate::methods_contracts::{
 use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
 use crate::pipeline_workflow::dsl_cut_target::CUT_POINTS;
 use crate::pipeline_workflow::dsl_pipeline::LEARNED_TASK;
+use crate::pipeline_workflow::dsl_rows::{unplaced_rows, EXCLUDED_ROWS};
 use crate::pipeline_workflow::dsl_task::write_task;
-use crate::pipeline_workflow::dsl_unplaced_rows::{unplaced_rows, EXCLUDED_ROWS};
 use crate::run_states::trained_record;
 use dag_ml_core::{
     BundleDataRequirement, CampaignSpec, DataBinding, DslTrainingRecipe, GraphSpec,
@@ -206,9 +206,9 @@ impl StoredRecipe {
             }
             Self::Dsl(recipe) => {
                 let steps = self.fit_inputs(graph)?;
-                let dsl = &recipe["dsl"];
                 let recipe = serde_json::from_value(recipe.clone()).map_err(FacetRefusal::from)?;
-                let mut unplaced = unplaced_rows(record, &recipe, dsl);
+                let unplaced = unplaced_rows(record, &recipe);
+                let mut unplaced = unplaced.map_err(NativeActionError::Record)?;
                 if let Some(excluded) = campaign.metadata.get(EXCLUDED_ROWS) {
                     let excluded: BTreeMap<_, _> =
                         serde_json::from_value(excluded.clone()).map_err(FacetRefusal::from)?;

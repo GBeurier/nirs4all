@@ -148,31 +148,6 @@ fn test_rows_without_any_target_are_predicted_without_a_score() {
     stored(&none["results"]);
 }
 
-/// One target is left to the fit when there are no folds. Several targets need whole rows.
-#[test]
-fn the_rows_without_all_their_targets_are_named() {
-    use crate::pipeline_workflow::dsl_unplaced_rows::unmeasured_rows;
-    let record = |mask: Value| {
-        json!({"dataset": {"sample_ids": ["a", "b", "c", "d"], "target_mask": {"values": mask},
-            "partitions": {"values": ["train", "train", "train", "test"]}}})
-    };
-    let one = record(json!([true, false, true, false]));
-    let two = record(json!([
-        [true, true],
-        [true, false],
-        [false, false],
-        [false, true]
-    ]));
-    let ids = |record: &Value, folds: bool| {
-        let rows = unmeasured_rows(record, folds);
-        Vec::from_iter(rows.map(|(id, _)| id))
-    };
-    assert_eq!(ids(&one, true), ["b"]);
-    assert!(ids(&one, false).is_empty());
-    assert_eq!(ids(&two, true), ["b", "c"]);
-    assert_eq!(ids(&two, false), ["b", "c"]);
-}
-
 /// A splitter places the rows that have a target. The run equals the one without the others.
 #[test]
 fn a_training_row_without_a_target_is_in_no_fold_of_a_splitter() {
@@ -209,6 +184,49 @@ fn a_training_row_without_a_target_is_in_no_fold_of_a_splitter() {
     let none = Vec::from_iter((0..12).filter(|row| !TEST.contains(row)));
     let refused = fit(&without_target(&none)).unwrap_err().to_string();
     assert!(refused.contains("target"), "{refused}");
+}
+
+/// A model of two targets learns from the rows that have both. The run equals the one without the
+/// other rows, and says it.
+#[test]
+fn a_training_row_with_one_of_two_targets_takes_no_part() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+    let mut data = data();
+    let y = data["dataset"]["y"]["values"].as_array().unwrap().iter();
+    let y = Vec::from_iter(y.map(|cell| cell.get(0).unwrap_or(cell).as_f64().unwrap()));
+    let mut both = Vec::from_iter(y.iter().map(|value| json!([value, 2.0 * value])));
+    both[0][1] = Value::Null;
+    let known = Vec::from_iter((0..12).map(|row| [true, row != 0]));
+    data["dataset"]["y"] = json!({"dtype": "float64", "shape": [12, 2], "values": both});
+    data["dataset"]["target_mask"] = json!({"dtype": "bool", "shape": [12, 2], "values": known});
+    let fit = |data: &Value| {
+        let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": ridges()});
+        let record = json!({"dataset": data, "pipeline": recipe});
+        run_pipeline(&record, "spectra", library.as_ref(), "run:partial").unwrap()
+    };
+    let some = fit(&data);
+    let told = some["training_outcome"]["warnings"].to_string();
+    let text =
+        "1 of 9 training rows take no part in the run: 1 without a value for one of the targets";
+    assert!(told.contains(text), "{told}");
+    data["dataset"]["partitions"]["dtype"] = json!("<U7");
+    data["dataset"]["partitions"]["values"][0] = json!("predict");
+    let fewer = fit(&data);
+    for field in ["oof_averages", "ensemble_averages"] {
+        assert_eq!(
+            some["training_outcome"][field],
+            fewer["training_outcome"][field]
+        );
+    }
+    let values = |record: &Value| {
+        let rows = test_rows(record);
+        Vec::from_iter(rows.iter().map(|row| numbers(&row["y_pred"])))
+    };
+    assert!(!values(&some).is_empty());
+    assert_eq!(values(&some), values(&fewer));
 }
 
 /// No model can predict a class that it never saw, and the test score says nothing of it.

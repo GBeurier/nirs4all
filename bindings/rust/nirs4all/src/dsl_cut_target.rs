@@ -4,7 +4,9 @@
 use super::*;
 use crate::methods::host::{HostAction, HostRows, HostRun};
 use crate::methods_contracts::{N4mManifest, N4mManifestMethod};
+use crate::pipeline_workflow::dsl_rows::rows_of;
 use dag_ml_core::{NumericMatrix, SampleId};
+use nirs4all_io_core::fold_rows::target_values;
 
 /// The points of the cut, in the metadata of the campaign.
 pub(crate) const CUT_POINTS: &str = "cut_points";
@@ -64,42 +66,15 @@ impl<'a> Cut<'a> {
             return Ok((vec![edges], None));
         };
         let data = &record["dataset"];
-        let ids = data["sample_ids"].as_array().into_iter().flatten();
-        let ids = ids.map(|id| id.as_str().unwrap_or_default());
-        let parts = data["partitions"]["values"].as_array();
-        let trains = |(row, id): &(usize, &str)| {
-            parts.is_none_or(|parts| parts[*row] == "train")
-                && !left_out.contains_key(*id)
-                && record["copy_of"][*row].is_null()
-        };
-        let trains = ids.enumerate().filter(trains).collect::<Vec<_>>();
-        let (rows, masks) = (&data["y"]["values"], &data["target_mask"]["values"]);
-        let units = data["independent_unit_ids"].as_array();
-        let units = units.filter(|_| units_once);
-        let width = rows[0].as_array().map_or(1, Vec::len);
+        let rows = rows_of(record, &[]);
+        let taught = rows.ids.iter().enumerate();
+        let taught = taught.filter(|(row, id)| rows.trains(*row) && !left_out.contains_key(**id));
+        let taught = taught.map(|(row, _)| row).collect::<Vec<_>>();
+        let units = units_once && data["independent_unit_ids"].is_array();
+        let columns = target_values(record, &taught, units_once)?;
+        let width = columns.len();
         let (mut points, mut told) = (Vec::new(), Vec::new());
-        for column in 0..width {
-            let cell = |row: &'_ Value| row.get(column).unwrap_or(row).clone();
-            let known = trains
-                .iter()
-                .filter(|(row, _)| cell(&masks[*row]) != Value::Bool(false));
-            let known = known.filter_map(|(row, _)| Some((*row, cell(&rows[*row]).as_f64()?)));
-            let mut taught = BTreeMap::new();
-            let mut values = Vec::new();
-            for (row, value) in known {
-                let unit = units.and_then(|units| units[row].as_str());
-                match unit.and_then(|unit| taught.insert(unit, value)) {
-                    None => values.push(value),
-                    Some(other) if other == value => {}
-                    Some(_) => {
-                        return Err(format!(
-                            "the rows of the independent unit `{}` have two targets, and a unit counts once: give them one",
-                            unit.unwrap_or_default()
-                        ))
-                    }
-                }
-            }
-            let known = values;
+        for (column, known) in columns.into_iter().enumerate() {
             if known.is_empty() {
                 return Err("`y_processing` cuts the target, and no training row has one".into());
             }
@@ -114,7 +89,7 @@ impl<'a> Cut<'a> {
             told.push(format!(
                 "`y_processing` learned the points of its cut{name} once, from the {} training {}, before the folds: {}",
                 known.len(),
-                if units.is_some() { "units" } else { "rows" },
+                if units { "units" } else { "rows" },
                 words.join(", ")
             ));
             points.push(learned);
@@ -165,26 +140,5 @@ fn refuse_classes(record: &Value) -> Result<(), String> {
                 .into(),
         ),
         false => Ok(()),
-    }
-}
-
-/// Take the steps that change the unit of the target out of a recipe that learns classes, which
-/// have no unit. A step that makes classes stays: the compiler says what to write for it.
-pub(super) fn take_units(dsl: &mut Value) -> bool {
-    match dsl {
-        Value::Array(steps) => steps
-            .iter_mut()
-            .fold(false, |any, step| take_units(step) | any),
-        Value::Object(step) => match step.get("y_processing") {
-            Some(operator) if operator.to_string().contains("discretizer") => false,
-            Some(_) => {
-                *dsl = Value::Null;
-                true
-            }
-            None => step
-                .values_mut()
-                .fold(false, |any, inner| take_units(inner) | any),
-        },
-        _ => false,
     }
 }

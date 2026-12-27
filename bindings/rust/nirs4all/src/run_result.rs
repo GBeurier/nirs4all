@@ -6,18 +6,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::methods::FINAL_MODEL_OF_FOLD;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
-    branch_name, joins_models, ClassificationProbabilityBlock, FoldId, GraphSpec, NodeId, NodeSpec,
-    PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
+    branch_name, joins_models, step_text, ClassificationProbabilityBlock, FoldId, GraphSpec,
+    NodeId, NodeSpec, PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
     RegressionMetricReport, SampleRelationSet, ScoreReportKey, TrainingOutcome, VariantId,
-    GROUP_MODELS_METADATA_KEY, UNPREDICTED_ROWS,
+    GROUP_MODELS_METADATA_KEY, UNCOMPARED_ROWS, UNPREDICTED_ROWS,
 };
 use dag_ml_results::{
     NativePredictionRow, NativeResultsView, ScoreLink, ScoreLinks, ScorePurpose,
     SCORE_LINKS_SCHEMA, SCORE_LINKS_V2_SCHEMA, SCORE_LINKS_V3_SCHEMA,
 };
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
-
-use crate::step_text::step_text;
 
 /// The label of the refitted model in `fold_id`.
 pub(crate) const REFIT: &str = "final";
@@ -517,21 +516,10 @@ pub(crate) fn run_results(
     }
     notices.extend(facts.notices.iter().cloned());
     let recipe = metadata.get(dag_ml_core::DSL_TRAINING_RECIPE_METADATA_KEY);
-    for (listed, did) in [
-        ("score_sample_ids", "scored the trials of the search"),
-        (
-            "calibration_sample_ids",
-            "calibrated the intervals of each trial",
-        ),
-    ] {
-        let rows = recipe.and_then(|recipe| recipe["tuning"][listed].as_array());
-        if let Some(rows) = rows {
-            let rows = rows.len();
-            notices.push(format!(
-                "{rows} rows {did}; the final model does not learn from them"
-            ));
-        }
-    }
+    let tuning = recipe.and_then(|recipe| recipe.get("tuning"));
+    let tuning = tuning.map(dag_ml_core::DslTuningOptions::deserialize);
+    let tuning = tuning.transpose().map_err(|e| e.to_string())?;
+    notices.extend(tuning.and_then(|tuning| tuning.rows_notice()));
     let models = models(facts.graph, &reports, &random_state["steps"]);
     let metric = score_set.selection_metric.clone();
     let metric = metric.unwrap_or_default();
@@ -681,6 +669,9 @@ pub(crate) fn run_results(
     }
     if let Some(rows) = outcome.diagnostics.get(UNPREDICTED_ROWS) {
         manifest["run"][UNPREDICTED_ROWS] = rows.clone();
+    }
+    if outcome.diagnostics.contains_key(UNCOMPARED_ROWS) {
+        manifest["run"][UNCOMPARED_ROWS] = json!(true);
     }
     let members = std::iter::once(outcome).chain(facts.others);
     let failed = members.flat_map(|member| &member.test_rows_without_prediction);
