@@ -86,7 +86,7 @@ fn operator(name: &str) -> Option<Value> {
         "lib.Line" | "lib.Few" | "lib.Noise" | "lib.Broken" => (
             "regressor",
             json!(["warm_start"][usize::from(name != "lib.Line")..]),
-            json!({"y": "required", "sample_weight": "optional"}),
+            json!({"y": "required", "sample_weight": "optional", "groups": "optional"}),
         ),
         "lib.Nearest" => (
             "classifier",
@@ -842,6 +842,36 @@ fn a_metadata_filter_removes_its_rows_before_the_folds() {
 }
 
 #[test]
+fn a_metadata_filter_leaves_the_score_rows_alone() {
+    let mut train = data();
+    train["fold_ids"] = json!(vec![Value::Null; 12]);
+    train["dataset"]["metadata"] = json!({"site": vec!["A"; 12]});
+    train["dataset"]["metadata"]["site"][0] = json!("B");
+    let mut score = train.clone();
+    score["numbered_rows"] = json!(true);
+    score["dataset"]["y"]["values"][0] = json!(0.5);
+    let exclude = json!({"exclude": {"class": "toy:lib.Site", "params": {"drop": "B"}}});
+    let tuning = json!({"sampler": "grid", "space": {"alpha": [0.125, 800.0]}});
+    let pipeline = json!({"schema": "dag-ml.pipeline-dsl.v1", "tuning": tuning,
+        "dsl": [exclude, {"model": ridge()}]});
+    let run = |score: &Value| {
+        hosted(
+            &toy("toy"),
+            json!([]),
+            &train,
+            json!({"pipeline": pipeline, "score_data": score}),
+        )
+        .unwrap()
+    };
+    let record = run(&score);
+    let metadata = &record["training_outcome"]["effective_plan"]["campaign"]["metadata"];
+    assert_eq!(metadata[EXCLUDED_ROWS], json!({"s03": REASON}));
+    score["dataset"]["metadata"]["site"][0] = json!("A");
+    assert_eq!(oof(&record), oof(&run(&score)));
+    assert_eq!(oof(&record)[0].len(), 12);
+}
+
+#[test]
 fn a_host_model_takes_every_place_of_a_model() {
     let data = data();
     let other = json!({"model": ridge()});
@@ -979,6 +1009,134 @@ fn the_host_reads_the_rows_of_the_fit_only() {
         );
         assert_eq!(fit["params"], json!({"slope": 0.5}));
         assert_eq!(fit["operator"], "lib.Line");
+    }
+}
+
+/// The names that IO writes for the rows are no groups and no metadata of the dataset.
+#[test]
+fn a_host_receives_the_groups_and_the_metadata_that_the_dataset_has() {
+    let ids = data()["origin_ids"].clone();
+    let lots = json!((0..12)
+        .map(|row| format!("lot {}", row / 2))
+        .collect::<Vec<_>>());
+    let cases = [
+        (Value::Null, json!({}), Value::Null),
+        (
+            lots.clone(),
+            json!({"lot": lots}),
+            json!([0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5]),
+        ),
+        // Columns of the user with the names of the rows.
+        (ids.clone(), json!({"sample_id": ids}), Value::Null),
+    ];
+    for (names, metadata, codes) in cases {
+        let (mut data, toy) = (data(), toy("toy"));
+        data["fold_ids"] = json!(vec![Value::Null; 12]);
+        if !names.is_null() {
+            data["dataset"]["groups"] = json!({"dtype": "<U8", "shape": [12], "values": names});
+            data["dataset"]["metadata"] = metadata.clone();
+        }
+        let steps = json!([{"model": {"class": LINE, "params": {"slope": 0.5}}}]);
+        hosted(&toy, steps, &data, json!({})).unwrap();
+        let fits = calls(&toy, "fit");
+        let last = fits.iter().find(|fit| fit["task"]["fold_id"].is_null());
+        let fit = &last.unwrap()["rows"];
+        assert_eq!(fit["metadata"], metadata);
+        assert_eq!(fit["group_names"], names);
+        assert_eq!(fit["groups"].is_null(), names.is_null());
+        assert!(codes.is_null() || fit["groups"] == codes);
+    }
+}
+
+/// Rows beside the dataset can have columns that it lacks, and the dataset others. A call has the
+/// columns that each of its rows was given.
+#[test]
+fn a_host_receives_only_the_columns_that_all_the_rows_of_a_call_were_given() {
+    let steps = json!([{"name": "line", "model": {"class": LINE, "params": {"slope": 0.5}}}]);
+    let cells = |name: &str| {
+        (0..12)
+            .map(|row| format!("{name}{}", row / 2))
+            .collect::<Value>()
+    };
+    let mut own = data();
+    own["fold_ids"] = json!(vec![Value::Null; 12]);
+    own["dataset"]["metadata"] = json!({"both": cells("b"), "own": cells("c")});
+    let mut more = own.clone();
+    let others = (0..12)
+        .map(|row| format!("other {row}"))
+        .collect::<Vec<_>>();
+    more["origin_ids"] = json!(others);
+    more["dataset"]["sample_ids"] = json!(others);
+    more["dataset"]["sources"][0]["sample_ids"] = json!(others);
+    more["dataset"]["metadata"] = json!({"both": cells("b"), "new": cells("d")});
+    // With the same targets they would be the same rows.
+    let target = more.pointer_mut("/dataset/y/values/0").unwrap();
+    *target = json!(target.as_f64().unwrap() + 1.0);
+    for grouped in [0, 1, 2] {
+        let (mut own, mut more) = (own.clone(), more.clone());
+        own["numbered_rows"] = json!(true);
+        for (data, name) in [(&mut more, "e"), (&mut own, "g")]
+            .into_iter()
+            .take(grouped)
+        {
+            data["dataset"]["groups"] =
+                json!({"dtype": "<U8", "shape": [12], "values": cells(name)});
+        }
+        let toy = toy("toy");
+        let tuning = json!({"sampler": "grid", "space": {"line.slope": [0.5, 1.0]}});
+        let record = json!({"dataset": own, "score_data": more,
+            "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "tuning": tuning, "dsl": steps}});
+        let run = || run_pipeline(&record, "spectra", &library(), "columns");
+        with_toys(&[&toy], run).unwrap();
+        let fits = calls(&toy, "fit");
+        assert!(!fits.is_empty());
+        for fit in fits {
+            let rows = &fit["rows"];
+            let metadata = rows["metadata"].as_object().unwrap();
+            assert!(metadata.keys().eq(["both", "own"]));
+            assert_eq!(rows["groups"].is_null(), grouped < 2);
+            assert_eq!(rows["group_names"].is_null(), grouped < 2);
+            assert_eq!(rows["numbered_rows"], true);
+        }
+    }
+}
+
+/// The rows of every call say when their names are numbers, and a splitter that reads no groups
+/// takes them from the folds and not from the model.
+#[test]
+fn a_host_knows_the_numbers_of_the_rows_and_the_groups_that_no_fold_reads() {
+    let lots = (0..12).map(|row| format!("lot {}", row / 2));
+    let lots = lots.collect::<Vec<_>>();
+    let steps =
+        json!([{"split": "lib.Halves"}, {"model": {"class": LINE, "params": {"slope": 0.5}}}]);
+    let mut plain = None;
+    for (numbered, grouped) in [(false, false), (true, true)] {
+        let (mut data, toy) = (data(), toy("toy"));
+        data["fold_ids"] = json!(vec![Value::Null; 12]);
+        if numbered {
+            data["numbered_rows"] = json!(true);
+        }
+        if grouped {
+            data["dataset"]["groups"] = json!({"dtype": "<U8", "shape": [12], "values": lots});
+        }
+        let record = hosted(&toy, steps.clone(), &data, json!({})).unwrap();
+        close(&record, plain.get_or_insert_with(|| record.clone()));
+        let mark = |call: &Value| call["rows"]["numbered_rows"] == true;
+        for call in [calls(&toy, "fit"), calls(&toy, "predict")].concat() {
+            assert_eq!(mark(&call), numbered);
+        }
+        for fit in calls(&toy, "fit") {
+            let rows = &fit["rows"];
+            assert_eq!(rows["groups"].is_null(), !grouped);
+            let ids = rows["sample_ids"].as_array().unwrap().iter();
+            let every = data["dataset"]["sample_ids"].as_array().unwrap();
+            let place = |id: &Value| every.iter().position(|own| own == id).unwrap();
+            let own = ids.map(|id| &lots[place(id)]).collect::<Vec<_>>();
+            assert!(!grouped || rows["group_names"] == json!(own));
+        }
+        let toy = self::toy("toy");
+        later(&[&toy], &record).unwrap();
+        assert!(!calls(&toy, "predict").iter().any(mark), "`new` is a name");
     }
 }
 
@@ -1730,6 +1888,15 @@ fn a_source_that_nothing_reads_can_be_absent() {
     let choice = |record: &Value| {
         record["package"]["template"]["campaign"]["metadata"]["transfer_choice"].clone()
     };
+    // A search reads what its trials read, whatever the written model reads.
+    let tuned = |space: &Value| {
+        let options = json!({"n_trials": 2, "sampler": "random", "seed": 1, "model_params": space});
+        json!({"model": reads(json!(["swir"])), "finetune_params": options})
+    };
+    let slopes = json!({"slope": ["float", 0.5, 2.0]});
+    let both = json!({"slope": [1, 2], "reads": [["swir"]]});
+    let many = (1..=1001).map(f64::from).collect::<Vec<_>>();
+    let many = json!({"slope": many, "reads": [["swir"]]});
     let mut alone = complete.clone();
     alone["dataset"]["sources"].as_array_mut().unwrap().pop();
     for (steps, on_one) in [
@@ -1740,6 +1907,9 @@ fn a_source_that_nothing_reads_can_be_absent() {
         (json!([ask, swir, ridge()]), json!([ask, ridge()])),
         (json!([ask, read]), json!([ask, read])),
         (json!([views, ask, read]), json!([views, ask, read])),
+        (json!([ask, tuned(&slopes)]), json!([ask, tuned(&slopes)])),
+        (json!([ask, tuned(&both)]), json!([ask, tuned(&both)])),
+        (json!([ask, tuned(&many)]), json!([ask, tuned(&many)])),
     ] {
         let model = run(steps.clone(), &some).unwrap_or_else(|e| panic!("{steps}: {e}"));
         let expected = run(on_one, &alone).unwrap();
@@ -1751,12 +1921,23 @@ fn a_source_that_nothing_reads_can_be_absent() {
     }
     let spxy = json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 2}}});
     let low = json!({"exclude": {"class": "toy:lib.Low"}});
+    let mut final_model = tuned(&slopes);
+    final_model["refit_params"] = json!({"reads": ["swir", "nir"]});
     for steps in [
         json!([ridge()]),
         json!([ask, ridge()]),
         json!([{"model": reads(json!([]))}]),
         json!([{"model": reads(json!(["nir"]))}]),
         json!([{"_or_": [read, {"model": reads(json!(["nir"]))}]}]),
+        // One of the trials can read the other source, or every one, or nobody knows.
+        json!([tuned(&json!({"reads": [["swir"], ["nir"]]}))]),
+        json!([tuned(&json!({"reads": [["swir"], []]}))]),
+        json!([tuned(&json!({"slope": [1, "steep"]}))]),
+        json!([tuned(
+            &json!({"slope": {"type": "sorted_tuple", "length": 2, "low": 0, "high": 1}})
+        )]),
+        json!([final_model]),
+        json!([{"_grid_": {"reads": [["swir"], ["nir"]]}, "model": "toy:lib.Fusion"}]),
         // A step that joins the sources leaves none of them alone.
         json!([{"merge": {"sources": "concat"}}, {"class": SCALE}, read]),
         // The folds or the training rows come from the spectra of both.

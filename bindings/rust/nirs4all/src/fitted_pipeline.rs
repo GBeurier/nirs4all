@@ -127,6 +127,7 @@ impl FittedPipeline {
             target_names: target_names.map_err(|e| e.to_string())?,
             request_id: format!("predict:{run_id}"),
             recorded,
+            numbered_rows: rows.numbered_rows,
         };
         matrix_cohort(self.package(), rows, true).map_err(|e| e.to_string())
     }

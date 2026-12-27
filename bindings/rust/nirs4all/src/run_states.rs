@@ -9,8 +9,7 @@ use dag_ml_core::{
 use serde::{Serialize, Serializer};
 use serde_json::{json, Map, Value};
 
-/// The version of a record with `states`. Version 1 is the one of release 1.10, whose outcome
-/// and package hold their states as lists of numbers.
+/// The version of a record with `states`.
 pub const RUN_RECORD_VERSION: u32 = 2;
 
 #[derive(Default)]
@@ -62,9 +61,12 @@ pub(crate) fn write(states: StatesBeside) -> Value {
     })
 }
 
-/// The states of a record. Release 1.10 has them in its outcome and in its package.
+/// The states of a record.
 fn read(record: &Value) -> Result<StatesBeside, String> {
-    let states = record["states"].as_object().into_iter().flatten();
+    let states = record["states"]
+        .as_object()
+        .ok_or("the record of a run needs its fitted states")?
+        .iter();
     let states = states.map(|(sha256, text)| {
         let state = match text {
             Value::String(text) => StateBytes::from_base64(text)
@@ -87,12 +89,12 @@ fn read(record: &Value) -> Result<StatesBeside, String> {
 /// The record with the text of each state, for a file.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn complete(mut record: Value) -> Result<Value, String> {
-    let mut texts = Map::new();
-    for (sha256, state) in read(&record)? {
-        texts.insert(sha256, state.to_base64().into());
-    }
-    if let Some(states) = record.get_mut("states") {
-        *states = Value::Object(texts);
+    if record.get("states").is_some() {
+        let mut texts = Map::new();
+        for (sha256, state) in read(&record)? {
+            texts.insert(sha256, state.to_base64().into());
+        }
+        record["states"] = Value::Object(texts);
     }
     let complete_in = |list: &mut Value, model: &str| -> Result<(), String> {
         for item in list.as_array_mut().into_iter().flatten() {

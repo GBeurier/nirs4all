@@ -514,10 +514,9 @@ fn workspace(root: &Path, operation: Value) -> Result<Value, String> {
         .map(|receipt| receipt["result"].clone())
         .map_err(|e| e.to_string())
 }
-fn snapshot(version: &str) -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-        "tests/parity/fixtures/workspace_snapshot_{version}/project.n4w"
-    ))
+fn snapshot() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/parity/fixtures/workspace_snapshot_v2/project.n4w")
 }
 /// Write the project as a later version would: it knows its own entries.
 fn pack(root: &Path, archive: &Path, identity: &Value, catalog: Value) {
@@ -548,7 +547,7 @@ fn pack(root: &Path, archive: &Path, identity: &Value, catalog: Value) {
 
 #[test]
 fn a_workspace_keeps_its_known_runs_and_names_those_of_a_later_version() {
-    let fixture = snapshot("v2");
+    let fixture = snapshot();
     let temp = tempfile::tempdir().unwrap();
     let index: Value = {
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&fixture).unwrap()).unwrap();
@@ -624,29 +623,6 @@ fn a_workspace_keeps_its_known_runs_and_names_those_of_a_later_version() {
     assert!(refusal.starts_with("unsupported_snapshot_schema") && refusal.contains("later"));
 }
 
-/// Core 0.10 published `nirs4all.experiment.v1`, which holds the result twice.
-#[test]
-fn a_run_of_the_earlier_format_is_named_and_refused() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().join("project");
-    workspace(&root, json!({"name": "unpack", "archive": snapshot("v1")})).unwrap();
-    let view = workspace(&root, json!({"name": "list"})).unwrap();
-    let named = json!([{"id": "run:snapshot", "kind": "run", "profile": "nirs4all.experiment.v1"}]);
-    assert_eq!(view["unsupported"], named);
-    let record = json!({"name": "read_record", "profile": "study.v1", "record_id": "one"});
-    assert_eq!(workspace(&root, record).unwrap()["record_id"], "one");
-    let copy = temp.path().join("copy");
-    for operation in [
-        json!({"name": "query", "run_id": "run:snapshot"}),
-        json!({"name": "export_run", "run_id": "run:snapshot", "destination": copy}),
-        json!({"name": "pack", "destination": copy}),
-    ] {
-        let refusal = workspace(&root, operation).unwrap_err();
-        assert!(refusal.starts_with("unsupported_run_profile"), "{refusal}");
-        assert!(refusal.contains("an earlier version"), "{refusal}");
-    }
-}
-
 #[test]
 fn an_experiment_keeps_an_index_field_of_a_later_version() {
     let temp = tempfile::tempdir().unwrap();
@@ -657,7 +633,7 @@ fn an_experiment_keeps_an_index_field_of_a_later_version() {
             json!({"name": "query", "run_id": "run:snapshot"}),
         )
     };
-    let archive = json!({"name": "unpack", "archive": snapshot("v2")});
+    let archive = json!({"name": "unpack", "archive": snapshot()});
     workspace(&path("first"), archive).unwrap();
     let export = json!({"name": "export_run", "run_id": "run:snapshot", "destination": path("e")});
     workspace(&path("first"), export).unwrap();

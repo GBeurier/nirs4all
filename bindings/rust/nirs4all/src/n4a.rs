@@ -21,6 +21,10 @@ pub use crate::n4a_physical::{
     N4aScanned, N4aScanner, N4aWritePlan, N4aWriteStep, ValidatedIndex,
 };
 
+pub(crate) const EARLIER_MODEL: &str =
+    "nirs4all 1.10 or an earlier version wrote it, and this version cannot read it. \
+    To predict, use that version or train again";
+
 pub const N4A_SCHEMA: &str = "nirs4all.n4a.container.v1";
 pub const N4A_PHYSICAL_PROFILE: &str = "zip-stored.v1";
 
@@ -35,6 +39,18 @@ pub enum N4aError {
     Integrity(String),
     UnsupportedFormat(String),
 }
+impl N4aError {
+    pub(crate) fn for_file(self, file: impl fmt::Display) -> Self {
+        match self {
+            Self::UnsupportedFormat(reason) => Self::UnsupportedFormat(format!("{file}: {reason}")),
+            Self::Physical(reason) => Self::Physical(format!(
+                "{file} is not a model file of nirs4all ({reason}). Choose a .n4a file that this version exported or train again"
+            )),
+            other => other,
+        }
+    }
+}
+
 impl fmt::Display for N4aError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -359,6 +375,13 @@ pub(crate) fn decode_manifest(bytes: &[u8]) -> Result<N4aManifest, N4aError> {
     let manifest: N4aManifest = serde_json::from_slice(bytes)
         .map_err(|e| invalid(&dag_ml_core::artifact_facets::name_later_version(e)))?;
     validate(&manifest)?;
+    if manifest
+        .required_features
+        .iter()
+        .any(|name| name == "nirs4all-python-host@1")
+    {
+        return Err(N4aError::UnsupportedFormat(EARLIER_MODEL.into()));
+    }
     Ok(manifest)
 }
 

@@ -24,21 +24,12 @@ jobs:
         with:
           repository: GBeurier/dag-ml
           path: dag-ml
-      - uses: actions/checkout@v7
-        with:
-          repository: GBeurier/nirs4all
-          ref: bd7fba454f5f5a5e644941061b98d2c45f15fafd
-          path: sdk
-      - name: Install historical loader dependencies
-        run: python -m pip install -e ./sdk
-      - name: Paired archive contracts
+      - name: Archive V2 replay contract
         env:
-          NIRS4ALL_LEGACY_REPO: ${{ github.workspace }}/sdk
           DAG_ML_REPO: ${{ github.workspace }}/dag-ml
         run: |
-          python scripts/validate_archive_v1_contract.py
           python scripts/validate_archive_v2_contract.py
-          python -m unittest discover -s tests -p 'test_archive_v[12]_contract.py' -v
+          python -m unittest discover -s tests -p test_archive_v2_contract.py -v
       - name: Archive V3 storage contract
         run: python scripts/validate_archive_v3_contract.py
       - name: Archive V3 regression tests

@@ -156,19 +156,6 @@ function roleEnvelope({pipeline, recipe, nFeatures, featureNames}, allowTraining
   return envelope;
 }
 
-/** The rule of `name_former_defaults` in the Rust sources of Core, for a recipe step and its N4ME state. */
-function nameFormerDefaults(methods, token, bytes) {
-  let state;
-  try { state = methods.NativeEstimator.fromN4me(bytes); } catch { return token; }
-  try {
-    const present = new (methods.methodClass((token.class ?? token).slice('n4m:'.length)))(token.params ?? {}).getParams();
-    const former = Object.entries(state.getParams())
-      .filter(([name, value]) => JSON.stringify(value) !== JSON.stringify(present[name]));
-    if (former.length === 0) return token;
-    return { class: token.class ?? token, params: { ...token.params, ...Object.fromEntries(former) } };
-  } finally { state.dispose(); }
-}
-
 /** The fitted pipeline of an envelope that `roleEnvelope` wrote. */
 function loadFitted(methods, digest, { schema, recipe, states, feature_names: featureNames }) {
   if (schema !== 'nirs4all.n4m.trained_pipeline.v8') throw new Error('The fitted model must be a nirs4all.n4m.trained_pipeline.v8');
@@ -266,7 +253,6 @@ export function bindOperations(methods, native, options, inspectState) {
       String(inspectState(methods, payloads.get(model), catalog.get(model.methodId), {}).bits),
     check: (model, id, params) =>
       inspectState(methods, payloads.get(model), catalog.get(id), namedValues(catalog.get(id), parseExact(params))),
-    formerDefaults: (token, bytes) => exactJson(nameFormerDefaults(methods, parseExact(token), bytes)),
     rolePipeline: (steps) => methods.RolePipeline.fromSteps(parseExact(steps)),
     roleFit: (pipeline, x, { y, labels, ...inputs }, featureNames) => {
       if (y !== undefined && labels !== undefined) throw new TypeError('Expected either targets or class IDs');

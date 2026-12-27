@@ -20,6 +20,3 @@ expect:
   anchor: anchors/host.dataset.aggregate_arrays.json
   host_run: {atol: 1.0e-10}
   cross_host: {numeric_atol: 1.0e-10}
-hosts:
-  rust:
-    pending: {refused: "the Rust SDK has no public function for this recipe", gap: "Its functions take a dataset record, not arrays"}

@@ -63,6 +63,7 @@ function targets(y, { taskType, targetNames }) {
   const given = lists.map(cells), classes = given.flat().some((value) => typeof value === 'string' || typeof value === 'boolean');
   return {
     targets: given.map((column) => column.map((value) => (classes ? value === null ? null : String(value) : number(value, 'y')))),
+    target_dtype: [y, y.data ?? y.values, y[0], ...lists].some((list) => list instanceof Float32Array) ? 'float32' : undefined,
     target_names: targetNames ?? (named ? Object.keys(y) : undefined), task_type: taskType ?? (classes ? 'classification' : undefined),
   };
 }
@@ -151,7 +152,7 @@ export async function newRows(data) {
 }
 
 /** Rows with their predictions, for a calibration. */
-export function predictedRows(yPred, sampleIds, yTrue, classes, { unitIds, originIds, groups, augmented }) {
+export function predictedRows(yPred, sampleIds, yTrue, classes, { unitIds, originIds, groups, augmented, rowIdentity }) {
   const table = (values, what) => {
     const rows = matrix(isList(values) && !isList(values[0]) ? Array.from(values, (value) => [value]) : values, what);
     if (rows.some((row) => row.includes(null))) throw new TypeError(`${what} has a missing value`);
@@ -164,5 +165,6 @@ export function predictedRows(yPred, sampleIds, yTrue, classes, { unitIds, origi
   return object({
     sample_ids: list(namesOf(sampleIds, 'sampleIds')), predictions: exactJson(rows), unit_ids: named(unitIds, 'unitIds'), origin_ids: named(originIds, 'originIds'),
     truth: optional(truth), augmented: augmented && list(Array.from(augmented, Boolean)), groups: groups && optional(columns(groups)),
+    row_identity: optional(rowIdentity),
   });
 }

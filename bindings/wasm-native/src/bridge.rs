@@ -543,11 +543,6 @@ pub(crate) mod n4m_roles {
         )?)
     }
 
-    pub(crate) fn name_former_defaults(token: Value, state: &[u8]) -> Transport<Value> {
-        let state = Uint8Array::from(state).into();
-        decode(call("formerDefaults", &[token.to_string().into(), state])?)
-    }
-
     /// Method id and parameters of one recipe token.
     pub(crate) fn recipe_step(_: &Context, token: &Value) -> Transport<(String, roles::Params)> {
         let class = token.as_str().or_else(|| token["class"].as_str());

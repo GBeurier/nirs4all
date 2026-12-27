@@ -229,8 +229,8 @@ pub fn calibrate_archive_selected(
     budget: crate::n4a::N4aMemoryBudget,
 ) -> Result<Value, String> {
     crate::workflow::preflight_workflow_archive_path(input.archive_path)?;
-    let base = crate::n4a_file::open_n4a_file(input.model_archive, budget)
-        .map_err(|e| crate::n4a_native_package::native_package_transport_error(e).to_string())?;
+    let base =
+        crate::n4a_file::open_n4a_file(input.model_archive, budget).map_err(|e| e.to_string())?;
     calibrate_archive_from_file(input, &base, entrypoint, budget)
 }
 
@@ -416,14 +416,18 @@ pub fn conformal_archive_request(
     destination: Option<&Path>,
     budget: N4aMemoryBudget,
 ) -> Result<Value, String> {
-    let request: ConformalRequest = serde_json::from_str(request).map_err(|e| e.to_string())?;
+    let mut request: ConformalRequest = serde_json::from_str(request).map_err(|e| e.to_string())?;
     let rows = &request.rows;
-    match (request.options, request.calibration, destination) {
+    match (
+        request.options.take(),
+        request.calibration.take(),
+        destination,
+    ) {
         (Some(options), None, Some(destination)) => {
             calibrate_n4a_predictions(archive, rows, options, destination, budget)
                 .map(|calibration| json!(calibration))
         }
-        (None, None, None) => load_n4a_calibration(archive, budget)?.apply(rows),
+        (None, None, None) => request.apply(load_n4a_calibration(archive, budget)?),
         _ => Err("with an archive, give options and a destination, or rows alone".into()),
     }
 }

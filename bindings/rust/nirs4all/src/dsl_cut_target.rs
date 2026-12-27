@@ -189,7 +189,7 @@ pub fn scoring_targets(request: &Value) -> Result<Value, String> {
     let flags = request
         .get("validity_mask")
         .filter(|flags| !flags.is_null());
-    let valid = leave_out(&mut values, flags)?;
+    let valid = leave_out(&mut values, flags, 2)?;
     let mut record = json!({"dataset": {"y": {"values": values}}});
     nirs4all_io_core::training_record::cut_targets(&mut record, &points)?;
     let task = match points.iter().any(|points| points.len() > 1) {
@@ -200,15 +200,16 @@ pub fn scoring_targets(request: &Value) -> Result<Value, String> {
     Ok(json!({"scoring": {"values": values, "validity_mask": valid, "task_type": task}}))
 }
 
-/// Write null for each value whose flag is false. The answer says which values stay.
-fn leave_out(cell: &mut Value, flag: Option<&Value>) -> Result<Value, String> {
-    if let Value::Array(cells) = cell {
+/// Write null for each value whose flag is false. The answer says which values stay. `depth` is 2
+/// for the list of rows, 1 for a row and 0 for a value.
+fn leave_out(cell: &mut Value, flag: Option<&Value>, depth: u8) -> Result<Value, String> {
+    if let (Value::Array(cells), 1..) = (&mut *cell, depth) {
         let flags = flag.map(|flag| flag.as_array().filter(|flags| flags.len() == cells.len()));
         let flags = flags.map(|flags| flags.ok_or("`validity_mask` needs one flag for each value"));
         let flags = flags.transpose()?;
         let cells = cells.iter_mut().enumerate();
         return cells
-            .map(|(i, cell)| leave_out(cell, flags.map(|flags| &flags[i])))
+            .map(|(i, cell)| leave_out(cell, flags.map(|flags| &flags[i]), depth - 1))
             .collect();
     }
     if !cell.is_null() && !cell.is_number() {
@@ -291,6 +292,10 @@ mod tests {
             for values in [json!([[-1], [2]]), json!([-1, 2])] {
                 assert!(one(predicted.clone(), values).is_ok());
             }
+        }
+        for nested in [json!([[[-1, 5]], [[2, 4]]]), json!([[[-1]], [[2]]])] {
+            let error = one(json!([[1.0], [0.0]]), nested).unwrap_err();
+            assert!(error.contains("not a measured value"), "{error}");
         }
         let two = json!([[1.0, 0.0], [0.0, 1.0]]);
         assert!(one(two.clone(), json!([[-1, 10], [2, 1]])).is_ok());

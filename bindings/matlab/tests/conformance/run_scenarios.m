@@ -4,7 +4,7 @@
 %
 % Reads each <output-dir>/<id>/plan.json and writes the observation next to it. The owner JSON goes into the
 % observation unchanged, and a complete recipe is the exact JSON text of the plan. Nothing is judged here:
-% the verifier of the pack does that. No Python is involved. Start it with run.sh.
+% the verifier of the pack does that. Start it with run.sh.
 1;
 
 function text = read(path), text = fileread(path); end
@@ -123,7 +123,6 @@ end
 % A recipe of the user: {"pipeline": [...], "run": options, "retrain": options}, where a list of options is for
 % several retrains in a row; or one model on declared folds.
 function [fit, replay] = user_run(plan, recipe, work)
-if ~isempty(strfind(recipe, '"sklearn.')), error('the Octave SDK has no public function for this recipe'); end %#ok<STREMP>
 data = rows_of(plan.data); folds = cells(getfield(json(plan.folds), 'folds')); options = {}; replay = 'null'; %#ok<GFLD>
 if isempty(member(recipe, 'method_id'))
     steps = member(recipe, 'pipeline'); run = member(recipe, 'run'); if ~isempty(run), options = option_pairs(run); end
@@ -133,7 +132,7 @@ end
 if isempty(strfind(steps, '"split"')), data.folds = folds; end %#ok<STREMP>
 result = nirs4all.run(steps, data, 'saveArtifacts', false, options{:});
 best = nirs4all.results(result, 'best');
-found = nirs4all.results(result, 'query', 'filters', struct('partition', 'val', 'variant_id', best.cv.variant_id));
+found = nirs4all.results(result, 'query', 'filters', struct('partition', 'val', 'variant_id', best.cv.variant_id, 'model_name', best.cv.model_name));
 names = cellfun(@(row) row.fold_id, found, 'UniformOutput', false);
 parts = cellfun(@(fold) block(found{strcmp(names, fold.fold_id)}, 'fold_id', jsonencode(fold.fold_id)), folds, 'UniformOutput', false);
 average = found{strcmp(names, 'avg')};
@@ -151,7 +150,7 @@ end
 
 % Options as pairs with the names of Octave.
 function list = option_pairs(text)
-values = jsondecode(text); list = {};
+values = nirs4all.internal.fromJSON(text, 'makeValidName', false); list = {};
 for name = fieldnames(values).'
     key = name{1}; places = find(key == '_'); key(places + 1) = upper(key(places + 1)); key(places) = [];
     list = [list {key, values.(name{1})}]; %#ok<AGROW>

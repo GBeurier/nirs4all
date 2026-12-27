@@ -23,28 +23,6 @@
       "expected_error": "schema_refusal"
     },
     {
-      "id": "archive_v1_package_v2_mixing_is_refused",
-      "base": "archive_v1",
-      "mutations": [
-        {
-          "op": "replace",
-          "path": ["replay", "portable_predictor_package", "schema_id"],
-          "value": "https://github.com/GBeurier/dag-ml/schemas/portable_predictor_package.v2.schema.json"
-        },
-        {
-          "op": "replace",
-          "path": ["replay", "portable_predictor_package", "schema_version"],
-          "value": 2
-        },
-        {
-          "op": "add",
-          "path": ["replay", "portable_predictor_package", "producer_port_required"],
-          "value": true
-        }
-      ],
-      "expected_error": "schema_refusal"
-    },
-    {
       "id": "manifest_host_reference_is_refused",
       "base": "archive_v2",
       "mutations": [

@@ -2,30 +2,73 @@
 
 ## [0.11.0] - Unreleased
 
+- A name given after a matrix prediction counts as a name in calibration, even when it is `predict:3`.
+- An `exclude` on metadata leaves the rows of `score_data` and `calibration_data` intact.
+
+- Model files and workspaces of earlier versions are refused. Train again or predict with the version that wrote the file.
+- The shared scenarios now check residual models and grouped topology searches in all five SDKs, and repeated
+  cross-validation and aggregation of scans from arrays in Rust.
+
+- **Two float64 targets with another value are two targets for `best`, `top`, `compare`, `score_summary` and `report`.** 99,999,992 beside
+  99,999,995 gave a winner, because float32 has all values of the first target. A run now records the type of its target in
+  `target_dtype`, and only a target that the user gave in float32 is compared as float32.
+- `report` and `score_summary` say in `rank_notice` that a ranking mixes the errors of several datasets, as `best` and `top` do.
+- `compare` on results that a workspace gives without arrays says to read them with their arrays. It said that the two rows
+  have no common sample.
 - **A run needs the rows of the sources that its recipe reads, and no others.** A row that another source lacks stopped the
   fit. An operator of a host that takes its sources apart can name them in `reads_sources`: its model then predicts
-  from these sources alone. `auto_transfer_preproc` compares these sources and no others, and a source of series that
-  nothing reads needs no summary.
+  from these sources alone, also after a search, whose sources are those that any of its models reads. `auto_transfer_preproc`
+  compares these sources and no others, and a source of series that nothing reads needs no summary: none is computed.
 - **`scoring_targets` cuts new measured values into the classes of the training**, for the score of a model that cuts its
   target: `nirs4all_scoring_targets` in R, `scoringTargets` in JavaScript and Octave. A missing or a masked value has no class.
-  Every row needs one value for each predicted target.
+  Every row needs one value for each predicted target, and a list inside a value is refused.
+- **The answer of a prediction says which rows it has in `row_identity`**: the identity of their dataset and the names that nobody
+  gave. The hosts give it back to a calibration, which then refuses its own rows without names, and takes new rows without
+  names for no declared `s0`, `s1`. `rows` of `conformal-predictions` has this member.
+- **The rows of a matrix have the names of the metadata column `sample_id`** when a prediction gives no `sample_ids`, as IO
+  reads them in a dataset. A model that reads the names received `predict:1`.
+- **Two rows of `dataset`, `score_data`, `calibration_data` and `test_data` are the same when they have one place in one dataset, or
+  one name that the user gave.** They are refused, and the error says how many there are. The spectra and the targets tell a
+  dataset, whatever its names, and `parent` of a record says which rows of which dataset it has. The same spectra with other
+  targets are other rows. Rows that nobody named get another number when a new row has it as its name: `dataset:s0`.
 - A search goes on with its trials when the recipe writes the default of a parameter of the searched model.
 - **Declared sample names `s0`, `s1` are compared as any other name.** Core took them for the numbers of rows without a
   name: a calibration on the training samples kept its intervals `active`, a retrain on corrected targets replaced the
   listed folds, and `score_data` accepted training samples. A model and a calibration now keep the names that nobody gave
-  (`numbered_rows`). A model of release 1.10 does not: a name in both is the same sample, otherwise the overlap is
-  `not checked`.
+  (`numbered_rows`).
 - **Python: the steps of a scikit-learn `Pipeline` receive the names of the samples, the groups and the metadata of their
   rows**, as a model alone does: a model with these arguments was fitted and asked without them inside a `Pipeline`. A
   `GridSearchCV` with `cv=GroupKFold(3)` works as a step too.
+- **An operator receives only the groups and the metadata that the dataset has**, in every language. Core gave the name of each
+  row as its group and in a metadata column `sample_id`. In Python, a column of the user with the names of the rows was then
+  taken for this one: a transform inside a `Pipeline` lost it during the fit, without a message.
+- **A model with an argument `groups` receives the groups of the dataset also when the splitter reads none**, such as `KFold`. It
+  received nothing. The folds are the same, and a `GridSearchCV` with `cv=GroupKFold(3)` works there too. Where scikit-learn
+  cannot bring the groups to the model, as in a stack, the fit is refused.
+- **Groups, units or metadata that only `score_data`, `calibration_data` or `test_data` have no longer change the training.** Core
+  filled them for the training rows, with a group for each row and empty cells, and gave them to `fit`: a model that reads groups
+  had an RMSE of 0.980 in place of 0.389. A call to an operator of a host has the columns that all its rows were given.
+- Python: a stack or another composition whose model has an optional argument `sample_ids` runs again on rows that nobody named.
+  It was refused, because Core gave the numbers of the rows as names. A call to a host now says so in `numbered_rows`.
+- Python: a stack of scikit-learn runs on a dataset without groups and metadata when a model in it can read them. With them, it is
+  refused before the fit. Both stopped with an error of scikit-learn. A calibration leaves the metadata requests of a fitted
+  scikit-learn model as they were.
 - **Python: a transform reads the groups and the metadata of the rows that it transforms**, alone, in a `Pipeline`, a
-  `ColumnTransformer` or a `FeatureUnion`: it had them during the fit only. A search or a stack of scikit-learn gives them to each
+  `ColumnTransformer` or a `FeatureUnion`: it had them during the fit only. A search of scikit-learn gives them to each
   fit inside it. When scikit-learn cannot bring them to an operator that names them, as to the predictions inside a
   `GridSearchCV`, the run is refused with what to write instead: this operator learned or predicted without them.
 - **Too little memory stops a run in every language, whatever the type of the error is.** With a `ValueError("out of memory")`
   or the message of PyTorch for the CPU, the run went on without this model and another one could win.
   Only the class of an error or a clear text counts: "cannot allocate samples to three folds" is an error about the rows,
   and the run goes on. R gives its messages in English to Core, because the text in another language was not recognised.
+- **`best`, `top`, `score_summary`, `report` and `workspace-best` give one order for the same runs.** `score_summary` put a
+  recipe scored on held-out rows before the recipes with folds: it now ranks after them, and `report` gives `rank_notice` and
+  `rank_warning` too. Groups with equal scores keep the order of the runs.
+- Runs of a workspace that are read without arrays rank only when they have the same rows with the same true values. Two runs that
+  miss different rows have the same number of rows, and could rank in the wrong order. The refusal says to read the arrays.
+  `best` and `top` failed in Python on every such result.
+- Whether two runs compare no longer depends on the order of the runs. A copy of the target in float32, or a regression beside
+  two classifications, could hide that two others have different true values or classes.
 - **Runs that do not predict the same rows are ranked on their common rows, whatever the reason.** With a target value missing
   for one run alone, `best` compared 23 rows with 24, and another model could win than in `compare`. `best`, `top`, `score_summary`, `report`,
   `workspace-best` and `compare` now have one rule for the rows and for the target, on each partition. A run that shares fewer than half of the rows
@@ -511,7 +554,7 @@
   as lists of numbers. Rust and Python keep the bytes beside the JSON (`run_states::beside`, the
   parameter `states` of the native functions of Python), and a `.n4a` file has them only as binary
   members. Runs, exports, saves and predictions with a large model take a fraction of the time, of
-  the memory and of the disk. Files of 1.10 still predict and retrain. See "The fitted states of a
+  the memory and of the disk. See "The fitted states of a
   record" in `docs/native_pipeline_contract.md`.
 - A stack can read new rows with the models of the folds: `"test_aggregation"` in its merge is
   `mean`, `weighted_mean` or `best_fold`. The `.n4a` file holds these models, predicts with them,
@@ -871,7 +914,7 @@
   most frequent class. Such a splitter was refused for data with groups. The name `groups` is
   that of the groups of the dataset. The rows without a value are one group, with a warning.
 - When a dataset has groups and the recipe has no `group_by`, a splitter that reads no groups
-  shares out the rows, and a warning says that the groups are not used.
+  shares out the rows, and a warning says that the folds do not use the groups.
 - A splitter of scikit-learn can come after other steps: it reads no spectra, so the folds
   are the same. A splitter that reads them, such as Kennard-Stone, is written first.
 - `split` accepts a file of folds, such as `{"split": "folds.csv"}`, which IO reads. The
@@ -1091,26 +1134,11 @@
   its error stream, by Octave as a warning, by JavaScript with `console.warn`.
 - Recorded draws (`fit_inputs_v1`) match a recipe that writes a `double` parameter as
   an integer, as R and JavaScript do. The run stopped with "missing draws".
-- A role envelope (`nirs4all.n4m.trained_pipeline.v8`), a `.n4a` archive or a native
-  pipeline or multimodal model saved up to release 1.10 is trained again with the values it
-  was trained with, in every language. Its recipe then names the former defaults that
-  the saved states hold. Two former defaults are in no state, so write them in the recipe:
-  the `threshold` of `filters.y_outlier` (`YOutlierFilter`), 1.5 in 1.10, and a parameter
-  that the chosen candidate sets and another candidate leaves out (`huber_k` of
-  `robust_pls`: 1.345 in 1.10).
 - The final Ridge node of a training plan (`controller:methods.ridge`) reads `scale_x`.
   Without it, the node scales the predictions of the base models, as before. The Python
   SDK writes `false` for a final scikit-learn `Ridge` with `engine="native"`, which does
   not scale: its changelog says what to recheck. The `stack` of `NativePipeline` keeps
   its numbers in every language.
-- A saved pipeline or `.n4a` archive predicts when its recipe names a parameter
-  that Methods 1.11 removed: `scale_x` and `scale_y` of `aom_pls`, and `center_x`,
-  `center_y`, `scale_x` and `scale_y` of `pop_pls` and `operator_pls_stack`. They
-  had no effect. A new fit, a retrain and a role envelope with such a name are
-  refused.
-- A search saved with 0.10.0 loads and predicts as before, but `resume_tuning` refuses
-  it, because Methods 1.11 has another search engine. Finish a search before the update,
-  or run it again.
 - An experiment whose `predictions.parquet` is compressed is refused, on import
   and on reading. The browser module could not read it.
 - **Changed results.** A portable recipe that names Savitzky-Golay by an owner ID

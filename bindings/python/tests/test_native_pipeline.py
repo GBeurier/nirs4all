@@ -92,28 +92,6 @@ class NativePipelineTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, text):
                 predict(metadata)
 
-    def test_a_model_of_1_10_retrains_with_its_defaults(self):
-        folder = Path(__file__).resolve().parents[2] / (
-            "rust/nirs4all/tests/parity/fixtures/n4a_published_1_10"
-        )
-        expected = json.loads((folder / "retrained.json").read_bytes())
-        case = expected["cases"]["robust_pls"]
-        x = expected["predict"]["dataset"]["sources"][0]["array"]["values"]
-        data = expected["train"]["regression"]
-        stored = NativePipeline.load(folder / "robust_pls.pipeline.json")
-        again = stored.retrain(data)
-        block, = again.predict(x)["outputs"][0]["predictions"]
-        np.testing.assert_allclose(
-            np.ravel(block["values"]), case["retrained"], atol=1e-9, rtol=0
-        )
-        # The next retrain keeps the names that this one wrote.
-        self.assertEqual(
-            again.config["pipeline"]["steps"][0]["params"],
-            {"huber_k": 1.345, "max_irls_iter": 5, "centring": "column_median",
-             "preset": "chemometrics_1_4_4"},
-        )
-        self.assertEqual(again.retrain(data).config, again.config)
-
     def test_oof_selection_refit_fresh_replay_and_metadata_refusals(self):
         data = fixture()
         model = run_pipeline(data, recipe())

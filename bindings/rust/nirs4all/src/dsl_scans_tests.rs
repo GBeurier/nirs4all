@@ -8,6 +8,7 @@ use crate::n4a_owner_native::{
 };
 use crate::n4a_physical::N4aMemoryBudget;
 use crate::pipeline_uncertainty::conformal_pipeline;
+use nirs4all_io_core::public_dataset::parent_of_rows;
 use nirs4all_io_core::source_scans::joined_record;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -544,4 +545,90 @@ fn a_draw_is_told_with_its_seed() {
     let warnings = run["training_outcome"]["warnings"].to_string();
     assert!(warnings.contains("The seed is 7"), "{warnings}");
     assert_eq!(best(&run)["cv"]["sample_ids"].as_array().unwrap().len(), 32);
+}
+
+/// Rows are known by their dataset and their place in it, whatever names they have. A number that a new row has as its name moves, wherever the request names its row.
+#[test]
+fn rows_beside_the_dataset_are_never_its_own() {
+    let numbers = ["s0", "s1", "s2", "s3"];
+    let of = |samples: &[usize], names: &[&str]| {
+        let mut record = rows_of(samples, names, &[], Value::Null);
+        let values = samples.iter().map(|sample| [target(*sample), 1.0]);
+        let source = &mut record["dataset"]["sources"][0];
+        source["sample_ids"] = json!(names);
+        source["array"]["shape"][0] = json!(names.len());
+        source["array"]["values"] = values.collect();
+        record["dataset"]["sources"] = json!([source]);
+        let fields = record["dataset"].as_object_mut().unwrap();
+        fields.remove("repetitions");
+        record
+    };
+    let unnamed = |mut record: Value| {
+        record["numbered_rows"] = json!(true);
+        record
+    };
+    let data = unnamed(of(&[0, 1, 2, 3], &numbers));
+    let other = unnamed(of(&[4, 5, 6, 7], &numbers));
+    // Rows of `data` with names of their own, and rows of `other` without names.
+    let part = |samples: &[usize], names: &[&str]| {
+        let mut part = of(samples, names);
+        let own = samples.iter().map(|sample| format!("s{}", sample % 4));
+        let whole = if samples[0] < 4 { &data } else { &other };
+        part["parent"] = parent_of_rows(whole, &own.collect::<Vec<_>>()).unwrap();
+        part
+    };
+    let others = |samples: &[usize]| {
+        let names = samples.iter().map(|sample| numbers[sample % 4]);
+        unnamed(part(samples, &names.collect::<Vec<_>>()))
+    };
+    let ask = |mut fields: Value| {
+        fields["pipeline"] = json!({"tuning": {}});
+        super::join(&data, &mut fields, &mut Vec::new()).map(|joined| (joined.0.unwrap(), fields))
+    };
+    for (fields, named) in [
+        (
+            json!({"score_data": data}),
+            "`score`: 4 of its rows are also in `dataset`",
+        ),
+        (
+            json!({"score_data": other, "calibration_data": other}),
+            "`calibration`: 4 of its rows are also in `score_data`",
+        ),
+        (
+            json!({"score_data": other, "calibration_data": data}),
+            "`calibration`: 4 of its rows are also in `dataset`",
+        ),
+        (
+            json!({"score_data": part(&[0, 2], &["lot0", "lot2"])}),
+            "`score`: 2 of its rows are also in `dataset`",
+        ),
+        (
+            json!({"test_data": others(&[4, 5, 6]), "calibration_data": others(&[6, 7])}),
+            "`test`: 1 of its rows are also in `calibration_data`",
+        ),
+    ] {
+        assert_eq!(ask(fields).unwrap_err(), named);
+    }
+    // Other places of one dataset are other rows, and so is a batch with the same spectra and new targets.
+    let mut again = data.clone();
+    again["dataset"]["y"]["values"][0] = json!(-1.0);
+    let fields = json!({"score_data": others(&[4, 5]), "calibration_data": others(&[6, 7]), "test_data": again});
+    let (joined, _) = ask(fields).unwrap();
+    assert_eq!(
+        joined["dataset"]["sample_ids"].as_array().unwrap().len(),
+        12
+    );
+    let fields = json!({"test_data": of(&[4, 5], &["s1", "new"]),
+        "folds": [{"fold_id": "a", "train_sample_ids": ["s0", "s1"], "validation_sample_ids": ["s2", "s3"]}],
+        "operands": {"metadata": {"site": {"s0": "s1", "s1": "y"}}, "feature_ids": ["s1"]}});
+    let (joined, fields) = ask(fields).unwrap();
+    let ids = json!(["s0", "dataset:s1", "s2", "s3", "s1", "new"]);
+    assert_eq!(joined["dataset"]["sample_ids"], ids);
+    assert_eq!(
+        fields["folds"][0]["train_sample_ids"],
+        json!(["s0", "dataset:s1"])
+    );
+    let operands =
+        json!({"metadata": {"site": {"s0": "s1", "dataset:s1": "y"}}, "feature_ids": ["s1"]});
+    assert_eq!(fields["operands"], operands);
 }

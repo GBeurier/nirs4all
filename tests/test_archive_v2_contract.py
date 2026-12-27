@@ -38,16 +38,6 @@ from scripts.validate_archive_v2_contract import (
 
 ROOT = Path(__file__).resolve().parents[1]
 
-FROZEN_ARCHIVE_V1_SHA256 = {
-    "README.md": "054131e92fa6160a677a3e50d295574d6be57643379b3e69ea77ffee0d7fbaa1",
-    "THREAT_MODEL.md": "a7514441da79d1cb3a2f2f94a34bee51b9e5ff3da31f9490408041ca0f9250ae",
-    "archive_workspace_manifest.v1.schema.json": "91daa7209843ab9043aa62a50200ff43b0f85f4c4e61ad8f73aa67b65a0a98dc",
-    "fixtures/legacy/historical_n4a_manifest_v1.json": "10ba5276b2695215f71948aacfbf4c79322c6da8f481e6b8b6075846cb6279bb",
-    "fixtures/negative/refusals.v1.json": "d6522da50d8debc87b5c824392d793fd8895e4822ebe80289199a246f502ded5",
-    "fixtures/positive/portable_split_conformal.json": "79acef8a6bedee201c9e7be7a398bf7ec0ef6de2c75777824ec9ec0633b4c451",
-    "fixtures/positive/workspace_n4d_host_sidecar.json": "6c3d678e955258a2f652c886d86358d4775dc98e9e85714166d88ad0e16b13ca",
-}
-
 
 class ArchiveV2ContractTests(unittest.TestCase):
     @classmethod
@@ -81,19 +71,6 @@ class ArchiveV2ContractTests(unittest.TestCase):
         }
         self.assertEqual(
             n4mm_reference_abi_requirement(reference, explicit_ridge), (2, 2)
-        )
-
-    def test_archive_v1_contract_bytes_remain_frozen(self) -> None:
-        archive_v1 = ROOT / "docs/contracts/archive-v1"
-        for relative, expected in FROZEN_ARCHIVE_V1_SHA256.items():
-            with self.subTest(relative=relative):
-                actual = hashlib.sha256((archive_v1 / relative).read_bytes()).hexdigest()
-                self.assertEqual(actual, expected)
-        self.assertEqual(
-            hashlib.sha256(
-                (ROOT / "scripts/validate_archive_v1_contract.py").read_bytes()
-            ).hexdigest(),
-            "b99ef21522c25326bbbabeef9e70b1a649fcaf85f6cf59bd3426f4b0cdcf5074",
         )
 
     def test_v2_manifest_is_closed_and_version_families_do_not_mix(self) -> None:
@@ -141,10 +118,10 @@ class ArchiveV2ContractTests(unittest.TestCase):
     def test_package_v2_schema_id_bundle_and_native_policy_are_exact(self) -> None:
         package_v2_schema = self.schemas[PACKAGE_V2_SCHEMA_ID]
         self.assertEqual(package_v2_schema["$id"], PACKAGE_V2_SCHEMA_ID)
-        self.assertTrue(
-            package_v2_schema["properties"]["execution_bundle"]["$ref"].endswith(
-                "/execution_bundle.v2.schema.json"
-            )
+        bundles = package_v2_schema["properties"]["execution_bundle"]["oneOf"]
+        self.assertEqual(
+            [bundle["$ref"].rsplit("/", 1)[-1] for bundle in bundles],
+            ["execution_bundle.v2.schema.json", "execution_bundle.v3.schema.json"],
         )
         package = canonical_portable_package_v2(ROOT)
         errors = list(
@@ -374,34 +351,10 @@ class ArchiveV2ContractTests(unittest.TestCase):
                     write_fixture_zip(archive, document, payloads)
                     validate_archive_zip(archive, self.validator, root=ROOT)
 
-    def test_r_role_codec_is_explicit_and_unknown_plugins_remain_refused(self) -> None:
-        document, payloads = self._role_fixture(3, plugin="dagml.methods.r.regression")
-        validate_archive_v2_payloads(document, payloads, self.validator, root=ROOT)
+    def test_unknown_plugins_are_refused(self) -> None:
         document, payloads = self._role_fixture(3, plugin="dagml.methods.unknown.regression")
         with self.assertRaisesRegex(ArchiveV2ContractError, r"^native_model_refusal:"):
             validate_archive_v2_payloads(document, payloads, self.validator, root=ROOT)
-
-    def test_octave_role_plugin_requires_exact_owners_without_widening_codec(self) -> None:
-        from scripts.validate_archive_v2_contract import validate_role_pipeline_payload
-
-        _, payloads = self._role_fixture(1, plugin="dagml.methods.octave.regression")
-        package = json.loads(payloads[PACKAGE_MEMBER])
-        record = package["execution_bundle"]["refit_artifacts"][0]
-        raw = bytes(package["execution_bundle"]["raw_artifact_payloads"][record["artifact"]["id"]])
-        with self.assertRaisesRegex(ArchiveV2ContractError, "exact Octave controller owner"):
-            validate_role_pipeline_payload(record, raw)
-        record["controller_id"] = record["artifact"]["controller_id"] = "controller:methods.octave.regression"
-        validate_role_pipeline_payload(record, raw)
-        for location in (record, record["artifact"]):
-            location["controller_id"] = "controller:methods.r.regression"
-            with self.assertRaisesRegex(ArchiveV2ContractError, "exact Octave controller owner"):
-                validate_role_pipeline_payload(record, raw)
-            location["controller_id"] = "controller:methods.octave.regression"
-        for field, value in (("plugin", "dagml.methods.octave.unknown"), ("plugin_version", "1.0.1")):
-            changed = copy.deepcopy(record)
-            changed["artifact"][field] = value
-            with self.assertRaisesRegex(ArchiveV2ContractError, "trusted RAW codec"):
-                validate_role_pipeline_payload(changed, raw)
 
     def test_resigned_role_wrapper_and_states_are_closed(self) -> None:
         mutations = {

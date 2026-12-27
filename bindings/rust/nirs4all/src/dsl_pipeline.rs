@@ -7,10 +7,11 @@ use dag_ml_core::{
     compile_recipe_graph, compile_training_request_with_places, inner_folds_warning, joins_models,
     CellText, ColumnCount, ColumnFacts, DagMlError, DslDatasetRule, DslHostNeeds,
     DslOperatorBinding, DslRecipeGraph, DslSearchedParameter, DslTrainingRecipe, DslTuningDomain,
-    DslTuningRangeKind, GraphSpec, NodeKind, PortKind, RecipeTask, SampleAugmentation, SampleId,
-    SampleRelation, SplitFoldIndices, TargetReading, TrainingDataFacts, TrainingRecipeRefusal,
-    TrainingTargetFacts, TrainingTask, UnplacedRows, VariationScope, DSL_SURVIVORS_METADATA_KEY,
-    DSL_TRAINING_RECIPE_METADATA_KEY, SPLIT_STEPS_PARAM, TARGET_UNITS_LEFT_OUT, TEST_SPLIT_UNUSED,
+    DslTuningRangeKind, DslTuningValues, GraphSpec, NodeKind, PortKind, RecipeTask,
+    SampleAugmentation, SampleId, SampleRelation, SplitFoldIndices, TargetReading,
+    TrainingDataFacts, TrainingRecipeRefusal, TrainingTargetFacts, TrainingTask, UnplacedRows,
+    VariationScope, DSL_SURVIVORS_METADATA_KEY, DSL_TRAINING_RECIPE_METADATA_KEY,
+    SPLIT_STEPS_PARAM, TARGET_UNITS_LEFT_OUT, TEST_SPLIT_UNUSED,
 };
 use nirs4all_io_core::fold_rows::{
     declare_split_groups, groups_to_metadata, join_unnamed_samples, take_groups,
@@ -25,8 +26,8 @@ use super::dsl_metadata_filter::{excluded_rows, REASON};
 use super::dsl_repetitions::{applied_step, one_row_per_sample};
 use super::dsl_roles::place_operators;
 use super::dsl_rows::{
-    first_rows, hold_out_fold, hold_out_split, listed_folds_of, read_validation, recipe_for_rows,
-    rows_of, unplaced_rows, EXCLUDED_ROWS,
+    first_rows, group_of_rows, hold_out_fold, hold_out_split, listed_folds_of, read_validation,
+    recipe_for_rows, rows_of, unplaced_rows, EXCLUDED_ROWS,
 };
 use super::dsl_series::{has_series, summarized};
 use super::dsl_sources::{paired_sources, Features, LACKED, REFERENCE};
@@ -34,7 +35,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::methods::{host, ShownSteps};
+use crate::methods::{host, NotGiven, ShownSteps};
 use crate::methods_contracts::{
     write_method_ids, N4mManifest, N4mManifestMethod, N4mRole, NativeLinearPipelineFacts,
     NativeParam,
@@ -416,13 +417,12 @@ impl<'a> Operators<'a> {
             }
         }
         let searched = !operator.searched.is_empty();
-        let tuned = |(_, values): &_| matches!(values, DslSearchedParameter::Values(_));
-        let tuned = operator.searched.iter().any(tuned);
+        let mut tried = Vec::new();
         if searched {
             let method = self.catalog.method(method_id)?;
             // A search continues its trials whether the recipe writes a default or leaves it out.
             params.retain(|name, value| !method.is_default(name, value));
-            write_searched(operator.searched, method, params)?;
+            tried = write_searched(operator.searched, method, params)?;
         }
         // Every operator but some networks receives a table without the option.
         if (self.catalog.method(method_id)?.param("force_layout")).is_none() {
@@ -464,10 +464,14 @@ impl<'a> Operators<'a> {
             .note(method_id, params, searched, described.as_ref());
         if let Some(step) = described {
             self.inner_folds.extend(step.inner_folds);
-            // A trial can read other sources than the written operator.
-            if self.several_sources && !tuned && !step.sources.is_empty() {
-                let sources = json!(step.sources);
-                params.insert(dag_ml_core::OPERATOR_SOURCES_PARAM.into(), sources);
+            let apart = self.catalog.method(method_id)?;
+            let apart = self.several_sources && apart.capabilities.contains("reads_sources");
+            let sources = match searched {
+                true if apart => sources_of_models(method_id, role, params, &tried),
+                _ => step.sources,
+            };
+            if self.several_sources && !sources.is_empty() {
+                params.insert(dag_ml_core::OPERATOR_SOURCES_PARAM.into(), json!(sources));
             }
         }
 
@@ -511,6 +515,65 @@ impl<'a> Operators<'a> {
     }
 }
 
+/// The values that the models of a search give to one parameter. None: the one of the step.
+type Tried = (String, Vec<Option<Value>>);
+
+/// The sources that the models of a search read, from the operator of each one. Empty, which
+/// means every source, when one of them does not say it. The operator answers for at most 1000
+/// combinations, numbers last. It then answers for each value of the other parameters alone.
+fn sources_of_models(
+    method_id: &str,
+    role: &'static str,
+    params: &BTreeMap<String, Value>,
+    tried: &[Tried],
+) -> Vec<String> {
+    let with = |model: &BTreeMap<String, Value>, name: &String, value: &Option<Value>| {
+        let mut model = model.clone();
+        model.extend(value.clone().map(|value| (name.clone(), value)));
+        model
+    };
+    let numbers = |(_, values): &&Tried| values.iter().flatten().all(Value::is_number);
+    let (last, first): (Vec<_>, Vec<_>) = tried.iter().partition(numbers);
+    let (mut models, mut alone) = (vec![params.clone()], Vec::new());
+    for (name, values) in first.into_iter().chain(last) {
+        if !values.is_empty() && models.len() * values.len() > 1000 {
+            alone.extend(values.iter().map(|value| with(params, name, value)));
+            continue;
+        }
+        let each = models.iter();
+        let each = each.flat_map(|model| values.iter().map(|value| with(model, name, value)));
+        models = each.collect();
+    }
+    if !models.is_empty() {
+        models.extend(alone);
+    }
+    let mut read = BTreeSet::new();
+    for model in &models {
+        match host::describe_step(method_id, role, model) {
+            Ok(Some(step)) if !step.sources.is_empty() => read.extend(step.sources),
+            _ => return Vec::new(),
+        }
+    }
+    read.into_iter().collect()
+}
+
+/// The values that stand for those of a trial: each one of a list or of a few whole numbers,
+/// and the two ends of another range. None for lists of numbers.
+fn values_of_trials(values: &DslTuningValues) -> Vec<Value> {
+    let few = |all: &Vec<Value>| values.choices().is_some() || all.len() <= 8;
+    let ends = || match &values.domain {
+        DslTuningDomain::Range(range) => {
+            let end = |end: f64| match range.kind {
+                DslTuningRangeKind::Int => json!(end as i64),
+                DslTuningRangeKind::Float => json!(end),
+            };
+            vec![end(range.low), end(range.high)]
+        }
+        _ => Vec::new(),
+    };
+    values.grid().ok().filter(few).unwrap_or_else(ends)
+}
+
 /// Write the default of each searched parameter that the operator has, and the searched
 /// values in its type. The request then names each parameter that the trials or the final
 /// model replace.
@@ -518,7 +581,8 @@ fn write_searched(
     searched: Vec<(&str, DslSearchedParameter<'_>)>,
     method: &N4mManifestMethod,
     params: &mut BTreeMap<String, Value>,
-) -> Result<(), String> {
+) -> Result<Vec<Tried>, String> {
+    let mut tried = Vec::new();
     for (name, values) in searched {
         // `verbose` beside a model is the text of a network that trains by epochs. Another
         // model has it among its own parameters only.
@@ -574,25 +638,35 @@ fn write_searched(
             *value = method.typed_params(&typed).remove(name).unwrap_or_default();
             Ok(())
         };
+        // Some models keep the value of the step.
+        let mut models = vec![None];
         match values {
-            DslSearchedParameter::Value(value) => write(value)?,
-            DslSearchedParameter::Values(values) => match &mut values.domain {
-                DslTuningDomain::Choices { values, .. } => {
-                    values.iter_mut().try_for_each(write)?;
-                }
-                DslTuningDomain::Range(range) => {
-                    let whole = range.kind == DslTuningRangeKind::Int;
-                    let kind = param.param_type.as_str();
-                    if !matches!((kind, whole), ("any" | "double", _) | ("int", true)) {
-                        return refused(&"a range of numbers");
+            DslSearchedParameter::Value(value) => {
+                write(value)?;
+                models.push(Some(value.clone()));
+            }
+            DslSearchedParameter::Values(values) => {
+                match &mut values.domain {
+                    DslTuningDomain::Choices { values, .. } => {
+                        values.iter_mut().try_for_each(write)?;
                     }
+                    DslTuningDomain::Range(range) => {
+                        let whole = range.kind == DslTuningRangeKind::Int;
+                        let kind = param.param_type.as_str();
+                        if !matches!((kind, whole), ("any" | "double", _) | ("int", true)) {
+                            refused(&"a range of numbers")?;
+                        }
+                    }
+                    DslTuningDomain::SortedTuple { .. } if !fits(&json!([])) => {
+                        refused(&"lists of numbers")?
+                    }
+                    DslTuningDomain::SortedTuple { .. } => {}
                 }
-                DslTuningDomain::SortedTuple { .. } if !fits(&json!([])) => {
-                    return refused(&"lists of numbers")
-                }
-                DslTuningDomain::SortedTuple { .. } => {}
-            },
+                models.truncate(usize::from(values.when.is_some()));
+                models.extend(values_of_trials(values).into_iter().map(Some));
+            }
         }
+        tried.push((name.to_owned(), models));
         if !params.contains_key(&param.name) {
             // The operator of a host has its own default, as `max_depth` in scikit-learn.
             let nothing = (param.param_type == "any").then(crate::methods::host::not_given);
@@ -602,7 +676,7 @@ fn write_searched(
             params.insert(param.name.clone(), default);
         }
     }
-    Ok(())
+    Ok(tried)
 }
 
 const COPIES_TRAIN: &str = "A copy trains where its row trains, and no score counts it";
@@ -986,6 +1060,46 @@ fn graph_for_sources(
     Ok((read, columns, catalog.manifest))
 }
 
+/// The sources that the results of `recipe` read, whatever its folds, before anything is computed
+/// from them. Every one when there is no choice, and for a recipe without a graph, whose run says
+/// what is wrong.
+fn sources_before_run(
+    recipe: &DslTrainingRecipe,
+    manifest: &N4mManifest,
+    sources: &[String],
+) -> BTreeSet<String> {
+    let read = || {
+        if sources.len() == 1 {
+            return None;
+        }
+        let mut recipe = recipe.clone().without_charts();
+        if recipe.host_needs().ok()?.transfer.is_some() {
+            recipe = recipe.with_transfer_steps(&[]).ok()?;
+        }
+        crate::generation::seed_draws(&mut recipe).ok()?;
+        let needs = recipe.host_needs().ok()?;
+        let (graph, ..) = graph_for_sources(&recipe, manifest.clone(), &needs, sources).ok()?;
+        let read = dag_ml_core::sources_read(&graph.graph, sources);
+        Some(read.into_iter().map(str::to_owned).collect())
+    };
+    read().unwrap_or_else(|| sources.iter().cloned().collect())
+}
+
+/// Whether the recipe names a splitter that reads the spectra, which are those of every source.
+fn splits_spectra(recipe: &DslTrainingRecipe, manifest: &N4mManifest) -> Result<bool, String> {
+    let recipe = serde_json::to_string(recipe).map_err(|e| e.to_string())?;
+    let mut splitters = manifest.methods.iter().filter(|method| {
+        let splits = method.roles.iter().any(|role| role.as_str() == "splitter");
+        splits && method.inputs.get("x").is_none_or(|need| need != "none")
+    });
+    Ok(splitters.any(|method| {
+        let id = &method.method_id;
+        [format!("\"n4m:{id}\""), format!("\"{id}\"")]
+            .iter()
+            .any(|name| recipe.contains(name))
+    }))
+}
+
 /// Name the language and write the step of each operator of a recipe, and give those of the
 /// hosts.
 fn read_operators(
@@ -1034,7 +1148,9 @@ fn fit_dsl_fields(
     purpose: Purpose<'_>,
 ) -> Result<DslFit, RunError> {
     let mut warnings = Vec::new();
-    let mut joined = super::dsl_more_rows::join(dataset, &mut recipe, &mut warnings)?;
+    let own_rows = super::training_dataset::parent(dataset);
+    let (mut joined, mut not_given) =
+        super::dsl_more_rows::join(dataset, &mut recipe, &mut warnings)?;
     let unlabelled = &joined.as_ref().unwrap_or(dataset)["dataset"];
     if let Some((groups, warning)) = nirs4all_io_core::dataset_rows::complete_groups(unlabelled) {
         warnings.extend(warning);
@@ -1052,6 +1168,7 @@ fn fit_dsl_fields(
     let written = dataset;
     let mut manifest = methods_manifest(library)?;
     let hosted = read_operators(&mut recipe["pipeline"], &manifest)?;
+    manifest.methods.extend(hosted.into_values());
     let mut input: Input = Deserialize::deserialize(&recipe)
         .map_err(|e: serde_json::Error| format!("pipeline-run with a DSL recipe: {e}"))?;
     let step_places = input.pipeline.step_places()?;
@@ -1079,9 +1196,21 @@ fn fit_dsl_fields(
     } else {
         None
     };
-    if let Some((_, left, _)) = &series {
+    if let Some((record, left, without_step)) = &series {
         let left = Deserialize::deserialize(left).map_err(|e: serde_json::Error| e.to_string())?;
         as_written = Some(std::mem::replace(&mut input.pipeline.dsl, left));
+        let names = record["dataset"]["sources"]
+            .as_array()
+            .into_iter()
+            .flatten();
+        let names = names.filter_map(|source| source["name"].as_str().map(str::to_owned));
+        let names = names.collect::<Vec<_>>();
+        let every = without_step.is_empty() || splits_spectra(&input.pipeline, &manifest)?;
+        let read = (!every).then(|| sources_before_run(&input.pipeline, &manifest, &names));
+        let is_read = |name: &String| read.as_ref().is_none_or(|read| read.contains(name));
+        if let Some((_, refusal)) = without_step.iter().find(|(name, _)| is_read(name)) {
+            return Err(refusal.clone().into());
+        }
     }
     let dataset = series.as_ref().map_or(dataset, |(record, ..)| record);
     let mut needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
@@ -1108,7 +1237,6 @@ fn fit_dsl_fields(
                 .into(),
         );
     }
-    manifest.methods.extend(hosted.into_values());
     let paired = needs.target_source.as_ref();
     let paired = paired.and_then(|position| paired_sources(dataset, position));
     let source_id = match paired {
@@ -1129,6 +1257,7 @@ fn fit_dsl_fields(
     let (mut repetitions, mut unplaced) = (None, UnplacedRows::default());
     let (mut excluded, mut cut_points) = (BTreeMap::new(), None);
     let mut drawn_rows = None;
+    let mut unread_groups = BTreeMap::new();
     // DAG-ML gives the order, and each rule reads the dataset that the one before leaves.
     for rule in needs.dataset_rules() {
         match rule {
@@ -1154,15 +1283,8 @@ fn fit_dsl_fields(
             }
             DslDatasetRule::Transfer => {
                 let step = needs.transfer.as_ref();
-                let read = |sources: &[String]| {
-                    let recipe = input.pipeline.clone().without_charts();
-                    let mut recipe = recipe.with_transfer_steps(&[]).ok()?;
-                    crate::generation::seed_draws(&mut recipe).ok()?;
-                    let graph = graph_for_sources(&recipe, manifest.clone(), &needs, sources);
-                    let (graph, ..) = graph.ok()?;
-                    let read = dag_ml_core::sources_read(&graph.graph, sources);
-                    Some(read.into_iter().map(str::to_owned).collect())
-                };
+                let read =
+                    |sources: &[String]| sources_before_run(&input.pipeline, &manifest, sources);
                 let choice =
                     step.map(|step| dsl_transfer::choose(step, &given, source_id, library, &read));
                 transfer = choice.transpose()?;
@@ -1200,6 +1322,7 @@ fn fit_dsl_fields(
                     None => folds.clone().unwrap_or_default(),
                 };
                 if let Some(warning) = rows.separated_groups(&listed) {
+                    unread_groups = group_of_rows(&given);
                     groups_to_metadata(given.to_mut());
                     warnings.push(warning);
                 }
@@ -1216,6 +1339,7 @@ fn fit_dsl_fields(
                 let unread =
                     unread.and_then(|names| rows_of(&given, &groups).unread_groups(&names));
                 if let Some(warning) = unread {
+                    unread_groups = group_of_rows(&given);
                     groups_to_metadata(given.to_mut());
                     warnings.push(warning);
                 }
@@ -1261,7 +1385,11 @@ fn fit_dsl_fields(
             }
             DslDatasetRule::Excludes => {
                 let made = repetitions.as_ref().map(|made| &made.record);
-                for (step, rows) in excluded_rows(&needs.excludes, made.unwrap_or(&given))? {
+                for (step, rows) in excluded_rows(
+                    &needs.excludes,
+                    made.unwrap_or(&given),
+                    input.pipeline.tuning.as_ref(),
+                )? {
                     let reasons = rows.iter().map(|id| (id.clone(), REASON.to_owned()));
                     excluded.extend(reasons);
                     if let Some(drawn) = &mut drawn_rows {
@@ -1296,10 +1424,7 @@ fn fit_dsl_fields(
     }
     let read = if repetitions.is_some() { "" } else { source_id };
     let dataset = repetitions.as_ref().map_or(&*given, |made| &made.record);
-    let mut features = Features::of(dataset, read, needs.fills_missing_sources)?;
-    if let Some((_, _, without_step)) = &series {
-        features.refused.extend(without_step.iter().cloned());
-    }
+    let features = Features::of(dataset, read, needs.fills_missing_sources)?;
     warnings.extend(features.warnings.clone());
     if !features.columns.is_empty() && needs.target_source.is_some() {
         return Err("`target_source` is the position, 0 or 1, of the source that a step fits against, in a dataset with exactly two sources; the steps read the other source".into());
@@ -1322,6 +1447,8 @@ fn fit_dsl_fields(
     let known = known.and_then(|audit| audit.get("dataset_content_identity"));
     let identity = super::training_dataset::identity(written, known);
     let unnamed = unnamed_rows(&features.dataset);
+    let names = NotGiven::NAMES.to_owned();
+    not_given.0.insert(names, unnamed.clone());
     let units = input.aggregate.map(|by| by.units(&features.dataset));
     let units = units.transpose()?;
     warnings.extend(units.as_ref().and_then(super::dsl_aggregation::unnamed));
@@ -1348,7 +1475,8 @@ fn fit_dsl_fields(
         let provider = provider
             .with_folds(from_file.or_else(|| folds.clone()))?
             .with_test_rows(&unplaced.test)?
-            .with_sources(&features.columns, &features.absent);
+            .with_sources(&features.columns, &features.absent)
+            .with_known_rows(&not_given, &unread_groups);
         let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
         Ok::<_, String>((provider, facts))
     };
@@ -1535,6 +1663,7 @@ fn fit_dsl_fields(
     let metadata = &mut request.campaign.metadata;
     metadata.insert("raw_source_schema".into(), schema);
     metadata.extend(identity);
+    metadata.extend(own_rows);
     metadata.insert(NUMBERED.into(), json!(unnamed));
     if undeclared {
         metadata.insert(LEARNED_TASK.into(), json!(task));
@@ -1718,6 +1847,7 @@ fn fit_dsl_fields(
             sample_ids,
             rows: provider.dataset_rows(),
             metadata: &features.dataset["dataset"]["metadata"],
+            target_dtype: &features.dataset["dataset"]["y"]["dtype"],
             feature_count: provider.feature_count(),
             others: &others,
             class_names: class_names.collect(),

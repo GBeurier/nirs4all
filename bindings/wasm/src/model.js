@@ -287,7 +287,6 @@ export async function loadModel(file) {
   }
   const { kind } = await call('model-file', undefined, { archive: file });
   if (kind === 'run') return new Model('run', await ask('pipeline-load', undefined, { archive: file }));
-  if (kind !== 'fit') throw new TypeError(`${typeof file === 'string' ? file : 'This file'} holds no model of a run: inspectN4a lists what a .n4a file has`);
   return new Model('fit', { archive: typeof file === 'string' ? new Uint8Array(await (await import('node:fs/promises')).readFile(file)) : file.slice() });
 }
 

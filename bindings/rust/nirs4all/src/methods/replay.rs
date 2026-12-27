@@ -11,8 +11,8 @@ use std::sync::Arc;
 use crate::methods::{
     methods_native_controller_ids, register_methods, register_methods_for_graph,
     validate_methods_bundle_controls, FeatureStore, MethodsDatasetOperands,
-    MethodsNativeRegressionController, MethodsOperandBindings, MethodsRuntime, SourceColumns,
-    SourceForm, METHODS_BROWSER_CONTROLLER, METHODS_FEATURE_JOIN_CONTROLLER,
+    MethodsNativeRegressionController, MethodsOperandBindings, MethodsRuntime, NotGiven,
+    SourceColumns, SourceForm, METHODS_BROWSER_CONTROLLER, METHODS_FEATURE_JOIN_CONTROLLER,
     METHODS_RESIDUAL_FUSION_CONTROLLER, N4M_TAG_CONTROLLERS, N4M_TARGET_CONTROLLER,
 };
 use dag_ml_core::data::{
@@ -91,6 +91,8 @@ pub(crate) struct MethodsCohort {
     pub request: TrainingReplayRequest,
     pub envelopes: BTreeMap<String, ExternalDataPlanEnvelope>,
     pub inputs: BTreeMap<String, Arc<NumericView>>,
+    /// Whether nobody named the rows.
+    pub numbered_rows: bool,
 }
 
 impl MethodsPredictor {
@@ -199,8 +201,10 @@ impl MethodsPredictor {
         // The bindings of one recipe share one source, thus the same relations.
         let rows = cohort.envelopes.values().filter_map(new_relations);
         self.store.bind_rows(&rows.collect::<Vec<_>>())?;
-        if self.labelled || !self.sources.is_empty() {
-            let operands = source_operands(&self.sources, &cohort.envelopes, self.labelled)?;
+        let numbered = cohort.numbered_rows;
+        if self.labelled || numbered || !self.sources.is_empty() {
+            let (sources, rows) = (&self.sources, &cohort.envelopes);
+            let operands = source_operands(sources, rows, self.labelled, numbered)?;
             self.store.bind_operands(operands)?;
         }
         let provider = MethodsPortableReplayProvider::new(cohort.envelopes.clone(), cohort.inputs)?
@@ -237,6 +241,7 @@ pub fn execute_loaded_methods_predictor_replay(
         inputs: inputs
             .map(|(key, rows)| (key.clone(), Arc::new(rows.clone())))
             .collect(),
+        numbered_rows: false,
     };
     let outcome = predictor.replay(
         cohort,
@@ -264,13 +269,15 @@ pub(crate) fn reads_labels(graph: &dag_ml_core::GraphSpec) -> Result<bool> {
 }
 
 /// The columns of each source, for each input, with the words of its tables, or with the groups
-/// and the metadata of the rows when a model is `labelled`. Empty for one row of numbers.
+/// and the metadata of the rows when a model is `labelled`. Empty for one row of numbers with a
+/// name.
 pub(crate) fn source_operands(
     sources: &[SourceColumns],
     envelopes: &BTreeMap<String, ExternalDataPlanEnvelope>,
     labelled: bool,
+    numbered_rows: bool,
 ) -> Result<MethodsOperandBindings> {
-    if sources.is_empty() && !labelled {
+    if sources.is_empty() && !labelled && !numbered_rows {
         return Ok(MethodsOperandBindings::new());
     }
     let table = |source: &SourceColumns| matches!(source.form, Some(SourceForm::Table(_)));
@@ -283,6 +290,11 @@ pub(crate) fn source_operands(
         // The words of the new rows, or their names.
         if let Some(rows) = new_relations(envelope).filter(|_| table || labelled) {
             data.prepare(rows)?;
+        }
+        if let Some(rows) = new_relations(envelope).filter(|_| numbered_rows) {
+            let names = rows.records.iter().map(|row| row.sample_id.to_string());
+            let table = &mut data.not_given.0;
+            table.insert(NotGiven::NAMES.into(), names.collect());
         }
         Ok((key.clone(), std::sync::Arc::new(data)))
     };

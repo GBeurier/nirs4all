@@ -12,7 +12,7 @@ use nirs4all_io_core::series::is_series;
 use nirs4all_io_core::source_scans::SAMPLE;
 use nirs4all_io_core::training_record::partitions;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use super::dsl_repetitions::one_row_per_sample;
 use super::dsl_series::tables;
@@ -340,6 +340,8 @@ pub(crate) struct Columns {
 #[derive(Clone)]
 pub(crate) struct NewRows {
     pub sample_ids: Vec<String>,
+    /// Whether nobody named the rows.
+    pub numbered_rows: bool,
     /// The independent unit of each row, when the dataset names them.
     pub units: Option<Vec<String>>,
     /// The group of each row, when the dataset names them.
@@ -350,12 +352,27 @@ pub(crate) struct NewRows {
     pub columns: Columns,
 }
 
-/// The names of `count` new rows: those of the request, or else `predict:1`, `predict:2`...
-pub(crate) fn names_of_new_rows(given: &Value, count: usize) -> Value {
-    match given {
-        Value::Null => (1..=count).map(|row| format!("predict:{row}")).collect(),
-        given => given.clone(),
-    }
+/// The names that a request gives to the `count` rows of its matrix: `sample_ids`, or else the
+/// column `sample_id` of `metadata`, as IO reads it in a dataset.
+pub(crate) fn given_names(rows: &Value, count: usize) -> Option<Value> {
+    let given = rows.get("sample_ids").filter(|names| !names.is_null());
+    given.cloned().or_else(|| {
+        let column = "sample_id".to_string();
+        let cells = rows.get("metadata")?.get(&column)?.clone();
+        let mut metadata = Map::from_iter([(column.clone(), cells)]);
+        let (names, _) = io::name_samples(&mut metadata, &[column], count);
+        names.map(|names| json!(names))
+    })
+}
+
+/// The names of new rows that nobody named: `predict:1`, `predict:2`...
+pub(crate) fn numbers_of_new_rows(count: usize) -> Vec<String> {
+    (1..=count).map(|row| format!("predict:{row}")).collect()
+}
+
+/// The names of the `count` rows of the matrix of a request, given or not.
+pub(crate) fn names_of_new_rows(rows: &Value, count: usize) -> Value {
+    given_names(rows, count).unwrap_or_else(|| json!(numbers_of_new_rows(count)))
 }
 
 /// The numbers of a matrix that JSON gives as a list of rows. `null` is a missing value.
@@ -825,6 +842,7 @@ pub(crate) fn matrix_rows(
     };
     Ok(NewRows {
         sample_ids,
+        numbered_rows: false,
         units: None,
         groups: None,
         x,
@@ -883,6 +901,7 @@ pub(crate) fn new_rows(config: &Value, signed: &Value, dataset: &Value) -> Resul
     Ok(NewRows {
         sample_ids: Deserialize::deserialize(&raw["sample_ids"])
             .map_err(|e: serde_json::Error| e.to_string())?,
+        numbered_rows: super::dsl_rows::are_numbered(&joined),
         units: Deserialize::deserialize(&raw["independent_unit_ids"])
             .map_err(|e: serde_json::Error| e.to_string())?,
         groups: groups.and_then(|groups| groups.iter().map(io::metadata_text).collect()),

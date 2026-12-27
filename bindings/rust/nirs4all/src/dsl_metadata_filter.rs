@@ -29,22 +29,40 @@ pub(super) const REASON: &str = "that `exclude` removes by their metadata";
 pub(super) fn excluded_rows(
     steps: &[DslExcludeStep],
     record: &Value,
+    tuning: Option<&dag_ml_core::DslTuningOptions>,
 ) -> Result<Vec<(Value, BTreeSet<String>)>, String> {
+    // IO joins these rows to the training partition until DAG-ML makes the fold.
+    let held = tuning
+        .into_iter()
+        .flat_map(|search| {
+            search
+                .score_sample_ids
+                .iter()
+                .chain(&search.calibration_sample_ids)
+        })
+        .map(SampleId::as_str)
+        .collect();
     let mut found = Vec::new();
     for step in steps {
         if reads_metadata_only(step)? {
-            found.push((step.step.clone(), removed(step, record)?));
+            found.push((step.step.clone(), removed(step, record, &held)?));
         }
     }
     Ok(found)
 }
 
-fn removed(step: &DslExcludeStep, record: &Value) -> Result<BTreeSet<String>, String> {
+fn removed(
+    step: &DslExcludeStep,
+    record: &Value,
+    held: &BTreeSet<&str>,
+) -> Result<BTreeSet<String>, String> {
     let data = &record["dataset"];
     // A copy follows the row that it copies.
     let every = rows_of(record, &[]);
     let ids = every.ids.iter().copied().enumerate();
-    let (rows, ids): (Vec<_>, Vec<_>) = ids.filter(|(row, _)| every.trains(*row)).unzip();
+    let (rows, ids): (Vec<_>, Vec<_>) = ids
+        .filter(|(row, id)| every.trains(*row) && !held.contains(id))
+        .unzip();
     let sample_ids = ids.iter().map(|id| SampleId::new(*id));
     let sample_ids = sample_ids
         .collect::<Result<Vec<_>, _>>()

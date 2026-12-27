@@ -11,18 +11,9 @@ folds: data/composition.folds.json
 operations: [fit]
 recipe:
   pipeline:
-    - {class: sklearn.preprocessing.StandardScaler}
+    - {class: "python:sklearn.preprocessing.StandardScaler"}
     - residual:
-        base: {class: sklearn.cross_decomposition.PLSRegression, params: {n_components: 1}}
+        base: {class: "python:sklearn.cross_decomposition.PLSRegression", params: {n_components: 1}}
 # nirs4all 1.10.0 refuses with the same text.
 expect:
   outcome: {refused: "a residual model needs both `base` and `learner`"}
-hosts:
-  r:
-    pending: {refused: "the R SDK has no public function for this recipe", gap: "The models are scikit-learn models, which only Python runs; native.residual.no_learner_refused has the Methods models"}
-  octave:
-    pending: {refused: "the Octave SDK has no public function for this recipe", gap: "The models are scikit-learn models, which only Python runs; native.residual.no_learner_refused has the Methods models"}
-  node:
-    pending: {refused: "the JavaScript SDK has no public function for this recipe", gap: "The models are scikit-learn models, which only Python runs; native.residual.no_learner_refused has the Methods models"}
-  rust:
-    pending: {refused: "the Rust SDK has no public function for this recipe", gap: "The models are scikit-learn models, which only Python runs; native.residual.no_learner_refused has the Methods models"}

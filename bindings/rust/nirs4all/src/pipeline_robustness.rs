@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 
 use crate::conformal::{load_n4a_calibration, CALIBRATION_MEMBER};
 use crate::conformal_rows::{
-    calibrate_predictions, label, ConformalOptions, PredictionCalibration,
+    calibrate_predictions, label, ConformalOptions, PredictionCalibration, RowIdentity,
 };
 use crate::n4a::N4aMemoryBudget;
 use crate::n4a_file::open_n4a_file;
@@ -25,7 +25,7 @@ use crate::pipeline_uncertainty::{
 };
 use crate::pipeline_workflow::dsl_series::tables;
 use crate::pipeline_workflow::dsl_sources::with_training_bands;
-use crate::pipeline_workflow::{content_of, retrain_pipeline, unnamed_of_plan, FittedPipeline};
+use crate::pipeline_workflow::{parent_of, retrain_pipeline, unnamed_of_plan, FittedPipeline};
 
 const KINDS: &str =
     "spectral_noise, spectral_offset, spectral_slope, spectral_scale or spectral_shift";
@@ -484,13 +484,13 @@ pub fn robustness_pipeline(
     if refit != request.training.is_some() {
         return Err("`training` is the dataset that structural_refit fits again; give it with this mode alone".into());
     }
-    // `fitted`: the content of the dataset that fitted the model.
+    // `fitted`: the dataset that fitted the model.
     let known = |pipeline: &FittedPipeline, rows: &Predicted, fitted: Option<&Value>| {
         let trained = training_samples(pipeline.package());
         let names = rows.0.every_name(&rows.1);
-        let same = rows.0.dataset.is_some() && rows.0.dataset.as_ref() == fitted;
+        let same = rows.0.row_identity.is_of(fitted);
         let unnamed = unnamed_of_plan(&pipeline.package().effective_plan);
-        let numbers = &rows.0.numbered_rows;
+        let numbers = &rows.0.row_identity.numbered_rows;
         let known = known_samples(trained, unnamed, names.iter(), numbers, same).into_iter();
         let given = audit.training_ids.iter().cloned();
         known.chain(given).reduce(|mut all, more| {
@@ -510,7 +510,7 @@ pub fn robustness_pipeline(
         .chain(&mut request.training);
     for dataset in datasets {
         let given = tables(dataset, &model["config"])?;
-        contents.push(io::labelled_dataset_content_identity(&given).ok());
+        contents.push(RowIdentity::dataset_of(&given));
         let read = with_training_bands(&model["config"], &signed, &given)?;
         *dataset = read.0;
         warnings.extend(read.1);
@@ -518,11 +518,11 @@ pub fn robustness_pipeline(
     let predict =
         |model: &Value, opened: &mut FittedPipeline, dataset: (usize, &Value), step: &str| {
             let mut rows = Points::of(model, opened, dataset.1, &format!("{run_id}:{step}"))?;
-            rows.0.dataset.clone_from(&contents[dataset.0]);
+            rows.0.row_identity.dataset.clone_from(&contents[dataset.0]);
             Ok::<_, String>(rows)
         };
     let cohort = audit.calibration.as_ref().map(|cohort| &cohort.dataset);
-    let of_run = content_of(model);
+    let of_run = parent_of(model);
     let rows = cohort
         .map(|dataset| predict(model, &mut opened, (1, dataset), "calibration"))
         .transpose()?;

@@ -113,6 +113,7 @@ pub(crate) fn compose_methods_archive_matrix_predict(
         target_names: None,
         request_id: input.request_id,
         recorded: true,
+        numbered_rows: false,
     };
     let cohort = matrix_cohort(package, rows, false)?;
     let binding = &package.output_bindings[0];
@@ -154,6 +155,8 @@ pub(crate) struct MatrixRows<'a> {
     pub request_id: String,
     /// The caller keeps the signed record, which names the content of the matrix.
     pub recorded: bool,
+    /// Whether nobody named the rows.
+    pub numbered_rows: bool,
 }
 
 /// The rows of a matrix under each data requirement of a validated package.
@@ -322,6 +325,7 @@ pub(crate) fn matrix_cohort(
         request,
         envelopes,
         inputs,
+        numbered_rows: rows.numbered_rows,
     })
 }
 

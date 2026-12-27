@@ -4,6 +4,7 @@
 import copy
 import json
 import os
+import pickle
 import re
 from enum import IntEnum
 from pathlib import Path
@@ -15,6 +16,7 @@ pytest.importorskip("sklearn")
 roles = pytest.importorskip("n4m.roles")
 from nirs4all_core import NativePipeline, RunResult, SklearnHost, calibrate_pipeline, dataset, open_workspace, run_pipeline, run_pipelines, write_recipe
 from scipy.sparse import csr_matrix
+from sklearn import config_context
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, clone
 from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
 from sklearn.cross_decomposition import PLSRegression
@@ -1507,11 +1509,12 @@ def test_a_search_gives_each_fit_the_groups_and_the_metadata_of_its_rows(cv):
 @pytest.mark.parametrize(("model", "message"), [
     (GridSearchCV(make_pipeline(MinusLot(), Ridge()), {"ridge__alpha": [1.0]}, cv=GroupKFold(2)), "`MinusLot` reads `metadata` in its `transform`, and `GridSearchCV` does not give it there.*finetune_params"),
     (GridSearchCV(Labelled(), {}, cv=2), "`Labelled` reads `groups` in its `predict`, and `GridSearchCV` does not"),
-    (StackingRegressor([("a", Labelled())], Ridge()), "`Labelled` reads `groups` in its `predict`, and `StackingRegressor` does not"),
+    (StackingRegressor([("a", Labelled())], Ridge()), "`Labelled` reads `sample_ids` in its `fit`, and `StackingRegressor` does not"),
     (AdaBoostRegressor(LotInFit()), "`LotInFit` reads `groups` in its `fit`, and `AdaBoostRegressor` does not"),
     (Holder(LotInFit()), "`LotInFit` reads `groups` in its `fit`, and `Holder` does not"),
+    (StackingRegressor([("a", LotInFit())], Ridge()), "`LotInFit` reads `groups` in its `fit`, and `StackingRegressor` does not.*as a step"),
     (make_pipeline(Inherits(), Ridge()), "`Inherits` reads `metadata` in its `transform`, and `Pipeline` does not.*define `fit_transform` with the argument `metadata`"),
-], ids=["search", "search of a predictor", "stack", "boosting", "class of the user", "inherited"])
+], ids=["search", "search of a predictor", "stack of predictors", "boosting", "class of the user", "stack", "inherited"])
 def test_an_argument_that_cannot_reach_its_operator_stops_the_fit(model, message):
     with pytest.raises(ValueError, match=message):
         run_pipeline(with_lots(), [model], host=SklearnHost())
@@ -1527,9 +1530,94 @@ def test_a_method_that_does_not_use_the_groups_is_not_refused_for_them():
         run_pipeline(with_lots(), [Holder(make_pipeline(EPO(), Ridge()))], host=SklearnHost())
 
 
-def test_an_operator_that_could_read_metadata_runs_without_them():
-    result = run_pipeline(RECORD, [make_pipeline(Inherits(), Ridge())], host=SklearnHost())
-    np.testing.assert_allclose(held_out(result), by_hand(Ridge), rtol=0, atol=1e-9)
+class MayRead(Ridge):
+    """A model that takes no notice of the groups and the metadata, and can do without."""
+
+    seen: list[object] = []
+
+    def fit(self, X, y, groups=None, metadata=None):
+        self.seen.extend([groups, metadata])
+        return super().fit(X, y)
+
+
+@pytest.mark.parametrize("model", [
+    lambda model: make_pipeline(Inherits(), model), lambda model: StackingRegressor([("a", model), ("b", Ridge(10.0))], Ridge(), cv=2),
+    lambda model: AdaBoostRegressor(model, n_estimators=2, random_state=0), Holder,
+], ids=["pipeline", "stack", "boosting", "class of the user"])
+def test_an_operator_that_could_read_groups_and_metadata_runs_without_them(model):
+    MayRead.seen.clear()
+    result = run_pipeline(RECORD, [model(MayRead())], host=SklearnHost())
+    assert MayRead.seen and all(given is None for given in MayRead.seen)
+    np.testing.assert_allclose(held_out(result), by_hand(lambda: model(Ridge())), rtol=0, atol=1e-9)
+
+
+class NamedRows(Ridge):
+    """A model that can do without the names of the rows."""
+
+    seen: list[object] = []
+
+    def fit(self, X, y, sample_ids=None):
+        self.seen.append(sample_ids)
+        return super().fit(X, y)
+
+    def predict(self, X, sample_ids=None):
+        self.seen.append(sample_ids)
+        return super().predict(X)
+
+
+@pytest.mark.parametrize("model", [
+    lambda model: StackingRegressor([("a", model), ("b", Ridge(10.0))], Ridge(), cv=2), lambda model: AdaBoostRegressor(model, n_estimators=2, random_state=0), Holder,
+], ids=["stack", "boosting", "class of the user"])
+def test_a_composition_is_refused_for_the_names_that_a_user_gave_and_not_for_numbers(model):
+    record = {**RECORD, "numbered_rows": True}
+    NamedRows.seen.clear()
+    result = run_pipeline(record, [model(NamedRows())], host=SklearnHost())
+    np.testing.assert_allclose(held_out(result), by_hand(lambda: model(Ridge())), rtol=0, atol=1e-9)
+    np.testing.assert_allclose(predicted(result, X), model(Ridge()).fit(X, Y.ravel()).predict(X), rtol=0, atol=1e-9)
+    assert NamedRows.seen and all(names is None for names in NamedRows.seen)
+    with pytest.raises(ValueError, match="`NamedRows` reads `sample_ids` in its `fit`"):
+        run_pipeline(RECORD, [model(NamedRows())], host=SklearnHost())
+    for place in (lambda model: model, in_pipelines):  # They bring the numbers.
+        NamedRows.seen.clear()
+        run_pipeline(record, [place(NamedRows())], host=SklearnHost())
+        assert NamedRows.seen and all(names for names in NamedRows.seen)
+
+
+def test_a_model_receives_the_groups_that_its_splitter_does_not_read():
+    record = with_lots()
+    del record["dataset"]["metadata"]
+    record["fold_ids"] = [None] * 14
+    MayRead.seen.clear()
+    result, plain = (run_pipeline(record, [{"split": KFold(3)}, {"model": model}], host=SklearnHost()) for model in (MayRead(), Ridge()))
+    np.testing.assert_array_equal(held_out(result), held_out(plain))
+    lots = [f"lot {lot}" for lot in LOTS[:12]]
+    folds = [[lots[row] for row in train] for train, _ in KFold(3).split(X)]
+    given = [list(groups) for groups in MayRead.seen[::2]]
+    assert sorted(given) == sorted([*folds, lots])
+
+
+@pytest.mark.parametrize("column", ["sample_id", "batch"])
+def test_a_column_with_the_names_of_the_rows_is_metadata_as_any_other(column):
+    """An inherited `fit_transform` calls `transform` without the metadata, so the fit is refused."""
+    record = copy.deepcopy(RECORD)
+    record["dataset"]["metadata"] = {column: record["dataset"]["sample_ids"]}
+    with pytest.raises(ValueError, match="`Inherits` reads `metadata` in its `transform`, and `Pipeline` does not"):
+        run_pipeline(record, [make_pipeline(Inherits(), Ridge())], host=SklearnHost())
+
+
+def test_a_model_of_the_user_keeps_its_requests():
+    """`call_rows` renames the arguments for one call, also when the model stops on it."""
+    rows = {"groups": [f"lot {lot}" for lot in LOTS[:12]], "metadata": {"lot": LOTS[:12].tolist()}}
+    with config_context(enable_metadata_routing=True):
+        plain = make_pipeline(FunctionTransformer(), Labelled())
+        for model in (plain, make_pipeline(FunctionTransformer(), Labelled().set_predict_request(groups=True, metadata=True))):
+            model[-1].model_ = Ridge().fit(X, Y)
+            before = pickle.dumps(model)
+            SklearnHost.call_rows(model, "predict", [X], rows)
+            assert pickle.dumps(model) == before
+            with pytest.raises(AssertionError):  # The groups differ from the lots of the metadata.
+                SklearnHost.call_rows(model, "predict", [X], {**rows, "groups": ["lot 9"] * 12})
+            assert pickle.dumps(model) == before
 
 
 def test_a_search_receives_the_groups_and_its_folds_of_rows_have_a_warning():

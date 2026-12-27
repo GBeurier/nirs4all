@@ -940,7 +940,6 @@ impl NodeMethod {
             &task.node_plan.node_id,
             role,
             catalog,
-            !matches!(task.phase, Phase::FitCv | Phase::Refit),
         )
         .and_then(|mut method| {
             let params = &task.node_plan.params;
@@ -957,14 +956,11 @@ impl NodeMethod {
         })
     }
 
-    /// A `saved` model may name a parameter that Methods has removed since: its state holds the
-    /// values, so the name is left out. A fit refuses it.
     fn from_params(
         params: &BTreeMap<String, serde_json::Value>,
         node_id: &dag_ml_core::NodeId,
         role: N4mRole,
         catalog: &NativeCatalog,
-        saved: bool,
     ) -> Result<Self> {
         let invalid = |reason: String| {
             DagMlError::RuntimeValidation(format!(
@@ -1034,7 +1030,7 @@ impl NodeMethod {
         let combined = others
             .iter()
             .flat_map(|others| &others.filters)
-            .map(|other| Self::from_params(&other.params, node_id, role, catalog, saved))
+            .map(|other| Self::from_params(&other.params, node_id, role, catalog))
             .collect::<Result<Vec<_>>>()?;
         let mut typed = Vec::new();
         for (name, value) in params {
@@ -1049,15 +1045,9 @@ impl NodeMethod {
             {
                 continue;
             }
-            let param = match info.param(name) {
-                Some(param) => param,
-                None if saved => continue,
-                None => {
-                    return Err(invalid(format!(
-                        "sets unknown parameter `{name}` of `{method_id}`"
-                    )))
-                }
-            };
+            let param = info.param(name).ok_or_else(|| {
+                invalid(format!("sets unknown parameter `{name}` of `{method_id}`"))
+            })?;
             let value = param
                 .native_type()
                 .and_then(|param_type| param_value(param_type, value))
@@ -1499,7 +1489,7 @@ impl StepAugmenter {
             params.remove(SAMPLE_AUGMENTATION_PARAM);
             let node = &task.node_plan.node_id;
             let role = N4mRole::Transformer;
-            let method = NodeMethod::from_params(&params, node, role, catalog, false)?;
+            let method = NodeMethod::from_params(&params, node, role, catalog)?;
             return Ok(Self {
                 declared: FitDeclarations::parse(&info, &params)?,
                 info,
@@ -1763,7 +1753,7 @@ impl MethodsEstimatorController {
             };
             let catalog = &self.shared.catalog;
             let node = dag_ml_core::NodeId::new(task.split_id.clone())?;
-            let mut method = NodeMethod::from_params(&step.params, &node, role, catalog, false)?;
+            let mut method = NodeMethod::from_params(&step.params, &node, role, catalog)?;
             let scope = HostTask {
                 node_id: task.split_id.clone(),
                 phase: Phase::Plan.as_str().into(),
@@ -3425,13 +3415,8 @@ impl RuntimeController for MethodsEstimatorController {
             return Ok(false);
         }
         // Archives of saved models are checked here too.
-        let method = NodeMethod::from_params(
-            &node.params,
-            &node.node_id,
-            self.role,
-            &self.shared.catalog,
-            true,
-        )?;
+        let method =
+            NodeMethod::from_params(&node.params, &node.node_id, self.role, &self.shared.catalog)?;
         // A host transform receives the target when there is one, as in the folds.
         let hosted = method.info.kind.as_deref() == Some(HOST_METHOD_KIND);
         let supervised = method.filters().any(NodeMethod::supervised);
@@ -3561,37 +3546,6 @@ mod tests {
         ] {
             assert_eq!(code(kind), "runtime_validation", "{kind:?}");
         }
-    }
-
-    #[test]
-    fn only_a_saved_model_may_name_a_parameter_that_methods_removed() {
-        let catalog = NativeCatalog::live().unwrap();
-        // `scale_x` left `aom_pls` in Methods 1.11: it never had an effect.
-        let params = serde_json::from_value(json!({
-            "method_id": "aom_pop.aom_pls", "max_components": 2, "scale_x": false,
-        }))
-        .unwrap();
-        let read = |saved| {
-            NodeMethod::from_params(
-                &params,
-                &NodeId::new("model:pls").unwrap(),
-                N4mRole::Regressor,
-                &catalog,
-                saved,
-            )
-        };
-        let names: Vec<_> = read(true)
-            .unwrap()
-            .params
-            .into_iter()
-            .map(|(name, _)| name)
-            .collect();
-        assert_eq!(names, ["max_components"]);
-        let refusal = read(false).err().unwrap().to_string();
-        assert!(
-            refusal.contains("sets unknown parameter `scale_x`"),
-            "{refusal}"
-        );
     }
 
     #[test]
@@ -7882,7 +7836,6 @@ pub fn preflight_methods_feature_graph_for(
             &dag_ml_core::NodeId::new("portable:preflight")?,
             role,
             catalog,
-            false,
         )
         .map_err(|e| invalid(e.to_string()))?;
         node.estimator(context)

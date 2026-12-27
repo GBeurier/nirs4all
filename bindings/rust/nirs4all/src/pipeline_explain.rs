@@ -158,6 +158,7 @@ impl Model<'_> {
         let repeated = |(name, value): (&String, &Value)| (name.clone(), json!(vec![value; count]));
         let rows = NewRows {
             sample_ids: (0..count).map(|row| format!("explain:{row}")).collect(),
+            numbered_rows: true,
             units: None,
             groups: None,
             x,

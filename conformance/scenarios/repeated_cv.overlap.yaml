@@ -15,8 +15,3 @@ expect:
   outcome:
     refused:
       default: "has train/validation overlap at sample"
-hosts:
-  rust:
-    pending:
-      refused: "the Rust SDK has no public function for a model of the host"
-      gap: "The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.overlap_refused)"

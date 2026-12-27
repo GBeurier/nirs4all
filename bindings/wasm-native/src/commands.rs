@@ -96,9 +96,10 @@ fn execute(
     let library = Path::new("wasm");
     let open = |bytes: Vec<u8>| open_owned_n4a_bytes(bytes.into_boxed_slice(), budget);
     if command == "model-file" {
-        let file = open(archive.ok_or("model-file reads the bytes of a file")?).ok();
-        let kind = file.and_then(|file| ModelFile::of(file.manifest()));
-        return Ok((json!({"kind": kind.map(ModelFile::name)}).to_string(), None));
+        let file = open(archive.ok_or("model-file reads the bytes of a file")?)
+            .map_err(|error| text(error.for_file("This file")))?;
+        let kind = ModelFile::kind(file.manifest(), "This file").map_err(text)?;
+        return Ok((json!({"kind": kind}).to_string(), None));
     }
     if command == "chart" {
         let format = if source.is_empty() {
@@ -218,12 +219,12 @@ fn execute(
         }
         "conformal-predictions" => match archive {
             Some(archive) => {
-                let asked: ConformalRequest = serde_json::from_value(input).map_err(text)?;
-                match (asked.options, asked.calibration) {
+                let mut asked: ConformalRequest = serde_json::from_value(input).map_err(text)?;
+                match (asked.options.take(), asked.calibration.take()) {
                     (Some(options), None) => {
                         return calibrated(&archive, &asked.rows, options, budget)
                     }
-                    (None, None) => PredictionCalibration::of_file(&archive)?.apply(&asked.rows)?,
+                    (None, None) => asked.apply(PredictionCalibration::of_file(&archive)?)?,
                     _ => {
                         return Err(
                             "with the bytes of a file, give rows with options, or rows alone"

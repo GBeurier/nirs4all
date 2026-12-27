@@ -325,8 +325,7 @@ fn unnamed(mut data: Value) -> Value {
     data
 }
 
-/// A model of release 1.10 does not say which of its names nobody gave: one that the new rows have
-/// too is the same sample, and other names never prove that the model has not seen the rows.
+/// Without the list of unnamed rows, only a shared name proves that the model has seen a sample.
 #[test]
 fn a_model_without_the_mark_never_says_that_it_has_not_seen_the_rows() {
     use crate::pipeline_uncertainty::known_samples;
@@ -346,7 +345,8 @@ fn a_model_without_the_mark_never_says_that_it_has_not_seen_the_rows() {
 /// sample everywhere when the user wrote it.
 #[test]
 fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
-    use crate::conformal_rows::{calibrate_container, PredictionCalibration};
+    use crate::conformal_rows::{calibrate_container, conformal_request, PredictionCalibration};
+    use crate::n4a_owner_native::predict_rows;
     use crate::pipeline_robustness::robustness_pipeline;
     use crate::pipeline_uncertainty::conformal_pipeline;
     use crate::pipeline_uncertainty::ModelCalibration;
@@ -434,6 +434,21 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
             .unwrap_err()
             .contains("were used to calibrate"));
         assert_eq!(apply(&third).is_err(), third.get("numbered_rows").is_none());
+        // The answer of a prediction tells its rows apart too, of the run and of its file.
+        for rows in [&asked_rows, &third, &unnamed(third.clone())] {
+            let mut asked = json!({"dataset": rows});
+            let of_file = predict_rows(&archive, &asked, &library(), "run:file").unwrap();
+            asked["model"] = model.clone();
+            let of_run = predict_pipeline(&asked, &library(), "run").unwrap();
+            for answer in [of_file, of_run] {
+                let block = &answer["outputs"][0]["predictions"][0];
+                let rows = json!({"sample_ids": block["sample_ids"], "predictions": block["values"],
+                    "row_identity": answer["row_identity"]});
+                let request = json!({"rows": rows, "calibration": made}).to_string();
+                let reused = conformal_request(&request).is_err();
+                assert_eq!(reused, apply(&asked["dataset"]).is_err());
+            }
+        }
         audit["scenarios"] = json!([{"kind": "spectral_offset", "severity": 0.1}]);
         let refit = {
             let mut refit = audit.clone();
@@ -636,4 +651,30 @@ fn the_rows_left_out_of_a_record_keep_their_numbers_and_empty_groups_make_a_bloc
         let named = rows.map(|row| names[(row.as_u64().unwrap() as usize - 1) / 2].clone());
         assert_eq!(row["sample_ids"], named.collect::<Value>());
     }
+}
+
+#[test]
+fn names_given_after_a_matrix_prediction_are_names() {
+    use crate::conformal_rows::{conformal_request, RowIdentity};
+    let names = json!(["predict:1", "predict:2", "predict:3"]);
+    let mut rows = json!({"sample_ids": names, "predictions": [[1.], [2.], [3.]], "truth": [[1.], [2.], [3.]]});
+    let request = json!({"rows": rows, "options": {"coverages": [0.5]}});
+    let calibration = conformal_request(&request.to_string()).unwrap();
+    rows["row_identity"] = json!(RowIdentity::of_new_rows(&json!({}), 3));
+    let mut request = json!({"rows": rows, "calibration": calibration});
+    conformal_request(&request.to_string()).unwrap();
+    request["given_ids"] = names;
+    let error = conformal_request(&request.to_string()).unwrap_err();
+    assert!(
+        error.contains("3 samples or units were used to calibrate"),
+        "{error}"
+    );
+    request["given_ids"] = json!(["a", "b", "c"]);
+    let answer = conformal_request(&request.to_string()).unwrap();
+    assert_eq!(answer["sample_ids"], request["given_ids"]);
+    assert_eq!(answer["row_identity"]["numbered_rows"], json!([]));
+    request["rows"]["row_identity"] = answer["row_identity"].clone();
+    assert!(conformal_request(&request.to_string())
+        .unwrap_err()
+        .contains("sample_ids must match"));
 }

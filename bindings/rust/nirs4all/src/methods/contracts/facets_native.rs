@@ -943,11 +943,9 @@ mod legacy_semantics_tests {
         let original = &package.execution_bundle.refit_artifacts[0];
         let bytes = &package.execution_bundle.raw_artifact_payloads[&original.artifact.id];
         role_payload::validate_role_payload(original, bytes).unwrap();
-        let mut r_native = original.clone();
-        r_native.artifact.plugin = Some("dagml.methods.r.regression".into());
-        role_payload::validate_role_payload(&r_native, bytes).unwrap();
-        r_native.artifact.plugin = Some("dagml.methods.unknown.regression".into());
-        assert!(role_payload::validate_role_payload(&r_native, bytes).is_err());
+        let mut unknown = original.clone();
+        unknown.artifact.plugin = Some("dagml.methods.unknown.regression".into());
+        assert!(role_payload::validate_role_payload(&unknown, bytes).is_err());
         let mut untrusted = original.clone();
         untrusted.artifact.plugin_version = Some("999.0.0".into());
         assert!(role_payload::validate_role_payload(&untrusted, bytes).is_err());
@@ -989,35 +987,6 @@ mod legacy_semantics_tests {
         record.artifact.content_fingerprint = Some(raw);
         record.artifact.size_bytes = Some(modified.len() as u64);
         assert!(role_payload::validate_role_payload(&record, &modified).is_err());
-    }
-
-    #[test]
-    fn octave_role_plugin_requires_both_exact_controller_owners() {
-        let (_, package) = role_transport_fixture(false);
-        let original = &package.execution_bundle.refit_artifacts[0];
-        let bytes = &package.execution_bundle.raw_artifact_payloads[&original.artifact.id];
-        let mut octave = original.clone();
-        octave.artifact.plugin = Some("dagml.methods.octave.regression".into());
-        assert!(role_payload::validate_role_payload(&octave, bytes).is_err());
-        octave.artifact.controller_id =
-            dag_ml_core::ControllerId::new("controller:methods.octave.regression").unwrap();
-        assert!(role_payload::validate_role_payload(&octave, bytes).is_err());
-        octave.controller_id = octave.artifact.controller_id.clone();
-        role_payload::validate_role_payload(&octave, bytes).unwrap();
-        let mut foreign_artifact = octave.clone();
-        foreign_artifact.artifact.controller_id = original.artifact.controller_id.clone();
-        assert!(role_payload::validate_role_payload(&foreign_artifact, bytes).is_err());
-        for plugin in [
-            "dagml.methods.octave.regression.v2",
-            "dagml.methods.octave.unknown",
-        ] {
-            let mut unknown = octave.clone();
-            unknown.artifact.plugin = Some(plugin.into());
-            assert!(role_payload::validate_role_payload(&unknown, bytes).is_err());
-        }
-        let mut wrong_version = octave;
-        wrong_version.artifact.plugin_version = Some("1.0.1".into());
-        assert!(role_payload::validate_role_payload(&wrong_version, bytes).is_err());
     }
 
     #[test]

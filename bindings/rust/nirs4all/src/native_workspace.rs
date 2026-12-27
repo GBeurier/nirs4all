@@ -26,10 +26,6 @@ use std::path::{Path, PathBuf};
 pub(crate) const SCHEMA: &str = "nirs4all.native-workspace.v1";
 pub(crate) const CATALOG: &str = "catalog.sqlite";
 const WORKSPACE_TABLE: &str = "CREATE TABLE workspace(id TEXT PRIMARY KEY, project TEXT NOT NULL)";
-const SINGLE_ENTRY_TABLE: &str = "CREATE TABLE entries(
-            revision INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
-            metadata TEXT NOT NULL
-         )";
 // One public revision names one committed publication. A run and its
 // companion record have distinct kinds but become visible together.
 const ENTRIES_TABLE: &str = "CREATE TABLE entries(
@@ -37,23 +33,17 @@ const ENTRIES_TABLE: &str = "CREATE TABLE entries(
             metadata TEXT NOT NULL, PRIMARY KEY(revision, kind)
          )";
 
-fn catalog_layout(db: &Connection) -> Result<i64> {
+fn catalog_layout(db: &Connection) -> Result<()> {
     match db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? {
-        version @ (1 | 2) => Ok(version),
+        2 => Ok(()),
+        1 => Err(old_workspace(db.path().unwrap_or(CATALOG))),
         version => Err(later("unsupported_workspace_version", version)),
     }
 }
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn later(code: &str, what: impl std::fmt::Display) -> Box<dyn std::error::Error> {
-    let what = what.to_string();
-    // The only published name that this version no longer reads.
-    let version = if what.contains("nirs4all.experiment.v1") {
-        "an earlier"
-    } else {
-        "a later"
-    };
-    format!("{code}: {what} comes from {version} version of nirs4all").into()
+    format!("{code}: {what} comes from a later version of nirs4all").into()
 }
 
 #[derive(Deserialize)]
@@ -362,14 +352,18 @@ pub(crate) fn refuse_old_workspace(root: &Path) -> Result<()> {
         || store("store.duckdb")
         || pipelines.any(|pipeline| pipeline.path().join("manifest.yaml").is_file());
     if old {
-        return Err(
-            "nirs4all 1.10 or an earlier version wrote it, and this version cannot read \
-                    it. To read its scores or export its models to .n4a, use that version. For \
-                    new runs, rename this folder or give another one"
-                .into(),
-        );
+        return Err(old_workspace(root.display()));
     }
     Ok(())
+}
+
+fn old_workspace(path: impl std::fmt::Display) -> Box<dyn std::error::Error> {
+    format!(
+        "`{path}`: nirs4all 1.10 or an earlier version wrote it, and this version cannot read \
+             it. To read its scores or export its models to .n4a, use that version. For \
+             new runs, rename this folder or give another one"
+    )
+    .into()
 }
 
 fn create(root: &Path, project: &str, allow_existing_directory: bool) -> Result<()> {
@@ -911,6 +905,9 @@ fn list(db: &Connection) -> Result<Catalog> {
         match row.get::<_, String>(0)?.as_str() {
             "dataset" => datasets.push(value),
             "recipe" => recipes.push(value),
+            "run" if value["profile"] == "nirs4all.experiment.v1" => {
+                return Err(old_workspace(db.path().unwrap_or(CATALOG)));
+            }
             "run" => {
                 if is_experiment(&value).is_err() {
                     let (id, profile) = (&value["run_id"], &value["profile"]);
@@ -1468,7 +1465,8 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
                 (Some(dataset), None, None, None) => experiment::Rows::Dataset(dataset),
                 (None, Some(x), ids, metadata) => {
                     use crate::pipeline_workflow::dsl_sources::names_of_new_rows;
-                    let ids = names_of_new_rows(&json!(ids), x.len());
+                    let given = json!({"sample_ids": ids, "metadata": metadata});
+                    let ids = names_of_new_rows(&given, x.len());
                     experiment::Rows::Matrix(x, Vec::deserialize(ids)?, metadata)
                 }
                 _ => return Err("give `dataset`, or `x` with `sample_ids` and `metadata`".into()),
@@ -1597,6 +1595,9 @@ mod tests {
         // The `sqlite3` command leaves an empty file, which holds no run.
         fs::write(root.join("store.sqlite"), "")?;
         execute(root, &create, None)?;
+        Connection::open(root.join(CATALOG))?.execute_batch("PRAGMA user_version=1")?;
+        let refused = execute(root, &list, None).unwrap_err().to_string();
+        assert!(refused.contains("an earlier version wrote it"), "{refused}");
         Ok(())
     }
 

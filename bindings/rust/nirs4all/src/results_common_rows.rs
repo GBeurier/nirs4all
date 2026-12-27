@@ -23,6 +23,33 @@ pub(super) fn known(row: &NativePredictionRow) -> impl Iterator<Item = Known<'_>
     })
 }
 
+/// Whether a row has the names of its samples. A view that was read without arrays has none.
+pub(super) fn has_samples(row: &NativePredictionRow) -> bool {
+    row.arrays_present && row.sample_ids.as_ref().is_some_and(|ids| !ids.is_empty())
+}
+
+/// The refusal of what needs the arrays of rows that were read without them.
+pub(super) fn needs_arrays(what: &str) -> String {
+    format!("{what} needs the predictions: read the results with their arrays")
+}
+
+/// What to tell of these rows when an error ranks them and they are of several datasets, whose
+/// targets have their own units.
+pub(super) fn mixed_datasets<'a>(
+    rows: impl Iterator<Item = &'a NativePredictionRow>,
+    metric: &str,
+) -> Option<String> {
+    let known = describe_score_metric(metric)?;
+    let datasets = rows.map(|row| &row.dataset).collect::<BTreeSet<_>>().len();
+    (datasets > 1 && known.objective == Some(MetricObjective::Minimize)).then(|| {
+        format!(
+            "this ranking mixes {datasets} datasets, whose errors ({}) are not comparable: rank \
+             inside each one, by `top` with `group_by` `dataset`",
+            known.canonical_name
+        )
+    })
+}
+
 /// The rows of one ranking: their order can come from other scores than those that a reader sees.
 #[derive(Default)]
 pub(super) struct Compared<'a> {
@@ -34,8 +61,13 @@ pub(super) struct Compared<'a> {
     common: Vec<Option<Rc<BTreeSet<&'a String>>>>,
     /// For each row, whether its recipe leaves the comparison.
     pub(super) left_out: Vec<bool>,
-    pub(super) warning: Option<String>,
-    pub(super) notice: Option<String>,
+    /// For each row, whether its validation score is that of rows which the dataset keeps for the
+    /// validation. It ranks after the scores of folds, on other rows.
+    pub(super) held: Vec<bool>,
+    /// Whether the scores on common rows give the order.
+    pub(super) on_common_rows: bool,
+    warning: Option<String>,
+    notice: Option<String>,
     /// Why the scores do not compare at all.
     pub(super) other_targets: Option<String>,
 }
@@ -47,29 +79,30 @@ struct Recipe<'a> {
     rows: Vec<&'a NativePredictionRow>,
 }
 
-impl Recipe<'_> {
+impl<'a> Recipe<'a> {
     fn has_samples(&self) -> bool {
-        let named = |row: &&NativePredictionRow| {
-            row.arrays_present && row.sample_ids.as_ref().is_some_and(|ids| !ids.is_empty())
-        };
-        self.rows.iter().all(named)
+        self.rows.iter().all(|row| has_samples(row))
+    }
+
+    /// The fingerprints of its rows, which a view without arrays has in the place of the samples.
+    fn fingerprints(&self) -> BTreeSet<Option<&'a String>> {
+        let rows = self.rows.iter();
+        rows.map(|row| row.scored_rows.as_ref()).collect()
     }
 }
 
-/// Whether recipes without their samples predict other rows: a run says it of its variants, and
-/// two runs differ when their numbers of rows do.
-fn known_to_differ(recipes: &[Recipe<'_>]) -> bool {
-    let mut runs = BTreeMap::<_, i64>::new();
-    for Recipe { found, rows, .. } in recipes {
-        let count = runs.entry(std::ptr::from_ref(found.0)).or_default();
-        let own = rows.iter().filter_map(|row| row.y_pred_shape.first());
-        *count = own.copied().fold(*count, i64::max);
-    }
-    let missed = |Recipe { found, .. }: &Recipe<'_>| {
-        let run = &found.0.manifest["run"];
-        run[UNPREDICTED_ROWS].as_u64() > Some(0) || run[UNCOMPARED_ROWS] == true
-    };
-    recipes.iter().any(missed) || runs.into_values().collect::<BTreeSet<_>>().len() > 1
+/// Whether recipes without their samples can count other rows. A model read from its archive has
+/// no fingerprint: nobody knows the rows of two of them, and a run says it of its variants.
+fn can_differ(recipes: &[Recipe<'_>]) -> bool {
+    let predicted = recipes.iter().filter(|recipe| !recipe.rows.is_empty());
+    let rows = predicted.map(Recipe::fingerprints).collect::<BTreeSet<_>>();
+    let run = recipes[0].found.0;
+    let one_run = recipes
+        .iter()
+        .all(|recipe| std::ptr::eq(recipe.found.0, run));
+    let run = &run.manifest["run"];
+    let missed = run[UNPREDICTED_ROWS].as_u64() > Some(0) || run[UNCOMPARED_ROWS] == true;
+    rows.len() > 1 || rows.iter().flatten().any(Option::is_none) && (missed || !one_run)
 }
 
 impl<'a> Compared<'a> {
@@ -84,6 +117,10 @@ impl<'a> Compared<'a> {
             partition: partition.into(),
             common: vec![None; rows.len()],
             left_out: vec![false; rows.len()],
+            held: rows
+                .iter()
+                .map(|(view, _)| partition == "val" && held_out(view))
+                .collect(),
             ..Self::default()
         };
         // The rows with these scores in each run: the averages over the folds, or the final models.
@@ -132,22 +169,25 @@ impl<'a> Compared<'a> {
         let kept = compared.scored.iter().zip(&compared.left_out);
         let kept = kept.filter_map(|(found, left_out)| found.filter(|_| !left_out));
         compared.other_targets = incomparable(&kept.collect::<Vec<_>>());
+        let apart = compared.other_rows(rows);
+        let notice = compared.other_targets.clone().or(apart);
+        compared.notice = notice.or(compared.notice);
         Ok(compared)
     }
 
     fn keep_common_rows(&mut self, recipes: Vec<Recipe<'a>>) -> Result<(), String> {
         let mut groups = BTreeMap::<_, Vec<_>>::new();
         for recipe in recipes {
-            let (view, row) = recipe.found;
             // Rows held out for the validation are no training rows of folds.
-            let held = self.partition == "val" && held_out(view);
-            groups.entry((&row.dataset, held)).or_default().push(recipe);
+            let held = self.held[recipe.places[0]];
+            let group = groups.entry((&recipe.found.1.dataset, held));
+            group.or_default().push(recipe);
         }
         let (mut absent, mut told) = (BTreeSet::new(), BTreeSet::new());
         for recipes in groups.into_values().filter(|recipes| recipes.len() > 1) {
             if !recipes.iter().all(Recipe::has_samples) {
-                if known_to_differ(&recipes) {
-                    return Err("the recipes do not predict the same rows, so their order needs the predictions: read the results with their arrays".into());
+                if can_differ(&recipes) {
+                    return Err(needs_arrays("nothing says that the recipes predict the same rows with the same true values, so their order"));
                 }
                 continue;
             }
@@ -203,8 +243,43 @@ impl<'a> Compared<'a> {
         }
         let absent = Vec::from_iter(absent);
         self.warning = (!absent.is_empty()).then(|| format!("Not ranked: {}", absent.join("; ")));
+        self.on_common_rows = !told.is_empty();
         self.notice = told.into_iter().reduce(|all, one| format!("{all}. {one}"));
         Ok(())
+    }
+
+    /// What to tell when recipes with folds and recipes without them are ranked by scores of
+    /// different rows.
+    fn other_rows(&self, rows: &[Found<'_>]) -> Option<String> {
+        let list = |held: bool| {
+            let rows = rows.iter().enumerate();
+            let rows = rows.filter(|(at, _)| !self.left_out[*at] && self.held[*at] == held);
+            let named = rows
+                .map(|(_, found)| named(*found))
+                .collect::<BTreeSet<_>>();
+            Vec::from_iter(named).join(", ")
+        };
+        let (held, folds) = (list(true), list(false));
+        (!held.is_empty() && !folds.is_empty()).then(|| {
+            format!(
+                "the scores of these recipes come from different rows and do not compare: {folds} \
+                 were scored by cross-validation on the training rows, and {held} on the rows of the \
+                 partition `val`. The recipes with folds rank first; to compare all of them, give \
+                 every recipe a splitter"
+            )
+        })
+    }
+
+    /// Say in a ranked line what limits the ranking: first `mixed`, see [`mixed_datasets`].
+    pub(super) fn tell(&self, line: &mut Value, mixed: Option<&String>) {
+        for (name, text) in [
+            ("rank_notice", mixed.or(self.notice.as_ref())),
+            ("rank_warning", self.warning.as_ref()),
+        ] {
+            if let Some(text) = text {
+                line[name] = json!(text);
+            }
+        }
     }
 
     /// The score that ranks `row`, which is at `place`.

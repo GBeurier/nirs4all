@@ -12,9 +12,9 @@ if strcmpi(suffix, '.json')
     return
 end
 answer = nirs4all.internal.call('model-file', struct('archive', path));
-switch char(answer.kind)
-    case 'run', model = nirs4all.internal.Model('run', nirs4all.internal.call('pipeline-load', struct('archive', path)));
-    case 'fit', model = nirs4all.internal.Model('fit', path);
-    otherwise, error('nirs4all:Argument', '%s holds no model of a run: nirs4all.inspectN4a lists what a .n4a file has', path);
+if strcmp(answer.kind, 'run')
+    model = nirs4all.internal.Model('run', nirs4all.internal.call('pipeline-load', struct('archive', path)));
+else
+    model = nirs4all.internal.Model('fit', path);
 end
 end

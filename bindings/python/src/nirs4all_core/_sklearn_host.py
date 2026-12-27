@@ -223,12 +223,14 @@ class SklearnHost:
         """Call `action` of an operator, with the arguments on the rows that it and the operators inside it name.
 
         `rows` can have ``sample_weight``, ``sample_ids``, ``groups`` and ``metadata``, whose columns become one mapping for
-        each row. scikit-learn routes them to the operators inside another one. When it cannot, the call is refused.
+        each row. scikit-learn routes them to the operators inside another one. When it cannot, the call is refused. With
+        ``numbered_rows``, nobody gave the ``sample_ids``: an operator that they cannot reach goes without them.
         """
         import numpy as np
 
         known = {"sample_ids": rows.get("sample_ids"), "groups": rows.get("group_names") or rows.get("groups"), "metadata": rows.get("metadata")}
         known = {name: item for name, item in known.items() if item}
+        chosen = known.keys() - ({"sample_ids"} if rows.get("numbered_rows") else set())
 
         def value(name: str) -> Any:
             if name == "metadata":
@@ -239,32 +241,37 @@ class SklearnHost:
         weights = rows.get("sample_weight") if fits else None
         weighted = {} if weights is None else _weighted(operator, np.asarray(weights))
         given = {name: value(name) for name in known if _names(operator, action, name)}
-        told = _told(known)
-        for name in told - given.keys() if action == "fit_transform" else ():
+        for name in chosen - given.keys() if action == "fit_transform" else ():
             if _names(operator, "fit", name) or _names(operator, "transform", name):
                 raise ValueError(f"`{type(operator).__name__}` reads `{name}`, and its own `fit_transform` does not name it: add this argument to `fit_transform`")
-        inside = [(name, *found) for name in known if not _reads(operator, name) for found in _readers(operator, name)]
+        # Each reader has its own name for an argument, which shows whether scikit-learn brings it there.
+        readers = {f"{name}__{at}": (name, *found) for name in known if not _reads(operator, name) for at, found in enumerate(_readers(operator, name))}
         grouped = _grouped(operator) if fits and "groups" not in given else None
-        if not inside and grouped is None:
+        if not readers and grouped is None:
             return getattr(operator, action)(*data, **others, **given, **dict.fromkeys(weighted, value("sample_weight") if weighted else None))
 
         from sklearn import config_context
 
-        # Each reader has its own name for an argument, which shows whether scikit-learn brings it there.
-        inside += [("sample_weight", part, ()) for path, part in weighted.items() if path != "sample_weight"]
-        readers = {f"{name}__{at}": (name, part, around) for at, (name, part, around) in enumerate(inside)}
-        with config_context(enable_metadata_routing=True):
-            for alias, (name, part, _) in readers.items():
-                for call in _ROW_CALLS:
-                    if _names(part, call, name) and hasattr(part, f"set_{call}_request"):
-                        getattr(part, f"set_{call}_request")(**{name: alias})
-            _refuse_lost(operator, action, {alias: reader for alias, reader in readers.items() if reader[0] in {*told, "sample_weight"}})
-            given |= {alias: value(readers[alias][0]) for alias in _arriving(operator, action, readers)}
-            if grouped is not None and _arriving(operator, action, ["groups"]):
-                given["groups"] = _groups(grouped, rows)
-            if "sample_weight" in weighted:
-                given["sample_weight"] = value("sample_weight")
-            return getattr(operator, action)(*data, **others, **given)
+        readers |= {f"sample_weight__{at}": ("sample_weight", part, ()) for at, (path, part) in enumerate(weighted.items()) if path != "sample_weight"}
+        requests = [(part, vars(part).get("_metadata_request")) for _, part, _ in readers.values()]
+        try:
+            with config_context(enable_metadata_routing=True):
+                for alias, (name, part, _) in readers.items():
+                    for call in _ROW_CALLS:
+                        if _names(part, call, name) and hasattr(part, f"set_{call}_request"):
+                            getattr(part, f"set_{call}_request")(**{name: alias})
+                lost = _lost_readers(operator, action, readers)
+                if refused := next((reason for alias, reason in lost.items() if readers[alias][0] in {*chosen, "sample_weight"}), None):
+                    raise ValueError(refused)
+                given |= {alias: value(readers[alias][0]) for alias in _arriving(operator, action, readers) - lost.keys()}
+                if grouped is not None and _arriving(operator, action, ["groups"]):
+                    given["groups"] = _groups(grouped, rows)
+                if "sample_weight" in weighted:
+                    given["sample_weight"] = value("sample_weight")
+                return getattr(operator, action)(*data, **others, **given)
+        finally:  # A fitted model of the user keeps its own requests.
+            for part, request in requests:
+                vars(part).pop("_metadata_request", None) if request is None else vars(part).update(_metadata_request=request)
 
     def _continued(self, made: Any, state: bytes) -> Any:
         """The operator `made`, whose fit starts from the weights of a fitted model."""
@@ -585,16 +592,9 @@ def _arriving(operator: Any, action: str, names: Any) -> set[str]:
         return set()
 
 
-def _told(known: Mapping[str, Any]) -> set[str]:
-    """The arguments on the rows that say something. Core writes the name of each row as its group and as a metadata column when the dataset has none."""
-    names = known.get("sample_ids", ())
-    columns = {"groups": [known.get("groups", ())], "metadata": known.get("metadata", {}).values()}
-    says = lambda cells: any(cell != name and not name.startswith("aug:") for cell, name in zip(cells, names, strict=False))
-    return {name for name in known if name not in columns or not names or any(map(says, columns[name]))}
-
-
-def _refuse_lost(operator: Any, action: str, readers: Mapping[str, tuple[str, Any, tuple[Any, ...]]]) -> None:
-    """Stop when an operator inside this one names an argument that this call, or a prediction after this fit, cannot bring to it."""
+def _lost_readers(operator: Any, action: str, readers: Mapping[str, tuple[str, Any, tuple[Any, ...]]]) -> dict[str, str]:
+    """The operators inside this one that name an argument which this call, or a prediction after this fit, cannot bring to them, with the reason."""
+    lost: dict[str, str] = {}
     fits = action in ("fit", "fit_transform")
     after = [call for call in ("predict", "predict_proba") if hasattr(type(operator), call)] or ["transform"]
     for call in [action, *after] if fits else [action]:
@@ -604,13 +604,16 @@ def _refuse_lost(operator: Any, action: str, readers: Mapping[str, tuple[str, An
             asked = {method for method in asked if _names(part, method, name)}
             # The `fit_transform` of scikit-learn calls `transform` without the arguments of the rows.
             skipped = call == action and fits and "transform" in asked and hasattr(part, "fit_transform") and not _has_own_fit_transform(part)
-            scorer = next((outer for outer in around if asked - {"fit"} and any(base.__name__ in _SCORE_INSIDE for base in type(outer).__mro__)), None)
+            # The folds inside a stack look for an argument under its first name, and only its last model has the new one.
+            scorer = next((outer for outer in around if (bases := {base.__name__ for base in type(outer).__mro__}) and (
+                asked - {"fit"} and bases & _SCORE_INSIDE or "_BaseStacking" in bases and outer.final_estimator not in (*around, part))), None)
             if asked and (alias not in arriving or skipped or scorer):
                 closed = next((outer for outer in around if not _routes(type(outer))), None)
                 holder, read = type(scorer or closed or (around or (operator,))[-1]).__name__, min(asked - {"fit"} or asked)
                 advice = f"or define `fit_transform` with the argument `{name}` in its class" if skipped else "and tune it with `finetune_params` in place of a search of scikit-learn"
-                raise ValueError(f"`{type(part).__name__}` reads `{name}` in its `{read}`, and `{holder}` does not give it there. "
-                                 f"Write `{type(part).__name__}` as a step of the recipe, {advice}")
+                lost.setdefault(alias, f"`{type(part).__name__}` reads `{name}` in its `{read}`, and `{holder}` does not give it there. "
+                                       f"Write `{type(part).__name__}` as a step of the recipe, {advice}")
+    return lost
 
 
 def _groups(operator: Any, rows: Mapping[str, Any]) -> Any:

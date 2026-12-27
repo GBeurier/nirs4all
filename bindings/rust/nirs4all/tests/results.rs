@@ -103,9 +103,18 @@ fn a_workspace_answers_with_the_rows_of_the_owner_and_refuses_a_changed_byte() {
         }
         assert_eq!(row["y_pred_shape"].as_array().unwrap().len(), 2);
     }
-    assert_eq!(query(false).unwrap(), expected);
+    // Each row also has the fingerprint of the rows that its scores count.
+    let bare = |mut view: Value| {
+        for row in view["predictions"].as_array_mut().unwrap() {
+            assert!(row.as_object_mut().unwrap().remove("scored_rows").is_some());
+        }
+        view
+    };
+    assert_eq!(bare(query(false).unwrap()), expected);
     let several = json!({"name": "query", "run_id": [run, run], "arrays": false});
-    assert_eq!(call(several).unwrap(), json!([expected, expected]));
+    for view in call(several).unwrap().as_array_mut().unwrap() {
+        assert_eq!(bare(view.take()), expected);
+    }
     assert!(call(json!({"name": "query", "run_id": [run, "absent"]})).is_err());
 
     let members = call(json!({"name": "list"})).unwrap()["runs"][0]["members"].clone();

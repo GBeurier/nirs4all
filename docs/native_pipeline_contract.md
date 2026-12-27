@@ -252,7 +252,11 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
   one, `calibration_data` is the same for `calibration_sample_ids`, and `test_data` is a
   dataset with test rows. They have the sources of the first dataset
   and take its bands. IO joins them to it, and the run is that of the one dataset. A row with
-  only a number gets another name, `score:s0` or `test:s0`. A name in two datasets is refused.
+  only a number gets another name, `score:s0` or `test:s0`, and `dataset:s0` in the first dataset when a new
+  row has the name `s0`. A name in two datasets is refused, and so
+  is a row that both take from one place of one dataset: `parent` of a record is `{"dataset", "rows"}`, the identity
+  of the dataset that its rows come from and their places there. A record without it is its own dataset, which IO knows by
+  its spectra and its targets.
 - A retrain searches again on the new rows, with the same seed.
 - A page searches too, and refuses `search_checkpoint`, which is a file. Each pipeline has one model:
   a stack is refused.
@@ -629,9 +633,7 @@ of its bytes, and `training_outcome` and `package` name the states by this diges
   and does not repeat their bytes.
 
 The signatures of the outcome and of the package cover the digest and the size of each state, and
-Core checks the bytes against them when it reads a record. Records of version 1 of the schemas
-`nirs4all.native-pipeline.v1` and `nirs4all.native-stack.v1`, which release 1.10 wrote, have their
-states as lists of numbers, and are still read.
+Core checks the bytes against them when it reads a record.
 
 ## Several recipes and several datasets
 
@@ -685,22 +687,26 @@ is the average over the folds, or the final model when `partition` is `test`. `m
 selection metric by default. A score on all common samples together can differ from the mean of
 the scores of the folds. The answer has no confidence interval.
 
-Errors on several datasets, such as an RMSE, have no common scale. `best` and `top` then add
+Errors on several datasets, such as an RMSE, have no common scale. `best`, `top`, `summary` and `report` then add
 `rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset. They also add it
-when one recipe of a list has a splitter and another one uses the declared validation rows.
+when one recipe of a list has a splitter and another one uses the declared validation rows. The recipes with a splitter
+rank first.
 
 Recipes that do not predict the same rows of the ranked partition, whatever the reason, are ranked on the rows that all
 of them predict and know the true value of, and `rank_notice` gives their number. `best`, `top`, `summary`, `report` and
 the command `workspace-best` follow this rule, and `compare` reads the common rows of its two rows. Each row then has two scores: `rank_score` counts every row that its recipe
 predicts, and `rank_score_common` counts the common rows. The second one gave the order, so a row can stand before
 another one with a better `rank_score`. The other rankings have no `rank_score_common`.
+A view that a workspace gives without arrays has in each row `scored_rows`, the fingerprint of its samples and their true
+values. Recipes with the same ones rank as with the arrays, and the others are refused: read them with their arrays. `compare` always needs the arrays.
 
 The test scores take no part in `best`. Runs with different selection metrics have no common
 ranking: give `metric`, or the `dataset` to rank.
 
 Runs on one dataset name compare when their target is the same: the same classes, the same cut points or
 none, and the same true values for the samples that they share, on the partition that ranks. A target and its reading
-as float32 are the same one, and a missing value is no other value. If not, `best` and `compare` refuse with the
+as float32 are the same one: `target_dtype` in `manifest.run` says `float32` for a user who gave such numbers. Two float64
+targets compare digit by digit, and a missing value is no other value. If not, `best` and `compare` refuse with the
 reason, and `top` and `summary` give it in `rank_notice`. A target that one run cuts and that another one reads
 as classes counts as two targets.
 
@@ -879,7 +885,11 @@ objects. The new rows of a prediction bring their own words.
   Python SDK, takes all the sources apart, by their names. A search names its parameters as
   those of any model: `model__alpha`, `transformers__image__n_components`. When the host answers
   `sources` for the operator of a step, the names of the sources that it reads, the run needs the
-  rows of these ones only, and the model predicts from them alone. After a search it needs all.
+  rows of these ones only, and the model predicts from them alone. For a search, Core asks for
+  each value of a list or of at most 8 whole numbers, and for the two ends of another range, and
+  the run needs the sources of all these answers. It needs every source when one answer names
+  none or is a refusal, and for lists of numbers. Of more than 1000 combinations, Core asks for
+  1000 at most, and for each value of the parameters that they leave out, numbers first.
 - A source of series of different lengths (`source_kind: ragged_series`) is read by
   `n4m:utilities.ragged_summary`, as the first step of the recipe or of the list of this source. It
   gives one row for each series: the statistics of each channel, and the number of observations.
@@ -1181,7 +1191,7 @@ In JavaScript it is `model.explain(X, { explain: { group_width: 10 } })`, in Oct
 
 Dependent origins and groups require explicitly declared folds, as `fold_ids` or as a list. Native IO/DAG validate identity and reject group or origin overlap. Prediction provides explicit fresh sample IDs and executes PREDICT from captured N4ME states without fitting.
 
-Export writes an atomic, non-overwriting JSON file. Its schema is `nirs4all.native-pipeline.v1`, version 1, containing exact config, native TrainingOutcome and portable Package V2. The config is checked against signed campaign recipe metadata; package fingerprints, refit artifact families and outcome links are native-validated before load/export/predict. R, Node and MATLAB preserve package JSON bytes so uint64 fingerprints are never rounded through host JSON numbers. This envelope has its own JSON transport; generic Archive V2/V3 export is a separate qualification profile.
+Export writes an atomic, non-overwriting JSON file. Its schema is `nirs4all.native-pipeline.v1`, version 2, containing the config, native TrainingOutcome, portable Package V2 and fitted states. The config is checked against signed campaign recipe metadata; package fingerprints, refit artifact families and outcome links are native-validated before load/export/predict. R, Node and MATLAB preserve package JSON bytes so uint64 fingerprints are never rounded through host JSON numbers. This envelope has its own JSON transport; generic Archive V2/V3 export is a separate qualification profile.
 
 The Node API currently requires a native CLI host; it refuses browser execution. Python, R and MATLAB bindings contain no numerical learning implementation. Arbitrary SDK Python estimators and arbitrary DL weights are outside this contract.
 

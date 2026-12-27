@@ -6,8 +6,9 @@ use super::*;
 use crate::methods::host::{
     host_session, operator_params, Host, HostAction, HostAnswer, HostCall, HostError, HostRows,
     HostTask, ReceivedSeed, HOST_ESTIMATOR_ARTIFACT_KIND, HOST_METHOD_KIND, HOST_SEED_PARAM,
-    WATCHED_TRAINING,
+    LABELLED_ROWS, WATCHED_TRAINING,
 };
+use crate::methods::NotGiven;
 
 /// Whether an artifact holds the state of an estimator, native or of a host.
 pub(crate) fn is_estimator_artifact(artifact: &ArtifactRef) -> bool {
@@ -52,7 +53,7 @@ pub(super) struct HostNode {
     seeded: AtomicBool,
     /// What the columns of its rows are, when they are not one matrix.
     pub(super) read: OnceLock<Layout>,
-    /// Where the groups and the metadata of its rows are, when its predictions read them.
+    /// Where the names, the groups and the metadata of its rows are.
     pub(super) labels: OnceLock<Layout>,
 }
 
@@ -306,10 +307,13 @@ impl HostState {
         x: &NumericMatrix,
         sample_ids: &[SampleId],
     ) -> Result<Option<NumericMatrix>> {
-        let labels = self.node.labels.get();
+        let known = self.node.labels.get();
+        let named = known.is_none_or(|layout| layout.is_given(NotGiven::NAMES, sample_ids));
+        let labels = known.filter(|_| (self.node.info.capabilities).contains(LABELLED_ROWS));
         let rows = HostRows {
             x: Some(x),
             sample_ids,
+            numbered_rows: !named,
             group_names: labels.and_then(|layout| layout.group_names(sample_ids)),
             metadata: labels.map_or_else(BTreeMap::new, |layout| layout.host_metadata(sample_ids)),
             ..HostRows::default()

@@ -317,13 +317,8 @@ refitted model on its training rows, the fold rows stand in. With a single
 split, they name only some of the training samples, so Core cannot detect an
 overlap with the others.
 
-Use Core 0.11 or later for a new project or a project containing host
-records. The private catalog layout in new projects permits a run and a
-record at the same revision. Core 0.11 also reads and writes single entries
-in the original native catalog layout. It refuses joint publication there
-with `companion_requires_joint_publication_layout`. Opening a project never
-upgrades its layout. Core 0.10 refuses the new layout and cannot produce a
-complete backup of a project containing records.
+A project can keep a run and a record at the same revision. Open a workspace of an earlier
+version with the version that wrote it. Use a new directory for new runs.
 
 ### Store standalone classification predictions
 

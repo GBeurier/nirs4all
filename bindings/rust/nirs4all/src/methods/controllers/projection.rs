@@ -3,7 +3,7 @@
 use super::*;
 use crate::methods::host::{HostRows, LABELLED_ROWS};
 use crate::methods::{
-    AxisRef, Columns, DomainMode, FitDeclarations, MethodsDatasetOperands, RowOperand,
+    AxisRef, Columns, DomainMode, FitDeclarations, MethodsDatasetOperands, NotGiven, RowOperand,
     SourceColumns,
 };
 use crate::methods_contracts::N4mManifestMethod;
@@ -822,18 +822,27 @@ impl Layout {
         };
         // The names of IO itself say nothing to an operator.
         let metadata = self.data.metadata.iter();
-        let metadata = metadata.filter(|(name, _)| !is_reserved(name));
+        let metadata =
+            metadata.filter(|(name, _)| !is_reserved(name) && self.is_given(name, sample_ids));
         let metadata =
             metadata.filter_map(|(name, column)| Some((name.as_str(), of_rows(column)?)));
         metadata.collect()
     }
 
+    /// Whether the user gave this column of [`NotGiven`] with every one of these rows.
+    pub fn is_given(&self, column: &str, sample_ids: &[SampleId]) -> bool {
+        let rows = sample_ids.iter().map(|id| self.key(id));
+        self.data.not_given.has(column, rows)
+    }
+
     /// The groups of these rows, when each one has its own.
     pub fn group_names(&self, sample_ids: &[SampleId]) -> Option<Vec<&str>> {
-        let groups = &self.data.groups;
-        let names = sample_ids
-            .iter()
-            .map(|id| Some(self.get(groups, id).ok()?.as_str()));
+        let groups = self.data.known_groups()?;
+        if !self.is_given(NotGiven::GROUPS, sample_ids) {
+            return None;
+        }
+        let names = sample_ids.iter();
+        let names = names.map(|id| Some(self.get(groups, id).ok()?.as_str()));
         names
             .collect::<Option<Vec<_>>>()
             .filter(|names| !names.is_empty())
@@ -853,7 +862,14 @@ impl Layout {
         let groups = match (&decl.groups, split_groups) {
             _ if !method.uses("groups") => None,
             (Some(spec), _) => Some(self.codes(spec, rows, false)?),
+            _ if self.group_names(&rows.sample_ids).is_none() => None,
             (None, Some(groups)) => Some(groups.to_vec()),
+            (None, None) if !self.data.unread_groups.is_empty() => {
+                let groups = self.data.unread_groups.values().map(String::as_str);
+                let ranks = dag_ml_core::group_ranks(groups);
+                let names = self.group_names(&rows.sample_ids);
+                names.map(|names| names.iter().map(|name| ranks[name]).collect())
+            }
             (None, None) => self.codes(&RowOperand::Relations(true), rows, false).ok(),
         };
         let own = groups.is_some() && decl.groups.is_none() && split_groups.is_none();
@@ -869,6 +885,7 @@ impl Layout {
             x: Some(&rows.x),
             y: rows.y.as_ref().filter(|_| observed),
             sample_ids: &rows.sample_ids,
+            numbered_rows: !self.is_given(NotGiven::NAMES, &rows.sample_ids),
             target_names: &rows.target_names,
             groups,
             group_names: names.flatten(),

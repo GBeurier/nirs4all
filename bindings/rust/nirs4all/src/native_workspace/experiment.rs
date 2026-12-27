@@ -6,7 +6,7 @@ use super::{
 };
 use crate::n4a_owner_portable::StoredRecipe;
 use crate::results::{open_experiment_results, regular_file, RESULT_FILES, SCHEMA};
-use crate::results_read::ARRAYS;
+use crate::results_read::without_arrays;
 use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -238,12 +238,6 @@ pub(super) fn import(
     host: Option<Option<Vec<super::installation::Inventory>>>,
     expected: Option<i64>,
 ) -> Result<(i64, Value)> {
-    if companion.is_some() && super::catalog_layout(db)? == 1 {
-        return Err("companion_requires_joint_publication_layout".into());
-    }
-    if unscored.is_some() && super::catalog_layout(db)? == 1 {
-        return Err("unscored_prediction_requires_joint_publication_layout".into());
-    }
     regular_file(&source.join(INDEX))?;
     let index = fs::read(source.join(INDEX))?;
     let declared: Value = serde_json::from_slice(&index)?;
@@ -420,22 +414,20 @@ pub(super) fn admit_snapshot(
 }
 
 /// Answer with the owner's rows. Without arrays each row keeps its scores,
-/// scope and array shapes.
+/// scope and array shapes, and a fingerprint says which rows its scores count.
 pub(super) fn query(root: &Path, entry: &Value, arrays: bool, summaries: bool) -> Result<Value> {
     let mut native = native_results(root, entry)?;
     let summaries = (summaries && native.manifest.get("score_links").is_some())
         .then(|| native.linked_score_summaries())
         .transpose()?;
-    let mut rows = Vec::with_capacity(native.predictions.len());
-    for row in std::mem::take(&mut native.predictions) {
-        let mut row = serde_json::to_value(row)?;
-        if let (false, Some(fields)) = (arrays, row.as_object_mut()) {
-            fields.retain(|name, _| name != "weights" && !ARRAYS.contains(&name.as_str()));
-        }
-        rows.push(row);
-    }
+    let rows = std::mem::take(&mut native.predictions).into_iter();
+    let rows = rows.map(|row| match arrays {
+        true => serde_json::to_value(row),
+        false => without_arrays(row),
+    });
+    let rows = rows.collect::<std::result::Result<_, _>>()?;
     let mut view = serde_json::to_value(native)?;
-    view["predictions"] = rows.into();
+    view["predictions"] = rows;
     if let Some(summaries) = summaries {
         view["score_summaries"] = serde_json::to_value(summaries)?;
     }

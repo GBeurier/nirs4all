@@ -77,9 +77,12 @@ signed 64-bit integer and every number is binary64, little-endian. Matrices go r
 
 The fields of a call are `action`, `operator` (without its language), `params`, `task`
 (`node_id`, `phase`, `fold_id`, `variant_id`, `role`, `seed`), `handle` and `rows`. `rows` has the
-shapes of `x` and `y`, the `sample_ids`, and what the operator asked for: `groups`
-(numbers, with their names in `group_names` when the dataset names them), `sample_weight`, `metadata`, `axis` (the unit and the position of each column; wavelengths and
-wavenumbers are in `nm`).
+shapes of `x` and `y`, the `sample_ids` (with `numbered_rows` when some of the rows have no name: these
+are numbers), and what the operator asked for: `groups`
+(numbers, with their names in `group_names`), `sample_weight`, `metadata`, `axis` (the unit and the position of each column; wavelengths and
+wavenumbers are in `nm`). `groups` is `null` and `metadata` is empty when the dataset has none. When the
+rows come from several inputs, as with `score_data`, a call has the columns that all its rows were given.
+Only an `exclude` that reads nothing but metadata gets every column, with `null` for a row without it.
 
 | `action` | Answer |
 | --- | --- |

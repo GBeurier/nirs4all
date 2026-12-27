@@ -212,7 +212,8 @@ fn no_fold_separates_a_group_of_a_metadata_column() {
     };
     let (held, warnings) = told(json!({}), &declared);
     assert_eq!(held, rows);
-    assert!(warnings.contains("The 6 'groups' of the dataset are not used: kennard_stone"));
+    assert!(warnings
+        .contains("The 6 'groups' of the dataset are not used for the folds: kennard_stone"));
     for name in ["groups", "batch"] {
         let (held, warnings) = told(json!({"group_by": name}), &declared);
         assert_eq!((held, warnings.as_str()), (grouped.clone(), "[]"));

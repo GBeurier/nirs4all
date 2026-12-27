@@ -16,9 +16,7 @@ with an explicit reason, unless ``NIRS4ALL_REQUIRE_CORE_N4A=1`` turns the skip
 into a failure. The create and update goldens in ``expected.json`` are mandatory:
 a ``null`` (pending) value fails until the real CLI output has been recorded.
 
-The native actions read the model ``n4a_published_1_10/robust_pls.n4a``, which
-the published version 1.10 wrote. They need ``N4M_LIBRARY_PATH`` for the
-prediction and the single retrain.
+The native actions need ``N4M_LIBRARY_PATH`` to train, predict and retrain.
 """
 
 from __future__ import annotations
@@ -633,20 +631,27 @@ class N4aFileTests(unittest.TestCase):
 
 @unittest.skipUnless(NATIVE and os.environ.get("N4M_LIBRARY_PATH"), "needs nirs4all_core._native and N4M_LIBRARY_PATH")
 class N4aNativeFileTests(unittest.TestCase):
-    """A model of the version 1.10; no preparatory or duplicate fit."""
+    """File and byte access to the same fitted model."""
 
     @classmethod
     def setUpClass(cls) -> None:
-        fixture = FIXTURE.with_name("n4a_published_1_10")
-        records = json.loads((fixture / "retrained.json").read_bytes())
-        cls.archive = (fixture / "robust_pls.n4a").read_bytes()
-        cls.training_record = json.dumps(records["train"]["regression"]).encode()
-        cls.prediction_record = json.dumps(records["predict"]).encode()
+        from test_native_pipeline import recipe
+        from test_workflow_native import fixture
+
+        data = fixture()
+        cls.training_record = json.dumps(data).encode()
+        data["dataset"]["partitions"]["values"] = ["predict"] * len(data["origin_ids"])
+        data["dataset"]["partitions"]["dtype"] = "<U7"
+        cls.prediction_record = json.dumps(data).encode()
         library = Path(os.environ["N4M_LIBRARY_PATH"])
         cls.runtime = {
             "methods_library_path": str(library),
             "methods_library_sha256": hashlib.sha256(library.read_bytes()).hexdigest(),
         }
+        cls.archive = core.produce_n4a_native(
+            cls.training_record, "spectra", json.dumps(recipe()), run_id="run:file",
+            container_id="container:file", **cls.runtime,
+        )["archive_bytes"]
 
     def setUp(self) -> None:
         scratch = tempfile.TemporaryDirectory()

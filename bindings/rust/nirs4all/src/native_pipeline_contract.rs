@@ -23,25 +23,27 @@ pub(crate) fn validate_run(
 ) -> Result<(TrainingOutcome, PortablePredictorPackage), String> {
     let stack = record["schema"] == "nirs4all.native-stack.v1";
     let dsl = record["schema"] == DSL_PIPELINE_SCHEMA;
-    // Release 1.10 wrote version 1, without `states`, and had no recipe in the DSL.
-    let former = !dsl && record["schema_version"] == 1;
     let keys = [
         "schema",
         "schema_version",
         "config",
         "training_outcome",
         "package",
+        "states",
     ];
     if record.as_object().is_none_or(|o| {
         let more = ["results", "other_refits", "charts"];
         let more = more.iter().filter(|key| dsl && o.contains_key(**key));
-        let count = keys.len() + usize::from(!former) + more.count();
-        let states = former || o.get("states").is_some_and(Value::is_object);
-        o.len() != count || !states || keys.iter().any(|k| !o.contains_key(*k))
+        o.len() != keys.len() + more.count() || keys.iter().any(|k| !o.contains_key(*k))
     }) || (!stack && !dsl && record["schema"] != "nirs4all.native-pipeline.v1")
-        || !former && record["schema_version"] != RUN_RECORD_VERSION
+        || record["schema_version"] != RUN_RECORD_VERSION
     {
-        return Err("unsupported native pipeline envelope, or one of a later version".into());
+        return Err(if record["schema_version"] == 1 {
+            crate::n4a::EARLIER_MODEL
+        } else {
+            "unsupported native pipeline envelope, or one of a later version"
+        }
+        .into());
     }
     if record["package"].is_null() {
         return Err(

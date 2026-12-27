@@ -13,8 +13,8 @@ lists the public functions.
 <table class="docutils align-default">
 <thead><tr><th class="head"></th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
-<tr><td>Passes the shared scenario</td><td><strong>278</strong> of 278</td><td><strong>274</strong> of 278</td><td><strong>274</strong> of 278</td><td><strong>274</strong> of 278</td><td><strong>269</strong> of 278</td></tr>
-<tr><td>Pending scenario</td><td>0</td><td>4</td><td>4</td><td>4</td><td>9</td></tr>
+<tr><td>Passes the shared scenario</td><td><strong>279</strong> of 279</td><td><strong>279</strong> of 279</td><td><strong>279</strong> of 279</td><td><strong>279</strong> of 279</td><td><strong>279</strong> of 279</td></tr>
+<tr><td>Pending scenario</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
 <tr><td>Method cases without a refusal or defect of the SDK</td><td><strong>360</strong> of 361</td><td><strong>360</strong> of 361</td><td><strong>361</strong> of 361</td><td><strong>349</strong> of 361</td><td><strong>361</strong> of 361</td></tr>
 <tr><td>Pipeline equals the direct call</td><td>354</td><td>354</td><td>355</td><td>355</td><td>355</td></tr>
 <tr><td>Archive equals the direct call</td><td>354</td><td>354</td><td>355</td><td>343</td><td>355</td></tr>
@@ -54,71 +54,6 @@ most cases comes first. The reasons are those of the conformance files.
 
 <p>Affected: <code>models.heads.pls_cox#regressor</code></p>
 
-### Shared scenarios: `host.residual`
-
-<span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span> No entry for: Python.
-
-<div class="table-wrapper docutils container">
-<table class="docutils align-default">
-<thead><tr><th class="head">SDK (cases)</th><th class="head">Status and declared reason</th></tr></thead>
-<tbody>
-<tr><td>R (1)<br>Octave (1)<br>Node/WASM (1)<br>Rust (1)</td><td>Pending: The models are scikit-learn models, which only Python runs; native.residual.auto_gate has the Methods models</td></tr>
-<tr><td>R (1)<br>Octave (1)<br>Node/WASM (1)<br>Rust (1)</td><td>Pending: The models are scikit-learn models, which only Python runs; native.residual.no_learner_refused has the Methods models</td></tr>
-<tr><td>R (1)<br>Octave (1)<br>Node/WASM (1)<br>Rust (1)</td><td>Pending: The models are scikit-learn models, which only Python runs; native.residual.oof has the Methods models</td></tr>
-</tbody>
-</table>
-</div>
-
-<p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.residual.auto_gate.yaml">host.residual.auto_gate</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.residual.no_learner_refused.yaml">host.residual.no_learner_refused</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.residual.oof.yaml">host.residual.oof</a></p>
-
-### Shared scenarios: `host.tune`
-
-<span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span> No entry for: Python.
-
-<div class="table-wrapper docutils container">
-<table class="docutils align-default">
-<thead><tr><th class="head">SDK (cases)</th><th class="head">Status and declared reason</th></tr></thead>
-<tbody>
-<tr><td>R (1)<br>Octave (1)<br>Node/WASM (1)<br>Rust (1)</td><td>Pending: Only Python searches scikit-learn models; native.tune.topology is the same search with Methods operators, and every SDK passes it</td></tr>
-</tbody>
-</table>
-</div>
-
-<p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.tune.topology.yaml">host.tune.topology</a></p>
-
-### Shared scenarios: `repeated_cv`
-
-<span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span> No entry for: Python, R, Octave, Node/WASM.
-
-<div class="table-wrapper docutils container">
-<table class="docutils align-default">
-<thead><tr><th class="head">SDK (cases)</th><th class="head">Status and declared reason</th></tr></thead>
-<tbody>
-<tr><td>Rust (1)</td><td>Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.overlap_refused)</td></tr>
-<tr><td>Rust (1)</td><td>Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.row_outside_folds)</td></tr>
-<tr><td>Rust (1)</td><td>Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.two_repeats)</td></tr>
-<tr><td>Rust (1)</td><td>Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.unequal_visits)</td></tr>
-</tbody>
-</table>
-</div>
-
-<p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.overlap.yaml">repeated_cv.overlap</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.row_outside_folds.yaml">repeated_cv.row_outside_folds</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.two_repeats.yaml">repeated_cv.two_repeats</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.unequal_visits.yaml">repeated_cv.unequal_visits</a></p>
-
-### Shared scenarios: `host.dataset`
-
-<span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span> No entry for: Python, R, Octave, Node/WASM.
-
-<div class="table-wrapper docutils container">
-<table class="docutils align-default">
-<thead><tr><th class="head">SDK (cases)</th><th class="head">Status and declared reason</th></tr></thead>
-<tbody>
-<tr><td>Rust (1)</td><td>Pending: Its functions take a dataset record, not arrays</td></tr>
-</tbody>
-</table>
-</div>
-
-<p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.dataset.aggregate_arrays.yaml">host.dataset.aggregate_arrays</a></p>
-
 ### Methods: 10 methods
 
 <span class="sd-badge sd-bg-warning sd-bg-text-warning">owner limit</span> No entry for: Python, R, Octave, Rust.
@@ -151,12 +86,12 @@ The number of scenarios that each host passes. A family is the first part of the
 <tbody>
 <tr><td><a href="#scenarios-columns">columns</a></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td></tr>
 <tr><td><a href="#scenarios-dataset">dataset</a></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td></tr>
-<tr><td><a href="#scenarios-host-dataset">host.dataset</a></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/1</span></td></tr>
+<tr><td><a href="#scenarios-host-dataset">host.dataset</a></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td></tr>
 <tr><td><a href="#scenarios-host-languages">host.languages</a></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td></tr>
-<tr><td><a href="#scenarios-host-residual">host.residual</a></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td></tr>
+<tr><td><a href="#scenarios-host-residual">host.residual</a></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td></tr>
 <tr><td><a href="#scenarios-host-sklearn">host.sklearn</a></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td></tr>
 <tr><td><a href="#scenarios-host-transfer">host.transfer</a></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td></tr>
-<tr><td><a href="#scenarios-host-tune">host.tune</a></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/1</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/1</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/1</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/1</span></td></tr>
+<tr><td><a href="#scenarios-host-tune">host.tune</a></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td></tr>
 <tr><td><a href="#scenarios-native-augmentation">native.augmentation</a></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td></tr>
 <tr><td><a href="#scenarios-native-branch">native.branch</a></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td></tr>
 <tr><td><a href="#scenarios-native-classification">native.classification</a></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td></tr>
@@ -196,7 +131,7 @@ The number of scenarios that each host passes. A family is the first part of the
 <tr><td><a href="#scenarios-portable-registry">portable.registry</a></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td></tr>
 <tr><td><a href="#scenarios-portable-selection">portable.selection</a></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td></tr>
 <tr><td><a href="#scenarios-portable-spxy">portable.spxy</a></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td></tr>
-<tr><td><a href="#scenarios-repeated-cv">repeated_cv</a></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/4</span></td></tr>
+<tr><td><a href="#scenarios-repeated-cv">repeated_cv</a></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td></tr>
 </tbody>
 </table>
 </div>
@@ -239,7 +174,7 @@ The number of scenarios that each host passes. A family is the first part of the
 <table class="docutils align-default">
 <thead><tr><th class="head">Scenario</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.dataset.aggregate_arrays.yaml">host.dataset.aggregate_arrays</a><br>Arrays with <code>aggregate</code> alone: the folds keep the scans of a leaf together, as for files<br><small>Rust. Pending: Its functions take a dataset record, not arrays</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.dataset.aggregate_arrays.yaml">host.dataset.aggregate_arrays</a><br>Arrays with <code>aggregate</code> alone: the folds keep the scans of a leaf together, as for files</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
 </tbody>
 </table>
 </div>
@@ -267,9 +202,9 @@ The number of scenarios that each host passes. A family is the first part of the
 <table class="docutils align-default">
 <thead><tr><th class="head">Scenario</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.residual.auto_gate.yaml">host.residual.auto_gate</a><br>The automatic gate of a residual model uses out-of-fold corrections<br><small>R, Octave, Node/WASM, Rust. Pending: The models are scikit-learn models, which only Python runs; native.residual.auto_gate has the Methods models</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.residual.no_learner_refused.yaml">host.residual.no_learner_refused</a><br>A residual model without a learner is refused<br><small>The expected result is a refusal.</small><br><small>R, Octave, Node/WASM, Rust. Pending: The models are scikit-learn models, which only Python runs; native.residual.no_learner_refused has the Methods models</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.residual.oof.yaml">host.residual.oof</a><br>A residual learner fits on out-of-fold errors of the base model<br><small>R, Octave, Node/WASM, Rust. Pending: The models are scikit-learn models, which only Python runs; native.residual.oof has the Methods models</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.residual.auto_gate.yaml">host.residual.auto_gate</a><br>The automatic gate of a residual model uses out-of-fold corrections</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.residual.no_learner_refused.yaml">host.residual.no_learner_refused</a><br>A residual model without a learner is refused<br><small>The expected result is a refusal.</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.residual.oof.yaml">host.residual.oof</a><br>A residual learner fits on out-of-fold errors of the base model</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
 </tbody>
 </table>
 </div>
@@ -312,13 +247,14 @@ The number of scenarios that each host passes. A family is the first part of the
 </details>
 
 <details>
-<summary>host.tune: 1 scenario</summary>
+<summary>host.tune: 2 scenarios</summary>
 <div id="scenarios-host-tune">
 <div class="table-wrapper docutils container">
 <table class="docutils align-default">
 <thead><tr><th class="head">Scenario</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.tune.topology.yaml">host.tune.topology</a><br>A search over two preprocessing topologies and two models finds the best pipeline<br><small>R, Octave, Node/WASM, Rust. Pending: Only Python searches scikit-learn models; native.tune.topology is the same search with Methods operators, and every SDK passes it</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.tune.topology.yaml">host.tune.topology</a><br>A search over two preprocessing topologies and two models finds the best pipeline</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.tune.topology_without_groups_refused.yaml">host.tune.topology_without_groups_refused</a><br>A search over topologies refuses a split on a missing batch column<br><small>The expected result is a refusal.</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
 </tbody>
 </table>
 </div>
@@ -1093,10 +1029,10 @@ The number of scenarios that each host passes. A family is the first part of the
 <table class="docutils align-default">
 <thead><tr><th class="head">Scenario</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.overlap.yaml">repeated_cv.overlap</a><br>A fold that trains on one of its validation rows is refused<br><small>The expected result is a refusal.</small><br><small>Rust. Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.overlap_refused)</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.row_outside_folds.yaml">repeated_cv.row_outside_folds</a><br>The final model does not learn a training row that no fold names<br><small>Rust. Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.row_outside_folds)</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.two_repeats.yaml">repeated_cv.two_repeats</a><br>Two repeats of three folds: the OOF value of a row is the mean of its two visits<br><small>Rust. Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.two_repeats)</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.unequal_visits.yaml">repeated_cv.unequal_visits</a><br>Rows validated zero to three times: a row without a visit has no OOF value and is still refitted<br><small>Rust. Pending: The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.unequal_visits)</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.overlap.yaml">repeated_cv.overlap</a><br>A fold that trains on one of its validation rows is refused<br><small>The expected result is a refusal.</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.row_outside_folds.yaml">repeated_cv.row_outside_folds</a><br>The final model does not learn a training row that no fold names</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.two_repeats.yaml">repeated_cv.two_repeats</a><br>Two repeats of three folds: the OOF value of a row is the mean of its two visits</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/repeated_cv.unequal_visits.yaml">repeated_cv.unequal_visits</a><br>Rows validated zero to three times: a row without a visit has no OOF value and is still refitted</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
 </tbody>
 </table>
 </div>

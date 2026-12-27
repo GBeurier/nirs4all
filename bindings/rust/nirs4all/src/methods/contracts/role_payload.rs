@@ -219,19 +219,17 @@ pub(crate) fn validate_role_payload(record: &RefitArtifactRecord, bytes: &[u8]) 
     let artifact = &record.artifact;
     artifact.validate_portable()?;
     let wasm_v2 = is_wasm_pipeline_steps_v2(record);
-    let legacy_v1 = matches!(
+    let regression_v1 = matches!(
         artifact.plugin.as_deref(),
         Some(
             "dagml.methods.wasm.regression"
                 | "dagml.methods.python.regression"
-                | "dagml.methods.r.regression"
-                | "dagml.methods.octave.regression"
                 | "dagml.methods.native.regression"
         )
     ) && artifact.plugin_version.as_deref() == Some("1.0.0");
     if artifact.kind != "methods_role_pipeline"
         || artifact.backend != Some(ArtifactBackend::Raw)
-        || !(wasm_v2 || legacy_v1)
+        || !(wasm_v2 || regression_v1)
         || artifact.native_predictor_descriptor.is_some()
         || artifact.native_estimator_descriptor.is_some()
         || bytes.is_empty()
@@ -246,12 +244,6 @@ pub(crate) fn validate_role_payload(record: &RefitArtifactRecord, bytes: &[u8]) 
                 != crate::methods_contracts::METHODS_NATIVE_REGRESSION_CONTROLLER)
     {
         return role_refuse("native PLS RAW plugin requires its exact native controller owner");
-    }
-    if artifact.plugin.as_deref() == Some("dagml.methods.octave.regression")
-        && (artifact.controller_id.as_str() != "controller:methods.octave.regression"
-            || record.controller_id.as_str() != "controller:methods.octave.regression")
-    {
-        return role_refuse("Octave Methods RAW plugin requires its exact Octave controller owner");
     }
     if artifact.plugin.as_deref() == Some("dagml.methods.python.regression")
         && (artifact.controller_id.as_str() != "controller:methods.python.regression"

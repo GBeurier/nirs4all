@@ -25,8 +25,6 @@ PYTHON_TRAINED = json.loads((FIXTURES / "n4m_roles_v8_python_trained.json").read
 PYTHON_NAMED = json.loads((FIXTURES / "n4m_roles_v8_python_named.json").read_text(encoding="utf-8"))
 NAMED_REFIT = json.loads((ROOT / "tests/parity/expected/n4m_roles_v8_named_refit_methods139.json").read_text(encoding="utf-8"))
 METHODS = json.loads((FIXTURES / "n4m_role_pipeline_methods.json").read_text(encoding="utf-8"))
-R_TRAINED = (FIXTURES / "n4m_roles_v8_r_trained.json").read_text(encoding="utf-8")
-R_ORACLE = json.loads((ROOT / "tests/parity/expected/n4m_roles_v8_r_trained_oracle.json").read_text(encoding="utf-8"))
 METHODS110 = json.loads((ROOT / "tests/parity/expected/n4m_roles_methods110.json").read_text(encoding="utf-8"))
 METHODS_CASES = {case["name"]: case for case in METHODS["cases"]}
 
@@ -47,7 +45,7 @@ def _envelope(steps, states, feature_names=None, class_names=None) -> str:
     stateful = [step["class"][len("n4m:"):] for step in steps if not step["class"].startswith("n4m:filters.")]
     entries = []
     for method_id, state in zip(stateful, states):
-        state = state if isinstance(state, dict) else {"method_id": method_id, "n4me_base64": state}
+        state = state if isinstance(state, dict) else {"method_id": method_id, "n4me_base64": state, "contains_training_rows": False}
         payload = base64.b64decode(state["n4me_base64"])
         entries.append({**state, "sha256": hashlib.sha256(payload).hexdigest()})
     if class_names is not None:
@@ -108,27 +106,6 @@ class N4mRoleRecipeTests(unittest.TestCase):
         self.assertIn("n_components", capabilities["n4m:models.pls.cppls"]["parameters"])
         self.assertNotIn("n4m:splitters.kennard_stone", capabilities)
 
-    def test_replays_envelopes_written_before_the_additive_fields(self) -> None:
-        x_test = PYTHON_TRAINED["x_test"]
-        envelope = PYTHON_TRAINED["regression"]["envelope"]
-        regression = n4core.N4mRolePipeline.from_json(json.dumps(envelope))
-        self.assertLessEqual(_max_abs_diff(regression.predict(x_test).ravel(), PYTHON_TRAINED["regression"]["predict"]), 1e-12)
-        self.assertIsNone(regression.feature_names)
-        rewritten = json.loads(regression.to_json())
-        self.assertNotIn("feature_names", rewritten)
-        self.assertEqual([state.pop("contains_training_rows") for state in rewritten["states"]], [False, False, False])
-        self.assertEqual(_without_bytes(rewritten), _without_bytes(envelope))
-
-        classification = n4core.N4mRolePipeline.from_json(json.dumps(PYTHON_TRAINED["classification"]["envelope"]))
-        self.assertEqual(classification.predict(x_test).tolist(), PYTHON_TRAINED["classification"]["predict"])
-
-        with self.assertRaisesRegex(Exception, "scale_x"):
-            n4core.N4mRolePipeline.from_json(R_TRAINED)
-        migrated = json.loads(R_TRAINED)
-        migrated["recipe"]["pipeline"][2]["params"].update(METHODS110["r_refit"]["params"])
-        from_r = n4core.N4mRolePipeline.from_json(json.dumps(migrated))
-        self.assertLessEqual(_max_abs_diff(from_r.predict(R_ORACLE["x_test"]).ravel(), R_ORACLE["predict"]), 1e-12)
-
     def test_a_state_without_its_checksum_is_refused_and_an_unknown_field_is_ignored(self) -> None:
         envelope = json.loads(json.dumps(PYTHON_TRAINED["regression"]["envelope"]))
         envelope["later_field"] = envelope["states"][0]["later_field"] = 1
@@ -147,7 +124,7 @@ class N4mRoleRecipeTests(unittest.TestCase):
                 fitted.to_json(path)
                 document = json.loads(path.read_text(encoding="utf-8"))
                 for state in document["states"]:
-                    self.assertIs(state.pop("contains_training_rows"), False)
+                    self.assertIs(state["contains_training_rows"], False)
                 self.assertEqual(_without_bytes(document), _without_bytes(case["envelope"]))
                 live = fitted.predict(x_test).tolist()
                 if tolerance:

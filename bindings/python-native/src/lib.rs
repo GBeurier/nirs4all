@@ -31,8 +31,8 @@ use nirs4all::n4a_file::{
     N4aMemberReader, N4aMemberSource, N4aStreamBase, N4aStreamInput, N4aStreamRequest,
 };
 use nirs4all::n4a_native_package::{
-    native_package_transport_error, read_native_package_from_file,
-    write_calibrated_native_package_file, write_native_package_file, LoadedNativePackage,
+    read_native_package_from_file, write_calibrated_native_package_file, write_native_package_file,
+    LoadedNativePackage,
 };
 use nirs4all::n4a_owner_portable::{n4a_container_view, n4a_view_json};
 use nirs4all::{
@@ -547,7 +547,7 @@ fn native_file_input(
             .extract()
             .map_err(|_| PyTypeError::new_err("path must be os.PathLike or an N4aFile"))?;
         py.detach(move || core_open_n4a_file(&path, memory_budget(memory_budget_bytes)))
-            .map_err(|error| archive_error(native_package_transport_error(error)))?
+            .map_err(archive_error)?
     };
     let budget = memory_budget_bytes
         .map(N4aMemoryBudget::bytes)

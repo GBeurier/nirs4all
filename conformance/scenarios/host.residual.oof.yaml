@@ -13,10 +13,10 @@ query: data/composition.query.json
 operations: [fit, export, predict]
 recipe:
   pipeline:
-    - {class: sklearn.preprocessing.StandardScaler}
+    - {class: "python:sklearn.preprocessing.StandardScaler"}
     - residual:
-        base: {class: sklearn.cross_decomposition.PLSRegression, params: {n_components: 1}}
-        learner: {class: sklearn.linear_model.Ridge, params: {alpha: 1.0}}
+        base: {class: "python:sklearn.cross_decomposition.PLSRegression", params: {n_components: 1}}
+        learner: {class: "python:sklearn.linear_model.Ridge", params: {alpha: 1.0}}
         gate: false
 # The learner sees `y - base`, where the base value of a row comes from the half that did not fit it.
 # Residuals of fitted rows would give an RMSE of 1.081, not 0.618. Two Test rows with targets of 30
@@ -27,12 +27,3 @@ expect:
   anchor: anchors/host.residual.oof.json
   host_run: {atol: 1.0e-9}
   cross_host: {numeric_atol: 1.0e-9}
-hosts:
-  r:
-    pending: {refused: "the R SDK has no public function for this recipe", gap: "The models are scikit-learn models, which only Python runs; native.residual.oof has the Methods models"}
-  octave:
-    pending: {refused: "the Octave SDK has no public function for this recipe", gap: "The models are scikit-learn models, which only Python runs; native.residual.oof has the Methods models"}
-  node:
-    pending: {refused: "the JavaScript SDK has no public function for this recipe", gap: "The models are scikit-learn models, which only Python runs; native.residual.oof has the Methods models"}
-  rust:
-    pending: {refused: "the Rust SDK has no public function for this recipe", gap: "The models are scikit-learn models, which only Python runs; native.residual.oof has the Methods models"}

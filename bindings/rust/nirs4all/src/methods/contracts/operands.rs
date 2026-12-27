@@ -28,6 +28,12 @@ pub struct MethodsDatasetOperands {
     pub copies: BTreeMap<SampleId, SampleId>,
     #[serde(skip)]
     pub groups: BTreeMap<String, String>,
+    /// The groups that the user gave and that the folds do not keep together, for the operators
+    /// of a host: `groups` has none of them.
+    #[serde(skip)]
+    pub unread_groups: BTreeMap<String, String>,
+    #[serde(skip)]
+    pub not_given: NotGiven,
     #[serde(skip)]
     pub observations: BTreeMap<String, String>,
     #[serde(skip)]
@@ -37,6 +43,24 @@ pub struct MethodsDatasetOperands {
     /// Target -> sorted class labels of the training rows. Empty for a regression.
     #[serde(skip)]
     pub classes: BTreeMap<String, Vec<f64>>,
+}
+
+/// For a column of the rows, the rows that the user gave without it: [`NotGiven::NAMES`],
+/// [`NotGiven::GROUPS`], or the name of a metadata column. IO fills their cells, because the rows
+/// of a run can come from several inputs.
+#[derive(Debug, Clone, Default)]
+pub struct NotGiven(pub BTreeMap<String, BTreeSet<String>>);
+
+impl NotGiven {
+    pub const NAMES: &'static str = "/sample_ids";
+    pub const GROUPS: &'static str = "/groups";
+
+    /// Whether the user gave the column with every one of these rows. An operator of a host
+    /// receives no other column, but for the names, which are numbers then.
+    pub fn has<'a>(&self, column: &str, mut rows: impl Iterator<Item = &'a str>) -> bool {
+        let without = self.0.get(column);
+        without.is_none_or(|without| !rows.any(|row| without.contains(row)))
+    }
 }
 
 /// Signed campaign entry of a model that reads several sources or repetitions: what its rows
@@ -146,6 +170,20 @@ pub enum DomainMode {
 }
 
 impl MethodsDatasetOperands {
+    /// The groups of a dataset that has groups, units or several rows of a sample. IO gives a
+    /// group to each row in any case: the name of its sample, which is in `origin_id`.
+    pub fn known_groups(&self) -> Option<&BTreeMap<String, String>> {
+        if !self.unread_groups.is_empty() {
+            return Some(&self.unread_groups);
+        }
+        let named = |name: &str| self.metadata.contains_key(name);
+        let known = !self.origins.is_empty()
+            || !named("origin_id")
+            || named("group_id")
+            || named(dag_ml_core::INDEPENDENT_UNIT_KEY);
+        known.then_some(&self.groups)
+    }
+
     /// Called once per binding, before the first scheduler view.
     pub fn prepare(&mut self, relations: &SampleRelationSet) -> Result<()> {
         for r in &relations.records {

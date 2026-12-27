@@ -84,11 +84,11 @@ def _matrix(values: Any) -> list[list[Any]] | None:
     return rows and [row if isinstance(row, list) else [row] for row in rows]
 
 
-def _rows(y_pred: Any, sample_ids: Any, y_true: Any, **columns: Any) -> dict[str, Any]:
+def _rows(y_pred: Any, sample_ids: Any, y_true: Any, row_identity: Any = None, **columns: Any) -> dict[str, Any]:
     groups = {name: _column(values) for name, values in (columns.pop("groups") or {}).items()}
     columns = {name: _column(values) for name, values in columns.items()}
     return {"predictions": _matrix(y_pred), "sample_ids": _column(sample_ids),
-            "truth": _matrix(y_true), "groups": groups, **columns}
+            "truth": _matrix(y_true), "groups": groups, **columns, **({"row_identity": row_identity} if row_identity else {})}
 
 
 def calibrate_predictions(y_true: Any, y_pred: Any, sample_ids: Any, *, coverages: Any = (0.9,),
@@ -96,7 +96,7 @@ def calibrate_predictions(y_true: Any, y_pred: Any, sample_ids: Any, *, coverage
                           unit: str | None = None, unit_ids: Any = None,
                           group_by: Any = (), groups: Any = None, classes: Any = (),
                           origin_ids: Any = None, augmented: Any = None, training_ids: Any = None,
-                          training_unit_ids: Any = None, model: str | Path | None = None,
+                          training_unit_ids: Any = None, row_identity: dict[str, Any] | None = None, model: str | Path | None = None,
                           archive: str | Path | None = None, cli: str | Path | None = None) -> dict[str, Any]:
     """Calibrate intervals or class sets from the held-out predictions of any model.
 
@@ -104,7 +104,7 @@ def calibrate_predictions(y_true: Any, y_pred: Any, sample_ids: Any, *, coverage
     larger independent unit, such as ``"plot"``, that ``unit_ids`` holds. ``group_by`` names
     columns of ``groups`` whose values have their own radius. With ``classes``, ``y_pred``
     holds one probability per class. ``training_ids`` are the samples of the model, which
-    invalidate the guarantee when they are calibration rows too. With ``model``, a ``.n4a``,
+    invalidate the guarantee when they are calibration rows too. ``row_identity`` is as in ``apply_calibration``. With ``model``, a ``.n4a``,
     the calibration is written with it to ``archive``.
     """
     options = {"coverages": [coverages] if isinstance(coverages, (int, float)) else _column(coverages),
@@ -112,7 +112,7 @@ def calibrate_predictions(y_true: Any, y_pred: Any, sample_ids: Any, *, coverage
                "unit": unit, "group_by": [group_by] if isinstance(group_by, str) else list(group_by), "classes": _column(classes),
                "training_ids": _column(training_ids), "training_unit_ids": _column(training_unit_ids)}
     rows = _rows(y_pred, sample_ids, y_true, unit_ids=unit_ids, groups=groups,
-                 origin_ids=origin_ids, augmented=augmented)
+                 origin_ids=origin_ids, augmented=augmented, row_identity=row_identity)
     calibration = _invoke(cli, "conformal-predictions", {"rows": rows, "options": options},
                           archive=model, destination=archive)
     for message in calibration["warnings"]:
@@ -122,15 +122,18 @@ def calibrate_predictions(y_true: Any, y_pred: Any, sample_ids: Any, *, coverage
 
 def apply_calibration(calibration: dict[str, Any] | str | Path, y_pred: Any, sample_ids: Any, *, y_true: Any = None,
                       unit_ids: Any = None, groups: Any = None, origin_ids: Any = None,
-                      cli: str | Path | None = None) -> dict[str, Any]:
+                      row_identity: dict[str, Any] | None = None, given_ids: Any = None, cli: str | Path | None = None) -> dict[str, Any]:
     """Intervals or class sets of new predictions, and their coverage when ``y_true`` is known.
 
-    ``calibration`` is the one of ``calibrate_predictions``, or the ``.n4a`` that holds it.
+    ``calibration`` is the one of ``calibrate_predictions``, or the ``.n4a`` that holds it. ``row_identity`` is the
+    member of this name in the answer that has the predictions: it tells rows without names from the calibration rows.
+    ``given_ids`` are names supplied after the prediction.
     """
-    rows = _rows(y_pred, sample_ids, y_true, unit_ids=unit_ids, groups=groups, origin_ids=origin_ids)
+    rows = _rows(y_pred, sample_ids, y_true, unit_ids=unit_ids, groups=groups, origin_ids=origin_ids, row_identity=row_identity)
+    request = {"rows": rows, "given_ids": _column(given_ids)}
     if isinstance(calibration, (str, Path)):
-        return _invoke(cli, "conformal-predictions", {"rows": rows}, archive=calibration)
-    return _invoke(cli, "conformal-predictions", {"rows": rows, "calibration": calibration})
+        return _invoke(cli, "conformal-predictions", request, archive=calibration)
+    return _invoke(cli, "conformal-predictions", {**request, "calibration": calibration})
 
 
 def _on_dataset(model: Any, data: Any, partition: str | dict[str, Any] | None, host: Any, cli: Any, library: Any,
