@@ -1,155 +1,46 @@
 # 12. Add an operation or contribute an example
 
-**This chapter is optional.** You can build advanced pipelines using the existing nodes. Read it when your method, input format or example is missing and you want to extend the project.
+**This chapter is optional.** Read it when a method, a file format or an example is missing, and you want to add it.
 
-**Your goal:** identify where the change belongs, make its behavior testable, and document it so another user can reproduce the same result.
+You may not need to change nirs4all: a recipe can hold your own model. See “Your own model” in {doc}`languages`.
 
-A language binding should call the numerical implementation rather than recalculate the same method. An image encoder, for example, needs one tested fitting/prediction implementation plus the public language entry points that can execute it.
+## Find where the change belongs
 
-| Repository | Responsibility | Extension examples |
+A method is written once, and every language calls it.
+
+| Repository | Holds | Example of a change |
 |---|---|---|
-| DAG-ML | Graphs, phases, folds/OOF, lineage, scoring and result persistence | New native coordination contract or replay validation |
-| DAG-ML-Data | Typed representations and aligned relations | Masks, source identity and data-view contracts |
-| Formats | Vendor readers | New instrument payload parser and licensed fixtures |
-| IO | Dataset assembly | Joins, source declarations and public dataset transport |
-| Methods | Numerical estimators and portable learned state | Encoder, model, artifact version and C ABI binding |
-| Core | Product facades and artifact containers | Thin tasks, runtime loaders, cross-language surface and packaging |
-| `nirs4all` for Python and R | The functions of the language, and the operators of its libraries | A new operator, or the adapter of another library |
-| Studio/Web/UI | Application orchestration and presentation | User flow and visualization of existing scientific results |
+| [Methods](https://github.com/GBeurier/nirs4all-methods) | The numerical methods, in C++ | A preprocessing, a model, a splitter |
+| [Formats](https://github.com/GBeurier/nirs4all-formats) | The readers of instrument files | A new format, with a file that may be shared |
+| [IO](https://github.com/GBeurier/nirs4all-io) | The reading of tables, the joins, the roles of the columns | A new form of a dataset |
+| [DAG-ML](https://github.com/GBeurier/dag-ml) | The recipe language, the folds, the choice, the scores | A new word of a recipe |
+| [Core](https://github.com/GBeurier/nirs4all-core) | The functions of all languages, the `.n4a` files, the workspaces | A new function, or the binding of JavaScript or Octave |
+| [nirs4all](https://github.com/GBeurier/nirs4all) for Python, [nirs4all](https://github.com/GBeurier/nirs4all-r) for R | The functions of the language, and the operators of its libraries | The adapter of another library |
 
-## Add a feature end to end
+Each repository has its rules, its commands and its tests in the file `AGENT_OPERATIONS.md` or `CONTRIBUTING.md`. {doc}`/developer/architecture` explains how a run passes through them.
 
-Define input/output, error and artifact contracts first. Implement the owned computation upstream. Add thin language bindings and a public task entry only where it can execute. Qualify the actual path with independent numerical references, identity/leakage checks, cold replay and negative/tamper cases. Document accepted and refused profiles, not merely exported symbols.
+## Say what the operation does
 
-The flow of a run is recipe → dataset and graph → plan → folds, selection and final model → stored result and model → prediction. {doc}`/developer/architecture` says what each package does in it.
+Write this before the code. It becomes the page of the operation:
 
-Use existing schema/registry exports to generate inventories. Adding a keyword to a descriptive registry does not itself implement parser or runtime support. Check the parser, the run and the reader of the saved model separately. Every nested option needs types, defaults, interactions and a minimal/composed example.
+1. Which problem does it solve, and what does it assume?
+2. What goes in and comes out: shapes, units, missing values, names?
+3. Which parameters are required, and what are the defaults?
+4. What does it learn on the training rows of a fold? What does a prediction use again? A selection of variables that reads all the rows before the folds is a leak.
+5. What is refused, and with which message?
 
-## Tests and releases
+## Test it
 
-Run the changed repository's gates and cross-repo contract checks. Keep fixtures frozen unless their provenance justifies an update. Test installed artifacts after build/publication; source-tree success is not installed-package evidence. Record exact SHAs, versions, runtime/ABI, commands, pass/skip counts and declared external preconditions. Do not relabel a repaired subset as a fresh complete green invocation.
+- Compare the values with an independent source: the paper, or another library.
+- Train, save, reload in a new process, and predict: the values stay the same.
+- Add a scenario to [the shared tests of Core](https://github.com/GBeurier/nirs4all-core/tree/main/conformance) when every language can run it.
 
-See {doc}`/developer/architecture`, {doc}`/developer/sdk_testing` and {doc}`/developer/documentation_style`. Native C ABI changes require explicit upstream versioning and resource-lifetime tests; no binding should bypass the public ABI.
+{doc}`/developer/sdk_testing` gives the commands of the Python package.
 
+## Write the page
 
-## Follow an extension through the system
-
-
-Explanation: a documented feature starts with a scientific/runtime
-contract, is implemented in its owning component, gains thin host bindings and
-is qualified through the installed consumer. An example should run through the actual public entry point and reload its saved model.
-
-For a new supervised selector, specify whether `y` is required, which rows may
-be observed during FIT_CV, how selected indices are persisted, and how PREDICT
-validates the incoming feature order. A selector that computes indices on all
-rows before CV leaks validation targets. Its replay must import those indices
-rather than selecting variables again on the deployment cohort.
-
-For a new multimodal encoder, describe representation/axes, missing-source
-behavior, output dimension, fitted-state profile, and sample identity
-preservation. For a new host estimator, declare how an installed consumer
-rehydrates weights and which optional dependency versions it needs. Keep these
-contracts close to the owned implementation, then link their public reference
-from the common guide.
-
-## Write documentation that a user can execute
-
-A feature page should answer the following in order:
-
-1. What scientific problem does it solve, and what does it assume?
-2. What enters and leaves the node, including shapes, units, masks and IDs?
-3. Which parameters are required, which have defaults, and which interact?
-4. What is fitted on each training fold, what happens on validation, and what is
-   saved for replay?
-5. What is the smallest runnable pipeline, and how does it compose with other
-   nodes without changing the evaluation protocol?
-6. Which products execute it, which consumer replays it, and which profiles are
-   refused or not qualified?
-7. Which existing example/test supplies evidence, and what should the reader
-   inspect in its output?
-
-Provide the actual host API when it exists. A Python object shown inside an R
-or WASM code fence does not document an interlanguage feature. JSON/YAML should
-use executable parser keys; identify sketches explicitly when they are only
-conceptual. Link exact examples instead of copying an entire script whose data
-or output directory assumptions differ from the page.
-
-## Figures and scientific evidence
-
-Every figure needs a stated question, visible conclusion and text alternative.
-Flow diagrams should describe all essential dependencies in a nearby paragraph.
-For a numeric chart, include units, cohort/source, evaluation split and a table
-or downloadable data when exact values matter. Label synthetic teaching data
-as synthetic; do not present a smooth toy fit as evidence of instrument accuracy.
-
-A preprocessing comparison should show both the transformed signal and a
-held-out score under the same folds. A fusion comparison should state source
-availability and whether meta-model inputs are out-of-fold. An uncertainty
-chart should identify calibration/test cohorts and empirical coverage.
-Reproduce figures with a checked-in script and fixed seed where sampling is
-used. Accessible descriptions are part of the documentation contract.
-
-## A practical review protocol
-
-Check a minimal example first, then a composed case using the same feature.
-Confirm parameter errors fail before fitting, masks/IDs survive each host
-boundary, and replay works without fitting in a fresh process. Read back the
-export with its actual consumer. Record environmental skips accurately.
-
-Build the documentation after editing:
-
-::::{tab-set}
-:sync-group: language
-
-:::{tab-item} JSON
-:sync: json
-
-This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
-
-:::
-
-:::{tab-item} YAML
-:sync: yaml
-
-This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
-
-:::
-
-:::{tab-item} Python
-:sync: python
-
-
+Give the smallest example that runs, then one with other steps. Say which data are synthetic. Give each figure a text for people who do not see it, and beside a chart its unit and its rows. {doc}`/developer/documentation_style` has the style. Build the documentation, and look at the result:
 
 ```bash
 sphinx-build -b html docs/source docs/_build/html --keep-going
 ```
-
-:::
-
-:::{tab-item} R
-:sync: r
-
-This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
-
-:::
-
-:::{tab-item} Octave / MATLAB
-:sync: matlab
-
-This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
-
-:::
-
-:::{tab-item} WASM / JavaScript
-:sync: javascript
-
-This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
-
-:::
-
-::::
-
-Inspect tabs, figure captions, links and code indentation in the rendered page.
-When adding a new page, preserve the learning path and connect it to both the
-common guide and the deeper reference. Prefer one authoritative explanation
-with targeted links over diverging descriptions of the same API.

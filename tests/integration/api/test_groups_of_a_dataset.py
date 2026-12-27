@@ -28,7 +28,7 @@ def _run(splitter, dataset):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         result = nirs4all.run([splitter, {"model": Ridge()}], dataset, verbose=0, save_charts=False)
-    return result, [str(item.message) for item in caught if " not used" in str(item.message)]
+    return result, [str(item.message) for item in caught if " not used" in str(item.message) or " no effect" in str(item.message)]
 
 
 def _rmsecv(splitter, groups=None, rows=slice(None)):

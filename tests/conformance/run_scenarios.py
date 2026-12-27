@@ -68,7 +68,7 @@ def arrays(data: dict):
     """The public array form of the data: metadata columns, or test rows after the first `train_rows`."""
     x, y = np.asarray(data["x"], dtype=float), np.asarray(data["y"], dtype=float)
     if "metadata" in data:
-        return {"X": x, "y": y, "metadata": data["metadata"]}
+        return {"X": x, "y": y, **{key: data[key] for key in ("metadata", "aggregate") if key in data}}
     return (x, y, {"train": data["train_rows"]}) if "train_rows" in data else (x, y)
 
 
@@ -238,6 +238,9 @@ def observe(plan: dict, work: Path) -> dict:
     route = plan["route"]
     if route == "dataset":
         return read_file(plan)
+    if route == "columns":
+        fit = nirs4all_core.pipeline_columns(plan["recipe"]["columns"], plan["recipe"]["pipeline"])
+        return {"status": "ok", "message": "", "fit": fit, "replay": None}
     if route == "archive":
         return saved_file(plan, work)
     if route == "fold-cv":
@@ -312,8 +315,9 @@ def observe(plan: dict, work: Path) -> dict:
     if route == "native":
         folds = json.loads(Path(plan["folds"]).read_text())["folds"] if plan.get("folds") else None
         host = nirs4all_core.SklearnHost() if plan["id"].startswith("host.sklearn.") else None
+        recipe = nirs4all_core.load_pipeline_definition(Path(plan["recipe_file"])).source if plan.get("recipe_file") else plan["recipe"]
         workspace = work / f"{HOST}.workspace" if "workspace" in plan["operations"] else None
-        model = nirs4all_core.run_pipeline(data_text, plan["recipe"], operands=operands, folds=folds, host=host, workspace=workspace)
+        model = nirs4all_core.run_pipeline(data_text, recipe, operands=operands, folds=folds, host=host, workspace=workspace)
         if workspace is not None:
             nirs4all_core.native_workspace(workspace, "save_recipe", recipe_id="shared", pipeline=plan["recipe"])
             return {**observation, "fit": model.outcome, "replay": {folder.stem: read_workspace(folder) for folder in work.glob("*.workspace")}}

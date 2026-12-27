@@ -176,5 +176,7 @@ def test_a_stack_keeps_the_repetitions_of_a_sample_in_one_part_of_every_fold() -
     rows = result.predictions.filter_predictions(partition="val")
     assert {str(row["fold_id"]) for row in rows} >= {"fold0", "fold1", "fold2", "fold0.inner.fold0", "fold0.inner.fold1"}
     for row in rows:
+        if str(row["fold_id"]).endswith("_agg"):  # One row for each sample.
+            continue
         held = set(map(int, row["sample_indices"]))
         assert all({3 * (index // 3) + scan for scan in range(3)} <= held for index in held)

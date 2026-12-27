@@ -213,11 +213,9 @@ The source/view order becomes part of what a fitted model expects.
 
 ## What is portable across languages?
 
-A dotted `sklearn...` path asks the Python host to import sklearn. It does not
-install sklearn inside R, Octave or a browser. A native recipe instead uses
-supported **method IDs** through the native language facade. Use
-{doc}`/guide/languages` for executable multi-language examples and
-{doc}`/reference/operator_catalog` to choose actual supported methods.
+A dotted `sklearn...` path needs Python and scikit-learn. A step such as
+`n4m:models.regularized.ridge` runs in Python, R, Octave, JavaScript and Rust.
+{doc}`/guide/interfaces` says what runs each kind of name.
 
 ## Common mistakes
 

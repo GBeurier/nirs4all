@@ -67,8 +67,8 @@ class TestAggregationIntegration:
         dataset = dataset_config.get_dataset_at(0)
         assert dataset.aggregate == "sample_id"
 
-    def test_aggregate_true_for_y_grouping(self, repeated_regression):
-        """Test aggregate=True groups by y values."""
+    def test_the_target_does_not_name_the_samples(self, repeated_regression):
+        """`aggregate=True` joined the rows with the same target, which can be two samples. It is refused."""
 
         config = {
             "train_x": str(repeated_regression / "Xcal.csv.gz"),
@@ -76,9 +76,8 @@ class TestAggregationIntegration:
             "aggregate": True
         }
 
-        dataset_config = DatasetConfigs(config)
-        dataset = dataset_config.get_dataset_at(0)
-        assert dataset.aggregate == "y"
+        with pytest.raises(ValueError, match="the target does not name the samples"):
+            DatasetConfigs(config)
 
     def test_pipeline_with_aggregate_runs_successfully(self, repeated_regression):
         """Test that a pipeline with aggregate setting runs without errors."""
@@ -132,10 +131,6 @@ class TestAggregationIntegration:
         # Set via string
         dataset.set_aggregate("sample_id")
         assert dataset.aggregate == "sample_id"
-
-        # Set via True
-        dataset.set_aggregate(True)
-        assert dataset.aggregate == "y"
 
         # Set back to None
         dataset.set_aggregate(None)

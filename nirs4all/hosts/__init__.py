@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator, Sequence
-from importlib import import_module
 from typing import Any, Protocol
 
 from nirs4all_core import HostWorker, SklearnHost, write_recipe
 
 from .autogluon import AutoGluonHost, write_autogluon
 from .jax import JaxHost
+from .networks import imported
 from .pytorch import TorchHost
 from .tensorflow import TensorFlowHost
 
@@ -55,7 +55,7 @@ class PythonHost:
         """Write a recipe with its classes and objects by name."""
         written = write_recipe(write_autogluon(value), self.reference)
         for name in _class_names(written):  # A name in the text is checked as the class itself.
-            if (operator := _imported(name)) is not None and self._owner(operator) is None:
+            if (operator := imported(name.removeprefix("python:"))) is not None and self._owner(operator) is None:
                 self.reference(operator)
         return written
 
@@ -88,18 +88,8 @@ class PythonHost:
         """The member of a name that the recipe gives as text, or that a saved model holds."""
         if name not in self._names:
             # The last member says that nobody knows the operator.
-            self._names[name] = self._owner(_imported(name)) or self.members[-1]
+            self._names[name] = self._owner(imported(name.removeprefix("python:"))) or self.members[-1]
         return self._names[name]
-
-
-def _imported(name: str) -> Any:
-    """The class or the function of a dotted name, or None."""
-    module, _, attribute = name.removeprefix("python:").rpartition(".")
-    try:
-        found = getattr(import_module(module), attribute, None) if module else None
-    except (ImportError, TypeError, ValueError):
-        return None
-    return found if callable(found) else None
 
 
 def _class_names(recipe: Any) -> Iterator[str]:

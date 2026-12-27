@@ -1,89 +1,54 @@
-# 10. Run the same recipe in your language
+# 10. Find the function in your language
 
-**Your goal:** fit StandardScaler → Ridge, reload its learned state, and compare predictions in Python, R, Octave or WASM. Use the twelve-row download and `ridge.recipe.json` from {doc}`start`.
+**Your goal:** find the same function in Python, R, Octave or JavaScript, give it your own arrays, and run it in a web page. The first experiment in each language is in {doc}`start`.
 
-You do not have to learn Python to follow the shared workflow. JSON/YAML express the recipe. Your language provides file access, arrays and the actual execution call. The native methods implement the numerical operations.
+## The functions
 
-## Understand what is shared
+In Octave and MATLAB, each name starts with `nirs4all.`, as `nirs4all.run`. In JavaScript, import the names from `nirs4all`.
 
-| Item | Same scientific meaning | Language-specific detail |
-|---|---|---|
-| Dataset | Rows are observations; columns are ordered features | Lists, matrices, structs or a typed dataset |
-| Recipe | Standardize features, compare two Ridge alphas | JSON parsing and function spelling |
-| Fitting | Training-fold learning, validation, selection, refit | Python wheel's embedded dispatcher, other CPU hosts' CLI, or browser WASM |
-| Prediction | Apply saved learned state to new inputs | CPU package loader or browser package loader |
-| Result | Values attached to sample IDs and target names | Dictionary/list/struct/object access |
+| Task | Python | R | Octave / MATLAB | JavaScript |
+|---|---|---|---|---|
+| Train, compare and select | `nirs4all.run` | `nirs4all_run` | `run` | `run` |
+| Read the scores and the predictions | `result.top`, `result.report`, `result.predictions` | `nirs4all_results` | `results` | `results` |
+| Predict | `nirs4all.predict` | `nirs4all_predict` | `predict` | `predict` |
+| See the rows after the fitted steps | `nirs4all.transform` | `nirs4all_transform` | `transform` | `transform` |
+| Write the model | `result.export` | `nirs4all_export` | `export` | `export` |
+| Learn again on new data | `nirs4all.retrain` | `nirs4all_retrain` | `retrain` | `retrain` |
+| Explain predictions | `nirs4all.explain` | `nirs4all_explain` | `explain` | `explain` |
+| Make intervals | `nirs4all.calibrate`, `nirs4all.predict_calibrated` | `nirs4all_calibrate`, `nirs4all_predict_calibrated` | `calibrate`, `predictCalibrated` | `calibrate`, `predictCalibrated` |
+| Measure the effect of changed spectra | `nirs4all.robustness` | `nirs4all_robustness` | `robustness` | `robustness` |
+| Reuse a recipe on several datasets | `nirs4all.session` | `nirs4all_session` | `session` | `session` |
+| See the variants of a recipe | `nirs4all_core.generator` | `nirs4all_expand_recipe` | `expandRecipe` | `expandRecipe` |
+| Open the folder that keeps the runs | `nirs4all_core.open_workspace` | `nirs4all_open_workspace` | `openWorkspace` | `openWorkspace`, in Node.js |
+| Read a dataset without a run | `nirs4all.data.DatasetConfigs` | `nirs4all_dataset` | `dataset` | `dataset` |
+| Draw a chart | {doc}`/user_guide/visualization/prediction_charts` | `nirs4all_chart` | `chart` | `chart` |
 
-## Fit the two candidates
+The [table of functions by language](https://github.com/GBeurier/nirs4all-core/blob/main/docs/SDK_API_PARITY.md) has the others, with the limits of each language.
 
-In the JSON/YAML tabs, `steps` are ordered nodes and `candidates` are two separate fits. Save the JSON as `ridge.recipe.json` and run the language tab. If you prefer YAML, parse it to the same mapping before the API call; `run_pipeline` does not promise to read a YAML filename automatically.
+## Give your own arrays
+
+The data can be arrays in place of a file. The recipe can be written in your language in place of JSON:
 
 ::::{tab-set}
 :sync-group: language
-
-:::{tab-item} JSON
-:sync: json
-
-```json
-{
-  "steps": [
-    {
-      "method_id": "preprocessing.scaling.standard_scale",
-      "role": "transformer",
-      "params": {}
-    },
-    {
-      "method_id": "models.regularized.ridge",
-      "role": "regressor",
-      "params": {
-        "scale_x": false
-      }
-    }
-  ],
-  "candidates": [
-    {
-      "alpha": 0.1
-    },
-    {
-      "alpha": 1.0
-    }
-  ]
-}
-```
-
-:::
-
-:::{tab-item} YAML
-:sync: yaml
-
-```yaml
-steps:
-  - method_id: preprocessing.scaling.standard_scale
-    role: transformer
-    params: {}
-  - method_id: models.regularized.ridge
-    role: regressor
-    params: {scale_x: false}
-candidates:
-  - {alpha: 0.1}
-  - {alpha: 1.0}
-```
-
-:::
 
 :::{tab-item} Python
 :sync: python
 
 ```python
-import json
-from pathlib import Path
-from nirs4all_core import run_pipeline
+import nirs4all
+import numpy as np
+from n4m import roles
+from sklearn.model_selection import KFold
 
-data = json.loads(Path("dataset.json").read_text())
-recipe = json.loads(Path("ridge.recipe.json").read_text())
-model = run_pipeline(data, recipe)
-model.export("ridge.native.json")
-print(model.outcome["effective_plan"]["variants"])
+rng = np.random.default_rng(1)
+X = rng.normal(size=(40, 6))
+y = X[:, 0] - 0.5 * X[:, 2] + 0.1 * rng.normal(size=40)
+
+recipe = [KFold(4), {"model": roles.PLSRegression(n_components=3)}]
+result = nirs4all.run(recipe, (X, y))
+print(result.cv_best_score)
+print(nirs4all.predict(result, X[:1]).y_pred)
 ```
 
 :::
@@ -93,10 +58,17 @@ print(model.outcome["effective_plan"]["variants"])
 
 ```r
 library(nirs4all)
-data <- jsonlite::fromJSON("dataset.json", simplifyVector = FALSE)
-recipe <- jsonlite::fromJSON("ridge.recipe.json", simplifyVector = FALSE)
-model <- nirs4all_run_pipeline(data, recipe)
-nirs4all_pipeline_export(model, "ridge.native.json")
+
+set.seed(1)
+X <- matrix(rnorm(40 * 6), 40)
+y <- X[, 1] - 0.5 * X[, 3] + 0.1 * rnorm(40)
+
+recipe <- list(
+  list(split = "kfold", params = list(n_splits = 4)),
+  list(model = nirs4all_operator("n4m:models.pls.pls_regression", n_components = 3)))
+result <- nirs4all_run(recipe, list(X = X, y = y))
+print(nirs4all_results(result, "best")$cv$val_score)
+nirs4all_predict(result, X[1, , drop = FALSE])$y_pred
 ```
 
 :::
@@ -105,239 +77,71 @@ nirs4all_pipeline_export(model, "ridge.native.json")
 :sync: matlab
 
 ```matlab
-model = nirs4all.runPipeline(fileread('dataset.json'), ...
-                            fileread('ridge.recipe.json'));
-model.export('ridge.native.json');
+randn('state', 1); X = randn(40, 6);
+y = X(:, 1) - 0.5 * X(:, 3) + 0.1 * randn(40, 1);
+
+recipe = {struct('split', 'kfold', 'params', struct('n_splits', 4)), ...
+    struct('model', nirs4all.operator('n4m:models.pls.pls_regression', 'n_components', 3))};
+result = nirs4all.run(recipe, struct('X', X, 'y', y));
+best = nirs4all.results(result, 'best'); disp(best.cv.val_score)
+prediction = nirs4all.predict(result, X(1, :)); disp(prediction.y_pred)
 ```
 
 :::
 
-:::{tab-item} WASM / JavaScript
+:::{tab-item} JavaScript
 :sync: javascript
 
 ```javascript
-import {runBrowserPipeline} from 'nirs4all';
+import { operator, run, results, predict } from 'nirs4all';
 
-const data = await (await fetch('./dataset.json')).json();
-const pipeline = await (await fetch('./ridge.recipe.json')).json();
-const model = await runBrowserPipeline(data, {pipeline});
-localStorage.setItem('ridge-model', model.export());
-console.log(model.outcome.effective_plan.variants);
+const X = Array.from({ length: 40 }, (_, i) => Array.from({ length: 6 }, (_, j) => Math.sin(i * (j + 1) * 0.7)));
+const y = X.map((row, i) => row[0] - 0.5 * row[2] + 0.1 * Math.sin(i * 9));
+
+const recipe = [
+  { split: 'kfold', params: { n_splits: 4 } },
+  { model: operator('n4m:models.pls.pls_regression', { n_components: 3 }) }];
+const result = await run(recipe, { X, y });
+console.log((await results(result, 'best')).cv.val_score);
+console.log((await predict(result, X.slice(0, 1))).y_pred);
 ```
 
 :::
 
 ::::
 
-Standardization is fitted once in each training fold, then the candidate model is fitted on its transformed training inputs. Selection chooses the smaller held-out error; refit uses the selected settings on the complete training cohort. The selected alphas are not averaged.
+A row is an observation, and a column is a feature. Check these points:
 
-## Reload and predict new observations
+| Language | Rule |
+|---|---|
+| Python | One new spectrum is a row of a matrix: `X[:1]`, not `X[0]` |
+| R | Keep one row as a matrix: `X[1, , drop = FALSE]` |
+| Octave, MATLAB | Write a recipe that has `_or_` or `_range_` as JSON text: these words are no names of fields there |
+| JavaScript | Options have names such as `randomState`, and the answers have the names that Core gives, such as `y_pred` |
 
-Use the downloadable `predict.json` from {doc}`start`. Its two rows have the same seven-feature order as training and no targets. The JSON/YAML tabs below illustrate the **shape** of a one-row inference document, with arbitrary values; the execution tabs use the actual downloaded two-row file.
+## In a web page
 
-::::{tab-set}
-:sync-group: language
+The same JavaScript functions run in a page, with Core and Methods compiled to WebAssembly. A page has no folder: give arrays, or the text of a recipe, and keep the bytes of the `.n4a` file.
 
-:::{tab-item} JSON
-:sync: json
-
-```json
-{
-  "x": [
-    [
-      0.1,
-      0.2,
-      0.3,
-      0.4,
-      0.5,
-      0.6,
-      0.7
-    ]
-  ],
-  "sample_ids": [
-    "new:0"
-  ]
-}
-```
-
-:::
-
-:::{tab-item} YAML
-:sync: yaml
-
-```yaml
-x:
-  - [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
-sample_ids: ["new:0"]
-```
-
-:::
-
-:::{tab-item} Python
-:sync: python
-
-```python
-import json
-from pathlib import Path
-from nirs4all_core import NativePipeline
-
-model = NativePipeline.load("ridge.native.json")
-fresh = json.loads(Path("predict.json").read_text())
-output = model.predict(fresh["x"], sample_ids=fresh["sample_ids"])
-block = output["outputs"][0]["predictions"][0]
-assert block["sample_ids"] == fresh["sample_ids"]
-assert {event["phase"] for event in output["lineage"]} == {"PREDICT"}
-print(block)
-```
-
-:::
-
-:::{tab-item} R
-:sync: r
-
-```r
-library(nirs4all)
-model <- nirs4all_pipeline_load("ridge.native.json")
-fresh <- jsonlite::fromJSON("predict.json")
-output <- nirs4all_pipeline_predict(model, fresh$x,
-                                   sample_ids = fresh$sample_ids)
-print(output$outputs[[1]]$predictions[[1]])
-```
-
-:::
-
-:::{tab-item} Octave / MATLAB
-:sync: matlab
-
-```matlab
-model = nirs4all.NativePipeline.load('ridge.native.json');
-fresh = jsondecode(fileread('predict.json'));
-output = model.predict(fresh.x, 'sampleIds', fresh.sample_ids);
-disp(output.outputs);
-```
-
-:::
-
-:::{tab-item} WASM / JavaScript
-:sync: javascript
-
+<!-- docs-test: page -->
 ```javascript
-import {loadBrowserPipeline} from 'nirs4all';
-import {dataset} from '@nirs4all/io-wasm/public-dataset';
+import { run, predict, export as save } from 'nirs4all';
 
-const model = await loadBrowserPipeline(localStorage.getItem('ridge-model'));
-const training = await (await fetch('./dataset.json')).json();
-const fresh = await (await fetch('./predict.json')).json();
-// Preserve the trained wavelength/source declarations, replace sample values.
-const input = structuredClone(dataset(training).toJSON());
-input.origin_ids = [...fresh.sample_ids];
-input.fold_ids = fresh.sample_ids.map(() => null);
-input.dataset.sample_ids = [...fresh.sample_ids];
-input.dataset.y = null;
-input.dataset.groups = null;
-input.dataset.partitions = {dtype: '<U7', shape: [fresh.x.length],
-  values: fresh.sample_ids.map(() => 'predict')};
-const source = input.dataset.sources[0];
-source.sample_ids = [...fresh.sample_ids];
-source.array.shape[0] = fresh.x.length;
-source.array.values = fresh.x;
-const output = await model.predict(input);
-console.log(output.outputs[0].predictions[0]);
+const X = Array.from({ length: 30 }, (_, i) => Array.from({ length: 5 }, (_, j) => Math.sin(i * (j + 1) * 0.7)));
+const y = X.map((row) => 2 * row[0] - row[1]);
+
+const model = await run([{ model: { class: 'n4m:models.regularized.ridge', params: { alpha: 0.1 } } }], { X, y });
+const bytes = await save(model); // for a download, or for IndexedDB
+const prediction = await predict(bytes, X.slice(0, 2));
 ```
 
-:::
+[Pipelines in a web page](https://github.com/GBeurier/nirs4all-core/blob/main/docs/browser-native-pipeline.md) lists what needs Node.js.
 
-::::
+## Your own model
 
-**Expected result:** the returned block has two sample IDs and two prediction rows. In Python, the assertion confirms a prediction-only replay. The values should match a replay of the same exported model in a compatible consumer, within a stated numerical tolerance.
+- Python: any object with `fit` and `predict`, as in scikit-learn.
+- R: `nirs4all_operator("ranger::ranger")` for a function of a package, or `nirs4all_controller(fit = , predict = )` for yours. See the [guide of R](https://github.com/GBeurier/nirs4all-r/blob/main/docs/README.md).
+- Octave and MATLAB: `controller`. See the [page of the package](https://github.com/GBeurier/nirs4all-core/blob/main/bindings/matlab/README.md#your-own-models).
+- JavaScript, in Node.js: `controller`. See the [page of the package](https://github.com/GBeurier/nirs4all-core/blob/main/bindings/wasm/README.md#your-own-models).
 
-### Why the WASM tab has more dataset code
-
-The browser consumer takes a typed dataset, preserving the trained source, feature names, coordinates and units. The example copies those declarations and replaces sample IDs, values and partitions. It removes y because new measurements have no observed labels. This procedure is appropriate for the complete, single-source fixture; richer datasets should be assembled through IO with explicit source-presence masks.
-
-CPU export and browser export use their corresponding loaders. Similar method IDs do not mean that these two package formats are interchangeable. See {doc}`deployment` for supported model transport.
-
-## Keep matrices as matrices
-
-| Host | Practical rule | Typical failure |
-|---|---|---|
-| Python | X has shape `(observations, features)` | A one-dimensional row loses the sample axis |
-| R | Subset rows with `drop = FALSE` | A one-row matrix becomes a vector |
-| Octave/MATLAB | Rows are observations, columns are features | A transposed matrix changes model inputs |
-| JavaScript | Keep nested row arrays or an explicit typed shape | Flattened numbers lose their row boundaries |
-| JSON/YAML | Keep `steps` and `candidates` as arrays, even with one item | A singleton object replaces an array |
-
-R's `simplifyVector = FALSE` preserves arrays of recipe objects as lists. For Octave struct construction, use cell arrays for `steps` and `candidates`. In all languages, preserve booleans as booleans: `false` is different from the string `"false"`.
-
-## A Node CPU consumer
-
-For a CPU package produced in another language, Node uses `runPipeline` and `NativePipeline`. The loader takes **exact JSON text**, retaining large integer fingerprints without parsing/re-encoding them. This is a CPU example; it requires Node and the Core CLI.
-
-::::{tab-set}
-:sync-group: language
-
-:::{tab-item} JSON
-:sync: json
-
-This box documents the Node CPU API. Python, R and Octave equivalents are in the reload box above. JSON/YAML describe inputs rather than executing the loader.
-
-:::
-
-:::{tab-item} YAML
-:sync: yaml
-
-This box documents the Node CPU API. Python, R and Octave equivalents are in the reload box above. JSON/YAML describe inputs rather than executing the loader.
-
-:::
-
-:::{tab-item} Python
-:sync: python
-
-This box documents the Node CPU API. Python, R and Octave equivalents are in the reload box above. JSON/YAML describe inputs rather than executing the loader.
-
-:::
-
-:::{tab-item} R
-:sync: r
-
-This box documents the Node CPU API. Python, R and Octave equivalents are in the reload box above. JSON/YAML describe inputs rather than executing the loader.
-
-:::
-
-:::{tab-item} Octave / MATLAB
-:sync: matlab
-
-This box documents the Node CPU API. Python, R and Octave equivalents are in the reload box above. JSON/YAML describe inputs rather than executing the loader.
-
-:::
-
-:::{tab-item} WASM / JavaScript
-:sync: javascript
-
-```javascript
-import {readFile} from 'node:fs/promises';
-import {runPipeline, NativePipeline} from 'nirs4all';
-
-const readJSON = async path => JSON.parse(await readFile(path, 'utf8'));
-const model = await runPipeline(await readJSON('dataset.json'),
-                                await readJSON('ridge.recipe.json'));
-await model.export('ridge.native.json');
-const loaded = await NativePipeline.load(await readFile('ridge.native.json', 'utf8'));
-const fresh = await readJSON('predict.json');
-const output = await loaded.predict(fresh.x, {sampleIds: fresh.sample_ids});
-console.log(output.outputs[0].predictions[0]);
-```
-
-:::
-
-::::
-
-## Before using more operators
-
-The shared finite recipe has independently compared StandardScaler → Ridge and raw PLS examples. Check the {doc}`operator catalogue </reference/operator_catalog>` before adding a method, role, mask or model family. The {doc}`node catalogue </reference/nodes/index>` links user explanations to supported runtime details.
-
-Advanced Python recipes use actual sklearn-compatible operators. A Python class path cannot import sklearn inside R or WASM. Use a supported native method recipe, or keep that model in its documented Python host.
-
-Implementation witnesses: [Python native pipeline tests](https://github.com/GBeurier/nirs4all-core/blob/main/bindings/python/tests/test_native_pipeline.py), [R facade](https://github.com/GBeurier/nirs4all-r/blob/main/R/native_pipeline.R), [Octave NativePipeline](https://github.com/GBeurier/nirs4all-core/blob/main/bindings/matlab/%2Bnirs4all/NativePipeline.m), and [browser replay tests](https://github.com/GBeurier/nirs4all-core/blob/main/bindings/wasm/tests/browser-native-pipeline.test.js).
-
-**Checkpoint:** run the same data/recipe in your preferred host, reload the model and keep values with their sample IDs. Continue to {doc}`tutorials` for the advanced learning sequence.
+**Checkpoint:** run the arrays of your language, and change the number of components. Continue to {doc}`tutorials`.

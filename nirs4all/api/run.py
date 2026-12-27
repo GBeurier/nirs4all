@@ -63,7 +63,7 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
             - ``plots_visible``: also show these charts in windows.
             - ``random_state``: the seed. By default the one of the recipe, or else one that Core sets.
               ``result.random_state`` has it, and the model file too.
-            - ``refit``: train the final model on all the training rows (default: True). ``{"top_k": 3}`` makes one for
+            - ``refit``: train the final model on all the training rows (default: what the recipe says, or True). ``{"top_k": 3}`` makes one for
               each of the three best variants, and ``False`` none.
             - ``selection``: the metric of the validation rows that chooses the variant, as ``{"metric": "r2"}``. By default
               ``rmse``, or ``balanced_accuracy`` for classes.
@@ -95,7 +95,7 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
     result = run_on_core(
         list(pipeline) if not searches and _are_recipes(pipeline) else [pipeline],
         list(dataset) if not searches and _are_datasets(dataset) else [dataset],
-        given, name=name, random_state=given.pop("random_state", None), refit=given.pop("refit", True), charts=charts or visible, visible=visible,
+        given, name=name, random_state=given.pop("random_state", None), refit=(given.pop("refit") or False) if "refit" in given else None, charts=charts or visible, visible=visible,
         workspace=Path(workspace or get_active_workspace()) if keep else None,
     )
     if visible:

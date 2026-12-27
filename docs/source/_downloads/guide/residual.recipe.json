@@ -1,0 +1,15 @@
+{
+  "pipeline": [
+    {"split": "kfold", "params": {"n_splits": 3, "shuffle": true, "random_state": 17}},
+    {"branch": {"by_source": true, "steps": {
+      "spectra": [{"class": "n4m:preprocessing.scatter.snv"}],
+      "markers": [{"class": "n4m:preprocessing.scaling.standard_scale"}]
+    }}},
+    {"merge": {"sources": "concat"}},
+    {"residual": {
+      "base": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 3}},
+      "learner": {"class": "n4m:models.regularized.ridge", "params": {"alpha": 1.0}},
+      "gate": false
+    }}
+  ]
+}

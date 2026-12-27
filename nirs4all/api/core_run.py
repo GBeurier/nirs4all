@@ -1,15 +1,15 @@
 """Run recipes on datasets with Core.
 
-This module writes the two things that Core reads: the recipe in the language of DAG-ML, and the dataset as the
-record of IO. Core does the rest: folds, variants, fits, selection, refit, scores and results. What Core does not
-run yet raises `UnsupportedRecipe`; an error in the request raises its own error.
+Core reads the recipe as the user wrote it, and the dataset as the record of IO, which this module makes. Core does
+the rest: folds, variants, fits, selection, refit, scores and results. What Core does not run yet raises
+`UnsupportedRecipe`; an error in the request raises its own error.
 """
 
 from __future__ import annotations
 
 import os
 import warnings
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -32,8 +32,6 @@ from nirs4all.hosts import PythonHost
 
 logger = get_logger(__name__)
 
-SCHEMA = "dag-ml.pipeline-dsl.v1"
-
 
 def methods_library() -> str:
     """The library of Methods: the one that the environment names, or the one of the package `n4m`."""
@@ -47,7 +45,7 @@ def run_on_core(
     *,
     name: str = "",
     random_state: int | None = None,
-    refit: Any = True,
+    refit: Any = None,
     charts: bool = True,
     visible: bool = False,
     workspace: Path | None = None,
@@ -61,7 +59,7 @@ def run_on_core(
             folder with the scores, the predictions and the model of each run.
         name: The name of the recipes.
         random_state: The seed of the runs.
-        refit: `True`, `False`, or what the final models are, as `{"top_k": 3}`.
+        refit: `True`, `False`, or what the final models are, as `{"top_k": 3}`. None: what the recipe says, or `True`.
         charts: Whether the chart steps draw. Their pictures go to `charts/` of the workspace.
         visible: Whether they also open a window.
         workspace: The folder that keeps the runs.
@@ -71,7 +69,7 @@ def run_on_core(
     """
     options = dict(options or {})
     tuning, results_path = options.pop("tuning", None), options.pop("results_path", None)
-    selection = options.pop("selection", None)
+    beside = {"name": name, "random_state": random_state, "refit": refit, "selection": options.pop("selection", None)}
     computing = {key: options.pop(key, None) for key in ("n_jobs", "checkpoint", "progress")}
     if asked := [option for option, value in options.items() if value is not None]:
         raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run`.")
@@ -79,27 +77,24 @@ def run_on_core(
     if any(isinstance(data, DataProvider) and data._generate_view is not None for data in datasets):
         raise UnsupportedRecipe("Core reads the rows that a `DataProvider` makes once, and not other rows in each fold: remove `generate_view`.")
     datasets = [data.materialize() if isinstance(data, DataProvider) else data for data in datasets]
-    pipelines = [read_recipe(pipeline) for pipeline in pipelines]
+    pipelines = [_as_written(pipeline, named=tuning is not None) for pipeline in pipelines]
     if tuning is not None:
-        from .core_tuning import Tuning
+        from .core_tuning import Tuning, searched_steps
 
         if len(pipelines) != 1 or len(datasets) != 1:
             raise UnsupportedRecipe("`tuning` takes one recipe and one dataset.")
-        search = Tuning(pipelines[0], datasets[0], tuning)
-        pipelines = [{**_root(pipelines[0]), "pipeline": search.steps}]
-    host = PythonHost()
+        search = Tuning(datasets[0], tuning)
+        beside["tuning"] = search.options
+        pipelines = [_with_steps(pipelines[0], searched_steps)]
     if any(isinstance(data, MultimodalDataset) for data in datasets):
-        pipelines = [{**_root(pipeline), "pipeline": _named_columns(steps_of(pipeline), datasets)} for pipeline in pipelines]
-    recipes = [recipe_of(pipeline, host, name=name, random_state=random_state, refit=refit, selection=selection) for pipeline in pipelines]
-    if search is not None:
-        recipes[0] |= host.recipe({"tuning": search.options})
+        pipelines = [_with_steps(pipeline, lambda steps: _named_columns(steps, datasets)) for pipeline in pipelines]
     if search is not None and search.rows is not None:
         records = [search.rows]
     else:
         records = [item for data in datasets for item in items_of(data)]
-    records = [{**record, "charts": charts, **(search.checkpoint if search is not None else {})} for record in records]
+    records = [{**record, "charts": charts} for record in records]
     try:
-        runs = run_pipelines(records, recipes, source_id="", host=host, methods_library_path=methods_library(), workspace=workspace, results_path=results_path, trials=None if search is None else search.follow, **computing)
+        runs = run_pipelines(records, pipelines, options=beside, host=PythonHost(), methods_library_path=methods_library(), workspace=workspace, results_path=results_path, trials=None if search is None else search.follow, **computing)
     except ValueError as error:
         if "could not convert string to float" in str(error) and (words := _words(datasets)):
             raise ValueError(f"{error}\n{words}") from error
@@ -141,40 +136,20 @@ def _draw(run: NativePipeline, workspace: Path | None, visible: bool) -> None:
             picture.save(file)
 
 
-def read_recipe(pipeline: Any) -> Any:
-    """The recipe of a JSON or YAML file, or of such a text, and the one that a workspace keeps. Another recipe comes back as it is."""
-    if isinstance(pipeline, Mapping) and "dsl" in pipeline:
-        if (schema := pipeline.get("schema", SCHEMA)) != SCHEMA:
-            raise ValueError(f"The recipe has the schema {schema!r}, and this version reads {SCHEMA!r}.")
-        beside = {key: value for key, value in pipeline.items() if key not in ("schema", "dsl")}
-        return {**_root(pipeline["dsl"]), "pipeline": steps_of(pipeline["dsl"]), **beside}
-    if not isinstance(pipeline, (str, Path)):
-        return pipeline
-    read = load_pipeline_definition(pipeline)
-    if not isinstance(read.source, dict):
-        return read.pipeline
-    if "dsl" in read.source:
-        return read_recipe(read.source)
-    root = {key: value for key, value in read.source.items() if key != "_comment"}
-    return {**root, "pipeline" if "pipeline" in root else "steps": read.pipeline}
+def _as_written(pipeline: Any, named: bool) -> Any:
+    """A recipe as its author wrote it, for Core: the content of a file or of a text, and the steps of a scikit-learn `Pipeline`, `named` or not."""
+    if isinstance(pipeline, (str, Path)):
+        return load_pipeline_definition(pipeline).source
+    if isinstance(pipeline, Pipeline):
+        return [(name, step) if named else step for name, step in pipeline.steps]
+    return pipeline if isinstance(pipeline, (list, tuple, Mapping)) else [pipeline]
 
 
-def steps_of(pipeline: Any) -> list[Any]:
-    """The steps of a recipe as the user wrote them."""
+def _with_steps(pipeline: Any, change: Callable[[list[Any]], list[Any]]) -> Any:
+    """The same recipe with other steps, wherever it holds their list."""
     if isinstance(pipeline, Mapping):
-        if {"pipeline", "steps"} <= pipeline.keys():
-            raise ValueError("A recipe has either 'steps' or 'pipeline', not both: they hold the same list of steps.")
-        steps = pipeline.get("pipeline", pipeline.get("steps"))
-    else:
-        steps = [step for _, step in pipeline.steps] if isinstance(pipeline, Pipeline) else pipeline
-    if not isinstance(steps, (list, tuple)):
-        raise ValueError("A recipe is a list of steps, a mapping that has this list under `pipeline` or `steps`, or the path of a JSON or YAML file.")
-    return [step for step in steps if step is not None]
-
-
-def _root(pipeline: Any) -> dict[str, Any]:
-    """What a recipe says beside its steps."""
-    return {key: value for key, value in pipeline.items() if key not in ("pipeline", "steps", "name")} if isinstance(pipeline, Mapping) else {}
+        return {key: _with_steps(part, change) if key in ("dsl", "pipeline", "steps") else part for key, part in pipeline.items()}
+    return change(list(pipeline)) if isinstance(pipeline, (list, tuple)) else pipeline
 
 
 def _has_splitter(recipe: Any) -> bool:
@@ -184,22 +159,6 @@ def _has_splitter(recipe: Any) -> bool:
     if isinstance(recipe, (list, tuple)):
         return any(map(_has_splitter, recipe))
     return not isinstance(recipe, (str, bytes)) and hasattr(recipe, "split") and not hasattr(recipe, "transform")
-
-
-def recipe_of(pipeline: Any, host: Any, *, name: str = "", random_state: int | None = None, refit: Any = True, selection: Any = None) -> dict[str, Any]:
-    """Write a recipe of the user in the language of DAG-ML."""
-    root = _root(pipeline)
-    written, own = root.pop("random_state", None), root.pop("selection", None)
-    beside = {key: root.pop(key) for key in ("tuning", "generation") if root.get(key) is not None}
-    kept = root.pop("refit", None)
-    refit = kept if refit is True and kept is not None else refit
-    selection = own if selection is None else selection
-    seed = written if random_state is None else random_state
-    dsl = {**host.recipe(root), "pipeline": host.recipe(steps_of(pipeline))}
-    dsl |= {"id": name} if name else {}
-    dsl |= {"root_seed": seed} if seed is not None else {}
-    ranking = {} if selection is None else {"selection": dict(selection)}
-    return {"schema": SCHEMA, "dsl": dsl, "refit": refit or False, **ranking, **host.recipe(beside)}
 
 
 def names_in(run: NativePipeline, data: SpectroDataset) -> dict[Any, str] | None:
@@ -278,10 +237,7 @@ def item_of(data: Any) -> dict[str, Any]:
 
 
 def _item(rows: Rows, targets_read: bool) -> dict[str, Any]:
-    declared, matrices = rows
-    if (declared.get("aggregate") or {}).get("column") == "y":
-        raise UnsupportedRecipe("Core joins the predictions of a sample by a metadata column, and not by the target: give the name of the column.")
-    item: dict[str, Any] = dataset_item(declared, matrices, targets_read=targets_read)
+    item: dict[str, Any] = dataset_item(*rows, targets_read=targets_read)
     return item
 
 

@@ -58,13 +58,11 @@ For future observations, apply that saved predictor: **prediction**. It needs ne
 | Select | Candidate validation scores | Winning settings |
 | Refit | All permitted training X and y | Final learned predictor |
 | Predict | New X and saved predictor | Target estimates |
-| Retrain | A new labeled dataset | A new predictor and experiment |
+| Retrain | New rows with their target | A new model, with its own scores |
 
 ## Recipe, model and workspace
 
-A recipe says “standardize, then Ridge with alpha 1.” **Learned state** contains the actual training means, scales, intercept and coefficients. Copying JSON reconstructs settings, not learned values. Export the fitted predictor to reuse those values.
-
-A **workspace** stores experiments, scores, predictions and models together. A **model export** contains the predictor needed for future inputs. A **session** keeps runtime resources open; export saves their scientific state for later use.
+A **recipe** says “standardize, then Ridge with alpha 1”. The **model** also holds what was learned: the means, the spreads, the intercept and the coefficients. A copy of the recipe gives the settings, not these values: export the model to use it again. A **workspace** is the folder that keeps the runs, with their scores, predictions and models.
 
 ## Understand each source of complexity
 
