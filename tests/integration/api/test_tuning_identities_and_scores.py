@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import pytest
 from sklearn.base import BaseEstimator, RegressorMixin, clone
 from sklearn.compose import TransformedTargetRegressor
@@ -152,10 +153,25 @@ def _labelled(rows: slice, target: float) -> dict[str, Any]:
     return {"X": X[rows], "y": np.full(count, target), "sample_ids": names, "groups": groups, "metadata": {"site": sites}}
 
 
-def test_scored_groups_and_metadata_reach_a_model_that_names_them(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["s{}", "lot{}"])
+def test_training_samples_cannot_score_a_search(name: str, tmp_path: Path) -> None:
+    names = [name.format(row) for row in range(24)]
+    scored = {"X": X[:8], "y": Y[:8], "sample_ids": names[:8]}
+    tuning = {"engine": "optuna", "sampler": "grid", "n_trials": 1, "space": {"alpha": [1.0]}, "metric": "rmse", "score_data": scored}
+    with pytest.raises(ValueError, match=f"`{names[0]}` is also in the dataset"):
+        nirs4all.run([{"model": Ridge()}], {"X": X[TRAIN], "y": Y[TRAIN], "sample_ids": names}, workspace_path=tmp_path, verbose=0, tuning=tuning)
+
+
+@pytest.mark.parametrize("column", [list, lambda cells: pd.Series(cells, index=range(24, 32)), pd.DataFrame], ids=["list", "series", "frame"])
+def test_scored_groups_and_metadata_reach_a_model_that_names_them(column: Any, tmp_path: Path) -> None:
+    scored = _labelled(SCORE, 5.0)
+    if column is pd.DataFrame:
+        scored["metadata"] = pd.DataFrame(scored["metadata"], index=range(24, 32))
+    else:
+        scored["metadata"] = {"site": column(scored["metadata"]["site"])}
     result = nirs4all.run([{"model": _LabelledPredictor()}], (X[TRAIN], Y[TRAIN]), workspace_path=tmp_path, verbose=0, tuning={
         "engine": "optuna", "sampler": "grid", "n_trials": 2, "space": {"alpha": [0.0, 5.0]}, "metric": "rmse", "direction": "minimize",
-        "score_data": _labelled(SCORE, 5.0),
+        "score_data": scored,
     })
     assert _trial_scores(result) == {0.0: 5.0, 5.0: 0.0}
     # The chosen model later, from its run and from its file.

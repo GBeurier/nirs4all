@@ -78,8 +78,8 @@ def names_in_metadata(metadata: Mapping[Any, Any] | pd.DataFrame | None, count: 
     cells = None if metadata is None else metadata.get("sample_id")
     if cells is None:
         return None
-    names, _ = nio.name_samples({"sample_id": np.asarray(cells, dtype=object).tolist()}, ["sample_id"], count)
-    return None if all(map(nio.is_row_number, names)) else names
+    names: list[str] | None = nio.name_samples({"sample_id": np.asarray(cells, dtype=object).tolist()}, ["sample_id"], count)[0]
+    return names
 
 
 def _positions(name: str, rows: Any, count: int) -> int | list[int]:
