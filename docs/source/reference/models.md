@@ -81,7 +81,7 @@ pipeline = [
 
 ::::
 
-Use these operators with the nirs4all Python library. For recipes based on method IDs in R, Octave or WebAssembly, see {doc}`/guide/languages`.
+These are names of Python. A recipe of `n4m` steps runs in every language: see {doc}`/guide/languages`.
 
 ---
 
@@ -423,8 +423,8 @@ pipeline = [
 ::::
 
 For exact generator placement and execution, use the examples in
-{doc}`nodes/generators` and `U04_pls_variants.py`. The native catalog uses
-native IDs and parameter contracts rather than sklearn import paths.
+{doc}`nodes/generators` and `U04_pls_variants.py`. A model that runs in
+every language has a name such as `n4m:models.regularized.ridge`.
 
 ## More models than this spectroscopy shortlist
 

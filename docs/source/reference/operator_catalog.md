@@ -21,7 +21,7 @@ Start from the job you need. Each link below leads to the parameter table and ex
 
 ## Enumerated spectroscopy methods
 
-These are the spectroscopy families maintained by the nirs4all Python library, not UI component counts. A class listed here does not imply native/WASM execution support. For native IDs, supported host/runtime combinations and portable recipes, consult {doc}`/guide/catalog` and {doc}`/guide/languages`.
+These are the spectroscopy families, by their Python names. {doc}`/guide/interfaces` says which recipes run in every language.
 
 ### Transforms
 
