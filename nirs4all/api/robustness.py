@@ -76,6 +76,7 @@ def robustness(
             given = [part.record() if isinstance(part, LabelledRows) else part for part in (rows, held_out, again)]
             return cast(dict[str, Any], core.pipeline_robustness(
                 run, given[0], scenarios, host=PythonHost(), mode=mode, slice_by=slice_by, training=given[2], training_ids=training_ids,
+                same_names=all(part is None or isinstance(part, LabelledRows) for part in (rows, held_out, again)),
                 calibration=options if cohort is None else {**cast(dict[str, Any], options), "dataset": given[1]}))
         if mode == "structural_refit":
             raise ValueError("structural_refit compares the samples of its rows: name them, with sample_ids or dataset.set_identity_columns(sample_id=...), here and in the run")
