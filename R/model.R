@@ -15,7 +15,7 @@ nirs4all_model <- function(object, row = NULL) {
   }
   if (inherits(object, "nirs4all_session")) object <- object$model
   if (!inherits(object, c("nirs4all_run", "nirs4all_runs"))) stop("object must be the result of nirs4all_run()", call. = FALSE)
-  row <- row[intersect(c("run_id", "variant_id", "model_id", "model_name"), names(row))]
+  row <- row[intersect(c("run_id", "variant_id", "model_id", "model_name", "fold_id"), names(row))]
   .nirs4all_run_of(.nirs4all_call("pipeline-model", record = .nirs4all_object(
     model = object$native_json, row = if (length(row)) .nirs4all_json(row))))
 }

@@ -43,7 +43,8 @@ list of columns: its rows then leave the run before the folds.}
 validation rows, or \code{list(train =, validation =)}. One fold is a list too: \code{list(list(train =, validation =))}. It can also have the arguments \code{y}, \code{groups}, a number for each row, and \code{seed}.}
 
 \item{columns}{For a transformation, how many columns it gives, for \code{\link[=nirs4all_pipeline_columns]{nirs4all_pipeline_columns()}}: \code{list(form = "exact")} for
-as many as it receives, \code{list(form = "exact", columns = 5)}, or \code{list(form = "at_most", columns = 5)}.}
+as many as it receives, \code{list(form = "exact", columns = 5)}, or \code{list(form = "at_most", columns = 5)}. \code{"exact"} is
+a promise for every fit: a recipe that needs more columns is refused before the first one.}
 }
 \value{
 The operator, for a step of a recipe.
