@@ -45,6 +45,22 @@ def test_a_run_gives_the_scores_of_scikit_learn():
     assert result.random_state["set_by"] == "core"
 
 
+def test_a_dataset_that_describes_itself_for_io_runs_as_its_files(tmp_path):
+    """The datasets of nirs4all-datasets have `to_io_spec`."""
+    np.savetxt(tmp_path / "X.csv", X, delimiter=";", header=";".join("abcdef"), comments="")
+    np.savetxt(tmp_path / "Y.csv", Y, header="protein", comments="")
+    files = {"train_x": str(tmp_path / "X.csv"), "train_y": str(tmp_path / "Y.csv")}
+
+    class Dataset:
+        def to_io_spec(self):
+            return files
+
+    recipe = [KFold(3), {"model": Ridge(alpha=0.5)}]
+    given = nirs4all.run(recipe, Dataset(), save_artifacts=False)
+    assert given.cv_best_score == nirs4all.run(recipe, files, save_artifacts=False).cv_best_score
+    assert len(nirs4all.run(recipe, [Dataset(), files], save_artifacts=False).pipelines) == 2
+
+
 def test_every_recipe_runs_on_every_dataset_and_the_workspace_keeps_the_runs(tmp_path):
     split = KFold(3)
     recipes = [[split, {"model": Ridge(alpha=alpha)}] for alpha in (0.1, 100.0)]

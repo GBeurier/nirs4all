@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A dataset can have sources that measured a sample another number of times. `repetitions` in the file or in
   `MultimodalDataset` says how to join the scans: `mean`, `median`, `combinations`, `columns` or `rows`. The rows of
   a sample stay in one fold and count as one. 1.10 described this in its files, and refused to run them.
+- `run` takes a dataset of nirs4all-datasets as it is: `nirs4all.run(recipe, nirs4all_datasets.get(name))`. IO reads its
+  files, joins its sources and keeps the scans of a sample together.
+
 ### Functions of 1.10 that come back
 
 - A `RaggedSeriesSource` trains a recipe again: `RaggedSeriesEncoder(roles.RaggedSummary(...))` is the first step
@@ -78,8 +81,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   again, and `chart` draws `candlestick`, `branch_summary` and `pipeline_diagram`.
 - The commands `dataset-diff` and `robustness-report`, and a filter on the scores in
   `workspace-predictions`.
-- Dataset configurations read `.xls`, `.csv.xz`, `.tar`, `.tar.gz` and `.tar.xz` files, and MATLAB 7.3 files
-  when `h5py` is installed.
+- Dataset configurations read `.xls`, `.csv.xz`, `.tar`, `.tar.gz`, `.tar.xz` and MATLAB 7.3 files, and the
+  texts of a MATLAB file, as class names. `h5py` is no longer a dependency.
 
 ### Independent units in Core
 

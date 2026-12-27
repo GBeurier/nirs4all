@@ -16,7 +16,6 @@ always ships with each upstream project (linked).
 | `scipy` | BSD-3-Clause | Copyright (c) 2001-2025, SciPy Developers | https://github.com/scipy/scipy |
 | `scikit-learn` | BSD-3-Clause | Copyright (c) 2007-2025, scikit-learn developers | https://github.com/scikit-learn/scikit-learn |
 | `pyarrow` | Apache-2.0 | Copyright Apache Arrow Developers | https://github.com/apache/arrow |
-| `h5py` | BSD-3-Clause | Copyright (c) 2008 Andrew Collette and contributors | https://github.com/h5py/h5py |
 | `PyWavelets` | MIT | Copyright (c) 2006-2025 PyWavelets Developers | https://github.com/PyWavelets/pywt |
 | `pybaselines` | BSD-3-Clause | Copyright (c) 2021 Donald Erb | https://github.com/derb12/pybaselines |
 | `optuna` | MIT | Copyright (c) 2018 Preferred Networks, Inc. | https://github.com/optuna/optuna |

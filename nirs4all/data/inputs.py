@@ -8,7 +8,7 @@ from __future__ import annotations
 import warnings
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 import nirs4all_io as nio
 import numpy as np
@@ -19,11 +19,18 @@ from .dataset import Rows, SpectroDataset, matrices_of
 from .reading import view
 
 
+@runtime_checkable
+class CatalogDataset(Protocol):
+    """A dataset of another package that gives its specification for IO, as those of nirs4all-datasets."""
+
+    def to_io_spec(self) -> Any: ...
+
+
 def rows_of(data: Any) -> Rows:
     """What a user declared about the rows of one dataset, and the matrix of each source.
 
     Args:
-        data: A `SpectroDataset`, a `DatasetConfigs`, a folder or a configuration file, a configuration, or arrays: `X`, `(X, y)`,
+        data: A `SpectroDataset`, a `DatasetConfigs`, a folder or a configuration file, a configuration, a dataset of nirs4all-datasets, or arrays: `X`, `(X, y)`,
             `(X, y, {"train": rows, "test": rows, "groups": labels})`, or `{"X": X, "y": y, "groups": labels, "sample_ids": names, "metadata": columns}`.
     """
     if isinstance(data, SpectroDataset):
@@ -46,6 +53,8 @@ def read_dataset(data: Any) -> SpectroDataset:
 
 
 def _configs(data: Any) -> DatasetConfigs:
+    if isinstance(data, CatalogDataset):
+        data = nio.to_spec(data)
     return data if isinstance(data, DatasetConfigs) else DatasetConfigs(str(data) if isinstance(data, Path) else data)
 
 
