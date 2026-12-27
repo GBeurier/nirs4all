@@ -92,6 +92,24 @@ def test_refused_rows_leave_the_dataset_as_it_was(dataset, data, options, messag
     assert dataset.num_samples == 6 and dataset.x().shape == (6, 3) and dataset.headers(0) == ["1000", "1010", "1020"]
 
 
+@pytest.mark.parametrize("filled", [False, True])
+def test_a_wrong_second_source_adds_no_row_to_the_first(filled):
+    data, first = SpectroDataset("pair"), [np.ones((2, 3)), np.zeros((2, 2))]
+    headers = [["1", "2", "3"], ["fat", "ash"]]
+    if filled:
+        data.add_samples(first, headers=headers)
+    new = [np.full((1, 3), 5.0), np.full((1, 2), 6.0)]
+    for wrong, names in (([new[0], np.full((2, 2), 6.0)], headers), (new, [headers[0], ["fat"]])):
+        with pytest.raises(ValueError):
+            data.add_samples(wrong, headers=names)
+    assert data.num_samples == (2 if filled else 0)
+    data.add_samples(new, headers=headers)
+    expected = [np.vstack([old, rows]) if filled else rows for old, rows in zip(first, new, strict=True)]
+    for source, matrix in enumerate(data.x(concat_source=False)):
+        np.testing.assert_array_equal(matrix, expected[source])
+        assert data.headers(source) == headers[source]
+
+
 # Bands and signal
 
 
@@ -123,7 +141,7 @@ def test_the_signal_is_declared_or_found():
     assert data.signal_type() == SignalType.REFLECTANCE_PERCENT
     assert data.detect_signal_type()[1:] == (1.0, "User-specified")
     assert detect_signal_type(spectra * 100)[0] in (SignalType.REFLECTANCE_PERCENT, SignalType.TRANSMITTANCE_PERCENT)
-    assert detect_signal_type(np.empty((0, 3)))[0] == SignalType.UNKNOWN
+    assert detect_signal_type(np.empty((0, 3))) == (SignalType.UNKNOWN, 0.0, "Empty data")
     assert [normalize_signal_type(name) for name in ("A", "log(1/R)", "kubelka-munk")] == [SignalType.ABSORBANCE, SignalType.LOG_1_R, SignalType.KUBELKA_MUNK]
     assert [normalize_signal_type(signal) for signal in SignalType] == list(SignalType)
     with pytest.raises(ValueError, match="signal_type: 'volts' is not valid; expected one of 'auto', 'absorbance'"):
