@@ -93,14 +93,16 @@ fn stack() -> Value {
     ])
 }
 
+/// The numbers of a row, and its target.
+type Row = (Vec<f64>, f64);
+
 /// A ridge regression with an intercept on `(x, y)`: the normal equations of the centred rows,
 /// solved by elimination. The ridge of Methods takes no weights, and each sample has here the same
 /// number of rows, which count one each.
-fn line(rows: &[(Vec<f64>, f64)]) -> impl Fn(&[f64]) -> f64 {
+fn line(rows: &[Row]) -> impl Fn(&[f64]) -> f64 {
     let width = rows[0].0.len();
-    let mean = |cells: &dyn Fn(&(Vec<f64>, f64)) -> f64| {
-        rows.iter().map(cells).sum::<f64>() / rows.len() as f64
-    };
+    let mean =
+        |cells: &dyn Fn(&Row) -> f64| rows.iter().map(cells).sum::<f64>() / rows.len() as f64;
     let centre = (0..width).map(|at| mean(&|row| row.0[at]));
     let centre = centre.collect::<Vec<_>>();
     let level = mean(&|row| row.1);
@@ -118,8 +120,8 @@ fn line(rows: &[(Vec<f64>, f64)]) -> impl Fn(&[f64]) -> f64 {
             }
         }
     }
-    for i in 0..width {
-        system[i][i] += ALPHA;
+    for (i, line) in system.iter_mut().enumerate() {
+        line[i] += ALPHA;
     }
     for i in 0..width {
         let pivot = system[i].clone();
