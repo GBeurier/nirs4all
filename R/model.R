@@ -15,7 +15,7 @@ nirs4all_model <- function(object, row = NULL) {
   }
   if (inherits(object, "nirs4all_session")) object <- object$model
   if (!inherits(object, c("nirs4all_run", "nirs4all_runs"))) stop("object must be the result of nirs4all_run()", call. = FALSE)
-  row <- row[intersect(c("run_id", "variant_id", "model_id", "model_name"), names(row))]
+  row <- row[intersect(c("run_id", "variant_id", "model_id", "model_name", "fold_id"), names(row))]
   .nirs4all_run_of(.nirs4all_call("pipeline-model", record = .nirs4all_object(
     model = object$native_json, row = if (length(row)) .nirs4all_json(row))))
 }
@@ -203,23 +203,27 @@ nirs4all_transform <- function(model, data, step = NULL) {
 #' @param mode `"full"` trains the whole recipe with its folds. `"transfer"` keeps the fitted steps before the model and
 #'   fits the last model once on all the rows, without scores.
 #' @param new_model Another model for a transfer, as a step.
+#' @param random_state The seed of a full training. By default the one of the recipe.
 #' @return A result as the one of [nirs4all_run()], or after a transfer a model that predicts and that [nirs4all_export()] writes.
 #' @export
-nirs4all_retrain <- function(source, data, mode = c("full", "transfer"), new_model = NULL) {
+nirs4all_retrain <- function(source, data, mode = c("full", "transfer"), new_model = NULL, random_state = NULL) {
   mode <- match.arg(mode)
   model <- .nirs4all_as_model(source)
+  seed <- .nirs4all_maybe(random_state, .nirs4all_json)
   if (inherits(model, "nirs4all_multimodal")) {
     if (mode == "transfer") stop("a multimodal model has no transfer", call. = FALSE)
+    if (!is.null(seed)) stop("a multimodal model takes no random_state", call. = FALSE)
     made <- .nirs4all_multimodal_retrain(model, data)
   } else if (mode == "full" && is.null(new_model) && inherits(model, "nirs4all_run")) {
     data <- .nirs4all_dataset_members(data)
     made <- .nirs4all_run_of(.nirs4all_call("pipeline-retrain", .nirs4all_ask("retrain"), .nirs4all_object(
-      model = model$native_json, dataset = data$dataset, operands = data$operands)))
+      model = model$native_json, dataset = data$dataset, operands = data$operands, random_state = seed)))
   } else {
     destination <- tempfile(fileext = ".n4a")
     on.exit(unlink(destination))
     record <- .nirs4all_object(mode = .nirs4all_quote(mode), dataset = .nirs4all_dataset_text(data), model = model$native_json,
-      new_model = if (!is.null(new_model)) .nirs4all_json(.nirs4all_write(new_model, "model")))
+      new_model = if (!is.null(new_model)) .nirs4all_json(.nirs4all_write(new_model, "model")),
+      random_state = seed)
     .nirs4all_with_archive(model, function(archive) .nirs4all_call("model-retrain",
       c(.nirs4all_ask("retrain"), destination = destination, archive = archive), record))
     made <- .nirs4all_fitted_of(destination)

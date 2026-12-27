@@ -9,6 +9,8 @@ of the DAG functions) cannot be read. Train its recipe again, or keep version 0.
 The scans of one sample are one unit of a calibration: `repetition` of the data is the default `unit` of `nirs4all_calibrate()` and
 of the `calibration` of `nirs4all_robustness()`.
 
+`nirs4all_retrain()` takes `random_state`, the seed of the new run.
+
 ## The new form of each function
 
 | Before | Now |

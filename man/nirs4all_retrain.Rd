@@ -4,7 +4,13 @@
 \alias{nirs4all_retrain}
 \title{Train a model again on new data}
 \usage{
-nirs4all_retrain(source, data, mode = c("full", "transfer"), new_model = NULL)
+nirs4all_retrain(
+  source,
+  data,
+  mode = c("full", "transfer"),
+  new_model = NULL,
+  random_state = NULL
+)
 }
 \arguments{
 \item{source}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, a session, or the path of a \code{.n4a} file.}
@@ -15,6 +21,8 @@ nirs4all_retrain(source, data, mode = c("full", "transfer"), new_model = NULL)
 fits the last model once on all the rows, without scores.}
 
 \item{new_model}{Another model for a transfer, as a step.}
+
+\item{random_state}{The seed of a full training. By default the one of the recipe.}
 }
 \value{
 A result as the one of \code{\link[=nirs4all_run]{nirs4all_run()}}, or after a transfer a model that predicts and that \code{\link[=nirs4all_export]{nirs4all_export()}} writes.
