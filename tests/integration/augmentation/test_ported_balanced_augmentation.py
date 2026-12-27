@@ -29,11 +29,11 @@ def _classes(y: np.ndarray) -> np.ndarray:
 
 
 def _equal_width(count: int) -> Any:
-    return lambda y: np.digitize(y, np.linspace(y.min(), y.max(), count + 1)[1:-1])
+    return lambda y: np.digitize(y, np.linspace(y.min(), y.max(), count + 1)[1:-1], right=True)
 
 
 def _quantile(count: int) -> Any:
-    return lambda y: np.digitize(y, np.quantile(y, np.linspace(0, 1, count + 1))[1:-1])
+    return lambda y: np.digitize(y, np.quantile(y, np.linspace(0, 1, count + 1))[1:-1], right=True)
 
 
 # Name: options, label of each training row, wanted size of a label from its size and the largest size.
