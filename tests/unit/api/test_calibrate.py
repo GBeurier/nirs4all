@@ -13,6 +13,7 @@ from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
+from nirs4all.data.config import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 
 NEW = [f"new{at}" for at in range(20)]
@@ -147,16 +148,22 @@ def test_a_training_unit_in_the_calibration_rows_invalidates_the_guarantee(data,
     assert calibration["guarantee"] == "invalidated"
 
 
-@pytest.mark.parametrize("rows", [lambda X, y: (X, y), lambda X, y: (X, y, [f"s{at}" for at in range(30)])], ids=["without names", "with other names"])
-def test_names_that_cannot_be_compared_are_not_called_new_samples(rows, data, tmp_path):
-    """The run saw rows without names, so calibrating on these same rows cannot be found out: it is said."""
+def test_the_rows_of_a_run_without_names_are_found_in_its_dataset_alone(data, tmp_path):
     X, y = data
+    rows = lambda X, y: (X[:20], y[:20])  # noqa: E731
     with nirs4all.run([KFold(3), Ridge()], (X[:30], y[:30]), verbose=0, workspace_path=tmp_path) as result:
         with pytest.warns(UserWarning, match="nobody could check whether the calibration samples trained this model"):
             calibration = nirs4all.calibrate(result, rows(X[:30], y[:30]), coverages=0.8)
         assert calibration["training_overlap"] == "not checked"
-        report = nirs4all.robustness(result, rows(X[:30], y[:30]))
-    assert report["reference"]["trained_samples"] is None
+        assert nirs4all.robustness(result, rows(X[:30], y[:30]))["reference"]["trained_samples"] is None
+        with pytest.warns(UserWarning, match="30 of 30 calibration samples were used to train"):
+            assert nirs4all.calibrate(result, (X[:30], y[:30]), coverages=0.8)["guarantee"] == "invalidated"
+        with pytest.raises(ValueError, match="give exactly one dataset"):
+            nirs4all.calibrate(result, DatasetConfigs([{"train_x": X, "train_y": y}] * 2))
+        new = nirs4all.predict(result, X[60:])
+    # The number of a new row is not the one of a calibration row.
+    prediction = nirs4all.predict_calibrated(calibration, new, [f"s{at}" for at in range(20)])
+    assert len(limits(prediction, 0.8)[0]) == 20
 
 
 def test_a_calibrated_prediction_in_a_workspace(data, tmp_path):

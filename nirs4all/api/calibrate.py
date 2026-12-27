@@ -14,7 +14,7 @@ import numpy as np
 from nirs4all.hosts import PythonHost
 from nirs4all.workspace.records import read_record, save_record
 
-from ._model_rows import LabelledRows, core_run_of, labelled_rows, metadata_column, named_rows, names, predictor, training_units
+from ._model_rows import core_run_of, labelled_rows, metadata_column, names, predictor, rows_of_a_run
 from .results import PredictionInterval, PredictResult, row_names
 
 #: The profile of the calibrations in a workspace.
@@ -66,19 +66,11 @@ def calibrate(
         its samples trained or chose the model, and ``training_overlap`` says how this was checked.
     """
     if (run := core_run_of(model)) is not None:
-        known_rows = named_rows(run, data, selector)
-        if known_rows is not None:
-            if training_ids is not None:
-                raise ValueError("a run of Core knows its training samples: omit training_ids")
-            if isinstance(known_rows, LabelledRows):
-                data = known_rows.record()
-                if training_unit_ids is None:
-                    training_unit_ids = training_units(known_rows, unit or known_rows.unit)
-            return _calibrated(
-                core.calibrate_pipeline, run if archive is None else model, data, host=PythonHost(), coverages=coverages, unit=unit,
-                group_by=names(group_by), multi_target_policy=multi_target_policy, small_sample_policy=small_sample_policy,
-                training_unit_ids=training_unit_ids, archive=archive, same_names=isinstance(known_rows, LabelledRows),
-                repetition=known_rows.unit if isinstance(known_rows, LabelledRows) else None)
+        dataset, chosen, repetition = rows_of_a_run(data, selector)
+        return _calibrated(
+            core.calibrate_pipeline, run if archive is None else model, dataset, partition=chosen, host=PythonHost(), coverages=coverages, unit=unit,
+            group_by=names(group_by), multi_target_policy=multi_target_policy, small_sample_policy=small_sample_policy,
+            training_ids=None if training_ids is None else sorted(training_ids), training_unit_ids=training_unit_ids, archive=archive, repetition=repetition)
     rows = labelled_rows(data, selector)
     points = predictor(model)(rows, rows.X)
     if points.y_proba is not None or points.class_names is not None or np.asarray(points.y_pred).dtype.kind not in "biuf":

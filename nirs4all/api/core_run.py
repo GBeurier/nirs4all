@@ -18,7 +18,7 @@ import numpy as np
 from nirs4all_core import NativePipeline, RunResult, load_pipeline_definition, run_pipelines, training_columns
 from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
-from nirs4all_io import DataProvider, MultimodalDataset, class_labels, dataset_item, is_row_number, name_samples, row_names, source_bands
+from nirs4all_io import DataProvider, MultimodalDataset, class_labels, dataset_item, row_names, source_bands
 from nirs4all_io.multimodal import RaggedSeriesSource
 from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
@@ -161,32 +161,9 @@ def _has_splitter(recipe: Any) -> bool:
     return not isinstance(recipe, (str, bytes)) and hasattr(recipe, "split") and not hasattr(recipe, "transform")
 
 
-def names_in(run: NativePipeline, data: SpectroDataset) -> dict[Any, str] | None:
-    """The name that `run` has for each sample of `data`, or None when nobody can know them.
-
-    A name of the user is the same sample in every dataset. A run without names numbered its rows, so
-    it knows the rows of a dataset with the same content only.
-    """
-    names, of_the_user = sample_names(data)
-    if has_unnamed_samples(run):
-        rows, _ = name_samples({}, [], len(names))
-        try:
-            same = run.trained_on(record_of(data))
-        except UnsupportedRecipe:  # Core reads no such dataset, so it trained on another one.
-            same = False
-        return dict(zip(names, rows, strict=True)) if same else None
-    return names if of_the_user else None
-
-
-def sample_names(data: SpectroDataset) -> tuple[dict[Any, str], bool]:
-    """The name that a run gives to each sample id of `data`, and whether the user gave these names. The others are numbers of rows."""
-    names = row_names(data.declared()[0])
-    return dict(zip(data.index_column("sample"), names, strict=False)), not all(map(is_row_number, names))
-
-
-def has_unnamed_samples(run: NativePipeline) -> bool:
-    """Whether some samples that trained or chose the model have no name but a number, such as `s0`, or `score:s0` in a search."""
-    return any(is_row_number(name.rpartition(":")[2]) for name in run.training_samples)
+def sample_names(data: SpectroDataset) -> dict[Any, str]:
+    """The name that a run gives to each sample id of `data`."""
+    return dict(zip(data.index_column("sample"), row_names(data.declared()[0]), strict=False))
 
 
 def record_of(data: Any) -> dict[str, Any]:

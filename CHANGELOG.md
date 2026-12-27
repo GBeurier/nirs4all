@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lost, as in 1.10, which wrote `y0`.
 - The default unit of a calibration, the samples that trained a model, the count of the rows of targets and metadata, and
   the type of a metadata column come from IO and Core. The other languages have the same rules.
+- Core alone says whether a run has seen the rows of `calibrate` and `robustness`: it reads the whole dataset, and
+  `selector` names the rows to use. The arrays that trained a run without names are found again (`invalidated`, was
+  `not checked`). `training_ids` adds samples to those of a run, and `structural_refit` accepts rows without names,
+  with `trained_samples` None. When `training` is a dataset, its test rows stay out of the new fit.
 
 ### One way for a dataset
 
