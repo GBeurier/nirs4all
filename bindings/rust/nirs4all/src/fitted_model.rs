@@ -44,10 +44,12 @@ pub enum ModelSource<'a> {
 
 /// Train `model` on the rows of `record`, the JSON of a dataset: [`RetrainMode::Transfer`]
 /// keeps its fitted steps and fits its last model, or a new one, once on all the rows.
+/// `random_state` is the seed of a full training, in place of the one of the recipe.
 pub fn retrain_model(
     model: ModelSource<'_>,
     record: &[u8],
     mode: RetrainMode,
+    random_state: Option<u64>,
     library: &Path,
     run_id: &str,
 ) -> ActionResult<NativeRetrained> {
@@ -62,6 +64,7 @@ pub fn retrain_model(
     };
     let request = NativeRetrainRequest {
         mode,
+        random_state,
         record,
         runtime: NativeRuntime {
             library,
@@ -75,8 +78,8 @@ pub fn retrain_model(
     retrain_n4a_native(container, request)
 }
 
-/// [`retrain_model`] from a request with `dataset`, `mode`, `new_model` and, without an
-/// archive, `model`.
+/// [`retrain_model`] from a request with `dataset`, `mode`, `new_model`, `random_state` and,
+/// without an archive, `model`.
 pub fn retrain_request(
     archive: Option<&OwnedN4a>,
     request: &Value,
@@ -99,7 +102,13 @@ pub fn retrain_request(
     let budget = N4aMemoryBudget::host_allocator();
     let mode = RetrainMode::parse(mode, new_model.as_deref(), budget)?;
     let rows = serde_json::to_vec(&request["dataset"]).map_err(FacetRefusal::from)?;
-    retrain_model(source, &rows, mode, library, run_id)
+    let seed = request.get("random_state").filter(|seed| !seed.is_null());
+    let seed = seed.map(|seed| {
+        let whole = seed.as_u64();
+        whole.ok_or_else(|| refused("`random_state` is a whole number from 0"))
+    });
+    let seed = seed.transpose()?;
+    retrain_model(source, &rows, mode, seed, library, run_id)
 }
 
 /// Predict new rows with the model of an archive, as `pipeline-predict` does with the one of a

@@ -1055,6 +1055,7 @@ fn retrain_n4a_native_with_view<'py>(
             let produced = core_retrain_n4a_native(
                 &container,
                 NativeRetrainRequest {
+                    random_state: None,
                     mode: RetrainMode::parse(mode, new_model, budget).map_err(|e| e.to_string())?,
                     record,
                     runtime: NativeRuntime {

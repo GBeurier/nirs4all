@@ -539,6 +539,7 @@ pub fn robustness_pipeline(
                     model,
                     rows,
                     request.operands.as_ref(),
+                    None,
                     library,
                     &run,
                 )?)

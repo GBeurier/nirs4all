@@ -508,6 +508,8 @@ pub fn produce_n4a_native_with_view(
 /// validated owner package of `container`, never from the caller.
 pub struct NativeRetrainRequest<'a> {
     pub mode: RetrainMode,
+    /// The seed of a full training, in place of the one of the recipe.
+    pub random_state: Option<u64>,
     pub record: &'a [u8],
     pub runtime: NativeRuntime<'a>,
     pub run_id: &'a str,
@@ -530,6 +532,8 @@ pub enum RetrainMode {
 }
 
 const NEW_MODEL: &str = "new_model must be one regressor or classifier step with fixed parameters";
+
+const SEED_OF_A_TRANSFER: &str = "`random_state` is the seed of a full training, and a transfer fits one model on all the rows: write the seed in `new_model`, or use mode full";
 
 impl RetrainMode {
     /// The mode that a host names, with the JSON text of its new model.
@@ -595,6 +599,9 @@ pub(crate) fn retrain_stored(
     if !matches!(request.mode, RetrainMode::Transfer { .. }) {
         return retrain_rows(stored, request);
     }
+    if request.random_state.is_some() {
+        return Err(NativeActionError::Record(SEED_OF_A_TRANSFER.into()));
+    }
     // The kept steps read the bands of their training. The new archive keeps the rows as read.
     let given = normalized_record(&decode_record(request.record, request.memory_budget)?)?;
     let (read, warnings) = stored.with_training_bands(&given)?;
@@ -618,6 +625,10 @@ fn retrain_rows(
     let StoredRecipe::Linear(stored_recipe) = &stored.recipe else {
         return recipe_archive::retrain(stored, request);
     };
+    if request.random_state.is_some() {
+        let text = "`random_state` is for a recipe that is a list of steps: this one has `candidates` or `bases`";
+        return Err(NativeActionError::Record(text.into()));
+    }
     let recipe = || {
         configure_attested_methods_runtime(
             request.runtime.library,

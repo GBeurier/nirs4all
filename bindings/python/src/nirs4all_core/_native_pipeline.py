@@ -411,6 +411,7 @@ def run_pipeline(
     workspace: str | Path | None = None,
     progress: Callable[[dict[str, Any]], object] | None = None,
     trials: Callable[[dict[str, Any]], object] | None = None,
+    random_state: int | None = None,
     _retrain_of: Mapping[str, Any] | None = None,
 ) -> NativePipeline:
     """Compile a live-catalog native recipe, execute CV/OOF selection and refit.
@@ -482,6 +483,8 @@ def run_pipeline(
     ``trials`` is a function that receives the finished trials of ``tuning`` after each new
     one, as the content of the file ``search_checkpoint``: ``trials`` lists them. An error that
     it raises stops the search between two trials.
+
+    ``random_state`` is the seed of the run, in place of the one of the recipe.
     """
     if (pipeline is None) == (stack is None):
         raise ValueError("Provide exactly one pipeline or stack recipe")
@@ -503,6 +506,8 @@ def run_pipeline(
         request["aggregate"] = dict(aggregate)
     more = {"score_data": score_data, "calibration_data": calibration_data, "test_data": test_data}
     request |= {name: _record(rows) for name, rows in more.items() if rows is not None}
+    if random_state is not None:
+        request["random_state"] = random_state
     if _retrain_of is not None:
         request["retrain_of"] = _retrain_of
     if hosts or progress is not None or trials is not None:

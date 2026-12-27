@@ -78,7 +78,7 @@ export interface Prediction extends Answer {
 export function predict(model: ModelSource, data: Data, options?: { sampleIds?: Names }): Promise<Prediction>;
 export interface RowTable extends Answer { sample_ids: string[]; values: number[][] }
 export function transform(model: ModelSource, data: Data, step?: string, options?: { sampleIds?: Names }): Promise<RowTable[]>;
-export function retrain(model: ModelSource, data: Data, options?: { mode?: 'full' | 'transfer'; newModel?: Recipe }): Promise<Model>;
+export function retrain(model: ModelSource, data: Data, options?: { mode?: 'full' | 'transfer'; newModel?: Recipe; randomState?: number | bigint }): Promise<Model>;
 export type ResultKind = 'top' | 'best' | 'query' | 'report' | 'models' | 'classes' | 'notes' | 'validate' | 'compare' | 'summary' | 'steps';
 export function results(from: Model | Session | Workspace | Experiment, what?: ResultKind, options?: Record<string, unknown>): Promise<any>;
 export function model(from: Model | Session | Workspace, row?: string | Answer): Promise<Model>;

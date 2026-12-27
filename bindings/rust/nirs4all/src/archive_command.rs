@@ -1291,10 +1291,9 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                     .into());
                 }
                 if record.as_object().is_none_or(|fields| {
-                    fields.len()
-                        != 2 + usize::from(
-                            command == "pipeline-retrain" && fields.contains_key("operands"),
-                        )
+                    let beside = ["operands", "random_state"].iter();
+                    let beside = beside.filter(|name| fields.contains_key(**name));
+                    fields.len() != 2 + beside.filter(|_| command == "pipeline-retrain").count()
                         || !fields.contains_key("model")
                         || !fields.contains_key("dataset")
                 }) {
@@ -1308,6 +1307,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                         model,
                         &record["dataset"],
                         record.get("operands"),
+                        record.get("random_state"),
                         library,
                         run_id,
                     )?
@@ -2662,6 +2662,7 @@ fn n4a_retrain(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> 
     let retrained = retrain_n4a_native(
         &source,
         NativeRetrainRequest {
+            random_state: None,
             mode: RetrainMode::parse(mode, new_model.as_deref(), budget)?,
             record: &record,
             runtime: NativeRuntime {

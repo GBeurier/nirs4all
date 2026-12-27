@@ -403,8 +403,14 @@ fn a_calibration_has_one_score_for_each_sample() {
     let other = conformal_pipeline(&request, None, None, &library(), "calibration", budget);
     let other = other.unwrap();
     assert_eq!(other["guarantee"], "active", "{}", other["warnings"]);
-    let again =
-        crate::pipeline_workflow::retrain_pipeline(&named, &new, None, &library(), "other-name");
+    let again = crate::pipeline_workflow::retrain_pipeline(
+        &named,
+        &new,
+        None,
+        None,
+        &library(),
+        "other-name",
+    );
     again.unwrap();
     // The leaves that trained the model are known by their name.
     let same = ask(&scanned(2), "options", options).unwrap();
