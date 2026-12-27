@@ -146,6 +146,8 @@ def _as_written(pipeline: Any, named: bool) -> Any:
         return [pipeline]
     if isinstance(pipeline, (str, Path)):
         return load_pipeline_definition(pipeline).source
+    if isinstance(pipeline, np.ndarray):
+        return pipeline.tolist()
     if isinstance(pipeline, Pipeline):
         return [(name, step) if named else step for name, step in pipeline.steps]
     return pipeline if isinstance(pipeline, (list, tuple, Mapping)) else [pipeline]
