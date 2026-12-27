@@ -106,6 +106,7 @@ pub(crate) fn compose_methods_archive_matrix_predict(
         .map_err(|error| replay_error(format!("DAG-ML rejected prediction X: {error}")))?;
     let rows = MatrixRows {
         sample_ids: input.sample_ids,
+        units: None,
         x,
         metadata: None,
         target_names: None,
@@ -140,6 +141,8 @@ pub(crate) fn compose_methods_archive_matrix_predict(
 /// New rows of one feature matrix.
 pub(crate) struct MatrixRows<'a> {
     pub sample_ids: Vec<String>,
+    /// The independent unit of each row.
+    pub units: Option<Vec<String>>,
     pub x: NumericMatrix,
     /// The text columns that a branch reads.
     pub metadata: Option<&'a serde_json::Value>,
@@ -203,6 +206,11 @@ pub(crate) fn matrix_cohort(
                 let mut relation = SampleRelation::new(observation_id, sample_id.clone());
                 relation.metadata =
                     nirs4all_io_core::public_dataset::metadata_row(&columns, row).collect();
+                if let Some(units) = &rows.units {
+                    let unit = serde_json::json!(units[row]);
+                    let name = dag_ml_core::INDEPENDENT_UNIT_KEY.into();
+                    relation.metadata.insert(name, unit);
+                }
                 Ok(relation)
             })
             .collect::<Result<Vec<_>, NativeMethodsReplayError>>()?,

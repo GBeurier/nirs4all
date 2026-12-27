@@ -84,6 +84,68 @@ def pls(y, weigh):
     return predict
 
 
+def each_scan(tables, samples):
+    """One row for each scan of each source: its sample and its name."""
+    names = [(i, f"{name}_{k + 1}") for i in samples for name in tables for k in range(len(of(tables, name, i)))]
+    return [i for i, _ in names], [name for _, name in names]
+
+
+def stack(y, folds, together=True):
+    """A weighted PLS on the scans of each source, then one on the mean prediction of each source for a sample.
+
+    Without `together`, the final model reads one row alone, with 0 for the other source and for its presence.
+    """
+    def first(tables, rows, name):
+        x = [values for i in rows for values in of(tables, name, i)]
+        own = np.array([i for i in rows for _ in of(tables, name, i)])
+        weight = 1 / np.array([np.sum(own == i) for i in own])
+        return lambda asked: weighted_pls(snv(None, np.array(x)), y[own], snv(None, np.array(asked)), weight, 3, reference=True)
+
+    def read(tables, rows, new, samples):
+        """The two cells of each source, for each of `samples`."""
+        cells = []
+        for name in tables:
+            model = first(tables, rows, name)
+            cells += [[model(of(new, name, i)).mean() for i in samples], np.ones(len(samples))]
+        return np.column_stack(cells)
+
+    def halves(tables, rows, ids):
+        """The two inner folds: from the sample with the most scans, each one goes to the fold with the fewest."""
+        scans = {i: sum(len(of(tables, name, i)) for name in tables) for i in rows}
+        held = [[], []]
+        for i in sorted(rows, key=lambda i: (-scans[i], ids[i])):
+            min(held, key=lambda fold: sum(scans[k] for k in fold)).append(i)
+        return [(held[1 - k], held[k]) for k in (0, 1)]
+
+    def last(tables, rows, inner):
+        learned = {}
+        for fit, out in inner:
+            learned |= dict(zip(out, read(tables, fit, tables, out), strict=True))
+        x = np.array([learned[i] for i in rows])
+        return lambda asked: weighted_pls(x, y[rows], asked, np.ones(len(rows)), 2, reference=True)
+
+    def run(tables, new, asked, train, ids):
+        labels = sorted({folds[i] for i in train})
+        outer = [([i for i in train if folds[i] != label], [i for i in train if folds[i] == label]) for label in labels]
+        oof = {}
+        for fit, out in outer:
+            values = last(tables, fit, halves(tables, fit, ids))(read(tables, fit, tables, out))
+            oof |= dict(zip(out, values.tolist(), strict=True))
+        final = last(tables, train, outer)
+        if together:
+            return oof, dict(zip(asked, final(read(tables, train, new, asked)).tolist(), strict=True))
+        alone = {}
+        for place, name in enumerate(tables):
+            model = first(tables, train, name)
+            for i in asked:
+                rows = np.zeros((len(of(new, name, i)), 2 * len(tables)))
+                rows[:, 2 * place], rows[:, 2 * place + 1] = model(of(new, name, i)), 1.0
+                alone |= {(i, f"{name}_{k + 1}"): value for k, value in enumerate(final(rows))}
+        return oof, alone
+
+    return run
+
+
 def outcome(table, new, y, folds, train, fit):
     """Out-of-fold predictions of the rows, their error by sample, and the predictions of the new rows."""
     rows, owners, _ = table
@@ -111,13 +173,16 @@ def main() -> None:
     new = measured(x, asked, {("raman", 5, 1)})
     fold = np.array(folds, dtype=object)
 
-    for name, made in (("mean", mean), ("combinations", combinations)):
+    def written(name):
+        """The record of the samples and the one of the new samples, joined by `name`."""
         rows = with_scans(record(x, y, ids, folds, parts, name="scans-2x3"), tables, ids, name)
         write(data / f"native_scans_2x3.{name}.json", rows)
         query = record(x[asked], np.zeros(3), [new_ids[i] for i in asked], [None] * 3, ["predict"] * 3, name="new-scans")
         query["dataset"] |= {"y": None, "partitions": {"dtype": "<U7", "shape": [3], "values": ["predict"] * 3}}
         write(data / f"native_scans_2x3.{name}.query_record.json", with_scans(query, new, new_ids, name))
 
+    for name, made in (("mean", mean), ("combinations", combinations)):
+        written(name)
         table, fresh = made(tables, every), made(new, asked)
         named = lambda table, ids: [ids[i] if name == "mean" else f"{ids[i]}:{pair}" for i, pair in zip(table[1], table[2], strict=True)]
         own, owners = named(table, ids), table[1]
@@ -148,6 +213,31 @@ def main() -> None:
             "other_scores": others,
             "replay": {"sample_ids": named(fresh, new_ids), "values": replay.tolist()},
         }, 1)
+
+    written("rows")
+    owners, scans = each_scan(tables, every)
+    own = [f"{ids[i]}:{scan}" for i, scan in zip(owners, scans, strict=True)]
+    cells = lambda values: [values[i] for i in owners]
+    joined = {"sample_ids": own, "partitions": {"values": cells(parts)}, "y": {"values": cells(y.tolist())}, "independent_unit_ids": cells(ids)}
+    write(data / "native_scans_2x3.rows.samples.json", {"dataset": joined, "fold_ids": cells(folds)})
+    oof, replay = stack(y, fold)(tables, new, asked, train, ids)
+    _, alone = stack(y, fold, together=False)(tables, new, asked, train, ids)
+    owners_new, scans_new = each_scan(new, asked)
+    rows_new = list(zip(owners_new, scans_new, strict=True))
+    gaps = [abs(alone[row] - replay[row[0]]) for row in rows_new]
+    print("    smallest gap with each row alone", min(gaps))
+    assert min(gaps) > MARGIN
+    write(anchors / "native.scans.stack_rows.json", {
+        "provenance": {
+            "kind": "independent-reference",
+            "source": "tools/derive_scans_scenarios.py: SNV, the weighted PLS of each source and the one on their mean predictions in NumPy",
+            "numpy": np.__version__, "scikit_learn": sklearn.__version__,
+        },
+        "selection": {"ranked_scores": [rmse([oof[i] - y[i] for i in train])], "selected_patch": {}},
+        "oof": {own[k]: oof[i] for k, i in enumerate(owners) if i in train},
+        "other_replays": {"each_row_alone": [float(alone[row]) for row in rows_new]},
+        "replay": {"sample_ids": [f"{new_ids[i]}:{scan}" for i, scan in rows_new], "values": [replay[i] for i, _ in rows_new]},
+    }, 1)
 
 
 if __name__ == "__main__":

@@ -130,7 +130,8 @@ class Predictions:
         A ranking of errors over several datasets has a `rank_notice` in each row:
         `group_by="dataset"` ranks inside each one. Runs that do not predict the same training rows
         of a dataset are ranked on the rows that all of them predict, and `rank_notice` gives their
-        number. A run that shares fewer than half of them is not ranked: `rank_warning` names it.
+        number. `rank_score_common` is the score on these rows, which gave the order, and `rank_score` counts
+        every row of the run. A run that shares fewer than half of them is not ranked: `rank_warning` names it.
         `aggregated` ranks the scores by sample of a run with `aggregate`. `by_repetition`
         makes these scores now: `True` joins the repetitions that the dataset declares, and a
         name joins the rows with one value in this metadata column. `repetition_method` is

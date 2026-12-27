@@ -1,0 +1,36 @@
+schema: nirs4all.test-scenario.v0
+id: native.scans.stack_rows
+title: "Two sources with another number of scans, each scan a row, under a stack of one model for each source"
+families: [T02, T04, T05, T08, T16]
+origin:
+  kind: definition
+  ref: "The final model reads the mean prediction of each source over the scans of a sample, for the training and for new samples"
+route: native
+data: data/native_scans_2x3.rows.json
+query_record: data/native_scans_2x3.rows.query_record.json
+sample_rows: data/native_scans_2x3.rows.samples.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - branch:
+        by_source: true
+        missing_source_policy: zero_with_indicator
+        steps:
+          - {class: "n4m:preprocessing.scatter.snv"}
+          - {model: {class: "n4m:models.regularized.weighted_pls", params: {n_components: 3, center_x: true, center_y: true, scale_x: false, scale_y: false}}}
+    - {merge: predictions}
+    - {model: {class: "n4m:models.regularized.weighted_pls", params: {n_components: 2, center_x: true, center_y: true, scale_x: false, scale_y: false}}}
+# A new sample has two or three scans of a source. A final model that reads each of its rows alone, with 0 for the
+# other source, gives the values `other_replays` of the anchor.
+expect:
+  outcome: run
+  anchor: anchors/native.scans.stack_rows.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, by: independent_unit_ids, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

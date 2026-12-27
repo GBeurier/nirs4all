@@ -332,6 +332,7 @@ pub(crate) struct MethodsPortableReplayProvider {
     inner: InMemoryDataProvider,
     inputs: BTreeMap<String, Arc<NumericView>>,
     cohort_sample_ids: BTreeMap<String, Vec<SampleId>>,
+    relations: BTreeMap<String, SampleRelationSet>,
     /// The sources whose columns stand side by side in each input.
     sources: Vec<SourceColumns>,
 }
@@ -350,7 +351,11 @@ impl MethodsPortableReplayProvider {
             "controller:dagml.methods.portable-replay-provider",
         )?);
         let mut cohort_sample_ids = BTreeMap::new();
+        let mut relations = BTreeMap::new();
         for (key, envelope) in envelopes {
+            if let Some(rows) = &envelope.coordinator_relations {
+                relations.insert(key.clone(), rows.clone());
+            }
             let ids = if let Some(cohort) = &envelope.predict_cohort {
                 Some(cohort.physical_sample_ids.clone())
             } else {
@@ -383,6 +388,7 @@ impl MethodsPortableReplayProvider {
             inner,
             inputs,
             cohort_sample_ids,
+            relations,
             sources: Vec::new(),
         })
     }
@@ -448,6 +454,14 @@ impl RuntimeDataProvider for MethodsPortableReplayProvider {
         phase: Phase,
     ) -> Result<Option<dag_ml_core::data::PredictCohort>> {
         self.inner.predict_cohort(binding, phase)
+    }
+
+    fn coordinator_relations(
+        &self,
+        binding: &dag_ml_core::data::DataBinding,
+    ) -> Result<Option<SampleRelationSet>> {
+        let key = data_binding_requirement_key(&binding.node_id, &binding.input_name);
+        Ok(self.relations.get(&key).cloned())
     }
 
     /// The column of the presence of a source is its last one.
