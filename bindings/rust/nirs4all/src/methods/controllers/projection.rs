@@ -831,7 +831,12 @@ impl Layout {
     /// The groups of these rows, when each one has its own.
     pub fn group_names(&self, sample_ids: &[SampleId]) -> Option<Vec<&str>> {
         let groups = &self.data.groups;
-        let names = sample_ids
+        let known = if self.data.has_groups() {
+            sample_ids
+        } else {
+            &[]
+        };
+        let names = known
             .iter()
             .map(|id| Some(self.get(groups, id).ok()?.as_str()));
         names
@@ -853,6 +858,7 @@ impl Layout {
         let groups = match (&decl.groups, split_groups) {
             _ if !method.uses("groups") => None,
             (Some(spec), _) => Some(self.codes(spec, rows, false)?),
+            _ if !self.data.has_groups() => None,
             (None, Some(groups)) => Some(groups.to_vec()),
             (None, None) => self.codes(&RowOperand::Relations(true), rows, false).ok(),
         };

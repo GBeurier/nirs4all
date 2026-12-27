@@ -18,8 +18,14 @@
 - **Python: the steps of a scikit-learn `Pipeline` receive the names of the samples, the groups and the metadata of their
   rows**, as a model alone does: a model with these arguments was fitted and asked without them inside a `Pipeline`. A
   `GridSearchCV` with `cv=GroupKFold(3)` works as a step too.
+- **An operator receives only the groups and the metadata that the dataset has**, in every language. Core gave the name of each
+  row as its group and in a metadata column `sample_id`. In Python, a column of the user with the names of the rows was then
+  taken for this one: a transform inside a `Pipeline` lost it during the fit, without a message.
+- Python: a stack of scikit-learn runs on a dataset without groups and metadata when a model in it can read them. With them, it is
+  refused before the fit. Both stopped with an error of scikit-learn. A calibration leaves the metadata requests of a fitted
+  scikit-learn model as they were.
 - **Python: a transform reads the groups and the metadata of the rows that it transforms**, alone, in a `Pipeline`, a
-  `ColumnTransformer` or a `FeatureUnion`: it had them during the fit only. A search or a stack of scikit-learn gives them to each
+  `ColumnTransformer` or a `FeatureUnion`: it had them during the fit only. A search of scikit-learn gives them to each
   fit inside it. When scikit-learn cannot bring them to an operator that names them, as to the predictions inside a
   `GridSearchCV`, the run is refused with what to write instead: this operator learned or predicted without them.
 - **Too little memory stops a run in every language, whatever the type of the error is.** With a `ValueError("out of memory")`

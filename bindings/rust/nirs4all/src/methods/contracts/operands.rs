@@ -146,6 +146,16 @@ pub enum DomainMode {
 }
 
 impl MethodsDatasetOperands {
+    /// Whether the dataset has groups, units or several rows of a sample. IO gives a group to
+    /// each row in any case: the name of its sample, which is in `origin_id`.
+    pub fn has_groups(&self) -> bool {
+        let named = |name: &str| self.metadata.contains_key(name);
+        !self.origins.is_empty()
+            || !named("origin_id")
+            || named("group_id")
+            || named(dag_ml_core::INDEPENDENT_UNIT_KEY)
+    }
+
     /// Called once per binding, before the first scheduler view.
     pub fn prepare(&mut self, relations: &SampleRelationSet) -> Result<()> {
         for r in &relations.records {

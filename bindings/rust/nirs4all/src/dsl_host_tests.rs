@@ -86,7 +86,7 @@ fn operator(name: &str) -> Option<Value> {
         "lib.Line" | "lib.Few" | "lib.Noise" | "lib.Broken" => (
             "regressor",
             json!(["warm_start"][usize::from(name != "lib.Line")..]),
-            json!({"y": "required", "sample_weight": "optional"}),
+            json!({"y": "required", "sample_weight": "optional", "groups": "optional"}),
         ),
         "lib.Nearest" => (
             "classifier",
@@ -979,6 +979,42 @@ fn the_host_reads_the_rows_of_the_fit_only() {
         );
         assert_eq!(fit["params"], json!({"slope": 0.5}));
         assert_eq!(fit["operator"], "lib.Line");
+    }
+}
+
+/// The names that IO writes for the rows are no groups and no metadata of the dataset.
+#[test]
+fn a_host_receives_the_groups_and_the_metadata_that_the_dataset_has() {
+    let ids = data()["origin_ids"].clone();
+    let lots = json!((0..12)
+        .map(|row| format!("lot {}", row / 2))
+        .collect::<Vec<_>>());
+    let cases = [
+        (Value::Null, json!({}), Value::Null),
+        (
+            lots.clone(),
+            json!({"lot": lots}),
+            json!([0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5]),
+        ),
+        // Columns of the user with the names of the rows.
+        (ids.clone(), json!({"sample_id": ids}), Value::Null),
+    ];
+    for (names, metadata, codes) in cases {
+        let (mut data, toy) = (data(), toy("toy"));
+        data["fold_ids"] = json!(vec![Value::Null; 12]);
+        if !names.is_null() {
+            data["dataset"]["groups"] = json!({"dtype": "<U8", "shape": [12], "values": names});
+            data["dataset"]["metadata"] = metadata.clone();
+        }
+        let steps = json!([{"model": {"class": LINE, "params": {"slope": 0.5}}}]);
+        hosted(&toy, steps, &data, json!({})).unwrap();
+        let fits = calls(&toy, "fit");
+        let last = fits.iter().find(|fit| fit["task"]["fold_id"].is_null());
+        let fit = &last.unwrap()["rows"];
+        assert_eq!(fit["metadata"], metadata);
+        assert_eq!(fit["group_names"], names);
+        assert_eq!(fit["groups"].is_null(), names.is_null());
+        assert!(codes.is_null() || fit["groups"] == codes);
     }
 }
 

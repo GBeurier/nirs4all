@@ -239,32 +239,35 @@ class SklearnHost:
         weights = rows.get("sample_weight") if fits else None
         weighted = {} if weights is None else _weighted(operator, np.asarray(weights))
         given = {name: value(name) for name in known if _names(operator, action, name)}
-        told = _told(known)
-        for name in told - given.keys() if action == "fit_transform" else ():
+        for name in known.keys() - given.keys() if action == "fit_transform" else ():
             if _names(operator, "fit", name) or _names(operator, "transform", name):
                 raise ValueError(f"`{type(operator).__name__}` reads `{name}`, and its own `fit_transform` does not name it: add this argument to `fit_transform`")
-        inside = [(name, *found) for name in known if not _reads(operator, name) for found in _readers(operator, name)]
+        # Each reader has its own name for an argument, which shows whether scikit-learn brings it there.
+        readers = {f"{name}__{at}": (name, *found) for name in known if not _reads(operator, name) for at, found in enumerate(_readers(operator, name))}
         grouped = _grouped(operator) if fits and "groups" not in given else None
-        if not inside and grouped is None:
+        if not readers and grouped is None:
             return getattr(operator, action)(*data, **others, **given, **dict.fromkeys(weighted, value("sample_weight") if weighted else None))
 
         from sklearn import config_context
 
-        # Each reader has its own name for an argument, which shows whether scikit-learn brings it there.
-        inside += [("sample_weight", part, ()) for path, part in weighted.items() if path != "sample_weight"]
-        readers = {f"{name}__{at}": (name, part, around) for at, (name, part, around) in enumerate(inside)}
-        with config_context(enable_metadata_routing=True):
-            for alias, (name, part, _) in readers.items():
-                for call in _ROW_CALLS:
-                    if _names(part, call, name) and hasattr(part, f"set_{call}_request"):
-                        getattr(part, f"set_{call}_request")(**{name: alias})
-            _refuse_lost(operator, action, {alias: reader for alias, reader in readers.items() if reader[0] in {*told, "sample_weight"}})
-            given |= {alias: value(readers[alias][0]) for alias in _arriving(operator, action, readers)}
-            if grouped is not None and _arriving(operator, action, ["groups"]):
-                given["groups"] = _groups(grouped, rows)
-            if "sample_weight" in weighted:
-                given["sample_weight"] = value("sample_weight")
-            return getattr(operator, action)(*data, **others, **given)
+        readers |= {f"sample_weight__{at}": ("sample_weight", part, ()) for at, (path, part) in enumerate(weighted.items()) if path != "sample_weight"}
+        requests = [(part, vars(part).get("_metadata_request")) for _, part, _ in readers.values()]
+        try:
+            with config_context(enable_metadata_routing=True):
+                for alias, (name, part, _) in readers.items():
+                    for call in _ROW_CALLS:
+                        if _names(part, call, name) and hasattr(part, f"set_{call}_request"):
+                            getattr(part, f"set_{call}_request")(**{name: alias})
+                _refuse_lost(operator, action, readers)
+                given |= {alias: value(readers[alias][0]) for alias in _arriving(operator, action, readers)}
+                if grouped is not None and _arriving(operator, action, ["groups"]):
+                    given["groups"] = _groups(grouped, rows)
+                if "sample_weight" in weighted:
+                    given["sample_weight"] = value("sample_weight")
+                return getattr(operator, action)(*data, **others, **given)
+        finally:  # A fitted model of the user keeps its own requests.
+            for part, request in requests:
+                vars(part).pop("_metadata_request", None) if request is None else vars(part).update(_metadata_request=request)
 
     def _continued(self, made: Any, state: bytes) -> Any:
         """The operator `made`, whose fit starts from the weights of a fitted model."""
@@ -585,14 +588,6 @@ def _arriving(operator: Any, action: str, names: Any) -> set[str]:
         return set()
 
 
-def _told(known: Mapping[str, Any]) -> set[str]:
-    """The arguments on the rows that say something. Core writes the name of each row as its group and as a metadata column when the dataset has none."""
-    names = known.get("sample_ids", ())
-    columns = {"groups": [known.get("groups", ())], "metadata": known.get("metadata", {}).values()}
-    says = lambda cells: any(cell != name and not name.startswith("aug:") for cell, name in zip(cells, names, strict=False))
-    return {name for name in known if name not in columns or not names or any(map(says, columns[name]))}
-
-
 def _refuse_lost(operator: Any, action: str, readers: Mapping[str, tuple[str, Any, tuple[Any, ...]]]) -> None:
     """Stop when an operator inside this one names an argument that this call, or a prediction after this fit, cannot bring to it."""
     fits = action in ("fit", "fit_transform")
@@ -604,7 +599,9 @@ def _refuse_lost(operator: Any, action: str, readers: Mapping[str, tuple[str, An
             asked = {method for method in asked if _names(part, method, name)}
             # The `fit_transform` of scikit-learn calls `transform` without the arguments of the rows.
             skipped = call == action and fits and "transform" in asked and hasattr(part, "fit_transform") and not _has_own_fit_transform(part)
-            scorer = next((outer for outer in around if asked - {"fit"} and any(base.__name__ in _SCORE_INSIDE for base in type(outer).__mro__)), None)
+            # The folds inside a stack look for an argument under its first name, and only its last model has the new one.
+            scorer = next((outer for outer in around if (bases := {base.__name__ for base in type(outer).__mro__}) and (
+                asked - {"fit"} and bases & _SCORE_INSIDE or "_BaseStacking" in bases and outer.final_estimator not in (*around, part))), None)
             if asked and (alias not in arriving or skipped or scorer):
                 closed = next((outer for outer in around if not _routes(type(outer))), None)
                 holder, read = type(scorer or closed or (around or (operator,))[-1]).__name__, min(asked - {"fit"} or asked)
