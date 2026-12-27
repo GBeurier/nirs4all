@@ -626,49 +626,63 @@ fn same_variables(record: &Value, name: &str, schema: &Value) -> Result<(), Stri
     Ok(())
 }
 
-/// The matrix of the only source that a model reads, among zeros for the other ones.
-fn only_source(
+/// The columns of `sources`, side by side as in the training, and where each source starts. `x`
+/// has them all, or those of the only source that the model reads: zeros stand for the others.
+fn side_by_side(
     sources: &[Value],
     presence: bool,
     x: NumericMatrix,
-) -> Result<NumericMatrix, String> {
-    let read = sources.iter().filter(|source| source[UNREAD] != true);
-    let read = read.map(|source| &source["name"]).collect::<Vec<_>>();
-    if presence || read.len() != 1 {
+) -> Result<(NumericMatrix, Vec<usize>), String> {
+    let read = |source: &Value| source[UNREAD] != true;
+    let names = Vec::from_iter(sources.iter().filter(|s| read(s)).map(|s| &s["name"]));
+    if presence {
         return Err(format!(
-            "this model reads the sources {}; give `dataset`, with each source by its name",
-            json!(read)
+            "this model reads the sources {}, which some samples lack; give `dataset`, with each source by its name",
+            json!(names)
         ));
     }
-    let mut parts = [0; 3];
+    let (mut starts, mut total, mut only) = (Vec::new(), 0, 0..0);
     for schema in sources {
         let width = SourceColumns::of_schema(schema, false);
         let width = width.ok_or("a source has no name or no shape")?.columns;
-        let part = match schema[UNREAD] == true {
-            false => 1,
-            true if parts[1] == 0 => 0,
-            true => 2,
-        };
-        parts[part] += width;
+        starts.push(total);
+        if read(schema) {
+            only = total..total + width;
+        }
+        total += width;
     }
-    let [before, width, after] = parts;
-    if x.cols != width {
+    if x.cols == total {
+        return Ok((x, starts));
+    }
+    if names.len() != 1 {
         return Err(format!(
-            "the matrix has {} columns; the source {} of the training has {width}",
-            x.cols, read[0]
+            "the matrix has {} columns; the sources {} of the training have {total} side by side",
+            x.cols,
+            json!(names)
         ));
     }
-    let rows = x.values.chunks(width);
-    let rows = rows.map(|row| [&vec![0.0; before], row, &vec![0.0; after]].concat());
-    Ok(NumericMatrix {
+    if x.cols != only.len() {
+        return Err(format!(
+            "the matrix has {} columns; the source {} of the training has {}",
+            x.cols,
+            names[0],
+            only.len()
+        ));
+    }
+    let (before, after) = (vec![0.0; only.start], vec![0.0; total - only.end]);
+    let rows = x.values.chunks(x.cols);
+    let rows = rows.map(|row| [&before, row, &after].concat());
+    let x = NumericMatrix {
         values: rows.flatten().collect(),
-        cols: before + width + after,
+        cols: total,
         rows: x.rows,
-    })
+    };
+    Ok((x, starts))
 }
 
-/// The rows of one matrix for the model of `config`, when it reads one source. A matrix has no
-/// names, so a warning says when the model has bands, `signed`, that nobody can check.
+/// The rows of one matrix for the model of `config`, with the columns of its sources in the order
+/// of the training. A matrix has no names, so a warning says when the model has bands, `signed`,
+/// that nobody can check.
 pub(crate) fn matrix_rows(
     config: &Value,
     signed: &Value,
@@ -681,23 +695,29 @@ pub(crate) fn matrix_rows(
             "this model reads {count} repetition(s) of each sample; give `dataset`, with one row for each repetition and the column that names its sample"
         ));
     }
-    let (x, source, signed) = match config["sources"].as_array() {
+    let mut columns = Columns::default();
+    let (x, warnings) = match config["sources"].as_array() {
         Some(sources) => {
-            let x = only_source(sources, config["presence"] == true, x)?;
-            let read = sources.iter().find(|source| source[UNREAD] != true);
-            let read = read.unwrap_or(&Value::Null);
-            (x, &read["name"], read)
+            let (x, starts) = side_by_side(sources, config["presence"] == true, x)?;
+            columns.starts = starts;
+            let read = sources.iter().filter(|source| source[UNREAD] != true);
+            let warnings = read
+                .filter_map(|s| unchecked_bands(s["name"].as_str().unwrap_or_default(), s))
+                .collect();
+            (x, warnings)
         }
-        None => (x, &config["source_id"], signed),
+        None => {
+            let source = config["source_id"].as_str().unwrap_or_default();
+            (x, Vec::from_iter(unchecked_bands(source, signed)))
+        }
     };
-    let source = source.as_str().unwrap_or_default();
     Ok(NewRows {
         sample_ids,
         units: None,
         x,
         metadata,
-        warnings: Vec::from_iter(unchecked_bands(source, signed)),
-        columns: Columns::default(),
+        warnings,
+        columns,
     })
 }
 

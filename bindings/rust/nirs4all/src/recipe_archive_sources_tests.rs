@@ -299,8 +299,14 @@ fn a_workspace_predicts_a_dataset_of_several_sources() {
         }
         let ask = json!({"name": "predict_matrix", "run_id": "archive-sources",
             "x": [[1., 2., 3., 4., 5., 6., 7.]], "sample_ids": ["q"]});
-        let error = call(ask).unwrap_err();
-        assert!(error.contains("give `dataset`"), "{error}");
+        // The scans of a sample need their dataset, and the columns of the sources do not.
+        let answer = with_toys(&[&host], || call(ask));
+        if steps[0].get("rep_to_sources").is_none() {
+            assert_eq!(answer.unwrap()["sample_ids"], json!(["q"]));
+        } else {
+            let error = answer.unwrap_err();
+            assert!(error.contains("give `dataset`"), "{error}");
+        }
     }
 }
 

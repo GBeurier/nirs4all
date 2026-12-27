@@ -82,6 +82,13 @@ def test_a_tuple_is_a_list_for_the_generator_and_one_value_as_a_choice():
         expand_spec({"x": 1, "_or_": [object()]})
 
 
+@pytest.mark.parametrize("number", [int, np.int64, np.float32])
+def test_a_range_takes_the_numbers_of_numpy(number):
+    assert expand_spec({"_range_": [number(1), number(5), number(2)]}) == [1, 3, 5]
+    assert expand_spec({"_range_": {"from": number(1), "to": number(5), "step": 2}}) == [1, 3, 5]
+    assert expand_spec({"_log_range_": {"from": number(1), "to": number(100), "num": 3}}) == pytest.approx([1, 10, 100])
+
+
 def test_a_draw_without_seed_is_the_draw_of_the_default_seed_and_says_so():
     spec = {"_or_": list(range(20)), "count": 4}
     with pytest.warns(UserWarning, match="the seed 91 is used"):
