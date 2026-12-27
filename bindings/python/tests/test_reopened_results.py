@@ -141,7 +141,7 @@ def test_the_forms_of_group_by(tmp_path, group_by):
         errors[name, alpha] = np.sqrt(np.mean(np.concatenate(held) ** 2))
     expected = sorted(errors.values()) if group_by is None else sorted(min(errors[name, alpha] for alpha in (alphas[name], 1000.0)) for name in alphas)
     options = {} if group_by is None else {"n": 1}
-    rows = result.top(**options, group_by=group_by)
+    rows = result.top(**options, group_by=group_by, rank_metric="", ascending=True)
     np.testing.assert_allclose([row["rank_score"] for row in rows], expected, rtol=1e-8)
 
 
