@@ -33,6 +33,10 @@
   a choice with `pick` cannot run.
 - A command answers to `--help`, and makes the folder of the file `--output`.
 - A workspace also opens by the path of its file `catalog.sqlite`.
+- **A resampler whose grid lies wholly outside the axis of the spectra is refused**, with both ranges. It gave spectra of
+  zeros, for example for a grid in cm-1 on spectra in nm. Give the unit of the grid in `axis_unit`.
+- An augmenter that reads the wavelengths takes them in any order, as in nirs4all 1.10, and gives the copies of the ordered
+  spectra. It took a rising or a falling order only.
 - `min_samples` of a branch by metadata counts the rows that an `exclude` on the metadata leaves. A group that became
   too small stopped the run; its rows now take no part, with a warning.
 - A run in a folder of the first versions, with `store.duckdb` or `runs/<run>/<pipeline>/manifest.yaml`, stops and leaves

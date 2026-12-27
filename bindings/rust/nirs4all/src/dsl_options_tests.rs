@@ -439,7 +439,14 @@ fn a_step_that_needs_the_wavelengths_reads_those_of_the_spectra() {
     let mut in_waves = grid.clone();
     in_waves["axis_unit"] = json!("cm-1");
     same(&plain, &at("nm", &nm, &[in_waves]).unwrap());
-    let cropped = json!({"target_wavelengths": [11100.0, 11250.0], "use_crop": true,
+    // In the unit of the spectra, every value of this grid would be the one outside the axis.
+    let beside = at("nm", &nm, std::slice::from_ref(&grid)).unwrap_err();
+    assert!(
+        beside.contains("from 11100 to 11400 of an axis from 862.0"),
+        "{beside}"
+    );
+    assert!(beside.contains("`axis_unit`"), "{beside}");
+    let cropped = json!({"target_wavelengths": [870.0, 900.0], "use_crop": true,
         "crop_min": 11000.0, "crop_max": 11300.0});
     let refused = at("nm", &nm, &[cropped]).unwrap_err();
     assert!(refused.contains("an axis from 909.0909"), "{refused}");

@@ -60,6 +60,13 @@ pub(crate) fn reads_positions(method: &N4mManifestMethod, axis_unit: Option<&Val
         && axis_unit.is_none_or(|unit| unit.is_null() || unit == "unspecified")
 }
 
+/// The lowest and the highest value. Without a value, no comparison with them holds.
+fn ends(values: impl Iterator<Item = f64>) -> (f64, f64) {
+    values.fold((f64::NAN, f64::NAN), |(low, high), value| {
+        (low.min(value), high.max(value))
+    })
+}
+
 impl Layout {
     pub fn raw(data: Arc<MethodsDatasetOperands>, rows: &NumericView) -> Result<Self> {
         let width = rows.x.cols;
@@ -666,14 +673,14 @@ impl Layout {
         })
     }
 
-    /// The layout on which an augmenter reads the wavelengths of the spectra, and true when
-    /// its columns are in the reverse order. The augmenters of Methods read rising
+    /// The layout on which an augmenter reads the wavelengths of the spectra, and the place of
+    /// each of its columns when they are in another order. The augmenters of Methods read rising
     /// wavelengths in nm; spectra often come in cm-1 or in falling order.
     pub(super) fn for_augmenter(
         &self,
         method: &NativeMethod,
         decl: &FitDeclarations,
-    ) -> Option<(Self, bool)> {
+    ) -> Option<(Self, Option<Vec<usize>>)> {
         let of_source = AxisRef::Source {
             source: true,
             unit: None,
@@ -685,15 +692,17 @@ impl Layout {
         let (unit, values) = self.axis_values(spec).ok()?;
         let mut values = in_unit(&values, unit, "nm")?;
         let mut layout = self.clone();
-        let falls = values.len() > 1 && values.windows(2).all(|pair| pair[0] > pair[1]);
-        if falls {
-            values.reverse();
+        let mut order = (0..values.len()).collect::<Vec<_>>();
+        order.sort_by(|one, other| values[*one].total_cmp(&values[*other]));
+        let order = (!order.is_sorted()).then_some(order);
+        if let Some(order) = &order {
+            values = order.iter().map(|place| values[*place]).collect();
             if let Some(columns) = &mut layout.columns {
-                columns.reverse();
+                *columns = order.iter().map(|place| columns[*place].clone()).collect();
             }
         }
         layout.derived_axis = Some(Arc::new(("nm".into(), values)));
-        Some((layout, falls))
+        Some((layout, order))
     }
 
     fn features<T: Copy>(&self, table: &BTreeMap<String, T>) -> Result<Vec<T>> {
@@ -1071,6 +1080,18 @@ impl Layout {
             })
             .transpose()?
             .or(named);
+        // A grid that lies wholly beside the axis gives a table of the fill value.
+        let grid = scope.params.get("target_wavelengths");
+        let grid = grid.and_then(Value::as_array).into_iter().flatten();
+        let (first, last) = ends(grid.filter_map(Value::as_f64));
+        let (low, high) = ends(axis.iter().flatten().copied());
+        if last < low || high < first {
+            return Err(invalid(format!(
+                "{} cannot make spectra from {first} to {last} of an axis from {low} to {high}: when \
+                 the grid has another unit than the spectra, give it in `axis_unit`",
+                method.method_id
+            )));
+        }
         let target = decl
             .target_domain
             .as_ref()
