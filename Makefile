@@ -3,7 +3,6 @@ DIST_DIR ?= dist
 NIRS4ALL_METHODS_ROOT ?= $(if $(wildcard nirs4all-methods),$(abspath nirs4all-methods),$(abspath ../nirs4all-methods))
 NIRS4ALL_METHODS_LIB_DIR ?= $(NIRS4ALL_METHODS_ROOT)/build/dev-release/cpp/src
 NIRS4ALL_METHODS_JS_DIST ?= $(abspath $(NIRS4ALL_METHODS_ROOT)/bindings/js/dist)
-NIRS4ALL_METHODS_MATLAB_PATH ?= $(NIRS4ALL_METHODS_ROOT)/bindings/matlab
 WORKSPACE_ROOT ?= $(abspath ..)
 E2E_ARTIFACTS_DIR ?= /tmp/nirs4all-core-e2e
 E2E_SCENARIOS ?= e2e-r-dataset-io-pipeline-save e2e-multimodal-python-r-wasm-roundtrip e2e-multisource-branching-stacking-replay e2e-cluster-dag-rights-client-core
@@ -95,11 +94,10 @@ test-wasm-v1-surfaces-if-available:
 	fi
 
 test-matlab-parity:
-	NIRS4ALL_CORE_PARITY_ORACLE=$(abspath tests/parity/expected/portable_python_oracle.json) \
-	NIRS4ALL_CORE_PARITY_FIXTURES=$(abspath tests/parity/fixtures) \
-	NIRS4ALL_METHODS_MATLAB_PATH=$(NIRS4ALL_METHODS_MATLAB_PATH) \
-	NIRS4ALL_CORE_REQUIRE_METHODS_PARITY=1 \
-	octave --quiet --eval "addpath('bindings/matlab/tests'); parity"
+	cargo build -p nirs4all --bin nirs4all-core-archive
+	NIRS4ALL_CORE_CLI=$(abspath target/debug/nirs4all-core-archive) \
+	N4M_LIBRARY_PATH=$(NIRS4ALL_METHODS_LIB_DIR)/libn4m.so \
+	octave --quiet --eval "addpath('bindings/matlab/tests'); values; controllers; functions; workspaces"
 
 test-matlab-parity-if-available:
 	@if command -v octave >/dev/null 2>&1; then \

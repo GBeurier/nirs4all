@@ -31,7 +31,7 @@ make test
 cargo test --workspace
 PYTHONPATH=bindings/python/src python -m unittest discover -s bindings/python/tests
 npm test --prefix bindings/wasm
-octave --quiet --eval "run('bindings/matlab/tests/smoke.m')"
+octave --quiet --eval "addpath('bindings/matlab/tests'); values; controllers; functions; workspaces"
 ```
 
 `make build` produces Core-owned Python/npm/MATLAB/Rust artifacts. R is built/checked in its own repository. Run checks for touched bindings plus equivalent-pipeline parity before publishing; publishing still needs maintainer authority.

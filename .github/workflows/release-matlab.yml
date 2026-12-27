@@ -1,6 +1,6 @@
 # MATLAB / Octave binding package for every release tag.
 #
-# The bindings/matlab tree (the +nirs4all classdef package + the portable
+# The bindings/matlab tree (the +nirs4all package + the portable
 # execution facade + smoke test) is a SOURCE distribution: the SAME archive
 # serves MATLAB and Octave. scripts/build-matlab-package.sh assembles it as
 # nirs4all-matlab-octave-<version>.zip (version read from the Rust-crate SoT).

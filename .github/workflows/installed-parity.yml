@@ -31,10 +31,6 @@ on:
         description: SHA-256 of the published Methods R source archive
         type: string
         required: true
-      methods_matlab_sha256:
-        description: SHA-256 of the published Methods MATLAB/Octave archive
-        type: string
-        required: true
 
 permissions:
   contents: read
@@ -51,7 +47,6 @@ jobs:
       IO_VERSION: ${{ inputs.io }}
       METHODS_VERSION: ${{ inputs.methods }}
       METHODS_R_SHA256: ${{ inputs.methods_r_sha256 }}
-      METHODS_MATLAB_SHA256: ${{ inputs.methods_matlab_sha256 }}
       CUDA_VISIBLE_DEVICES: ""
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
@@ -65,7 +60,6 @@ jobs:
           [[ $IO_VERSION =~ ^0\.8\.(0|[1-9][0-9]*)$ ]]
           [[ $METHODS_VERSION =~ ^1\.11\.(0|[1-9][0-9]*)$ ]]
           [[ $METHODS_R_SHA256 =~ ^[[:xdigit:]]{64}$ ]]
-          [[ $METHODS_MATLAB_SHA256 =~ ^[[:xdigit:]]{64}$ ]]
       - uses: actions/checkout@v7.0.0
         with:
           persist-credentials: false
@@ -141,12 +135,9 @@ jobs:
           curl -fsSLO --retry 3 "https://github.com/GBeurier/nirs4all-core/releases/download/v$CORE_VERSION/nirs4all-matlab-octave-$CORE_VERSION.zip"
           methods="https://github.com/GBeurier/nirs4all-methods/releases/download/v$METHODS_VERSION"
           curl -fsSLO --retry 3 "$methods/n4m_$METHODS_VERSION.tar.gz"
-          curl -fsSLO --retry 3 "$methods/nirs4all-methods-matlab-octave-$METHODS_VERSION.zip"
           printf '%s  %s\n' "$METHODS_R_SHA256" "n4m_$METHODS_VERSION.tar.gz" | sha256sum --check
-          printf '%s  %s\n' "$METHODS_MATLAB_SHA256" "nirs4all-methods-matlab-octave-$METHODS_VERSION.zip" | sha256sum --check
           sha256sum *.zip *.tar.gz >> "$GITHUB_WORKSPACE/evidence/sources.txt"
           unzip -q "nirs4all-matlab-octave-$CORE_VERSION.zip"
-          unzip -q "nirs4all-methods-matlab-octave-$METHODS_VERSION.zip"
           tar -xzf "n4m_$METHODS_VERSION.tar.gz"
           export N4M_INCLUDE_DIR="$PWD/n4m/src/vendor/cpp/include" N4M_GENERATED_DIR="$PWD/n4m/src/vendor/generated"
           export N4M_LIB_DIR="$(dirname "$N4M_LIBRARY_PATH")"
@@ -160,9 +151,6 @@ jobs:
             "dagml_$DAG_VERSION.tar.gz" "nirs4allio_$IO_VERSION.tar.gz"
           R CMD INSTALL -l "$R_LIBS_USER" "$GITHUB_WORKSPACE/clients/r"
           echo "NIRS4ALL_MATLAB=$PWD/nirs4all" >> "$GITHUB_ENV"
-          cd "nirs4all-methods-matlab-octave-$METHODS_VERSION"
-          CC=gcc CXX=g++ octave-cli -qf --eval "build_mex('n4m_multimodal_pipeline_mex')"
-          echo "NIRS4ALL_METHODS_MATLAB=$PWD" >> "$GITHUB_ENV"
       - name: Check all directed workflows and the installed native workspace
         run: bash tests/parity/workflows/installed.sh "$PWD/evidence"
       - uses: actions/upload-artifact@v7.0.1
