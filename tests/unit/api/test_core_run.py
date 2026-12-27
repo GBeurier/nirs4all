@@ -302,6 +302,35 @@ def test_an_option_of_the_search_does_not_change_the_reading_of_the_training_row
     assert scored.tuning_best_value == pytest.approx(min(expected), rel=1e-9)
 
 
+LINE, SCORED = (np.arange(1.0, 7.0)[:, None], 2 * np.arange(1.0, 7.0)), ([[3.0], [4.0]], [6.0, 8.0])
+
+
+@pytest.mark.parametrize(("recipe", "space", "best"), [
+    ("sklearn.linear_model.Ridge", {"alpha": [10.0, 0.0]}, {"alpha": 0.0}),
+    ([{"name": "nothing", "transform": None}, {"name": "ridge", "model": Ridge()}], {"ridge__alpha": [10.0, 0.0]}, {"ridge__alpha": 0.0}),
+    ([{"name": "scale", "class": "sklearn.preprocessing.StandardScaler"}, {"name": "ridge", "class": "sklearn.linear_model.Ridge"}],
+     {"scale__with_mean": [False], "ridge__alpha": [10.0, 0.0]}, {"scale__with_mean": False, "ridge__alpha": 0.0}),
+], ids=["name of a class", "empty step", "classes"])
+@pytest.mark.parametrize("scored", [[*SCORED, ["a", "b"]], {"X": SCORED[0], "y": SCORED[1]}], ids=["list", "mapping"])
+def test_a_search_reads_each_form_of_a_recipe_and_of_its_scored_rows(recipe, space, best, scored):
+    """The targets are twice the spectra: only the ridge without a penalty has no error, and the final model keeps it."""
+    result = nirs4all.run(recipe, LINE, tuning={"space": space, "sampler": "grid", "metric": "rmse", "score_data": scored}, save_artifacts=False)
+    assert result.tuning_best_params == best
+    assert result.tuning_best_value == pytest.approx(0.0, abs=1e-12)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(result, np.array(SCORED[0])).y_pred), SCORED[1], rtol=1e-12)
+
+
+@pytest.mark.parametrize(("scored", "message"), [
+    ((SCORED[0],), "takes arrays"),
+    ((*SCORED, None, None, None, "more"), "takes arrays"),
+    ({"dataset": LINE}, "'selector'"),
+    ({"dataset": LINE, "selector": {"partition": "train"}, "X": SCORED[0], "y": SCORED[1]}, "the option `X`"),
+], ids=["one field", "six fields", "no selector", "rows and arrays"])
+def test_scored_rows_that_can_be_read_in_two_ways_are_refused(scored, message):
+    with pytest.raises(ValueError, match=message):
+        nirs4all.run([Ridge()], LINE, tuning={"space": {"model.alpha": [0.0, 1.0]}, "metric": "rmse", "score_data": scored}, save_artifacts=False)
+
+
 def test_a_search_on_the_width_of_the_intervals():
     """The half width is the residual of rank ceil((6 + 1) * 0.8) of the calibration rows, which no model learns from."""
     alphas = [0.1, 5.0, 500.0]

@@ -8,6 +8,7 @@ the rest: folds, variants, fits, selection, refit, scores and results. What Core
 from __future__ import annotations
 
 import os
+import re
 import warnings
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -135,7 +136,9 @@ def _draw(run: NativePipeline, workspace: Path | None, visible: bool) -> None:
 
 
 def _as_written(pipeline: Any, named: bool) -> Any:
-    """A recipe as its author wrote it, for Core: the content of a file or of a text, and the steps of a scikit-learn `Pipeline`, `named` or not."""
+    """A recipe as its author wrote it, for Core: the content of a file or of a text, the name of a class, and the steps of a scikit-learn `Pipeline`, `named` or not."""
+    if isinstance(pipeline, str) and re.fullmatch(r"(\w+\.)+[A-Z]\w*", pipeline) and not Path(pipeline).exists():
+        return [pipeline]
     if isinstance(pipeline, (str, Path)):
         return load_pipeline_definition(pipeline).source
     if isinstance(pipeline, Pipeline):
