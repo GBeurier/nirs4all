@@ -19,7 +19,11 @@ to change. No other engine tries it.
 | `PipelineRunner`, `PipelineOrchestrator`, `PipelineConfigs`, `nirs4all.pipeline` | `nirs4all.run(recipe, dataset)` |
 | `register_controller`, `OperatorController`, `nirs4all.controllers` | A class with `fit` and `transform` or `predict`: see {doc}`/developer/architecture` |
 | `nirs4all.pipeline.config.generator` | `nirs4all_core.generator`: `expand_spec`, `expand_spec_iter`, `expand_spec_with_choices`, `count_combinations`, `resolve_presets` |
-| `nirs4all.core.metrics`: `eval`, `eval_multi`, `eval_list` | `nirs4all_core.regression_diagnostics` and `classification_diagnostics` give a dictionary of the scores: `[scores[name] for name in ("rmse", "r2")]` for a list |
+| `nirs4all.core.metrics`: `eval`, `eval_multi`, `eval_list` | `nirs4all_core.regression_diagnostics` and `classification_diagnostics` give a dictionary of the scores: `[scores[name] for name in ("rmse", "r2")]` for a list. `balanced_precision` and `balanced_recall` are `precision_macro` and `recall_macro` |
+| `eval_multi(y, probabilities, "binary_classification")` on rows of one class | Name the two classes: `classification_diagnostics(y, probabilities, prediction_kind="probabilities", class_labels=[0, 1])` |
+| `eval(y, predicted, "r2")` with one value in all of `y`: -5e27 for ten times 39.1 predicted as 39.6 | 0, as scikit-learn defines it, and 1 for an exact prediction. A validation fold with such targets has no `r2` |
+| `get_default_metrics("regression")` of `nirs4all.core.metrics` | Each row has all the scores of its task: `list(result.best["scores"]["test"])`. {doc}`/reference/metrics` lists them |
+| `is_higher_better("r2")`, `infer_ascending("r2")` | `any(word["name"] == "r2" and word["place"] == "metric" and "highest" in word["text"] for word in nirs4all.get_keyword_registry())`. It is `False` for a name that nirs4all does not know |
 | `nirs4all.optimization`: `OptunaManager`, `FinetuneResult`, `TrialSummary` | `finetune_params` in a recipe. Each row has the chosen parameters (`best_params`), and `run(..., tuning=...)` gives the trials |
 | `nirs4all.workspace.compat`: `inspect_workspace_format`, `WorkspaceFormatInfo` | `nirs4all.workspace.open_workspace(path)` refuses a folder of 1.10 with a message, and does not change it |
 | `sources` in a selection of `{"merge": {"predictions": [...]}}` | 1.10 read the word and did not use it. Give the source to the branch: `{"branch": {"by_source": True, "steps": {...}}}` |
@@ -123,7 +127,13 @@ of the whole recipe.
 | `Predictions` from `nirs4all.data.predictions` | `nirs4all.Predictions` |
 | `predictions.get_similar(model_name="Ridge")` | `result.filter(model_name="Ridge")[0]` |
 | `result.final_score is None`, without test rows | `math.isnan(result.final_score)`. `result.final["test_score"]` is `None` |
-| `Predictions.from_workspace(path, dataset_name="corn", load_arrays=False)` | `open_workspace(path).predictions()`, then `.filter_predictions(dataset="corn", load_arrays=False)` |
+| `Predictions.from_workspace(path, dataset_name="corn", load_arrays=False)`, `Predictions.from_file(path)` | `open_workspace(path).predictions()`, then `.filter_predictions(dataset="corn", load_arrays=False)`. They stay after the workspace is closed |
+| `row["workspace_path"]` | `open_workspace(path).path`. `row["run_id"]` names the run in the workspace |
+| `Predictions()`, `add_prediction(...)`, `extend_from_list(rows)` | Removed: `Predictions` holds the rows of runs. For your own rows, use a `pandas.DataFrame`, and `regression_diagnostics` of `nirs4all_core` for their scores |
+| `predictions.get_best(metric="rmse", fold_id="avg")` | `predictions.top(1, "rmse")[0]`: one row for each model, with all its validation rows. `top(1, "rmse", score_scope="folds")` gives the best single fold |
+| `result.predictions.top(5).save("top.csv")` | `top` gives a list: `pandas.DataFrame(result.predictions.top(5, load_arrays=False)).to_csv("top.csv", index=False, encoding="utf-8")` |
+| `row.eval_score(["accuracy", "roc_auc"])` | `row["scores"]["test"]["accuracy"]`, and the same for `"val"` and `"train"`. `roc_auc` is there for a model that gives probabilities |
+| `result.export(path)` after `result.close()` | Export before, or keep `run_id = result.run_id`, then `open_workspace(path).export_model(run_id, "model.n4a")` |
 | `Predictions.merge_predictions(...)` | `open_workspace(path).predictions(run_1, run_2)`: one list for several runs, or for all runs without a name |
 | `Predictions.remove_bottom(...)` | `result.top(n)` gives the best rows. `open_workspace(path).remove_run(run_id)` removes a run from the workspace |
 | `Predictions.save_predictions_to_csv(y_true, y_pred, path)` | `pandas.DataFrame({"y_true": y_true, "y_pred": y_pred}).to_csv(path)` |
@@ -181,6 +191,9 @@ of the whole recipe.
 | `TORCH_AVAILABLE`, `TF_AVAILABLE`, `JAX_AVAILABLE` of `nirs4all.utils.backend` | `is_available("torch")`, `is_available("tensorflow")`, `is_available("jax")` of `nirs4all.utils` |
 | `nirs4all.utils.memory`, such as `get_process_rss_mb()` | `psutil.Process().memory_info().rss / 2**20`, with the package `psutil` |
 | `CacheConfig` | Remove it |
+| `nirs4all.utils.hashing.compute_data_hash(X)` | `hashlib.sha256(X.tobytes(order="C")).hexdigest()`: the same text for one array of numbers |
+| `dataset.get_dataset_metadata()` | The attributes `name`, `num_samples`, `num_features`, `n_sources` and `task_type`, and `dataset.y({})` for the statistics of the targets |
+| `nirs4all.api.catalog.procedure_outputs` | `nirs4all.core.procedures.procedure_outputs`, with the same arguments |
 | `TransferPreprocessingSelector` | The step `{"auto_transfer_preproc": {"preprocessing_spec": [roles.SNV(), roles.MSC()]}}`: see {doc}`/reference/nodes/auto_transfer_preproc` |
 | `BranchAnalyzer(...).branch_summary()`, `summary()`, `rank_branches()` | `result.score_summary(by="branch_name")`: count, mean, spread, lowest and highest score of each branch |
 | `plot_branch_comparison`, `plot_branch_boxplot` | `chart("branch_summary", result)`, `chart("candlestick", result, x="branch", scope="cv")` |
@@ -316,7 +329,7 @@ nirs4all.robustness_rows(report).to_csv("report.csv", index=False)
 | `report.save_artifacts(...)`, `to_markdown()`, `save_html()`, `save_parquet()` | `robustness_rows(report)`, then the methods of pandas; `json.dump(report, file)` for the full report |
 | `robustness(..., workspace_path="ws", workspace_robustness_id="a")` | `save_workspace_robustness_report("ws", report, robustness_id="a")` |
 | `robustness_from_workspace_prediction(...)` | `robustness("model.n4a", data)` with the model that the workspace exports |
-| `prediction.robustness_evidence`, `spectral_replay_evidence_status` | Remove them. `robustness` changes the spectra that you give and predicts them again, and refuses a wrong number of columns |
+| `prediction.robustness_evidence`, `spectral_replay_evidence_status`, `workspace robustness evidence` | Remove them. `robustness` changes the spectra that you give and predicts them again, and refuses a wrong number of columns |
 | `distribution="uniform"` in `spectral_noise` | Change the spectra yourself, and compare two reports: `robustness(model, (X + rng.uniform(-0.01, 0.01, X.shape), y))` with `rng = np.random.default_rng(7)` |
 | The sample ids in the report | The report has numbers only. Its rows are those of your data, in the same order: keep your `sample_ids` beside it |
 | The changes against the reference, and the worst slices | `table = robustness_rows(report)`, then `table["rmse"] - table["rmse"][0]` and `table.nlargest(3, "rmse")`. The first row is the unchanged cohort |
@@ -385,22 +398,29 @@ The commands are those of Core. They have named options and print JSON. {doc}`/r
 | 1.10 | 1.11 |
 | --- | --- |
 | `config validate pipeline.yaml`, `dataset validate data.yaml` | `recipe-check --input pipeline.yaml`, `dataset-check --input data.yaml`. Only the run checks the classes and their parameters |
-| `dataset inspect`, `dataset export` | `dataset-check`. `nirs4all_io.infer("data.csv")` finds the delimiter of a file |
+| `dataset inspect` | `dataset-check`. `nirs4all_io.infer("data.csv")` finds the delimiter of a file |
+| `dataset export data.yaml -o full.json` | `dataset-check --input data.yaml`: its key `dataset` is the complete configuration. Save it in the folder of `data.yaml`, because its paths start there |
+| `dataset validate`: a warning `[FILE_NOT_FOUND]` for each field | The list `missing_files` of `dataset-check`, with each path once |
 | `dataset diff a.yaml b.yaml` | `dataset-diff --input a.yaml --other b.yaml` |
 | `config schema`, `keyword-registry` | `recipe-keywords` |
-| `workspace init trial`, `inspect`, `list-runs` | `workspace-create --workspace trial`, `workspace-inspect`, `workspace-runs` |
-| `workspace query-best --evaluation-metric rmse -n 5` | `workspace-best --metric rmse --count 5`. The rank is given for each dataset |
-| `workspace filter --test-score 0.8`, `workspace stats` | `workspace-predictions --partition test --min-score 0.8`, `workspace-statistics` |
+| `workspace init trial`, `inspect`, `list-runs` | `workspace-create --workspace trial`, `workspace-inspect`, `workspace-runs`. `workspace-create` ends with the status 1 when the workspace exists, and `workspace-inspect` for a file or a folder without a workspace |
+| `workspace query-best --evaluation-metric rmse -n 5` | `workspace-best --metric rmse --count 5`. The rank is given for each dataset. It has one row for each model, with the score of all its validation rows together. The rows of the single folds, which 1.10 ranked too, are in `--scope folds` |
+| `workspace query-best --ascending`, `--descending` | The metric decides. For the worst rows: `open_workspace(path).predictions().top(5, "rmse", ascending=False)` |
+| `workspace filter --test-score 0.8` | `workspace-predictions --partition test --min-score 0.8` |
+| `workspace filter` with several limits, as `--val-score 0.7 --test-score 0.8` | `[row for row in open_workspace(path).predictions().to_dicts() if (row["val_score"] or 0) >= 0.7 and (row["test_score"] or 0) >= 0.8]` |
+| `workspace stats --metric val_score`, over all the rows | `workspace-statistics` has one score for each model. For all the rows: `pandas.DataFrame(open_workspace(path).predictions().to_dicts())["val_score"].describe()` |
 | `Predictions.merge_stores`, `remove_run`, `PipelineLibrary` in Python | `open_workspace(path)` with `merge`, `remove_run`, `save_recipe`: see {doc}`/reference/storage` |
-| `workspace tuning`, `conformal` or `robustness` with `list` or `show` | `workspace-records`, `workspace-record` |
+| `workspace tuning list`, `show` | `workspace-searches`, for the searches of all runs, or with `--run-id` for the trials of one run. `workspace-records` has those of `tuning-run` |
+| `workspace conformal` or `robustness` with `list` or `show` | `workspace-records`, `workspace-record` |
 | `workspace conformal predict`, `workspace robustness from-prediction` | `nirs4all.predict_calibrated`, `nirs4all.robustness` |
 | `robustness-report report.json --format html` | `robustness-report --input report.json --format html`. The page is one table, with a row for each scenario and slice |
 | `robustness-summary-schema`, `tuning-summary-schema`, `tuning-space` | Removed |
-| `workflow run`, `predict` and `load` | `workflow-run`, `workflow-predict` and `workflow-load` |
+| `workflow run`, `predict` and `load` | `workflow-run`, `workflow-predict` and `workflow-load`. `workflow-run` writes the results only with `--results-directory`, and does not hold the name of `--output` during the training: give each run its own |
 | `workflow retrain`, `workflow export` | `n4a-retrain`, or `retrain` and `export` of `nirs4all_core` |
 | `results inspect`, `compare`, `predictions` and `export` | `experiment-open`, `results-read` |
 | `tuning run`, `resume` and `generate` | `tuning-run`, with `--checkpoint-archive` to continue, and `generate` |
 | `artifacts` | Removed. The artifacts of a workspace belong to its runs |
+| `--test-integration` with TensorFlow and Optuna | It fits one pipeline of n4m and scikit-learn. `--test-install` lists the installed packages |
 
 ### Messages and checks
 
@@ -410,6 +430,8 @@ The commands are those of Core. They have named options and print JSON. {doc}`/r
 | --- | --- |
 | `configure_logging(log_file=True, log_dir="logs")` | `configure_logging(log_file="logs/wheat.log")`. The file is kept from one run to the next |
 | `log_format="json"` | `json_output=True` |
+| `verbose=1` printed `RMSECV=0.12` at the end of a run | Read `result.cv_best_score`, or print `result.summary()` |
+| A warning for a step that is `null` or holds only `_comment` | Such a step does nothing, without a message |
 | `max_log_runs`, `max_log_bytes` and the other options of the files | Add a handler of `logging.handlers` to `logging.getLogger("nirs4all")` |
 | `NIRS4ALL_NO_COLOR=1` | `NO_COLOR=1` |
 | `NIRS4ALL_ASCII_ONLY`, `use_unicode`, `NIRS4ALL_LOG_LEVEL=TRACE` | Remove the first two. Use `DEBUG` for the last one |

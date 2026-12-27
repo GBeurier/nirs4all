@@ -43,7 +43,8 @@ nirs4all robustness-report --workspace trial --record-id leaves --format html --
 
 `workspace-best` ranks on the cross-validation score, for each dataset. `--partition test --scope refit`
 ranks on the test score. `--min-score` and `--max-score` keep the predictions by the score of their
-partition, with the metric that selected the model. `workspace-records` lists the saved tuning, conformal and robustness results,
+partition, with the metric that selected the model. `workspace-searches` lists the
+parameter searches of the runs, `workspace-records` the saved tuning, conformal and robustness results,
 and one record for each Python run. `workspace-record` shows one of them; for a run, it gives the name,
 the status and the dates. `robustness-report` writes a robustness report as a page in Markdown or HTML, or its rows
 in JSON. It also reads a report from a file, with `--input`.

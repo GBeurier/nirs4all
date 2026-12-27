@@ -28,6 +28,13 @@ The model decides the task, see [Task Type](../user_guide/data/loading_data.md#t
 | **R²** | R² | $1 - \frac{SS_{res}}{SS_{tot}}$ | (-∞, 1] | ↑ |
 | **MAPE** | MAPE | $\frac{1}{n}\sum\|\frac{y_{true} - y_{pred}}{y_{true}}\|$ | [0, ∞) | ↓ |
 
+The R² of rows with one true value for a target is 1 for an exact prediction and 0 for another one,
+as in scikit-learn. A validation fold with such rows has no R², and a run that selects by the R² of
+its folds is refused.
+
+The score of several targets is the mean of the scores of each target. Only the RMSECV of
+`result.predictions.report()` differs: it counts all the values of all the targets together.
+
 MAPE is a fraction, as in scikit-learn: 0.10 means 10%. A true value of zero makes it
 very large.
 
@@ -205,6 +212,8 @@ print(metrics["sep"], metrics["rpd"], metrics["bias"])
 ```
 
 For probabilities, write `classification_diagnostics(y_true, y_proba, prediction_kind="probabilities")`.
+Give the classes in the order of the columns, `class_labels=[0, 1]`, when the rows can miss one of them. The first
+of two classes is the negative one of the specificity.
 
 ---
 
