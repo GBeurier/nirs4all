@@ -66,8 +66,10 @@ def array_rows(
         if np.shape(groups) != (count,):
             raise ValueError(f"'groups' must hold one label for each of the {count} rows of X, got shape {np.shape(groups)}")
         columns |= nio.metadata_columns({"groups": groups})
+    targets = None if y is None else nio.target_cells(y)
     declared: Rows = nio.load_rows(name=name, matrices=matrices, rows={
-        "partitions": {part: _positions(part, rows, count) for part, rows in (partitions or {}).items()}, "targets": [] if y is None else nio.target_columns(y),
+        "partitions": {part: _positions(part, rows, count) for part, rows in (partitions or {}).items()}, "targets": [] if targets is None else nio.target_columns(targets),
+        "target_dtype": None if targets is None else targets.dtype.name,
         "metadata": columns, "groups": None if groups is None else "groups", "sample_ids": None if sample_ids is None else [str(one) for one in sample_ids],
     })
     return declared
