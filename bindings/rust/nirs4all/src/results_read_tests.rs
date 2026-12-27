@@ -364,6 +364,28 @@ fn a_ranking_over_several_datasets_says_that_their_errors_differ() {
     }
 }
 
+/// Two runs on datasets that share the name "corn", with the sample names of their rows.
+#[test]
+fn a_ranking_of_two_datasets_with_one_name_says_so() {
+    let run = |recipe, first: f64| {
+        let mut run = run_with_errors(recipe, 0, &[0.1, 0.2]);
+        run["predictions"][0]["y_true"] = json!([first, 0.0]);
+        results_view(&run).unwrap()
+    };
+    let ranking = serde_json::from_value::<Ranking>(json!({})).unwrap();
+    let notice = |second: f64| {
+        let ranked = top(&[run("a", 0.0), run("b", second)], &ranking).unwrap();
+        assert_eq!(ranked.len(), 2);
+        ranked[1].get("rank_notice").map(Value::to_string)
+    };
+    assert_eq!(notice(0.0), None);
+    let notice = notice(40.0).unwrap();
+    assert!(
+        notice.contains("give each dataset its own name"),
+        "{notice}"
+    );
+}
+
 /// An error on two declared rows and one on the folds of all rows are not one measure.
 #[test]
 fn a_ranking_over_other_validation_rows_says_so() {

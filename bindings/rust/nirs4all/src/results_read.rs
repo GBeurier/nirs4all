@@ -674,6 +674,25 @@ fn uneven(rows: &[(&NativeResultsView, &NativePredictionRow)]) -> Option<String>
     })
 }
 
+/// The dataset name that two runs share with other true values for the same sample.
+fn one_name<'a>(rows: &[(&'a NativeResultsView, &'a NativePredictionRow)]) -> Option<&'a str> {
+    let mut runs = BTreeMap::new();
+    for (view, row) in rows {
+        runs.entry(std::ptr::from_ref(*view)).or_insert(*row);
+    }
+    let mut known = BTreeMap::new();
+    let several = runs.len() > 1;
+    let runs = runs
+        .values()
+        .filter(|row| several && row.task_type == "regression");
+    runs.into_iter().find_map(|row| {
+        let truth = row.y_true.chunks(row.target_width.max(1) as usize);
+        let mut truth = row.sample_ids.iter().flatten().zip(truth);
+        let other = truth.any(|(id, own)| *known.entry((&row.dataset, id)).or_insert(own) != own);
+        other.then_some(row.dataset.as_str())
+    })
+}
+
 fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, String> {
     let mut rows = Vec::new();
     for view in views {
@@ -746,6 +765,14 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
         )
     });
     let found = rows.iter().map(|(_, found)| *found).collect::<Vec<_>>();
+    let errors = direction == Some(MetricObjective::Minimize);
+    let notice = notice.or_else(|| {
+        let name = one_name(&found).filter(|_| errors)?;
+        Some(format!(
+            "the runs on `{name}` have other true values for the same samples, so their errors do \
+             not compare: give each dataset its own name"
+        ))
+    });
     let apart = (ranking.partition == "val").then(|| other_rows(&found));
     let apart = apart.flatten();
     let folds_first = apart.is_some();
