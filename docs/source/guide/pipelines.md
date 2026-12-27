@@ -286,6 +286,6 @@ print(result.cv_best_score)
 
 ::::
 
-**Expected result:** an RMSE of 0.493. The marker `ash` says something that the spectra do not hold. {doc}`/user_guide/pipelines/multi_source` has other ways to give several sources.
+**Expected result:** an RMSE of 0.493. The marker `ash` says something that the spectra do not hold. But look at the score of `pls_regression` in the report: PLS alone, with the same two sources, has 0.302. So this correction only adds noise. Keep a stage when it lowers the error. With `"gate": "auto"`, the run makes this comparison and gives a weight to the correction: here the RMSE is again 0.302. {doc}`/user_guide/pipelines/multi_source` has other ways to give several sources.
 
 **Checkpoint:** explain why a generator makes separate candidates, a merge of features more columns, and stacking columns of predictions. Draw the inputs of the last model. Continue to {doc}`evaluation`.
