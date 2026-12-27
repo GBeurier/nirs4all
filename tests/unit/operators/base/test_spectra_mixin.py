@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from sklearn.base import clone
 
+from nirs4all import operators
 from nirs4all.operators.base import SpectraTransformerMixin
 
 X = np.random.default_rng(0).random((5, 100))
@@ -53,6 +54,8 @@ def test_optional_wavelengths():
 
 
 def test_a_class_without_its_transform_is_refused():
+    assert operators.SpectraTransformerMixin is SpectraTransformerMixin
+
     class Incomplete(SpectraTransformerMixin):
         pass
 
