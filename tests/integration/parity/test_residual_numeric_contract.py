@@ -16,7 +16,7 @@ from ._datasets import dataset_path
 
 def _assert_residual_folds(native, operator):
     rows = native.predictions.filter_predictions(partition="val")
-    fold_rows = [row for row in rows if row["model_name"].endswith("residual_fusion") and str(row["fold_id"]).removeprefix("fold").isdigit()]
+    fold_rows = [row for row in rows if row["model_id"].endswith("residual_fusion") and str(row["fold_id"]).removeprefix("fold").isdigit()]
     assert len(fold_rows) == 2
     assert {str(row["fold_id"]).removeprefix("fold") for row in fold_rows} == {"0", "1"}
     for row in fold_rows:

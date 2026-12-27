@@ -208,7 +208,7 @@ def test_residual_nested_operator_choices_select_cv_winner_and_replay(tmp_path, 
         pipeline, dataset_path("regression"), name="choices", refit=True,
         workspace_path=tmp_path / "native-choices", save_artifacts=False, save_charts=False, verbose=0,
     )
-    rows = [row for row in native.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_name"].endswith("residual_fusion")]
+    rows = [row for row in native.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_id"].endswith("residual_fusion")]
     assert len(rows) == len({row["variant_id"] for row in rows}) == 4
     archive = native.export(tmp_path / "residual_choices.n4a")
     fresh = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)

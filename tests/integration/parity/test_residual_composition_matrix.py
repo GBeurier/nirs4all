@@ -56,7 +56,7 @@ def test_residual_choices_after_prefix_refit_and_replay(tmp_path, prefix: str) -
     native = nirs4all.run(pipeline(), dataset(), refit=True,
                           workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
     try:
-        rows = [row for row in native.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_name"].endswith("residual_fusion")]
+        rows = [row for row in native.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_id"].endswith("residual_fusion")]
         assert len(rows) == len({row["variant_id"] for row in rows}) == 4
         assert np.isfinite([row["val_score"] for row in rows]).all()
         assert np.isfinite(native.best_rmse)

@@ -103,7 +103,7 @@ def test_residual_choices_rank_on_the_fused_out_of_fold_error(tmp_path) -> None:
         "base": {"_or_": [base() for base in bases]}, "learner": {"_or_": [learner() for learner in learners]}, "gate": False,
     }}]
     with nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
-        rows = [row for row in result.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_name"].endswith("residual_fusion")]
+        rows = [row for row in result.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_id"].endswith("residual_fusion")]
         np.testing.assert_allclose(sorted(row["val_score"] for row in rows), sorted(scores), rtol=0, atol=1e-6)
         assert result.cv_best_score == pytest.approx(min(scores), abs=1e-6)
         archive = result.export(tmp_path / "winner.n4a")

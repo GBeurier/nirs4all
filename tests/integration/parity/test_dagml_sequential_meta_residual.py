@@ -30,7 +30,7 @@ def test_native_residual_checkpoint_is_independent_of_preceding_meta(tmp_path) -
         ) as result:
             rows = result.predictions.filter_predictions(partition="val", fold_id="avg")
             (meta_row,) = [row for row in rows if row["model_name"] == "MetaModel_Ridge"]
-            (residual_row,) = [row for row in rows if row["model_name"].endswith("residual_fusion")]
+            (residual_row,) = [row for row in rows if row["model_id"].endswith("residual_fusion")]
             ids = residual_row["sample_indices"]
             assert len(ids) == len(features) and set(ids) == set(range(len(features)))
             meta_ids = meta_row["sample_indices"]
