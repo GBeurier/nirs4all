@@ -42,45 +42,36 @@ o = nirs4all.internal.options(struct('name', '', 'randomState', [], 'refit', tru
     'checkpoint', '', 'saveArtifacts', true, 'workspacePath', '', 'saveCharts', true, 'resultsPath', '', ...
     'testData', [], 'sourceId', '', 'predictionNames', {{}}, 'progress', []), varargin);
 follow = struct(); if ~isempty(o.progress), follow.task = o.progress; end
-search = ''; extra = struct('score_data', '', 'calibration_data', '');
+extra = struct('score_data', '', 'calibration_data', '');
 if isfield(o.tuning, 'progress_callback')
     callback = o.tuning.progress_callback; follow.trials = @(found) callback(struct('checkpoint', found)); o.tuning = rmfield(o.tuning, 'progress_callback');
 end
 if ~isempty(o.tuning)
-    kept = intersect(fieldnames(o.tuning), {'storage', 'study_name', 'resume'}); study = struct();
-    for k = 1:numel(kept), study.(kept{k}) = o.tuning.(kept{k}); end
     for part = {'score_data', 'calibration_data'}
         if isfield(o.tuning, part{1}), extra.(part{1}) = nirs4all.internal.datasetText(o.tuning.(part{1})); o.tuning = rmfield(o.tuning, part{1}); end
     end
-    if ~isempty(kept)
-        if ~isfield(study, 'storage'), error('nirs4all:Argument', 'resume and study_name need storage, the folder of the trials'); end
-        study.storage = nirs4all.internal.fullPath(study.storage); search = nirs4all.internal.toJSON(study); o.tuning = rmfield(o.tuning, kept);
-    end
+    if isfield(o.tuning, 'storage'), o.tuning.storage = nirs4all.internal.fullPath(o.tuning.storage); end
 end
 recipes = {pipeline}; if isempty(o.tuning) && areRecipes(pipeline), recipes = pipeline; end
 datasets = {dataset}; if iscell(dataset), datasets = dataset; end
-[texts, stack] = cellfun(@(one) nirs4all.internal.recipe(one, o), recipes(:).', 'UniformOutput', false);
+texts = cellfun(@nirs4all.internal.recipeText, recipes(:).', 'UniformOutput', false); if isempty(o.refit), o.refit = false; end
+beside = {'name', jsonencode(char(o.name)), 'random_state', nirs4all.internal.optional(o.randomState), 'refit', nirs4all.internal.toJSON(o.refit), ...
+    'selection', nirs4all.internal.optional(o.selection), 'tuning', nirs4all.internal.optional(o.tuning)};
 workspace = '';
 if o.saveArtifacts, workspace = o.workspacePath; if isempty(workspace), workspace = nirs4all.getActiveWorkspace(); end, end
 workspace = nirs4all.internal.fullPath(workspace);
 charts = 'false'; if o.saveCharts && o.saveArtifacts, charts = 'true'; end
-items = cellfun(@(one) [nirs4all.internal.members(one) {'charts', charts, 'search_checkpoint', search, ...
+items = cellfun(@(one) [nirs4all.internal.members(one) {'charts', charts, ...
     'score_data', extra.score_data, 'calibration_data', extra.calibration_data, 'test_data', nirs4all.internal.optional(o.testData, @nirs4all.internal.datasetText)}], ...
     datasets(:).', 'UniformOutput', false);
 computing = {'n_jobs', nirs4all.internal.optional(o.nJobs), 'checkpoint', nirs4all.internal.pathJSON(o.checkpoint), 'workspace', nirs4all.internal.pathJSON(workspace), ...
     'results_path', nirs4all.internal.pathJSON(o.resultsPath)};
 single = isscalar(texts) && isscalar(items);
 if single
-    item = items{1};
-    % A record with steps is for DAG-ML alone: it knows no chart and no repetition.
-    if ~stack{1} && ~isfield(jsondecode(texts{1}), 'schema') || stack{1}
-        extra = ismember(item(1:2:end), {'charts', 'repetition'}); item([extra; extra]) = [];
-    end
-    place = 'pipeline'; if stack{1}, place = 'stack'; end
-    request = nirs4all.internal.object(item{:}, place, texts{1}, 'prediction_names', nirs4all.internal.optional(o.predictionNames, @nirs4all.internal.list), computing{:});
+    request = nirs4all.internal.object(items{1}{:}, 'pipeline', texts{1}, 'prediction_names', nirs4all.internal.optional(o.predictionNames, @nirs4all.internal.list), beside{:}, computing{:});
 else
     items = cellfun(@(item) nirs4all.internal.object(item{:}), items, 'UniformOutput', false);
-    request = nirs4all.internal.object('datasets', ['[' strjoin(items, ',') ']'], 'pipelines', ['[' strjoin(texts, ',') ']'], computing{:});
+    request = nirs4all.internal.object('datasets', ['[' strjoin(items, ',') ']'], 'pipelines', ['[' strjoin(texts, ',') ']'], beside{:}, computing{:});
 end
 flags = nirs4all.internal.ask('pipeline'); flags.source_id = o.sourceId;
 [answer, text] = nirs4all.internal.call('pipeline-run', flags, request, '', follow);
@@ -94,5 +85,5 @@ end
 % A list whose items are recipes, and not the steps of one.
 function answer = areRecipes(value)
 answer = iscell(value) && ~isempty(value) && all(cellfun(@(item) ~nirs4all.internal.isStep(item) && (ischar(item) || iscell(item) || ...
-    isstruct(item) && (nirs4all.internal.isComplete(item) || any(isfield(item, {'pipeline', 'steps'})))), value(:)));
+    isstruct(item) && any(isfield(item, {'pipeline', 'steps', 'schema', 'dsl', 'candidates', 'bases'}))), value(:)));
 end

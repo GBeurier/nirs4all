@@ -8,6 +8,8 @@ use dag_ml_core::{GraphSpec, NumericMatrix, PortKind, DSL_SOURCES_METADATA_KEY};
 use nirs4all_io_core::bands::{self, take_training_bands, unchecked_bands};
 use nirs4all_io_core::public_dataset as io;
 use nirs4all_io_core::series::is_series;
+use nirs4all_io_core::source_scans::SAMPLE;
+use nirs4all_io_core::training_record::partitions;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -29,6 +31,8 @@ pub(crate) struct Features<'a> {
     pub schemas: Vec<Value>,
     /// The samples that each source lacks.
     pub absent: BTreeMap<String, BTreeSet<String>>,
+    /// The sources without a row of a training sample. A sample can have several rows.
+    pub lacked: Vec<String>,
     /// The sources that lack samples, in words.
     pub warnings: Vec<String>,
 }
@@ -43,6 +47,7 @@ impl<'a> Features<'a> {
             columns: Vec::new(),
             schemas: Vec::new(),
             absent: BTreeMap::new(),
+            lacked: Vec::new(),
             warnings: Vec::new(),
         };
         if !name.is_empty() {
@@ -83,6 +88,7 @@ impl<'a> Features<'a> {
             });
             schemas.push(schema);
         }
+        let samples = samples_of(&record, sources);
         Ok(Self {
             dataset: Cow::Owned(join(&record, presence)?),
             source_id: match sources.as_slice() {
@@ -92,7 +98,13 @@ impl<'a> Features<'a> {
             columns,
             schemas,
             absent,
-            warnings: incomplete(sources),
+            lacked: {
+                let trained = Vec::from_iter(partitions(&record).map(|part| part != "test"));
+                let trained = |row: usize| trained.get(row) != Some(&false);
+                let lacks = |source: &&Value| !lacking(&samples, source, &trained).0.is_empty();
+                sources.iter().filter(lacks).map(name).collect()
+            },
+            warnings: incomplete(&samples, sources, None),
         })
     }
 }
@@ -142,20 +154,56 @@ fn join(record: &Value, presence: bool) -> Result<Value, String> {
     Ok(joined)
 }
 
-/// The sources that lack samples, in words.
-fn incomplete(sources: &[Value]) -> Vec<String> {
+/// The sample of each row of a normalized record. A row is a sample, or one scan of a sample when
+/// each row belongs to one of several sources (`join: rows`).
+fn samples_of<'a>(record: &'a Value, sources: &[Value]) -> Vec<&'a str> {
+    let data = &record["dataset"];
+    let ids = data["sample_ids"].as_array().map_or(&[][..], Vec::as_slice);
+    let has = |source: &Value, row: usize| source["presence_mask"]["values"][row] == true;
+    let one = |row: usize| sources.iter().filter(|source| has(source, row)).count() == 1;
+    let scans = data["metadata"][SAMPLE].as_array();
+    let scans = scans.filter(|_| sources.len() > 1 && (0..ids.len()).all(one));
+    let samples = scans.map_or(ids, Vec::as_slice).iter();
+    samples
+        .map(|name| name.as_str().unwrap_or_default())
+        .collect()
+}
+
+/// Which of `samples` have no row in `source`, and how many there are. `of` chooses the rows.
+fn lacking<'a>(
+    samples: &[&'a str],
+    source: &Value,
+    of: &dyn Fn(usize) -> bool,
+) -> (Vec<&'a str>, usize) {
+    let present = source["presence_mask"]["values"].as_array();
+    let present = |row: usize| present.is_none_or(|cells| cells[row] == true);
+    let rows = || samples.iter().enumerate().filter(|(row, _)| of(*row));
+    let seen = rows().filter(|(row, _)| present(*row));
+    let seen = seen.map(|(_, name)| *name).collect::<BTreeSet<_>>();
+    let mut all = BTreeSet::new();
+    let absent = rows().map(|(_, name)| *name);
+    let absent = absent.filter(|name| all.insert(*name) && !seen.contains(name));
+    let absent = absent.collect();
+    (absent, all.len())
+}
+
+/// The sources that lack samples, in words. `lacked` are those that lacked some in the training.
+fn incomplete(samples: &[&str], sources: &[Value], lacked: Option<&Vec<Value>>) -> Vec<String> {
     let words = |source: &Value| {
-        let ids = source["sample_ids"].as_array().map_or(0, Vec::len);
-        let absent = io::absent_samples(source);
+        let (absent, count) = lacking(samples, source, &|_| true);
         let shown = absent.iter().take(5).copied().collect::<Vec<_>>();
         let more = if absent.len() > shown.len() {
             ", ..."
         } else {
             ""
         };
+        let new = match lacked.is_some_and(|lacked| !lacked.contains(&source["name"])) {
+            true => ". Every training sample had this source, so the model did not learn what its absence means",
+            false => "",
+        };
         (!absent.is_empty()).then(|| {
             format!(
-                "the source {} has no row for {} of {ids} samples ({}{more}): their values are 0, and one more column says which samples it has",
+                "the source {} has no row for {} of {count} samples ({}{more}): their values are 0, and one more column says which samples it has{new}",
                 source["name"],
                 absent.len(),
                 shown.join(", ")
@@ -241,6 +289,14 @@ pub(crate) struct NewRows {
     pub columns: Columns,
 }
 
+/// The names of `count` new rows: those of the request, or else `predict:1`, `predict:2`...
+pub(crate) fn names_of_new_rows(given: &Value, count: usize) -> Value {
+    match given {
+        Value::Null => (1..=count).map(|row| format!("predict:{row}")).collect(),
+        given => given.clone(),
+    }
+}
+
 /// The numbers of a matrix that JSON gives as a list of rows. `null` is a missing value.
 pub(crate) fn read_matrix(rows: &Value) -> Result<NumericMatrix, String> {
     let rows = rows.as_array().ok_or("the matrix is a list of rows")?;
@@ -282,6 +338,9 @@ impl AsRead {
         join(&self.record, self.presence)
     }
 }
+
+/// The key of a model with the sources that lacked a training sample.
+pub(crate) const LACKED: &str = "lacked";
 
 /// The key of a source of a model that no step of its graph reads.
 const UNREAD: &str = "unread";
@@ -481,7 +540,11 @@ pub(crate) fn as_read(config: &Value, signed: &Value, dataset: &Value) -> Result
         sources.push(source.clone());
     }
     if presence {
-        warnings.extend(incomplete(&sources));
+        warnings.extend(incomplete(
+            &samples_of(&record, given),
+            &sources,
+            config[LACKED].as_array(),
+        ));
     }
     record["dataset"]["sources"] = json!(sources);
     for schema in trained.into_iter().flatten() {

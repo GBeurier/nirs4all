@@ -167,8 +167,16 @@ impl Scenario<'_> {
         Ok([fit, replay, retrain])
     }
 
+    /// The recipe of the scenario, read from its file when it has one.
+    fn recipe(&self) -> Result<Value> {
+        Ok(match self.plan["recipe_file"].as_str() {
+            Some(path) => nirs4all::load_pipeline_definition_str(&std::fs::read_to_string(path)?)?,
+            None => self.plan["recipe"].clone(),
+        })
+    }
+
     fn native(&self, recipe: &str) -> Result<Observed> {
-        let mut request = json!({"dataset": self.dataset()?, (recipe): self.plan["recipe"]});
+        let mut request = json!({"dataset": self.dataset()?, (recipe): self.recipe()?});
         if !self.plan["operands"].is_null() {
             request["operands"] = self.input("operands")?;
         }
@@ -295,11 +303,7 @@ impl Scenario<'_> {
     }
 
     fn portable(&self) -> Result<Observed> {
-        let definition = match self.plan["recipe_file"].as_str() {
-            Some(path) => nirs4all::load_pipeline_definition_str(&std::fs::read_to_string(path)?)?,
-            None => self.plan["recipe"].clone(),
-        };
-        Ok([self.run_portable(definition)?, Value::Null, Value::Null])
+        Ok([self.run_portable(self.recipe()?)?, Value::Null, Value::Null])
     }
 
     fn run_portable(&self, definition: Value) -> Result<Value> {

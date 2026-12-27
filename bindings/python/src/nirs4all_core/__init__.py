@@ -20,7 +20,6 @@ from ._archive import (
     write_native_predictor_package,
     write_native_refit_package,
 )
-from ._browser_tuning import BrowserTuningResult, load_browser_tuning
 from ._capabilities import (
     capability_manifest,
     execution_profiles,
@@ -40,7 +39,7 @@ from ._conformal import (
     predict_intervals,
 )
 from ._dataset import Dataset, dataset
-from ._fitted_model import FittedModel, load_model, transfer
+from ._fitted_model import FittedModel, load_model, retrain_model
 from ._execution import PortableDataset, parse_execution_plan, run_portable_pipeline
 from ._host_worker import HostWorker
 from ._metrics import classification_diagnostics, regression_diagnostics, validation_diagnostics
@@ -129,7 +128,6 @@ __all__ = [
     "N4M_ROLE_PREFIX",
     "N4M_TRAINED_PIPELINE_SCHEMA",
     "TOPOLOGY_EXPORTS",
-    "BrowserTuningResult",
     "CalibratedWorkflow",
     "Dataset",
     "Experiment",
@@ -181,7 +179,7 @@ __all__ = [
     "generate",
     "pipeline_columns",
     "training_columns",
-    "transfer",
+    "retrain_model",
     "import_upstream",
     "import_workspace",
     "inspect_methods_archive_v2_predictors",
@@ -189,7 +187,6 @@ __all__ = [
     "inspect_onnx_linear",
     "io",
     "load",
-    "load_browser_tuning",
     "load_calibrated",
     "load_model",
     "load_pipeline_definition",

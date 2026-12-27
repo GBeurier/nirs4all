@@ -6,9 +6,7 @@ from copy import deepcopy
 from typing import Any
 
 CORE_FACADE_EXPORTS: tuple[str, ...] = (
-    "BrowserTuningResult",
     "Workspace",
-    "load_browser_tuning",
     "save_workspace",
     "open_workspace",
     "import_workspace",
@@ -28,8 +26,8 @@ CORE_FACADE_EXPORTS: tuple[str, ...] = (
     "write_recipe",
     "FittedModel",
     "load_model",
-    "transfer",
     "pipeline_columns",
+    "retrain_model",
     "training_columns",
     "Predictions",
     "RunResult",

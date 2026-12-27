@@ -16,7 +16,7 @@ use nirs4all_io_core::fold_rows::{
     declare_split_groups, groups_to_metadata, join_unnamed_samples, take_groups,
 };
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Map};
 
 use super::dsl_aggregation::Aggregate;
 use super::dsl_columns::{self, ColumnRules, RecipeColumns};
@@ -25,11 +25,11 @@ use super::dsl_metadata_filter::{excluded_rows, REASON};
 use super::dsl_repetitions::{applied_step, one_row_per_sample};
 use super::dsl_roles::place_operators;
 use super::dsl_rows::{
-    hold_out_fold, hold_out_split, listed_folds_of, read_validation, rows_of, unplaced_rows,
-    EXCLUDED_ROWS,
+    hold_out_fold, hold_out_split, listed_folds_of, read_validation, recipe_for_rows, rows_of,
+    unplaced_rows, EXCLUDED_ROWS,
 };
 use super::dsl_series::{has_series, summarized};
-use super::dsl_sources::Features;
+use super::dsl_sources::{Features, LACKED};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -55,11 +55,6 @@ const RESERVED: [&str; 5] = [
     crate::methods_contracts::METHODS_ESTIMATOR_FIT_INPUTS_PARAM,
 ];
 
-/// A DSL recipe names its schema. `steps` with `candidates` has none.
-pub(super) fn is_dsl_recipe(record: &Value) -> bool {
-    record["pipeline"].get("schema").is_some()
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Input {
@@ -84,6 +79,8 @@ struct Input {
     row_numbers: Option<Vec<usize>>,
 }
 
+/// The rows that trained a recipe before, as the fold set of its run.
+const FIRST_ROWS: &str = "first_rows";
 /// The task of a dataset that declares none, as the models of the recipe decided it.
 pub(crate) const LEARNED_TASK: &str = "learned_task";
 /// The classes of each target that the training rows have, when they are numbers. The names of
@@ -734,13 +731,18 @@ pub(super) fn run_dsl_pipeline(
     library: &Path,
     run_id: &str,
 ) -> Result<Value, RunError> {
-    let (dataset, fields) = split_record(record)?;
-    run_dsl_fields(dataset, fields, source_id, library, run_id)
+    let (dataset, mut fields) = split_record(record)?;
+    let written = crate::written_recipe::read(&record["pipeline"], record)?;
+    crate::written_recipe::place(written, &mut fields)?;
+    if let Some(first) = record["retrain_of"].pointer("/training_outcome/effective_plan/fold_set") {
+        fields.insert(FIRST_ROWS.into(), first.clone());
+    }
+    run_dsl_fields(dataset, fields.into(), source_id, library, run_id)
 }
 
 /// The dataset of a record, and the other fields. The numbers are read where they are: a
 /// copy can take longer than a fit.
-fn split_record(record: &Value) -> Result<(&Value, Value), String> {
+fn split_record(record: &Value) -> Result<(&Value, Map<String, Value>), String> {
     let dataset = record
         .get("dataset")
         .ok_or("pipeline-run with a DSL recipe: missing field `dataset`")?;
@@ -827,7 +829,7 @@ pub(crate) fn fit_dsl_pipeline(
 ) -> Result<DslFit, RunError> {
     let (dataset, fields) = split_record(record)?;
     let purpose = keep.map_or(Purpose::Run, Purpose::Retrain);
-    fit_dsl_fields(dataset, fields, source_id, library, run_id, purpose)
+    fit_dsl_fields(dataset, fields.into(), source_id, library, run_id, purpose)
 }
 
 /// The columns that each step of a recipe gives, without a fit. The record is the one of a run,
@@ -837,8 +839,8 @@ pub fn pipeline_columns(
     source_id: &str,
     library: &Path,
 ) -> Result<Value, RunError> {
-    if !is_dsl_recipe(record) {
-        return Err("pipeline-columns reads a recipe in the DAG-ML DSL".into());
+    if crate::written_recipe::is_native(&record["pipeline"]) {
+        return Err("pipeline-columns reads a recipe that is a list of steps".into());
     }
     let mut record = Cow::Borrowed(record);
     let numbers = record.get("columns").cloned();
@@ -851,11 +853,20 @@ pub fn pipeline_columns(
         fields.remove("columns");
         fields.insert("dataset".into(), dsl_columns::dataset_of(columns)?);
     }
-    let (dataset, fields) = split_record(&record)?;
+    let (dataset, mut fields) = split_record(&record)?;
+    let written = crate::written_recipe::read(&record["pipeline"], &record)?;
+    crate::written_recipe::place(written, &mut fields)?;
     let purpose = Purpose::Columns {
         rows: numbers.is_none(),
     };
-    match fit_dsl_fields(dataset, fields, source_id, library, "columns", purpose)? {
+    match fit_dsl_fields(
+        dataset,
+        fields.into(),
+        source_id,
+        library,
+        "columns",
+        purpose,
+    )? {
         DslFit::Columns(answer) => Ok(answer),
         _ => unreachable!("the purpose is the columns"),
     }
@@ -913,6 +924,14 @@ fn fit_dsl_fields(
         joined.get_or_insert_with(|| dataset.clone())["dataset"]["groups"] = groups;
     }
     let dataset = joined.as_ref().unwrap_or(dataset);
+    let first = recipe
+        .as_object_mut()
+        .and_then(|recipe| recipe.shift_remove(FIRST_ROWS));
+    if let Some(first) = first {
+        let (kept, warning) = recipe_for_rows(&recipe["pipeline"], dataset, &first, true)?;
+        recipe["pipeline"] = kept;
+        warnings.extend(warning);
+    }
     let written = dataset;
     let mut manifest = methods_manifest(library)?;
     let hosted = read_operators(&mut recipe["pipeline"], &manifest)?;
@@ -951,8 +970,8 @@ fn fit_dsl_fields(
     let mut needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
     if cfg!(target_arch = "wasm32") && input.search_checkpoint.is_some() {
         return Err(RunError::unsupported(
-            "a page has no file for the trials of `tuning`: leave out `search_checkpoint`, or \
-             use Node.js",
+            "a page has no file for the trials of `tuning`: leave out `storage`, or use \
+             Node.js",
         ));
     }
     if input.search_checkpoint.is_some() && input.pipeline.tuning.is_none() {
@@ -1400,6 +1419,7 @@ fn fit_dsl_fields(
         read = json!({"source_id": "", "sources": features.schemas});
         if needs.fills_missing_sources {
             read["presence"] = json!(true);
+            read[LACKED] = json!(features.lacked);
         }
     }
     if let Some(made) = &repetitions {

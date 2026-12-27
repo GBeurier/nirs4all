@@ -143,15 +143,17 @@ pub fn project_training_predictions(
             .first()
             .map(Vec::len)
             .ok_or("native prediction is empty")?;
-        // A V2 dense row has no target mask. Never publish a missing
-        // target's numeric storage value as an observed measurement.
-        if truth
-            .and_then(|block| block.validity_masks.as_ref())
-            .is_some_and(|mask| mask.iter().flatten().any(|observed| !observed))
-        {
-            return Err("dense result projection cannot represent masked targets".into());
-        }
+        // The number stored for a missing target is no measurement: the mask says so, and 0 stands there.
+        let mask = truth.and_then(|block| block.validity_masks.as_ref());
+        let mask = mask.map(|mask| mask.concat());
+        let mask = mask.filter(|mask| mask.contains(&false));
         let truth = truth.map_or(&[][..], |block| block.values.as_slice());
+        let mut observed = truth.concat();
+        for (value, seen) in observed.iter_mut().zip(mask.iter().flatten()) {
+            if !seen {
+                *value = 0.0;
+            }
+        }
         let indices = sample_ids
             .iter()
             .map(|id| {
@@ -166,18 +168,22 @@ pub fn project_training_predictions(
         let partition = block["partition"]
             .as_str()
             .ok_or("native prediction lacks partition")?;
-        rows.push(json!({
+        let mut row = json!({
             "dataset":dataset_label,"config_name":variant,"variant_id":variant,"model_name":model,
             "partition":partition,"fold_id":block["fold_id"].as_str().unwrap_or(""),"refit_context":context,
             "sample_indices":indices,"sample_ids":sample_ids,
             "y_true_shape":if truth.is_empty(){vec![]}else{vec![truth.len() as i64,width as i64]},
             "y_pred_shape":[matrix.len() as i64,width as i64],"y_proba_shape":[],
-            "y_true":truth.iter().flatten().copied().collect::<Vec<_>>(),
+            "y_true":observed,
             "y_pred":matrix.into_iter().flatten().collect::<Vec<_>>(),"y_proba":[],"weights":[],
             "arrays_present":true,"val_score":null,"test_score":null,"train_score":null,"scores":{},
             "metric":outcome.score_set.selection_metric.clone().unwrap_or_default(),
             "task_type":task_type_label,"target_width":width as i64,"target_names":block["target_names"]
-        }));
+        });
+        if let Some(mask) = mask {
+            row["y_true_mask"] = json!(mask);
+        }
+        rows.push(row);
         Ok(())
     };
     for average in &outcome.oof_averages {

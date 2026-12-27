@@ -25,16 +25,12 @@ pub struct StackRecipe {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Input {
     dataset: Value,
+    /// The recipe of a user is also a stack when it has `bases`.
+    #[serde(alias = "pipeline")]
     stack: StackRecipe,
     operands: Option<crate::methods::MethodsDatasetOperands>,
-    /// Read by `run_options`.
-    #[serde(rename = "n_jobs")]
-    _n_jobs: Option<serde::de::IgnoredAny>,
-    #[serde(rename = "checkpoint")]
-    _checkpoint: Option<serde::de::IgnoredAny>,
 }
 
 impl StackRecipe {
@@ -174,6 +170,7 @@ pub fn run_stack(
     library: &Path,
     run_id: &str,
 ) -> Result<Value, String> {
+    check_fields(record, &["operands"])?;
     let mut input: Input =
         serde::Deserialize::deserialize(record).map_err(|e: serde_json::Error| e.to_string())?;
     let unused = match &input.operands {

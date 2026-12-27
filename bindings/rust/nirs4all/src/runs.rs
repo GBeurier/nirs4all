@@ -16,6 +16,7 @@ use crate::run_options::{at_place, RUN_OPTIONS};
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::run_watch::RunEvent;
 pub use crate::run_watch::{watch, RunWatcher};
+use crate::written_recipe::{self, is_native, RECIPE_OPTIONS};
 
 /// Schema of the records of several runs.
 pub const RUNS_SCHEMA: &str = "nirs4all.pipeline-runs.v1";
@@ -104,7 +105,8 @@ pub(crate) fn run_pairs(
         _ => Err(format!("`{name}` must be a list that is not empty")),
     };
     let (datasets, pipelines) = (list("datasets")?, list("pipelines")?);
-    let of_call = |key: &&str| ["datasets", "pipelines"].contains(key) || RUN_OPTIONS.contains(key);
+    let is_option = |key: &str| RUN_OPTIONS.contains(&key) || RECIPE_OPTIONS.contains(&key);
+    let of_call = |key: &&str| ["datasets", "pipelines"].contains(key) || is_option(key);
     if let Some(key) = keys(record).find(|key| !of_call(key)) {
         return Err(format!("`{key}` belongs in an item of `datasets`").into());
     }
@@ -115,7 +117,7 @@ pub(crate) fn run_pairs(
         {
             return Err(format!("datasets[{d}]: write `{key}` in `pipelines`").into());
         }
-        if let Some(key) = keys(dataset).find(|key| RUN_OPTIONS.contains(key)) {
+        if let Some(key) = keys(dataset).find(|key| is_option(key)) {
             return Err(format!("datasets[{d}]: write `{key}` beside `datasets`").into());
         }
         for (p, pipeline) in pipelines.iter().enumerate() {
@@ -123,12 +125,13 @@ pub(crate) fn run_pairs(
             let fields = fields.filter(|(name, _)| *name != "dataset");
             let fields = fields.map(|(name, value)| (name.clone(), value.clone()));
             let mut one: Map<_, _> = fields.collect();
-            one.insert("pipeline".into(), pipeline.clone());
             let run_id = format!("{run_id}.{}", d * pipelines.len() + p + 1);
             let numbers = &dataset["dataset"];
             let pair = format!("pipelines[{p}] on datasets[{d}]");
             let run = || {
-                if pipeline.get("schema").is_some() {
+                let written = written_recipe::read(pipeline, record)?;
+                if !is_native(pipeline) {
+                    written_recipe::place(written, &mut one)?;
                     if let Some(name) = &names[d] {
                         one.insert("dataset_name".into(), json!(name));
                     }
@@ -138,6 +141,7 @@ pub(crate) fn run_pairs(
                 if let Some(name) = &names[d] {
                     numbers["dataset"]["name"] = json!(name);
                 }
+                one.insert("pipeline".into(), written.record);
                 one.insert("dataset".into(), numbers);
                 crate::pipeline_workflow::run_pipeline(&one.into(), source_id, library, &run_id)
             };

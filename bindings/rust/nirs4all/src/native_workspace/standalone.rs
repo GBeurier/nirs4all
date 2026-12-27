@@ -71,10 +71,10 @@ struct ExperimentOutput {
 impl ExperimentOutput {
     /// Bind the output to the primary measured final row of the selected
     /// variant, and keep the declared rows outside every measured identity.
-    /// DAG-ML does not score the refit of a stack on its training rows. The
-    /// fold rows of the same variant then stand in for that row. With a single
-    /// split they name only some of the training samples, and the overlap
-    /// check covers only the samples that a stored row names.
+    /// Without a score of the refit on its training rows, the fold rows of the
+    /// same variant stand in for that row. With a single split they name only
+    /// some of the training samples, and the overlap check covers only the
+    /// samples that a stored row names.
     fn admit(
         &self,
         native: &NativeResultsView,
@@ -169,8 +169,8 @@ impl ExperimentOutput {
         // The selected training population is needed even when a final test
         // row exists. A test row alone says nothing about the fitted samples.
         if !refit.iter().any(|(row, _)| row.partition == "train") {
-            // A run without a refit has no final output. In a stack, the
-            // base models have the reports of the refit.
+            // A run without a refit has no final output. Another model of
+            // the variant can have the reports of the refit.
             let mut variant_was_refit = false;
             let mut output_was_scored = false;
             for report in &scores.reports {

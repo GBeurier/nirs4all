@@ -1,0 +1,79 @@
+{
+ "folds": [
+  {
+   "fold_id": "fold0",
+   "train_sample_ids": [
+    "scan-17",
+    "scan-13",
+    "scan-02",
+    "scan-16",
+    "scan-05",
+    "scan-12",
+    "scan-08",
+    "scan-15",
+    "scan-04",
+    "scan-00",
+    "scan-07",
+    "scan-14"
+   ],
+   "validation_sample_ids": [
+    "scan-03",
+    "scan-10",
+    "scan-06",
+    "scan-09",
+    "scan-01",
+    "scan-11"
+   ]
+  },
+  {
+   "fold_id": "fold1",
+   "train_sample_ids": [
+    "scan-03",
+    "scan-10",
+    "scan-06",
+    "scan-02",
+    "scan-09",
+    "scan-16",
+    "scan-01",
+    "scan-08",
+    "scan-15",
+    "scan-04",
+    "scan-11",
+    "scan-07"
+   ],
+   "validation_sample_ids": [
+    "scan-17",
+    "scan-13",
+    "scan-05",
+    "scan-12",
+    "scan-00",
+    "scan-14"
+   ]
+  },
+  {
+   "fold_id": "fold2",
+   "train_sample_ids": [
+    "scan-03",
+    "scan-10",
+    "scan-17",
+    "scan-06",
+    "scan-13",
+    "scan-09",
+    "scan-05",
+    "scan-12",
+    "scan-01",
+    "scan-11",
+    "scan-00",
+    "scan-14"
+   ],
+   "validation_sample_ids": [
+    "scan-02",
+    "scan-16",
+    "scan-08",
+    "scan-15",
+    "scan-04",
+    "scan-07"
+   ]
+  }
+ ]
+}

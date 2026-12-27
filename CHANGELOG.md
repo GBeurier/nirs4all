@@ -49,6 +49,12 @@
 - A recipe whose pipelines all ask for more than their columns can give, such as 50 components of 20 columns, is
   refused before the first fit. The text names the step, the number asked and the columns that it receives. When one
   pipeline of a comparison can be fitted, the run goes on without the others, as before.
+- Charts of a run whose recipe has `steps`, or of `run_multimodal`, work when some targets are missing. They show the
+  measured values only. They were refused: "dense result projection cannot represent masked targets".
+- A workspace gives the scores of a stack with a single split. They were refused: "primary metric must cover the same
+  folds in every partition".
+- `load_browser_tuning` and `BrowserTuningResult` leave Python with the file that they read: `tuneBrowser` of
+  JavaScript wrote it.
 - `merge: all` after branches that hold only a model gives the next step the columns of each branch, then the
   predictions, as nirs4all 1.10.0 does. The columns came once, or three times with a step between the
   merge and the model. These recipes give other numbers.
@@ -184,6 +190,18 @@
   sample that is too small. Every language then has the values of Python.
 - A fitted model of one fit predicts a source of any name, and reads every row of a dataset as a new
   row. Only a source named `spectra` worked, and the rows had to be in the partition `predict`.
+- **Core reads the outside of a recipe, for every language.** A recipe is a list of steps, or an object with this list
+  under `pipeline` or `steps` and, beside it, `name`, `description`, `random_state`, `refit`, `selection`, `tuning` and
+  `generation`. `pipeline-run` takes it as it was written, and `name`, `random_state`, `refit`, `selection` and `tuning`
+  beside it, in the place of those of the recipe. `run_pipelines` of Python has `options`
+  for them.
+- `resume` and `study_name` of `tuning` need `storage`, in every language. A `study_name` alone was dropped in Python.
+- New rows without names are `predict:1`, `predict:2`, ... in every answer. Python counted from 0.
+- `retrain_model(model, data, mode, new_model)` of Python replaces `transfer`.
+- With `join: rows`, the warning on a source without rows counts the samples and not their scans, names them, and
+  says when every training sample had this source.
+- A full training of a model on other rows checks its listed folds by the names of the samples and of their
+  groups, not by their number. The new rows get folds of their own, with a warning, when none of the samples is known.
 - **Changed order.** `predict` and `predictCalibrated` of the JavaScript workflow give the rows in the
   order of your query, as every other language. They sorted them by sample name. The field
   `point_predictions` of a calibrated prediction is removed: read `point_prediction.values`.
@@ -385,7 +403,7 @@
   that the recipe left out, with the task that the models decided, and with the classes that
   `range_discretizer` cut. Such a file was refused. A transfer of a recipe with a branch by
   metadata runs too.
-- `retrain_model`, `predict_model` and `ModelFile` in Rust, `load_model`, `transfer` and
+- `retrain_model`, `predict_model` and `ModelFile` in Rust, `load_model`, `retrain_model` and
   `FittedModel` in Python: say what a `.n4a` file holds, fit the last model again on other data
   with the steps of a run, and predict. `new_model` can be an operator alone. The number of
   each class stands beside the probabilities in `class_labels` when the classes are numbers.
@@ -1086,6 +1104,9 @@
   wrote numbers below 2.2e-16 as 0 and numbers from 9.2e18 on as -9.2e18, without a
   message: with spectra multiplied by 1e-17, a model with SNV predicted the same value
   for every row. Numbers now keep their value. JSON files were not affected.
+- A model fitted under a preset beside a parameter that names the default of its method, such as
+  `missing_aware_nipals` with `preset: mixomics` and `max_iter: 10000`, is read again. It was refused as
+  the model of another recipe. Methods reads such a value as absent, so the preset decides.
 
 ## 0.10.0 (2026-12-19)
 

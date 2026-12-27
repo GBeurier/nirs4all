@@ -93,8 +93,8 @@ async function portable(definition, dataset) {
 
 /** The rows of a document `{ x, y, sample_ids }`, with the partition of each one. */
 function rowsOf(path) {
-  const { x: X, y, sample_ids: sampleIds, metadata, train_rows: trained } = json(path);
-  return { X, y, sampleIds, metadata, partition: trained === undefined ? undefined : sampleIds.map((_, row) => (row < trained ? 'train' : 'test')) };
+  const { x: X, y, sample_ids: sampleIds, metadata, aggregate, train_rows: trained } = json(path);
+  return { X, y, sampleIds, metadata, aggregate, partition: trained === undefined ? undefined : sampleIds.map((_, row) => (row < trained ? 'train' : 'test')) };
 }
 
 const block = ({ sample_ids, y_pred }) => ({ sample_ids, values: y_pred });
@@ -150,7 +150,7 @@ async function observe(plan, recipe, work) {
   if (route === 'native-multimodal') model = await n4a.runMultimodal(read(plan.data), recipe.pipeline, recipe.source_policies);
   else if (route === 'native' || route === 'native-stack') {
     data = await n4a.dataset(plan.dataset_files ?? read(plan.data), undefined, { operands, folds: plan.folds && json(plan.folds).folds });
-    model = await n4a.run(recipe, data, host === 'browser' && !asks('workspace') ? {} : { saveCharts: false, ...asks('workspace') ? { workspacePath: folder } : { saveArtifacts: false } });
+    model = await n4a.run(plan.recipe_file ?? recipe, data, host === 'browser' && !asks('workspace') ? {} : { saveCharts: false, ...asks('workspace') ? { workspacePath: folder } : { saveArtifacts: false } });
   } else throw new Error(`unknown route ${route}`);
   const answer = { fit: owner(model), ...plan.dataset_files && { dataset: exact(data.record) } };
   if (asks('workspace')) {

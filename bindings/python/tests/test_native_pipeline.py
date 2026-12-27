@@ -187,8 +187,10 @@ class NativePipelineTest(unittest.TestCase):
             "shape": [12],
             "values": [f"g{i // 2}" for i in range(12)],
         }
-        with self.assertRaisesRegex(RuntimeError, "require explicit"):
-            run_pipeline(data, recipe())
+        # Without a splitter, two folds alternate over the groups.
+        folds = run_pipeline(data, recipe()).outcome["effective_plan"]["fold_set"]["folds"]
+        held = [{ids.index(sample) for sample in fold["validation_sample_ids"]} for fold in folds]
+        self.assertEqual(sorted(map(sorted, held)), [[0, 1, 4, 5, 8, 9], [2, 3, 6, 7, 10, 11]])
         data["fold_ids"] = [f"f{(i // 2) % 3}" for i in range(12)]
         original = data["dataset"]["y"]["values"]
         data["dataset"]["y"] = {
@@ -314,7 +316,7 @@ class NativePipelineTest(unittest.TestCase):
         )
         bad = copy.deepcopy(data)
         bad["dataset"]["y"]["values"][0] = 2**53
-        with self.assertRaisesRegex(ValueError, "exactly representable"):
+        with self.assertRaisesRegex(RuntimeError, "class label 9007199254740992 is not exact"):
             run_pipeline(bad, pipeline)
 
     def test_partial_targets_fit_observed_rows_preserve_oof_and_cold_replay(self):
