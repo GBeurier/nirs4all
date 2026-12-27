@@ -78,9 +78,10 @@ def test_the_leaves_of_a_reopened_run(tmp_path):
             assert row["scores"]["test"]["mae"] == pytest.approx(np.abs(model.predict(NIR[TEST]) - Y[TEST]).mean(), rel=1e-8)
         (row,) = answer.top(1, rank_partition="test", score_scope="refit", by_repetition="leaf")
         final = Ridge().fit(NIR[:24], Y[:24]).predict(NIR[24:]).reshape(3, 2).mean(axis=1)
-        assert len(np.ravel(row["y_pred"])) == 3
-        np.testing.assert_allclose(sorted(np.ravel(row["y_pred"])), sorted(final), rtol=1e-8)
-        np.testing.assert_allclose(sorted(np.ravel(row["y_true"])), sorted(Y[24::2]))
+        at = [LEAVES[24::2].tolist().index(leaf) for leaf in row["sample_ids"]]
+        assert sorted(at) == [0, 1, 2]
+        np.testing.assert_allclose(np.ravel(row["y_pred"]), final[at], rtol=1e-8)
+        np.testing.assert_allclose(np.ravel(row["y_true"]), Y[24::2][at])
         assert row["scores"]["test"]["rmse"] == pytest.approx(np.sqrt(np.mean((final - Y[24::2]) ** 2)), rel=1e-8)
 
 

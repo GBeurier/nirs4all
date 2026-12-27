@@ -31,11 +31,14 @@ class FittedModel:
         Path(path).write_bytes(self._archive)
         return Path(path)
 
-    def predict(self, x: Any = None, *, dataset: Any = None, sample_ids: Any = None, metadata: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        """The answer of `NativePipeline.predict`, for a matrix or for the rows of `dataset`."""
+    def predict(
+        self, x: Any = None, *, dataset: Any = None, partition: str | None = None, sample_ids: Any = None, metadata: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """The answer of `NativePipeline.predict`, for a matrix, for the rows of `dataset` or for one `partition` of them."""
         from ._native import predict_model_json
 
-        return self._ask(predict_model_json, self._rows(x, dataset, sample_ids, metadata))
+        rows = self._rows(x, dataset, sample_ids, metadata)
+        return self._ask(predict_model_json, rows if partition is None else rows | {"partition": partition})
 
     def transform(
         self, x: Any = None, *, step: str | None = None, dataset: Any = None, sample_ids: Any = None, metadata: Mapping[str, Any] | None = None

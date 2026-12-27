@@ -1638,7 +1638,7 @@ fn fit_dsl_fields(
         .iter()
         .map(|member| member.request.options.selection.requested_rank);
     let ranks = Vec::from_iter(ranks.flatten());
-    let others = Vec::from_iter(others.into_iter().map(|member| member.outcome));
+    let mut others = Vec::from_iter(others.into_iter().map(|member| member.outcome));
     if let Some(search) = search {
         training = search.describe(training).map_err(|e| e.to_string())?;
     }
@@ -1699,6 +1699,10 @@ fn fit_dsl_fields(
             notices,
         },
     )?;
+    // The results have these rows now.
+    for member in std::iter::once(&mut training).chain(&mut others) {
+        member.fold_predictions = Default::default();
+    }
     if let Some(session) = host::host_session().filter(|session| session.has_hosts()) {
         // The seed of a fit derives from the seed of the run, its step, variant and fold.
         results.manifest["run"]["random_state"]["fits"] = json!(session.received_seeds());
@@ -1767,7 +1771,8 @@ fn fit_dsl_fields(
         ))
     };
     let mut run = record(&training, format!("package:{run_id}"))?;
-    run["results"] = json!(results);
+    drop(training);
+    run["results"] = results.into_value().map_err(|e| e.to_string())?;
     if drawn_rows.is_some() {
         // For the caller only: a workspace keeps the results, not the spectra.
         run["charts"] = json!(pictures);

@@ -44,21 +44,28 @@ const UNPLACED_ROWS_SHOWN: usize = 5;
 /// The training and validation row positions of each fold.
 type FoldPositions = Vec<(Vec<i64>, Vec<i64>)>;
 
+/// Some rows of the dataset, for every node, variant and fold that reads them in this phase.
 #[derive(Clone, Debug, PartialEq)]
 struct ViewSlot {
-    node_id: dag_ml_core::NodeId,
-    input_name: String,
     phase: Phase,
-    variant_id: Option<dag_ml_core::VariantId>,
-    fold_id: Option<dag_ml_core::FoldId>,
     view: DataProviderViewSpec,
-    handle: u64,
+    handle: HandleRef,
 }
 
+/// IO keeps the identities of the rows for each handle, so the same rows have one handle. The
+/// rows never change, and every binding of this provider reads its only source.
 #[derive(Default)]
 struct ProviderHandles {
-    data: BTreeSet<u64>,
+    data: Option<HandleRef>,
     views: Vec<ViewSlot>,
+}
+
+impl ProviderHandles {
+    fn view(&self, phase: Phase, view: &DataProviderViewSpec) -> Option<&HandleRef> {
+        let mut slots = self.views.iter();
+        let slot = slots.find(|slot| slot.phase == phase && slot.view == *view);
+        slot.map(|slot| &slot.handle)
+    }
 }
 
 /// Complete row-major IO buffers of one training cohort, aligned by the caller's
@@ -1023,11 +1030,19 @@ impl DatasetPackageMethodsProvider {
             return;
         };
         for slot in handles.views.drain(..).rev() {
-            self.provider.release(slot.handle);
+            self.provider.release(slot.handle.handle);
         }
-        for handle in std::mem::take(&mut handles.data).into_iter().rev() {
-            self.provider.release(handle);
+        if let Some(data) = handles.data.take() {
+            self.provider.release(data.handle);
         }
+    }
+
+    /// The rows of each handle, in the order of their first use.
+    #[cfg(test)]
+    pub(crate) fn views(&self) -> Vec<(Phase, DataProviderViewSpec)> {
+        let handles = self.handles.lock().unwrap();
+        let slots = handles.views.iter();
+        slots.map(|slot| (slot.phase, slot.view.clone())).collect()
     }
 
     fn validate_binding(&self, binding: &DataBinding) -> Result<(), String> {
@@ -1059,18 +1074,8 @@ impl DatasetPackageMethodsProvider {
             .lock()
             .map_err(|_| "Core IO provider handle registry is poisoned".to_string())?;
         handles
-            .views
-            .iter()
-            .rev()
-            .find(|slot| {
-                slot.node_id == request.node_id
-                    && slot.input_name == request.binding.input_name
-                    && slot.phase == request.phase
-                    && slot.variant_id == request.variant_id
-                    && slot.fold_id == request.fold_id
-                    && slot.view == *view
-            })
-            .map(|slot| slot.handle)
+            .view(request.phase, view)
+            .map(|handle| handle.handle)
             .ok_or_else(|| {
                 format!(
                     "Core IO provider has no scheduler-created view for `{}.{}` {:?}",
@@ -1622,7 +1627,7 @@ impl DatasetPackageMethodsProvider {
         };
         let feature = self
             .provider
-            .feature_block_f64(slot.handle)
+            .feature_block_f64(slot.handle.handle)
             .map_err(|error| error.to_string())?;
         let sample_ids = feature
             .sample_ids
@@ -1636,7 +1641,7 @@ impl DatasetPackageMethodsProvider {
             );
         }
         let targets = self.project_targets(
-            slot.handle,
+            slot.handle.handle,
             &feature.sample_ids,
             self.provider.target_names(),
         )?;
@@ -1665,6 +1670,14 @@ impl RuntimeDataProvider for DatasetPackageMethodsProvider {
                 "the request reads other rows than the test rows of the dataset".into(),
             ));
         }
+        let mut handles = self.handles.lock().map_err(|_| {
+            dag_ml_core::DagMlError::RuntimeValidation(
+                "Core IO provider handle registry is poisoned".to_string(),
+            )
+        })?;
+        if let Some(data) = &handles.data {
+            return Ok(data.clone());
+        }
         let io_request = CoordinatorDataMaterializationRequest {
             run_id: request.run_id.to_string(),
             node_id: request.node_id.to_string(),
@@ -1692,21 +1705,13 @@ impl RuntimeDataProvider for DatasetPackageMethodsProvider {
                 "IO PackageProvider returned a non-data materialization handle".to_string(),
             ));
         }
-        self.handles
-            .lock()
-            .map_err(|_| {
-                dag_ml_core::DagMlError::RuntimeValidation(
-                    "Core IO provider handle registry is poisoned".to_string(),
-                )
-            })?
-            .data
-            .insert(record.handle.handle);
-        Ok(HandleRef {
+        let data = HandleRef {
             handle: record.handle.handle,
             kind: HandleKind::Data,
             owner_controller: ControllerId::new(record.handle.owner_controller)
                 .map_err(|error| dag_ml_core::DagMlError::RuntimeValidation(error.to_string()))?,
-        })
+        };
+        Ok(handles.data.insert(data).clone())
     }
 
     fn make_view(&self, request: &DataViewRequest) -> dag_ml_core::Result<HandleRef> {
@@ -1717,7 +1722,7 @@ impl RuntimeDataProvider for DatasetPackageMethodsProvider {
                 "Core IO provider handle registry is poisoned".to_string(),
             )
         })?;
-        if !handles.data.contains(&request.data_handle.handle) {
+        if handles.data.as_ref() != Some(&request.data_handle) {
             return Err(dag_ml_core::DagMlError::RuntimeValidation(format!(
                 "Core IO provider does not own data handle {}",
                 request.data_handle.handle
@@ -1742,6 +1747,14 @@ impl RuntimeDataProvider for DatasetPackageMethodsProvider {
             return Err(dag_ml_core::DagMlError::RuntimeValidation(
                 "Core DATA-002 Methods training does not support branch/fusion views".to_string(),
             ));
+        }
+        #[cfg(test)]
+        self.training_views
+            .lock()
+            .unwrap()
+            .push((request.phase, request.view.clone()));
+        if let Some(handle) = handles.view(request.phase, &request.view) {
+            return Ok(handle.clone());
         }
         let view = DataView {
             sample_ids: request
@@ -1775,26 +1788,18 @@ impl RuntimeDataProvider for DatasetPackageMethodsProvider {
                 "IO PackageProvider returned a non-view handle".to_string(),
             ));
         }
-        handles.views.push(ViewSlot {
-            node_id: request.node_id.clone(),
-            input_name: request.input_name.clone(),
-            phase: request.phase,
-            variant_id: request.variant_id.clone(),
-            fold_id: request.fold_id.clone(),
-            view: request.view.clone(),
-            handle: record.handle.handle,
-        });
-        #[cfg(test)]
-        self.training_views
-            .lock()
-            .unwrap()
-            .push((request.phase, request.view.clone()));
-        Ok(HandleRef {
+        let handle = HandleRef {
             handle: record.handle.handle,
             kind: HandleKind::DataView,
             owner_controller: ControllerId::new(record.handle.owner_controller)
                 .map_err(|error| dag_ml_core::DagMlError::RuntimeValidation(error.to_string()))?,
-        })
+        };
+        handles.views.push(ViewSlot {
+            phase: request.phase,
+            view: request.view.clone(),
+            handle: handle.clone(),
+        });
+        Ok(handle)
     }
 
     fn training_data_identity(

@@ -2,6 +2,12 @@
 
 ## [0.11.0] - Unreleased
 
+- **Python: the steps of a scikit-learn `Pipeline` receive the names of the samples, the groups and the metadata of their
+  rows**, as a model alone does: a model with these arguments was fitted and asked without them inside a `Pipeline`. A
+  `GridSearchCV` with `cv=GroupKFold(3)` works as a step too.
+- **Too little memory stops a run in every language, whatever the type of the error is.** With a `ValueError("out of memory")`
+  or the message of PyTorch for the CPU, the run went on without this model and another one could win.
+- `FittedModel.predict(dataset=record, partition="test")` predicts the rows of one partition.
 - **A chart by specimen joins the scans with the method that the dataset declares**, and `by_repetition=True` finds the
   declared column. It used the mean, so a run with the median showed another RMSE.
 - A chart of several runs shows the models of all of them: the `result` of a request can be a list. The option `dataset`
@@ -24,7 +30,20 @@
 - `workspace-best` has `final_test_score`, the test score of the final model. `test_score` is that of the mean of the folds.
 - `workspace-records` gives the name and the metadata of each record.
 - A command that reads a workspace of nirs4all 1.10 or before says that this version cannot read it, and writes nothing there.
-- A ranking over two datasets with the same name says so: their models were ranked together without a message.
+- **Runs whose target differs have no common best model**: other classes, a cut in one run only, or other true values for the
+  same samples of one dataset name. `best` and `compare` refuse and say why, and `top` and `score_summary` list the rows with
+  a `rank_notice`. A cut in two classes won against three classes of the dataset without a message, and the notice of other
+  true values depended on the order of the rows.
+- Python: `print(result)` works for runs without a common best model. It raised the refusal of `best`.
+- `compare` accepts two runs whose targets have 0.0 and -0.0, and `score_summary` reads the metric of the rows that its
+  filters keep. Both were refused.
+- **Two outputs of one model keep their own scores and probabilities**, in a ranking on common rows, in `models` and for test
+  rows without a target. The first output gave its score to both, so another model could win, and a residual chart could join them. The field `output` of a
+  row names it.
+- **`top(score_scope="refit", rank_partition="train")` gives the training rows of the final models.** It gave their test rows
+  beside the training score.
+- The variants that are not chosen have their predictions for test rows without a target, and the `weights` of their `w_avg`
+  rows. Only the chosen one had them.
 - `spectral_distribution` in a recipe describes the measured spectra. It counted the copies of an augmentation too.
 - `y_chart` takes `highlight_excluded`, which shows the removed targets in their own colour. It was refused.
 - A chart before the splitter of a recipe shows no fold. It showed those that the splitter makes later.
@@ -46,11 +65,15 @@
 - Python: `Workspace.session(run_id).predict(X)` reads a matrix without names. An operator that cannot be imported because of
   a missing package of its own gives this error. It was refused as an unknown operator.
 - Python: `top(group_by=None)` and `rank_metric=""` are the default ranking.
-- The title of a chart of spectra in a recipe names the steps before it, such as `spectra after snv`.
+- The title of a chart of spectra in a recipe names the steps before it, such as `spectra after snv`, without the augmentations: they leave
+  the measured spectra as they are.
 - **`predict` accepts one matrix with the columns of all the sources of a model side by side**, in the order of its
   sources. Core cuts it when the matrix has no source name and has exactly the columns of the training.
 - **Every variant has the training and test rows of its folds**, with their scores, as `train_score` and `test_score`. Only
   the chosen one had them. They are information: no selection reads them.
+- **A run with many variants takes much less memory**: 0.4 GB in place of 1.2 GB for 20 variants of 5 folds on 500 rows,
+  1.4 GB in place of 10 GB for 200. The variants share the rows that they read, and Python gets the memory of the
+  finished run back.
 - The final model shows the values of its own fit in `params` when `refit_params` changes them.
 - `retrain` takes `random_state`, the seed of the new run. A transfer draws nothing and refuses it.
 - A name of n4m in a recipe, as `n4m.SNV` or `n4m.GroupSparsePLS`, stands for its method in every language: one table of Core

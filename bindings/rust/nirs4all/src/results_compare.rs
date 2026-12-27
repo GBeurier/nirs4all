@@ -69,6 +69,7 @@ fn common_metric<'a>(views: impl Iterator<Item = &'a NativeResultsView>) -> Resu
 impl Summary {
     pub(super) fn read(&self, views: &[NativeResultsView]) -> Result<Vec<Value>, String> {
         let mut groups = BTreeMap::<Vec<String>, (Map<String, Value>, Vec<_>)>::new();
+        let mut found = Vec::new();
         for view in views {
             let rows = candidates(view, self.scope, "val", false).into_iter();
             let rows = rows.filter(|row| {
@@ -87,10 +88,12 @@ impl Summary {
                 let key = names.values().map(Value::to_string).collect();
                 let group = groups.entry(key).or_insert_with(|| (names, Vec::new()));
                 group.1.push(row);
+                found.push((view, row));
             }
         }
         let asked = match self.metrics.as_slice() {
-            [] => vec![common_metric(views.iter())?],
+            [] if found.is_empty() => return Ok(Vec::new()),
+            [] => vec![common_metric(found.iter().map(|(view, _)| *view))?],
             given => given.to_vec(),
         };
         let metrics = asked.iter().map(|one| directed(one));
@@ -111,8 +114,12 @@ impl Summary {
         }
         let mean = |line: &Value| line["scores"][first]["mean"].as_f64();
         lines.sort_by(|left, right| compare(ascending, mean(left), mean(right)));
+        let notice = incomparable(&found);
         for (place, line) in lines.iter_mut().enumerate() {
             line["rank"] = json!(place + 1);
+            if let Some(notice) = &notice {
+                line["rank_notice"] = json!(notice);
+            }
         }
         Ok(lines)
     }
@@ -129,8 +136,6 @@ fn spread(scores: &[f64]) -> Value {
     json!({"count": scores.len(), "mean": mean, "sd": sd,
         "min": scores.iter().copied().reduce(f64::min), "max": scores.iter().copied().reduce(f64::max)})
 }
-
-type Found<'a> = (&'a NativeResultsView, &'a NativePredictionRow);
 
 impl Comparison {
     pub(super) fn read(&self, views: &[NativeResultsView]) -> Result<Vec<Value>, String> {
@@ -218,18 +223,10 @@ impl Comparison {
         if common.is_empty() {
             return Err("the two rows predict no common sample".into());
         }
-        let (left, right) = (cut(first.1, &common), cut(second.1, &common));
-        // The bits: a target without a value is equal to itself.
-        let truth = |row: &NativePredictionRow| {
-            let ids = row.sample_ids.iter().flatten().cloned();
-            let width = row.target_width as usize;
-            let cells = row.y_true.chunks(width);
-            let cells = cells.map(|cells| cells.iter().map(|cell| cell.to_bits()).collect());
-            ids.zip(cells).collect::<BTreeMap<_, Vec<_>>>()
-        };
-        if truth(&left) != truth(&right) {
-            return Err("the two rows have other true values for the same samples".into());
+        if let Some(reason) = incomparable(&[first, second]) {
+            return Err(reason);
         }
+        let (left, right) = (cut(first.1, &common), cut(second.1, &common));
         let units = units(first.0, &left);
         let scores = [(first.0, left), (second.0, right)].map(|(view, row)| {
             let score = score(view, row, self.aggregate.as_ref(), metric)?;

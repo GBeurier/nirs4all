@@ -173,10 +173,13 @@ pub(crate) fn run_pairs(
         return Err(error);
     }
     let warning = failure_warning("recipe", &texts, runs.len() + failed.len(), runs.len());
-    Ok(json!({
-        "schema": RUNS_SCHEMA, "schema_version": 1, "runs": runs, "failed": failed,
+    let mut answer = json!({
+        "schema": RUNS_SCHEMA, "schema_version": 1, "runs": null, "failed": failed,
         "warnings": Vec::from_iter(warning),
-    }))
+    });
+    // `json!` copies a value that it receives, and a record holds the rows of every variant.
+    answer["runs"] = runs.into();
+    Ok(answer)
 }
 
 /// Another name for each dataset that has the name of one before it: the results name the
