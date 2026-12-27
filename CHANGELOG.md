@@ -2,6 +2,22 @@
 
 ## [0.11.0] - Unreleased
 
+- **`auto_transfer_preproc` compares its candidates on each view of a `feature_augmentation` before it.** They were compared
+  on all the views side by side, so SNV and MSC mixed the views and another candidate could win.
+- `auto_transfer_preproc` reads a dataset with several sources again, as in nirs4all 1.10: it makes one choice for all of
+  them, and the chosen steps learn from each source alone. It asked for a `source_id` that a recipe does not have.
+- **A model that ends with a `RuntimeError`, as those of PyTorch, no longer stops the other models of a run.** Its error is in
+  the warnings, as for a `ValueError`. A lack of memory still stops the run.
+- The list of the runs of a workspace has `failed_variants` and `warnings`: a run without one of its models looked complete.
+- `workspace-best` has `final_test_score`, the test score of the final model. `test_score` is that of the mean of the folds.
+- `workspace-records` gives the name and the metadata of each record.
+- A command that reads a workspace of nirs4all 1.10 or before says that this version cannot read it, and writes nothing there.
+- A ranking over two datasets with the same name says so: their models were ranked together without a message.
+- `spectral_distribution` in a recipe describes the measured spectra. It counted the copies of an augmentation too.
+- `y_chart` takes `highlight_excluded`, which shows the removed targets in their own colour. It was refused.
+- A chart before the splitter of a recipe shows no fold. It showed those that the splitter makes later.
+- An `exclude` that removes every training row says so with the name of its filter.
+- Python: `result.export(path, source=...)` with a mapping that is no row of the result is a `ValueError`. It was a `KeyError`.
 - **`predict` accepts one matrix with the columns of all the sources of a model side by side**, in the order of its
   sources. Core cuts it when the matrix has no source name and has exactly the columns of the training.
 - **Every variant has the training and test rows of its folds**, with their scores, as `train_score` and `test_score`. Only
