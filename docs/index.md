@@ -121,6 +121,7 @@ N4A_COMPATIBILITY
 :caption: Native pipelines and workspace interoperability
 
 native_pipeline_contract
+datasets_and_folds
 native_multimodal_contract
 host_programs
 browser-native-pipeline

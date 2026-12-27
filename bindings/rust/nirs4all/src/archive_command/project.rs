@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 type Values = BTreeMap<String, OsString>;
 
 /// The name, the options and the purpose of each command.
-const COMMANDS: [(&str, &[&str], &str); 23] = [
+const COMMANDS: &[(&str, &[&str], &str)] = &[
     ("help", &["output"], "Show this text"),
     (
         "recipe-check",
@@ -163,7 +163,11 @@ const COMMANDS: [(&str, &[&str], &str); 23] = [
 ];
 
 /// Commands of the other modules that a person uses too.
-const OTHERS: [(&str, &str); 23] = [
+const OTHERS: &[(&str, &str)] = &[
+    (
+        "dataset-read",
+        "Read files, a folder, a configuration or arrays as the dataset of a run",
+    ),
     ("pipeline-run", "Run a recipe on a dataset"),
     ("pipeline-predict", "Predict with the record of a run"),
     ("pipeline-retrain", "Fit the recipe of a run on new data"),
