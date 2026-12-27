@@ -14,7 +14,11 @@ export interface ControllerFunctions<State = any> {
   multiOutput?: boolean;
   weights?: boolean;
   params?: Record<string, unknown>;
+  /** How many columns `transform` gives, for `pipelineColumns`. */
+  columns?: ColumnCount | ((params: any) => ColumnCount);
 }
+/** Without `columns`: as many as the step receives. */
+export interface ColumnCount { form: 'exact' | 'at_most'; columns?: number }
 export interface Controller extends ControllerFunctions { task: ('regression' | 'classification')[] }
 export function controller(functions: ControllerFunctions): Controller;
 

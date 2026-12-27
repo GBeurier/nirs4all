@@ -695,6 +695,97 @@ fn a_model_of_several_blocks_reads_one_for_each_source() {
     assert!(error.contains("apply the step to each source"), "{error}");
 }
 
+/// A network of several branches can do without blocks, and has one for each source here.
+#[test]
+fn a_network_of_several_branches_has_one_for_each_source() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let model = |blocks: Value| {
+        let mut params = json!({"epochs": 3, "seed": 1});
+        if !blocks.is_null() {
+            params["fit_inputs"] = json!({"blocks": blocks});
+        }
+        json!({"model": {"class": "n4m:models.neural.multibranch_regressor", "params": params}})
+    };
+    let pca = json!({"class": "n4m:preprocessing.feature_selection.flexible_pca", "params": {"n_components": 2}});
+    let fitted = |dsl: Value| oof(&fit(dsl, &two()).unwrap());
+    let found = fitted(json!([model(Value::Null)]));
+    assert_eq!(found, fitted(json!([model(json!([3, 4]))])));
+    assert_ne!(found, fitted(json!([model(json!([7]))])));
+    // The columns of a source alone are one block, whatever its steps.
+    let alone = |blocks: Value| fitted(json!([by_source(json!([pca, model(blocks)]))]));
+    assert_eq!(alone(Value::Null), alone(json!([2])));
+}
+
+/// A transform of several blocks reads them after a join of the sources.
+#[test]
+fn a_transform_of_several_blocks_says_to_join_the_sources() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let joint = |blocks: Value| {
+        let mut params = json!({"n_joint": 1, "n_unique_per_block": [1, 1]});
+        if !blocks.is_null() {
+            params["fit_inputs"] = json!({"blocks": blocks});
+        }
+        json!({"class": "n4m:models.multiblock.on_pls", "params": params})
+    };
+    let error = fit(json!([joint(Value::Null), ridge()]), &two()).unwrap_err();
+    assert!(
+        error.contains(r#"write {"merge": {"sources": "concat"}} before it"#),
+        "{error}"
+    );
+    let join = json!({"merge": {"sources": "concat"}});
+    let found = fit(json!([join, joint(Value::Null), ridge()]), &two()).unwrap();
+    let expected = fit(json!([joint(json!([3, 4])), ridge()]), &data()).unwrap();
+    same(&found, &expected);
+}
+
+/// `target_source` is one of two sources, so the steps read the other one.
+#[test]
+fn a_step_that_fits_against_a_source_reads_the_other() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    let mut other = data["dataset"]["sources"][0].clone();
+    other["name"] = json!("master");
+    for (i, row) in other["array"]["values"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        for (j, cell) in row.as_array_mut().unwrap().iter_mut().enumerate() {
+            *cell = json!(cell.as_f64().unwrap() * 1.1 + ((i * j) as f64).cos() * 0.01);
+        }
+    }
+    let sources = data["dataset"]["sources"].as_array_mut().unwrap();
+    sources.push(other.clone());
+    let steps = |position: Value| {
+        let params = json!({"fit_inputs": {"target_source": position}});
+        json!([{"class": "n4m:models.transfer.ds", "params": params}, ridge()])
+    };
+    for (position, read) in [(1, "spectra"), (0, "master")] {
+        let record = json!({
+            "dataset": data,
+            "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps(json!(position))},
+        });
+        let named = run_pipeline(&record, read, &library(), "sources-test").unwrap();
+        let found = fit(steps(json!(position)), &data).unwrap();
+        assert_eq!(oof(&found), oof(&named));
+        assert_eq!(found["config"]["source_id"], read);
+    }
+    let error = fit(steps(json!(2)), &data).unwrap_err();
+    assert!(error.contains("the position, 0 or 1"), "{error}");
+    other["name"] = json!("third");
+    let sources = data["dataset"]["sources"].as_array_mut().unwrap();
+    sources.push(other);
+    let error = fit(steps(json!(1)), &data).unwrap_err();
+    assert!(error.contains("exactly two sources"), "{error}");
+}
+
 /// Every branch prepares the sources for its own copy of the model.
 #[test]
 fn a_model_after_a_branch_reads_the_steps_of_each_source() {

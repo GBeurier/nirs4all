@@ -134,6 +134,17 @@ test('a recipe gives its variants, and its language its words', { skip }, async 
   assert.ok(['pipeline', '_or_', 'finetune_params'].every((word) => words.includes(word)));
 });
 
+test('each step of a recipe says its number of columns, and too many components are refused', { skip }, async () => {
+  const snv = n4a.operator('n4m:preprocessing.scatter.snv'), pls = (n_components) => ({ model: n4a.operator('n4m:models.pls.pls_regression', { n_components }) });
+  const exact = (columns) => ({ form: 'exact', columns });
+  const { steps, refusal } = await n4a.pipelineColumns([snv, pls(3)], 200000);
+  assert.deepEqual(steps.map(({ step, reads, gives }) => [step, reads, gives]), [[1, exact(200000), exact(200000)], [2, exact(200000), exact(1)]]);
+  assert.equal(refusal, null);
+  const refused = /receives 4 columns, and n_components upper bound is 4; got 50/;
+  assert.match((await n4a.pipelineColumns([snv, pls(50)], text('train'))).refusal, refused);
+  await assert.rejects(n4a.run([snv, pls(50)], text('train'), { saveArtifacts: false }), refused);
+});
+
 test('a session keeps its options and its last model', { skip }, async () => {
   const X = Array.from({ length: 24 }, (_, i) => Array.from({ length: 5 }, (_, c) => Math.sin((c * 24 + i + 1) ** 1.5)));
   const y = X.map((row) => 2 * row[0] - row[1] + 0.5 * row[2]), model = n4a.operator('n4m:models.regularized.ridge', { alpha: 0.1 });

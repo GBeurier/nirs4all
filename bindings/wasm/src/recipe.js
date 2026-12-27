@@ -1,7 +1,7 @@
 // A recipe as JSON. Core reads it: nothing is interpreted here.
 import { ask, call, fullPath, isPath, needsNode, warned } from './core.js';
 import { exactJson, optional } from './json.js';
-import { options } from './dataset.js';
+import { members, options } from './dataset.js';
 
 /** A step of a recipe: the name of a method and its parameters. Without a language, `name` is a
  * controller of JavaScript, `./model.mjs#ridge`: see `controller`. */
@@ -47,6 +47,16 @@ export const expandRecipe = (recipe, given) => expand(recipe, true, given);
 
 /** The same as plain values: `_or_`, `_range_` and the other generators of any object. */
 export const generateVariants = async (recipe, given) => (await expand(recipe, false, given)).variants.map(({ value }) => value);
+
+/** The number of columns that each step of `recipe` receives and gives, without a fit. `data` is a dataset, a
+ * number of columns, or the number of each source, as `{ nir: 200, raman: 900 }`. In an item of `steps`, `reads` and
+ * `gives` have the `form` `exact`, `at_most` or `unknown`, with the number `columns`. `refusal` says why no pipeline of the
+ * recipe can be fitted. */
+export async function pipelineColumns(recipe, data, given) {
+  const { sourceId } = options(given, ['sourceId']), text = await recipeText(recipe);
+  const isCount = (value) => typeof value === 'number', counted = isCount(data) || isObject(data) && Object.values(data).every(isCount);
+  return call('pipeline-columns', { ...counted ? { columns: exactJson(data) } : await members(data), pipeline: text }, { flags: { source_id: sourceId } });
+}
 
 /** The words of a recipe, with their place, their status and their meaning. */
 export const getKeywordRegistry = () => call('recipe-keywords');

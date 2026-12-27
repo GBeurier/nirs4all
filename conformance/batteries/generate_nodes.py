@@ -32,6 +32,10 @@ AXIS = [1400.0 + 10.0 * i for i in range(N_FEATURES)]
 # not fit twelve columns. Keys: parameter name, or method ID for one node.
 REQUIRED_VALUES = {
     "alphas": [0.0, 1.0],
+    # One band for each column of the fixture, which holds the concentration of one component.
+    "band_amplitudes": [(2 + i) / 10 for i in range(N_FEATURES)],
+    "band_centers": AXIS,
+    "band_sigmas": [12.0 + i for i in range(N_FEATURES)],
     "chain_offsets": [0, 1, 2],
     "chain_params": [1.0],
     "edges": [0.3, 0.45, 0.6],
@@ -51,6 +55,7 @@ REQUIRED_VALUES = {
     "stage_offsets": [0, 1, 2],
     "start": 2,
     "top_k": 5,
+    "wavelengths": [1395.0 + 8.0 * i for i in range(15)],
     "white_reference": [2.0] * N_FEATURES,
     "window_size": 20,
 }
@@ -61,6 +66,8 @@ NODE_VALUES = {
     "preprocessing.alignment.cow_align": {"interval_size": 5, "max_shift": 2},
     # Methods refuses the defaults of these three on twelve columns or three targets.
     "models.multiblock.o2pls": {"n_predictive": 1},
+    # A table of bands without this list holds one component.
+    "preprocessing.signal_conversion.component_mixture": {"band_components": list(range(N_FEATURES))},
     "selection.bipls": {"n_intervals": 4},
     "selection.irf": {"n_components": 3, "window_size": 3, "initial_intervals": 5, "n_iterations": 100},
 }
@@ -85,12 +92,19 @@ ACTIVE_VALUES = {
 # drops, renames or replaces by the default changes the result. The case is
 # ``options``. The sets come from the scripts of nirs4all-r that they are to cover.
 OPTION_VALUES = {
+    "augmentation.drift.linear_drift": {"distribution": "normal", "offset_mean": 0.01, "offset_std": 0.04, "slope_mean": 0.002, "slope_std": 0.008, "seed": 42},
+    "augmentation.drift.poly_drift": {"distribution": "normal", "coeff_mean": [0.01, 0.0, 0.005], "coeff_std": [0.02, 0.01, 0.01], "seed": 42},
+    "augmentation.noise.detector_noise": {"signal": "intensity", "reference_electrons": 5000, "dark_electrons": 40, "read_noise": 12, "flicker_noise": 30, "full_well": 4000, "adc_bits": 12, "seed": 42},
     "augmentation.noise.gaussian_noise": {"sigma": 0.03, "seed": 42},
     "augmentation.noise.multiplicative_noise": {"sigma_gain": 0.03, "seed": 42},
+    "augmentation.wavelength.local_warp": {"distribution": "normal", "shift_std": 0.8, "seed": 42},
+    "augmentation.wavelength.wavelength_shift": {"distribution": "normal", "shift_mean": 0.3, "shift_std": 0.8, "seed": 42},
+    "augmentation.wavelength.wavelength_stretch": {"distribution": "normal", "stretch_mean": 1.01, "stretch_std": 0.02, "seed": 42},
     "models.ensembles.bagging_pls": {"n_estimators": 7, "seed": 13},
     "models.ensembles.boosting_pls": {"n_estimators": 7, "learning_rate": 0.3},
     "models.ensembles.random_subspace_pls": {"n_estimators": 7, "features_per_subspace": 5, "seed": 13},
     "models.regularized.ridge": {"alpha": 0.5},
+    "models.specialized.koopman_pls": {"n_components": 3, "standardize": False, "feature_map": "rbf", "n_random_features": 20, "gamma": 2.0, "seed": 13},
     "models.sparse.fused_sparse_pls": {"l1_lambda": 0.05, "fusion_lambda": 0.5},
     "models.sparse.group_sparse_pls": {"keep_groups": [1]},
     "models.transfer.di_pls": {"di_lambda": 0.7},
@@ -100,6 +114,8 @@ OPTION_VALUES = {
     "preprocessing.scatter.local_snv": {"window": 5, "pad_mode": "constant", "constant_value": 0.25},
     "preprocessing.scatter.robust_snv": {"with_center": False, "k": 1.7},
     "preprocessing.scatter.snv": {"ddof": 1},
+    "preprocessing.signal_conversion.component_mixture": {"band_gammas": [4.0] * N_FEATURES, "band_components": list(range(N_FEATURES))[::-1], "band_scale": "area"},
+    "preprocessing.signal_conversion.to_atr": {"crystal_index": 4.0, "sample_index": 1.4, "angle": 60.0, "reflections": 3.0, "polarization": "p", "path_length": 2.0},
     "selection.bipls": {"n_intervals": 3},
     "selection.bve": {"n_components": 2, "seed": 7},
     "selection.cars": {"n_runs": 8, "seed": 7},

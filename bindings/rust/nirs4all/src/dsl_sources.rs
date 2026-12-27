@@ -109,6 +109,21 @@ impl<'a> Features<'a> {
     }
 }
 
+/// The source that the steps read when `reference`, a `target_source`, is the position of the
+/// other one of two.
+pub(super) fn beside_reference<'a>(dataset: &'a Value, reference: &Value) -> Option<&'a str> {
+    let sources = dataset["dataset"]["sources"].as_array()?;
+    let [first, second] = sources.as_slice() else {
+        return None;
+    };
+    let read = match reference.as_u64()? {
+        0 => second,
+        1 => first,
+        _ => return None,
+    };
+    read["name"].as_str()
+}
+
 /// A parameter of the method that is a list of numbers can have one list for each source, as the
 /// wavelengths of a resampler: the step keeps the list of the source that it reads.
 pub(super) fn take_own_lists(

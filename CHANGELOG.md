@@ -55,6 +55,14 @@
 | `upstreams`, `requireUpstream`, `upstream`, `importUpstream`, `loadPortableStack`, `formats`, `io`, `datasets`, `methods`, `dagMl`, `dagMlData` and their `load` functions | `upstreams` and `loadDagMlWasm`, `loadDagMlDataWasm`, `loadDataIoWasm`, `loadDatasetsWasm`, `loadMethodsWasm` in JavaScript, or an `import` of the package. Octave has none: `+dagml` and `+n4m` are packages of their own |
 | the other functions of `+nirs4all`, as `nativeCli`, `workflowCli`, `matrixJSON` | none: they were parts of the functions above |
 
+- The command `pipeline-columns` gives the number of columns that each step of a recipe receives and gives, without a
+  fit, from a dataset or from the numbers of columns alone. Each number is exact, the largest possible one, or unknown.
+  Methods answers for its methods, and a host for its operators with `columns` in the answer to `describe`. The
+  function is `pipeline_columns` in Python, `pipelineColumns` in JavaScript and Octave, and a controller of these
+  languages declares `columns`.
+- A recipe whose pipelines all ask for more than their columns can give, such as 50 components of 20 columns, is
+  refused before the first fit. The text names the step, the number asked and the columns that it receives. When one
+  pipeline of a comparison can be fitted, the run goes on without the others, as before.
 - Charts of a run whose recipe has `steps`, or of `run_multimodal`, work when some targets are missing. They show the
   measured values only. They were refused: "dense result projection cannot represent masked targets".
 - A workspace gives the scores of a stack with a single split. They were refused: "primary metric must cover the same
@@ -199,15 +207,16 @@
 - **Core reads the outside of a recipe, for every language.** A recipe is a list of steps, or an object with this list
   under `pipeline` or `steps` and, beside it, `name`, `description`, `random_state`, `refit`, `selection`, `tuning` and
   `generation`. `pipeline-run` takes it as it was written, and `name`, `random_state`, `refit`, `selection` and `tuning`
-  beside it, in the place of those of the recipe. `run_pipelines` of Python has `options`
-  for them.
+  beside it, in the place of those of the recipe; `tuning` replaces the options that it names. `run_pipelines` of Python has `options` for them.
 - `resume` and `study_name` of `tuning` need `storage`, in every language. A `study_name` alone was dropped in Python.
 - New rows without names are `predict:1`, `predict:2`, ... in every answer. Python counted from 0.
 - `retrain_model(model, data, mode, new_model)` of Python replaces `transfer`.
 - With `join: rows`, the warning on a source without rows counts the samples and not their scans, names them, and
   says when every training sample had this source.
 - A full training of a model on other rows checks its listed folds by the names of the samples and of their
-  groups, not by their number. The new rows get folds of their own, with a warning, when none of the samples is known.
+  groups. The new rows get folds of their own, with a warning, when the samples are others or when they are in another
+  order: a listed fold holds numbers of rows.
+- `aggregate` and `repetition` take rows without a target value: the score of a sample reads its rows with a value.
 - **Changed order.** `predict` and `predictCalibrated` of the JavaScript workflow give the rows in the
   order of your query, as every other language. They sorted them by sample name. The field
   `point_predictions` of a calibrated prediction is removed: read `point_prediction.values`.
@@ -249,6 +258,14 @@
   validates a model that learned from another row of it.
 - `fit_inputs: {"target_partition": "<name>"}` gives the rows of a partition with a name of the user to a
   transfer method. They are in no fold and in no score.
+- A DSL recipe with `fit_inputs: {"target_source": 1}` on a dataset of two sources reads the other source,
+  without `source_id`. It was refused, and `nirs4all.run` has no option for `source_id`.
+- `models.neural.multibranch_regressor` has one branch for each source of the dataset. It read all of them as one
+  block, without a word. `fit_inputs: {"blocks": [...]}` still gives other blocks.
+- `variation_scope` of `sample_augmentation` applies to every augmenter, also to one without this parameter, such as
+  a linear drift, and to an operator of a host library. The step was refused, even with `sample`.
+- A transform of several blocks, such as OnPLS, that reads each source alone now says to write
+  `{"merge": {"sources": "concat"}}` before it.
 - A transfer on a file of several sources predicts. It stopped with `facet mismatch`.
 - A classifier whose probabilities are not finite in one partition keeps none, with a warning.
 - A merge of sources can stack them: a host operator reads an array of sources x columns.

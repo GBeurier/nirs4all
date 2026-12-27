@@ -1,6 +1,6 @@
 # Native pipeline JSON contract
 
-Python `run_pipeline`, R `nirs4all_run`, Node `runPipeline`, and MATLAB/Octave `runPipeline` transport a public dataset plus a recipe to the native Core CLI. A recipe contains ordered `steps` (method_id, declared role, parameter map) and `candidates` (final model parameter maps). Native Methods resolves catalog identities and DAG executes fold training, OOF selection, full refit, and cold prediction. Transformer and selector state is fitted within each training fold.
+Python `run_pipeline`, R `nirs4all_run`, and `run` of JavaScript and MATLAB/Octave transport a public dataset plus a recipe to the native Core CLI. A recipe contains ordered `steps` (method_id, declared role, parameter map) and `candidates` (final model parameter maps). Native Methods resolves catalog identities and DAG executes fold training, OOF selection, full refit, and cold prediction. Transformer and selector state is fitted within each training fold.
 
 The finite qualified CPU corpus starts with raw PLS and standard_scale→Ridge, including complete multiple targets and declared grouped folds. Native catalog classifier dispatch is available; classification corpus and browser generic pipelines are qualified separately. Integer classes outside exact f32 integer representation are refused by IO rather than rounded. Classes can also be [given by name](#classes-given-by-name).
 
@@ -62,7 +62,11 @@ Core adds these rules:
 - A method that requires `axis` reads the axis of the dataset when `fit_inputs` has none.
 - A model of several blocks, such as `models.multiblock.mb_pls`, reads one block for each
   source, after the steps of this source. `{"fit_inputs": {"blocks": [50, 80]}}` gives the
-  number of columns of each block instead.
+  number of columns of each block instead. A transform of several blocks, such as
+  `models.multiblock.on_pls`, needs `{"merge": {"sources": "concat"}}` before it, since a step
+  reads each source alone.
+- A step that fits against a second instrument names it by its position among the two sources of
+  the dataset: `"fit_inputs": {"target_source": 1}`. The steps and the model read the other source.
 - Every generated pipeline ends in a model for the task of the dataset. The
   dataset has one source.
 - Variant `i` of the outcome is generated pipeline `i`. A tied score goes to the
@@ -137,7 +141,7 @@ This recipe adds two copies of each row, each from one of the two augmenters:
 | `balance` | `y`, for classes or for intervals of a numeric target, or a text column of `metadata`. The small groups get copies, up to the size of the largest one in the fit; `count` is not read |
 | `target_size`, `max_factor`, `ref_percentage` | One of them, with `balance`: the rows of each group, the largest growth of a group, or a part of the largest group |
 | `bins`, `binning_strategy` | With `balance: y` and a numeric target: the number of intervals, 10 by default, of `equal_width` or by `quantile`. Methods computes them from the training rows of each fit |
-| `variation_scope` | For each augmenter that does not write it: `sample` draws for each row, `batch` once for all the rows of a copy |
+| `variation_scope` | For each augmenter that does not write it: `sample` calls it for each row, with a seed of the row, `batch` once for all the rows. In one call, an augmenter with this parameter changes all the rows alike, and another one can still draw for each. Without the option, only an augmenter that reads several rows and an operator of a host library get one call |
 | `bin_balancing` | `sample`, the default, shares the copies of an interval between its rows. `value` shares them between its distinct targets first |
 
 Example: a fit with 7 rows of class A and 5 of class B gets 2 copies of class B with
@@ -219,8 +223,8 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
 - `results.manifest.run.searches` gives the engine, the sampler, the pruner and the seed
   that the search used, its best parameters, and the parameters, the state, the score and
   the time of each trial.
-- `search_checkpoint` beside `pipeline`, the option `search_checkpoint` of `run_pipeline` or
-  `searchCheckpoint` of `runPipeline`, names a file that keeps the finished trials of
+- `search_checkpoint` beside `pipeline`, the option `search_checkpoint` of the Python `run_pipeline`,
+  names a file that keeps the finished trials of
   `tuning`. A run that finds the file does not fit these trials again and tries the rest of
   `n_trials`: it has the result of a run without a stop. Other data, folds, steps or options
   are refused. `{"storage": <folder>, "study_name": <name>, "resume": true}` names the file by
@@ -788,6 +792,9 @@ sample names, groups, weights, metadata, axis) and blocks (`x`, `y`, the bytes o
 - Before the first fit, Core asks the host to describe each operator of each variant with its
   role and its parameters, and the host makes it. A name that does not exist, or a parameter
   that the class refuses, stops the run there, also in one choice of a generator.
+- The host can say there how many columns a transformer gives: `columns` is `{"form": "exact"}` for as many as it
+  receives, `{"form": "exact", "columns": 5}`, or `{"form": "at_most"}` with or without a number. Without `columns`,
+  the number is unknown until the run. `pipeline-columns` shows them, see [the command line](command_line.md).
 - An operator alone in a list of steps takes the step of the role that its host describes: a
   splitter makes the folds, and a regressor or a classifier is a model.
 - A network that stops early declares `watched_training`. DAG-ML draws the rows that watch its

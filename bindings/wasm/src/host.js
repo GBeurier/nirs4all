@@ -14,10 +14,13 @@ const isFunction = (value) => typeof value === 'function';
  *
  * `task` is `regression`, `classification` or both. `multiOutput` is for a model of several targets and
  * `weights` for one that reads sample weights. `params` are the parameters with their defaults: a
- * recipe with another name is refused, and a search reads them. */
+ * recipe with another name is refused, and a search reads them.
+ *
+ * `columns` says how many columns a transformation gives, for `pipelineColumns`: `{ form: 'exact' }` for as many as
+ * it receives, `{ form: 'exact', columns: 5 }`, `{ form: 'at_most', columns: 5 }`, or a function of the parameters. */
 export function controller(given) {
   const made = { task: 'regression', multiOutput: false, weights: false,
-    ...options(given, ['fit', 'predict', 'predictProba', 'transform', 'task', 'multiOutput', 'weights', 'params']) };
+    ...options(given, ['fit', 'predict', 'predictProba', 'transform', 'task', 'multiOutput', 'weights', 'params', 'columns']) };
   for (const name of ['fit', 'predict', 'predictProba', 'transform'])
     if (made[name] !== undefined && !isFunction(made[name])) throw new TypeError(`${name} must be a function`);
   if (!made.transform && !(made.fit && (made.predict || made.predictProba)))
@@ -30,13 +33,14 @@ export function controller(given) {
 const MARK = 'N4AHOST1';
 const TASKS = { regressor: 'regression', classifier: 'classification' };
 
-function described(made, code) {
+function described(made, code, params) {
   const isModel = made.predict || made.predictProba, roles = Object.keys(TASKS).filter((role) => made.task.includes(TASKS[role]));
   return {
     roles: isModel ? roles : ['transformer'], library: null, code,
     capabilities: [...made.fit ? [] : ['stateless'], ...made.params ? [] : ['open_params']],
     params: Object.entries(made.params ?? {}).map(([name, value]) => ({ name, type: 'any', default: value })),
     inputs: { y: isModel ? 'required' : 'optional', sample_weight: made.weights ? 'optional' : 'none' },
+    columns: isFunction(made.columns) ? made.columns(params) : made.columns,
   };
 }
 
@@ -96,8 +100,7 @@ export async function serve() {
     if (action === 'release') { fitted.delete(handle); return [{}]; }
     if (action === 'describe') {
       const made = await controllerOf(operator);
-      completed(made, call);
-      return [{ operator: described(made, codeOf(operator)) }];
+      return [{ operator: described(made, codeOf(operator), completed(made, call)) }];
     }
     if (action === 'load') return keep(v8.deserialize(state));
     const model = fitted.get(handle);

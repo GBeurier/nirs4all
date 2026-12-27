@@ -77,12 +77,9 @@ formats and methods layers from the top-level `nirs4all` package when matching
 upstream runtime bindings are installed. Domains without a host binding remain
 metadata-only and must fail explicitly if requested as executable capabilities.
 
-Current runtime coverage is intentionally uneven: JavaScript/WASM records npm
-peer candidates for every domain; the separate R product reaches upstream R
-packages, including the `dagml` process-local loss/metric registry; MATLAB/Octave
-has runtime candidates for DAG-ML local registries through `+dagml` and methods
-through `+n4m`, while `dag_ml_data`, `formats`, `io`, and `datasets` remain
-metadata-only.
+Python, R, JavaScript and MATLAB/Octave have the same functions, such as `run`,
+`predict` and `results`: [`docs/SDK_API_PARITY.md`](docs/SDK_API_PARITY.md) lists
+them.
 
 External operator support must stay execution-gated. When an upstream executor
 can plan or call an external operator, a binding may add an idiomatic host
@@ -152,8 +149,7 @@ Archive V2 and produce a calibrated archive from a disjoint package; Rust and
 Python expose the identity-bound multi-target conformal presentation V2 without
 recalculating calibration in the host.
 
-The broader aggregate surface remains intentionally uneven across Python, npm,
-MATLAB/Octave, and Rust. Runtime execution is limited to upstream bindings
+Runtime execution is limited to upstream bindings
 that actually exist in each host; numerical and parsing behavior stays
 delegated to those upstream packages, and `nirs4all-core` does not vendor or
 reimplement their engines.

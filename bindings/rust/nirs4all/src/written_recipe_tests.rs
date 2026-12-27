@@ -76,11 +76,22 @@ fn an_option_of_the_run_replaces_the_one_of_the_recipe() {
         ("random_state", "/dsl/root_seed", json!(8)),
         ("refit", "/refit", json!({"top_k": 2})),
         ("selection", "/selection", json!({"metric": "mae"})),
-        ("tuning", "/tuning", json!({"n_trials": 4})),
+        ("tuning", "/tuning/n_trials", json!({"n_trials": 4})),
     ] {
         let replaced = record(recipe.clone(), json!({name: other}));
-        assert_eq!(replaced.pointer(place), Some(&other));
+        let given = other.get("n_trials").unwrap_or(&other);
+        assert_eq!(replaced.pointer(place), Some(given));
     }
+    let refitted = record(recipe.clone(), json!({"refit": true}));
+    assert_eq!(refitted.get("refit"), None);
+    // `tuning` keeps the options that the run does not give.
+    let stored = json!({"tuning": {"storage": "trials"}});
+    let WrittenRecipe {
+        record: kept,
+        study,
+    } = read(&recipe, &stored).unwrap();
+    assert_eq!(kept["tuning"], recipe["tuning"]);
+    assert_eq!(study.unwrap(), stored["tuning"]);
     // One recipe does not say two things.
     let seeds = json!({"pipeline": [], "random_state": 7, "root_seed": 8});
     let twice = refused(seeds, Value::Null);

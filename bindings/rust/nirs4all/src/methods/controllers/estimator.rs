@@ -122,7 +122,7 @@ use dag_ml_core::{
     ArtifactId, AugmenterRun, CombinedFilters, ControllerId, DagMlError, FilterMode, GroupValue,
     GroupValues, LineageId, OtherOperator, Phase, PredictionBlock, PredictionLevel,
     PredictionPartition, PredictionUnitId, RegressionTargetBlock, Result, RunId,
-    SampleAugmentation, SampleId, StateBytes, VariantId, COMBINED_FILTERS_PARAM,
+    SampleAugmentation, SampleId, StateBytes, VariantId, VariationScope, COMBINED_FILTERS_PARAM,
     ESTIMATOR_METHOD_PARAM, SAMPLE_AUGMENTATION_PARAM, SPLIT_STEPS_PARAM,
 };
 
@@ -232,6 +232,17 @@ fn refused_by_method(error: &n4m::Error) -> bool {
     status.is_some_and(|(status, _)| ["1", "3", "7", "8", "10", "11"].contains(&status))
 }
 
+/// The text of Methods, without its status.
+#[cfg(not(target_arch = "wasm32"))]
+fn refusal_text(error: &n4m::Error) -> String {
+    error.message.clone()
+}
+#[cfg(target_arch = "wasm32")]
+fn refusal_text(error: &n4m::Error) -> String {
+    let text = error.split_once(": ").map(|(_, text)| text);
+    text.unwrap_or(error).to_owned()
+}
+
 /// The error of a fit, a transform or a prediction. A comparison goes on without
 /// a variant that its method refused.
 pub(super) fn call_error(
@@ -272,6 +283,35 @@ impl NativeMethod {
                 .map_err(|error| native_error("params_set", error))?;
         }
         Ok(params)
+    }
+
+    /// How many columns a step with these parameters gives, before a fit. An error is one that
+    /// the fit would give too.
+    pub(crate) fn output_columns(
+        &self,
+        params: &BTreeMap<String, serde_json::Value>,
+        columns: usize,
+    ) -> dag_ml_core::ColumnAnswer {
+        use dag_ml_core::ColumnCount::{AtMost, Exact, Unknown};
+        let Ok(context) = Context::new() else {
+            return Ok(Unknown);
+        };
+        // The data of the fit can give a required parameter that the recipe does not have.
+        let mut required = self.params.iter().filter(|param| param.required);
+        if required.any(|param| !params.contains_key(&param.name)) {
+            return Ok(Unknown);
+        }
+        // The fit says what is wrong with a parameter.
+        let Ok(params) = self.procedure_params(&context, params) else {
+            return Ok(Unknown);
+        };
+        match params.output_columns(&context, columns) {
+            Ok(roles::OutputColumns::Exact(columns)) => Ok(Exact(columns)),
+            Ok(roles::OutputColumns::AtMost(columns)) => Ok(AtMost(columns)),
+            Ok(roles::OutputColumns::Unknown) => Ok(Unknown),
+            Err(error) if refused_by_method(&error) => Err(refusal_text(&error)),
+            Err(_) => Ok(Unknown),
+        }
     }
 }
 
@@ -1433,8 +1473,10 @@ struct StepAugmenter {
 }
 
 impl StepAugmenter {
+    /// `scope` is the one of the step. An augmenter with a `variation_scope` of its own keeps it.
     fn from_params(
         params: &BTreeMap<String, serde_json::Value>,
+        scope: Option<VariationScope>,
         task: &NodeTask,
         catalog: &NativeCatalog,
         append: bool,
@@ -1483,7 +1525,7 @@ impl StepAugmenter {
                 typed: Vec::new(),
                 mixes: false,
                 // Core does not know if it reads the other rows.
-                together: true,
+                together: scope != Some(VariationScope::Sample),
                 host: Some((HostTask::of(task, N4mRole::Augmenter), params)),
                 transformer: None,
             });
@@ -1530,9 +1572,22 @@ impl StepAugmenter {
                 })?;
             typed.push((param.name.clone(), value));
         }
-        let scope = params.get("variation_scope");
-        let together = info.capabilities.contains("batch_dependent")
-            || scope.is_some_and(|scope| scope == "batch");
+        let own = params.get("variation_scope");
+        let own = own.map(VariationScope::deserialize).transpose();
+        let scope = own.map_err(|error| invalid(error.to_string()))?.or(scope);
+        if info.param("variation_scope").is_some() && !params.contains_key("variation_scope") {
+            typed.extend(scope.map(|scope| {
+                let scope = match scope {
+                    VariationScope::Sample => "sample",
+                    VariationScope::Batch => "batch",
+                };
+                ("variation_scope".into(), ParamValue::Enum(scope.into()))
+            }));
+        }
+        let together = match scope {
+            Some(scope) => scope == VariationScope::Batch,
+            None => info.capabilities.contains("batch_dependent"),
+        };
         Ok(Self {
             info,
             declared,
@@ -2364,8 +2419,11 @@ impl MethodsEstimatorController {
         let others = step.iter().flat_map(|step| &step.augmenters);
         let every = std::iter::once(params).chain(others.map(|other| &other.params));
         let catalog = &self.shared.catalog;
+        let scope = step.as_ref().and_then(|step| step.variation_scope);
         let augmenters = every
-            .map(|params| StepAugmenter::from_params(params, task, catalog, append, &invalid))
+            .map(|params| {
+                StepAugmenter::from_params(params, scope, task, catalog, append, &invalid)
+            })
             .collect::<Result<Vec<_>>>()?;
         // It is alone in its step.
         let mixes = augmenters.iter().any(|augmenter| augmenter.mixes);

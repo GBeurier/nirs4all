@@ -3,7 +3,7 @@
 The same analysis must give the same result in Python, R, Octave, JavaScript and Rust.
 This folder holds the tests that prove it, once for all five SDKs.
 
-- **`scenarios/`**: 276 scenarios. Each one names a dataset, a recipe, the
+- **`scenarios/`**: 278 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
 - **`verifier/`**: `n4t-verify`, the only program that judges a result.
 - **`batteries/`**: the declaration of every Methods node, which each SDK runs
@@ -115,7 +115,7 @@ complete example.
 | `recipe` | The recipe of the owner, unchanged. Never code of a language |
 | `expect.outcome` | `run`, `{refused: text}` or `{pending: {refused: text, gap: reason}}` |
 | `expect.anchor` | File of stored values |
-| `expect.<check>` | The checks to run and their tolerance: `dataset` (the record read from `dataset_files`, bit for bit, or from the table of a user on the route `dataset`), `selection`, `search`, `fold_searches`, `oof`, `scores`, `probabilities`, `final`, `fit_scope`, `fit_rows`, `replay`, `retrain`, `variants`, `conformal`, `conformal_rows`, `repeated_cv`, `host_run`, `workspace` |
+| `expect.<check>` | The checks to run and their tolerance: `dataset` (the record read from `dataset_files`, bit for bit, or from the table of a user on the route `dataset`), `columns` (the answer of the route `columns`), `selection`, `search`, `fold_searches`, `oof`, `scores`, `probabilities`, `final`, `fit_scope`, `fit_rows`, `replay`, `retrain`, `variants`, `conformal`, `conformal_rows`, `repeated_cv`, `host_run`, `workspace` |
 | `expect.cross_host` | Fields that must be identical on all hosts, and a numeric tolerance (0 means equal bits) |
 | `hosts.<host>.difference` | A declared difference of one host whose result is also valid, with its `reason`. `anchor` names its own expected values; without it, the host must match those of the scenario. It is not compared with the others. |
 | `hosts.<host>.pending` | A gap of one host: `refused` (text of the refusal) or `failing` (the checks that fail, by prefix), and `gap`, the reason |
@@ -134,6 +134,7 @@ when hosts word it differently.
 | `portable` | Portable pipeline document on a dense dataset or a dataset record |
 | `fold-cv` | Cross-validation on a fold list given by the user, refit, replay |
 | `dataset` | The reading of a file of a user, `data`, with the request in `recipe`. `fit` is `{"dataset", "warnings"}`: the record and what the reading said |
+| `columns` | The number of columns after each step, without a fit. `recipe` holds the `pipeline` and the `columns` of the sources |
 | `host` | A form that not every SDK has. Python runs it with `nirs4all.run` and `nirs4all.retrain`, the others with their functions for `.n4a` files |
 
 ## Add a scenario
