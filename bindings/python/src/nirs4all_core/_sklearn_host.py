@@ -117,7 +117,8 @@ class SklearnHost:
         if isinstance(value, Enum):
             return enum_text(value)
         if isinstance(value, dict) and not {"class", "tuple", "dict", "float", "enum"} & value.keys():
-            if not all(isinstance(key, str) for key in value):  # JSON would write the class 0 as "0".
+            # JSON would write the class 0 as "0", and a recipe sorts its keys.
+            if not all(isinstance(key, str) for key in value) or list(value) != sorted(value):
                 value = {"dict": [[self._text(key), self._text(item)] for key, item in value.items()]}
             else:
                 value = {key: self._text(item) for key, item in value.items()}

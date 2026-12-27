@@ -2,6 +2,10 @@
 
 ## [0.11.0] - Unreleased
 
+- A model of several sources predicts a matrix with the columns of all of them side by side, in the order of the training.
+  It asked for a dataset. Another number of columns is refused, with the sources and their total.
+- Python: a dictionary in the parameters of an object keeps its written order. A recipe sorts the keys of an object, so the
+  blocks of a fusion of sources reached its model in the order of their names.
 - `min_samples` of a branch by metadata counts the rows that an `exclude` on the metadata leaves. A group that became
   too small stopped the run; its rows now take no part, with a warning.
 - A run in a folder of the first versions, with `store.duckdb` or `runs/<run>/<pipeline>/manifest.yaml`, stops and leaves

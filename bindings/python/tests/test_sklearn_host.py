@@ -231,6 +231,13 @@ def test_a_tuple_of_two_numbers_is_a_range_and_the_choices_of_a_search_are_value
     assert written({**tuples, "length": (2, 4)}) == {**tuples, "length": {"type": "int", "low": 2, "high": 4}}
 
 
+def test_a_tuple_inside_a_training_setting_is_a_value_beside_a_searched_one():
+    recipe = [{"model": "n4m:models.pls", "finetune_params": {
+        "model_params": {"n_components": [1, 2]}, "train_params": {"optimizer": {"betas": (0.9, 0.999)}, "rate": (0.1, 1.0)}}}]
+    params = write_recipe(recipe, None)[0]["finetune_params"]["train_params"]
+    assert params == {"optimizer": {"betas": {"tuple": [0.9, 0.999]}}, "rate": {"type": "float", "low": 0.1, "high": 1.0}}
+
+
 def test_a_classifier_gives_its_probabilities():
     result = run_pipeline(CLASSES, [RandomForestClassifier(n_estimators=5, random_state=1)], host=SklearnHost())
     y = np.asarray(CLASSES["dataset"]["y"]["values"])[:12]
@@ -550,6 +557,9 @@ def test_a_dictionary_keeps_the_type_of_its_keys():
     params = recipe[0]["model"]["params"]
     assert params == {"class_weight": {"dict": [[0, 1.0], [1, 40.0]]}}
     assert SklearnHost()._make("sklearn.linear_model.LogisticRegression", params).class_weight == {0: 1.0, 1: 40.0}
+    # A recipe sorts the keys of an object. The written order can mean something, such as the place of a source.
+    params = json.loads(json.dumps(host.reference(LogisticRegression(class_weight={"wet": 2.0, "dry": 1.0}))["params"], sort_keys=True))
+    assert list(SklearnHost()._make("sklearn.linear_model.LogisticRegression", params).class_weight) == ["wet", "dry"]
 
 
 def test_a_key_beside_the_class_of_an_object_is_refused():
