@@ -303,7 +303,13 @@ impl NativePipelineRecipe {
                         _ => carrier.get(key).is_some(),
                     };
                     if !available {
-                        return Err(format!("{} requires fit input {key}", step.method_id));
+                        let how = match key.as_str() {
+                            "target_domain" => {
+                                ": give `target_source` or `target_partition` in its `fit_inputs`"
+                            }
+                            _ => "",
+                        };
+                        return Err(format!("{} requires fit input {key}{how}", step.method_id));
                     }
                 }
             }

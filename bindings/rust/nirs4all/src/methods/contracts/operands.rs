@@ -166,7 +166,6 @@ impl MethodsDatasetOperands {
                 }
             }
             if let Some(group) = &r.group_id {
-                self.population.insert(group.to_string());
                 self.groups.insert(id.clone(), group.to_string());
             }
             if let Some(weight) = r.sample_influence_weight {
@@ -212,15 +211,16 @@ impl MethodsDatasetOperands {
                         || row.len() != domain.feature_ids.len()
                         || row.iter().any(|x| !x.is_finite())
                 })
-                || (domain.mode != DomainMode::Paired
-                    && domain
-                        .rows
-                        .keys()
-                        .chain(domain.origins.values())
-                        .any(|id| self.population.contains(id)))
             {
                 return Err(DagMlError::RuntimeValidation(format!(
-                    "invalid or overlapping reference domain `{name}`"
+                    "invalid reference domain `{name}`"
+                )));
+            }
+            let mut samples = domain.rows.keys().chain(domain.origins.values());
+            let shared = samples.find(|id| self.population.contains(*id));
+            if let (false, Some(sample)) = (domain.mode == DomainMode::Paired, shared) {
+                return Err(DagMlError::RuntimeValidation(format!(
+                    "the reference rows `{name}` hold the sample `{sample}`, which the run has too: take it out of one of them"
                 )));
             }
             // Match source coordinates once. A genuinely different width
