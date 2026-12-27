@@ -82,7 +82,7 @@ to change. No other engine tries it.
 | `Metadata` of `nirs4all.data.metadata`, `.get([2, 0, 2])` | `dataset.metadata()` is a pandas table: `dataset.metadata().iloc[[2, 0, 2]]` |
 | `BinningCalculator.bin_continuous_targets(y, 3, "equal_width")`, `"quantile"` | `pandas.cut(y, 3, labels=False, retbins=True)`, `pandas.qcut(y, 3, labels=False, retbins=True)`: the class of each value and the edges. With equal quantiles, 1.10 took equal widths, and `qcut` stops |
 | `nirs4all.utils.header_units`: `parse_numeric_headers`, `get_x_values_and_label` | `nirs4all_io.band_positions(["852.78_nm", "860_nm"])` gives `[852.78, 860.0]`, or `None` for names that are no numbers. `dataset.header_unit()` has the unit |
-| `FitInfluencePolicy`, `resolve_fit_influence` in your own code | With `ids = pandas.Series(sample_ids)`, the weights are `1 / ids.map(ids.value_counts())`. For a model without weights, repeat the rows: `numpy.concatenate([numpy.resize(rows, ids.value_counts().max()) for rows in ids.groupby(ids).indices.values()])` |
+| `FitInfluencePolicy`, `resolve_fit_influence` in your own code | With `ids = pandas.Series(sample_ids)` and `counts = ids.map(ids.value_counts())`, the weights are `1 / counts`. For a model without weights, repeat the rows so that each unit has the same number of them, and each scan of a unit too: `numpy.repeat(numpy.arange(len(ids)), numpy.lcm.reduce(counts) // counts)` |
 | `x`, `y` or `metadata` with `include_excluded` | Remove it: a dataset has no excluded rows. The step `exclude` leaves rows out of the training of a run |
 | `dataset.has_nan`, `nan_summary`, `describe()`, `content_hash()` | `np.isnan(dataset.x()).any()` and `str(dataset)`. `content_hash` has no replacement |
 | `SignalType.from_string("A")`, `SignalType.is_percent` and the like | `normalize_signal_type("A")`, and a comparison with `SignalType.REFLECTANCE_PERCENT` |
@@ -798,6 +798,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | `dataset.x({"site": "A"})`, a selector on a metadata column | all the rows | the rows of site A | The selector was ignored |
 | `dataset.x({"sample": [id of a copy]})` after `augment_samples` | the spectrum of the origin | the spectrum of the copy | The copy was read as its origin |
 | An empty text among classes | a class | a missing target | |
+| `sources` or `variations` with `train_x` in one entry and `test_x` in another one | paired by position | the run stops | The model was tested on another sensor. Give each entry its files in both partitions |
 | `header_unit: none`, for a file without a row of names | 39 rows | 40 rows | The first sample was read as names |
 | `roles.Resampler` with a grid in cm⁻¹, on two sources or more of which one is in nm | 0.979 | the run stops | The grid is in the unit of each source, as it was for one source. Write `axis_unit="cm-1"` for the old result |
 | `sample_augmentation` with `balance`, then a step and a second augmentation | 5.67 | 3.72 | Most copies had the target of another row |
