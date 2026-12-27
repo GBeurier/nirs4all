@@ -13,11 +13,11 @@ use dag_ml_core::{
 };
 use serde_json::{json, Value};
 
+pub(crate) use crate::conformal_rows::CALIBRATION_MEMBER;
 pub use crate::conformal_rows::{
     calibrate_predictions, conformal_request, ConformalOptions, ConformalRows,
     PredictionCalibration,
 };
-pub(crate) use crate::conformal_rows::CALIBRATION_MEMBER;
 use crate::conformal_rows::{model_identities, ConformalRequest, PREDICTION_CALIBRATION_SCHEMA};
 use crate::io_training::{DatasetPackage, DatasetPackageMethodsProvider};
 use crate::n4a::{N4aMember, N4aMemoryBudget};
