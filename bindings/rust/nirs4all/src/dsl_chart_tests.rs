@@ -151,9 +151,17 @@ fn a_chart_shows_the_rows_of_the_step_before_it_in_the_final_fit() {
     let (charts, ids, raw) = (charts(&run_drawn), ids(&data), rows(&data, 0));
     assert_eq!(charts.len(), 4);
     let (after_snv, scaled) = (snv(&raw), scale(&snv(&raw), &trains));
-    for (chart, expected) in charts.iter().zip([&raw, &after_snv, &scaled, &scaled]) {
+    let steps = [
+        "",
+        " after snv",
+        " after snv>standard_scale",
+        " after snv>standard_scale",
+    ];
+    let expected = [&raw, &after_snv, &scaled, &scaled].into_iter().zip(steps);
+    for (chart, (expected, steps)) in charts.iter().zip(expected) {
         assert_eq!(chart.panels.len(), 1);
-        assert_eq!(chart.panels[0].title, "spectra (12 samples × 7 features)");
+        let title = format!("spectra{steps} (12 samples × 7 features)");
+        assert_eq!(chart.panels[0].title, title);
         check(&lines(chart, 0, None), &ids, expected);
     }
     // The model file and the results have no spectra of a chart.
@@ -198,8 +206,8 @@ fn each_source_and_each_branch_has_its_panel() {
     let chart = &charts(&run_drawn)[0];
     let titles = chart.panels.iter().map(|panel| panel.title.as_str());
     let expected = [
-        "swir (12 samples × 3 features)",
-        "nir (12 samples × 4 features)",
+        "swir after snv (12 samples × 3 features)",
+        "nir after snv (12 samples × 4 features)",
     ];
     assert_eq!(titles.collect::<Vec<_>>(), expected);
     for source in 0..2 {
