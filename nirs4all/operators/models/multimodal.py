@@ -119,20 +119,19 @@ class _Multimodal(BaseEstimator):
             raise ValueError("Weighted rows need every source: some samples lack one.")
         if sample_weight is not None and np.ptp(sample_weight) and self._reads_widths():
             raise ValueError(f"`{type(self.model).__name__}` takes no sample weights beside its blocks, and the rows of this fit do not all have the same weight.")
-        weighted = {name: _weighted(transformer, sample_weight) for name, transformer in self.transformers.items()}
-        model_weights = _weighted(self.model, sample_weight)
+        weights_of_rows = {"sample_weight": sample_weight}
         fitted: dict[str, Any] = {}
         shapes: dict[str, tuple[int, ...]] = {}
         for name, transformer in self.transformers.items():
             passes = transformer is None or isinstance(transformer, str) and transformer == "passthrough"
-            fitted[name] = None if passes else clone(transformer).fit(_rows(blocks[name], masks[name]), y[masks[name]], **weighted[name])
+            fitted[name] = None if passes else SklearnHost.call_rows(clone(transformer), "fit", [_rows(blocks[name], masks[name]), y[masks[name]]], weights_of_rows)
         encoded = self._encoded(blocks, masks, fitted, weights, shapes)
         if self.fusion == "early":
-            model = clone(self.model).fit(np.hstack(encoded), y, **model_weights)
+            model = SklearnHost.call_rows(clone(self.model), "fit", [np.hstack(encoded), y], weights_of_rows)
         elif self._reads_widths():
             model = _fit_blocks(self.model, encoded, y)
         else:
-            model = clone(self.model).fit(encoded, y, **model_weights)
+            model = SklearnHost.call_rows(clone(self.model), "fit", [encoded, y], weights_of_rows)
         # A fit that fails leaves the model as it was.
         self.transformers_, self.source_weights_, self.model_ = fitted, weights, model
         self.source_names_, self.output_shapes_ = tuple(fitted), shapes
@@ -275,11 +274,6 @@ def _rows(block: Any, rows: np.ndarray) -> Any:
     def decision_function(self, X: Any, *, source_masks: Mapping[str, np.ndarray] | None = None) -> np.ndarray:
         """The score of each class, or of the second one of two classes."""
         return np.asarray(self.model_.decision_function(self._features(X, source_masks)))
-
-
-def _weighted(part: Any, weights: np.ndarray | None) -> dict[str, Any]:
-    """How `fit` of a part receives the weights: the host knows it for a Pipeline too."""
-    return SklearnHost.row_arguments(part, "fit", {"sample_weight": weights}) if hasattr(part, "fit") else {}
 
 
 def _fit_blocks(model: Any, blocks: list[np.ndarray], y: np.ndarray) -> Any:

@@ -176,12 +176,12 @@ def predictor(model: Any) -> Callable[[LabelledRows, np.ndarray], PredictResult]
     def ask(rows: LabelledRows, X: np.ndarray) -> PredictResult:
         classes = getattr(model, "classes_", None)
         given = {"sample_ids": rows.sample_ids, "metadata": rows.metadata, "groups": None if rows.groups is None else rows.metadata[rows.groups]}
-        answer = model.predict(X, **core.SklearnHost.row_arguments(model, "predict", given))
+        answer = core.SklearnHost.call_rows(model, "predict", [X], given)
         if isinstance(answer, PredictResult):
             if answer.sample_ids not in (None, rows.sample_ids):
                 raise ValueError("the predictor gives other sample_ids than the rows, or another order")
             return answer
-        scores = model.predict_proba(X, **core.SklearnHost.row_arguments(model, "predict_proba", given)) if classes is not None and hasattr(model, "predict_proba") else None
+        scores = core.SklearnHost.call_rows(model, "predict_proba", [X], given) if classes is not None and hasattr(model, "predict_proba") else None
         return PredictResult(y_pred=answer, y_proba=scores, class_names=None if classes is None else list(classes))
 
     return ask

@@ -824,6 +824,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | A PyTorch classifier without `loss` | balanced accuracy 0.52 | 0.86 | It learned the class number as a quantity |
 | Folds that repeat the validation rows, such as `RepeatedStratifiedKFold`, for classes | balanced accuracy 0.396 | 0.380 | The average of the folds was a vote. It is now the class of the mean probability |
 | A `Pipeline` with your own model, whose `fit` or `predict` has an argument `groups`, `metadata` or `sample_ids` | nothing given | those of the rows | The model reads them, as it does without a `Pipeline` |
+| Your own operator with an argument `groups`, `metadata` or `sample_ids` in its `transform`, or inside a `ColumnTransformer`, a search or a stack of scikit-learn | nothing given | those of the rows, or a refusal where scikit-learn cannot give them | Where it is refused, write the operator as a step, and tune with `finetune_params` in place of `GridSearchCV` |
 | `{"model": Ridge(), "params": {"alpha": 500}}` | 0.283 | 3.186 | `params` had no effect beside an object. It now sets the parameters |
 | `retrain(..., mode="full")` of a search over two values of `alpha` | the winner of the first run | the winner on the new rows | The recipe runs again, with its search. For the first winner, give its parameters in a recipe |
 | A class in the test rows that no training row has, with `MultimodalClassifier` | refused | an error in the test score | A warning names the class |
