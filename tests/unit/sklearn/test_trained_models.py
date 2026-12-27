@@ -41,6 +41,18 @@ def test_a_regression_model_predicts_and_scores_as_scikit_learn(regression, tmp_
         assert model.score(X, y) == pytest.approx(r2_score(y, expected))
 
 
+def test_the_package_shap_explains_its_predictions(regression):
+    shap = pytest.importorskip("shap")
+    model = NIRSPipeline.from_result(regression)
+    background = shap.kmeans(X, 4)
+    values = np.asarray(shap.KernelExplainer(lambda rows: np.ravel(model.predict(rows)), background).shap_values(X[:6], silent=True))
+    assert values.shape == (6, 5)
+    # The values of a linear model with this background: the slope times the distance to the mean of the centers.
+    slopes = Ridge().fit(StandardScaler().fit_transform(X), X[:, 0] - 0.5 * X[:, 1] ** 2).coef_ / X.std(axis=0)
+    center = np.average(background.data, axis=0, weights=background.weights)
+    np.testing.assert_allclose(values, slopes * (X[:6] - center), rtol=1e-6, atol=1e-6)
+
+
 def test_a_clone_and_a_copy_predict_as_the_trained_model(regression):
     model = NIRSPipeline.from_result(regression)
     expected = model.predict(X)

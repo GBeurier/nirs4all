@@ -1,4 +1,4 @@
-"""Explanation figures are shown only on request.
+"""The figures of an explanation are shown, unless the call hides them.
 
 Replaces the 1.10.0 test which checked the same rule through the private runner.
 """
@@ -18,8 +18,8 @@ import nirs4all
 pytestmark = pytest.mark.sklearn
 
 
-@pytest.mark.parametrize("visible", [False, True])
-def test_explanation_figures_are_saved_and_shown_only_on_request(visible: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("options", [{}, {"plots_visible": True}, {"plots_visible": False}])
+def test_explanation_figures_are_saved_and_shown_unless_the_call_hides_them(options: dict[str, bool], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("shap")
     import matplotlib.pyplot as plt
 
@@ -31,6 +31,6 @@ def test_explanation_figures_are_saved_and_shown_only_on_request(visible: bool, 
     # Without a screen no figure is ever shown, which would hide a wrong call.
     monkeypatch.setattr("nirs4all.visualization.display.has_interactive_display", lambda: True)
     monkeypatch.setattr(plt, "show", lambda *args, **kwargs: shown.append(args))
-    explanation = nirs4all.explain(archive, x, visualizations=["spectral"], plots_visible=visible, output_dir=tmp_path / "figures", verbose=0)
-    assert bool(shown) is visible
+    explanation = nirs4all.explain(archive, x, visualizations=["spectral"], **options, output_dir=tmp_path / "figures", verbose=0)
+    assert bool(shown) is options.get("plots_visible", True)
     assert Path(explanation.visualizations["spectral"]).read_bytes().startswith(b"\x89PNG")
