@@ -1,8 +1,7 @@
 //! Model-free Methods procedures on raw input: DAG-ML procedure-only charts in
 //! native Rust, for the `methods-dynamic` and `methods-linked` runtimes.
 //!
-//! This is the Rust sibling of the Core JS/WASM `procedure-charts.js` and of the
-//! R and Octave chart hosts (DAG-ML `docs/contracts/initial-full-refit-v1.md`,
+//! Every binding calls it with the command `procedure-charts-run` (DAG-ML `docs/contracts/initial-full-refit-v1.md`,
 //! "Model-free procedures on raw input"). A recipe whose steps are all DAG-ML
 //! `chart` steps declaring terminal Methods procedures on their raw Data input
 //! `x` fits nothing. DAG-ML compiles, admits and schedules it, builds the

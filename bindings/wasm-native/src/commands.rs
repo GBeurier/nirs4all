@@ -11,8 +11,14 @@ use crate::bridge::n4a_owner_native::{
 };
 use crate::n4a::{open_owned_n4a_bytes, N4aMemoryBudget, OwnedN4a};
 use crate::pipeline_workflow::dsl_sources::training_columns;
-use crate::pipeline_workflow::{run_pipeline, trained_on, transform_pipeline};
-use crate::{conformal, pipeline_robustness, pipeline_uncertainty, read_run};
+use crate::n4a_owner_portable::n4a_container_view;
+use crate::pipeline_workflow::{
+    predict_pipeline, retrain_pipeline, run_pipeline, trained_on, transform_pipeline,
+    validate_pipeline,
+};
+use crate::{conformal, conformal_rows, results_read, robustness_page};
+use crate::{pipeline_robustness, pipeline_uncertainty, portable_execution};
+use crate::{procedure_charts, procedure_page, read_run};
 
 /// `[answer, archive]`: the JSON answer of `command`, and the `.n4a` file that it makes. A
 /// command that needs Methods has its `host`.
@@ -68,16 +74,42 @@ fn execute(
             let row = input.get("row").filter(|row| !row.is_null());
             read_run::final_model(&input["model"], row)?
         }
-        "pipeline-load" => {
-            let archive = archive.ok_or("pipeline-load reads the bytes of a file")?;
-            recipe_record(&archive).map_err(text)?
-        }
+        "pipeline-load" => match archive {
+            Some(archive) => recipe_record(&archive).map_err(text)?,
+            None => {
+                validate_pipeline(&input).map_err(text)?;
+                input
+            }
+        },
         "pipeline-export" => {
             let made = recipe_archive(&input, budget).map_err(text)?;
             return Ok(("{}".into(), Some(made.into_archive_bytes())));
         }
+        "pipeline-predict" => predict_pipeline(&input, library, run)?,
+        "pipeline-retrain" => {
+            let (model, dataset) = (&input["model"], &input["dataset"]);
+            retrain_pipeline(model, dataset, input.get("operands"), library, run)?
+        }
+        "portable-pipeline-plan" | "portable-pipeline-run" => {
+            portable_execution::check_json_keys(request)?;
+            match command {
+                "portable-pipeline-plan" => portable_execution::plan(&input)?,
+                _ => portable_execution::run(&input, library)?,
+            }
+        }
+        "numerical-procedure-run" => {
+            let request = serde_json::from_value(input).map_err(text)?;
+            procedure_charts::run_numerical_procedure(&request).map_err(text)?
+        }
+        "procedure-charts-run" => procedure_page::run(request).map_err(text)?,
+        "n4a-inspect" => {
+            n4a_container_view(&archive.ok_or("n4a-inspect reads the bytes of a file")?)
+        }
         "pipeline-trained-on" => json!({"trained_on": trained_on(&input)?}),
-        "results-read" => json!({"rows": read_run::read_run(&input["model"], &input["request"])?}),
+        "results-read" => json!({"rows": match input.get("model") {
+            Some(run) => read_run::read_run(run, &input["request"])?,
+            None => results_read::read_results(&input["results"], &input["request"])?,
+        }}),
         "training-columns" => training_columns(&input)?,
         "model-predict" => {
             let archive = archive.ok_or("model-predict reads the bytes of a file")?;
@@ -107,6 +139,8 @@ fn execute(
                 }
             }
         }
+        "conformal-predictions" => conformal_rows::conformal_request(request)?,
+        "robustness-report" => json!({"rows": robustness_page::rows(&input)?}),
         "robustness-datasets" => pipeline_robustness::robustness_datasets(request, library)?,
         "robustness-predictions" => pipeline_robustness::robustness_predictions(request, library)?,
         _ => return Err(refusal(command)),
@@ -119,7 +153,7 @@ fn with_model(input: &mut Value, archive: &OwnedN4a) -> Result<(), String> {
     let given = |name: &str| input.get(name).is_some_and(|value| !value.is_null());
     let own = given("calibration") || given("calibrated") || given("options");
     if !own && archive.member(conformal::CALIBRATION_MEMBER).is_some() {
-        return Err("a page does not read the calibration of a .n4a file: give the result of calibratePipeline, or use Node.js".into());
+        return Err("a page does not read the calibration of a .n4a file: give the result of calibrate, or use Node.js".into());
     }
     let model = recipe_record(archive).map_err(text)?;
     let fields = input.as_object_mut().ok_or("the request is an object")?;

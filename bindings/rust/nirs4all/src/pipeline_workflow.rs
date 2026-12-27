@@ -768,8 +768,6 @@ fn execute_native(
     if recipe.has_model() {
         dsl_units::count_once(&mut request, &provider)?;
     }
-    #[cfg(target_arch = "wasm32")]
-    crate::bridge::browser_options(&mut request, facts.declared_folds.is_empty())?;
     let names: Option<Vec<String>> = record
         .get("prediction_names")
         .map(serde::Deserialize::deserialize)

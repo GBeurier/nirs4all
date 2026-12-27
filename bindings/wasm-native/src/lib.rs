@@ -8,10 +8,9 @@
 #[allow(dead_code, unused_imports)]
 #[path = "../../rust/nirs4all/src/clock.rs"]
 mod clock;
+#[allow(dead_code, unused_imports)] // The browser needs only part of it.
 #[path = "../../rust/nirs4all/src/methods/contracts/mod.rs"]
 mod methods_contracts;
-#[path = "../../rust/nirs4all/src/methods/robustness.rs"]
-mod methods_robustness;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::methods_contracts::{
@@ -30,20 +29,14 @@ use wasm_bindgen::prelude::*;
 
 // The shared contract also re-exports recipe types for the native crate's
 // public API; this projection consumes only its validators.
-#[allow(unused_imports)]
+#[allow(dead_code, unused_imports)]
 #[path = "../../rust/nirs4all/src/native_pipeline_contract.rs"]
 mod native_pipeline_contract;
-#[path = "../../rust/nirs4all/src/conformal_json.rs"]
-mod public_conformal;
 mod public_generation;
 #[path = "../../rust/nirs4all/src/run_states.rs"]
 mod run_states;
 #[cfg(target_arch = "wasm32")]
 use public_generation::generation;
-#[path = "../../rust/nirs4all/src/result_projection.rs"]
-mod public_results;
-#[path = "../../rust/nirs4all/src/robustness_json.rs"]
-mod public_robustness;
 
 // Preserve the original binding's refusal of unpaired UTF-16 surrogates.
 fn owner_text(value: &js_sys::JsString, name: &str) -> Result<String, JsError> {
@@ -66,34 +59,6 @@ pub fn n4m_host_controller_specs_json(manifest_json: &js_sys::JsString) -> Resul
     Ok(serde_json::to_string(&specs)?)
 }
 
-#[wasm_bindgen]
-pub fn n4m_terminal_procedure_refs_json(
-    manifest_json: &js_sys::JsString,
-) -> Result<String, JsError> {
-    let manifest = owner_text(manifest_json, "manifest_json")?;
-    let specs = methods_contracts::n4m_terminal_procedure_refs(&manifest)
-        .map_err(|error| JsError::new(&error.to_string()))?;
-    Ok(serde_json::to_string(&specs)?)
-}
-
-#[wasm_bindgen]
-pub fn n4m_terminal_procedure_role_refs_json(
-    manifest_json: &js_sys::JsString,
-) -> Result<String, JsError> {
-    let manifest = owner_text(manifest_json, "manifest_json")?;
-    let specs = methods_contracts::n4m_terminal_procedure_role_refs(&manifest)
-        .map_err(|error| JsError::new(&error.to_string()))?;
-    Ok(serde_json::to_string(&specs)?)
-}
-
-#[wasm_bindgen]
-pub fn lower_staged_selection_recipe_json(recipe: &js_sys::JsString) -> Result<String, JsError> {
-    let request =
-        methods_contracts::parse_staged_selection_request(&owner_text(recipe, "request_json")?)
-            .map_err(|error| JsError::new(&error.to_string()))?;
-    Ok(serde_json::to_string(&request)?)
-}
-
 /// Read the owner's result members. Core adds no second Parquet reader.
 #[wasm_bindgen]
 pub fn read_native_results_json(
@@ -104,135 +69,6 @@ pub fn read_native_results_json(
     let view = dag_ml_results::read_native_results_bytes(manifest, score_set, predictions, false)
         .map_err(|error| JsError::new(&error.to_string()))?;
     Ok(serde_json::to_string(&view)?)
-}
-
-#[wasm_bindgen]
-pub fn project_training_predictions_json(
-    outcome_json: &str,
-    dataset_label: &str,
-    task_type_label: &str,
-) -> Result<String, JsValue> {
-    public_results::project_training_predictions_json(outcome_json, dataset_label, task_type_label)
-        .map_err(refusal)
-}
-
-#[wasm_bindgen]
-pub fn validate_training_predictions_json(
-    outcome_json: &str,
-    predictions_json: &str,
-) -> Result<(), JsValue> {
-    public_results::validate_training_predictions_json(outcome_json, predictions_json)
-        .map_err(refusal)
-}
-
-#[wasm_bindgen]
-pub fn validate_robustness_scenarios_json(scenarios: &str) -> Result<String, JsValue> {
-    public_robustness::validate_robustness_scenarios_json(scenarios).map_err(refusal)
-}
-
-#[wasm_bindgen]
-pub fn robustness_report_json(
-    package: &str,
-    scenarios: &str,
-    replays: &str,
-    truth: &str,
-) -> Result<String, JsValue> {
-    public_robustness::robustness_report_json(package, scenarios, replays, truth).map_err(refusal)
-}
-
-#[wasm_bindgen]
-pub fn calibrate_workflow_replay_json(
-    source: &str,
-    replay: &str,
-    relations: &str,
-    truth: &str,
-    coverages: &str,
-    small_sample_policy: &str,
-) -> Result<String, JsValue> {
-    public_conformal::calibrate_workflow_replay_json(
-        source,
-        replay,
-        relations,
-        truth,
-        coverages,
-        small_sample_policy,
-    )
-    .map_err(refusal)
-}
-
-#[wasm_bindgen]
-pub fn calibrated_prediction_json(
-    package: &str,
-    request: &str,
-    replay: &str,
-) -> Result<String, JsValue> {
-    public_conformal::calibrated_prediction_json(package, request, replay).map_err(refusal)
-}
-
-#[wasm_bindgen]
-pub fn conformal_metrics_json(
-    calibration: &str,
-    intervals: &str,
-    truth: &str,
-) -> Result<String, JsValue> {
-    public_conformal::conformal_metrics_json(calibration, intervals, truth).map_err(refusal)
-}
-
-#[wasm_bindgen]
-pub fn calibrated_methods_points_json(
-    package: &str,
-    archive_sha: &str,
-    sample_ids: &str,
-    values: &str,
-    descriptor: &str,
-) -> Result<String, JsValue> {
-    public_conformal::calibrated_methods_points_json(
-        package,
-        archive_sha,
-        sample_ids,
-        values,
-        descriptor,
-    )
-    .map_err(refusal)
-}
-
-#[wasm_bindgen]
-pub fn frozen_methods_points_json(
-    package: &str,
-    archive_sha: &str,
-    sample_ids: &str,
-    values: &str,
-    descriptor: &str,
-) -> Result<String, JsValue> {
-    public_robustness::frozen_methods_points_json(
-        package,
-        archive_sha,
-        sample_ids,
-        values,
-        descriptor,
-    )
-    .map_err(refusal)
-}
-
-#[wasm_bindgen]
-pub fn robustness_methods_points_json(
-    package: &str,
-    scenarios: &str,
-    points: &str,
-    truth: &str,
-) -> Result<String, JsValue> {
-    public_robustness::robustness_methods_points_json(package, scenarios, points, truth)
-        .map_err(refusal)
-}
-
-/// Validate the complete native portable payload closure for any supported
-/// DAG predictor profile, without selecting a host execution backend.
-#[wasm_bindgen]
-pub fn validate_portable_archive_v2(bytes: &[u8]) -> Result<String, JsValue> {
-    let archive = n4a_native_package::load_native_package_bytes(bytes, None, memory(None))
-        .map_err(refusal)?;
-    let package = archive.portable_predictor_package().map_err(refusal)?;
-    String::from_utf8(package.into_owned()).map_err(refusal)
 }
 
 /// Synchronous artifact hashing for native DAG controller callbacks.
@@ -353,80 +189,6 @@ impl ValidatedPortableArchiveV2 {
             .map(|bytes| bytes.to_vec())
             .map_err(refusal)
     }
-}
-
-/// Exact owner documents sealed into neutral Core V1 bytes, with no fit.
-#[wasm_bindgen]
-pub fn write_native_predictor_package_bytes(
-    container_id: &str,
-    outcome_bytes: &[u8],
-    package_bytes: &[u8],
-    memory_budget_bytes: Option<u64>,
-) -> Result<Vec<u8>, JsValue> {
-    n4a_native_package::native_package_container(
-        Some(outcome_bytes),
-        package_bytes,
-        container_id,
-        memory(memory_budget_bytes),
-    )
-    .map(|container| container.into_archive_bytes().into_vec())
-    .map_err(refusal)
-}
-#[wasm_bindgen]
-pub fn write_native_refit_package_bytes(
-    container_id: &str,
-    package_bytes: &[u8],
-    memory_budget_bytes: Option<u64>,
-) -> Result<Vec<u8>, JsValue> {
-    n4a_native_package::native_package_container(
-        None,
-        package_bytes,
-        container_id,
-        memory(memory_budget_bytes),
-    )
-    .map(|container| container.into_archive_bytes().into_vec())
-    .map_err(refusal)
-}
-
-/// Calibrate from a known immutable base; retained foreign content is carried
-/// byte-for-byte and retained references cannot be rebound to changed facets.
-#[wasm_bindgen]
-pub fn calibrate_native_package_bytes(
-    base_bytes: &[u8],
-    entrypoint: Option<String>,
-    outcome_bytes: &[u8],
-    package_bytes: &[u8],
-    container_id: &str,
-    memory_budget_bytes: Option<u64>,
-) -> Result<Vec<u8>, JsValue> {
-    let budget = memory(memory_budget_bytes);
-    let base = n4a::open_n4a_bytes(base_bytes, budget).map_err(refusal)?;
-    let before = n4a_native_package::read_native_package_for_operation(
-        &base,
-        entrypoint.as_deref(),
-        "calibrate-external",
-        budget,
-    )
-    .map_err(refusal)?;
-    let (manifest, members) = n4a_native_package::calibration_update(
-        &base,
-        &before,
-        outcome_bytes,
-        package_bytes,
-        container_id,
-    )
-    .map_err(refusal)?;
-    n4a::write_n4a_update(
-        &base,
-        manifest,
-        members
-            .iter()
-            .map(|(path, bytes)| n4a::N4aMemberInput { path, bytes })
-            .collect(),
-        budget,
-    )
-    .map(|(_, bytes)| bytes)
-    .map_err(refusal)
 }
 
 /// A fully validated, single-model Methods Archive V2 projection.
@@ -931,20 +693,6 @@ mod native_transport_tests {
         );
         assert!(reader.members.is_none());
     }
-}
-
-/// Validate the shared CPU/browser envelope in Rust before host presentation.
-/// JSON fragments stay strings so JavaScript never rounds native uint64 seeds.
-#[wasm_bindgen]
-pub fn native_pipeline_fragments_json(input: &str) -> Result<String, JsValue> {
-    let record: serde_json::Value = serde_json::from_str(input).map_err(refusal)?;
-    let (outcome, package) = native_pipeline_contract::validate_run(&record).map_err(refusal)?;
-    let fragments = serde_json::json!({
-        "config_json": serde_json::to_string(&record["config"]).map_err(refusal)?,
-        "package_json": serde_json::to_string(&package).map_err(refusal)?,
-        "training_outcome_json": serde_json::to_string(&outcome).map_err(refusal)?
-    });
-    serde_json::to_string(&fragments).map_err(refusal)
 }
 
 /// A refusal reaches JavaScript as an `Error` with the owner's message.
@@ -1682,6 +1430,12 @@ mod read_run;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/results_read.rs"]
 mod results_read;
+#[cfg(target_arch = "wasm32")]
+mod procedure_page;
+#[cfg(target_arch = "wasm32")]
+#[allow(dead_code)]
+#[path = "../../rust/nirs4all/src/archive_command/robustness_page.rs"]
+mod robustness_page;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/run_options.rs"]
 mod run_options;

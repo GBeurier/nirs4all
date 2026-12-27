@@ -884,8 +884,8 @@ fn fit_dsl_fields(
     let mut needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
     if cfg!(target_arch = "wasm32") && needs.searches {
         return Err(RunError::unsupported(
-            "the browser engine does not search yet; use Node.js, or `tuneBrowser` \
-             for one PLS",
+            "a page does not search with trials: write the values in the recipe with `_range_` \
+             or `_or_`, which compare each of them, or use Node.js",
         ));
     }
     if input.search_checkpoint.is_some() && input.pipeline.tuning.is_none() {
@@ -1362,11 +1362,6 @@ fn fit_dsl_fields(
     if read.get("sources").is_some() {
         let metadata = &mut request.campaign.metadata;
         metadata.insert(crate::methods::READ_SOURCES.into(), read.clone());
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let automatic = facts.declared_folds.is_empty() && !needs_split(&request);
-        crate::bridge::browser_options(&mut request, automatic)?;
     }
     let seed = request.campaign.root_seed.unwrap_or_default();
     if let Some(session) = host::host_session() {
