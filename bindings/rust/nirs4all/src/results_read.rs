@@ -712,6 +712,7 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
         .as_mut()
         .and_then(|compared| compared.warning.take());
     let common = compared.and_then(|compared| compared.notice);
+    let on_common_rows = common.is_some();
     let notice = notice.or(common);
     let notice = notice.or_else(|| (ranking.scope == RankScope::Cv).then(|| uneven(&found))?);
     // A stable sort keeps the order of the run between equal scores.
@@ -724,7 +725,7 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
     });
     let mut seen = BTreeMap::<Vec<String>, usize>::new();
     let mut best = Vec::new();
-    for (_, (view, row)) in rows {
+    for (place, (view, row)) in rows {
         let mut value = shown(view, row, ranking.arrays)?;
         let mut group = Vec::new();
         for field in &ranking.group_by {
@@ -739,6 +740,9 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
         }
         value["rank"] = json!(rank);
         value["rank_score"] = json!(score(row));
+        if on_common_rows {
+            value["rank_score_common"] = json!(order[&place]);
+        }
         value["rank_metric"] = json!(name);
         value["rank_partition"] = json!(ranking.partition);
         if let Some(notice) = &notice {

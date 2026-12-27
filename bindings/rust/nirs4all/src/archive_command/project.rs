@@ -617,7 +617,11 @@ impl<'a> Workspace<'a> {
         } else {
             1.0
         };
-        let score = |row: &Value| sign * row["rank_score"].as_f64().unwrap_or(f64::NAN);
+        // The score that ranked the row in its run.
+        let score = |row: &Value| {
+            let own = row.get("rank_score_common").unwrap_or(&row["rank_score"]);
+            sign * own.as_f64().unwrap_or(f64::NAN)
+        };
         ranked.sort_by(|left, right| score(left).total_cmp(&score(right)));
         // Scores of different datasets are not on the same scale.
         let mut seen = BTreeMap::<String, usize>::new();
