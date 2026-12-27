@@ -131,41 +131,6 @@ class TestMultisourceStacking:
         yield manager
         manager.cleanup()
 
-    def test_sklearn_stacking_multisource(self, test_data_manager):
-        """Test sklearn StackingRegressor with multi-source data."""
-        from sklearn.ensemble import StackingRegressor
-
-        dataset_folder = str(test_data_manager.get_temp_directory() / "multi")
-
-        # Create stacking regressor
-        base_estimators = [
-            ('pls', PLSRegression(n_components=5)),
-            ('rf', RandomForestRegressor(n_estimators=10, random_state=42)),
-        ]
-        stacking = StackingRegressor(
-            estimators=base_estimators,
-            final_estimator=Ridge(alpha=1.0),
-            cv=2
-        )
-
-        pipeline = [
-            MinMaxScaler(),
-            {"y_processing": MinMaxScaler()},
-            ShuffleSplit(n_splits=2, random_state=42),
-            {"model": stacking, "name": "Stacking"},
-        ]
-
-        pipeline_config = pipeline
-        dataset_config = DatasetConfigs(dataset_folder)
-
-        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
-
-        assert result.num_predictions > 0, "No stacking predictions"
-
-        # Verify stacking model worked
-        stacking_preds = [p for p in result.predictions.filter_predictions() if 'Stacking' in p['model_name']]
-        assert len(stacking_preds) > 0, "Stacking model not found in predictions"
-
     def test_sklearn_stacking_multisource_reload(self, test_data_manager):
         """Test reload of sklearn stacking model with multi-source data."""
         from sklearn.ensemble import StackingRegressor
@@ -309,33 +274,6 @@ class TestMultisourceMetaModel:
         manager.create_multi_source_dataset("multi", n_sources=3)
         yield manager
         manager.cleanup()
-
-    def test_metamodel_multisource(self, test_data_manager):
-        """Test MetaModel stacking on multi-source data."""
-        try:
-            from nirs4all.operators.models import MetaModel
-        except ImportError:
-            pytest.skip("MetaModel not available")
-
-        dataset_folder = str(test_data_manager.get_temp_directory() / "multi")
-
-        pipeline = [
-            MinMaxScaler(),
-            {"y_processing": MinMaxScaler()},
-            KFold(n_splits=3, shuffle=True, random_state=42),
-            PLSRegression(n_components=5),
-            RandomForestRegressor(n_estimators=10, random_state=42),
-            {"model": MetaModel(model=Ridge(alpha=1.0)), "name": "MetaStacking"},
-        ]
-
-        pipeline_config = pipeline
-        dataset_config = DatasetConfigs(dataset_folder)
-
-        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
-
-        # Should have MetaModel predictions
-        meta_preds = [p for p in result.predictions.filter_predictions() if 'Meta' in p['model_name']]
-        assert len(meta_preds) > 0, "MetaModel predictions not found"
 
     def test_metamodel_with_branches_multisource(self, test_data_manager):
         """Test MetaModel with branches on multi-source data."""

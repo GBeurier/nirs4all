@@ -270,27 +270,6 @@ class TestBasicPipelineIntegration:
 
         assert predictions.num_predictions > 0
 
-    def test_chart_operations(self, test_data_manager):
-        """Test chart operations in pipeline (should not break execution)."""
-        dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
-
-        pipeline = [
-            "chart_2d",  # These might create charts or be ignored in headless mode
-            MinMaxScaler(),
-            "chart_3d",
-            ShuffleSplit(n_splits=1, test_size=0.25, random_state=42),
-            {"model": PLSRegression(n_components=5)},
-        ]
-
-        pipeline_config = pipeline
-        dataset_config = DatasetConfigs(dataset_folder)
-
-        result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
-        predictions = result.predictions
-
-        # Should still work despite chart operations
-        assert predictions.num_predictions > 0
-
     def test_chart_operations_do_not_save_outputs_when_disabled(self, test_data_manager, tmp_path):
         """Chart outputs should not be persisted when save_charts is False."""
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")

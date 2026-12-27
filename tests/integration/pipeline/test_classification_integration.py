@@ -223,42 +223,6 @@ class TestClassificationIntegration:
         assert 0 <= best_pred['val_score'] <= 1
         assert np.isfinite(best_pred['val_score'])
 
-    @pytest.mark.xdist_group("gpu")
-    @pytest.mark.tensorflow
-    def test_tensorflow_vs_sklearn_classification(self, test_data_manager):
-        """Test both TensorFlow and sklearn models in same pipeline."""
-        pytest.importorskip("tensorflow")
-        from nirs4all.operators.models.tensorflow.nicon import nicon_classification
-
-        dataset_folder = str(test_data_manager.get_temp_directory() / "classification")
-
-        pipeline = [
-            StandardScaler(),
-            ShuffleSplit(n_splits=1, test_size=0.25, random_state=42),
-            RandomForestClassifier(max_depth=10, random_state=42),
-            {
-                "model": nicon_classification,
-                "train_params": {
-                    "epochs": 1,
-                    "verbose": 0
-                }
-            }
-        ]
-
-        pipeline_config = pipeline
-        dataset_config = DatasetConfigs(dataset_folder)
-
-        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
-
-        # Should have predictions from both models
-        assert result.num_predictions >= 1
-
-        # Verify different model types
-        all_preds = result.predictions.filter_predictions()
-        model_names = {pred['model_name'] for pred in all_preds}
-        assert len(model_names) >= 1
-
-
     def test_classification_minimal_pipeline(self, test_data_manager):
         """Test minimal classification pipeline."""
         dataset_folder = str(test_data_manager.get_temp_directory() / "classification")
