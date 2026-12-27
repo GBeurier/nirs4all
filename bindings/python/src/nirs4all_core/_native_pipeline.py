@@ -247,6 +247,8 @@ class NativePipeline:
         config = self.config
         # Release 1.10 wrote this schema, and its recipes can leave out a former default.
         former = self._record.get("schema") == "nirs4all.native-pipeline.v1"
+        # A base model of a stack answers again from the complete recipe.
+        former = former or bool((self._record.get("package") or {}).get("run_output_bindings"))
         return run_pipeline(
             data,
             config.get("pipeline"),

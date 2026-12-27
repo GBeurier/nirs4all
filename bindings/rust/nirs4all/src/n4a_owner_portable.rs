@@ -17,7 +17,7 @@ use crate::methods_contracts::{NativeLinearPipelineFacts, NativePipelineRecipe};
 use dag_ml_core::artifact_facets::*;
 use dag_ml_core::{
     numeric_predict_feature_content_fingerprint, ArtifactLoadMode, ControllerManifest,
-    ExecutionPlan, ExternalDataPlanEnvelope, InitialFullRefitPackage, NumericMatrix,
+    ExecutionPlan, ExternalDataPlanEnvelope, InitialFullRefitPackage, NodeId, NumericMatrix,
     NumericView, Phase, PortablePredictorPackage, PredictCohortConstructionRequest,
     PredictCohortRole, RefitArtifactRecord, SampleId, SampleRelationSet, StateBytes,
     TrainingOutcome, TrainingReplayRequest, TrainingRequest,
@@ -569,6 +569,8 @@ pub(crate) struct StoredTraining {
     /// The source that the recipe names. Empty when it reads several.
     pub(crate) source_id: String,
     pub(crate) recipe: StoredRecipe,
+    /// The model that answers, when another model of the recipe reads its predictions.
+    pub(crate) inner_output: Option<NodeId>,
 }
 
 /// A saved model fitted again without folds. A transfer names its model and keeps the
@@ -792,6 +794,7 @@ fn stored_training_from_owner_context(
             fit: StoredFit::Unscored(Box::new(package.clone())),
             source_id: asked,
             recipe,
+            inner_output: None,
         });
     };
     let evidence_ids = declared_evidence_ids(graph, &root_id);
@@ -809,10 +812,12 @@ fn stored_training_from_owner_context(
         .and_then(|proof| proof.training_outcome())
         .ok_or_else(|| mismatch("canonical training evidence is unresolved"))?;
     validate_closed_native_profile(package, outcome, &recipe, source_id)?;
+    let inner = package.run_output_bindings.first();
     Ok(StoredTraining {
         fit: StoredFit::Scored(Box::new(outcome.clone())),
         source_id: asked,
         recipe,
+        inner_output: inner.map(|_| package.output_bindings[0].node_id.clone()),
     })
 }
 

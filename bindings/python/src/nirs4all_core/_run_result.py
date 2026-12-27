@@ -128,8 +128,9 @@ class Predictions:
         for the single folds, or `refit` for the refitted models. The direction comes
         from the metric. With `group_by`, `n` rows for each value of these fields.
         A ranking of errors over several datasets has a `rank_notice` in each row:
-        `group_by="dataset"` ranks inside each one. A run that has a score for fewer rows
-        than another one on the same dataset is not ranked: `rank_warning` names it.
+        `group_by="dataset"` ranks inside each one. Runs that do not predict the same training rows
+        of a dataset are ranked on the rows that all of them predict, and `rank_notice` gives their
+        number. A run that shares fewer than half of them is not ranked: `rank_warning` names it.
         `aggregated` ranks the scores by sample of a run with `aggregate`. `by_repetition`
         makes these scores now: `True` joins the repetitions that the dataset declares, and a
         name joins the rows with one value in this metadata column. `repetition_method` is
@@ -466,26 +467,18 @@ class RunResult:
         return RunResult(self.pipeline.retrain(data, **options))
 
     def model_of(self, row: Mapping[str, Any]) -> NativePipeline:
-        """The final model of the pipeline that `row` names. The model of a group comes with those of the other groups."""
-        for run in self.pipelines:
-            manifest = run._record["results"]["manifest"]
-            if manifest["run_id"] != row["run_id"]:
-                continue
-            wanted = manifest["run"]["models"].get(row["model_id"], {}).get("group_of", row["model_id"])
-            for model in run.refits:
-                outcome = model._record["training_outcome"]
-                output = outcome["outputs"][0]["binding"]["node_id"]
-                if (outcome["selected_variant_id"], output) == (row["variant_id"], wanted):
-                    return model
-            if manifest["run"]["models"].get(row["model_id"], {}).get("feeds_model"):
-                raise ValueError(
-                    f"`{row['model_name']}` of this row is a part of the model that reads its predictions, which is the one to use. "
-                    f"To have `{row['model_name']}` alone, run a recipe that ends with it."
-                )
-        raise ValueError(
-            f"`{row['model_name']}` of this row has no final model of its own. A run refits the best variant of each model, "
-            "and more of them with `refit={'top_k': 3}`."
-        )
+        """The final model of the pipeline that `row` names. The model of a group comes with those of the other groups.
+
+        A model whose predictions another one reads, as a base model of a stack, keeps the complete recipe and answers alone.
+        """
+        runs = [run._record for run in self.pipelines if run._record["results"]["manifest"]["run_id"] == row["run_id"]]
+        wanted = {name: row.get(name) for name in ("run_id", "variant_id", "model_id", "model_name")}
+        first = self.pipeline
+        try:
+            record = _invoke(first._cli, "pipeline-model", {"model": {"runs": runs}, "row": wanted})
+        except RuntimeError as refusal:
+            raise ValueError(str(refusal)) from None
+        return NativePipeline(record, first._cli, first._methods_library_path, first._hosts)
 
     def export(self, path: str | Path, source: Mapping[str, Any] | None = None) -> Path:
         """Write the model of `source`, a row of this result, else the best one: see `NativePipeline.export`."""

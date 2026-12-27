@@ -7,6 +7,8 @@ use crate::n4a_owner_native::*;
 
 #[path = "recipe_archive_bands_tests.rs"]
 mod bands;
+#[path = "recipe_archive_series_tests.rs"]
+mod series;
 #[path = "recipe_archive_sources_tests.rs"]
 mod sources;
 
@@ -607,6 +609,47 @@ fn a_saved_run_predicts_from_the_workspace() {
         .zip(answer["y_pred"].as_array().unwrap())
     {
         assert_eq!(json!(expected[id.as_str().unwrap()]), *row);
+    }
+}
+
+/// A base model of a stack answers alone from its file, as its steps do in a recipe of their own.
+/// The file keeps the complete recipe, and new rows train the complete recipe again.
+#[test]
+fn a_base_model_of_a_stack_answers_from_its_file() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let scale_y = json!({"y_processing": SCALE});
+    let pls = json!({"model": {"class": PLS, "params": {"n_components": 2}}});
+    let last = json!({"model": ridge()});
+    let steps =
+        json!([scale_y, {"branch": [[SNV, pls], [SCALE, last]]}, {"merge": "predictions"}, last]);
+    let record = run(steps, &data).unwrap();
+    let results = &record["results"]["manifest"];
+    let models = results["run"]["models"].as_object().unwrap();
+    let bases = models
+        .iter()
+        .filter(|(_, model)| model["feeds_model"] == true);
+    let bases = Vec::from_iter(bases.map(|(id, _)| id));
+    assert_eq!(bases.len(), 2, "{bases:?}");
+    for (id, alone) in bases
+        .iter()
+        .zip([json!([scale_y, SNV, pls]), json!([scale_y, SCALE, last])])
+    {
+        let row = json!({"run_id": results["run_id"], "model_id": id,
+            "variant_id": record["training_outcome"]["selected_variant_id"]});
+        let base = crate::read_run::final_model(&record, Some(&row)).unwrap();
+        let expected = in_the_run(&run(alone, &data).unwrap());
+        series::close(&by_the_record(&base, &data), &expected);
+        let archive = sealed(&base);
+        series::close(&replayed(&archive, &data).unwrap().0, &expected);
+        assert_eq!(base["config"], record["config"]);
+        let again_all = again(&archive, &data, RetrainMode::Full).unwrap();
+        series::close(&replayed(&again_all.container, &data).unwrap().0, &expected);
+        let transfer = RetrainMode::Transfer { new_model: None };
+        let refused = again(&archive, &data, transfer).err().unwrap();
+        assert!(refused.contains("use mode full"), "{refused}");
     }
 }
 

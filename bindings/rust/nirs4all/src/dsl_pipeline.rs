@@ -741,7 +741,8 @@ fn split_record(record: &Value) -> Result<(&Value, Value), String> {
         .ok_or("pipeline-run with a DSL recipe: missing field `dataset`")?;
     let fields = record.as_object().into_iter().flatten();
     let fields = fields.filter(|(name, _)| {
-        *name != "dataset" && !crate::run_options::RUN_OPTIONS.contains(&name.as_str())
+        !["dataset", "retrain_of"].contains(&name.as_str())
+            && !crate::run_options::RUN_OPTIONS.contains(&name.as_str())
     });
     let fields = fields.map(|(name, value)| (name.clone(), value.clone()));
     Ok((dataset, fields.collect()))

@@ -630,7 +630,11 @@ fn run_record(
         )?);
     }
     if dsl {
-        return dsl_pipeline::run_dsl_pipeline(record, source_id, library, run_id);
+        let run = dsl_pipeline::run_dsl_pipeline(record, source_id, library, run_id)?;
+        return Ok(match crate::read_run::inner_output(&record["retrain_of"]) {
+            Some(node) => crate::read_run::with_output(&run, node)?,
+            None => run,
+        });
     }
     let source_id = &named_source(record, source_id)?;
     Ok(run_pipeline_with_contract(
@@ -678,7 +682,8 @@ pub(crate) fn retrain_pipeline(
         retrain["operands"] = operands.clone();
     }
     // Release 1.10 wrote this schema. A stack takes no method with a changed default.
-    if model["schema"] == "nirs4all.native-pipeline.v1" {
+    let former = model["schema"] == "nirs4all.native-pipeline.v1";
+    if former || crate::read_run::inner_output(model).is_some() {
         retrain["retrain_of"] = model.clone();
     }
     let source = config["source_id"].as_str();
