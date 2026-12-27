@@ -9,6 +9,13 @@
 - **`scoring_targets` cuts new measured values into the classes of the training**, for the score of a model that cuts its
   target: `nirs4all_scoring_targets` in R, `scoringTargets` in JavaScript and Octave. A missing or a masked value has no class.
   Every row needs one value for each predicted target.
+- **The answer of a prediction says which rows it has in `row_identity`**: the identity of their dataset and the names that nobody
+  gave. The hosts give it back to a calibration, which then refuses its own rows without names, and takes new rows without
+  names for no declared `s0`, `s1`. `rows` of `conformal-predictions` has this member.
+- **The rows of a matrix have the names of the metadata column `sample_id`** when a prediction gives no `sample_ids`, as IO
+  reads them in a dataset. A model that reads the names received `predict:1`.
+- **`score_data`, `calibration_data` and `test_data` without names are refused when their spectra are those of the dataset or of
+  one another.** Rows that nobody named get another number when a new row has it as its name: `dataset:s0`.
 - A search goes on with its trials when the recipe writes the default of a parameter of the searched model.
 - **Declared sample names `s0`, `s1` are compared as any other name.** Core took them for the numbers of rows without a
   name: a calibration on the training samples kept its intervals `active`, a retrain on corrected targets replaced the

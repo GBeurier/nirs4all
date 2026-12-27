@@ -43,6 +43,14 @@ classes = repmat({'a'; 'b'}, 10, 1); proba = repmat([0.9 0.1; 0.2 0.8], 10, 1);
 sets = nirs4all.calibratePredictions(classes, proba, fresh.sampleIds, 'coverages', 0.8, 'classes', {'a', 'b'});
 applied = nirs4all.applyCalibration(sets, proba(1:2, :), {'x', 'y'}); assert(isequal(applied.results(1).sets, logical(eye(2))));
 
+% Rows without names are known in their dataset, and a matrix has the names of its metadata.
+bare = struct('X', fresh.X, 'y', fresh.y); calibration = nirs4all.calibrate(run, bare, 'coverages', 0.8);
+refused(@() nirs4all.predictCalibrated(calibration, nirs4all.predict(run, bare)), '20 samples or units were used to calibrate');
+others = nirs4all.predictCalibrated(calibration, nirs4all.predict(run, struct('X', new, 'y', y(1:4))));
+assert(numel(nirs4all.internal.cells(nirs4all.conformalMetrics(others, y(1:4)))) == 1);
+named = struct('X', new, 'metadata', struct('sample_id', {{'a', 'b', 'c', 'd'}}));
+found = nirs4all.predict(run, named); assert(isequal(found.sample_ids(:).', {'a', 'b', 'c', 'd'}));
+
 % An experiment is a folder that opens with its results and its model.
 saved = nirs4all.saveExperiment(run, fullfile(place, 'experiment')); opened = nirs4all.openExperiment(fullfile(place, 'experiment'));
 assert(strcmp(nirs4all.nativeJSON(opened), nirs4all.nativeJSON(saved))); one = nirs4all.results(run, 'best'); two = nirs4all.results(opened, 'best');

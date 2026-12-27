@@ -52,9 +52,10 @@ export async function calibratePredictions(yTrue, yPred, sampleIds, given) {
   }, o.model, o.archive);
 }
 
-/** Apply a calibration, or the one of a `.n4a` file, to new predictions. With `yTrue`, its coverage. */
+/** Apply a calibration, or the one of a `.n4a` file, to new predictions. With `yTrue`, its coverage. `rowIdentity` is the
+ * `row_identity` of the prediction: it tells rows without names from the calibration rows. */
 export async function applyCalibration(calibration, yPred, sampleIds, given) {
-  const o = options(given, ['yTrue', 'unitIds', 'groups', 'originIds']), stored = isModelFile(calibration);
+  const o = options(given, ['yTrue', 'unitIds', 'groups', 'originIds', 'rowIdentity']), stored = isModelFile(calibration);
   const classes = stored ? Array.from(o.yTrue ?? []).some((value) => typeof value === 'string') : Boolean(calibration.options?.classes?.length);
   return call('conformal-predictions', { rows: predictedRows(yPred, sampleIds, o.yTrue, classes, o), calibration: stored ? undefined : textOf(calibration) },
     { archive: stored ? calibration : undefined });
@@ -75,7 +76,7 @@ export async function predictCalibrated(calibration, prediction, given) {
   const { sampleIds, unitIds, groups } = options(given, ['sampleIds', 'unitIds', 'groups']);
   const found = Array.isArray(prediction) || ArrayBuffer.isView(prediction) ? { y_pred: prediction } : { ...prediction };
   found.sample_ids = givenNames(found, sampleIds);
-  const applied = await applyCalibration(calibration, found.y_pred, found.sample_ids, { unitIds, groups });
+  const applied = await applyCalibration(calibration, found.y_pred, found.sample_ids, { unitIds, groups, rowIdentity: found.row_identity });
   if (applied.classes?.length) throw new TypeError('This calibration gives sets of classes: use applyCalibration');
   // A bound that Core leaves out is infinite.
   found.intervals = applied.results.flatMap(({ coverage, columns: places, cells }) => places.map((target, at) => ({
@@ -87,7 +88,7 @@ export async function predictCalibrated(calibration, prediction, given) {
 export async function conformalMetrics(prediction, yTrue, given) {
   const { sampleIds, unitIds, groups } = options(given, ['sampleIds', 'unitIds', 'groups']);
   if (!prediction.calibration) throw new TypeError('This prediction has no calibration: use the result of predictCalibrated');
-  const applied = await applyCalibration(prediction.calibration, prediction.y_pred, givenNames(prediction, sampleIds), { yTrue, unitIds, groups });
+  const applied = await applyCalibration(prediction.calibration, prediction.y_pred, givenNames(prediction, sampleIds), { yTrue, unitIds, groups, rowIdentity: prediction.row_identity });
   return applied.results.map(({ cells, ...result }) => result);
 }
 

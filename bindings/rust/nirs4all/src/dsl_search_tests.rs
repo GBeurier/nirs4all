@@ -1470,6 +1470,7 @@ fn the_width_of_the_intervals_chooses_the_parameters() {
     );
     let mut others = data.clone();
     others["numbered_rows"] = json!(true);
+    others["dataset"]["sources"][0]["array"]["values"][0][0] = json!(0.5);
     let error = run_with(steps(1.0), &data, json!({"calibration_data": others})).unwrap_err();
     assert!(error.contains("`calibration_data` calibrates"), "{error}");
 }

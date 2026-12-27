@@ -66,6 +66,16 @@ test('any prediction has intervals or class sets', { skip }, async () => {
   assert.equal((await n4a.applyCalibration(sets, proba.slice(0, 2), ['x', 'y'])).results[0].sets.length, 2);
 });
 
+test('rows without names are known in their dataset, and a matrix has the names of its metadata', { skip }, async () => {
+  const bare = { X: unseen.X, y: unseen.y }, calibration = await n4a.calibrate(run, bare, { coverages: 0.8 });
+  await assert.rejects(n4a.predictCalibrated(calibration, await n4a.predict(run, bare)), /20 samples or units were used to calibrate/);
+  const others = await n4a.predictCalibrated(calibration, await n4a.predict(run, { X: fresh, y: fresh.map(target) }));
+  assert.equal((await n4a.conformalMetrics(others, fresh.map(target))).length, 1);
+  const named = { X: fresh, metadata: { sample_id: ['a', 'b', 'c', 'd'] } };
+  assert.deepEqual((await n4a.predict(run, named)).sample_ids, ['a', 'b', 'c', 'd']);
+  assert.deepEqual((await n4a.predict(run, { ...named, sampleIds: ['e', 'f', 'g', 'h'] })).sample_ids, ['e', 'f', 'g', 'h']);
+});
+
 test('an experiment is a folder that opens with its results and its model', { skip }, async () => {
   const saved = await n4a.saveExperiment(run, join(place, 'experiment')), opened = await n4a.openExperiment(saved.path);
   assert.equal(n4a.nativeJSON(opened), n4a.nativeJSON(saved));

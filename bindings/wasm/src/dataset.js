@@ -151,7 +151,7 @@ export async function newRows(data) {
 }
 
 /** Rows with their predictions, for a calibration. */
-export function predictedRows(yPred, sampleIds, yTrue, classes, { unitIds, originIds, groups, augmented }) {
+export function predictedRows(yPred, sampleIds, yTrue, classes, { unitIds, originIds, groups, augmented, rowIdentity }) {
   const table = (values, what) => {
     const rows = matrix(isList(values) && !isList(values[0]) ? Array.from(values, (value) => [value]) : values, what);
     if (rows.some((row) => row.includes(null))) throw new TypeError(`${what} has a missing value`);
@@ -164,5 +164,6 @@ export function predictedRows(yPred, sampleIds, yTrue, classes, { unitIds, origi
   return object({
     sample_ids: list(namesOf(sampleIds, 'sampleIds')), predictions: exactJson(rows), unit_ids: named(unitIds, 'unitIds'), origin_ids: named(originIds, 'originIds'),
     truth: optional(truth), augmented: augmented && list(Array.from(augmented, Boolean)), groups: groups && optional(columns(groups)),
+    row_identity: optional(rowIdentity),
   });
 }

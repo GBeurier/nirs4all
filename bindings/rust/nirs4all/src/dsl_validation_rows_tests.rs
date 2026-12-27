@@ -346,7 +346,8 @@ fn a_model_without_the_mark_never_says_that_it_has_not_seen_the_rows() {
 /// sample everywhere when the user wrote it.
 #[test]
 fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
-    use crate::conformal_rows::{calibrate_container, PredictionCalibration};
+    use crate::conformal_rows::{calibrate_container, conformal_request, PredictionCalibration};
+    use crate::n4a_owner_native::predict_rows;
     use crate::pipeline_robustness::robustness_pipeline;
     use crate::pipeline_uncertainty::conformal_pipeline;
     use crate::pipeline_uncertainty::ModelCalibration;
@@ -434,6 +435,21 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
             .unwrap_err()
             .contains("were used to calibrate"));
         assert_eq!(apply(&third).is_err(), third.get("numbered_rows").is_none());
+        // The answer of a prediction tells its rows apart too, of the run and of its file.
+        for rows in [&asked_rows, &third, &unnamed(third.clone())] {
+            let mut asked = json!({"dataset": rows});
+            let of_file = predict_rows(&archive, &asked, &library(), "run:file").unwrap();
+            asked["model"] = model.clone();
+            let of_run = predict_pipeline(&asked, &library(), "run").unwrap();
+            for answer in [of_file, of_run] {
+                let block = &answer["outputs"][0]["predictions"][0];
+                let rows = json!({"sample_ids": block["sample_ids"], "predictions": block["values"],
+                    "row_identity": answer["row_identity"]});
+                let request = json!({"rows": rows, "calibration": made}).to_string();
+                let reused = conformal_request(&request).is_err();
+                assert_eq!(reused, apply(&asked["dataset"]).is_err());
+            }
+        }
         audit["scenarios"] = json!([{"kind": "spectral_offset", "severity": 0.1}]);
         let refit = {
             let mut refit = audit.clone();

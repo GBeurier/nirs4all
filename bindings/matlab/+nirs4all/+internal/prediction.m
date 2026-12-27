@@ -13,7 +13,7 @@ if isfield(answer, 'classification_probabilities') && ~isempty(answer.classifica
     found.y_proba = shaped(scores.values, numel(found.sample_ids)); found.class_names = answer.class_labels;
     if ~isnumeric(found.class_names), found.class_names = nirs4all.internal.cells(found.class_names); end
 end
-if isfield(answer, 'native_json'), found.native_json = answer.native_json; end
+if isfield(answer, 'native_json'), found.native_json = answer.native_json; found.row_identity = nirs4all.internal.member(answer.native_json, 'row_identity'); end
 end
 
 function item = first(items)

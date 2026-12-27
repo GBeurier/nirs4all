@@ -4,8 +4,9 @@ function found = predictCalibrated(calibration, prediction, varargin)
 %   groups. FOUND.intervals has one struct for each coverage and target: coverage, target (from 1), lower and upper.
 o = nirs4all.internal.options(struct('sampleIds', {{}}, 'unitIds', {{}}, 'groups', []), varargin);
 if isstruct(prediction), found = prediction; else, found = struct('y_pred', prediction, 'sample_ids', {{}}); end
+if ~isfield(found, 'row_identity'), found.row_identity = ''; end
 found.sample_ids = nirs4all.internal.namesOf(found, o.sampleIds);
-applied = nirs4all.applyCalibration(calibration, found.y_pred, found.sample_ids, 'unitIds', o.unitIds, 'groups', o.groups);
+applied = nirs4all.applyCalibration(calibration, found.y_pred, found.sample_ids, 'unitIds', o.unitIds, 'groups', o.groups, 'rowIdentity', found.row_identity);
 if isfield(applied, 'classes') && ~isempty(applied.classes)
     error('nirs4all:Argument', 'This calibration gives sets of classes: use nirs4all.applyCalibration');
 end

@@ -4,6 +4,6 @@ function metrics = conformalMetrics(prediction, yTrue, varargin)
 o = nirs4all.internal.options(struct('sampleIds', {{}}, 'unitIds', {{}}, 'groups', []), varargin);
 if ~isfield(prediction, 'calibration'), error('nirs4all:Argument', 'This prediction has no calibration: use the result of nirs4all.predictCalibrated'); end
 applied = nirs4all.applyCalibration(prediction.calibration, prediction.y_pred, nirs4all.internal.namesOf(prediction, o.sampleIds), ...
-    'yTrue', yTrue, 'unitIds', o.unitIds, 'groups', o.groups);
+    'yTrue', yTrue, 'unitIds', o.unitIds, 'groups', o.groups, 'rowIdentity', prediction.row_identity);
 metrics = cellfun(@(result) rmfield(result, 'cells'), nirs4all.internal.cells(applied.results), 'UniformOutput', false);
 end

@@ -1468,7 +1468,8 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
                 (Some(dataset), None, None, None) => experiment::Rows::Dataset(dataset),
                 (None, Some(x), ids, metadata) => {
                     use crate::pipeline_workflow::dsl_sources::names_of_new_rows;
-                    let ids = names_of_new_rows(&json!(ids), x.len());
+                    let given = json!({"sample_ids": ids, "metadata": metadata});
+                    let ids = names_of_new_rows(&given, x.len());
                     experiment::Rows::Matrix(x, Vec::deserialize(ids)?, metadata)
                 }
                 _ => return Err("give `dataset`, or `x` with `sample_ids` and `metadata`".into()),

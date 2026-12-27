@@ -488,9 +488,9 @@ pub fn robustness_pipeline(
     let known = |pipeline: &FittedPipeline, rows: &Predicted, fitted: Option<&Value>| {
         let trained = training_samples(pipeline.package());
         let names = rows.0.every_name(&rows.1);
-        let same = rows.0.dataset.is_some() && rows.0.dataset.as_ref() == fitted;
+        let same = rows.0.row_identity.is_of(fitted);
         let unnamed = unnamed_of_plan(&pipeline.package().effective_plan);
-        let numbers = &rows.0.numbered_rows;
+        let numbers = &rows.0.row_identity.numbered_rows;
         let known = known_samples(trained, unnamed, names.iter(), numbers, same).into_iter();
         let given = audit.training_ids.iter().cloned();
         known.chain(given).reduce(|mut all, more| {
@@ -518,7 +518,7 @@ pub fn robustness_pipeline(
     let predict =
         |model: &Value, opened: &mut FittedPipeline, dataset: (usize, &Value), step: &str| {
             let mut rows = Points::of(model, opened, dataset.1, &format!("{run_id}:{step}"))?;
-            rows.0.dataset.clone_from(&contents[dataset.0]);
+            rows.0.row_identity.dataset.clone_from(&contents[dataset.0]);
             Ok::<_, String>(rows)
         };
     let cohort = audit.calibration.as_ref().map(|cohort| &cohort.dataset);

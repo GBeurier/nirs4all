@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use crate::conformal::{calibrate_n4a_predictions, load_n4a_calibration};
 use crate::conformal_rows::{
     calibrate_predictions, label, ConformalOptions, ConformalRows, PredictionCalibration,
+    RowIdentity,
 };
 use crate::n4a::N4aMemoryBudget;
 use crate::n4a_file::open_n4a_file;
@@ -102,14 +103,14 @@ impl ModelCalibration {
         let mut options = options.ok_or("a calibration needs `options`")?;
         let mut pipeline = FittedPipeline::open(model, library, run_id)?;
         let (mut points, record) = Points::of(model, &mut pipeline, &self.dataset, run_id)?;
-        points.dataset = io::labelled_dataset_content_identity(&self.dataset).ok();
+        points.row_identity.dataset = io::labelled_dataset_content_identity(&self.dataset).ok();
         unit_of_scans(&mut options, &record, &self.repetition);
         let part = self.partition.as_ref();
         let rows = points.rows(&record, part, &mut options, &[])?.rows;
         let trained = training_samples(pipeline.package());
         let unnamed = unnamed_of_plan(&pipeline.package().effective_plan);
-        let same = rows.is_of(content_of(model));
-        let numbers = &rows.numbered_rows;
+        let same = rows.row_identity.is_of(content_of(model));
+        let numbers = &rows.row_identity.numbered_rows;
         if let Some(known) = known_samples(trained, unnamed, rows.names(), numbers, same) {
             know_units(&mut options, &record, &known);
             let ids = options.training_ids.get_or_insert_with(BTreeSet::new);
@@ -128,7 +129,7 @@ impl ModelCalibration {
         let mut options = calibration.options.clone();
         let mut pipeline = FittedPipeline::open(model, library, run_id)?;
         let (mut points, record) = Points::of(model, &mut pipeline, &self.dataset, run_id)?;
-        points.dataset = io::labelled_dataset_content_identity(&self.dataset).ok();
+        points.row_identity.dataset = io::labelled_dataset_content_identity(&self.dataset).ok();
         let part = self.partition.as_ref();
         let rows = points.rows(&record, part, &mut options, &[])?.rows;
         let mut answer = calibration.apply(&rows)?;
@@ -278,12 +279,9 @@ pub(crate) struct Points {
     /// What the user has to know about the rows.
     #[serde(skip)]
     pub warnings: Vec<String>,
-    /// The content identity of the dataset of the rows, see [`known_samples`].
+    /// See [`known_samples`].
     #[serde(skip)]
-    pub dataset: Option<Value>,
-    /// The names of this dataset that nobody gave.
-    #[serde(skip)]
-    pub numbered_rows: BTreeSet<String>,
+    pub row_identity: RowIdentity,
 }
 
 impl Points {
@@ -319,7 +317,10 @@ impl Points {
         let mut points = Self {
             target_names: Some(names(&block["target_names"])),
             warnings,
-            numbered_rows: io::unnamed_rows(&record),
+            row_identity: RowIdentity {
+                dataset: None,
+                numbered_rows: io::unnamed_rows(&record),
+            },
             ..Self::default()
         };
         points.sample_ids = names(&block["sample_ids"]);
@@ -380,8 +381,7 @@ impl Points {
         let labelled = Labelled::of(record)?;
         let (mut at, mut rows) = (Vec::new(), ConformalRows::default());
         rows.warnings.clone_from(&self.warnings);
-        rows.dataset.clone_from(&self.dataset);
-        rows.numbered_rows.clone_from(&self.numbered_rows);
+        rows.row_identity.clone_from(&self.row_identity);
         let mut seen = Vec::new();
         for (place, (name, values)) in self.sample_ids.iter().zip(&self.values).enumerate() {
             let row = labelled.place.get(name.as_str()).copied();
@@ -469,8 +469,7 @@ impl Observed {
         Self {
             rows: ConformalRows {
                 warnings: Vec::new(),
-                dataset: rows.dataset.clone(),
-                numbered_rows: rows.numbered_rows.clone(),
+                row_identity: rows.row_identity.clone(),
                 sample_ids: part(&rows.sample_ids, at),
                 predictions: part(&rows.predictions, at),
                 truth: rows.truth.as_ref().map(|cells| part(cells, at)),

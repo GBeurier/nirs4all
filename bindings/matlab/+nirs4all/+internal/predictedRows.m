@@ -17,9 +17,10 @@ end
 groups = '';
 if ~isempty(o.groups), groups = nirs4all.internal.metadataText(o.groups); end
 augmented = ''; if isfield(o, 'augmented') && ~isempty(o.augmented), augmented = nirs4all.internal.list(logical(o.augmented)); end
+identity = ''; if isfield(o, 'rowIdentity'), identity = o.rowIdentity; end
 text = nirs4all.internal.object('sample_ids', nirs4all.internal.nameList(sampleIds, 'sampleIds'), 'predictions', nirs4all.internal.matrixJSON(finite(yPred, 'yPred')), ...
     'unit_ids', named(o.unitIds, 'unitIds'), 'origin_ids', named(o.originIds, 'originIds'), ...
-    'truth', truth, 'augmented', augmented, 'groups', groups);
+    'truth', truth, 'augmented', augmented, 'groups', groups, 'row_identity', identity);
 end
 
 function text = named(ids, what)
