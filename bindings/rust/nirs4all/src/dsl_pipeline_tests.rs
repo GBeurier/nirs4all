@@ -7,6 +7,8 @@ mod augmentation;
 mod charts;
 #[path = "dsl_copied_rows_tests.rs"]
 mod copied_rows;
+#[path = "dsl_fold_words_tests.rs"]
+mod fold_words;
 #[path = "dsl_host_tests.rs"]
 mod host;
 #[path = "dsl_metadata_tests.rs"]
