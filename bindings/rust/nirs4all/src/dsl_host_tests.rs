@@ -1862,6 +1862,8 @@ fn a_source_that_nothing_reads_can_be_absent() {
     };
     let slopes = json!({"slope": ["float", 0.5, 2.0]});
     let both = json!({"slope": [1, 2], "reads": [["swir"]]});
+    let many = (1..=1001).map(f64::from).collect::<Vec<_>>();
+    let many = json!({"slope": many, "reads": [["swir"]]});
     let mut alone = complete.clone();
     alone["dataset"]["sources"].as_array_mut().unwrap().pop();
     for (steps, on_one) in [
@@ -1874,6 +1876,7 @@ fn a_source_that_nothing_reads_can_be_absent() {
         (json!([views, ask, read]), json!([views, ask, read])),
         (json!([ask, tuned(&slopes)]), json!([ask, tuned(&slopes)])),
         (json!([ask, tuned(&both)]), json!([ask, tuned(&both)])),
+        (json!([ask, tuned(&many)]), json!([ask, tuned(&many)])),
     ] {
         let model = run(steps.clone(), &some).unwrap_or_else(|e| panic!("{steps}: {e}"));
         let expected = run(on_one, &alone).unwrap();

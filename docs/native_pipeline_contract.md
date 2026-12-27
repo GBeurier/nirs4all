@@ -886,7 +886,8 @@ objects. The new rows of a prediction bring their own words.
   rows of these ones only, and the model predicts from them alone. For a search, Core asks for
   each value of a list or of at most 8 whole numbers, and for the two ends of another range, and
   the run needs the sources of all these answers. It needs every source when one answer names
-  none or is a refusal, for lists of numbers, and for more than 1000 combinations.
+  none or is a refusal, and for lists of numbers. Of more than 1000 combinations, Core asks for
+  1000 at most, and for each value of the parameters that they leave out, numbers first.
 - A source of series of different lengths (`source_kind: ragged_series`) is read by
   `n4m:utilities.ragged_summary`, as the first step of the recipe or of the list of this source. It
   gives one row for each series: the statistics of each channel, and the number of observations.
