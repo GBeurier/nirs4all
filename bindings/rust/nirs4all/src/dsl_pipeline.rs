@@ -504,6 +504,14 @@ fn write_searched(
     params: &mut BTreeMap<String, Value>,
 ) -> Result<(), String> {
     for (name, values) in searched {
+        // `verbose` beside a model is the text of a network that trains by epochs. Another
+        // model has it among its own parameters only.
+        if name == "verbose"
+            && matches!(values, DslSearchedParameter::Value(_))
+            && !method.capabilities.contains(host::WATCHED_TRAINING)
+        {
+            continue;
+        }
         if RESERVED.contains(&name) {
             return Err(format!(
                 "`{name}` is written by Core; a search cannot change it"
