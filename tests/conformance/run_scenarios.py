@@ -20,6 +20,7 @@ import nirs4all_core
 import numpy as np
 
 import nirs4all
+from nirs4all.api.core_run import record_of
 
 HOST = "python"
 
@@ -226,9 +227,10 @@ def observe(plan: dict, work: Path) -> dict:
         return fold_cv(plan, work)
     if route == "host":
         return host_run(plan, work)
-    data_text = Path(plan["data"]).read_text()
+    files = plan.get("dataset_files")
+    data_text = json.dumps(record_of(files)) if files else Path(plan["data"]).read_text()
     operands = json.loads(Path(plan["operands"]).read_text()) if plan.get("operands") else None
-    observation = {"status": "ok", "message": "", "fit": None, "replay": None}
+    observation = {"status": "ok", "message": "", "fit": None, "replay": None, **({"dataset": json.loads(data_text)} if files else {})}
     query = json.loads(Path(plan["query"]).read_text()) if plan.get("query") else None
     if route == "portable":
         recipe = plan.get("recipe_file")
