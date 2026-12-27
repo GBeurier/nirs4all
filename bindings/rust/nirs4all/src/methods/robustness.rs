@@ -110,29 +110,6 @@ pub fn frozen_robustness_report(
     )
 }
 
-/// Present actual frozen Methods predictions with required archived calibration.
-/// This retains the strict calibrated API while frozen audits also admit no calibrator.
-pub fn calibrated_frozen_methods_points(
-    package: &PortablePredictorPackage,
-    archive_sha256: &str,
-    sample_ids: Vec<SampleId>,
-    values: Vec<Vec<f64>>,
-    inspected_descriptor: &dag_ml_core::NativePredictorDescriptorV1,
-) -> Result<Value> {
-    if package.conformal_calibration.is_none() {
-        return Err(DagMlError::RuntimeValidation(
-            "archive has no calibrator".into(),
-        ));
-    }
-    frozen_methods_points(
-        package,
-        archive_sha256,
-        sample_ids,
-        values,
-        inspected_descriptor,
-    )
-}
-
 /// Present actual callback-free Methods predictions, optionally with calibration.
 /// This is a point/interval contract, not a fabricated scheduler replay outcome.
 pub fn frozen_methods_points(

@@ -127,10 +127,6 @@ pub struct ValidatedPortableArchiveV2 {
 
 #[wasm_bindgen]
 impl ValidatedPortableArchiveV2 {
-    #[wasm_bindgen(constructor)]
-    pub fn new(archive_bytes: &[u8]) -> Result<ValidatedPortableArchiveV2, JsValue> {
-        Self::with_entrypoint(archive_bytes, None, None)
-    }
     /// Storage/strict scientific inspection supports Package3; execution is separate.
     pub fn with_entrypoint(
         archive_bytes: &[u8],
@@ -153,10 +149,6 @@ impl ValidatedPortableArchiveV2 {
     pub fn archive_sha256(&self) -> String {
         self.archive.reference().archive_sha256().to_owned()
     }
-    #[wasm_bindgen(getter)]
-    pub fn package_schema_version(&self) -> u32 {
-        self.archive.reference().schema_version()
-    }
     pub fn manifest_json(&self) -> String {
         serde_json::to_string(self.archive.manifest()).expect("validated manifest")
     }
@@ -171,12 +163,6 @@ impl ValidatedPortableArchiveV2 {
         self.archive
             .training_outcome_bytes()
             .map(|bytes| bytes.into_owned())
-            .map_err(refusal)
-    }
-    pub fn state_member_bytes(&self, artifact_id: &str) -> Result<Vec<u8>, JsValue> {
-        self.archive
-            .state_member(artifact_id)
-            .map(|bytes| bytes.to_vec())
             .map_err(refusal)
     }
     pub fn member_paths_json(&self) -> String {
@@ -196,7 +182,6 @@ impl ValidatedPortableArchiveV2 {
 pub struct ValidatedMethodsArchiveV2 {
     archive_sha256: String,
     archive_id: String,
-    package_json: String,
     model_bytes: Vec<u8>,
     artifact_id: String,
     binding_id: String,
@@ -262,10 +247,6 @@ impl ValidatedMethodsArchiveV2 {
         self.port_name.clone()
     }
 
-    pub fn package_json(&self) -> String {
-        self.package_json.clone()
-    }
-
     pub fn model_bytes(&self) -> Vec<u8> {
         self.model_bytes.clone()
     }
@@ -277,11 +258,6 @@ impl ValidatedMethodsArchiveV2 {
     #[wasm_bindgen(getter)]
     pub fn abi_min_minor(&self) -> u32 {
         self.abi_min_minor
-    }
-
-    #[wasm_bindgen(getter)]
-    pub fn format_version(&self) -> u32 {
-        self.format_version
     }
 
     /// Bind authoritative Methods/WASM inspection fields to the inventoried
@@ -423,11 +399,6 @@ fn project_native_archive(
             "Package3 WASM execution is unsupported; storage and inspection remain available",
         );
     }
-    let package_bytes = archive
-        .portable_predictor_package()
-        .map_err(|error| error.to_string())?;
-    let package_json = String::from_utf8(package_bytes.into_owned())
-        .map_err(|_| "portable predictor package is not UTF-8".to_owned())?;
     let package = archive
         .predictor_package()
         .map_err(|error| error.to_string())?;
@@ -541,7 +512,6 @@ fn project_native_archive(
     Ok(ValidatedMethodsArchiveV2 {
         archive_sha256: archive.reference().archive_sha256().to_owned(),
         archive_id: archive.reference().archive_id().to_owned(),
-        package_json,
         model_bytes: model_bytes.to_vec(),
         artifact_id: artifact.id.as_str().to_owned(),
         binding_id: output.binding_id.clone(),
@@ -562,42 +532,6 @@ fn refuse<T>(detail: &str) -> Result<T, String> {
 #[cfg(test)]
 mod native_transport_tests {
     #[test]
-    fn exact_byte_writers_and_static_readers_match_the_facade_contract() {
-        let outcome = include_bytes!(
-            "../../rust/nirs4all/tests/fixtures/native_package_transport_v1/training_outcome.json"
-        );
-        let package = include_bytes!(
-            "../../rust/nirs4all/tests/fixtures/native_package_transport_v1/predictor_package.json"
-        );
-        let bytes =
-            super::write_native_predictor_package_bytes("wasm:byte-api", outcome, package, None)
-                .unwrap();
-        let reader = super::ValidatedPortableArchiveV2::with_entrypoint(
-            &bytes,
-            Some("predict-external".into()),
-            None,
-        )
-        .unwrap();
-        assert_eq!(reader.package_bytes().as_slice(), package.as_slice());
-        assert_eq!(
-            reader.training_outcome_bytes().unwrap().as_slice(),
-            outcome.as_slice()
-        );
-        let view: serde_json::Value = serde_json::from_str(&reader.view_json()).unwrap();
-        assert_eq!(view["package_schema_version"], 2);
-        assert_eq!(view["schema_version"], 1);
-        let child = include_bytes!(
-            "../../rust/nirs4all/tests/fixtures/native_package_transport_v1/child_refit_v3.json"
-        );
-        let bytes =
-            super::write_native_refit_package_bytes("wasm:child-byte-api", child, None).unwrap();
-        let reader =
-            super::ValidatedPortableArchiveV2::with_entrypoint(&bytes, None, None).unwrap();
-        assert_eq!(reader.package_bytes().as_slice(), child.as_slice());
-        assert_eq!(reader.package_schema_version(), 3);
-    }
-
-    #[test]
     fn package_three_remains_inspectable_with_explicit_execution_refusal() {
         let bytes = include_bytes!(
             "../../rust/nirs4all/tests/fixtures/native_package_transport_v1/child_refit_v3.json"
@@ -609,9 +543,18 @@ mod native_transport_tests {
             super::memory(None),
         )
         .unwrap();
-        let loaded = super::n4a_native_package::read_native_package(&container, None).unwrap();
-        assert_eq!(loaded.portable_refit_package().unwrap(), bytes);
-        let error = super::project_native_archive(&loaded).err().unwrap();
+        let reader = super::ValidatedPortableArchiveV2::with_entrypoint(
+            container.archive_bytes(),
+            None,
+            None,
+        )
+        .unwrap();
+        let view: serde_json::Value = serde_json::from_str(&reader.view_json()).unwrap();
+        assert_eq!(view["package_schema_version"], 3);
+        assert_eq!(reader.package_bytes().unwrap(), bytes.as_slice());
+        let error = super::project_native_archive(&reader.archive)
+            .err()
+            .unwrap();
         assert!(
             error.contains("Package3 WASM execution is unsupported"),
             "{error}"
@@ -633,18 +576,30 @@ mod native_transport_tests {
             super::memory(None),
         )
         .unwrap();
-        let loaded = super::n4a_native_package::read_native_package(&container, None).unwrap();
-        assert_eq!(loaded.portable_predictor_package().unwrap(), package);
-        assert_eq!(loaded.methods_requirements()[0].abi_min_minor, 14);
-        for state in loaded.closure().state_members() {
+        let reader = super::ValidatedPortableArchiveV2::with_entrypoint(
+            container.archive_bytes(),
+            Some("predict-external".into()),
+            None,
+        )
+        .unwrap();
+        let view: serde_json::Value = serde_json::from_str(&reader.view_json()).unwrap();
+        assert_eq!(view["schema_version"], 1);
+        assert_eq!(view["package_schema_version"], 2);
+        assert_eq!(reader.package_bytes().unwrap(), package.as_slice());
+        assert_eq!(reader.training_outcome_bytes().unwrap(), outcome.as_slice());
+        assert_eq!(reader.archive.methods_requirements()[0].abi_min_minor, 14);
+        for state in reader.archive.closure().state_members() {
             assert_eq!(
-                loaded.state_member(state.artifact_id.as_str()).unwrap(),
+                reader
+                    .archive
+                    .state_member(state.artifact_id.as_str())
+                    .unwrap(),
                 container.member(&state.member_path).unwrap().bytes
             );
         }
         // The existing bounded PLS execution adapter still refuses other
         // numerical families; their portable storage has already succeeded.
-        assert!(super::project_native_archive(&loaded).is_err());
+        assert!(super::project_native_archive(&reader.archive).is_err());
     }
 
     #[test]

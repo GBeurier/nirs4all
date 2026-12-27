@@ -113,7 +113,6 @@ CORE_FACADE_EXPORTS: tuple[str, ...] = (
     "open_native_package",
     "read_archive_v2_payloads",
     "read_archive_v3_view",
-    "read_native_package_view",
     "read_portable_predictor_package_v2",
     "read_portable_refit_package_v3",
     "replay_methods_archive_v2",

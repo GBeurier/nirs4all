@@ -91,7 +91,10 @@ produce and retrain views) has exactly three keys: `manifest`, `receipt` and
 `training`. Native actions stay RAM-materialized and accept the same
 `memory_budget_bytes=`.
 
-## Archive V3 host view
+## Inspect a native package
+
+Use `open_native_package(path).view()` to inspect the selected package.
+For an experiment, pass `experiment.model_archive` to `predict_methods_archive_v2_matrix` for matrix predictions.
 
 `nirs4all_core.read_archive_v3_view(path)` invokes the Rust Archive V3 reader
 and returns validated replay references and N4MM inventory. It does not parse

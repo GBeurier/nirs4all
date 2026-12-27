@@ -161,31 +161,6 @@ class Experiment:
             json.dump(payload, output, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
         return target
 
-    def predict_methods_matrix(
-        self,
-        sample_ids: list[str],
-        x: list[list[float]],
-        expected_target_names: list[str],
-        *,
-        methods_library_path: str | Path,
-        methods_library_sha256: str,
-        request_id: str,
-        outcome_id: str,
-        run_id: str,
-    ) -> dict[str, Any]:
-        """Reload the selected native Methods model through Core's closed replay."""
-        archive = self.model_archive
-        if archive is None:
-            raise ValueError("experiment has no portable model archive")
-        from ._archive import predict_methods_archive_v2_matrix
-
-        return predict_methods_archive_v2_matrix(
-            archive, sample_ids, x, expected_target_names,
-            methods_library_path=methods_library_path,
-            methods_library_sha256=methods_library_sha256,
-            request_id=request_id, outcome_id=outcome_id, run_id=run_id,
-        )
-
 
 def save_experiment(
     native_results_dir: str | Path,

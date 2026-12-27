@@ -38,7 +38,6 @@ use nirs4all::n4a_owner_portable::{n4a_container_view, n4a_view_json};
 use nirs4all::{
     inspect_methods_archive_v2_predictors,
     predict_methods_archive_v2_matrix_json as core_predict_methods_archive_v2_matrix_json,
-    predict_tuning_archive_v2_matrix_json as core_predict_tuning_archive_v2_matrix_json,
     replay_methods_archive_v2_conformal_presentation_v1_loaded_json as core_replay_methods_archive_v2_conformal_presentation_v1_json,
     replay_methods_archive_v2_conformal_presentation_v2_loaded_json as core_replay_methods_archive_v2_conformal_presentation_v2_json,
     replay_methods_archive_v2_loaded_json as core_replay_methods_archive_v2_json,
@@ -521,20 +520,6 @@ fn open_native_package(
     native_package_for_operation(py, path, entrypoint, operation, memory_budget_bytes)
 }
 
-#[pyfunction]
-#[pyo3(signature = (path, *, entrypoint=None, operation="predict-external", memory_budget_bytes=None))]
-fn read_native_package_view<'py>(
-    py: Python<'py>,
-    path: &Bound<'_, PyAny>,
-    entrypoint: Option<&str>,
-    operation: &str,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let handle =
-        native_package_for_operation(py, path, entrypoint, operation, memory_budget_bytes)?;
-    native_view(py, &handle.state.archive)
-}
-
 fn native_file_input(
     py: Python<'_>,
     path: &Bound<'_, PyAny>,
@@ -703,21 +688,6 @@ fn predict_methods_archive_v2_matrix_json(
     let archive = native_package_input(py, path, entrypoint, memory_budget_bytes)?;
     let input_json = input_json.to_owned();
     py.detach(move || core_predict_methods_archive_v2_matrix_json(&archive, &input_json))
-        .map_err(replay_error)
-}
-
-#[pyfunction]
-#[pyo3(signature = (path, input_json, *, entrypoint=None, memory_budget_bytes=None))]
-fn predict_tuning_archive_v2_matrix_json(
-    py: Python<'_>,
-    path: &Bound<'_, PyAny>,
-    input_json: &str,
-    entrypoint: Option<&str>,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<String> {
-    let archive = native_package_input(py, path, entrypoint, memory_budget_bytes)?;
-    let input_json = input_json.to_owned();
-    py.detach(move || core_predict_tuning_archive_v2_matrix_json(&archive, &input_json))
         .map_err(replay_error)
 }
 
@@ -1827,7 +1797,6 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<N4aFileHandle>()?;
     module.add_class::<NativePackageHandle>()?;
     module.add_function(wrap_pyfunction!(open_native_package, module)?)?;
-    module.add_function(wrap_pyfunction!(read_native_package_view, module)?)?;
     module.add_class::<N4aMemberStream>()?;
     module.add_function(wrap_pyfunction!(open_n4a_container, module)?)?;
     module.add_function(wrap_pyfunction!(write_n4a_container, module)?)?;
@@ -1844,10 +1813,6 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(write_native_predictor_package, module)?)?;
     module.add_function(wrap_pyfunction!(write_native_refit_package, module)?)?;
     module.add_function(wrap_pyfunction!(write_calibrated_native_package, module)?)?;
-    module.add_function(wrap_pyfunction!(
-        predict_tuning_archive_v2_matrix_json,
-        module
-    )?)?;
     module.add_function(wrap_pyfunction!(
         inspect_methods_archive_v2_predictors_json,
         module

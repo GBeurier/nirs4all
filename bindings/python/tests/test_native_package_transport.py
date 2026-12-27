@@ -44,13 +44,13 @@ class NativePackageTransportTests(unittest.TestCase):
             self.assertEqual(retained.package_bytes(), package)
             self.assertEqual(retained.training_outcome_bytes(), outcome)
             self.assertEqual(retained.payloads()["package"], package)
-            self.assertEqual(_native.read_native_package_view(path), retained.view())
+            self.assertEqual(_native.open_native_package(path).view(), retained.view())
             with self.assertRaises(ValueError):
                 _native.open_native_package(retained, operation="calibrate-external")
             with self.assertRaises(ValueError):
                 _native.read_portable_predictor_package_v2(calibration)
             with self.assertRaises(ValueError):
-                _native.read_native_package_view(retained, entrypoint="other-entry")
+                _native.open_native_package(retained, entrypoint="other-entry")
             with self.assertRaises(ValueError):
                 _native.read_portable_predictor_package_v2(retained, memory_budget_bytes=0)
             refused = Path(directory) / "refused-calibration.n4a"
@@ -65,8 +65,8 @@ class NativePackageTransportTests(unittest.TestCase):
             self.assertEqual(reused.package_bytes(), package)
             self.assertEqual(_native.read_portable_predictor_package_v2(reused), package)
             self.assertEqual(_native.read_archive_v2_payloads(reused), retained.payloads())
-            self.assertEqual(_native.read_native_package_view(reused), retained.view())
-            self.assertEqual(_native.read_native_package_view(calibration, operation="calibrate-external"), calibration.view())
+            self.assertEqual(reused.view(), retained.view())
+            self.assertEqual(_native.open_native_package(calibration, operation="calibrate-external").view(), calibration.view())
 
     def test_exact_package_bytes_shared_file_receipt_and_budget(self) -> None:
         outcome = (FIXTURES / "training_outcome.json").read_bytes()

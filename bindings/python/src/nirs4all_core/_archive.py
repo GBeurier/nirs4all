@@ -79,23 +79,6 @@ def open_native_package(
     return opener(_input(path), operation=operation, **_selection(entrypoint, memory_budget_bytes))
 
 
-def read_native_package_view(
-    path: Any,
-    *,
-    entrypoint: str | None = None,
-    operation: str = "predict-external",
-    memory_budget_bytes: int | None = None,
-) -> dict[str, Any]:
-    """Return the retained handle's native view (``package_schema_version`` 2 or 3)."""
-    package = open_native_package(
-        path, entrypoint=entrypoint, operation=operation, memory_budget_bytes=memory_budget_bytes
-    )
-    view = package.view()
-    if not isinstance(view, dict):  # pragma: no cover - native bridge contract guard
-        raise RuntimeError("native package view did not return a mapping")
-    return view
-
-
 def read_archive_v2_payloads(
     path: Any, *, entrypoint: str | None = None, memory_budget_bytes: int | None = None
 ) -> dict[str, Any]:

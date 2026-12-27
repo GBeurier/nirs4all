@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+- Use `n4a-inspect` and `n4a-read` in place of `inspect` and `read-member`, and `results-read` for run directories. Replay verified packages with the loaded replay functions. In Python, use `open_native_package(path).view()` for the package view and `predict_methods_archive_v2_matrix(experiment.model_archive, ...)` for matrix predictions.
+- In R and Node.js, `role-apply` returns the class labels stored by a Python classifier.
 - Octave and Node.js controllers can split rows, filter them and make training copies. They receive row metadata and the spectral axis.
   Recipes can also name Octave functions and classes, JavaScript functions and models of ml.js.
 - Workspace predictions and each target of a multimodal prediction now say which rows were numbered, so calibration can tell them from named samples.
@@ -13,7 +15,7 @@
 - A name given after a matrix prediction counts as a name in calibration, even when it is `predict:3`.
 - An `exclude` on metadata leaves the rows of `score_data` and `calibration_data` intact.
 
-- Model files and workspaces of earlier versions are refused. Train again or predict with the version that wrote the file.
+- Model files and workspaces of earlier versions are refused, including native models from 1.10. Train again or predict with the version that wrote the file.
 - The shared scenarios now check residual models and grouped topology searches in all five SDKs, and repeated
   cross-validation and aggregation of scans from arrays in Rust.
 

@@ -146,7 +146,8 @@ pub enum RoleTarget {
 }
 
 /// One entry of a classifier label table (`class_names`, index = class id).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(untagged)]
 pub enum ClassLabel {
     Name(String),
     /// A finite number.
@@ -177,13 +178,6 @@ impl ClassLabel {
             other => Err(format!(
                 "class label {other} is not a string or a finite number"
             )),
-        }
-    }
-
-    fn to_json(&self) -> Value {
-        match self {
-            Self::Name(name) => json!(name),
-            Self::Number(number) => json!(number),
         }
     }
 }
@@ -599,7 +593,7 @@ impl N4mRolePipeline {
             })
             .collect();
         if let (Some(names), Some(state)) = (&self.class_names, states.last_mut()) {
-            state["class_names"] = names.iter().map(ClassLabel::to_json).collect();
+            state["class_names"] = json!(names);
         }
         let mut document = json!({
             "schema": N4M_TRAINED_PIPELINE_SCHEMA,

@@ -1339,18 +1339,10 @@ mod operand_tests {
         let query = json!({"model":named,"sample_ids":["q1","q0"],"x":[x[9],x[0]]});
         let rows = read_rows(&query, "test", &[], None).unwrap();
         let mut model = FittedPipeline::open(&named, Path::new(&library), "names").unwrap();
-        let replay = json!(model.replay(rows, "names").unwrap());
-        assert_eq!(replay["outputs"], answer["outputs"]);
-        let relations = json!({"records":[{"observation_id":"o0","sample_id":"q0"}]});
-        let truth = json!({"sample_ids":["q1","q0"],"target_names":["target"],
-            "values":[[0.0],[1.0]],"validity_masks":[[true],[true]]});
-        let refusal = crate::conformal_json::calibrate_workflow_replay_json(
-            &json!(crate::run_states::outcome(&named).unwrap()).to_string(),
-            &replay.to_string(),
-            &relations.to_string(),
-            &truth.to_string(),
-            "[0.9]",
-            "error",
+        let replay = model.replay(rows, "names").unwrap();
+        assert_eq!(json!(replay.outputs), answer["outputs"]);
+        let refusal = crate::n4a_owner_portable::io_package_provider::refuse_text_classes(
+            &replay.outputs[0].binding,
         );
         assert_eq!(
             refusal.unwrap_err(),

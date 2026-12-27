@@ -763,3 +763,13 @@ pub fn write_calibrated_native_package_file(
         package_version: 2,
     })
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn missing_packages_are_refused_before_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("missing.n4a");
+    for load in [load_native_predictor_package, load_native_refit_package] {
+        assert!(matches!(load(&path), Err(N4aError::Physical(_))));
+    }
+}

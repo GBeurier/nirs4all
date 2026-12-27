@@ -11,7 +11,6 @@ use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::archive_view::native_package_view as archive_v2_view;
 use crate::n4a::{parse_n4a_manifest, N4aMemoryBudget, OwnedN4a};
@@ -29,9 +28,8 @@ use crate::pipeline_robustness::{
     robustness_datasets, robustness_pipeline, robustness_predictions,
 };
 use crate::{
-    preflight_methods_archive_v2_library, replay_methods_archive_v2_loaded_json,
-    replay_methods_archive_v3_loaded_json, run_dense_regression_workflow,
-    DenseRegressionPreprocessing, DenseRegressionWorkflowRequest, MethodsArchiveReplayJsonRequest,
+    preflight_methods_archive_v2_library, run_dense_regression_workflow,
+    DenseRegressionPreprocessing, DenseRegressionWorkflowRequest,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -61,88 +59,6 @@ fn options(
         .or_else(|| datasets::options(&command))
     {
         return named_values(command, allowed, args);
-    }
-    if !matches!(
-        command.as_str(),
-        "inspect"
-            | "read-member"
-            | "replay-process"
-            | "replay-methods"
-            | "dataset-normalize"
-            | "dataset-content"
-            | "dataset-compatible-schemas"
-            | "dataset-u07-sources"
-            | "multimodal-replay-inputs"
-            | "multimodal-predictor-check"
-            | "native-multimodal-run"
-            | "native-multimodal-load"
-            | "native-multimodal-predict"
-            | "native-multimodal-export"
-            | "pipeline-retrain"
-            | "native-multimodal-retrain"
-            | "portable-pipeline-expand"
-            | "portable-pipeline-plan"
-            | "portable-pipeline-run"
-            | "pipeline-run"
-            | "pipeline-export"
-            | "pipeline-load"
-            | "pipeline-save"
-            | "results-read"
-            | "pipeline-predict"
-            | "conformal-pipeline"
-            | "robustness-pipeline"
-            | "robustness-predictions"
-            | "robustness-datasets"
-            | "pipeline-explain"
-            | "training-columns"
-            | "scoring-targets"
-            | "pipeline-trained-on"
-            | "pipeline-columns"
-            | "transfer-choice"
-            | "workflow-run"
-            | "workflow-predict"
-            | "workflow-load"
-            | "training-result-view"
-            | "procedure-results-content-types"
-            | "procedure-charts-run"
-            | "numerical-procedure-run"
-            | "role-fit"
-            | "role-select"
-            | "role-apply"
-            | "methods-manifest"
-            | "stack-export-affine"
-            | "workspace"
-            | "workspace-capabilities"
-            | "runtime-bind-training"
-            | "runtime-inventory"
-            | "runtime-restore"
-            | "runtime-resolve-r"
-            | "runtime-resolve-python"
-            | "runtime-prepare-python"
-            | "runtime-prepare-r"
-            | "chart"
-            | "experiment-open"
-            | "experiment-save"
-            | "publish-directory"
-            | "generate"
-            | "recipe-expand"
-            | "recipe-keywords"
-            | "tuning-run"
-            | "tuning-load"
-            | "conformal-calibrate"
-            | "conformal-predict"
-            | "conformal-load"
-            | "conformal-metrics"
-            | "conformal-predictions"
-            | "robustness"
-            | "n4a-inspect"
-            | "n4a-write"
-            | "n4a-read"
-            | "n4a-produce"
-            | "n4a-predict"
-            | "n4a-retrain"
-    ) {
-        return Err(format!("unknown archive command: {command}; `help` lists them").into());
     }
     let allowed: &[&str] = match command.as_str() {
         "dataset-normalize"
@@ -180,7 +96,7 @@ fn options(
         "results-read" => &["input", "output"],
         "experiment-save" => &["input", "destination", "archive", "output"],
         "publish-directory" => &["input", "destination", "output"],
-        "workflow-load" | "training-result-view" => &["archive", "output"],
+        "workflow-load" => &["archive", "output"],
         "procedure-results-content-types" | "workspace-capabilities" => &["output"],
         "stack-export-affine"
         | "numerical-procedure-run"
@@ -366,33 +282,7 @@ fn options(
             "output",
             "memory-budget-bytes",
         ],
-        "inspect" => &["archive", "output"],
-        "read-member" => &["archive", "member", "output", "expected-archive-sha256"],
-        "replay-methods" => &[
-            "archive",
-            "expected-archive-sha256",
-            "request",
-            "envelopes",
-            "methods-inputs",
-            "methods-library",
-            "methods-library-sha256",
-            "output",
-            "outcome-id",
-            "run-id",
-        ],
-        _ => &[
-            "archive",
-            "expected-archive-sha256",
-            "dag-cli",
-            "request",
-            "envelopes",
-            "trusted-controllers",
-            "adapter",
-            "output",
-            "outcome-id",
-            "run-id",
-            "process-timeout-ms",
-        ],
+        _ => return Err(format!("unknown archive command: {command}; `help` lists them").into()),
     };
     named_values(command, allowed, args)
 }
@@ -416,12 +306,7 @@ fn named_values(
         })?;
         let native_options = matches!(
             command.as_str(),
-            "inspect"
-                | "read-member"
-                | "replay-methods"
-                | "replay-process"
-                | "workflow-load"
-                | "training-result-view"
+            "workflow-load"
                 | "workflow-predict"
                 | "conformal-predict"
                 | "conformal-load"
@@ -489,23 +374,6 @@ fn required<'a>(values: &'a BTreeMap<String, OsString>, key: &str) -> Result<&'a
     values
         .get(key)
         .ok_or_else(|| format!("missing --{key}").into())
-}
-
-fn validated_view(archive: &LoadedNativePackage) -> Result<Value> {
-    Ok(archive.view())
-}
-
-fn ensure_archive_identity(view: &Value, expected: &OsString) -> Result<()> {
-    let expected = expected.to_str().ok_or("archive SHA must be UTF-8")?;
-    if expected.len() != 64
-        || !expected
-            .bytes()
-            .all(|value| value.is_ascii_hexdigit() && !value.is_ascii_uppercase())
-        || view.get("archive_sha256").and_then(Value::as_str) != Some(expected)
-    {
-        return Err("archive bytes changed or expected archive SHA is invalid".into());
-    }
-    Ok(())
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -781,42 +649,6 @@ fn selected_native_archive(
     Ok(archive)
 }
 
-fn replay_methods(
-    archive: &LoadedNativePackage,
-    _view: &Value,
-    values: &BTreeMap<String, OsString>,
-) -> Result<()> {
-    let library = Path::new(required(values, "methods-library")?).to_path_buf();
-    let library_sha = required(values, "methods-library-sha256")?
-        .to_str()
-        .ok_or("Methods library SHA must be UTF-8")?;
-    // This existing native preflight pins an exact private library snapshot and
-    // checks the Methods ABI. No model state or fit is created by this bridge.
-    preflight_methods_archive_v2_library(&library, library_sha)?;
-    let input = MethodsArchiveReplayJsonRequest {
-        request_json: read_json_transport(Path::new(required(values, "request")?))?,
-        data_envelopes_json: read_json_transport(Path::new(required(values, "envelopes")?))?,
-        methods_inputs_json: read_json_transport(Path::new(required(values, "methods-inputs")?))?,
-        methods_library_path: library,
-        outcome_id: required(values, "outcome-id")?
-            .to_str()
-            .ok_or("outcome ID must be UTF-8")?
-            .to_owned(),
-        run_id: required(values, "run-id")?
-            .to_str()
-            .ok_or("run ID must be UTF-8")?
-            .to_owned(),
-        warnings_json: "[]".to_owned(),
-        diagnostics_json: "{}".to_owned(),
-    };
-    let outcome = if archive.reference().schema_version() == 2 {
-        replay_methods_archive_v2_loaded_json(archive, input)?
-    } else {
-        replay_methods_archive_v3_loaded_json(archive, input)?
-    };
-    write_new(Path::new(required(values, "output")?), outcome.as_bytes())
-}
-
 // Host decoders can collapse singleton dimensions. Validate the original
 // N4MF wire shape before decoding in the host or invoking a state codec.
 fn check_multimodal_predictor(input: &str) -> Result<()> {
@@ -1008,7 +840,6 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         };
         return emit_json(values, &result);
     }
-    // Canonical V1 containers are routed before every legacy archive loader.
     if command.starts_with("n4a-") {
         return n4a_command(command, values);
     }
@@ -1019,9 +850,6 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         emit_json(values, &json!({"published": target}))?;
         crate::publish_directory_noreplace(source, target)?;
         return Ok(());
-    }
-    if command == "training-result-view" {
-        return training_result_view(values);
     }
     if command == "stack-export-affine" {
         let model =
@@ -1474,77 +1302,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         }
         return Ok(());
     }
-    // Container dispatch, size limits, closure and raw hashes are validated by
-    // the owning Core loader before any host process or member output exists.
-    let archive = open_native_package(
-        Path::new(required(values, "archive")?),
-        selected_native_entry(values)?,
-        memory_budget(values)?,
-    )?;
-    let view = validated_view(&archive)?;
-    if command == "inspect" {
-        let manifest = archive.manifest();
-        let output = serde_json::to_vec_pretty(&json!({
-            "schema_version": 1, "archive": view, "manifest": manifest,
-        }))?;
-        if let Some(path) = values.get("output") {
-            write_new(Path::new(path), &output)?;
-        } else {
-            std::io::stdout().write_all(&output)?;
-        }
-        return Ok(());
-    }
-    ensure_archive_identity(&view, required(values, "expected-archive-sha256")?)?;
-    if command == "replay-methods" {
-        return replay_methods(&archive, &view, values);
-    }
-    if command == "read-member" {
-        let member = required(values, "member")?
-            .to_str()
-            .ok_or("member path must be UTF-8")?;
-        let bytes = archive.member(member)?;
-        return write_new(Path::new(required(values, "output")?), bytes);
-    }
-    let (native_command, package) = if archive.reference().schema_version() == 2 {
-        (
-            "run-process-loaded-predictor-replay",
-            archive.portable_predictor_package()?,
-        )
-    } else {
-        (
-            "run-process-loaded-refit-replay",
-            archive.portable_refit_package()?,
-        )
-    };
-    // These are transport files, not an alternate persisted package: preserve
-    // the exact signed content, and remove them on success and on every refusal.
-    let temporary = tempfile::tempdir()?;
-    let package_path = temporary.path().join("package.json");
-    write_new(&package_path, &package)?;
-    let mut process = Command::new(required(values, "dag-cli")?);
-    process
-        .arg(native_command)
-        .arg("--package")
-        .arg(&package_path);
-    for key in [
-        "request",
-        "envelopes",
-        "trusted-controllers",
-        "adapter",
-        "output",
-        "outcome-id",
-        "run-id",
-    ] {
-        process.arg(format!("--{key}")).arg(required(values, key)?);
-    }
-    if let Some(timeout) = values.get("process-timeout-ms") {
-        process.arg("--process-timeout-ms").arg(timeout);
-    }
-    let status = process.status()?;
-    if !status.success() {
-        return Err(format!("native DAG-ML replay refused: {status}").into());
-    }
-    Ok(())
+    unreachable!("all commands admitted by options have a handler")
 }
 
 fn procedure_charts_run(values: &BTreeMap<String, OsString>) -> Result<()> {
@@ -1762,41 +1520,6 @@ fn feature_numeric_storage(
             _ => None,
         })
         .ok_or_else(|| "IO dataset package has no feature matrix for the trained source".into())
-}
-
-fn training_result_view(values: &BTreeMap<String, OsString>) -> Result<()> {
-    let path = Path::new(required(values, "archive")?);
-    let archive = selected_native_archive(path, values)?;
-    let package = archive.predictor_package()?.clone();
-    let outcome = archive.training_outcome()?.clone();
-    if outcome.outcome_fingerprint != package.training_outcome.outcome_fingerprint {
-        return Err("native result outcome differs from the archived predictor".into());
-    }
-    let regression = outcome.outputs.iter().all(|output| {
-        output.binding.prediction_kind == dag_ml_core::PredictionKind::RegressionPoint
-    });
-    let predictions = crate::result_projection::project_training_predictions(
-        &outcome,
-        outcome.effective_plan.id.as_str(),
-        if regression {
-            "regression"
-        } else {
-            "classification"
-        },
-    )?;
-    let mut view = json!({
-            "schema": "nirs4all.result-view.v1", "run_id": outcome.run_id,
-            "training_outcome_fingerprint": outcome.outcome_fingerprint,
-            "winner_variant_id": outcome.selected_variant_id, "score_set": outcome.score_set,
-            "predictions": predictions, "model_archive": std::fs::canonicalize(path)?,
-            "validation_level": "native_model_projection", "label_provenance": "transport_only",
-    });
-    // The class numbers of the rows are positions in this list.
-    let classes = &package.output_bindings[0].class_labels;
-    if classes.iter().any(|names| !names.is_empty()) {
-        view["class_labels"] = crate::pipeline_workflow::listed_classes(classes);
-    }
-    emit_json(values, &view)
 }
 
 fn workflow_run(values: &BTreeMap<String, OsString>) -> Result<()> {
@@ -2191,17 +1914,17 @@ fn open_canonical_archive(
     )?)
 }
 
-fn require_expected_sha(container: &N4aFile, expected: &OsString) -> Result<()> {
-    ensure_archive_identity(
-        &json!({"archive_sha256": container.receipt().container_sha256}),
-        expected,
-    )
+fn require_expected_sha(actual: &str, expected: &OsString) -> Result<()> {
+    if expected.to_str() != Some(actual) {
+        return Err("archive bytes changed or expected archive SHA is invalid".into());
+    }
+    Ok(())
 }
 
 fn n4a_inspect(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> Result<()> {
     let container = open_canonical_archive(values, budget)?;
     if let Some(expected) = values.get("expected-archive-sha256") {
-        require_expected_sha(&container, expected)?;
+        require_expected_sha(&container.receipt().container_sha256, expected)?;
     }
     // The shared owner-neutral view loads no Methods runtime and grants no operation.
     let mut report = n4a_container_view(&container);
@@ -2241,7 +1964,7 @@ fn n4a_write(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> Re
         let base = base
             .as_ref()
             .ok_or("--expected-archive-sha256 requires --archive")?;
-        require_expected_sha(base, expected)?;
+        require_expected_sha(&base.receipt().container_sha256, expected)?;
     }
     let manifest_bytes =
         read_budgeted(Path::new(required(values, "manifest")?), budget, "manifest")?;
@@ -2308,7 +2031,7 @@ fn n4a_read(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> Res
     disjoint_outputs(&directory, &output)?;
     let container = open_canonical_archive(values, budget)?;
     if let Some(expected) = values.get("expected-archive-sha256") {
-        require_expected_sha(&container, expected)?;
+        require_expected_sha(&container.receipt().container_sha256, expected)?;
     }
     let (selection, selected): (Value, Vec<&str>) = if values.contains_key("member") {
         let path = text_option(values, "member")?;
@@ -2579,7 +2302,10 @@ fn aligned_prediction(
 
 fn n4a_predict(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> Result<()> {
     let file = open_canonical_archive(values, budget)?;
-    require_expected_sha(&file, required(values, "expected-archive-sha256")?)?;
+    require_expected_sha(
+        &file.receipt().container_sha256,
+        required(values, "expected-archive-sha256")?,
+    )?;
     // Owner actions take memory: this one read verifies the bytes it returns.
     let container = file.into_owned(budget)?;
     let external = values
@@ -2646,7 +2372,10 @@ fn n4a_retrain(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> 
     publication.insert("archive".into(), required(values, "destination")?.clone());
     let destinations = training_destinations(&publication)?;
     let file = open_canonical_archive(values, budget)?;
-    require_expected_sha(&file, required(values, "expected-archive-sha256")?)?;
+    require_expected_sha(
+        &file.receipt().container_sha256,
+        required(values, "expected-archive-sha256")?,
+    )?;
     let source = file.into_owned(budget)?;
     let record = read_budgeted(Path::new(required(values, "input")?), budget, "record")?;
     let run_id = text_option(values, "run-id")?;
@@ -3119,20 +2848,6 @@ mod tests {
         assert_eq!(std::fs::read(archive).unwrap(), b"complete archive");
     }
 
-    #[test]
-    fn strict_transport_options_do_not_accept_fit_or_arbitrary_passthrough() {
-        for args in [
-            vec!["replay-process", "--phase", "REFIT"],
-            vec!["replay-methods", "--adapter", "borrowed-controller"],
-            vec!["replay-methods", "--phase", "FIT_CV"],
-            vec!["inspect", "--archive", "a", "--archive", "b"],
-            vec!["read-member", "--output"],
-            vec!["train"],
-        ] {
-            assert!(options(args.into_iter().map(OsString::from)).is_err());
-        }
-    }
-
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn native_workspace_capabilities_need_no_workspace_or_runtime() {
@@ -3175,26 +2890,10 @@ mod tests {
     #[test]
     fn archive_identity_requires_exact_lowercase_raw_sha() {
         let sha = "a".repeat(64);
-        let view = json!({"archive_sha256": sha});
-        assert!(ensure_archive_identity(&view, &OsString::from("a".repeat(64))).is_ok());
+        assert!(require_expected_sha(&sha, &OsString::from("a".repeat(64))).is_ok());
         for value in ["A".repeat(64), "b".repeat(64), "a".repeat(63)] {
-            assert!(ensure_archive_identity(&view, &OsString::from(value)).is_err());
+            assert!(require_expected_sha(&sha, &OsString::from(value)).is_err());
         }
-    }
-
-    #[test]
-    fn invalid_archive_is_refused_before_any_worker_or_output() {
-        let directory = tempfile::tempdir().unwrap();
-        let archive = directory.path().join("invalid.n4a");
-        std::fs::write(&archive, b"not a Core archive").unwrap();
-        let output = directory.path().join("must-not-exist.json");
-        let mut args = BTreeMap::new();
-        args.insert("archive".to_owned(), archive.into_os_string());
-        args.insert("output".to_owned(), output.clone().into_os_string());
-        args.insert("dag-cli".to_owned(), OsString::from("must-not-spawn"));
-        assert!(execute("replay-process", &args).is_err());
-        assert!(execute("replay-methods", &args).is_err());
-        assert!(!output.exists());
     }
 
     fn strings(values: &[&str]) -> Vec<String> {
@@ -3204,6 +2903,9 @@ mod tests {
     #[test]
     fn n4a_commands_use_strict_options_and_retrain_has_no_recipe() {
         for args in [
+            vec!["train"],
+            vec!["n4a-read", "--output"],
+            vec!["n4a-predict", "--phase", "REFIT"],
             vec!["n4a-retrain", "--recipe", "recipe.json"],
             vec!["n4a-retrain", "--source-id", "spectra"],
             vec!["n4a-predict", "--phase", "FIT_CV"],
@@ -3280,6 +2982,7 @@ mod tests {
             ("output".to_owned(), output.clone().into_os_string()),
         ]);
         assert!(execute("n4a-inspect", &args).is_err());
+        assert!(execute("n4a-predict", &args).is_err());
         assert!(!output.exists());
     }
 

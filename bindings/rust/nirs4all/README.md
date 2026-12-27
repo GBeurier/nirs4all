@@ -188,7 +188,12 @@ binary64 bytes of their rows as every chart sent them to Methods.
 runs, so identical outputs on other data are never reported as a
 reproduction; the same rows in another source order reproduce.
 
-## Archive V2 native replay and conformal presentation
+## Native package replay and conformal presentation
+
+Open the file with `n4a_native_package::load_native_predictor_package` or
+`n4a_native_package::load_native_refit_package`. For a JSON request, pass the
+verified package to `replay_methods_archive_v2_loaded_json` or
+`replay_methods_archive_v3_loaded_json` respectively.
 
 `replay_methods_archive_v2()` combines an integrity-checked Archive V2 with a
 typed current-cohort request and an explicit absolute `libn4m` path. Core

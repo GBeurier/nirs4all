@@ -375,10 +375,30 @@ pub(crate) fn decode_manifest(bytes: &[u8]) -> Result<N4aManifest, N4aError> {
     let manifest: N4aManifest = serde_json::from_slice(bytes)
         .map_err(|e| invalid(&dag_ml_core::artifact_facets::name_later_version(e)))?;
     validate(&manifest)?;
-    if manifest
-        .required_features
-        .iter()
-        .any(|name| name == "nirs4all-python-host@1")
+    // The 1.10 SDK used the outcome fingerprint or a native_n4a ID. Raw DAG
+    // packages can also carry a version 2 bundle, under their own container IDs.
+    let native = manifest
+        .container_id
+        .starts_with("container:nirs4all.native_n4a.")
+        || manifest
+            .container_id
+            .strip_prefix("archive:")
+            .is_some_and(|id| {
+                manifest
+                    .artifacts
+                    .iter()
+                    .any(|a| a.kind == ArtifactKind::Run && a.identity.fingerprint == id)
+            });
+    let old_bundle = |a: &N4aArtifact| {
+        a.owner == "dag-ml"
+            && a.content_type.id == dag_ml_core::artifact_facets::FACET_EXECUTION_BUNDLE
+            && a.content_type.version <= 2
+    };
+    if native && manifest.artifacts.iter().any(old_bundle)
+        || manifest
+            .required_features
+            .iter()
+            .any(|name| name == "nirs4all-python-host@1")
     {
         return Err(N4aError::UnsupportedFormat(EARLIER_MODEL.into()));
     }
@@ -1124,5 +1144,28 @@ pub struct AdmittedOperation {
 impl AdmittedOperation {
     pub fn binding(&self) -> &OperationBinding {
         &self.binding
+    }
+}
+
+#[test]
+fn refuses_earlier_native_models() {
+    // A standalone DAG package can still carry the same bundle as the old SDK.
+    let bytes = include_bytes!("../tests/parity/fixtures/n4a_v1/combined/manifest.json");
+    let mut manifest = decode_manifest(bytes).unwrap();
+    let run = manifest
+        .artifacts
+        .iter()
+        .find(|a| a.kind == ArtifactKind::Run)
+        .unwrap();
+    for id in [
+        format!("archive:{}", run.identity.fingerprint),
+        "container:nirs4all.native_n4a.example".into(),
+    ] {
+        manifest.container_id = id;
+        let bytes = serde_json::to_vec(&manifest).unwrap();
+        assert_eq!(
+            decode_manifest(&bytes),
+            Err(N4aError::UnsupportedFormat(EARLIER_MODEL.into()))
+        );
     }
 }

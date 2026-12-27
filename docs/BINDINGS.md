@@ -72,6 +72,8 @@ published by this aggregate.
   full brand-aligned aggregate facade (`import n4a`) over `nirs4all_core`.
   `nirs4all_core.__all__` advertises the complete aggregate contract, including
   execution helpers that delegate to upstream projects.
+- `open_native_package(source).view()` gives the selected package version, its
+  entry point and its archive identity. Keep the handle to reuse the verified package.
 - `read_portable_predictor_package_v2(source)` accepts a path, an `N4aFile` or
   a `NativePackage`, validates the selected native closure of the Core V1
   container in Rust and returns exact DAG-ML Package V2 bytes. It is not a Python ZIP parser, package
@@ -150,12 +152,12 @@ never deserializes a stored host payload; a refusal is a `ValueError`.
   `libn4m` path and the retained shared full-Python `nirs4all` oracle.
 - `train_dataset_package_methods_archive_v2(...)` composes one selected dense
   IO `DatasetPackage` source with DAG-ML training and Methods numerics, then
-  persists the portable Package V2 as Core Archive V2. The conformal variant
+  writes the portable Package V2 in a `.n4a` container. The conformal variant
   requires a distinct calibration package with matching target order and
   delegates interval derivation to DAG-ML. Multi-source fusion, N-D payloads,
   Python callbacks, and hidden preprocessing remain outside this route.
 - `predict_methods_archive_v2_matrix_conformal_presentation_v2(...)` and the
-  replay/load V2 functions expose validated named multi-target presentations;
+  replay function `replay_methods_archive_v2_conformal_presentation_v2(...)` expose validated named multi-target presentations.
   Core supplies archive and predictor identity but does not recalibrate.
 
 Owner-neutral storage (`n4a-container@1`): `parse_n4a_manifest`,

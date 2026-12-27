@@ -4,6 +4,9 @@
 It has the same functions as in Python, R and MATLAB. Core reads the recipe, makes the folds, chooses the best
 variant, computes the scores and writes the files. JavaScript gives it the data and runs your own models.
 
+Use `await readPortableArchiveV2(bytes)` to read a native package. Its `view.package_schema_version`
+identifies a predictor (2) or a refit (3).
+
 ## Install
 
 ```sh
