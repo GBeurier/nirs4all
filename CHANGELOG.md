@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A dataset can have sources that measured a sample another number of times. `repetitions` in the file or in
   `MultimodalDataset` says how to join the scans: `mean`, `median`, `combinations`, `columns` or `rows`. The rows of
   a sample stay in one fold and count as one. 1.10 described this in its files, and refused to run them.
+- `run` takes a dataset of nirs4all-datasets as it is: `nirs4all.run(recipe, nirs4all_datasets.get(name))`. IO reads its
+  files, joins its sources and keeps the scans of a sample together.
+
 ### Functions of 1.10 that come back
 
 - `NIRSPipeline.transform(X)` gives the rows that the model reads. The new `nirs4all.transform(model, data, "snv")`
