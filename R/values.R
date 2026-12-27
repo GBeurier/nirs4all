@@ -91,7 +91,7 @@
 
 # IDs of prediction rows: explicit, else positional within this request.
 .nirs4all_prediction_ids <- function(X, sample_ids) {
-  if (is.null(sample_ids)) return(paste0("predict:", seq_len(nrow(X))))
+  if (is.null(sample_ids)) return(NULL)  # Core names the rows.
   ids <- .nirs4all_id_strings(sample_ids, nrow(X))
   .nirs4all_check_row_names(X, ids, "X")
   ids

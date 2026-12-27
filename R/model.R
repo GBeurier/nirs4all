@@ -88,7 +88,7 @@ nirs4all_load_model <- function(path) {
   # Core finds the bands of the training data by the names that a dataset has.
   if (!is.null(colnames(X))) return(list(dataset = .nirs4all_dataset_text(list(X = X, sample_ids = ids, metadata = data$metadata))))
   metadata <- .nirs4all_columns(data$metadata)
-  list(x = .nirs4all_values(X), sample_ids = .nirs4all_quote(as.list(ids)),
+  list(x = .nirs4all_values(X), sample_ids = .nirs4all_maybe(ids, function(ids) .nirs4all_quote(as.list(ids))),
        metadata = if (length(metadata)) do.call(.nirs4all_object, lapply(metadata, .nirs4all_values)))
 }
 
@@ -99,7 +99,8 @@ nirs4all_load_model <- function(path) {
 #' @param data The new rows: a matrix, `list(X = X, sample_ids = ids, metadata = columns)`, or a dataset as in
 #'   [nirs4all_run()]. Several sources need a dataset, and give it no target. Columns with names are matched to those of
 #'   the training data, in any order. Without names they are read by position.
-#' @param sample_ids The names of the rows of a matrix. By default `predict:1`, `predict:2`...
+#' @param sample_ids The names of the rows of a matrix. By default those of the metadata column `sample_id`, or else
+#'   `predict:1`, `predict:2`..., and `s0`, `s1`... for a matrix with names of columns.
 #' @return A list: `y_pred`, a vector, or a matrix with one column for each target; `sample_ids`; `target_names`; and
 #'   for classes that have them the probabilities `y_proba`, with one column for each of `class_names`.
 #' @examples
@@ -139,7 +140,7 @@ nirs4all_predict <- function(model, data, sample_ids = NULL) {
   if (!is.null(proba) && ncol(proba) == length(classes)) colnames(proba) <- classes
   structure(list(y_pred = .nirs4all_bound(if (length(answer$labels)) answer$labels else block$values),
                  sample_ids = as.character(unlist(block$sample_ids)), target_names = as.character(unlist(block$target_names)),
-                 y_proba = proba, class_names = classes),
+                 y_proba = proba, class_names = classes, row_identity = answer$row_identity),
             class = "nirs4all_prediction", native_json = attr(answer, "native_json"))
 }
 

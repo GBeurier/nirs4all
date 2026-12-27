@@ -112,6 +112,24 @@ test_that("intervals follow the calibration, also of the predictions of another 
   expect_length(nirs4all_apply_calibration(sets, proba[1:2, ], c("x", "y"))$results[[1L]]$sets, 2L)
 })
 
+test_that("rows without names are known in their dataset, and a matrix has the names of its metadata", {
+  skip_without_core()
+  run <- quiet_run(list(list(model = ridge())), data)
+  set.seed(3)
+  X <- matrix(stats::rnorm(100L), 20L)
+  y <- as.vector(X %*% c(2, -1, 0.5, 0, 0))
+  predicted <- function(rows) suppressWarnings(nirs4all_predict(run, rows))
+  bare <- list(X = X, y = y)
+  calibration <- suppressWarnings(nirs4all_calibrate(run, bare, coverages = 0.8))
+  expect_error(nirs4all_predict_calibrated(calibration, predicted(bare)), "20 samples or units were used to calibrate")
+  others <- nirs4all_predict_calibrated(calibration, predicted(list(X = X[1:4, ] + 1, y = y[1:4])))
+  expect_length(nirs4all_conformal_metrics(others, y[1:4]), 1L)
+  named <- list(X = X[1:2, ], metadata = data.frame(sample_id = c("a", "b")))
+  expect_identical(predicted(named)$sample_ids, c("a", "b"))
+  expect_identical(predicted(c(named, list(sample_ids = c("c", "d"))))$sample_ids, c("c", "d"))
+  expect_identical(predicted(X[1:2, ])$sample_ids, c("predict:1", "predict:2"))
+})
+
 test_that("an experiment is a folder that opens with its results and its model", {
   skip_without_core()
   run <- quiet_run(list(list(model = ridge())), data)
