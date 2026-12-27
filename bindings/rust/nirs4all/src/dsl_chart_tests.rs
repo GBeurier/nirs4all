@@ -455,3 +455,98 @@ fn a_run_gives_its_diagram_its_branches_and_its_removed_rows() {
         );
     }
 }
+
+/// A target chart after a scaler has the targets that the model learns, also for the test rows.
+#[test]
+fn a_target_chart_shows_the_targets_after_the_steps_before_it() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    let y = Vec::from_iter((0..12).map(|row| 0.123 + 3.0 * row as f64));
+    data["dataset"]["y"]["values"] = json!(y);
+    for row in [2, 7] {
+        data["dataset"]["partitions"]["values"][row] = json!("test");
+        data["fold_ids"][row] = Value::Null;
+    }
+    let steps = json!(["y_chart", {"y_processing": {"class": SCALE}}, "y_chart", model()]);
+    let run_drawn = drawn(steps, &data);
+    let plain = json!([{"y_processing": {"class": SCALE}}, model()]);
+    same_training(&run_drawn, &run(plain, &data).unwrap());
+    let trained = Vec::from_iter(
+        (0..12)
+            .filter(|row| ![2, 7].contains(row))
+            .map(|row| y[row]),
+    );
+    let (mean, spread) = spread(&trained);
+    let scaled = Vec::from_iter(y.iter().map(|value| (value - mean) / spread));
+    for (chart, expected) in charts(&run_drawn).iter().zip([&y, &scaled]) {
+        let names = chart.panels[0].x.categories.as_ref().unwrap();
+        let found = names.iter().map(|name| name.parse::<f64>().unwrap());
+        let found = found.collect::<Vec<_>>();
+        assert_eq!(found.len(), 12);
+        for (found, expected) in found.iter().zip(expected) {
+            assert!((found - expected).abs() < 1e-12, "{found} {expected}");
+        }
+    }
+}
+
+/// The rows that validate have their own panel, apart from the test rows.
+#[test]
+fn a_distribution_has_the_folds_of_the_run_and_a_chart_the_copies_before_it() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    data["fold_ids"] = json!(vec![Value::Null; 12]);
+    data["dataset"]["partitions"]["values"][11] = json!("test");
+    let split = json!({"class": "n4m:splitters.kennard_stone", "params": {"test_size": 0.25}});
+    let steps = json!([{"split": split}, "spectral_distribution", model()]);
+    let run_drawn = drawn(steps, &data);
+    let folds = &run_drawn["training_outcome"]["effective_plan"]["fold_set"]["folds"];
+    let validation: Vec<String> =
+        serde_json::from_value(folds[0]["validation_sample_ids"].clone()).unwrap();
+    let chart = &charts(&run_drawn)[0];
+    let titles = chart.panels.iter().map(|panel| panel.title.as_str());
+    let count = validation.len();
+    let own = format!("spectra, fold 1 ({} train, {count} validation)", 11 - count);
+    let expected = [own.as_str(), "spectra, test rows (11 train, 1 test)"];
+    assert_eq!(titles.collect::<Vec<_>>(), expected);
+    let (ids, raw) = (ids(&data), rows(&data, 0));
+    let own = ids
+        .iter()
+        .zip(&raw)
+        .filter(|(id, _)| validation.contains(id));
+    let first = own.map(|(_, row)| row[0]).collect::<Vec<_>>();
+    let series = &chart.panels[0].series;
+    let mean = series.iter().filter_map(|series| match &series.marks {
+        Marks::Lines { y, .. } => y[0][0],
+        _ => None,
+    });
+    let mean = mean.collect::<Vec<_>>();
+    assert!((mean[1] - spread(&first).0).abs() < 1e-12, "{mean:?}");
+
+    // Between two augmentations, the copies of the first one only.
+    let copies = json!({"sample_augmentation": {"transformers": [NOISE], "count": 1}});
+    let steps = json!([
+        copies,
+        "augment_chart",
+        SCALE,
+        "augment_chart",
+        copies,
+        "augment_chart",
+        model()
+    ]);
+    let run_drawn = drawn(steps, &data);
+    let charts = charts(&run_drawn);
+    let copied = |chart: &Chart| lines(chart, 0, Some("copy")).len();
+    assert_eq!(charts.iter().map(copied).collect::<Vec<_>>(), [11, 11, 22]);
+    let before = lines(&charts[0], 0, None);
+    let (names, before): (Vec<_>, Vec<_>) = before.into_iter().unzip();
+    let trains = vec![true; names.len()];
+    check(
+        &lines(&charts[1], 0, None),
+        &names,
+        &scale(&before, &trains),
+    );
+}

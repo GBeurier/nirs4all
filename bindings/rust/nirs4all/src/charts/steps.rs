@@ -28,6 +28,27 @@ impl Rows {
             excluded: Vec::new(),
         }
     }
+
+    /// The targets of every row, where a missing one is NaN.
+    pub(crate) fn targets(&self) -> dag_ml_core::NumericMatrix {
+        let data = &self.read.as_ref().unwrap_or(&self.given)["dataset"];
+        let list = |of: &Value| of.as_array().cloned().unwrap_or_else(|| vec![of.clone()]);
+        let [rows, known] = [&data["y"], &data["target_mask"]].map(|of| list(&of["values"]));
+        let mut values = Vec::new();
+        for (row, cells) in rows.iter().enumerate() {
+            let known = known.get(row).map(list).unwrap_or_default();
+            for (column, cell) in list(cells).iter().enumerate() {
+                let hidden = known.get(column) == Some(&json!(false));
+                let cell = cell.as_f64().filter(|_| !hidden);
+                values.push(cell.unwrap_or(f64::NAN));
+            }
+        }
+        dag_ml_core::NumericMatrix {
+            rows: rows.len(),
+            cols: values.len() / rows.len().max(1),
+            values,
+        }
+    }
 }
 
 /// The charts of a run that has its final fit.
@@ -100,6 +121,9 @@ impl StepCharts<'_> {
         let excluded = excluded.filter(|(own, _)| steps.contains(own));
         let excluded = excluded.flat_map(|(_, ids)| ids).cloned();
         let excluded = excluded.collect::<BTreeSet<String>>();
+        let result = json!({"training_outcome": {"effective_plan": {
+            "fold_set": self.outcome.effective_plan.fold_set,
+        }}});
         let mut chart = if matches!(step.chart, "folds" | "targets") {
             let own = self.outcome.lineage.iter().filter(|record| {
                 place.before.contains(&record.node_id)
@@ -121,9 +145,16 @@ impl StepCharts<'_> {
                     .for_each(|change| change.removed.clear());
             }
             table.samples.changes = changes;
-            let result = json!({"training_outcome": {"effective_plan": {
-                "fold_set": self.outcome.effective_plan.fold_set,
-            }}});
+            let nodes = self.outcome.effective_plan.graph_plan.graph.nodes.iter();
+            let own = nodes.filter(|node| node.kind == NodeKind::YTransform);
+            let steps = own.filter(|node| place.before.contains(&node.id)).count();
+            if step.chart == "targets" && step.column.is_none() && steps > 0 {
+                let after = [Some(self.variant()), None];
+                let mut after = after.iter().map(|own| self.shown.targets(*own, steps));
+                table.samples.values = after.find_map(|values| values).ok_or(
+                    "it shows the targets of the final fit, and no model of this run gave them",
+                )?;
+            }
             match step.chart {
                 "folds" => data::folds(table.samples, &result),
                 _ => data::targets(table.samples, &result),
@@ -136,7 +167,7 @@ impl StepCharts<'_> {
             };
             match step.chart {
                 "spectra" => data::spectra(&tables, None, step.highlight_excluded),
-                "spectral_distribution" => data::spectral_distribution(&tables, &Value::Null),
+                "spectral_distribution" => data::spectral_distribution(&tables, &result),
                 "exclusion_chart" => data::exclusion(&tables),
                 name => data::augmentation(&tables, name == "augment_details_chart"),
             }
