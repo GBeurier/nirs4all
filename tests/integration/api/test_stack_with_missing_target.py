@@ -10,6 +10,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests._core_reads import predict_stored
 
 pytestmark = pytest.mark.sklearn
 
@@ -54,5 +55,7 @@ def test_a_stack_with_a_missing_target_is_stored(task: str, test_rows: bool, tmp
     with nirs4all.run(pipeline, _dataset(y, test_rows), workspace_path=workspace, save_charts=False, verbose=0) as result:
         assert not any(MISSING in row["sample_indices"] for row in result.predictions.filter_predictions())
         predicted = nirs4all.predict(result, X[[MISSING]]).y_pred
+        run_id = result.best["run_id"]
+    np.testing.assert_array_equal(predict_stored(workspace, run_id, X[[MISSING]]).y_pred, predicted)
     if task == "regression":
         np.testing.assert_allclose(np.ravel(predicted), _reference(), rtol=1e-4)

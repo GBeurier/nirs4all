@@ -18,8 +18,24 @@ def test_successive_models_preserve_prefix_and_captured_export(tmp_path, with_sp
     splitter = KFold(n_splits=3, shuffle=True)
     pipeline = [StandardScaler(), *([splitter] if with_split else []), Ridge(0.1), RobustScaler(), Ridge(10)]
     result = nirs4all.run(pipeline, (X, y), save_artifacts=False, results_path=tmp_path / "results")
-    expected = make_pipeline(StandardScaler(), Ridge(0.1)).fit(X, y).predict(X)  # The less penalised model wins.
-    np.testing.assert_allclose(nirs4all.predict(result.export(tmp_path / "model.n4a"), X).y_pred, expected, atol=1e-6)
+    prefixes = [["StandardScaler"], ["StandardScaler", "RobustScaler"]]
+    expected = [
+        make_pipeline(StandardScaler(), Ridge(0.1)).fit(X, y).predict(X),
+        make_pipeline(StandardScaler(), RobustScaler(), Ridge(10)).fit(X, y).predict(X),
+    ]
+    finals = result.filter(fold_id="final")
+    assert len(finals) == 2
+    memberships = []
+    for index, final in enumerate(finals):
+        rows = [row for row in result.predictions.filter_predictions() if row["model_id"] == final["model_id"]]
+        assert all([step["name"] for step in row["steps"]] == prefixes[index] for row in rows)
+        memberships.append({row["fold_id"]: tuple(row["sample_indices"]) for row in rows if row["partition"] == "val"})
+        path = result.export(tmp_path / f"model-{index}.n4a", source=final)
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(path, X).y_pred), expected[index], atol=1e-6)
+    # The splitter has no seed: both models still have the same folds.
+    assert memberships[0] == memberships[1]
+    # The less penalised model wins.
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(result.export(tmp_path / "model.n4a"), X).y_pred), expected[0], atol=1e-6)
 
 
 def test_successive_models_preserve_explicit_groups():

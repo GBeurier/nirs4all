@@ -14,6 +14,7 @@ from sklearn.svm import SVR
 
 import nirs4all
 from nirs4all.operators.models.meta import MetaModel
+from tests._core_reads import predict_stored
 
 roles = pytest.importorskip("n4m.roles")
 
@@ -78,6 +79,7 @@ def test_a_stack_predicts_from_every_place(tmp_path, name) -> None:
     row = result.predictions.filter_predictions(partition="test", fold_id="final", model_name=result.best["model_name"])[-1]
     np.testing.assert_allclose(predicted, np.ravel(row["y_pred"]), atol=1e-12)
     np.testing.assert_array_equal(np.ravel(nirs4all.predict(result.export(tmp_path / "stack.n4a"), new).y_pred), predicted)
+    np.testing.assert_array_equal(np.ravel(predict_stored(tmp_path / "workspace", result.best["run_id"], new).y_pred), predicted)
 
 
 def test_another_process_predicts_a_stored_stack(tmp_path) -> None:

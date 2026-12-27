@@ -79,6 +79,7 @@ def test_retained_stack_uses_ordered_oof_for_refit_and_never_uses_test_targets(
             test = result.predictions.filter_predictions(partition="test", fold_id="final")
             for fold, (_, indices) in enumerate(folds.split(train_x)):
                 (terminal,) = [row for row in val if row["branch_name"] is None and row["fold_id"] == f"fold{fold}"]
+                assert terminal["n_features"] == len(base_models)
                 terminal_ids = np.asarray(terminal["sample_indices"])
                 np.testing.assert_array_equal(np.sort(terminal_ids), indices)
                 np.testing.assert_array_equal(np.ravel(terminal["y_true"]), y[terminal_ids])
@@ -86,12 +87,18 @@ def test_retained_stack_uses_ordered_oof_for_refit_and_never_uses_test_targets(
                 assert terminal["val_score"] == pytest.approx(np.sqrt(np.mean(error**2)), abs=1e-5)
                 for column, index in enumerate(order):
                     (row,) = [row for row in val if row["fold_id"] == f"fold{fold}" and row["branch_name"] == branch_names[index]]
+                    assert row["n_features"] == train_x.shape[1]
                     base_ids = np.asarray(row["sample_indices"])
                     np.testing.assert_array_equal(np.sort(base_ids), indices)
                     np.testing.assert_allclose(np.ravel(row["y_pred"]), oof[base_ids, column], atol=1e-5, rtol=1e-5)
             (terminal,) = [row for row in test if row["branch_name"] is None]
+            assert terminal["n_features"] == len(base_models)
             np.testing.assert_array_equal(terminal["sample_indices"], np.arange(32, 40))
             np.testing.assert_array_equal(np.ravel(terminal["y_true"]), observed_y[32:])
+            for column, index in enumerate(order):
+                (base_final,) = [row for row in test if row["branch_name"] == branch_names[index]]
+                np.testing.assert_array_equal(base_final["sample_indices"], np.arange(32, 40))
+                np.testing.assert_allclose(np.ravel(base_final["y_pred"]), held_out[:, column], atol=1e-5, rtol=1e-5)
             archive = result.export(tmp_path / f"stack-{shift:g}.n4a")
         cv_fits = [fit for fit in meta_fits if len(fit[1]) != len(train_y)]
         assert len(cv_fits) == 3
@@ -109,8 +116,9 @@ def test_retained_stack_uses_ordered_oof_for_refit_and_never_uses_test_targets(
         with open_workspace(project) as workspace:
             (entry,) = workspace.runs()
             assert entry["model_retained"]
-            stored = [row["y_pred"] for row in workspace.query_predictions(entry["run_id"]) if row["partition"] == "test" and row["fold_id"] == "final"]
-            assert any(np.array_equal(values, terminal["y_pred"]) for values in stored)
+            (stored,) = [row for row in workspace.predictions(entry["run_id"]).filter_predictions(partition="test", fold_id="final") if row["branch_name"] is None]
+            assert stored["n_features"] == len(base_models)
+            np.testing.assert_array_equal(stored["y_pred"], terminal["y_pred"])
 
         with monkeypatch.context() as guard:
             for model_type in {Ridge, *(type(model) for model in base_models)}:

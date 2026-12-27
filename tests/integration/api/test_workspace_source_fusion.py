@@ -69,6 +69,7 @@ def test_workspace_retains_oof_and_heldout_mean_of_source_local_predictions(tmp_
         np.testing.assert_allclose(np.ravel(live.y_pred), heldout[::-1], atol=1e-5, rtol=0)
 
     cold = predict_stored(path, selected["run_id"], request)
+    assert list(cold.sample_ids) == ids
     np.testing.assert_allclose(np.ravel(live.y_pred), np.ravel(cold.y_pred), rtol=1e-12)
 
     with open_workspace(path) as workspace:

@@ -18,6 +18,7 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 
 import nirs4all
+from nirs4all.workspace import open_workspace
 from tests.fixtures.spectra import regression_dataset
 
 pytestmark = pytest.mark.methods
@@ -156,3 +157,10 @@ class TestNativePipeline:
                 order = np.argsort(row["sample_indices"])
                 np.testing.assert_array_equal(np.asarray(row["sample_indices"])[order], np.sort(ids))
                 np.testing.assert_allclose(np.ravel(row["y_pred"])[order], values[np.argsort(ids)], rtol=0, atol=1e-8)
+            live, run_id = result.predictions.filter_predictions(), result.run_id
+        with open_workspace(project) as workspace:
+            stored = workspace.predictions(run_id).filter_predictions()
+        assert len(stored) == len(live)
+        for row, kept in zip(live, stored, strict=True):
+            assert (kept["fold_id"], kept["partition"], kept["sample_ids"]) == (row["fold_id"], row["partition"], row["sample_ids"])
+            np.testing.assert_array_equal(kept["y_pred"], row["y_pred"])

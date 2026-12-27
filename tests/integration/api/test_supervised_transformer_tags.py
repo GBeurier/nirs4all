@@ -11,6 +11,7 @@ from sklearn.linear_model import Ridge, RidgeClassifier
 from sklearn.model_selection import KFold
 
 import nirs4all
+from nirs4all.workspace import open_workspace
 from tests._core_reads import predict_stored
 
 
@@ -44,8 +45,14 @@ def test_real_pipeline_passes_training_targets_to_selector(tmp_path, monkeypatch
         assert np.isfinite(np.asarray(row["y_pred"])).all()
         assert len(row["y_pred"]) == 8
         np.testing.assert_array_equal(np.asarray(row["y_pred"]).ravel(), expected)
-        sample_ids = row["sample_ids"]
+        sample_ids, run_id = row["sample_ids"], result.run_id
 
+    with open_workspace(project) as workspace:
+        restored, = workspace.predictions(run_id).filter_predictions(partition="test", fold_id="final")
+    assert restored["sample_ids"] == sample_ids
+    np.testing.assert_array_equal(restored["sample_indices"], np.arange(32, 40))
+    np.testing.assert_array_equal(np.ravel(restored["y_true"]), y[32:])
+    np.testing.assert_array_equal(np.ravel(restored["y_pred"]), expected)
     (features, labels), = [call for call in fit_calls if len(call[0]) == 32]
     np.testing.assert_array_equal(features, X[:32])
     np.testing.assert_array_equal(labels, y[:32])

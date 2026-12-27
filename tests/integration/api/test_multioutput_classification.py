@@ -11,6 +11,7 @@ from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import KFold
 from sklearn.multioutput import ClassifierChain, MultiOutputClassifier
 
+from nirs4all.workspace import open_workspace
 from tests._core_reads import predict_stored
 
 
@@ -57,8 +58,11 @@ def test_other_class_codes_train_without_a_splitter(tmp_path, monkeypatch, names
     with nirs4all.run([MultiOutputClassifier(LogisticRegression())], data, **options) as result:
         assert result.best_score == pytest.approx(score, abs=1e-12)
         result.export(archive)
-        chain_id = result.best["run_id"]
-    for replay in (nirs4all.predict(archive, x[60:]), predict_stored(tmp_path / "workspace", chain_id, x[60:])):
+        run_id = result.best["run_id"]
+    with open_workspace(tmp_path / "workspace") as workspace:
+        stored = [row["test_score"] for row in workspace.query_predictions(run_id) if row["partition"] == "test" and row["fold_id"] == "final"]
+    assert stored == pytest.approx([score], abs=1e-12)
+    for replay in (nirs4all.predict(archive, x[60:]), predict_stored(tmp_path / "workspace", run_id, x[60:])):
         np.testing.assert_array_equal(replay.y_pred, expected)
     for mode in ("full", "transfer"):
         with nirs4all.retrain(archive, data, mode=mode, verbose=0, save_charts=False) as again:
@@ -123,6 +127,8 @@ def test_a_row_without_one_of_its_classes_is_predicted_but_not_fitted_or_scored(
         result.export(tmp_path / "model.n4a")
         final, = result.predictions.filter_predictions(partition="test", fold_id="final")
         assert 52 in final["sample_indices"]
+        trained, = result.predictions.filter_predictions(partition="train", fold_id="final")
+        assert sorted(trained["sample_indices"]) == train.tolist()
         np.testing.assert_array_equal(final["y_pred"], expected[final["sample_indices"]])
     np.testing.assert_array_equal(nirs4all.predict(tmp_path / "model.n4a", data=x).y_pred, expected)
     np.testing.assert_array_equal(nirs4all.predict(final, x).y_pred, expected)
