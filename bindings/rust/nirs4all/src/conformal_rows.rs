@@ -456,8 +456,13 @@ pub(crate) fn calibrate_container<C: N4aMemberBytes>(
         "requirements": null,
     });
     let artifact = serde_json::from_value(artifact).map_err(|e| e.to_string())?;
-    manifest.artifacts.push(artifact);
-    manifest.members.push(N4aMember {
+    // Another calibration of the same model takes the place of the one of the file.
+    let artifacts = &mut manifest.artifacts;
+    artifacts.retain(|other| other.id != "conformal-calibration");
+    artifacts.push(artifact);
+    let members = &mut manifest.members;
+    members.retain(|member| member.path != CALIBRATION_MEMBER);
+    members.push(N4aMember {
         path: CALIBRATION_MEMBER.into(),
         byte_length: bytes.len() as u64,
         sha256,
