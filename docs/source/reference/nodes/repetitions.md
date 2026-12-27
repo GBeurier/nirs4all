@@ -14,6 +14,10 @@ an independent evaluation. Split the specimens before assigning rows to
 partitions. A reshape refuses any group spanning multiple partitions,
 even if the grouping column is specified only in the reshape step.
 
+A material has the target of its first scan. When the targets of its scans differ, or
+the first one has none, a warning gives the number of these materials. Version 1.10
+refused a missing target here.
+
 A step after `rep_to_sources` reads each scan alone: SNV normalizes each scan,
 and the model reads the scans side by side. After `rep_to_pp` a step reads one
 vector containing the joined scans, and SNV normalizes this whole vector. To fit
@@ -257,7 +261,7 @@ view. This is a structural transformation, not an average over scans.
 | `expected_reps` | Positive integer; omitted infers count | Validate your acquisition protocol |
 | `on_unequal` | `error` (default), `pad`, `drop`, `truncate` | Policy for unequal counts |
 | `source_names` | Template `rep_{i}` or explicit list | Labels for `rep_to_sources` |
-| `pp_names` | Template with `{i}` and/or `{pp}` | Labels for `rep_to_pp`; lists unsupported |
+| `pp_names` | Template with `{i}` and/or `{pp}`, or explicit list | Labels for `rep_to_pp` |
 | `preserve_order` | True by default | Stored row order determines repetition slots |
 | `aggregate_metadata` | `first`, `validate`, `drop` | Handle metadata differences within a material |
 

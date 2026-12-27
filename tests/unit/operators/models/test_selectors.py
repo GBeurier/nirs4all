@@ -3,10 +3,9 @@
 import pytest
 from sklearn.base import clone
 from sklearn.linear_model import Ridge
-from sklearn.tree import DecisionTreeRegressor
 
 from nirs4all.operators.models import MetaModel
-from nirs4all.operators.models.selection import AllPreviousModelsSelector, DiversitySelector, ExplicitModelSelector, TopKByMetricSelector
+from nirs4all.operators.models.selection import DiversitySelector, ExplicitModelSelector, TopKByMetricSelector
 
 
 @pytest.mark.parametrize(("make", "message"), [
@@ -33,10 +32,3 @@ def test_the_parameters_of_the_learner_are_those_of_the_stack():
     assert model.get_params(deep=True)["model__alpha"] == 1.0
     copy = clone(model.set_params(model__alpha=7.0))
     assert copy.get_params()["model__alpha"] == copy.model.alpha == 7.0
-
-
-def test_a_stack_leaves_a_class_of_models_out():
-    before = [{"name": "z", "model": Ridge()}, {"name": "tree", "model": DecisionTreeRegressor()}, {"name": "a", "model": Ridge(2.0)}]
-    stack = MetaModel(Ridge(), selector=AllPreviousModelsSelector(exclude_classnames=["DecisionTreeRegressor"]))
-    *_, merge, _ = stack.recipe_steps(before, {})
-    assert merge == {"merge": {"predictions": [{"select": ["z", "a"]}]}}

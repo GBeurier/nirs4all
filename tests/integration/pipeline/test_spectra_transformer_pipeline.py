@@ -8,7 +8,6 @@ Tests end-to-end pipeline execution with wavelength-aware transformers.
 import numpy as np
 import pandas as pd
 import pytest
-from dag_ml import DagMlRuntimeError
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -228,7 +227,7 @@ class TestSpectraTransformerPipeline:
         # Verify pipeline ran successfully
         assert predictions.num_predictions > 0
 
-    def test_wavelength_dependent_transformation(self):
+    def test_wavelength_dependent_transformation(self, tmp_path):
         """Apply a unit-sensitive transform and independently check the final held-out predictions."""
         x = np.random.default_rng(42).normal(size=(30, 12)).astype(np.float32)
         y = (x[:, 0] + x[:, 1] ** 2).astype(np.float32)
@@ -255,6 +254,9 @@ class TestSpectraTransformerPipeline:
         with nirs4all.run(pipeline, data, save_artifacts=False, save_charts=False, verbose=0) as result:
             assert result.predictions.num_predictions > 0
             final, indices = _assert_refit_rows(result, data)
+            archive = result.export(tmp_path / "model.n4a")
+        # A matrix without names of bands gets the wavelengths of the training.
+        np.testing.assert_allclose(nirs4all.predict(archive, x[held]).y_pred.ravel(), oracle.ravel(), atol=1e-8, rtol=0)
         assert final["sample_ids"] == [ids[i] for i in indices]
         np.testing.assert_allclose(np.asarray(final["y_pred"]).ravel(), oracle[indices - 24], atol=1e-8, rtol=0)
 

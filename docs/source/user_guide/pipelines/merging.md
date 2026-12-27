@@ -140,6 +140,9 @@ Or give one entry per branch, to choose its models:
 | `"all"` (default) | All models of the branch |
 | `"best"` | The best model by `metric` |
 | `{"top_k": N}` | The N best models by `metric` |
+| `["PLS", "Forest"]` | The models with these names |
+| `{"names": ["PLS", "Forest"], "strict": False}` | The same, without the names that no model has |
+| `{"previous": {"exclude_classes": ["Ridge"], "stacks": False}}` | Every model before the merge, or in the branches before it, without these classes and without the stacks |
 
 | `aggregate` | Columns given to the meta-model |
 |-------------|---------------------------------|

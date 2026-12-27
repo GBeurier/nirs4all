@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import warnings
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 import pytest
+from n4m import roles
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.linear_model import Lasso, LinearRegression, Ridge
 from sklearn.model_selection import GroupKFold, KFold, cross_val_score
@@ -16,6 +18,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.workspace import open_workspace
 
 RNG = np.random.default_rng(11)
 
@@ -66,6 +69,33 @@ def test_rows_without_a_group_label_stay_together_with_a_warning(values: list[An
 
 def _run(pipeline: list[Any], dataset: SpectroDataset, **options: Any) -> Any:
     return nirs4all.run(pipeline, dataset, verbose=0, save_artifacts=False, save_charts=False, plots_visible=False, **options)
+
+
+def test_a_run_with_missing_repetitions_is_stored(tmp_path: Path) -> None:
+    """12 rows without a label stay in one fold. The workspace has the scores of the run, which are those of its folds."""
+    labels = [float("nan") if i < 12 else float(i // 3) for i in range(30)]
+    dataset = _dataset(24, {"sample": labels}, repetition="sample")
+    dataset.set_aggregate("sample")
+    with pytest.warns(UserWarning, match="12 of 24 training rows have no label in 'sample'"):
+        result = nirs4all.run([KFold(3, shuffle=True, random_state=2), Ridge()], dataset, workspace_path=tmp_path / "ws", verbose=0, save_charts=False)
+    folds = list(_validation_rows(result).values())
+    assert sorted(row for fold in folds for row in fold) == list(range(24))
+    assert sum(set(range(12)) <= set(fold) for fold in folds) == 1
+    assert all(set(range(row - row % 3, row - row % 3 + 3)) <= set(fold) for fold in folds for row in fold if row >= 12)
+    x, y = dataset.x({"partition": "train"}), np.ravel(dataset.y({"partition": "train"}))
+    for row in result.filter(partition="val"):
+        if row["fold_id"] in ("fold0", "fold1", "fold2"):
+            held = np.isin(np.arange(24), row["sample_indices"])
+            expected = np.sqrt(np.mean((Ridge().fit(x[~held], y[~held]).predict(x[held]) - y[held]) ** 2))
+            assert row["scores"]["val"]["rmse"] == pytest.approx(expected, rel=1e-9)
+    with open_workspace(tmp_path / "ws") as workspace:
+        stored = workspace.predictions().filter_predictions()
+
+    def scores(rows: list[dict[str, Any]]) -> dict[tuple[str, str], tuple[Any, ...]]:
+        return {(row["fold_id"], row["partition"]): (row["scores"], np.asarray(row["y_pred"]).tolist()) for row in rows}
+
+    assert len(stored) == len(scores(stored))
+    assert scores(stored) == scores(result.predictions.filter_predictions())
 
 
 def test_a_site_may_be_in_training_and_test_but_not_on_both_sides_of_a_fold() -> None:
@@ -257,3 +287,45 @@ def test_the_last_search_gives_the_parameters_of_the_final_model() -> None:
     params = result.searches[-1]["params"]
     assert set(params) == {"alpha"}
     np.testing.assert_allclose(np.ravel(final["y_pred"]), Ridge(**params).fit(X[:60], y[:60]).predict(X[60:]), atol=1e-5)
+
+
+def test_a_splitter_of_groups_does_not_split_rows_without_groups() -> None:
+    """Rows of one plant could then stand on both sides of a fold."""
+    dataset = _dataset(24, {"plant": [f"u{i // 2}" for i in range(30)]})
+    split = roles.BinnedStratifiedGroupKFold(n_splits=3)
+    with pytest.raises(ValueError, match="requires groups.*`group_by` beside `split`"):
+        _run([split, Ridge()], dataset)
+    result = _run([{"split": split, "group_by": "plant"}, Ridge()], dataset)
+    for rows in _validation_rows(result).values():
+        assert {i ^ 1 for i in rows} == set(rows)
+
+
+def test_a_model_of_each_site_never_learns_a_scan_of_a_validated_specimen(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scans of a specimen stand far apart, and the folds are drawn before the rows go to the model of their site."""
+    specimens = [f"p{i % 9 if i < 36 else 9 + i % 3}" for i in range(48)]
+    sites = ["north" if i % 2 else "south" for i in range(48)]
+    dataset = _dataset(36, {"specimen": specimens, "site": sites}, repetition="specimen")
+    scans = {tuple(row): name for row, name in zip(dataset.x({}), specimens, strict=True)}
+    learned: list[tuple[int, set[str]]] = []
+    fit = Lasso.fit
+
+    def recorded(self: Lasso, x: np.ndarray, y: np.ndarray, *more: Any, **options: Any) -> Any:
+        learned.append((len(x), {scans[tuple(row)] for row in x}))
+        return fit(self, x, y, *more, **options)
+
+    monkeypatch.setattr(Lasso, "fit", recorded)
+    result = _run([KFold(3, shuffle=True, random_state=4), {"branch": {"by_metadata": "site", "steps": [Lasso(0.01)]}}, {"merge": "concat"}], dataset)
+    folds = {}
+    for row in result.predictions.filter_predictions(partition="val"):
+        if str(row["fold_id"]).removeprefix("fold").isdigit():
+            folds.setdefault(row["fold_id"], set()).update(int(i) for i in row["sample_indices"])
+    assert sorted(i for rows in folds.values() for i in rows) == list(range(36))
+    expected = []
+    for rows in folds.values():
+        held = {specimens[i] for i in rows}
+        assert rows == {i for i in range(36) if specimens[i] in held}
+        for site in ("north", "south"):
+            train = [i for i in range(36) if i not in rows and sites[i] == site]
+            expected.append((len(train), {specimens[i] for i in train}))
+    expected += [(18, {specimens[i] for i in range(36) if sites[i] == site}) for site in ("north", "south")]
+    assert sorted((count, sorted(names)) for count, names in learned) == sorted((count, sorted(names)) for count, names in expected)

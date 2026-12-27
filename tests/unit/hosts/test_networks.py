@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import io
 import json
 import os
@@ -24,6 +25,7 @@ from sklearn.metrics import r2_score  # noqa: E402
 from sklearn.model_selection import KFold  # noqa: E402
 from sklearn.preprocessing import StandardScaler  # noqa: E402
 
+from nirs4all.hosts import pytorch  # noqa: E402
 from nirs4all.hosts.networks import Network, NetworkHost  # noqa: E402
 from nirs4all.hosts.pytorch import TorchHost  # noqa: E402
 from nirs4all.operators.models.residual import ResidualModel  # noqa: E402
@@ -390,6 +392,22 @@ for name in ("factory", "object"):
     assert done.returncode == 0, done.stderr[-3000:]
 
 
+def test_a_saved_network_without_the_module_of_its_factory_names_it(tmp_path, monkeypatch):
+    source = tmp_path / "n4a_user_network.py"
+    source.write_text("from tests.unit.hosts.test_networks import framework, line\n\n\n@framework('pytorch')\ndef mine(input_shape, params):\n    return line(input_shape, params)\n")
+    monkeypatch.syspath_prepend(tmp_path)
+    result = run([{"model": importlib.import_module("n4a_user_network").mine, "params": {"epochs": 2}}])
+    result.export(tmp_path / "mine.n4a")
+    expected = predicted(result)
+    np.testing.assert_array_equal(predicted(NativePipeline.load(tmp_path / "mine.n4a", host=PythonHost())), expected)
+    source.unlink()
+    monkeypatch.delitem(sys.modules, "n4a_user_network")
+    importlib.invalidate_caches()
+    monkeypatch.setattr(TorchHost.network, "_with_weights", lambda *_: pytest.fail("the weights were loaded"))
+    with pytest.raises(ValueError, match="n4a_user_network"):
+        predicted(NativePipeline.load(tmp_path / "mine.n4a", host=PythonHost()))
+
+
 def test_the_state_of_a_network_is_its_recipe_and_its_weights():
     host = TorchHost()
     network = host._make(f"{__name__}.line", {**OPTIONS})
@@ -452,3 +470,12 @@ def test_a_stack_of_sources_gives_one_channel_to_each():
     recipe = [{"merge": {"sources": "stack"}}, KFold(2), {"model": by_source, "train_params": {"epochs": 1, "lr": 0.0}}]
     result = nirs4all.run(recipe, data, save_artifacts=False)
     assert result.cv_best_score == pytest.approx(0, abs=1e-6)
+
+
+@pytest.mark.parametrize("device, asked", [("cpu", 0), (None, 1)])
+def test_a_named_device_asks_for_no_gpu(monkeypatch, device, asked):
+    calls = []
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: bool(calls.append(1)))
+    network = pytorch.train(torch.nn.Linear(6, 1), (X.astype(np.float32), Y.astype(np.float32)[:, None]), None, classes=None, lr=0.01, epochs=1, device=device)
+    assert next(network.parameters()).device.type == "cpu"
+    assert len(calls) == asked

@@ -145,10 +145,11 @@ def test_matplotlib_draws_the_numbers_of_core(tmp_path):
     drawn = chart("spectra", dataset=dataset)
     lines, = drawn.description["panels"][0]["series"]
     axes = drawn.figure().axes[0]
-    assert axes.get_xlabel() == "Wavelength (nm)"
+    assert (axes.get_xlabel(), axes.get_ylabel()) == ("Wavelength (nm)", "Intensity")
     np.testing.assert_array_equal([line.get_ydata() for line in axes.lines], lines["y"])
     depth = drawn.figure(projection="3d").axes[0]
     assert [float(line.get_data_3d()[1][0]) for line in depth.lines] == lines["color"]["values"]
+    assert (depth.get_xlabel(), depth.get_ylabel(), depth.get_zlabel()) == ("Wavelength (nm)", drawn.description["panels"][0]["color_scale"]["label"], "Intensity")
 
     result, _ = _classify(tmp_path, [0, 1, 2])
     matrix = chart("confusion_matrix", result)

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import inspect
 
+import nirs4all_core
 import pytest
 
 import nirs4all
+from nirs4all import api
 from nirs4all.api.run import RunOptions
 
 NAMES = {
@@ -45,6 +47,14 @@ def test_the_public_names_load() -> None:
     assert set(nirs4all.__all__) == NAMES
     for name in NAMES:
         assert getattr(nirs4all, name) is not None
+
+
+def test_the_names_of_the_api_are_those_of_the_package_and_of_core() -> None:
+    assert set(api.__all__) == NAMES - {"framework", "is_gpu_available", "is_tensorflow_available"}
+    for name in api.__all__:
+        assert getattr(api, name) is getattr(nirs4all, name), name
+    for name in ("run_multimodal", "NativeMultimodal"):
+        assert getattr(nirs4all, name) is getattr(nirs4all_core, name), name
 
 
 @pytest.mark.parametrize("name", ARGUMENTS)

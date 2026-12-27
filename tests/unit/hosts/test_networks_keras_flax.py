@@ -84,7 +84,8 @@ def test_the_final_network_starts_from_the_weights_of_the_named_fold(model):
 
 
 @needs["jax"]
-def test_a_flax_network_starts_from_the_seed_of_each_fit():
+@pytest.mark.parametrize("loss", [None, "mse", "mae"])
+def test_a_flax_network_starts_from_the_seed_of_each_fit(loss):
     import jax
     import jax.numpy as jnp
     import optax
@@ -101,9 +102,10 @@ def test_a_flax_network_starts_from_the_seed_of_each_fit():
     from nirs4all.hosts.jax import JaxHost
 
     seeds: list = []
-    result = run_pipeline(data(), [{"model": flax_line, "params": {"epochs": 5, "batch_size": 64, "lr": 0.05}}], host=Spy((JaxHost(), SklearnHost())))
+    result = run_pipeline(data(), [{"model": flax_line, "params": {"epochs": 5, "batch_size": 64, "lr": 0.05, **({"loss": loss} if loss else {})}}], host=Spy((JaxHost(), SklearnHost())))
     expected = np.empty(ROWS)
     network = flax_line((6, 1), {})
+    error = jnp.abs if loss == "mae" else jnp.square
     for fold, seed in seeds[:3]:
         train, held = FOLDS[int(fold.rsplit(":", 1)[1])]
         rows, target = jnp.array(X[train][:, :, None], jnp.float32), jnp.array(Y[train][:, None], jnp.float32)
@@ -112,7 +114,7 @@ def test_a_flax_network_starts_from_the_seed_of_each_fit():
         adam = optax.adam(0.05)
         state = adam.init(params)
         for _ in range(5):
-            gradient = jax.grad(lambda p, rows=rows, target=target: jnp.mean((network.apply({"params": p}, rows) - target) ** 2))(params)
+            gradient = jax.grad(lambda p, rows=rows, target=target: jnp.mean(error(network.apply({"params": p}, rows) - target)))(params)
             step, state = adam.update(gradient, state, params)
             params = optax.apply_updates(params, step)
         expected[held] = np.asarray(network.apply({"params": params}, jnp.array(X[held][:, :, None], jnp.float32)))[:, 0]
@@ -189,9 +191,11 @@ def test_logits_are_read_with_the_loss_of_the_network():
 
 
 @needs["jax"]
-def test_a_flax_network_has_one_optimizer():
+def test_a_flax_network_has_one_optimizer_and_the_losses_of_its_task():
     with pytest.raises(ValueError, match="trains with Adam"):
         run([{"model": flax_line, "params": {"optimizer": "SGD"}}])
+    with pytest.raises(ValueError, match="Unknown JAX loss 'mse' for a classification. Use 'crossentropy'"):
+        run([{"model": flax_line, "params": {"loss": "mse", "outputs": 3}}], np.arange(ROWS) % 3)
 
 
 @pytest.mark.parametrize("model", FACTORIES)

@@ -225,6 +225,29 @@ def test_consent_is_refused_for_a_model_that_keeps_no_rows(data):
         run([KFold(3), {"model": Ridge(), "allow_training_rows_in_artifact": True}], data)
 
 
+@pytest.mark.parametrize("method", ["splitters.spxy_fold", "splitters.spxy_g_fold"])
+def test_a_splitter_reads_every_target_and_the_names_of_the_groups(data, method):
+    from nirs4all.data.dataset import SpectroDataset
+
+    X, y = data
+    targets = np.column_stack([y, np.sin(np.arange(len(y)) ** 2)])
+    lots = np.arange(len(X)) // 5
+    stored = SpectroDataset("two targets")
+    stored.add_samples(X, {"partition": "train"})
+    stored.add_targets(targets)
+    stored.add_metadata(np.array([f"lot {lot}" for lot in lots]), headers=["lot"])
+    grouped = method.endswith("g_fold")
+    splitter = roles.method_class(method)(n_splits=3)
+
+    def alone(targets):
+        return [np.sort(validation).tolist() for _, validation in splitter.split(X, targets, lots if grouped else None)]
+
+    step = {"split": splitter, "group_by": "lot"} if grouped else splitter
+    with run([step, {"model": Ridge()}], stored) as result:
+        folds = {row["fold_id"]: np.sort(row["sample_indices"]).tolist() for row in result.predictions.filter_predictions(partition="val", load_arrays=True)}
+    assert [folds[f"fold{index}"] for index in range(3)] == alone(targets) != alone(y)
+
+
 def test_reference_partition_reaches_every_fit():
     """Domain-invariant PLS fits against unlabelled rows that no fold holds."""
     from nirs4all.data.dataset import SpectroDataset

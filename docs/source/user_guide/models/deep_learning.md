@@ -155,9 +155,10 @@ optimizer counted steps, also after `keras.models.load_model`. It cannot see
 this for a network that has only received weights (`set_weights`,
 `load_weights`).
 
-For TensorFlow, `early_stopping`, `reduce_lr_on_plateau`, `reduce_lr_on_plateau_params` and
-`best_model_memory` control the training of each fold and of the final model. `custom_callbacks`
-and `cyclic_lr` are refused.
+For TensorFlow, `early_stopping`, `reduce_lr_on_plateau`, `reduce_lr_on_plateau_params`, `cyclic_lr`,
+`cyclic_lr_params` and `best_model_memory` control the training of each fold and of the final model.
+`cyclic_lr` moves the learning rate between `base_lr` and `max_lr` in `step_size` batches. A callback of
+your own code is refused in a recipe.
 
 ### Networks for classes
 

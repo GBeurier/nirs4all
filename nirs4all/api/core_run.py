@@ -11,6 +11,7 @@ import os
 import re
 import warnings
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -75,7 +76,8 @@ def run_on_core(
     beside = {"name": name, "random_state": random_state, "refit": refit, "selection": options.pop("selection", None)}
     computing = {key: options.pop(key, None) for key in ("n_jobs", "checkpoint", "progress")}
     if asked := [option for option, value in options.items() if value is not None]:
-        raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run`.")
+        files = " Call `nirs4all.core.logging.configure_logging(log_file=\"run.log\")` before the runs." if asked[0].startswith("log_") else ""
+        raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run`.{files}")
     search = None
     if any(isinstance(data, DataProvider) and data._generate_view is not None for data in datasets):
         raise UnsupportedRecipe("Core reads the rows that a `DataProvider` makes once, and not other rows in each fold: remove `generate_view`.")
@@ -106,7 +108,9 @@ def run_on_core(
     for notice in result.notices:
         logger.info(notice)
     result.artifacts_path = workspace
-    row = result.cv_best
+    row: Mapping[str, Any] = {}
+    with suppress(ValueError):  # Recipes with other metrics or classes have no common best one: a notice says it.
+        row = result.cv_best
     if row.get("rank_score") is not None:
         logger.info(f"The best model in validation is {row['model_name']}: {row['rank_metric']} = {row['rank_score']:.4g}")
     for run in runs:
@@ -142,10 +146,13 @@ def _draw(run: NativePipeline, number: int, step: Mapping[str, Any], pictures: P
 
 def _as_written(pipeline: Any, named: bool) -> Any:
     """A recipe as its author wrote it, for Core: the content of a file or of a text, the name of a class, and the steps of a scikit-learn `Pipeline`, `named` or not."""
-    if isinstance(pipeline, str) and re.fullmatch(r"(\w+\.)+[A-Z]\w*", pipeline) and not Path(pipeline).exists():
-        return [pipeline]
+    one_name = isinstance(pipeline, str) and re.fullmatch(r"\w+(\.\w+)+", pipeline) and not pipeline.endswith((".yaml", ".yml", ".json"))
+    if one_name or named and isinstance(pipeline, tuple) and len(pipeline) == 2 and isinstance(pipeline[0], str):
+        return [pipeline]  # The name of a class, or one named step.
     if isinstance(pipeline, (str, Path)):
         return load_pipeline_definition(pipeline).source
+    if isinstance(pipeline, np.ndarray):
+        return pipeline.tolist()
     if isinstance(pipeline, Pipeline):
         return [(name, step) if named else step for name, step in pipeline.steps]
     return pipeline if isinstance(pipeline, (list, tuple, Mapping)) else [pipeline]

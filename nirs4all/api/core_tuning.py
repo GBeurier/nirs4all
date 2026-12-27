@@ -36,7 +36,7 @@ class Tuning:
         given = tuning.to_dict() if hasattr(tuning, "to_dict") else tuning
         if not isinstance(given, Mapping):
             raise TypeError("`tuning` is a mapping of options.")
-        given = {key: value for key, value in given.items() if value is not None and not (key == "n_jobs" and value == 1)}
+        given = {key: value for key, value in given.items() if value is not None and not (key == "n_jobs" and value == 1 and value is not True)}
         self._callback = given.pop("progress_callback", None)
         if self._callback is not None and not callable(self._callback):
             raise TypeError("`progress_callback` of `tuning` must be a function.")
@@ -72,7 +72,8 @@ def _known(given: Mapping[str, Any], known: set[str], place: str) -> None:
 def searched_steps(steps: list[Any]) -> list[Any]:
     """The steps under the names that `space` uses. A step of a scikit-learn pipeline is a name and an object."""
     steps = [{"name": step[0], "step": step[1]} if isinstance(step, tuple) and len(step) == 2 and isinstance(step[0], str) else step for step in steps]
-    return [step for step in steps if not (isinstance(step, Mapping) and any(step.get(key, "") in (None, "passthrough") for key in ("step", "transform")))]
+    skipped = (None, "passthrough", {"kind": "passthrough"})
+    return [step for step in steps if not (isinstance(step, Mapping) and any(step.get(key, "") in skipped for key in ("step", "transform")))]
 
 
 def _record(place: str, data: Any, as_written: bool) -> dict[str, Any]:

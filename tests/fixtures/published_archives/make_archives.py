@@ -53,6 +53,8 @@ def dataset(target: str = "number", sources: int = 1, sites: bool = False, width
     y = 5 + 3 * blocks[0][:, 2] - 2 * blocks[0][:, 7]
     if target == "two":
         y = np.column_stack([y, 1 - y / 2 + blocks[0][:, 4]])
+    elif target == "two classes":
+        y = (np.argsort(np.argsort(y))[:, None] * [3, 2] // ROWS).astype(float)
     elif target != "number":
         names = np.array(["dry", "wet"] if target == "binary" else ["high", "low", "medium"], dtype=object)
         y = names[np.argsort(np.argsort(y)) * len(names) // ROWS]
@@ -98,8 +100,12 @@ DAG = {
     "learned_target_bins": ([{"y_processing": KBinsDiscretizer(3, encode="ordinal", strategy="uniform")}, FOLDS, LogisticRegression(C=1000)], {}),
     "native_target_bins": ([{"y_processing": IntegerKBinsDiscretizer(n_bins=3, strategy="uniform", return_centers=True)}, FOLDS, LogisticRegression(C=1000)], {}),
     "residual_after_features_and_predictions": ([FOLDS, TWO, {"merge": "all"}, {"model": ResidualModel(Ridge(), PLSRegression(2))}], {}),
+    "three_and_two_classes": ([KNeighborsClassifier(3)], {"target": "two classes"}),
     "model_per_site": ([FOLDS, SITES, {"merge": "concat"}], {"sites": True}),
 }
+
+
+MEASURED = np.array([7.0, 8.6, np.nan, 8.7, 9.4, 9.5, 12.0])
 
 
 def example_exports(folder: Path, expected: dict) -> None:
@@ -233,7 +239,10 @@ def main(folder: Path, mode: str) -> None:
             continue
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as workspace:
             nirs4all.run(steps, dataset(**options), workspace_path=workspace, verbose=0, save_charts=False).export(archive)
-        values = nirs4all.predict(archive, rows).y_pred
+        result = nirs4all.predict(archive, rows)
+        if "target_bins" in name:
+            expected[f"{name}/scoring"] = result.scoring_targets(MEASURED)["values"]
+        values = result.y_pred
         expected[f"{name}/y_pred"] = np.asarray(values).astype(str) if np.asarray(values).dtype == object else np.asarray(values)
     np.savez_compressed(known, **expected)
 

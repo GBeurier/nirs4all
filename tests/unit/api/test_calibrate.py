@@ -102,7 +102,7 @@ def test_a_run_and_its_file_on_a_dataset_with_repeated_scans(data, tmp_path):
     for calibration in (from_run, from_file, tmp_path / "calibrated.n4a"):
         prediction = nirs4all.predict_calibrated(calibration, new, unit_ids=units)
         np.testing.assert_allclose(limits(prediction, 0.8), (points - half, points + half), rtol=1e-6)
-        assert nirs4all.conformal_metrics(prediction, y[60:], unit_ids=units)[0]["n_units"] == 20
+        assert nirs4all.conformal_metrics(prediction, y[60:])[0]["n_units"] == 20
 
 
 def test_groups_have_their_own_intervals(data):
@@ -114,8 +114,9 @@ def test_groups_have_their_own_intervals(data):
     prediction = nirs4all.predict_calibrated(calibration, points, NEW[:2], groups={"site": ["south", "north"]})
     half = np.array([radius(errors[site == name], 0.8) for name in ("south", "north")])
     np.testing.assert_allclose(limits(prediction, 0.8), (points - half, points + half))
-    [result] = nirs4all.conformal_metrics(prediction, y[60:62], groups={"site": ["south", "north"]})
-    assert result["n_units"] == 2 and len(result["groups"]) == 2
+    # The groups that gave the intervals count: with an error of 0 and an infinite one, one row is covered.
+    [result] = nirs4all.conformal_metrics(prediction, points + [0, 1e9])
+    assert {name: group["unit_coverage"] for name, group in result["groups"].items()} == {'["south"]': 1.0, '["north"]': 0.0}
     with pytest.raises(RuntimeError, match="west"):
         nirs4all.predict_calibrated(calibration, points, NEW[:2], groups={"site": ["south", "west"]})
 
@@ -192,6 +193,24 @@ def test_a_calibrated_prediction_in_a_workspace(data, tmp_path):
     with nirs4all.workspace.open_workspace(tmp_path / "a") as workspace:
         stored = json.loads(workspace.record(PROFILE, other)["payload_json"])
     assert (stored["name"], stored["metadata"]) == ("dryer", metadata)
+
+
+def test_a_column_and_a_vector_of_targets_have_the_same_coverage():
+    """Half width 1 from three errors: a value inside, one below and one above."""
+    calibration = nirs4all.calibrate_predictions([1.0, 1.0, 2.0], np.zeros(3), list("abc"), coverages=0.5)
+    prediction = nirs4all.predict_calibrated(calibration, np.array([10.0, 20.0, 30.0]), list("xyz"))
+    np.testing.assert_array_equal(limits(prediction, 0.5), ([9, 19, 29], [11, 21, 31]))
+    truth = np.array([10.5, 18.0, 32.0])
+    for observed in (truth, truth[:, None]):
+        for points in (prediction.y_pred.ravel(), prediction.y_pred.reshape(-1, 1)):
+            prediction.y_pred = points
+            [metrics] = nirs4all.conformal_metrics(prediction, observed)
+            assert (metrics["n_units"], metrics["unit_coverage"]) == (3, pytest.approx(1 / 3))
+    with pytest.raises(RuntimeError, match="needs 1 values"):
+        nirs4all.conformal_metrics(prediction, np.c_[truth, truth])
+    prediction.sample_ids = None
+    with pytest.raises(ValueError, match="sample_ids"):
+        nirs4all.conformal_metrics(prediction, truth)
 
 
 def test_two_names_for_one_row_are_refused(data):
@@ -274,3 +293,6 @@ def test_refusals_name_what_to_give(data):
     classifier = LogisticRegression().fit(X, y > 0)
     with pytest.raises(ValueError, match="calibrate_predictions"):
         nirs4all.calibrate(classifier, (X, y > 0))
+    for points in (np.array([True, False]), np.array(["1.2", "3"])):
+        with pytest.raises(ValueError, match="need predictions that are numbers"):
+            nirs4all.predict_calibrated(calibration, points, ["a", "b"])

@@ -55,6 +55,33 @@ def test_jax_customizable_decon_run_export_replay(tmp_path, monkeypatch) -> None
     result.close()
 
 
+@pytest.mark.parity
+@pytest.mark.parametrize("library", [pytest.param("tensorflow", marks=pytest.mark.tensorflow), pytest.param("jax", marks=pytest.mark.jax)])
+def test_a_ready_classifier_has_an_output_for_each_class(library, tmp_path, monkeypatch) -> None:
+    """The recipe does not give the number of classes. Their labels are not the numbers 0, 1 and 2."""
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "-1")
+    monkeypatch.setenv("JAX_PLATFORM_NAME", "cpu")
+    pytest.importorskip(library)
+    import importlib
+
+    import nirs4all
+
+    factory = importlib.import_module(f"nirs4all.operators.models.{library}.nicon").customizable_decon_classification
+    rng = np.random.default_rng(11)
+    x, y = rng.uniform(0, 1, (18, 64)), np.tile([4, 7, 9], 6)
+    x += (y == 7)[:, None] * 2.0 - (y == 9)[:, None] * 2.0
+    steps = [KFold(2, shuffle=True, random_state=1), {"model": factory, "model_params": {"dense_units2": 16}, "train_params": {"epochs": 60, "batch_size": 6}}]
+    with nirs4all.run(steps, (x, y, {"train": 15}), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        shares = np.asarray(result.final["y_proba"])
+        assert shares.shape == (3, 3)
+        np.testing.assert_allclose(shares.sum(axis=1), 1, atol=1e-6)
+        labels = np.array([4, 7, 9])[shares.argmax(axis=1)]
+        np.testing.assert_array_equal(np.ravel(result.final["y_pred"]), labels)
+        answer = nirs4all.predict(result.export(tmp_path / "model.n4a"), x)
+    np.testing.assert_array_equal(np.ravel(answer.y_pred)[15:], labels)
+    assert np.mean(np.ravel(answer.y_pred) == y) > 0.6
+
+
 @pytest.mark.tensorflow
 @pytest.mark.parity
 def test_raw_tensorflow_model_retrains_from_its_file(tmp_path, monkeypatch) -> None:

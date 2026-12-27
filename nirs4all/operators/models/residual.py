@@ -50,7 +50,5 @@ class ResidualModel(BaseEstimator):
             raise ValueError("a residual model has no search of its own; write the choices of its base and of its learner with `_or_` in a `residual` step")
         options = {key: getattr(self, key) for key in ("base", "learner", "lam", "gate", "rli_threshold", "train_params")}
         name = step.get("name") or self.name
-        if name is None and not isinstance(self.base, Mapping) and not isinstance(self.learner, Mapping):
-            name = f"Residual_{type(self.base).__name__}+{type(self.learner).__name__}"
-        # Core names each choice of `_or_` after its own models.
+        # Without a name, Core names each pair after its own models.
         return [*before, {"residual": options | ({"name": name} if name else {})}]

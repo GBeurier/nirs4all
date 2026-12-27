@@ -111,7 +111,8 @@ on them. `finetune_params` searches inside each training fold, so its cross-vali
 ## Stop and go on
 
 `"storage": "trials"`, `"study_name": "wheat"` and `"resume": True` in `tuning` keep the finished trials in the folder
-`trials`. The same call goes on after a stop, with the same data and the same recipe.
+`trials`. The same call goes on after a stop, with the same data and the same recipe. Without `resume`, a `study_name` that exists is
+refused, and its trials stay. With `resume`, a name that does not exist starts a new search, and `result.notices` says so.
 
 ## See also
 

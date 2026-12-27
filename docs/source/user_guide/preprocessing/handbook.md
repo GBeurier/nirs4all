@@ -39,7 +39,7 @@ $$X_{SNV}^{(i)} = \frac{X^{(i)} - \bar{X}^{(i)}}{\sigma^{(i)}}$$
 from n4m import roles
 
 msc = roles.MSC()
-X_corrected = msc.fit_transform(X)
+X_corrected = msc.fit(X_train).transform(X)  # The reference is a mean of training spectra
 ```
 
 **How it works**: Regresses each spectrum against a reference (typically the mean spectrum).
@@ -282,9 +282,9 @@ After concatenating multi-layer preprocessing, apply **per-channel** scaling:
 all_channels = np.concatenate([ch1, ch2, ch3], axis=1)
 scaler.fit_transform(all_channels)
 
-# ✅ CORRECT: Scale each channel separately
+# ✅ CORRECT: Scale each channel separately, by its training rows
 for i, channel in enumerate(channels):
-    channels[i] = StandardScaler().fit_transform(channel)
+    channels[i] = StandardScaler().fit(channel[train]).transform(channel)
 final = np.stack(channels, axis=-1)  # (samples, wavelengths, channels)
 ```
 :::
@@ -359,8 +359,8 @@ Different spectral regions may benefit from different preprocessing:
 
 ```python
 from n4m import roles
-def region_specific_preprocessing(X, wavelengths):
-    """Apply different preprocessing to different regions."""
+def region_specific_preprocessing(X, wavelengths, train):
+    """Apply different preprocessing to different regions. `train` has the positions of the training rows."""
 
     # Region 1: 1100-1400nm (C-H, good SNR)
     mask1 = wavelengths < 1400
@@ -369,7 +369,7 @@ def region_specific_preprocessing(X, wavelengths):
 
     # Region 2: 1400-1600nm (water, high absorption)
     mask2 = (wavelengths >= 1400) & (wavelengths < 1600)
-    X2 = roles.MSC().fit_transform(X[:, mask2])
+    X2 = roles.MSC().fit(X[train][:, mask2]).transform(X[:, mask2])
     X2 = roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp").fit_transform(X2)  # Smooth only
 
     # Region 3: 1600-2400nm (protein, fat, lower SNR)

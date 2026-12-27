@@ -5,15 +5,16 @@ from copy import deepcopy
 import numpy as np
 import pytest
 from n4m import roles
-from sklearn.base import BaseEstimator, RegressorMixin
+from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin
 from sklearn.feature_selection import SelectKBest, f_regression
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold
+from sklearn.model_selection import GroupKFold, KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.data.inputs import read_dataset
 from nirs4all.workspace import open_workspace
 
 
@@ -61,6 +62,9 @@ class Learned(RegressorMixin, BaseEstimator):
 
     fits: list[tuple[np.ndarray, np.ndarray]] = []
 
+    def __init__(self, mean=0.0):
+        self.mean = mean
+
     def fit(self, X, y):
         self.fits.append((np.array(X), np.array(y)))
         self.mean_ = np.mean(y)
@@ -80,7 +84,45 @@ def test_a_mixed_row_has_the_same_parents_and_weight_in_its_target(name):
     assert [len(rows) for rows, _ in Learned.fits] == [48, 48, 48, 72]
     for rows, targets in Learned.fits:
         np.testing.assert_allclose(rows[:, 5], targets, rtol=0, atol=1e-12)
-        assert np.isin(targets, x[:, 5]).sum() < len(targets) - 10  # The mixes are no copies.
+        given = np.isin(targets, x[:, 5])
+        assert given.sum() < len(targets) - 10  # The mixes are no copies.
+        parents = x[np.isin(x[:, 5], targets)]
+        first, second = parents[np.stack(np.triu_indices(len(parents), 1))]
+        for row in rows[~given]:  # One pair of rows of this fit and one weight give every column.
+            weight = ((row - first) * (second - first)).sum(axis=1) / ((second - first) ** 2).sum(axis=1)
+            mixed = first + np.clip(weight, 0, 1)[:, None] * (second - first)
+            assert np.abs(mixed - row).max(axis=1).min() < 1e-9
+
+
+class Seen(TransformerMixin, BaseEstimator):
+    """Keeps the numbers in the first column of the rows of each fit."""
+
+    fits: list[list[int]] = []
+
+    def fit(self, X, y=None):
+        self.fits.append(sorted(int(number) for number in X[:, 0]))
+        return self
+
+    def transform(self, X):
+        return X
+
+
+def test_a_held_out_specimen_reaches_no_fit_of_a_trial():
+    """Row i, row i + 15 and their copies i + 30 and i + 45 are one specimen."""
+    x = np.random.default_rng(0).normal(size=(30, 5))
+    x[:, 0] = np.arange(30)
+    data = read_dataset({"X": x, "y": x[:, 1], "groups": np.arange(30) % 15})
+    data.augment_samples(x + [30, 0, 0, 0, 0], "raw", "shifts")
+    search = {"approach": "single", "sampler": "grid", "model_params": {"mean": [0.0, 1.0]}}
+    Seen.fits.clear()
+    Learned.fits.clear()
+    nirs4all.run([GroupKFold(3), Seen(), {"model": Learned(), "finetune_params": search}], data, save_artifacts=False)
+    assert Seen.fits == [sorted(int(number) for number in rows[:, 0]) for rows, _ in Learned.fits]
+    # Two trials and the winner, in each of the three folds, then on all the rows.
+    assert [len(rows) for rows in Seen.fits] == [32, 32, 40] * 3 + [48, 48, 60]
+    for rows in Seen.fits:
+        specimens = {number % 15 for number in rows}
+        assert rows == [number for number in range(60) if number % 15 in specimens]
 
 
 @pytest.mark.parametrize("merge_position", ["before_selector", "after_selector"])

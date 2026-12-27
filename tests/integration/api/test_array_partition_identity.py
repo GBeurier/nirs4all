@@ -28,6 +28,16 @@ def test_repeated_input_row_refused_before_cv(tmp_path: Path, partition: dict[st
         nirs4all.run([KFold(2), Ridge()], (x, x[:, 0], partition), workspace_path=tmp_path, save_charts=False, verbose=0)
 
 
+def test_a_partition_that_is_a_word_is_refused_before_any_fit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    x = np.random.default_rng(413).normal(size=(20, 7))
+    nirs4all.run([KFold(2), Ridge()], (x, x[:, 0]), workspace_path=tmp_path, save_charts=False, verbose=0).close()
+    before = {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
+    monkeypatch.setattr(Ridge, "fit", lambda *args, **options: pytest.fail("nothing must fit"))
+    with pytest.raises(ValueError, match="Invalid partition spec for 'train': bad"):
+        nirs4all.run([KFold(2), Ridge()], (x, x[:, 0], {"train": "bad"}), workspace_path=tmp_path, save_charts=False, verbose=0)
+    assert {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")} == before
+
+
 def test_the_targets_of_a_table_are_paired_by_position(tmp_path: Path) -> None:
     """The index of pandas names nothing: a shuffled one does not move the targets."""
     rng = np.random.default_rng(29)

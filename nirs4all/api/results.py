@@ -27,7 +27,8 @@ class PredictResult:
 
     Attributes:
         y_pred: The predicted values, or the labels of a classifier. One column for each target when there are several.
-        metadata: More about the predictions, as the names of the targets.
+        metadata: More about the predictions, as the names of the targets, and `cut_points` when the model cuts its
+            target into classes.
         model_name: The name of the final model.
         sample_ids: The names of the rows, when the user gave some.
         y_proba: One column of probabilities for each class, for a classifier that has them.
@@ -94,6 +95,36 @@ class PredictResult:
         if coverage not in self.intervals:
             raise KeyError(f"There is no interval at the coverage {coverage}. The coverages are: {', '.join(map(str, self.interval_coverages)) or 'none'}")
         return self.intervals[coverage]
+
+    def scoring_targets(self, raw_targets: Any, validity_mask: Any = None) -> dict[str, Any] | None:
+        """The classes of new measured values, for a score of `y_pred`, when a step of the model cuts its target.
+
+        The points of the cut are those of the training.
+
+        Args:
+            raw_targets: The measured values of the predicted rows, in their order.
+            validity_mask: False for the values to leave out, as a missing one is.
+
+        Returns:
+            `values`, the class numbers, with NaN for a value left out, `validity_mask` and `task_type`. None when no
+            step cuts the target: the measured values compare with `y_pred` as they are.
+        """
+        points = self.metadata.get("cut_points")
+        if points is None:
+            return None
+        raw = np.asarray(raw_targets, dtype=float)
+        if raw.size != self.y_pred.size or len(raw) != len(self):
+            raise ValueError(f"the measured values have the shape {raw.shape}, and the predictions {self.shape}")
+        mask = np.isfinite(raw)
+        if validity_mask is not None:
+            if np.shape(validity_mask) != raw.shape:
+                raise ValueError(f"validity_mask has the shape {np.shape(validity_mask)}, and the measured values {raw.shape}")
+            mask &= np.asarray(validity_mask, dtype=bool)
+        columns = raw.reshape(len(raw), -1)
+        cuts = points if len(points) == columns.shape[1] else points * columns.shape[1]
+        classes = np.column_stack([np.digitize(column, cut) for column, cut in zip(columns.T, cuts, strict=True)]).reshape(raw.shape)
+        several = max(map(len, points)) > 1
+        return {"values": np.where(mask, classes, np.nan), "validity_mask": mask, "task_type": "multiclass_classification" if several else "binary_classification"}
 
     def to_numpy(self) -> np.ndarray:
         """The same as `y_pred`."""

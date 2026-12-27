@@ -180,7 +180,7 @@ class TestPredictionReuseIntegration:
             nirs4all.predict(fake_prediction, prediction_dataset)
 
     def test_prediction_with_fold_id(self, test_data_manager):
-        """Test prediction using specific fold from cross-validation."""
+        """The rows of all the folds give the final model, and the row of one fold is refused."""
         train_folder = str(test_data_manager.get_temp_directory() / "regression")
         predict_folder = str(test_data_manager.get_temp_directory() / "regression_val")
 
@@ -195,18 +195,16 @@ class TestPredictionReuseIntegration:
 
         result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        # Get predictions from different folds
-        all_preds = result.predictions.filter_predictions()
-        fold_ids = list({pred.get('fold_id') for pred in all_preds})
-
-        # Test prediction with specific fold
         prediction_dataset = DatasetConfigs(predict_folder)
-
-        for fold_id in fold_ids[:2]:  # Test first 2 folds
-            fold_pred = [p for p in all_preds if p.get('fold_id') == fold_id][0]
-            pred_result = nirs4all.predict(fold_pred, prediction_dataset).y_pred
-            assert pred_result is not None
-            assert np.isfinite(pred_result).all()
+        expected = nirs4all.predict(result, prediction_dataset).y_pred
+        rows = {row["fold_id"]: row for row in result.predictions.filter_predictions()}
+        assert {"fold0", "fold1", "avg", "final"} <= rows.keys()
+        for fold, row in rows.items():
+            if fold.startswith("fold"):  # A run keeps no model of a single fold.
+                with pytest.raises(ValueError, match=f"model of the fold `{fold}` alone"):
+                    nirs4all.predict(row, prediction_dataset)
+            else:
+                np.testing.assert_array_equal(nirs4all.predict(row, prediction_dataset).y_pred, expected)
 
     def test_prediction_with_new_data_format(self, test_data_manager):
         """Test prediction with different data formats."""
