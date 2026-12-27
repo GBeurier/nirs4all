@@ -91,6 +91,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `row["model_name"]` of a `ResidualModel` names the complete model, as in 1.10. Its learner had this name.
 - A subclass of `SpectroDataset` that redefines `y()` gives its own targets to a run, as in 1.10.
 - A splitter of your own needs `split(X, y=None)` only, as in 1.10.
+- `TopKByMetricSelector(k=2)` keeps the two best models, by the mean of their folds. It kept the two best folds, which
+  could be those of one model. The same for `per_class` and for `DiversitySelector`, which has no `preferred_classes`
+  any more: they changed only the order of the columns.
 - `ExplicitModelSelector([])`, `TopKByMetricSelector(k=0)` and `DiversitySelector(max_per_class=0)` stop at once.
 
 ### Recipes and messages

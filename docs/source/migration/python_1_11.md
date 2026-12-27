@@ -39,6 +39,7 @@ to change. No other engine tries it.
 | `MetaModel(Ridge(), use_proba=True)` for a regression, which did nothing | Refused. Leave `use_proba` out |
 | `SelectorFactory.create("all")`, `"explicit"`, `"top_k"` or `"topk"`, `"diversity"` | `AllPreviousModelsSelector()`, `ExplicitModelSelector(["pls"])`, `TopKByMetricSelector(k=2)`, `DiversitySelector(max_per_class=1)` of `nirs4all.operators.models.selection`, with the same arguments |
 | Your own `SourceModelSelector`, `SelectorFactory.register`, `ModelCandidate`, and `selector.select(...)` | `MetaModel(Ridge(), source_models=["pls", "near"])` with the names that you choose. The run applies a selector in each fold |
+| `preferred_classes` in `DiversitySelector` | Remove it: it changed only the order of the columns |
 | `include_averaged` in `AllPreviousModelsSelector` | Remove it: a selector chooses models, and not their averages |
 | A selector or a `test_aggregation` that left out a model or a fold without a score | The run stops and names it. Leave this model out of `source_models` |
 | `"aggregate": "proba_mean"` with two classes, which gave the probabilities of both | One column for each branch, the probability of the second class. A last model with a penalty gives other numbers: train again |
@@ -535,6 +536,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | `header_unit: none`, for a file without a row of names | 39 rows | 40 rows | The first sample was read as names |
 | `sample_augmentation` with `balance`, then a step and a second augmentation | 5.67 | 3.72 | Most copies had the target of another row |
 | `sample_augmentation` with two augmenters that have a seed | | other copies | The seed of a copy now depends on the sample and on the place of its augmenter in the step |
+| `TopKByMetricSelector(k=2)`, `DiversitySelector` | the two best folds, which one model can have alone | the two best models, by the mean of their folds | One lucky fold made a model win |
 | `exclude` after `sample_augmentation` with `balance` | 19.36 | 20.42 | The same targets. The filter now judges your rows, and the copies follow them |
 | Synthetic rows that you add to a dataset | in the training score | no prediction | They train, but a training score is that of your own rows |
 | `feature_augmentation` of SNV, a derivative and a detrend with `"action": "replace"` | 12.51 | 12.63 | The raw spectra stayed beside the three views, and the three actions gave one result. `replace` now drops the earlier views, as its page said. Write `"add"` for the old result |

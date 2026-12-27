@@ -145,7 +145,7 @@ def test_public_meta_selector_uses_native_producer_and_archive(tmp_path):
 
 @pytest.mark.parametrize("selector_kind", ["diversity", "top_k_per_class"])
 def test_public_diversity_meta_selector_uses_native_classes_and_archive(tmp_path, selector_kind):
-    selector = (DiversitySelector(max_per_class=1, preferred_classes=["Ridge"])
+    selector = (DiversitySelector(max_per_class=1)
                 if selector_kind == "diversity" else TopKByMetricSelector(k=1, per_class=True, ascending=True))
     pipeline = [
         KFold(3, shuffle=True, random_state=42),
