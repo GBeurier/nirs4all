@@ -15,12 +15,17 @@ use std::collections::BTreeSet;
 type Values = BTreeMap<String, OsString>;
 
 /// The name, the options and the purpose of each command.
-const COMMANDS: [(&str, &[&str], &str); 23] = [
+const COMMANDS: &[(&str, &[&str], &str)] = &[
     ("help", &["output"], "Show this text"),
     (
         "recipe-check",
         &["input", "output"],
         "Check a recipe in JSON or YAML and count its variants",
+    ),
+    (
+        "recipe-read",
+        &["input", "output"],
+        "Show a recipe or a step in JSON or YAML as JSON",
     ),
     (
         "recipe-variants",
@@ -158,7 +163,11 @@ const COMMANDS: [(&str, &[&str], &str); 23] = [
 ];
 
 /// Commands of the other modules that a person uses too.
-const OTHERS: [(&str, &str); 23] = [
+const OTHERS: &[(&str, &str)] = &[
+    (
+        "dataset-read",
+        "Read files, a folder, a configuration or arrays as the dataset of a run",
+    ),
     ("pipeline-run", "Run a recipe on a dataset"),
     ("pipeline-predict", "Predict with the record of a run"),
     ("pipeline-retrain", "Fit the recipe of a run on new data"),
@@ -214,6 +223,7 @@ pub(super) fn execute(command: &str, values: &Values) -> Result<()> {
     let result = match command {
         "help" => return emit_bytes(values, help().as_bytes()),
         "recipe-check" => check_recipe(Path::new(required(values, "input")?))?,
+        "recipe-read" => document(Path::new(required(values, "input")?))?,
         "recipe-variants" => list_variants(values)?,
         "dataset-check" => check_dataset(Path::new(required(values, "input")?))?,
         "dataset-diff" => {
@@ -743,6 +753,11 @@ mod tests {
         let model = "{model: {class: n4m:models.pls.pls_regression, params: {n_components: 2}}}";
         let scatter = "{_or_: [{class: n4m:preprocessing.scatter.snv}, null]}";
         let report = check(&format!("pipeline: [{scatter}, {model}]")).unwrap();
+        let read = run("recipe-read", &[("input", &path)]).unwrap();
+        assert_eq!(
+            read["pipeline"][1]["model"]["params"],
+            json!({"n_components": 2})
+        );
         assert_eq!(report, json!({"steps": 2, "variants": 2, "warnings": []}));
         assert_eq!(check(&format!("[{scatter}, {model}]")).unwrap(), report);
         let two = Path::new("2");

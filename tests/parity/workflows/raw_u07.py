@@ -75,7 +75,6 @@ def main():
         observations.append(row)
 
     hosts = {
-        "r": [os.environ.get("RSCRIPT", "Rscript"), "--vanilla", HERE / "raw.R"],
         "octave": [os.environ.get("OCTAVE", "octave-cli"), "-qf", HERE / "raw.m"],
         "js": ["node", HERE / "raw.mjs"],
     }
@@ -117,7 +116,7 @@ def main():
                     result = json.loads((root / f"{host}-{name}.json").read_text())
                 observe(host, name, status, result)
         print(
-            f"U07 wire checks passed for {len(expected)} cases in Python, R, Octave and JS"
+            f"U07 wire checks passed for {len(expected)} cases in Python, Octave and JS"
         )
     return observations
 

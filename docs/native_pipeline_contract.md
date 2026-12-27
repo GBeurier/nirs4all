@@ -1,6 +1,6 @@
 # Native pipeline JSON contract
 
-Python `run_pipeline`, R `nirs4all_run_pipeline`, Node `runPipeline`, and MATLAB/Octave `runPipeline` transport a public dataset plus a recipe to the native Core CLI. A recipe contains ordered `steps` (method_id, declared role, parameter map) and `candidates` (final model parameter maps). Native Methods resolves catalog identities and DAG executes fold training, OOF selection, full refit, and cold prediction. Transformer and selector state is fitted within each training fold.
+Python `run_pipeline`, R `nirs4all_run`, Node `runPipeline`, and MATLAB/Octave `runPipeline` transport a public dataset plus a recipe to the native Core CLI. A recipe contains ordered `steps` (method_id, declared role, parameter map) and `candidates` (final model parameter maps). Native Methods resolves catalog identities and DAG executes fold training, OOF selection, full refit, and cold prediction. Transformer and selector state is fitted within each training fold.
 
 The finite qualified CPU corpus starts with raw PLS and standard_scale→Ridge, including complete multiple targets and declared grouped folds. Native catalog classifier dispatch is available; classification corpus and browser generic pipelines are qualified separately. Integer classes outside exact f32 integer representation are refused by IO rather than rounded. Classes can also be [given by name](#classes-given-by-name).
 
@@ -35,6 +35,8 @@ Core adds these rules:
 - A splitter is written `{"split": {"class": "n4m:splitters.kennard_stone",
   "params": {"test_size": 0.25}}}`, before every other step: it receives the raw spectra.
   The splitters of scikit-learn read no spectra, so they can come after other steps.
+- `{"split": "kfold", "params": {"n_splits": 5}}` needs no library: DAG-ML makes the usual folds, whose
+  words are in [Datasets and folds](datasets_and_folds.md#name-the-folds-in-a-recipe).
 - The final model learns from every row that the folds name, also when a splitter gives
   one fold: with 40 rows and `test_size: 0.25`, the fold model learns from 30 rows and the
   final model from 40. `refit_scope: holdout_train` in `split_invocation` keeps the
@@ -352,8 +354,7 @@ A number or a boolean is read as its text: `2` and `2.0` are the group `2`.
   accepted and not read. A recipe without this branch needs no metadata. In the SDKs it
   is the argument `metadata` of the prediction:
   - Python: `model.predict(X, sample_ids=ids, metadata={"site": [...]})`
-  - R: `nirs4all_pipeline_predict(model, X, ids, metadata = list(site = ...))`, or a
-    data frame
+  - R: `nirs4all_predict(model, nirs4all_dataset(X, sample_ids = ids, metadata = table))`
   - Octave: `model.predict(X, 'sampleIds', ids, 'metadata', struct('site', {{...}}))`
   - JavaScript: `model.predict(X, {sampleIds, metadata: {site: [...]}})`. In a web page,
     the prediction dataset carries its `metadata`.
@@ -490,8 +491,8 @@ The recipe is the same as for classes given as integers. The prediction holds th
 
 - Python: `model = core.run_pipeline(data, recipe)`, then
   `model.predict(X, sample_ids=ids)["labels"]`
-- R: `model <- nirs4all_run_pipeline(data, recipe)`, then
-  `nirs4all_pipeline_predict(model, X, ids)$labels`. The classes can be a factor; the order
+- R: `result <- nirs4all_run(recipe, data)`, then
+  `nirs4all_predict(result, X, ids)$y_pred`. The classes can be a factor; the order
   of its levels is not used.
 - Octave: `model = nirs4all.runPipeline(data, recipe);`, then
   `result = model.predict(X, 'sampleIds', ids); result.labels`
@@ -737,8 +738,11 @@ A binding can follow a run. It receives one record for each finished task: `node
 `phase`, `variant_id`, `fold_id`, `elapsed_ns`, `folds_done`, `folds_total`, and `pair` in a
 call with several recipes or datasets. It is `runs::watch` in Rust, `progress` in Python and
 JavaScript, and `--progress stderr` on the command line, one line with `nirs4all-task` and
-JSON for each task. An error of the `progress` function stops the run, and Ctrl-C does so in
-Python. A stopped run is an error (`RunError::stopped`): there is no partial result.
+JSON for each task. `--trials stderr` writes the finished trials of a search after each new
+one, in a line with `nirs4all-trials` and JSON, and the run stops when the file of
+`--stop <file>` exists. In R, `nirs4all_run()` has `progress`, and `tuning` has
+`progress_callback`, whose `FALSE` stops the search. An error of the `progress` function stops
+the run, and Ctrl-C does so in Python. A stopped run is an error (`RunError::stopped`): there is no partial result.
 
 `n_jobs` is `nJobs` in JavaScript and Octave. The browser engine has one worker and no file.
 
@@ -1015,7 +1019,7 @@ with a DSL recipe. Each fold has the form that DAG-ML uses in a `FoldSet`:
 | Host | Call |
 | --- | --- |
 | Python | `run_pipeline(dataset, recipe, folds=folds)` |
-| R | `nirs4all_run_pipeline(dataset, recipe, folds = folds)` |
+| R | `nirs4all_run(recipe, nirs4all_dataset(X, y, folds = folds))` |
 | MATLAB/Octave | `nirs4all.runPipeline(dataset, recipe, 'folds', folds)` |
 | Node | `runPipeline(dataset, recipe, { folds })` |
 | Browser | `runBrowserPipeline(dataset, { pipeline: recipe, folds })` |

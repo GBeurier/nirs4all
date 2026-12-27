@@ -2,13 +2,11 @@
  "schema": "nirs4all.node-battery-host.v0",
  "host": "r",
  "refusals": {
-  "models.heads.pls_cox#regressor": [
-   {
-    "stage": "json",
-    "message": null,
-    "kind": "owner limit",
-    "reason": "A survival risk has no score, so the pipeline returns its blocks and no pipeline package. The .n4a archive holds the model."
-   }
-  ]
+  "models.heads.pls_cox#regressor": {
+   "stage": "pipeline",
+   "message": "predicted 1 targets for 2 target names",
+   "kind": "owner limit",
+   "reason": "A run selects by a score and a survival risk has none. The command `pipeline-run` of Core with `prediction_names` returns the risk per fold."
+  }
  }
 }

@@ -2,6 +2,20 @@
 
 ## [0.11.0] - Unreleased
 
+- A recipe names the usual folds by a word: `{"split": "kfold", "params": {"n_splits": 5}}`. The words are
+  `kfold`, `stratified_kfold`, `group_kfold`, `leave_one_out`, `leave_one_group_out` and `shuffle_split`. They need
+  no library and work in every language. See `docs/datasets_and_folds.md`.
+- The command `dataset-read` gives the dataset of a run from a file, a folder, a configuration, or the
+  arrays of a host with what it says about their rows.
+- `pipeline-run` takes `--trials stderr`, which writes the finished trials of a search after each new one, and
+  `--stop FILE`, which stops the run when this file exists.
+- The end to end scripts `consume_repository_descriptor.py` and `run_multimodal_roundtrip.py` no longer
+  run R: the scenarios `portable.*` compare R with the other languages.
+- The execution profiles name the functions of the R SDK 0.12, which calls the command line for
+  everything. `generate_capability_profiles.py` no longer writes a file in `nirs4all-r`, and its options
+  `--r-root`, `--no-r` and `--require-r` are gone.
+- `recipe-read` of the command line shows a recipe file in JSON or YAML as JSON. The R SDK reads YAML
+  recipes with it.
 - New rows after the fitted steps of a model, up to the model or after one step, with the names and the
   wavelengths of the columns, for each branch, source and model of a stack: `transform` in Python,
   `pipelineTransform` in JavaScript and Octave, and the command `pipeline-transform`. The request `steps` of

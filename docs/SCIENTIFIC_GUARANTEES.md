@@ -5,7 +5,7 @@ how the scores are computed, how the best model is chosen, what the test rows ar
 used for, and what a saved archive contains.
 
 It applies to the runs that DAG-ML executes. Examples are `nirs4all.run` in Python,
-`nirs4all_run_pipeline` in R, and `runPipeline` in Node.js and MATLAB/Octave. The
+`nirs4all_run` in R, and `runPipeline` in Node.js and MATLAB/Octave. The
 portable runner (`run_portable_pipeline`) works in a simpler way, described
 [at the end](#the-portable-runner).
 
@@ -248,8 +248,7 @@ it measured, and marks the guarantee `invalidated`.
 
 ## The portable runner
 
-`run_portable_pipeline` in `nirs4all_core`, `nirs4all_run_portable_pipeline` in R,
-`runPortablePipeline` in MATLAB/Octave and `runBrowserPortablePipeline` in JavaScript
+`run_portable_pipeline` in `nirs4all_core`, `runPortablePipeline` in MATLAB/Octave and `runBrowserPortablePipeline` in JavaScript
 execute a short list of Methods steps, the same way in every language. They use one
 split, for example Kennard-Stone or SPXY, or no split at all.
 

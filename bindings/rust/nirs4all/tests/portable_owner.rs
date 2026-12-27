@@ -371,7 +371,6 @@ fn native_generic_regressors_keep_training_scope_and_component_identity() {
 #[test]
 fn native_short_ridge_name_does_not_scale_as_in_the_python_sdk_and_r() {
     let library = library();
-    // The data of nirs4all-r/tests/portable-affine-methods.R.
     let value = |i: f64, j: f64| (i * j / 9.0).sin() + (i + j / 7.0).cos() + i * j / 100.0;
     let row = |i: f64| (1..=8).map(|j| value(i, j as f64)).collect::<Vec<_>>();
     let x = (1..=21).map(|i| row(i as f64)).collect::<Vec<_>>();

@@ -507,9 +507,9 @@ class RegistryOwnerTests(unittest.TestCase):
                 for surface in ("python", "javascript_wasm", "rust", "matlab_octave")
             ],
             "R canonical fit alias": lambda c: c["external_federation"][0]["entrypoints"].append(
-                {"profile": CANONICAL, "operation": "fit", "symbol": "nirs4all_n4a_produce"}),
+                {"profile": CANONICAL, "operation": "fit", "symbol": "nirs4all_command"}),
             "R canonical action on the workflow profile": lambda c: c["external_federation"][0]["entrypoints"].append(
-                {"profile": "native-workflow", "operation": "produce", "symbol": "nirs4all_n4a_produce"}),
+                {"profile": "native-workflow", "operation": "produce", "symbol": "nirs4all_command"}),
             "ONNX linear prediction claimed on Rust": lambda c: _claim(
                 c["execution_profile"][5]["operations"]["predict"]["rust"], "prepare", "bindings/rust/nirs4all/src/n4a_onnx_linear.rs"),
             "ONNX linear generic read": lambda c: _claim(
@@ -524,7 +524,7 @@ class RegistryOwnerTests(unittest.TestCase):
                 copy.deepcopy(c["execution_profile"][5]["content_types"][0])),
             "R federates the ONNX linear profile": lambda c: c["external_federation"][0]["profiles"].append(ONNX_LINEAR),
             "R entrypoint on the ONNX linear profile": lambda c: c["external_federation"][0]["entrypoints"].append(
-                {"profile": ONNX_LINEAR, "operation": "inspect", "symbol": "nirs4all_n4a_inspect"}),
+                {"profile": ONNX_LINEAR, "operation": "inspect", "symbol": "nirs4all_inspect_n4a"}),
         }
         for label, change in cases.items():
             with self.subTest(case=label):
@@ -698,30 +698,27 @@ class ExecutionProfileContentTests(unittest.TestCase):
             def run(*args: str) -> subprocess.CompletedProcess:
                 return subprocess.run([sys.executable, str(script), "--check", *args], capture_output=True, text=True)
 
-            for flag, name in (("--require-r", "r"), ("--require-web", "web")):
-                done = run("--r-root", empty, "--web-root", empty, flag)
-                self.assertEqual(done.returncode, 2, done.stdout)
-                self.assertIn(f"required target unavailable: {name}", done.stderr)
-                self.assertNotIn("ok  ", done.stdout)  # fails before checking or writing anything
-            optional = run("--r-root", empty, "--web-root", empty)
+            done = run("--web-root", empty, "--require-web")
+            self.assertEqual(done.returncode, 2, done.stdout)
+            self.assertIn("required target unavailable: web", done.stderr)
+            self.assertNotIn("ok  ", done.stdout)  # fails before checking or writing anything
+            optional = run("--web-root", empty)
             self.assertEqual(optional.returncode, 0, optional.stderr)
             self.assertEqual(optional.stdout.count("\nok ") + optional.stdout.startswith("ok "), 5)
-            self.assertIn("unavailable r:", optional.stdout)
             self.assertIn("unavailable web:", optional.stdout)
 
     def _generator_fixture(self, stack):
         import tempfile
 
         base = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        core, r_root, web_root = base / "nirs4all-core", base / "nirs4all-r", base / "nirs4all-web"
-        for root, marker in ((r_root, "DESCRIPTION"), (web_root, "web-app/package.json")):
-            (root / marker).parent.mkdir(parents=True)
-            (root / marker).write_text("fake\n", encoding="utf-8")
+        core, web_root = base / "nirs4all-core", base / "nirs4all-web"
+        (web_root / "web-app").mkdir(parents=True)
+        (web_root / "web-app/package.json").write_text("fake\n", encoding="utf-8")
         core.mkdir()
         sentinel = web_root / GENERATOR.WEB_TARGET
         sentinel.parent.mkdir(parents=True)
         sentinel.write_text("web sentinel\n", encoding="utf-8")
-        return base, core, r_root, web_root, sentinel
+        return base, core, web_root, sentinel
 
     @staticmethod
     def _snapshot(base: Path) -> dict[str, bytes]:
@@ -742,17 +739,17 @@ class ExecutionProfileContentTests(unittest.TestCase):
 
         for explicit_root in (False, True):
             with contextlib.ExitStack() as stack, self.subTest(explicit_web_root=explicit_root):
-                base, core, r_root, web_root, sentinel = self._generator_fixture(stack)
-                self.assertTrue(all(base in p.parents for p in (core, r_root, web_root, sentinel)))
+                base, core, web_root, sentinel = self._generator_fixture(stack)
+                self.assertTrue(all(base in p.parents for p in (core, web_root, sentinel)))
                 extra = ["--web-root", str(web_root)] if explicit_root else []
                 code, out, err = self._run_generator(core, *extra)
                 self.assertEqual(code, 0, err)
                 self.assertEqual(sentinel.read_text(encoding="utf-8"), "web sentinel\n")
-                self.assertEqual(out.count("written     "), 6, out)
+                self.assertEqual(out.count("written     "), 5, out)
                 self.assertIn("skipped     web:", out)
                 self.assertNotIn("unavailable web", out)
                 with self._patched_root(core):
-                    expected = GENERATOR.targets(_owner_payload(), r_root, web_root)
+                    expected = GENERATOR.targets(_owner_payload(), web_root)
                 for name, (path, content) in expected.items():
                     if name == "web":
                         continue
@@ -769,32 +766,32 @@ class ExecutionProfileContentTests(unittest.TestCase):
         import contextlib
 
         with contextlib.ExitStack() as stack:
-            base, core, r_root, web_root, sentinel = self._generator_fixture(stack)
-            code, out, err = self._run_generator(core, "--include-web", "--require-r", "--require-web")
+            base, core, web_root, sentinel = self._generator_fixture(stack)
+            code, out, err = self._run_generator(core, "--include-web", "--require-web")
             self.assertEqual(code, 0, err)
-            self.assertEqual(out.count("written     "), 7, out)
+            self.assertEqual(out.count("written     "), 6, out)
             with self._patched_root(core):
-                expected = GENERATOR.targets(_owner_payload(), r_root, web_root)
+                expected = GENERATOR.targets(_owner_payload(), web_root)
             for name, (path, content) in expected.items():
                 self.assertTrue(base in path.parents)
                 self.assertEqual(path.read_text(encoding="utf-8"), content, name)
             self.assertNotEqual(sentinel.read_text(encoding="utf-8"), "web sentinel\n")
 
-    def test_generator_check_covers_seven_targets_read_only_without_include_web(self) -> None:
+    def test_generator_check_covers_six_targets_read_only_without_include_web(self) -> None:
         import contextlib
 
         with contextlib.ExitStack() as stack:
-            base, core, r_root, web_root, sentinel = self._generator_fixture(stack)
+            base, core, _web_root, sentinel = self._generator_fixture(stack)
             self.assertEqual(self._run_generator(core, "--include-web")[0], 0)
             clean = self._snapshot(base)
-            code, out, err = self._run_generator(core, "--check", "--require-r", "--require-web")
-            self.assertEqual((code, out.count("ok          ")), (0, 7), err)
+            code, out, err = self._run_generator(core, "--check", "--require-web")
+            self.assertEqual((code, out.count("ok          ")), (0, 6), err)
             self.assertEqual(self._snapshot(base), clean)
             sentinel.write_text("web sentinel\n", encoding="utf-8")
             drifted = self._snapshot(base)
-            code, out, err = self._run_generator(core, "--check", "--require-r", "--require-web")
+            code, out, err = self._run_generator(core, "--check", "--require-web")
             self.assertEqual(code, 1)
-            self.assertEqual((out.count("ok          "), out.count("DRIFT       ")), (6, 1), out)
+            self.assertEqual((out.count("ok          "), out.count("DRIFT       ")), (5, 1), out)
             self.assertIn("DRIFT       web:", out)
             self.assertIn("1 generated target(s) drifted", err)
             self.assertIn("--include-web", err)
@@ -809,7 +806,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
             (("--include-web", "--no-web", "--check"), "contradictory"),
         ):
             with contextlib.ExitStack() as stack, self.subTest(args=args):
-                base, core, _r, _w, _s = self._generator_fixture(stack)
+                base, core, _w, _s = self._generator_fixture(stack)
                 before = self._snapshot(base)
                 code, out, err = self._run_generator(core, *args)
                 self.assertEqual(code, 2, out)
@@ -940,11 +937,6 @@ class ExecutionProfileContentTests(unittest.TestCase):
         namespace = (R_SIBLING / "NAMESPACE").read_text(encoding="utf-8")
         exports = set(re.findall(r"^export\((.+)\)$", namespace, re.MULTILINE))
         self.assertTrue({entry["symbol"] for entry in record["entrypoints"]} <= exports)
-        self.assertIn("nirs4all_execution_profiles", exports)
-        r_data = (R_SIBLING / GENERATOR.R_TARGET).read_text(encoding="utf-8")
-        lines = [json.loads(item) for item in re.findall(r'^  (".*?"),?$', r_data, re.MULTILINE)]
-        self.assertEqual(json.loads("\n".join(lines)), payload)
-        self.assertEqual(r_data, GENERATOR.render_r(GENERATOR.canonical_text(payload)))
 
 
 class HostDataAndApiTests(unittest.TestCase):
@@ -953,7 +945,7 @@ class HostDataAndApiTests(unittest.TestCase):
         for host, payload in _host_payloads().items():
             with self.subTest(host=host):
                 self.assertEqual(payload, owner)
-        for name, (path, content) in GENERATOR.targets(owner, None).items():
+        for name, (path, content) in GENERATOR.targets(owner).items():
             with self.subTest(target=name):
                 self.assertEqual(path.read_text(encoding="utf-8"), content)
 

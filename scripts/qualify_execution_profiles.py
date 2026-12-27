@@ -67,7 +67,6 @@ SCOPE_QUALI = (
     "consumer scientific regression of Quali against the Methods stage resolved by methods-stage.mjs; "
     "scientific-contract.test.mjs replaces external Core with a boundary stub, so this is not live Core integration"
 )
-R_SENTINEL = re.compile(r"^EXECUTED:execution-profiles cells=(\d+) entrypoints=(\d+)$", re.MULTILINE)
 REMOVED_PYTHON = ("runtime_contracts", "artifact_contracts", "controller_capabilities", "required_keyword_registry_entries", "PORTABLE_OPERATOR_CLASSES")
 REMOVED_JS = ("runtimeContracts", "artifactContracts", "controllerCapabilities", "requiredKeywordRegistryEntries", "portableOperatorClasses")
 
@@ -116,11 +115,13 @@ CORE_INPUTS = [
     "docs/EXECUTION_PROFILES.md",
 ]
 R_INPUTS = [
-    "R/execution_profiles.R",
-    "R/execution_profiles_data.R",
-    "tests/execution-profiles.R",
     "NAMESPACE",
-    "man/nirs4all_execution_profiles.Rd",
+    "R/command.R",
+    "R/run.R",
+    "R/model.R",
+    "tests/testthat/test-command.R",
+    "tests/testthat/test-recipes.R",
+    "tests/testthat/test-results.R",
 ]
 WEB_INPUTS = [
     "web-app/src/engine/nirs4all-core.ts",
@@ -312,17 +313,12 @@ def git_state(repo: Path) -> dict[str, Any]:
     }
 
 
-def generator_command(python: str, r_root: Path, web_root: Path, r_present: bool, web_present: bool,
-                      r_required: bool, web_required: bool) -> list[str]:
+def generator_command(python: str, web_root: Path, web_present: bool, web_required: bool) -> list[str]:
     """Drift-check command; a REQUIRED root is always passed with --require-* so absence fails (exit 2)."""
 
     command = [python, "scripts/generate_capability_profiles.py", "--check"]
-    if r_present or r_required:
-        command += ["--r-root", str(r_root)]
     if web_present or web_required:
         command += ["--web-root", str(web_root)]
-    if r_required:
-        command.append("--require-r")
     if web_required:
         command.append("--require-web")
     return command
@@ -376,12 +372,12 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
     # 1. Generated host data equals the TOML owner (the drift gate, optional targets included).
     r_required = bool(args.r_root) or args.require_all
     web_required = bool(args.web_root) or args.require_all
-    command = generator_command(python, r_root, web_root, r_present, web_present, r_required, web_required)
+    command = generator_command(python, web_root, web_present, web_required)
     step = new_step("generator_check", meta, "all-hosts", command, python)
     result = run(command, cwd=ROOT)
     optional_unavailable = [line for line in result["output"].splitlines() if line.startswith("unavailable ")]
     ok_targets = [line for line in result["output"].splitlines() if line.startswith("ok ")]
-    needed = 5 + (1 if r_required else 0) + (1 if web_required else 0)
+    needed = 5 + (1 if web_required else 0)
     if result["exit_code"] == 0 and len(ok_targets) < needed:
         result = {**result, "exit_code": 1}  # fewer targets than required can never count as executed
     step.update(exit_code=result["exit_code"], duration_s=result["duration_s"], output_tail=tail(result["output"]),
@@ -518,53 +514,34 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
             tests["skipped"] = ["rust"] * int(ran.group(3))
         steps.append(step_from_tests(step, result, tests))
 
-    # 8. R source metadata assertions (real R, no package install needed).
-    command = [rscript or "Rscript", "tests/execution-profiles.R"]
-    step = new_step("r_source_metadata", meta, "r (external)", command, rscript)
-    if rscript is None:
-        steps.append(unavailable(step, "Rscript not found (use --rscript)"))
-    elif not r_present:
-        steps.append(unavailable(step, f"no nirs4all-r checkout at {r_root} (use --r-root)"))
-    else:
-        result = run(command, cwd=r_root, env={"NIRS4ALL_R_SOURCE": str(r_root)})
-        step.update(exit_code=result["exit_code"], duration_s=result["duration_s"], output_tail=tail(result["output"]))
-        match = R_SENTINEL.search(result["output"])
-        if result["exit_code"] != 0:
-            step.update(status="failed", reason="R metadata assertions failed")
-        elif match is None or int(match.group(1)) == 0:
-            step.update(status="failed", reason="exit 0 without the EXECUTED sentinel carrying a non-zero cell count: assertions did not all run")
-        else:
-            step.update(status="executed", reason=None, evidence="in_process_assertions",
-                        counts={"checks_passed": int(match.group(1)) + int(match.group(2))})
-        steps.append(step)
-
-    # 9. R native replay needs the installed package + n4m. A script that exits 0 without printing
-    #    EXECUTED: was gated off and counts as unavailable, never executed.
+    # 8. The tests of the R functions need the installed package and a Core program.
     step = new_step("r_native_replay", sci, "r (external)", None, rscript)
     if rscript is None or not r_present:
         steps.append(unavailable(step, "Rscript or nirs4all-r checkout not available"))
     else:
-        probe_cmd = [rscript, "-e", "quit(status = if (requireNamespace('nirs4all', quietly = TRUE) && requireNamespace('n4m', quietly = TRUE)) 0L else 3L)"]
+        probe_cmd = [rscript, "-e", "quit(status = if (requireNamespace('nirs4all', quietly = TRUE) && requireNamespace('testthat', quietly = TRUE)) 0L else 3L)"]
         probe = run(probe_cmd, cwd=r_root, timeout=300)
         step["command"] = probe_cmd
         if probe["exit_code"] != 0:
             step["output_tail"] = tail(probe["output"])
-            steps.append(unavailable(step, "installed R packages nirs4all and n4m are required for native replay (default library lacks them)"))
+            steps.append(unavailable(step, "installed R packages nirs4all and testthat are required for native replay (default library lacks them)"))
         else:
-            script = "tests/conformal-native.R"
-            command = [rscript, script]
+            script = "tests/testthat/test-results.R"
+            tests = (f"r <- as.data.frame(testthat::test_file('{script}', package = 'nirs4all', load_package = 'installed', "
+                     "stop_on_failure = TRUE)); if (any(!r$skipped)) cat('EXECUTED:', sum(!r$skipped), '\\n')")
+            command = [rscript, "-e", tests]
             step["command"] = command
-            result = run(command, cwd=r_root, env={"NIRS4ALL_R_SOURCE": str(r_root)})
+            result = run(command, cwd=r_root)
             step.update(exit_code=result["exit_code"], duration_s=result["duration_s"], output_tail=tail(result["output"]))
             if result["exit_code"] != 0:
                 step.update(status="failed", reason=f"{script} failed")
             elif "EXECUTED:" not in result["output"]:
-                step.update(status="unavailable", reason=f"{script} exited 0 without an EXECUTED: sentinel; its body is environment-gated and did not run")
+                step.update(status="unavailable", reason=f"every test of {script} was skipped")
             else:
                 step.update(status="executed", reason=None)
             steps.append(step)
 
-    # 10. Web metadata snapshot wrapper tests (the official vitest config authenticates staged assets).
+    # 9. Web metadata snapshot wrapper tests (the official vitest config authenticates staged assets).
     step = new_step("web_metadata_tests", meta, "web (consumer)", None, node)
     vitest = web_root / "web-app/node_modules/vitest/vitest.mjs"
     if node is None or not web_present:
@@ -581,7 +558,7 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
         steps.append(classify_web_vitest(step, result, report))
         report.unlink(missing_ok=True)
 
-    # 11. Quali scientific regressions against the Methods stage resolved by the production helper.
+    # 10. Quali scientific regressions against the Methods stage resolved by the production helper.
     step = new_step("quali_scientific_regressions", sci, "quali (consumer)", None, node)
     step["scope_note"] = SCOPE_QUALI
     if node is None or quali_root is None:
@@ -608,7 +585,7 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
             result = run(command, cwd=quali_root / "app", env=quali_env)
             steps.append(step_from_tests(step, result, parse_tap(result["output"])))
 
-    # 12. MATLAB and Octave are reported separately; Octave never stands in for MATLAB.
+    # 11. MATLAB and Octave are reported separately; Octave never stands in for MATLAB.
     for step_id, executable, argv in (
         ("octave_smoke", octave, lambda exe: [exe, "--quiet", "--eval", "run('bindings/matlab/tests/smoke.m')"]),
         ("matlab_smoke", matlab, lambda exe: [exe, "-batch", "run('bindings/matlab/tests/smoke.m')"]),

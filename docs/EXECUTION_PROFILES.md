@@ -136,7 +136,7 @@ actions unsupported, because the workflow profile transfers its own JSON envelop
 conformal profile transfers a DAG-ML Package V2 inside the neutral Core V1
 container (`transport` = `native-methods-package@1`), and `native-methods-package@1` declares them unsupported because the
 canonical actions belong to this profile. R is an external federation over the same `n4a-*` CLI commands
-(`nirs4all_n4a_produce`, `_inspect`, `_predict`, `_retrain`) and declares no
+(`nirs4all_command("n4a-produce", ...)` and the others) and declares no
 calibration.
 
 **Source support is not qualification.** `supported` means the entrypoint exists
@@ -192,7 +192,6 @@ Every host returns a fresh deep copy of the same payload
 | JavaScript/WASM | `executionProfiles()` | `capabilityManifest()` |
 | Rust | `execution_profiles()` | `capability_manifest()` |
 | MATLAB/Octave | `nirs4all.executionProfiles()` | `nirs4all.capabilityManifest()` |
-| R (`nirs4all-r`, external) | `nirs4all_execution_profiles()` | (federation record only) |
 
 The manifest holds `schema`, `aggregate`, the runtime surfaces and the profiles.
 Payload fields:

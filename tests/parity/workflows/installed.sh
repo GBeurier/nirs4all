@@ -45,14 +45,11 @@ PY
 library(nirs4all)
 stopifnot(as.character(packageVersion("nirs4all")) == Sys.getenv("R_VERSION"),
           as.character(packageVersion("n4m")) == Sys.getenv("METHODS_VERSION"),
-          as.character(packageVersion("dagml")) == Sys.getenv("DAG_VERSION"),
           as.character(packageVersion("nirs4allio")) == Sys.getenv("IO_VERSION"),
-          as.character(packageVersion("dagmldata")) == "0.4.0",
           as.character(packageVersion("nirs4allformats")) == "0.6.0",
           identical(as.integer(n4m::n4m_abi_version()), c(2L, 32L, 0L)),
-          all(c("nirs4all_native_workspace", "nirs4all_native_workspace_capabilities",
-                "nirs4all_open_workspace_experiment") %in% getNamespaceExports("nirs4all")))
-packages <- c("nirs4all", "n4m", "dagml", "nirs4allio", "dagmldata", "nirs4allformats")
+          all(c("nirs4all_command", "nirs4all_workspace") %in% getNamespaceExports("nirs4all")))
+packages <- c("nirs4all", "n4m", "nirs4allio", "nirs4allformats")
 paths <- normalizePath(find.package(packages), mustWork = TRUE)
 stopifnot(all(startsWith(paths, paste0(normalizePath(Sys.getenv("R_LIBS_USER")), "/"))))
 print(setNames(paths, packages))
