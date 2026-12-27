@@ -1,6 +1,6 @@
 """Replay archives in a process that never trained anything.
 
-Reads one JSON request per line, ``{"archive", "inputs", "output"}``, predicts
+Reads one JSON request per line, ``{"archive", "inputs", "output", "blocks"}``, predicts
 through the public API and answers one JSON line.
 """
 
@@ -21,7 +21,8 @@ def main() -> None:
                 x = inputs["x"]
             # A replay evaluates its rows in the order of their IDs, and the order moves the last digits, in
             # scikit-learn alone too. These IDs keep the row order of the run, so equality is exact.
-            result = nirs4all.predict(request["archive"], {"X": x, "sample_ids": [f"row{k:06d}" for k in range(len(x))]})
+            sources = x if request["blocks"] is None else np.split(x, np.cumsum(request["blocks"])[:-1], axis=1)
+            result = nirs4all.predict(request["archive"], {"X": sources, "sample_ids": [f"row{k:06d}" for k in range(len(x))]})
             arrays = {"predict": np.asarray(result.y_pred)}
             if result.y_proba is not None:
                 arrays |= {"predict_proba": result.y_proba, "classes": np.asarray(result.class_names)}

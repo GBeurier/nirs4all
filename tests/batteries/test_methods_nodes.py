@@ -57,7 +57,8 @@ def _check(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayProcess, 
         archive = Path(result.export(tmp_path / "node.n4a"))
     for output in outputs:
         assert battery.outcome_differences(observed[output], direct[output], tolerance) == []
-    assert battery.replay_differences(replay.predict(archive, data.x[data.test]), observed, data) == []
+    blocks = data.raw["blocks"] if sources and "blocks" in case["inputs"] else None
+    assert battery.replay_differences(replay.predict(archive, data.x[data.test], blocks), observed, data) == []
 
 
 @pytest.mark.parametrize("case", _cases("transform"))
@@ -68,6 +69,17 @@ def test_transform(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayP
 @pytest.mark.parametrize("case", _cases("filter"))
 def test_filter(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayProcess) -> None:
     _check(case, tmp_path, replay)
+
+
+@pytest.mark.parametrize("case", _cases("augmenter"))
+def test_augmenter(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayProcess) -> None:
+    _check(case, tmp_path, replay)
+
+
+@pytest.mark.parametrize("case", [case for case in _cases("augmenter") if battery.draws_per_row(case.values[0])])
+def test_augmenter_batch(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayProcess) -> None:
+    """The same nodes with one call for all the rows."""
+    _check({**case, "scope": "batch"}, tmp_path, replay, key=f"{case['id']}@batch")
 
 
 @pytest.mark.parametrize("case", _cases("splitter"))

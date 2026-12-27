@@ -79,10 +79,14 @@ def _downstream(data: battery.Fixture) -> Any:
     return LogisticRegression() if "labels" in data.raw else Ridge(alpha=0.01)
 
 
-def _dense(values: Any) -> Any:
-    """Training features of the next step. PLS also returns target scores: they are not features."""
+def _dense(values: Any) -> np.ndarray:
+    """Features of the next step. PLS also returns target scores: they are not features.
+
+    A pipeline gives each step its rows one after the other. A selection such as `X[:, mask]` comes in column order,
+    in which the sums of a ridge differ in the last digit.
+    """
     values = values[0] if isinstance(values, tuple) else values
-    return values.toarray() if issparse(values) else values
+    return np.ascontiguousarray(values.toarray() if issparse(values) else values)
 
 
 def _reference(node: Any, role: str, data: battery.Fixture, folds: list[tuple[np.ndarray, np.ndarray]], output: str = "predict") -> battery.Outcome:
