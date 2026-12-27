@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `run` of a regression and a classification, or of recipes with other metrics or other classes, gives its result again. It
   raised an error after the training. `result.runs` has the result of each recipe.
+- Complex numbers in the samples are refused. Their imaginary parts were dropped without a message.
 - `procedure_outputs` takes `sample_ids` and `target_ids` again: `paired=True` compares the rows of the same samples.
 - Ctrl+C stops a command of `nirs4all`, with the status 130. A command of Core did not stop.
 - `MultimodalRegressor` and `MultimodalClassifier` refuse `source_masks` that leave a source out, or that are no list of

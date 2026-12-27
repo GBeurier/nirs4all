@@ -27,9 +27,16 @@ Rows = tuple[dict[str, Any], list[np.ndarray]]
 _TASKS = {"regression": TaskType.REGRESSION, "binary": TaskType.BINARY_CLASSIFICATION, "multiclass": TaskType.MULTICLASS_CLASSIFICATION}
 
 
+def real_array(values: Any) -> np.ndarray:
+    """The values as numbers in double precision. A conversion of NumPy would drop the imaginary parts."""
+    if np.iscomplexobj(values):
+        raise ValueError("The samples have real numbers, and not complex ones: give np.abs(X), X.real, or both parts as columns.")
+    return np.asarray(values, dtype=float)
+
+
 def matrices_of(data: Any) -> list[np.ndarray]:
     """The matrix of each source, from one matrix or from a list with one for each source."""
-    blocks = [np.asarray(block, dtype=float) for block in (data if isinstance(data, (list, tuple)) else [data])]
+    blocks = [real_array(block) for block in (data if isinstance(data, (list, tuple)) else [data])]
     if not blocks or any(block.ndim != 2 for block in blocks):
         raise ValueError(f"The samples are a matrix of rows and columns for each source, and not arrays of shape {[block.shape for block in blocks]}")
     return blocks
@@ -176,7 +183,7 @@ class SpectroDataset:
         if len(counts) != len(copied):
             raise ValueError(f"count must be a number or a list with one number for each of the {len(copied)} selected rows")
         origins = np.repeat(copied, counts)
-        blocks = [np.asarray(block, dtype=float) for block in (data if isinstance(data, (list, tuple)) else [data])]
+        blocks = [real_array(block) for block in (data if isinstance(data, (list, tuple)) else [data])]
         blocks = [block[:, 0] if block.ndim == 3 and block.shape[1] == 1 else block for block in blocks]
         if (shapes := [block.shape for block in blocks]) != (expected := [(len(origins), x.shape[1]) for x in self._x]):
             raise ValueError(f"The copies of {len(copied)} rows have the shapes {expected}, and not {shapes}")

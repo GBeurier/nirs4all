@@ -563,3 +563,11 @@ def test_the_row_of_one_fold_is_refused(tmp_path):
     for use in (lambda: nirs4all.predict(row, X[24:]), lambda: result.export(tmp_path / "fold.n4a", source=row)):
         with pytest.raises(ValueError, match="keeps no model of a single fold. Take the row `final` or `avg`"):
             use()
+
+
+def test_complex_numbers_are_refused_and_not_cut_to_their_real_part():
+    result = nirs4all.run([KFold(3), Ridge()], (X, Y), save_artifacts=False, verbose=0)
+    for call in (lambda: nirs4all.run([KFold(3), Ridge()], (X + 1j, Y), verbose=0), lambda: nirs4all.run([KFold(3), Ridge()], (X, Y + 1j), verbose=0),
+                 lambda: nirs4all.predict(result, X + 1j)):
+        with pytest.raises(ValueError, match="real numbers, and not complex ones"):
+            call()

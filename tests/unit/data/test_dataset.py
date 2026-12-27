@@ -84,7 +84,7 @@ def test_what_is_not_there_is_refused_by_its_name(dataset, read, message):
     (np.ones((1, 3)), {"indexes": {"sample": [0]}}, "stands on several rows"), (np.ones((2, 3)), {"indexes": {"partition": ["train"]}}, "one partition and one sample id each"),
     (np.ones((1, 3)), {"indexes": {"group": [1]}}, "and not 'group'"), (np.ones((1, 3)), {"headers": ["1", "2"]}, "3 columns and 2 feature headers"),
     (np.ones((1, 3)), {"headers": ["1020", "1010", "1000"]}, "have other headers"), (np.ones((1, 3)), {"header_unit": "inch"}, "header_unit: 'inch' is not valid"),
-    (np.ones((1, 2, 3)), {}, "not arrays of shape"),
+    (np.ones((1, 2, 3)), {}, "not arrays of shape"), (np.ones((1, 3)) + 1j, {}, "real numbers, and not complex ones"),
 ])
 def test_refused_rows_leave_the_dataset_as_it_was(dataset, data, options, message):
     with pytest.raises(ValueError, match=message):
