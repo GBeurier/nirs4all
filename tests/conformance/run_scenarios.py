@@ -267,39 +267,28 @@ def observe(plan: dict, work: Path) -> dict:
         return observation
     if route == "native-conformal":
         options = plan["recipe"]
-        workflow = nirs4all_core.run(
-            json.loads(data_text),
-            components=tuple(options["components"]),
-            preprocessing=options["preprocessing"],
-            archive=work / f"{HOST}.n4a",
+        model = nirs4all_core.run_pipeline(data_text, options["pipeline"]).export(work / f"{HOST}.n4a")
+        archive = work / f"{HOST}.calibrated.n4a"
+        calibration = nirs4all_core.calibrate_pipeline(
+            model, Path(plan["calibration"]).read_text(), coverages=options["coverages"],
+            small_sample_policy=options["small_sample_policy"], archive=archive,
         )
-        model = nirs4all_core.calibrate(
-            workflow,
-            json.loads(Path(plan["calibration"]).read_text()),
-            coverages=tuple(options["coverages"]),
-            small_sample_policy=options["small_sample_policy"],
-            archive=work / f"{HOST}.calibrated.n4a",
-        )
-        fit = {"calibration": model.calibration}
+        fit = {"calibration": calibration}
         if "predict" in plan["operations"]:
-            model = nirs4all_core.load_calibrated(work / f"{HOST}.calibrated.n4a")
-            fit["prediction"] = model.predict(query["x"], sample_ids=query["sample_ids"])
+            fit["prediction"] = nirs4all_core.predict_intervals(archive, Path(plan["query_record"]).read_text())
         if "metrics" in plan["operations"]:
-            ids = query["sample_ids"]
-            fit["metrics"] = nirs4all_core.conformal_metrics(model, fit["prediction"], query["y"], sample_ids=ids)
+            prediction = fit["prediction"]
+
+            def measure(ids):
+                return nirs4all_core.apply_calibration(archive, prediction["predictions"], prediction["sample_ids"], y_true=query["y"], given_ids=ids)
+
+            fit["metrics"] = measure(query["sample_ids"])
             try:
-                nirs4all_core.conformal_metrics(model, fit["prediction"], query["y"], sample_ids=ids[::-1])
+                measure(query["sample_ids"][::-1])
                 fit["reversed_truth_refusal"] = "accepted"
             except Exception as error:  # The expected refusal is part of the observation.
                 fit["reversed_truth_refusal"] = str(error)
         observation["fit"] = fit
-        return observation
-    if route == "native-tune":
-        options = plan["recipe"]
-        result = nirs4all_core.tune(json.loads(data_text), **options, archive=work / f"{HOST}.n4a")
-        observation["fit"] = result.outcome
-        if "predict" in plan["operations"]:
-            observation["replay"] = result.predict(query["x"], sample_ids=query["sample_ids"])
         return observation
     if route == "native-multimodal":
         options = plan["recipe"]
