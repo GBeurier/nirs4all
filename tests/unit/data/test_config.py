@@ -119,9 +119,19 @@ def test_an_argument_replaces_the_setting_of_the_configuration_and_of_a_dataset(
     for config in (DatasetConfigs({**files, **written}, **given), DatasetConfigs.from_io({**files, **written}, **given), DatasetConfigs(memory, **given)):
         assert settings_of(config.get_dataset_at(0)) == ("sample_id", "sample_id", "median", False) and config.repetitions == ["sample_id"]
     for dataset in (memory, {**files, **written}):
-        assert settings_of(DatasetConfigs(dataset, aggregate=False).get_dataset_at(0))[:2] == ("batch", None)
-        assert settings_of(DatasetConfigs(dataset, aggregate=True).get_dataset_at(0))[:2] == ("batch", "y")
+        assert settings_of(DatasetConfigs(dataset, aggregate=False).get_dataset_at(0))[:2] == ("batch", False)
+        with pytest.raises(ValueError, match="the target does not name the samples"):
+            DatasetConfigs(dataset, aggregate=True).get_dataset_at(0)
         assert DatasetConfigs(dataset, task_type="multiclass", signal_type="absorbance").get_dataset_at(0).is_classification
+
+
+def test_a_setting_beside_a_dataset_in_memory_keeps_its_other_ones(files):
+    memory = DatasetConfigs(files).get_dataset_at(0)
+    memory.set_aggregate("batch")
+    for dataset in (memory, {**files, "aggregate": "batch"}):
+        assert settings_of(DatasetConfigs(dataset, repetition="sample_id").get_dataset_at(0)) == ("sample_id", "batch", None, False)
+        with pytest.warns(UserWarning, match="`aggregate` names the column 'batch'") if dataset is not memory else warnings.catch_warnings():
+            assert settings_of(DatasetConfigs(dataset, aggregate_method="median").get_dataset_at(0)) == ("batch", "batch", "median", False)
 
 
 def test_a_list_of_settings_has_one_for_each_dataset(files):

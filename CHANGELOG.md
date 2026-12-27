@@ -24,6 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `run` takes a dataset of nirs4all-datasets as it is: `nirs4all.run(recipe, nirs4all_datasets.get(name))`. IO reads its
   files, joins its sources and keeps the scans of a sample together.
 
+- **Changed results.** `aggregate` alone names the sample of each row for every form of dataset, as it did for a configuration:
+  the folds keep the scans of a sample together. `SpectroDataset.set_aggregate("sample")` left them in two folds, and
+  its validation scores were too good. A warning names the column. `repetition: false` refuses it, and `repetition` alone also
+  gives the joined scores.
+- `aggregate: true` and `aggregate: "y"` are refused: name a metadata column.
+- `DatasetConfigs` reads the dictionary of arrays with `groups`, `sample_ids` and `metadata` that `run` reads.
+- `explain` takes a dataset with several sources. The name of each column has the one of its source.
+
 ### Functions of 1.10 that come back
 
 - A `RaggedSeriesSource` trains a recipe again: `RaggedSeriesEncoder(roles.RaggedSummary(...))` is the first step
@@ -48,6 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of a recipe changes from the first one, without a run.
 ### Recipes and messages
 
+- A recipe file can have `name`, `random_state`, `refit`, `selection`, `tuning` and `generation` beside its steps. An
+  argument of `run` replaces the one of the file.
 - `finetune_params` on a `MetaModel` searches the parameters of its model in each fold.
 - `nirs4all.run` takes a recipe in the form of the workspace, `{"schema": ..., "dsl": ...}`, and
   `save_recipe` takes Python objects.

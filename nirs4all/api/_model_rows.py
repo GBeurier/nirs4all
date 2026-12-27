@@ -106,7 +106,7 @@ def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed:
     frame = data.metadata(chosen, include_augmented=False)
     metadata = {name: frame[name].to_list() for name in frame.columns}
     return LabelledRows(({"name": data.name, "sources": sources}, matrices), _column_of(y), [names[sample] for sample in _samples(data, chosen)], metadata, data, chosen,
-                        data.repetition or data.specimen_column, named=named)
+                        data.repetition, named=named)
 
 
 def _samples(data: SpectroDataset, selector: dict[str, Any]) -> list[Any]:

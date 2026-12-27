@@ -80,7 +80,7 @@ def test_what_is_not_there_is_refused_by_its_name(dataset, read, message):
     (np.ones((1, 4)), {}, "Feature dimension mismatch"), ([np.ones((1, 3)), np.ones((1, 2))], {}, "Expected 1 sources, got 2"), (np.ones(3), {}, "not arrays of shape"),
     (np.ones((1, 3)), {"indexes": {"sample": [0]}}, "stands on several rows"), (np.ones((2, 3)), {"indexes": {"partition": ["train"]}}, "one partition and one sample id each"),
     (np.ones((1, 3)), {"indexes": {"group": [1]}}, "and not 'group'"), (np.ones((1, 3)), {"headers": ["1", "2"]}, "3 columns and 2 feature headers"),
-    (np.ones((1, 3)), {"headers": ["1020", "1010", "1000"]}, "have other headers"), (np.ones((1, 3)), {"header_unit": "inch"}, "Invalid header unit 'inch'"),
+    (np.ones((1, 3)), {"headers": ["1020", "1010", "1000"]}, "have other headers"), (np.ones((1, 3)), {"header_unit": "inch"}, "header_unit: 'inch' is not valid"),
     (np.ones((1, 2, 3)), {}, "not arrays of shape"),
 ])
 def test_refused_rows_leave_the_dataset_as_it_was(dataset, data, options, message):
@@ -313,16 +313,17 @@ def test_repetitions_and_identities(dataset):
     dataset.set_repetition(None)
     dataset.set_identity_columns(sample_id="site", group_id="scan")
     assert dataset.identity_columns == {"sample_id": "site", "group_id": "scan"}
-    assert (dataset.specimen_column, dataset.repetition, dataset.groups_column) == ("site", "site", "scan")
+    assert (dataset.repetition, dataset.groups_column) == ("site", "scan")
+    dataset.set_repetition(False)
+    assert dataset.repetition is None
     with pytest.raises(ValueError, match="Unknown metadata column 'farm' for identity role group_id"):
         dataset.set_identity_columns(group_id="farm")
 
 
 def test_how_predictions_are_joined(dataset):
     assert (dataset.aggregate, dataset.aggregate_method, dataset.aggregate_exclude_outliers) == (None, None, False)
-    dataset.set_aggregate(True)
-    assert dataset.aggregate == "y"
     dataset.set_aggregate("site")
+    assert dataset.repetition == "site"
     dataset.set_aggregate_method("median")
     dataset.set_aggregate_exclude_outliers(True)
     assert (dataset.aggregate, dataset.aggregate_method, dataset.aggregate_exclude_outliers) == ("site", "median", True)
