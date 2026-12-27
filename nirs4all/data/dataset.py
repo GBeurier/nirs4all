@@ -628,7 +628,8 @@ class SpectroDataset:
     def settings(self) -> dict[str, Any]:
         """The declared `task_type`, `repetition` and `aggregate`. IO completes the last two by each other."""
         how = {"column": self.aggregate, "method": self.aggregate_method, "exclude_outliers": bool(self.aggregate_exclude_outliers)}
-        return {"task_type": self._task and task_of(self._task), "repetition": self._repetition, "aggregate": False if self.aggregate is False else how}
+        aggregate = False if self.aggregate is False else how if any(how.values()) else None
+        return {"task_type": self._task and task_of(self._task), "repetition": self._repetition, "aggregate": aggregate}
 
     def declared(self) -> Rows:
         """What the user declared about the rows, as `nirs4all_io.dataset_item` reads it, and the matrix of each source."""
