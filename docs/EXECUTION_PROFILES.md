@@ -187,9 +187,8 @@ Every host returns a fresh deep copy of the same payload
 | Host | Profiles | Manifest |
 | --- | --- | --- |
 | Python (`nirs4all_core`, `n4a`) | `execution_profiles()` | `capability_manifest()` |
-| JavaScript/WASM | `executionProfiles()` | `capabilityManifest()` |
+| JavaScript/WASM | `capabilityManifest().executionProfiles` | `capabilityManifest()` |
 | Rust | `execution_profiles()` | `capability_manifest()` |
-| MATLAB/Octave | `nirs4all.executionProfiles()` | `nirs4all.capabilityManifest()` |
 
 The manifest holds `schema`, `aggregate`, the runtime surfaces and the profiles.
 Payload fields:

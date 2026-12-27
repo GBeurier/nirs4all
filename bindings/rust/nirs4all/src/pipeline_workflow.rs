@@ -3,6 +3,8 @@
 //! DAG assembles the request; this module supplies the native manifests.
 #[path = "dsl_aggregation.rs"]
 pub(crate) mod dsl_aggregation;
+#[path = "dsl_columns.rs"]
+mod dsl_columns;
 #[path = "dsl_cut_target.rs"]
 pub(crate) mod dsl_cut_target;
 #[path = "dsl_metadata_filter.rs"]
@@ -11,6 +13,7 @@ mod dsl_metadata_filter;
 mod dsl_more_rows;
 #[path = "dsl_pipeline.rs"]
 pub(crate) mod dsl_pipeline;
+pub use dsl_pipeline::pipeline_columns;
 #[path = "dsl_repetitions.rs"]
 pub(crate) mod dsl_repetitions;
 #[path = "dsl_roles.rs"]

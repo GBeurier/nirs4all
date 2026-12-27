@@ -5,6 +5,8 @@ use crate::test_fixture::dense_training_record;
 mod augmentation;
 #[path = "dsl_chart_tests.rs"]
 mod charts;
+#[path = "dsl_columns_tests.rs"]
+mod columns;
 #[path = "dsl_copied_rows_tests.rs"]
 mod copied_rows;
 #[path = "dsl_fold_words_tests.rs"]

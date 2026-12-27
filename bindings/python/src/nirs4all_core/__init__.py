@@ -72,6 +72,7 @@ from ._pipeline import (
     load_pipeline_definition,
     portable_class_names,
 )
+from ._pipeline_columns import pipeline_columns
 from ._recipe import write_recipe
 from ._results import Experiment, open_experiment, open_workspace_experiment, save_experiment
 from ._robustness import change_spectra, pipeline_robustness, robustness, robustness_report, robustness_rows
@@ -176,6 +177,7 @@ __all__ = [
     "export_calibrated",
     "formats",
     "generate",
+    "pipeline_columns",
     "training_columns",
     "retrain_model",
     "import_upstream",

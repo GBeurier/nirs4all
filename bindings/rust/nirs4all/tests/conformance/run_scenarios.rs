@@ -16,7 +16,7 @@ use nirs4all::methods::configure_methods_runtime_for_source;
 use nirs4all::methods::host::with_hosts;
 use nirs4all::multimodal_workflow::{predict_multimodal, run_multimodal};
 use nirs4all::n4a_native_package::load_native_predictor_package;
-use nirs4all::pipeline_workflow::{predict_pipeline, run_pipeline};
+use nirs4all::pipeline_workflow::{pipeline_columns, predict_pipeline, run_pipeline};
 use nirs4all::predict_methods_archive_v2_matrix_conformal_presentation_v2 as predict_calibrated;
 use nirs4all::results::open_experiment_results;
 use nirs4all::{conformal, tuning, DenseRegressionPreprocessing, LoadedNativePackage};
@@ -577,6 +577,10 @@ impl Scenario<'_> {
             "portable" => self.portable(),
             "archive" => self.saved_file(),
             "dataset" => self.user_table(),
+            "columns" => {
+                let answer = pipeline_columns(&self.plan["recipe"], "", self.library)?;
+                Ok([answer, Value::Null, Value::Null])
+            }
             // run_pipeline takes a fold list, for catalog models. This route asks for a model of the host.
             "fold-cv" => Err("the Rust SDK has no public function for a model of the host".into()),
             "host" => self.host(),
