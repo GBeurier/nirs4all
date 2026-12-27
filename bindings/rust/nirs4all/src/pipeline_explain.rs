@@ -151,6 +151,7 @@ impl Model<'_> {
         let repeated = |(name, value): (&String, &Value)| (name.clone(), json!(vec![value; count]));
         let rows = NewRows {
             sample_ids: (0..count).map(|row| format!("explain:{row}")).collect(),
+            units: None,
             x,
             metadata: match metadata.is_empty() {
                 true => Value::Null,
@@ -419,6 +420,13 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         ));
     }
     let pipeline = FittedPipeline::open(&record["model"], library, run_id)?;
+    let package = pipeline.package();
+    let joins = package
+        .effective_plan
+        .joins_rows_of_units(&package.output_bindings[0].node_id);
+    if joins.map_err(|error| error.to_string())? {
+        return Err("an explanation changes the columns of one row, and the final model of this stack reads one prediction of each source for all the rows of a sample: explain a base model of the stack, which reads one row alone".into());
+    }
     let mut model = Model { pipeline, run_id };
     let rows = read_rows(record, "pipeline-explain", &["options"], None)?;
     let columns = rows.x.cols;

@@ -78,6 +78,11 @@
   that has no words. `{"model": {"_or_": [...]}}` takes operators that stand for several steps.
 - A dataset whose sources measured a sample another number of times has `repetitions`, which says how IO joins the scans:
   `mean`, `median`, `combinations`, `columns` or `rows`. A run, a prediction and a new training take it, in every language.
+- New samples after a stack over `repetitions: {join: rows}` get the values of the run: the final model reads the mean
+  prediction of each source over the rows of a sample. `predict`, `transform`, the intervals and a model that is
+  trained again read each row alone, and gave other numbers. Rows without `independent_unit_ids` are refused there, and
+  so is `explain`, which changes one row alone. A model of one source needs no unit.
+- `predict` of a file takes a dataset that declares folds: every row is new.
 - A method without sample weights, such as a PLS, learns from a dataset with `independent_unit_ids` when every unit
   has the same number of training rows. It was always refused.
 - A stack of one model for each source runs when some samples lack a source, with

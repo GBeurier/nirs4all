@@ -1,7 +1,13 @@
 //! Sources that measured a sample another number of times. IO joins their scans: a run, a
-//! prediction and a new training then see the rows that IO makes.
-use super::super::{predict_pipeline, retrain_pipeline, run_pipeline};
-use crate::native_pipeline_contract::parse_native_pipeline_record;
+//! prediction and a new training then see the rows that IO makes. The expected values come from the
+//! ridge regressions of this file, on the scans themselves.
+use super::super::{explain_pipeline, predict_pipeline, run_pipeline, transform_pipeline};
+use crate::n4a::OwnedN4a;
+use crate::n4a_owner_native::{
+    predict_rows, recipe_archive, retrain_model, transform_rows, ModelSource, RetrainMode,
+};
+use crate::n4a_physical::N4aMemoryBudget;
+use crate::pipeline_uncertainty::conformal_pipeline;
 use nirs4all_io_core::source_scans::joined_record;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,43 +16,72 @@ fn library() -> std::path::PathBuf {
     std::env::var("NIRS4ALL_METHODS_LIB").unwrap().into()
 }
 
-/// Ten samples, the last two for the test. `a` measures each one twice and `b` three times.
-fn data(how: Value) -> Value {
-    let samples = (0..10).map(|i| format!("S{i}")).collect::<Vec<_>>();
-    let scans = |name: &str, count: usize, shift: f64| {
-        let every = (0..10 * count).map(|row| (row / count, row % count));
-        let x = |(sample, scan): (usize, usize)| {
-            let level = (sample * 7 % 10) as f64;
-            [
+const ALPHA: f64 = 0.5;
+
+/// The scans of a sample: two of `a`, and three of `b`.
+fn scans_of(sample: usize) -> [Vec<Vec<f64>>; 2] {
+    let level = (sample * 7 % 10) as f64;
+    [(2, 0.7), (3, 1.9)].map(|(count, shift): (usize, f64)| {
+        let scan = |scan: usize| {
+            vec![
                 level + 0.3 * (scan as f64 + shift).sin(),
                 (level * shift).cos() + 0.1 * scan as f64,
             ]
         };
+        (0..count).map(scan).collect()
+    })
+}
+
+fn target(sample: usize) -> f64 {
+    1.5 * (sample * 7 % 10) as f64 + (sample as f64).cos()
+}
+
+/// Samples under the names `names`: those of `test` for the test, the others in four folds.
+fn rows_of(samples: &[usize], names: &[&str], test: &[usize], how: Value) -> Value {
+    let count = samples.len();
+    let tables = ["a", "b"].iter().enumerate().map(|(place, source)| {
+        let own = samples.iter().zip(names);
+        let scans = own.flat_map(|(sample, name)| {
+            let scans = scans_of(*sample)[place].clone();
+            scans.into_iter().map(move |scan| (*name, scan))
+        });
+        let (ids, values) = scans.unzip::<&str, _, Vec<_>, Vec<_>>();
         json!({
-            "name": name, "representation_id": "tabular_numeric", "axes": ["sample", "feature"],
-            "axis_units": {}, "axis_coordinates": {}, "feature_names": null,
-            "sample_ids": every.clone().map(|(sample, _)| &samples[sample]).collect::<Vec<_>>(),
-            "array": {"dtype": "float64", "shape": [10 * count, 2], "values": every.map(x).collect::<Vec<_>>()}
+            "name": source, "representation_id": "tabular_numeric", "axes": ["sample", "feature"],
+            "axis_units": {}, "axis_coordinates": {}, "feature_names": null, "sample_ids": ids,
+            "array": {"dtype": "float64", "shape": [ids.len(), 2], "values": values}
         })
-    };
-    let y = (0..10).map(|i| 1.5 * (i * 7 % 10) as f64 + (i as f64).cos());
-    let parts = (0..10).map(|i| if i < 8 { "train" } else { "test" });
-    let folds = (0..10).map(|i| (i < 8).then(|| format!("f{}", i % 4)));
+    });
+    let tables = tables.collect::<Vec<_>>();
+    let tested = |sample: &&usize| test.contains(*sample);
+    let folds = samples
+        .iter()
+        .map(|sample| (!tested(&sample)).then(|| format!("f{}", sample % 4)));
+    let parts = samples
+        .iter()
+        .map(|sample| if tested(&sample) { "test" } else { "train" });
+    let y = samples.iter().map(|sample| target(*sample));
     json!({
         "schema": "nirs4all.dataset.v1", "schema_version": 1,
-        "origin_ids": samples, "fold_ids": folds.collect::<Vec<_>>(),
+        "origin_ids": names, "fold_ids": folds.collect::<Vec<_>>(),
         "dataset": {
             "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "scans",
-            "sample_ids": samples, "groups": null, "repetitions": how,
-            "sources": [scans("a", 2, 0.7), scans("b", 3, 1.9)],
-            "y": {"dtype": "float64", "shape": [10], "values": y.collect::<Vec<_>>()},
-            "partitions": {"dtype": "<U5", "shape": [10], "values": parts.collect::<Vec<_>>()}
+            "sample_ids": names, "groups": null, "repetitions": how, "sources": tables,
+            "y": {"dtype": "float64", "shape": [count], "values": y.collect::<Vec<_>>()},
+            "partitions": {"dtype": "<U5", "shape": [count], "values": parts.collect::<Vec<_>>()}
         }
     })
 }
 
+const NAMES: [&str; 10] = ["S0", "S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9"];
+
+/// Ten samples, the last two for the test.
+fn data(how: Value) -> Value {
+    rows_of(&Vec::from_iter(0..10), &NAMES, &[8, 9], how)
+}
+
 fn ridge() -> Value {
-    json!({"model": {"class": "n4m:models.regularized.ridge", "params": {"alpha": 0.5, "scale_x": false}}})
+    json!({"model": {"class": "n4m:models.regularized.ridge", "params": {"alpha": ALPHA, "scale_x": false}}})
 }
 
 /// One ridge for each source, and one on their predictions.
@@ -56,6 +91,117 @@ fn stack() -> Value {
         {"merge": "predictions"},
         ridge(),
     ])
+}
+
+/// A ridge regression with an intercept on `(x, y)`: the normal equations of the centred rows,
+/// solved by elimination. The ridge of Methods takes no weights, and each sample has here the same
+/// number of rows, which count one each.
+fn line(rows: &[(Vec<f64>, f64)]) -> impl Fn(&[f64]) -> f64 {
+    let width = rows[0].0.len();
+    let mean = |cells: &dyn Fn(&(Vec<f64>, f64)) -> f64| {
+        rows.iter().map(cells).sum::<f64>() / rows.len() as f64
+    };
+    let centre = (0..width).map(|at| mean(&|row| row.0[at]));
+    let centre = centre.collect::<Vec<_>>();
+    let level = mean(&|row| row.1);
+    let mut system = vec![vec![0.0; width + 1]; width];
+    for (x, y) in rows {
+        for (i, line) in system.iter_mut().enumerate() {
+            let own = x[i] - centre[i];
+            for (j, cell) in line.iter_mut().enumerate() {
+                *cell += own
+                    * if j < width {
+                        x[j] - centre[j]
+                    } else {
+                        y - level
+                    };
+            }
+        }
+    }
+    for i in 0..width {
+        system[i][i] += ALPHA;
+    }
+    for i in 0..width {
+        let pivot = system[i].clone();
+        for (_, line) in system.iter_mut().enumerate().filter(|(j, _)| *j != i) {
+            let factor = line[i] / pivot[i];
+            line.iter_mut()
+                .zip(&pivot)
+                .for_each(|(cell, own)| *cell -= factor * own);
+        }
+    }
+    let slopes = (0..width).map(|i| system[i][width] / system[i][i]);
+    let slopes = slopes.collect::<Vec<_>>();
+    move |x| {
+        let cells = x.iter().zip(&centre).zip(&slopes);
+        level
+            + cells
+                .map(|((x, centre), slope)| (x - centre) * slope)
+                .sum::<f64>()
+    }
+}
+
+type OfSample = Box<dyn Fn(usize) -> Vec<f64>>;
+
+/// The predictions for the rows of a sample, by one model on the rows that `join` makes.
+fn one_model(join: &'static str, train: &[usize]) -> OfSample {
+    let cells = move |sample: usize| -> Vec<Vec<f64>> {
+        let [a, b] = scans_of(sample);
+        let of_columns = |scans: &[Vec<f64>], of: fn(Vec<f64>) -> f64| {
+            let cell = |at: usize| of(scans.iter().map(|scan| scan[at]).collect());
+            vec![cell(0), cell(1)]
+        };
+        let median = |mut cells: Vec<f64>| {
+            cells.sort_by(f64::total_cmp);
+            (cells[(cells.len() - 1) / 2] + cells[cells.len() / 2]) / 2.0
+        };
+        let mean = |cells: Vec<f64>| cells.iter().sum::<f64>() / cells.len() as f64;
+        match join {
+            "mean" => vec![[of_columns(&a, mean), of_columns(&b, mean)].concat()],
+            "median" => vec![[of_columns(&a, median), of_columns(&b, median)].concat()],
+            "columns" => vec![[a, b].concat().concat()],
+            _ => a
+                .iter()
+                .flat_map(|a| b.iter().map(|b| [a.clone(), b.clone()].concat()))
+                .collect(),
+        }
+    };
+    let rows = train.iter().flat_map(|sample| {
+        let own = cells(*sample).into_iter();
+        own.map(|x| (x, target(*sample)))
+    });
+    let model = line(&rows.collect::<Vec<_>>());
+    Box::new(move |sample| cells(sample).iter().map(|x| model(x)).collect())
+}
+
+/// The mean prediction of the scans of a sample by the model of each source.
+fn first_models(train: &[usize]) -> impl Fn(usize) -> [f64; 2] {
+    let models = [0, 1].map(|source: usize| {
+        let rows = train.iter().flat_map(|sample| {
+            let own = scans_of(*sample)[source].clone().into_iter();
+            own.map(|x| (x, target(*sample)))
+        });
+        line(&rows.collect::<Vec<_>>())
+    });
+    move |sample| {
+        let scans = scans_of(sample);
+        [0, 1].map(|source| {
+            let of_scans = scans[source].iter().map(|x| models[source](x));
+            of_scans.sum::<f64>() / scans[source].len() as f64
+        })
+    }
+}
+
+/// The stack over `join: rows`: every row of a sample gets one prediction.
+fn stacked(train: &[usize]) -> OfSample {
+    let rows = train.iter().flat_map(|sample| {
+        let others = train.iter().filter(|other| *other % 4 != sample % 4);
+        let held_out = first_models(&others.copied().collect::<Vec<_>>());
+        vec![(held_out(*sample).to_vec(), target(*sample)); 5]
+    });
+    let last = line(&rows.collect::<Vec<_>>());
+    let first = first_models(train);
+    Box::new(move |sample| vec![last(&first(sample)); 5])
 }
 
 fn fit(dsl: &Value, data: &Value) -> Result<Value, String> {
@@ -68,11 +214,56 @@ fn best(run: &Value) -> Value {
     crate::results_read::read_results(&run["results"], &json!({"name": "best"})).unwrap()[0].clone()
 }
 
+/// The predictions of `rows`, in the answer of a model.
+fn block(answer: &Value) -> &Value {
+    &answer["outputs"][0]["predictions"][0]
+}
+
+/// Compare the predictions of the rows `ids`, whose names begin with that of their sample.
+#[track_caller]
+fn close(ids: &Value, values: &Value, samples: &BTreeMap<&str, usize>, expected: &OfSample) {
+    let ids = ids.as_array().unwrap();
+    let mut rows = BTreeMap::<&str, usize>::new();
+    for (id, value) in ids.iter().zip(values.as_array().unwrap()) {
+        let name = id.as_str().unwrap().split(':').next().unwrap();
+        let place = rows.entry(name).or_default();
+        let own = expected(samples[name])[*place];
+        let value = value.get(0).unwrap_or(value).as_f64().unwrap();
+        assert!((value - own).abs() < 1e-9, "{id}: {value}, expected {own}");
+        *place += 1;
+    }
+    for (name, sample) in samples {
+        let count = expected(*sample).len();
+        assert_eq!(rows.get(name), Some(&count), "the rows of {name}");
+    }
+}
+
+fn ask(model: &Value, rows: &Value) -> Result<Value, String> {
+    let request = json!({"model": model, "dataset": rows});
+    predict_pipeline(&request, &library(), "scans-replay")
+}
+
+fn sealed(run: &Value) -> OwnedN4a {
+    recipe_archive(run, N4aMemoryBudget::default()).unwrap()
+}
+
+fn of_file(archive: &OwnedN4a, rows: &Value) -> Result<Value, String> {
+    let answer = predict_rows(
+        archive,
+        &json!({"dataset": rows}),
+        &library(),
+        "run:scans-file",
+    );
+    answer.map_err(|error| error.to_string())
+}
+
+/// A run, its predictions and those of its file have the values of the scans.
 #[test]
 fn every_way_runs_as_the_rows_that_io_joins() {
     if !crate::methods::test_runtime::available() {
         return;
     }
+    let train = Vec::from_iter(0..8);
     for (join, recipe, rows) in [
         ("mean", json!([ridge()]), 8),
         ("median", json!([ridge()]), 8),
@@ -80,6 +271,10 @@ fn every_way_runs_as_the_rows_that_io_joins() {
         ("combinations", json!([ridge()]), 48),
         ("rows", stack(), 40),
     ] {
+        let expected = match join {
+            "rows" => stacked(&train),
+            _ => one_model(join, &train),
+        };
         let scans = data(json!({"join": join}));
         let run = fit(&recipe, &scans).unwrap_or_else(|error| panic!("{join}: {error}"));
         let shown = best(&run);
@@ -94,27 +289,190 @@ fn every_way_runs_as_the_rows_that_io_joins() {
         for part in ["cv", "final"] {
             assert_eq!(shown[part]["y_pred"], by_hand[part]["y_pred"], "{join}");
         }
+        let tested = BTreeMap::from([("S8", 8), ("S9", 9)]);
+        let last = &shown["final"];
+        close(&last["sample_ids"], &last["y_pred"], &tested, &expected);
 
-        if !["combinations", "rows"].contains(&join) {
-            continue;
+        // The rows of the run, then new ones with names of the training.
+        let every = NAMES.into_iter().zip(0..).collect::<BTreeMap<_, _>>();
+        let new = BTreeMap::from([("S1", 8), ("S0", 9)]);
+        let new_rows = rows_of(&[8, 9], &["S1", "S0"], &[], json!({"join": join}));
+        let archive = sealed(&run);
+        for (rows, names) in [(&scans, &every), (&joined, &every), (&new_rows, &new)] {
+            for answer in [ask(&run, rows), of_file(&archive, rows)] {
+                let answer = answer.unwrap_or_else(|error| panic!("{join}: {error}"));
+                let given = block(&answer);
+                close(&given["sample_ids"], &given["values"], names, &expected);
+            }
         }
-        // New scans are joined as those of the training, and so are the rows of a new training.
-        let stored = parse_native_pipeline_record(&run.to_string()).unwrap();
-        let ask = |rows: &Value| {
-            let request = json!({"model": stored, "dataset": rows});
-            predict_pipeline(&request, &library(), "scans-replay").unwrap()["outputs"].take()
-        };
-        assert_eq!(ask(&scans), ask(&joined), "{join}");
-        if join == "rows" {
-            continue;
-        }
-        let again = |rows: &Value| {
-            let model = retrain_pipeline(&run, rows, None, &library(), "scans-again").unwrap();
-            let request = json!({"model": model, "dataset": joined});
-            predict_pipeline(&request, &library(), "scans-replay").unwrap()["outputs"].take()
-        };
-        assert_eq!(again(&scans), again(&joined), "{join}");
     }
+}
+
+/// A model that a stack over `join: rows` made predicts later as the run does, whatever asks it.
+#[test]
+fn a_stack_over_the_rows_of_scans_predicts_new_samples_as_the_run() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let how = json!({"join": "rows"});
+    let run = fit(&stack(), &data(how.clone())).unwrap();
+    let archive = sealed(&run);
+    let new = rows_of(&[8, 9], &["N0", "N1"], &[], how.clone());
+    let named = BTreeMap::from([("N0", 8), ("N1", 9)]);
+
+    // A new training, of the run and of its file.
+    let train = Vec::from_iter(2..10);
+    let other = rows_of(&Vec::from_iter(0..10), &NAMES, &[0, 1], how.clone());
+    let kept = rows_of(&[0, 1], &["N0", "N1"], &[], how.clone());
+    let kept_names = BTreeMap::from([("N0", 0), ("N1", 1)]);
+    let expected = stacked(&train);
+    let again = super::super::retrain_pipeline(&run, &other, None, &library(), "scans-again");
+    let bytes = serde_json::to_vec(&other).unwrap();
+    let made = retrain_model(
+        ModelSource::Archive(&archive),
+        &bytes,
+        RetrainMode::Full,
+        &library(),
+        "run:scans-again",
+    );
+    for answer in [
+        ask(&again.unwrap(), &kept),
+        of_file(&made.unwrap().container, &kept),
+    ] {
+        let answer = answer.unwrap();
+        let given = block(&answer);
+        close(
+            &given["sample_ids"],
+            &given["values"],
+            &kept_names,
+            &expected,
+        );
+    }
+    let transfer = RetrainMode::Transfer { new_model: None };
+    let source = ModelSource::Archive(&archive);
+    let refused = retrain_model(source, &bytes, transfer, &library(), "run:scans-transfer");
+    let refused = refused.err().unwrap().to_string();
+    assert!(refused.contains("use mode full"), "{refused}");
+
+    // What the final model reads: the mean of each source, and that it is there.
+    let first = first_models(&Vec::from_iter(0..8));
+    let request = json!({"model": run, "dataset": new});
+    let shown = [
+        transform_pipeline(&request, &library(), "scans-steps").unwrap(),
+        transform_rows(
+            &archive,
+            json!({"dataset": new}),
+            &library(),
+            "run:scans-steps",
+        )
+        .unwrap(),
+    ];
+    for answer in shown {
+        let tables = answer["tables"].as_array().unwrap();
+        let read = |table: &&Value| table["values"][0].as_array().unwrap().len() == 4;
+        let last = tables.iter().find(read).unwrap();
+        let rows = last["values"].as_array().unwrap();
+        assert_eq!(rows.len(), 10);
+        for (id, row) in last["sample_ids"].as_array().unwrap().iter().zip(rows) {
+            let own = first(named[id.as_str().unwrap().split(':').next().unwrap()]);
+            for (cell, own) in row
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip([own[0], 1.0, own[1], 1.0])
+            {
+                assert!((cell.as_f64().unwrap() - own).abs() < 1e-9, "{id}: {row}");
+            }
+        }
+    }
+
+    // The intervals stand around the prediction of the sample.
+    let expected = stacked(&Vec::from_iter(0..8));
+    let options = json!({"coverages": [0.5]});
+    let call = |request: Value| {
+        let budget = N4aMemoryBudget::default();
+        conformal_pipeline(
+            &request.to_string(),
+            None,
+            None,
+            &library(),
+            "scans-intervals",
+            budget,
+        )
+    };
+    let tested = rows_of(&[8, 9], &["S8", "S9"], &[], how.clone());
+    let calibration = call(json!({"model": run, "dataset": tested, "options": options})).unwrap();
+    let applied = call(json!({"model": run, "dataset": new, "calibration": calibration})).unwrap();
+    let errors = [8, 9].map(|sample| (target(sample) - expected(sample)[0]).abs());
+    let width = 2.0 * errors[0].max(errors[1]);
+    let cells = applied["results"][0]["cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 10);
+    for (id, cell) in applied["sample_ids"].as_array().unwrap().iter().zip(cells) {
+        let own = expected(named[id.as_str().unwrap().split(':').next().unwrap()])[0];
+        let [low, high] = ["lower", "upper"].map(|side| cell[0][side].as_f64().unwrap());
+        assert!(((low + high) / 2.0 - own).abs() < 1e-9, "{id}: {cell}");
+        assert!((high - low - width).abs() < 1e-9, "{id}: {cell}");
+    }
+
+    // One row changed alone is not what the final model reads.
+    let refused = explain_pipeline(&request, &library(), "scans-explain").unwrap_err();
+    assert!(refused.contains("explain a base model"), "{refused}");
+}
+
+/// Nothing says which of these rows are one sample.
+#[test]
+fn a_stack_over_the_rows_of_scans_refuses_rows_without_a_unit() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let run = fit(&stack(), &data(json!({"join": "rows"}))).unwrap();
+    let new = rows_of(&[8, 9], &["N0", "N1"], &[], json!({"join": "rows"}));
+    let (mut new, _) = joined_record(&new).unwrap().unwrap();
+    let fields = new["dataset"].as_object_mut().unwrap();
+    fields.retain(|name, _| !["independent_unit_ids", "repetition_ids"].contains(&name.as_str()));
+    let archive = sealed(&run);
+    for answer in [ask(&run, &new), of_file(&archive, &new)] {
+        let refused = answer.unwrap_err();
+        let text = "10 of 10 rows name no unit, as `N0:a_1`: give their `independent_unit_ids`";
+        assert!(refused.contains(text), "{refused}");
+    }
+
+    // The model of one source reads one row alone, and needs no unit.
+    let mut alone = rows_of(&[8, 9], &["N0", "N1"], &[], Value::Null);
+    let fields = alone["dataset"].as_object_mut().unwrap();
+    fields.remove("repetitions");
+    for (place, source) in fields["sources"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        source["sample_ids"] = json!(["N0", "N1"]);
+        let first = [8, 9].map(|sample| scans_of(sample)[place][0].clone());
+        source["array"] = json!({"dtype": "float64", "shape": [2, 2], "values": first});
+    }
+    let nodes = run["package"]["effective_plan"]["node_plans"].as_object();
+    let node = nodes
+        .unwrap()
+        .keys()
+        .find(|node| node.ends_with("__a") && node.starts_with("model:"));
+    let model = crate::read_run::with_output(&run, node.unwrap()).unwrap();
+    let rows = (0..8).flat_map(|sample| {
+        let [scans, _] = scans_of(sample);
+        scans.into_iter().map(move |x| (x, target(sample)))
+    });
+    let own = line(&rows.collect::<Vec<_>>());
+    let expected = Box::new(move |sample: usize| vec![own(&scans_of(sample)[0][0])]) as OfSample;
+    let names = BTreeMap::from([("N0", 8), ("N1", 9)]);
+    for answer in [ask(&model, &alone), of_file(&sealed(&model), &alone)] {
+        let answer = answer.unwrap();
+        let given = block(&answer);
+        close(&given["sample_ids"], &given["values"], &names, &expected);
+    }
+    let request = json!({"model": model, "dataset": alone});
+    explain_pipeline(&request, &library(), "scans-explain").unwrap();
+    let refused = ask(&run, &alone).unwrap_err();
+    assert!(refused.contains("2 of 2 rows name no unit"), "{refused}");
 }
 
 /// The final model of the stack reads one prediction of each source for each sample.

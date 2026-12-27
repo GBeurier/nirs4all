@@ -114,12 +114,13 @@ pub fn predict_rows(
     let given = |name: &str| fields.is_some_and(|fields| fields.contains_key(name));
     let record = match (given("dataset"), given("x")) {
         (true, false) if fields.is_some_and(|fields| fields.len() == 1) => {
-            // Every row is new, whatever its partition.
+            // Every row is new, whatever its partition and its fold.
             let mut record = rows["dataset"].clone();
             let count = record["dataset"]["sample_ids"]
                 .as_array()
                 .map_or(0, Vec::len);
             record["dataset"]["partitions"] = predicted(count);
+            record["fold_ids"] = json!(vec![Value::Null; count]);
             record
         }
         (false, true) => matrix_dataset(container, rows)?,

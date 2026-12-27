@@ -233,6 +233,8 @@ pub(crate) struct Columns {
 #[derive(Clone)]
 pub(crate) struct NewRows {
     pub sample_ids: Vec<String>,
+    /// The independent unit of each row, when the dataset names them.
+    pub units: Option<Vec<String>>,
     pub x: NumericMatrix,
     pub metadata: Value,
     pub warnings: Vec<String>,
@@ -581,6 +583,7 @@ pub(crate) fn matrix_rows(
     let source = source.as_str().unwrap_or_default();
     Ok(NewRows {
         sample_ids,
+        units: None,
         x,
         metadata,
         warnings: Vec::from_iter(unchecked_bands(source, signed)),
@@ -635,6 +638,8 @@ pub(crate) fn new_rows(config: &Value, signed: &Value, dataset: &Value) -> Resul
     };
     Ok(NewRows {
         sample_ids: Deserialize::deserialize(&raw["sample_ids"])
+            .map_err(|e: serde_json::Error| e.to_string())?,
+        units: Deserialize::deserialize(&raw["independent_unit_ids"])
             .map_err(|e: serde_json::Error| e.to_string())?,
         x: read_matrix(&raw["sources"][0]["array"]["values"])?,
         metadata: raw["metadata"].clone(),
