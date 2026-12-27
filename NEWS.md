@@ -9,6 +9,8 @@ of the DAG functions) cannot be read. Train its recipe again, or keep version 0.
 The scans of one sample are one unit of a calibration: `repetition` of the data is the default `unit` of `nirs4all_calibrate()` and
 of the `calibration` of `nirs4all_robustness()`.
 
+`nirs4all_results(what = "report")` and the print of several runs say what limits the ranking, as runs that do not predict the same rows.
+
 `nirs4all_retrain()` takes `random_state`, the seed of the new run.
 
 `nirs4all_scoring_targets()` cuts new measured values into the classes of the training, for the score of a model that cuts its target.
