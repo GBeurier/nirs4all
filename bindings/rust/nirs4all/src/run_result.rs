@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::methods::FINAL_MODEL_OF_FOLD;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
-    branch_name, joins_models, ClassificationProbabilityBlock, FoldId, GraphSpec, NodeId, NodeSpec,
-    PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
+    branch_name, joins_models, step_text, ClassificationProbabilityBlock, FoldId, GraphSpec,
+    NodeId, NodeSpec, PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
     RegressionMetricReport, SampleRelationSet, ScoreReportKey, TrainingOutcome, VariantId,
     GROUP_MODELS_METADATA_KEY, UNPREDICTED_ROWS,
 };
@@ -17,8 +17,6 @@ use dag_ml_results::{
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-
-use crate::step_text::step_text;
 
 /// The label of the refitted model in `fold_id`.
 pub(crate) const REFIT: &str = "final";
