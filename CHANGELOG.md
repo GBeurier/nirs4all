@@ -10,6 +10,12 @@
   `FileNotFoundError`.
 - The rows of a residual model have the name that the user gave it. They had the identifier of a node.
 - Python: a splitter of your own with `split(X, y=None)` alone runs in a recipe, without `get_n_splits` and `groups`.
+- **`target_partition` of a transfer method refuses a partition that holds samples of the run**, also when the scans have
+  other row names: the `repetition` of the dataset names the samples. The model had read scans of its test samples.
+- The scenario `spectral_scale` refuses a severity of -1 or less, which made each spectrum zero or upside down.
+- Python: a transformer with a sparse result of more than 2^27 numbers is refused with its shape and its size in bytes.
+  Writing its zeros could fill the memory and stop the process.
+- A transfer method without its reference says to give `target_source` or `target_partition` in `fit_inputs`.
 - **The repeated scans that a dataset declares are one unit of a calibration**, in the four languages: `repetition` is the
   default `unit` of `calibrate` and of the `calibration` of `robustness`. Only Python had this rule. The
   `independent_unit_ids` of the dataset come first. When the dataset holds all the training rows, Core also knows the

@@ -52,9 +52,9 @@ def main():
     check("restricted outer split", case, "restricted partition lost an internal fold")
     case = request("di_pls")
     case["operands"]["domains"]["reference"]["origins"] = {"ref07": ids[7]}
-    check("reference shares origin", case, "overlapping reference domain")
+    check("reference shares origin", case, "which the run has too")
     case["dataset"]["dataset"]["partitions"]["values"][7] = "test"
-    check("reference shares retained origin", case, "overlapping reference domain")
+    check("reference shares retained origin", case, "which the run has too")
     case = request("ds")
     rows = case["operands"]["domains"]["standards"]["rows"]
     del rows[ids[7]]

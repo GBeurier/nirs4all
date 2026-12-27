@@ -358,6 +358,32 @@ def test_a_workspace_predicts_with_the_model_of_a_run(tmp_path):
     np.testing.assert_array_equal(np.array(answer["y_pred"])[:, 0], predicted(result.pipeline, X))
 
 
+def test_a_workspace_keeps_the_search_and_writes_the_model_without_loading_it(tmp_path, monkeypatch):
+    search = {"n_trials": 2, "sampler": "grid", "model_params": {"alpha": [0.1, 9.0]}}
+    result = RunResult(run_pipeline(RECORD, [{"model": Ridge(), "finetune_params": search}], host=SklearnHost(), run_id="run:search", workspace=tmp_path / "workspace"))
+    assert sorted(trial["params"]["alpha"] for trial in result.searches[-1]["trials"]) == [0.1, 9.0]
+    monkeypatch.setattr("pickle.loads", lambda *_: pytest.fail("the model was loaded"))
+    with open_workspace(tmp_path / "workspace") as workspace:
+        before = workspace.find_runs()
+        assert workspace.experiment("run:search").view["manifest"]["run"]["searches"] == result.searches
+        path = workspace.export_model("run:search", tmp_path / "model.n4a")
+        assert workspace.find_runs() == before
+    monkeypatch.undo()
+    np.testing.assert_array_equal(predicted(NativePipeline.load(path, host=SklearnHost()), X), predicted(result.pipeline, X))
+
+
+def test_a_run_without_one_of_its_models_leaves_the_file_as_it_was(tmp_path):
+    result = run_pipeline(RECORD, [{"branch": [[Ridge(1.0)], [Ridge(9.0)]]}, {"merge": "predictions"}, Ridge()], host=SklearnHost())
+    assert len(result._record["states"]) == 3
+    result._record["states"].popitem()
+    old = tmp_path / "old.n4a"
+    old.write_bytes(b"the model of last week")
+    for path in (old, tmp_path / "new.n4a"):
+        with pytest.raises((RuntimeError, ValueError)):
+            result.export(path)
+    assert old.read_bytes() == b"the model of last week" and [file.name for file in tmp_path.iterdir()] == ["old.n4a"]
+
+
 def test_an_object_of_the_user_never_takes_the_place_of_another(tmp_path):
     path = run_pipeline(RECORD, [FunctionTransformer(np.tanh), Ridge()], host=SklearnHost()).export(tmp_path / "model.n4a")
     host = SklearnHost()

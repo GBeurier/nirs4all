@@ -31,6 +31,8 @@ from uuid import uuid4
 from ._host_worker import HostWorker
 from ._recipe import enum_member, enum_text, is_splitter, write_recipe
 
+# The numbers of a sparse table with its zeros, 1 GiB. A sparse table of spectra can need more memory than the machine has.
+_MOST_CELLS = 2**27
 _ROLES = ("transformer", "regressor", "classifier", "splitter")
 # Each column of their answer is a sum of columns, with a constant. `SelectorMixin` keeps columns.
 _AFFINE_TRANSFORMS = {"StandardScaler", "MinMaxScaler", "MaxAbsScaler", "RobustScaler", "PCA", "TruncatedSVD", "SelectorMixin"}
@@ -204,7 +206,12 @@ class SklearnHost:
         kept = self._keep(fitted, seeded, classifies) if action == "fit" else {"seeded": seeded}
         if block is None:
             return json.dumps(kept), None
-        block = np.asarray(block.toarray() if hasattr(block, "toarray") else block, dtype="<f8")
+        if hasattr(block, "toarray"):
+            if math.prod(block.shape) > _MOST_CELLS:
+                raise ValueError(f"{type(fitted).__name__} gives a sparse table of {block.shape[0]} rows and {block.shape[1]} columns, which needs "
+                                 f"{8 * math.prod(block.shape)} bytes once each zero is written. Make fewer columns, for example with bins or fewer categories.")
+            block = block.toarray()
+        block = np.asarray(block, dtype="<f8")
         block = block.reshape(len(block), -1)
         return json.dumps({**kept, "shape": block.shape}), block.tobytes()
 

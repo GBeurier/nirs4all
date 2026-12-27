@@ -92,6 +92,19 @@ def test_noise_is_relative_seeded_and_new_for_each_row(cohorts):
         assert abs(np.corrcoef(one.ravel(), two.ravel())[0, 1]) < 0.05
 
 
+@pytest.mark.parametrize("scenario, message", [
+    ({"kind": "spectral_scale", "severity": -1.0}, "must be more than 0"),
+    ({"kind": "spectral_scale", "severity": -1.5}, "must be more than 0"),
+    ({"kind": "spectral_noise", "severity": -0.1}, "sigma"),
+    ({"kind": "spectral_noise", "severity": 0.1, "seed": -1}, "expected u32"),
+    ({"kind": "spectral_noise", "severity": True}, "expected f64"),
+    ({"kind": "spectral_noise", "severity": "0.1"}, "expected f64"),
+    ({"kind": "spectral_noise"}, "finite severity")])
+def test_a_scenario_that_is_no_change_of_spectra_is_refused(scenario, message):
+    with pytest.raises(RuntimeError, match=message):
+        core.change_spectra([record("n", np.ones((2, 5)), np.zeros(2))], scenario)
+
+
 def test_an_operator_of_methods_is_a_scenario(cohorts):
     x, y = cohorts["new"]
     drift = {"class": "n4m:augmentation.drift.linear_drift",

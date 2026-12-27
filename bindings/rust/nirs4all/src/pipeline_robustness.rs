@@ -88,6 +88,12 @@ impl Scenario {
                     json!({"offset_min": 0., "offset_max": 0., "slope_min": slope, "slope_max": slope}),
                 )
             }
+            "spectral_scale" if size <= -1.0 => {
+                return Err(format!(
+                    "scenario {} multiplies the spectra by 1 + severity, which must be more than 0",
+                    self.id
+                ))
+            }
             "spectral_scale" => (
                 "random.random_x_op",
                 json!({"op_kind": "multiply", "operator_range_min": 1. + size, "operator_range_max": 1. + size}),
