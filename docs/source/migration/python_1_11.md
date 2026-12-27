@@ -189,6 +189,22 @@ another order.
 | `row["workspace_path"]` | `open_workspace(path).path`. `row["run_id"]` names the run in the workspace |
 | `Predictions()`, `add_prediction(...)`, `extend_from_list(rows)` | Removed: `Predictions` holds the rows of runs. For your own rows, use a `pandas.DataFrame`, and `regression_diagnostics` of `nirs4all_core` for their scores |
 | `predictions.get_best(metric="rmse", fold_id="avg")` | `predictions.top(1, "rmse")[0]`: one row for each model, with all its validation rows. `top(1, "rmse", score_scope="folds")` gives the best single fold |
+| `predictions.get_best(...)`, which gave `None` when no row had the filters | `next(iter(predictions.top(1, "rmse", dataset="corn")), None)` |
+| `top(5, task_type="classification")` over several runs | `[row for row in result.filter(partition="val", fold_id="avg") if "classification" in row["task_type"]]`. `top` ranks with one metric, so give it the runs of one task |
+| `top(3, group_by_fold=True)` | `top(3, score_scope="folds", group_by=["fold_id"])`. For each model in each fold: `group_by=["fold_id", "model_name"]` |
+| `top(3, evaluation_scope="sample")`, which counted a sample of the metadata column `physical_sample_id` once | `top(3, by_repetition="physical_sample_id")` |
+| `top(3, aggregate_partitions=True)`, then `row["partitions"]["test"]` | The rows of the same model: `{part["partition"]: part for part in result.filter(variant_id=row["variant_id"], model_name=row["model_name"], fold_id=row["fold_id"])}` |
+| `top(1, group_by="model_classname")` | `row["params"]["method_id"]` names the class or the method: `best = {}`, then `for row in result.top(100): best.setdefault(row["params"]["method_id"], row)` |
+| `top(1, group_by="model_name")` counted `PLS_a` and `pls_a` as one model | Two names are two models. Give both the same name |
+| `top(3, group_by="site")` with a word that is no field of the rows gave one group | An error that names the field. Leave `group_by` out for one ranking |
+| `row["group_key"]` | `tuple(row[name] for name in ("model_name", "dataset"))`, with the names that `group_by` has |
+| `row["pipeline_uid"]` | `(row["run_id"], row["variant_id"])` |
+| `row["aggregated"]` | `"aggregation" in row`: a mapping with the column (`by`), the `method` and the number of scans |
+| `top(3, rank_metric="accuracy")` of a regression gave an empty list | An error: no row has this metric |
+| `predictions.set_repetition_column("lot")`, `predictions.repetition_column` | `dataset.set_repetition("lot")` before the run, or `top(3, by_repetition="lot")` |
+| `row["y_proba"]` of a row with `repetition_method="vote"`: the mean probabilities of the scans | A vote has no probabilities. `result.top(1, by_repetition="lot", repetition_method="mean")[0]["y_proba"]` has them, for the same names in `sample_ids` |
+| `open_workspace(path).predictions()` gave the newest run first | The oldest run comes first. `workspace.predictions(*[run["run_id"] for run in reversed(workspace.find_runs())])` gives the newest first |
+| `store.delete_run(...)` in an open store, after another program saved a run | The call stops with `revision_conflict`. Open the workspace again, look at `find_runs()`, then `remove_run(run_id)` |
 | `result.predictions.top(5).save("top.csv")` | `top` gives a list: `pandas.DataFrame(result.predictions.top(5, load_arrays=False)).to_csv("top.csv", index=False, encoding="utf-8")` |
 | `row.eval_score(["accuracy", "roc_auc"])` | `row["scores"]["test"]["accuracy"]`, and the same for `"val"` and `"train"`. `roc_auc` is there for a model that gives probabilities |
 | `result.export(path)` after `result.close()` | Export before, or keep `run_id = result.run_id`, then `open_workspace(path).export_model(run_id, "model.n4a")` |
@@ -197,12 +213,14 @@ another order.
 | `Predictions.remove_bottom(...)` | `result.top(n)` gives the best rows. `open_workspace(path).remove_run(run_id)` removes a run from the workspace |
 | `Predictions.pred_short_string(row)`, `pred_long_string(row)` | `f"{row['model_name']} {row['metric']} {row['val_score']:.4f}"` |
 | `Predictions.aggregate(y_pred, group_ids, y_true=y_true)` on your own arrays | `pandas.DataFrame({"y_pred": y_pred, "y_true": y_true}).groupby(group_ids).mean()`. For the rows of a run, `result.top(1, by_repetition="lot")` |
+| `nirs4all.data.reduction`: `ReductionPlan` | `numpy.average(predictions, axis=0, weights=[0.7, 0.3])` for the mean of two models, and `pandas.Series(values).groupby(buckets).median()` for one value for each group |
+| `ReducerState`, `fit_scope`, `LeakedReducerStateError` | A model that joins other models is a step of the recipe: `[KFold(5), {"branch": [[PLSRegression(3)], [Ridge()]]}, {"merge": "predictions"}, Ridge()]`. It always learns from the predictions of rows that the models did not learn |
 | `Predictions.save_predictions_to_csv(y_true, y_pred, path)` | `pandas.DataFrame({"y_true": y_true, "y_pred": y_pred}).to_csv(path)` |
 | `save_workspace_predict_result`, `load_workspace_predict_result(s)` | `prediction.to_dataframe().to_csv(path)`, then `pandas.read_csv(path)`. The workspace keeps the predictions of its runs: `open_workspace(path).predictions()` |
 | `save_workspace_tuning_result`, `load_workspace_tuning_result` | Each run of a workspace keeps its searches: `open_workspace(path).experiment(run_id).view["manifest"]["run"]["searches"]`, the same list as `result.searches` |
-| `result.top(5)` had the final models among its rows | The average of the folds for each candidate. `result.top(5, score_scope="refit")` ranks the final models, by their score on the test rows. For their validation score, `sorted(result.filter(fold_id="final"), key=lambda row: row["val_score"])` |
+| `result.top(5)`, also with `score_scope="all"`, `"mix"`, `"flat"` or `"auto"`, had the final models among its rows | The average of the folds for each candidate. `result.top(5, score_scope="refit")` ranks the final models by their validation score, and with `rank_partition="test"` by their score on the test rows |
 | `best_params` on the rows of the final model only | The row of each fold has the parameters of its own search too. `result.final["best_params"]` has those of the final model |
-| `top(..., by_repetition="plot")` with an unknown column gave a warning | An error that names the columns of the metadata |
+| `top(..., by_repetition="plot")` with an unknown column, or `by_repetition=True` without a declared one, gave a warning and the rows of the scans | An error that names the columns of the metadata |
 | Two models one after the other in a recipe were two runs of a workspace | One run. `open_workspace(path).predictions(run_id).filter_predictions(model_name="second")` has the rows of one model |
 | An error when a workspace cannot store a run | `run` returns the result, and `result.warnings` says that the run is not saved. `result.export("model.n4a")` still works |
 | `predict(..., save_to_workspace=True)` | `prediction.to_dataframe().to_csv(path)`, with the names of the samples. Add a column for the model file |
@@ -465,6 +483,7 @@ Import `chart` from `nirs4all.visualization`.
 | `aggregate="sample_id"` | `by_repetition="sample_id"` |
 | `display_partition`, `score_scope`, `display_agg` | `partition`, `scope`, `aggregate` |
 | The matplotlib figure that a method returned | `chart(...).figure()`. `chart(...).save("chart.svg")` needs no matplotlib |
+| The axes `Feature Index` and `y (sorted)` of the spectra | `Features`, and the name of the target (`Class` for classes). In 3D a spectrum stands at the value of its target, not at its rank |
 | `{"y_chart": {"layout": "stacked"}}` | `"y_chart"`. There is one layout. A chart step has the options `include_excluded` and `highlight_excluded` only |
 | The HTML, CSV and JSON files beside the picture of a chart step | One PNG for each chart. `chart(name, result).description` has the numbers, and `.save("chart.svg")` writes another format |
 
@@ -533,13 +552,14 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | `groups` beside `split` | `group_by`: `{"split": GroupKFold(4), "group_by": "site"}` |
 | `mode` beside `feature_augmentation`, and other keys that a step does not read | `action`: `{"feature_augmentation": [...], "action": "add"}`. Remove a key without effect |
 | Two operators in one step, such as `{"y_processing": ..., "exclude": ...}`: only one ran | One step for each |
+| `{"_or_": [None, KFold(3)]}`: a recipe without folds beside one with folds | Two recipes: `nirs4all.run([[Ridge()], [KFold(3), Ridge()]], data)` |
+| `parallel` among the names of a `branch` | Remove it. `nirs4all.run(..., n_jobs=4)` runs the folds at the same time |
 | `aggregate_method: "median"` for classes | `"vote"`, or `"mean"` for the mean of the probabilities |
 | Regression targets written `1,234.5` or `1234,5` | Write `1234.5` |
-| Classes that are whole numbers above 2**53, such as 9007199254740993 | Write them as text: `y.astype(str)`. The predictions have the same texts |
+| Classes that are whole numbers above 2**53, such as 9007199254740993, in an array or in a `MultimodalDataset` | Write them as text: `y.astype(str)`. The predictions have the same texts |
 | `exclude` with a filter that flags every training row: one row stayed | Choose another threshold. A model needs rows |
 | Training and test files with other wavelengths | Give both files the same bands. For a file without a row of band names, declare `has_header: false` |
 | One targets file for both training and test rows | Give one file for each |
-| Classes that are integers above 9007199254740991, which 1.10 rounded in some places | Write them as text: `y.astype(str)` |
 | A key at the root of a recipe that nothing reads, such as `random_stat` | Correct its name (`random_state`), or remove it. 1.10 ignored it without a message |
 | `sample_ids` with a name for several rows, or not one name for each row, in `predict` | Give one name for each row. 1.10 ignored the names |
 | `scale_x` or `scale_y` in `roles.AOMPLS` or `roles.POPPLS`; `center_x` or `center_y` in the POP classes; all four in `roles.AOMOperatorPLSStack` | Remove it. It never had an effect |
@@ -554,6 +574,7 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | The first array of an `.npz` or `.mat` file that holds several | Name it with `key` or `variable` |
 | `key` or `variable` at the root of a configuration had no effect | It names the array of the spectra. The targets have `train_y_params: {key: protein}`, or a file with one array |
 | `target_column` with spectra in an `.npz` file, which has no column names, had no effect | It is refused. Give the targets in `train_y` |
+| `test_x` beside `X_test`, with two files: `test_x` won | Keep one of them. The error names both |
 | `h5py` was installed with nirs4all | MATLAB 7.3 files need it no longer. Install it if your own code imports it |
 | `train_y_filter: [6, 3]` gave the targets in this order | They keep the order of the file. Use their names |
 | `folds` in a configuration was refused | The run uses these folds |

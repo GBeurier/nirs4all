@@ -320,7 +320,7 @@ number, mean, median, range and standard deviation of the true values. `result.p
 
 | `fold_id` | Meaning |
 |-----------|---------|
-| `"0"`, `"1"`, ... | Individual CV fold results |
+| `"fold0"`, `"fold1"`, ... | Individual CV fold results |
 | `"avg"` | OOF-aggregated entry. `val_score` = RMSECV, `test_score` = Ens_Test |
 | `"w_avg"` | Weighted ensemble. `test_score` = W_Ens_Test |
 | `"final"` | Refit entry. `val_score` = RMSECV of the selected variant, `test_score` = RMSEP |
@@ -337,11 +337,11 @@ result.cv_best_score
 result.best_score
 result.best_rmse
 
-# Top N results (default: refit and CV entries together)
+# The five best models, by the average of their folds
 result.top(5)
 
-# Top N results (CV-only scope)
-result.top(5, score_scope="folds")
+# The final models
+result.top(5, score_scope="refit")
 
 # Top N results by another metric
 result.top(5, rank_metric="r2")
@@ -358,10 +358,9 @@ The `score_scope` parameter controls which entries are considered:
 
 | Scope | Behavior |
 |-------|----------|
-| `"folds"` / `"cv"` | Only cross-validation entries |
-| `"refit"` / `"final"` | Only refit entries (`fold_id="final"`), ranked by validation score, or by test score with `rank_partition="test"` |
-| `"all"` / `"mix"` | Refit and CV entries ranked together by validation score (default) |
-| `"flat"` | All entries, without special treatment of refit entries |
+| `"cv"` | One entry for each model: the average of its folds (default) |
+| `"folds"` | The entries of the single folds |
+| `"refit"` | The final models (`fold_id="final"`), ranked by validation score, or by test score with `rank_partition="test"` |
 
 ---
 
