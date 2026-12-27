@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from nirs4all_core import FittedModel, NativePipeline, RunResult, StepRows, load_model, transfer
+from nirs4all_core import FittedModel, NativePipeline, RunResult, StepRows, load_model, retrain_model
 from nirs4all_io import MultimodalDataset, dataset_item, metadata_cells, metadata_column
 
 from nirs4all.data import DatasetConfigs
@@ -114,15 +114,18 @@ def name_of(model: NativePipeline) -> str:
     return str(models[-1]["metadata"].get("dsl_name") or models[-1]["operator"].replace(":", ".").rsplit(".", 1)[-1]) if models else ""
 
 
-def rows_to_explain(model: NativePipeline | FittedModel, data: Any) -> tuple[np.ndarray, dict[str, Any]]:
+def rows_to_explain(model: NativePipeline | FittedModel, data: Any) -> tuple[np.ndarray | None, dict[str, Any]]:
     """The rows, and how `NativePipeline.explain` reads them. A dataset keeps its names, wavelengths and metadata.
 
-    The columns are those of the training, in its order, also for the figures and for the other engines.
+    The columns are those of the training, in its order, also for the figures and for the other engines. Several
+    sources have no matrix for these two.
     """
-    if isinstance(data, (str, Path, SpectroDataset, DatasetConfigs)) or isinstance(data, Mapping) and "X" not in data:
+    if not _is_matrix(data):
         rows = rows_of(data)
         declared, matrices = bands_in(rows, model) if isinstance(model, NativePipeline) else rows
         record = dataset_item(declared, matrices, targets_read=isinstance(data, SpectroDataset))["dataset"]
+        if len(declared["sources"]) > 1:
+            return None, {"dataset": in_text(record)}
         headers = declared["sources"][0]["headers"]
         return record["dataset"]["sources"][0]["array"]["values"], {"dataset": in_text(record), **({"feature_names": headers} if headers else {})}
     return _rows(data)
@@ -136,15 +139,9 @@ def retrain(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
     """
     _refuse(options)
     record = record_of(data)
-    if mode not in ("full", "transfer"):
-        raise ValueError(f"mode='{mode}' is not available. Use 'full', or 'transfer' to keep the fitted steps before the model.")
-    if mode == "full" and new_model is not None:
-        raise ValueError("`new_model` needs `mode='transfer'`: a full training fits the recipe as it is.")
-    if mode == "transfer":
-        return transfer(model, record, new_model, methods_library_path=methods_library(), host=PythonHost())
-    if isinstance(model, FittedModel):
-        return model.retrain(record)
-    return RunResult(model.retrain(record))
+    if mode == "full" and new_model is None and isinstance(model, NativePipeline):
+        return RunResult(model.retrain(record))
+    return retrain_model(model, record, mode, new_model, methods_library_path=methods_library(), host=PythonHost())
 
 
 def _refuse(options: Mapping[str, Any]) -> None:

@@ -104,6 +104,7 @@ def test_a_row_without_a_name_is_one_specimen() -> None:
     names[[3, 8]] = None
     dataset, y, predicted = _named_scans(names)
     dataset.set_aggregate("sid")
+    dataset.set_repetition(False)  # These folds can separate the scans of a sample.
     with pytest.warns(UserWarning, match="2 of 24 rows have no value in `sid`"):
         result = nirs4all.run([KFold(3), Ridge()], dataset, verbose=0, save_artifacts=False, save_charts=False)
     units = np.array([name or f"alone {index}" for index, name in enumerate(names)], dtype=object)

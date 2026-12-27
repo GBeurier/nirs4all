@@ -112,18 +112,14 @@ def test_an_option_that_core_does_not_have_is_refused_by_name(option: str):
 
 def test_the_recipe_holds_names():
     steps = [roles.SNV(), StandardScaler, None, "fold_chart", KFold(3), PLSRegression(n_components=3)]
-    written = core_run.recipe_of(steps, PythonHost(), name="mine", random_state=7)
-    assert written["dsl"] == {
-        "id": "mine",
-        "root_seed": 7,
-        "pipeline": [
-            "n4m:preprocessing.scatter.snv",
-            "python:sklearn.preprocessing.StandardScaler",
-            "fold_chart",
-            {"class": "python:sklearn.model_selection.KFold", "params": {"n_splits": 3}},
-            {"class": "python:sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 3}},
-        ],
-    }
+    assert PythonHost().recipe(steps) == [
+        "n4m:preprocessing.scatter.snv",
+        "python:sklearn.preprocessing.StandardScaler",
+        None,
+        "fold_chart",
+        {"class": "python:sklearn.model_selection.KFold", "params": {"n_splits": 3}},
+        {"class": "python:sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 3}},
+    ]
 
 
 def dataset(**columns):
@@ -360,12 +356,12 @@ def test_the_keys_at_the_root_of_a_recipe_are_read_in_each_form(tmp_path, form):
         (tmp_path / "recipe.json").write_text(text)
         return {"mapping": recipe, "text": text, "file": tmp_path / "recipe.json"}[form]
 
-    steps = [{"class": "sklearn.linear_model.Ridge"}]
+    steps = [{"split": "kfold"}, {"class": "sklearn.linear_model.Ridge"}]
+    recipe = write({"name": "corn", "random_state": 7, "pipeline": steps})
     for given, seed in ((None, 7), (3, 3)):
-        dsl = core_run.recipe_of(core_run.read_recipe(write({"random_state": 7, "other": 1, "pipeline": steps})), PythonHost(), random_state=given)["dsl"]
-        assert dsl["root_seed"] == seed and dsl["other"] == 1 and "random_state" not in dsl
-    with pytest.raises(ValueError, match="either 'steps' or 'pipeline', not both"):
-        core_run.recipe_of(core_run.read_recipe(write({"steps": steps, "pipeline": steps})), PythonHost())
+        assert nirs4all.run(recipe, (X, Y), save_artifacts=False, random_state=given).random_state["seed"] == seed
+    with pytest.raises(ValueError, match="under `pipeline` or under `steps`, not both"):
+        nirs4all.run(write({"steps": steps, "pipeline": steps}), (X, Y), save_artifacts=False)
 
 
 def test_a_run_changes_neither_the_arrays_nor_the_operators_of_the_user():
