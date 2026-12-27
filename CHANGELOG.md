@@ -11,6 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Numbers and rows that are checked
 
+- **`score_data` that holds training samples stops the run also when they are named `s0`, `s1`.** Their own fit was scored.
+- **`metadata` in a DataFrame or with pandas columns follows the order of the rows** in `score_data` and in the datasets of
+  arrays. It followed the labels of the index, so the rows of a slice got the values of others, or none.
+- `MultimodalRegressor` and `MultimodalClassifier` need the sources that their `transformers` name, and no others: they
+  predict from these sources alone, and a row that another source lacks stops no fit.
+- `prediction.scoring_targets` gives no class to a masked value, and refuses a `validity_mask` with a missing flag. A masked
+  value and a NaN flag counted as measured.
+- `predict` reads `groups` and `metadata` beside `sources` with their own `sample_ids`. They raised a `TypeError`.
+- The migration page gives each unit the same weight when it repeats the rows. Its recipe repeated the first scans of a unit
+  more often than the others.
+- **`calibrate` and `robustness` give the groups, the metadata and the names of the rows to `predict_proba` too.** Only `predict`
+  received them, so the labels and the probabilities of one classifier could disagree.
+- **`MultimodalRegressor` and `MultimodalClassifier` refuse a transform that gives new samples another shape than in the fit, or
+  another number of rows.** One row stood for every sample, and two sources could exchange a column.
+- A `Pipeline` with a step that learns nothing, such as `FunctionTransformer`, is a transform of these models for rows with weights.
 - A run with AutoGluon names its library as `autogluon.tabular` when the package has no version. It was `None`.
 - `run` of a regression and a classification, or of recipes with other metrics or other classes, gives its result again. It
   raised an error after the training. `result.runs` has the result of each recipe.

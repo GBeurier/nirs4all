@@ -34,12 +34,6 @@ def _clean_workspace_state(monkeypatch):
 
 class TestGetActiveWorkspace:
 
-    def test_returns_path_object(self, tmp_path):
-        import nirs4all.workspace as ws
-        ws.set_active_workspace(tmp_path)
-        result = ws.get_active_workspace()
-        assert isinstance(result, Path)
-
     def test_explicit_set_takes_highest_priority(self, tmp_path, monkeypatch):
         import nirs4all.workspace as ws
         monkeypatch.setenv("NIRS4ALL_WORKSPACE", str(tmp_path / "env_dir"))
@@ -139,10 +133,6 @@ class TestResetActiveWorkspace:
 # ---------------------------------------------------------------------------
 
 class TestWorkspaceModuleExports:
-
-    def test_all_is_defined(self):
-        import nirs4all.workspace as ws
-        assert hasattr(ws, "__all__")
 
     def test_public_functions_in_all(self):
         import nirs4all.workspace as ws

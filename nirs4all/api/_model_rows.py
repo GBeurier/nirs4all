@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -173,24 +172,16 @@ def predictor(model: Any) -> Callable[[LabelledRows, np.ndarray], PredictResult]
         return lambda rows, X: predict_on_core(fitted, rows.with_X(X).record(), {})
     if not hasattr(model, "predict"):
         raise ValueError("Give a fitted estimator, the result of nirs4all.run, one of its rows, or the `.n4a` file of result.export")
-    last = model
-    while hasattr(last, "steps"):  # A `Pipeline` gives these inputs to its last step.
-        last = last.steps[-1][1]
-    named = set(inspect.signature(last.predict).parameters) & {"sample_ids", "groups", "metadata"}
 
     def ask(rows: LabelledRows, X: np.ndarray) -> PredictResult:
         classes = getattr(model, "classes_", None)
-        scores = model.predict_proba(X) if classes is not None and hasattr(model, "predict_proba") else None
-        given = {"sample_ids": rows.sample_ids}
-        if rows.groups is not None:
-            given["groups"] = rows.metadata[rows.groups]
-        if rows.metadata:  # One mapping for each row.
-            given["metadata"] = pd.DataFrame(rows.metadata, dtype=object).to_dict("records")
-        answer = model.predict(X, **{name: given[name] for name in named & set(given)})
+        given = {"sample_ids": rows.sample_ids, "metadata": rows.metadata, "groups": None if rows.groups is None else rows.metadata[rows.groups]}
+        answer = model.predict(X, **core.SklearnHost.row_arguments(model, "predict", given))
         if isinstance(answer, PredictResult):
             if answer.sample_ids not in (None, rows.sample_ids):
                 raise ValueError("the predictor gives other sample_ids than the rows, or another order")
             return answer
+        scores = model.predict_proba(X, **core.SklearnHost.row_arguments(model, "predict_proba", given)) if classes is not None and hasattr(model, "predict_proba") else None
         return PredictResult(y_pred=answer, y_proba=scores, class_names=None if classes is None else list(classes))
 
     return ask

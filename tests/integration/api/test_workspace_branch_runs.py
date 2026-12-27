@@ -3,11 +3,8 @@
 from pathlib import Path
 
 import numpy as np
-import pytest
-from n4m.roles import GaussianNoise
-from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.linear_model import LinearRegression, Ridge
+from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 

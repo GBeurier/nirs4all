@@ -12,7 +12,7 @@ from n4m import roles
 from nirs4all_io import MultimodalDataset, RaggedSeriesSource, TensorSource
 from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import LogisticRegression, Ridge
-from sklearn.model_selection import GroupKFold
+from sklearn.model_selection import GroupKFold, KFold
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 import nirs4all
@@ -155,3 +155,23 @@ def test_series_of_other_lengths_are_learned_and_predicted(tmp_path: Path) -> No
     assert answers[0][0] == pytest.approx(answers[1][0], rel=1e-9)
     np.testing.assert_allclose(answers[0][1], answers[1][1], rtol=1e-9)
     assert len(answers[0][1]) == 5
+
+
+@pytest.mark.parametrize("steps", [[MultimodalRegressor({"z": None}, Ridge())], [{"merge": {"sources": ["z"]}}, Ridge()]], ids=["model", "merge"])
+def test_a_source_that_nothing_reads_can_be_absent(steps: list[Any], tmp_path: Path) -> None:
+    rng = np.random.default_rng(5)
+    spectra, target, ids = rng.normal(size=(30, 5)), rng.normal(size=30), [f"n{row}" for row in range(30)]
+    present = np.arange(30) % 3 != 0
+
+    def source(rows: slice, columns: slice, mask: Any = None) -> TensorSource:
+        return TensorSource(spectra[rows, columns], ids[rows], representation_id="tabular_numeric", presence_mask=mask)
+
+    every = slice(None)
+    data = MultimodalDataset({"z": source(every, slice(2)), "a": source(every, slice(2, 5), present)}, sample_ids=ids, y=target, task_type="regression")
+    expected = Ridge().fit(spectra[:, :2], target).predict(spectra[:3, :2])
+    with nirs4all.run([KFold(3), *steps], data, workspace_path=tmp_path, **QUIET) as result:
+        alone = MultimodalDataset({"z": source(slice(3), slice(2))}, sample_ids=ids[:3], partitions=["predict"] * 3)
+        for model in (result, result.export(tmp_path / "z.n4a")):
+            np.testing.assert_allclose(np.ravel(nirs4all.predict(model, alone).y_pred), expected)
+    with pytest.raises(ValueError, match='"a" has no row for 10 sample'):
+        nirs4all.run([KFold(3), MultimodalRegressor({"z": None, "a": None}, Ridge())], data, workspace_path=tmp_path, **QUIET)

@@ -98,6 +98,9 @@ No step at all is always one of the candidates.
    part of the variance that the first components keep.
 3. The rank compares these measures with those of the raw spectra.
 
+With several sources, the candidates change each source alone. The comparison reads the sources that
+reach a model: one that a later `merge` leaves out has no part in it.
+
 This ranking is made once, before the folds. It sees the spectra of every training row, so the
 cross-validation score does not include its uncertainty. The folds then compare the three best
 chains (`top_k`) with their prediction errors: the measures never see the target, and can prefer

@@ -44,6 +44,7 @@ def test_recipes_with_other_classes_or_tasks_give_their_results_without_a_common
         with pytest.raises(ValueError, match="other classes|different metrics"):
             _ = result.cv_best
         assert any("other classes" in text or "different metrics" in text for text in result.notices)
+        assert "best_score=nan" in repr(result) and "Best:" not in str(result)
 
 
 @pytest.mark.parametrize("case", ["fixed cut points", "a bin without rows", "learned without folds"])
@@ -77,6 +78,14 @@ def test_new_measurements_are_scored_with_the_classes_of_the_training(tmp_path: 
         assert scoring["task_type"] == "multiclass_classification"
         np.testing.assert_array_equal(np.ravel(scoring["validity_mask"]), known)
         np.testing.assert_array_equal(np.ravel(scoring["values"])[known], np.digitize(measured[known], points))
+        masked = prediction.scoring_targets(np.ma.array(CONTENT[90:], mask=~known), [True] * 29 + [False])
+        kept = known & (np.arange(30) != 29)
+        np.testing.assert_array_equal(np.isnan(masked["values"]), ~kept)
+        np.testing.assert_array_equal(masked["validity_mask"], kept)
+        with pytest.raises(ValueError, match="true or false"):
+            prediction.scoring_targets(CONTENT[90:], [np.nan] + [True] * 29)
+        with pytest.raises(ValueError, match="shape"):
+            prediction.scoring_targets(CONTENT[:7])
     plain = nirs4all.run([Ridge()], (X[:90], CONTENT[:90]), verbose=0, save_charts=False)
     assert nirs4all.predict(plain, X[90:]).scoring_targets(measured) is None
 

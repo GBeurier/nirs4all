@@ -15,27 +15,18 @@ ADDITIVE, OFF-by-default on-disk results for ``run(engine="dag-ml")``: a per-run
 
 from __future__ import annotations
 
-import json
-import os
-import sys
 from pathlib import Path
-from types import SimpleNamespace
 
-import numpy as np
 import pytest
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
-from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
 from nirs4all import RunResult
-from nirs4all.data.config import DatasetConfigs
-from nirs4all.data.dataset import SpectroDataset
 
 pytestmark = [pytest.mark.parity]
 
-from tests._core_reads import score_set
 
 from ._datasets import dataset_path  # noqa: E402
 

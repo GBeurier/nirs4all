@@ -210,6 +210,11 @@ with nirs4all.run(
     print(result.cv_best_score)
 ```
 
+`fit` and `predict` of your class can also have the arguments `sample_ids`,
+`groups` and `metadata`, inside a `Pipeline` too. `metadata` is a list with
+one dictionary for each row. It has the columns of the dataset, and the groups
+and the sample names when the dataset declares them.
+
 This example runs in one Python process. For reuse, package the class
 in an importable module and test replay in a fresh environment with
 the required dependencies. A Python import path in YAML still requires

@@ -82,7 +82,7 @@ to change. No other engine tries it.
 | `Metadata` of `nirs4all.data.metadata`, `.get([2, 0, 2])` | `dataset.metadata()` is a pandas table: `dataset.metadata().iloc[[2, 0, 2]]` |
 | `BinningCalculator.bin_continuous_targets(y, 3, "equal_width")`, `"quantile"` | `pandas.cut(y, 3, labels=False, retbins=True)`, `pandas.qcut(y, 3, labels=False, retbins=True)`: the class of each value and the edges. With equal quantiles, 1.10 took equal widths, and `qcut` stops |
 | `nirs4all.utils.header_units`: `parse_numeric_headers`, `get_x_values_and_label` | `nirs4all_io.band_positions(["852.78_nm", "860_nm"])` gives `[852.78, 860.0]`, or `None` for names that are no numbers. `dataset.header_unit()` has the unit |
-| `FitInfluencePolicy`, `resolve_fit_influence` in your own code | With `ids = pandas.Series(sample_ids)`, the weights are `1 / ids.map(ids.value_counts())`. For a model without weights, repeat the rows: `numpy.concatenate([numpy.resize(rows, ids.value_counts().max()) for rows in ids.groupby(ids).indices.values()])` |
+| `FitInfluencePolicy`, `resolve_fit_influence` in your own code | With `ids = pandas.Series(sample_ids)` and `counts = ids.map(ids.value_counts())`, the weights are `1 / counts`. For a model without weights, repeat the rows so that each unit has the same number of them, and each scan of a unit too: `numpy.repeat(numpy.arange(len(ids)), numpy.lcm.reduce(counts) // counts)` |
 | `x`, `y` or `metadata` with `include_excluded` | Remove it: a dataset has no excluded rows. The step `exclude` leaves rows out of the training of a run |
 | `dataset.has_nan`, `nan_summary`, `describe()`, `content_hash()` | `np.isnan(dataset.x()).any()` and `str(dataset)`. `content_hash` has no replacement |
 | `SignalType.from_string("A")`, `SignalType.is_percent` and the like | `normalize_signal_type("A")`, and a comparison with `SignalType.REFLECTANCE_PERCENT` |
@@ -171,7 +171,7 @@ another order.
 | `result.models["Ridge"].cv_score`, `.cv_entry`, `.final_entry` | `result.models["Ridge"]["cv_score"]`, `["cv_entry"]`, `["final_entry"]`. The name is the key: `for name, entry in result.models.items()`. The class `ModelRefitResult` is gone |
 | `result.models` was empty with `refit=False` | It has each model of the cross-validation. `entry["final_entry"] is None` says that no final model was trained |
 | `RunResult(predictions, per_dataset)` | `nirs4all.run` makes it. `RunResult(pipeline)` takes a run of `nirs4all_core.run_pipeline`, or a list of them |
-| The partition `prediction` in the workspace: the predictions of the rows without a target | Ask for them: `nirs4all.predict(result, X[np.isnan(y)])` |
+| The partition `prediction` in the workspace: the predictions of the rows without a target | Ask each final model for them. With `absent = np.flatnonzero(np.isnan(y))` and `names`, the array of the sample names: `[nirs4all.predict(row, X[absent], sample_ids=names[absent]) for row in result.top(None, score_scope="refit")]` |
 | `result.per_dataset["corn"]["target_missing"]`: the rows without a target | `np.flatnonzero(np.isnan(y))`. `result.warnings` gives their number |
 | `result.tuning_result`, `tuning_id` | `result.searches`: one mapping for each search, with its `trials` |
 | `result.export(path, source=row)` with the row of a base model of a stack | The same call. The file keeps the complete recipe, and answers with this base model |
@@ -249,6 +249,7 @@ another order.
 | `best_params` of a variant of `_grid_` or `_or_` in the store | `row["params"]`, such as `{"alpha": 2, ...}`. `best_params` has what a search chose |
 | `query_top_aggregated_predictions(metric="rmse")` ranked by the mean of the errors of the folds | `result.top()` ranks by the error of all the validation rows together, which can give another order. For the mean of the folds: `sorted(result.report(), key=lambda row: row["cv_fold_mean"])` |
 | A `UserWarning` for a ranking of errors over several datasets | `result.top(1)[0].get("rank_notice")` is the text, or `None`. `result.top(1, group_by=["dataset"])` ranks inside each dataset |
+| `best` over runs of one dataset name with other targets, as other classes or other values of the same samples | A `ValueError` with the reason, because their scores do not compare. `result.top()` lists them with a `rank_notice`, and `result.runs[0].best` is the best model of one run |
 | `row["preprocessings"] == "SNV"` for `roles.SNV()` | `"snv"`, the name of the method of n4m |
 | `filter_predictions(partition="val")` had the outer folds of a stack | The rows of the inner folds are there too, as `fold0.inner.fold1`. For the outer ones: `[row for row in rows if ".inner." not in row["fold_id"]]` |
 | `best_params` on the rows of the final model only | The row of each fold has the parameters of its own search too. `result.final["best_params"]` has those of the final model |
@@ -603,6 +604,9 @@ The commands are those of Core. They have named options and print JSON. {doc}`/r
 | `NIRS4ALL_ASCII_ONLY`, `use_unicode`, `NIRS4ALL_LOG_LEVEL=TRACE` | Remove the first two. Use `DEBUG` for the last one |
 | `ProgressBar`, `spinner`, `LogContext` and the other tools of `nirs4all.core.logging` | Removed. Use a package such as `tqdm` for a progress bar |
 | `nirs4all.config.validate_pipeline_config`, `validate_dataset_config`, `validate_config_file` | `nirs4all recipe-check`, `nirs4all dataset-check` |
+| A session refused to predict after its `.n4a` file was replaced | It keeps the model that it read. Call `load_session` again to read the new file |
+| A copy of an augmentation in a training of `MultimodalRegressor` or `MultimodalClassifier` was refused | It is trained, and the copies and scans of a sample weigh together as one sample |
+| A `.n4a` file whose Python class has other code now predicted without a message | It predicts with the present code, and a warning names the class |
 
 ### Recipes and data that are now refused
 
@@ -798,6 +802,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | `dataset.x({"site": "A"})`, a selector on a metadata column | all the rows | the rows of site A | The selector was ignored |
 | `dataset.x({"sample": [id of a copy]})` after `augment_samples` | the spectrum of the origin | the spectrum of the copy | The copy was read as its origin |
 | An empty text among classes | a class | a missing target | |
+| `sources` or `variations` with `train_x` in one entry and `test_x` in another one | paired by position | the run stops | The model was tested on another sensor. Give each entry its files in both partitions |
 | `header_unit: none`, for a file without a row of names | 39 rows | 40 rows | The first sample was read as names |
 | `roles.Resampler` with a grid in cm⁻¹, on two sources or more of which one is in nm | 0.979 | the run stops | The grid is in the unit of each source, as it was for one source. Write `axis_unit="cm-1"` for the old result |
 | `sample_augmentation` with `balance`, then a step and a second augmentation | 5.67 | 3.72 | Most copies had the target of another row |
@@ -816,6 +821,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | `MetaModel(use_proba=True)`, three classes or more | balanced accuracy 0.53 | 0.78 | Only the first class was passed on |
 | A PyTorch classifier without `loss` | balanced accuracy 0.52 | 0.86 | It learned the class number as a quantity |
 | Folds that repeat the validation rows, such as `RepeatedStratifiedKFold`, for classes | balanced accuracy 0.396 | 0.380 | The average of the folds was a vote. It is now the class of the mean probability |
+| A `Pipeline` with your own model, whose `fit` or `predict` has an argument `groups`, `metadata` or `sample_ids` | nothing given | those of the rows | The model reads them, as it does without a `Pipeline` |
 | `{"model": Ridge(), "params": {"alpha": 500}}` | 0.283 | 3.186 | `params` had no effect beside an object. It now sets the parameters |
 | `retrain(..., mode="full")` of a search over two values of `alpha` | the winner of the first run | the winner on the new rows | The recipe runs again, with its search. For the first winner, give its parameters in a recipe |
 | A class in the test rows that no training row has, with `MultimodalClassifier` | refused | an error in the test score | A warning names the class |

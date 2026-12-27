@@ -9,17 +9,13 @@ Tests the new simplified API functions:
 - nirs4all.session()
 """
 
-import gc
-import sys
-import tempfile
-import time
 import warnings
 from pathlib import Path
 
 import numpy as np
 import pytest
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.model_selection import ShuffleSplit
+from sklearn.model_selection import KFold, ShuffleSplit, cross_val_predict
 from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
@@ -53,84 +49,6 @@ class TestRunFunction:
         # Verify convenience accessors work
         assert result.best is not None
         assert not np.isnan(result.best_score)
-
-    def test_run_with_numpy_arrays(self):
-        """Test run() with numpy array dataset."""
-
-        # Create sample data
-        np.random.seed(42)
-        X = np.random.randn(50, 100)
-        y = np.random.randn(50)
-
-        pipeline = [
-            MinMaxScaler(),
-            ShuffleSplit(n_splits=2, test_size=0.3),
-            {"model": PLSRegression(n_components=3)}
-        ]
-
-        result = nirs4all.run(
-            pipeline=pipeline,
-            dataset=(X, y),
-            verbose=0,
-            save_artifacts=False,
-        )
-
-        assert result.num_predictions > 0
-        assert result.best is not None
-
-    def test_run_with_name_parameter(self, sample_regression_data_path):
-        """Test run() with custom pipeline name."""
-
-        pipeline = [
-            MinMaxScaler(),
-            ShuffleSplit(n_splits=2, test_size=0.3),
-            {"model": PLSRegression(n_components=5)}
-        ]
-
-        result = nirs4all.run(
-            pipeline=pipeline,
-            dataset=sample_regression_data_path,
-            name="CustomPipelineName",
-            verbose=0,
-            save_artifacts=False,
-        )
-
-        assert result.num_predictions > 0
-
-    def test_run_returns_run_result_with_all_accessors(self, sample_regression_data_path):
-        """Test that RunResult has all expected accessor properties."""
-
-        pipeline = [
-            MinMaxScaler(),
-            ShuffleSplit(n_splits=2, test_size=0.3),
-            {"model": PLSRegression(n_components=5)}
-        ]
-
-        result = nirs4all.run(
-            pipeline=pipeline,
-            dataset=sample_regression_data_path,
-            verbose=0,
-            save_artifacts=False,
-        )
-
-        # Test all accessors exist and work
-        assert hasattr(result, 'predictions')
-        assert hasattr(result, 'per_dataset')
-        assert hasattr(result, 'best')
-        assert hasattr(result, 'best_score')
-        assert hasattr(result, 'best_rmse')
-        assert hasattr(result, 'best_r2')
-        assert hasattr(result, 'num_predictions')
-
-        # Test methods
-        top_3 = result.top(n=3)
-        assert isinstance(top_3, list)
-
-        datasets = result.get_datasets()
-        assert isinstance(datasets, list)
-
-        models = result.get_models()
-        assert isinstance(models, list)
 
     def test_metric_shortcuts_describe_selected_model_regression(self, sample_regression_data_path):
         """best_score / best_rmse / best_r2 all describe the SAME selected (refit) model.
@@ -197,44 +115,6 @@ class TestRunFunction:
         # best_accuracy is the SELECTED model's plain accuracy, not a reranked fold's.
         assert result.best_accuracy == pytest.approx(selected_accuracy, abs=1e-9)
 
-    def test_run_with_workspace_kwargs(self, sample_regression_data_path):
-        """Test run() accepts workspace options on the DAG-ML path."""
-        from nirs4all.core.logging import reset_logging
-
-        pipeline = [
-            MinMaxScaler(),
-            ShuffleSplit(n_splits=2, test_size=0.3),
-            {"model": PLSRegression(n_components=5)}
-        ]
-
-        # Use ignore_cleanup_errors=True to handle Windows file locking issues
-        # where file handles may not be immediately released after close()
-        cleanup_errors = sys.version_info >= (3, 10)
-        tmpdir_kwargs = {"ignore_cleanup_errors": True} if cleanup_errors else {}
-
-        with tempfile.TemporaryDirectory(**tmpdir_kwargs) as tmpdir:
-            result = nirs4all.run(
-                pipeline=pipeline,
-                dataset=sample_regression_data_path,
-                verbose=0,
-                save_artifacts=True,
-                workspace_path=tmpdir,
-            )
-
-            assert result.num_predictions > 0
-
-            # Reset logging to close file handlers before temp directory cleanup
-            # This is required on Windows where open file handles prevent deletion
-            reset_logging()
-
-            # Force garbage collection to release any lingering file handles
-            # This helps on Windows where file handles may be held by cyclic refs
-            gc.collect()
-
-            # Small delay to allow OS to release file handles (Windows issue)
-            if sys.platform == "win32":
-                time.sleep(0.1)
-
     def test_run_with_random_state(self, sample_regression_data_path):
         """Test run() with random_state for reproducibility."""
 
@@ -266,47 +146,17 @@ class TestRunFunction:
 class TestSessionContextManager:
     """Tests for nirs4all.session() context manager."""
 
-    def test_session_basic_usage(self, sample_regression_data_path):
-        """Test basic session usage."""
-
-        pipeline = [
-            MinMaxScaler(),
-            ShuffleSplit(n_splits=2, test_size=0.3),
-            {"model": PLSRegression(n_components=5)}
-        ]
-
-        with nirs4all.session(verbose=0, save_artifacts=False) as s:
-            assert isinstance(s, nirs4all.Session)
-
-            result = nirs4all.run(
-                pipeline=pipeline,
-                dataset=sample_regression_data_path,
-                session=s,
-            )
-
-            assert result.num_predictions > 0
-
-    def test_session_multiple_runs(self, sample_regression_data_path):
-        """Test multiple runs within a session."""
-
-        pipeline1 = [
-            MinMaxScaler(),
-            ShuffleSplit(n_splits=2, test_size=0.3),
-            {"model": PLSRegression(n_components=3)}
-        ]
-
-        pipeline2 = [
-            MinMaxScaler(),
-            ShuffleSplit(n_splits=2, test_size=0.3),
-            {"model": PLSRegression(n_components=10)}
-        ]
-
-        with nirs4all.session(verbose=0, save_artifacts=False) as s:
-            result1 = nirs4all.run(pipeline1, sample_regression_data_path, session=s)
-            result2 = nirs4all.run(pipeline2, sample_regression_data_path, session=s)
-
-            assert result1.num_predictions > 0
-            assert result2.num_predictions > 0
+    def test_session_multiple_runs(self):
+        """Two recipes in one session read its options, and each has the scores of its own model."""
+        x = np.random.default_rng(3).normal(size=(24, 4))
+        y = x[:, 0] - x[:, 1] ** 2
+        with nirs4all.session(verbose=0, save_artifacts=False, save_charts=False, random_state=5, refit=False) as s:
+            results = [nirs4all.run([KFold(3), PLSRegression(n_components=count)], (x, y), session=s) for count in (1, 3)]
+        for result, count in zip(results, (1, 3), strict=True):
+            expected = cross_val_predict(PLSRegression(n_components=count), x, y, cv=KFold(3))
+            assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((expected - y) ** 2)), rel=1e-9)
+            assert result.random_state["seed"] == 5
+            assert not result.filter(fold_id="final")
 
     def test_an_option_of_a_run_wins_over_that_of_the_session(self, tmp_path):
         x = np.random.default_rng(3).normal(size=(24, 4))

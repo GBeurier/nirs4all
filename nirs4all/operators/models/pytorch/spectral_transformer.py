@@ -21,12 +21,10 @@ Architecture inspired by:
 Designed for ~4k samples with typical NIR spectral dimensions (100-2000 wavelengths).
 """
 
-import math
 from typing import Any
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 
 from nirs4all.utils import framework
 
@@ -453,12 +451,6 @@ def _build_spectral_transformer(
         Configured SpectralTransformer instance.
     """
     # Default parameters tuned for ~4k samples with NIR spectra
-    c, seq_len = input_shape
-
-    # Auto-adjust patch size based on sequence length
-    # Smaller patches preserve more spectral resolution
-    default_patch_size = max(4, min(16, seq_len // 64))
-
     return SpectralTransformer(
         input_shape=input_shape,
         num_classes=num_classes,

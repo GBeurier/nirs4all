@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import nirs4all_core
 import numpy as np
 import pandas as pd
 
@@ -103,7 +104,7 @@ class PredictResult:
 
         Args:
             raw_targets: The measured values of the predicted rows, in their order.
-            validity_mask: False for the values to leave out, as a missing one is.
+            validity_mask: False for the values to leave out, as a missing or a masked one is.
 
         Returns:
             `values`, the class numbers, with NaN for a value left out, `validity_mask` and `task_type`. None when no
@@ -112,19 +113,10 @@ class PredictResult:
         points = self.metadata.get("cut_points")
         if points is None:
             return None
-        raw = np.asarray(raw_targets, dtype=float)
-        if raw.size != self.y_pred.size or len(raw) != len(self):
-            raise ValueError(f"the measured values have the shape {raw.shape}, and the predictions {self.shape}")
-        mask = np.isfinite(raw)
-        if validity_mask is not None:
-            if np.shape(validity_mask) != raw.shape:
-                raise ValueError(f"validity_mask has the shape {np.shape(validity_mask)}, and the measured values {raw.shape}")
-            mask &= np.asarray(validity_mask, dtype=bool)
-        columns = raw.reshape(len(raw), -1)
-        cuts = points if len(points) == columns.shape[1] else points * columns.shape[1]
-        classes = np.column_stack([np.digitize(column, cut) for column, cut in zip(columns.T, cuts, strict=True)]).reshape(raw.shape)
-        several = max(map(len, points)) > 1
-        return {"values": np.where(mask, classes, np.nan), "validity_mask": mask, "task_type": "multiclass_classification" if several else "binary_classification"}
+        shape = np.shape(raw_targets)
+        if np.prod(shape) != self.y_pred.size or shape[:1] != (len(self),):
+            raise ValueError(f"the measured values have the shape {shape}, and the predictions {self.shape}")
+        return nirs4all_core.scoring_targets(raw_targets, points, validity_mask)
 
     def to_numpy(self) -> np.ndarray:
         """The same as `y_pred`."""

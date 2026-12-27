@@ -1,9 +1,8 @@
 """Missing-value aware operators receive the original NaNs under modern sklearn."""
 import numpy as np
-from sklearn.impute import MissingIndicator, SimpleImputer
+from sklearn.impute import MissingIndicator
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
-from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from tests._core_reads import predict_stored

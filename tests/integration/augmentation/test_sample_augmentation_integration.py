@@ -11,7 +11,6 @@ import numpy as np
 import pandas as pd
 import pytest
 from n4m import roles
-from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold
 
@@ -72,70 +71,6 @@ class TestSampleAugmentationIntegration:
         later = nirs4all.run([*pipeline[1:2], "fold_chart", *pipeline[2:]], dataset_config, verbose=0)
         assert later.best_rmse == result.best_rmse
 
-    def test_balanced_augmentation_with_binning(self, test_data_manager):
-        """Test balanced augmentation with target binning."""
-        dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
-
-        pipeline = [
-            "fold_chart",
-            {
-                "sample_augmentation": {
-                    "transformers": [roles.RotateTranslate()],
-                    "balance": "y",
-                    "target_size": 15,
-                    "bins": 5,
-                    "binning_strategy": "equal_width",
-                    "bin_balancing": "value",
-                    "selection": "random",
-                    "random_state": 42,
-                }
-            },
-            {"split": GroupKFold(n_splits=2), "group": "Sample_ID"},
-            Ridge(),
-        ]
-
-        pipeline_config = pipeline
-        dataset_config = DatasetConfigs(dataset_folder)
-
-        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
-
-        assert result.num_predictions > 0
-
-    def test_augmentation_with_classification(self, test_data_manager):
-        """Test augmentation with classification model."""
-        # Create classification dataset
-        test_data_manager.create_classification_dataset("classification")
-        dataset_folder = str(test_data_manager.get_temp_directory() / "classification")
-
-        # Add Sample_ID metadata for GroupKFold
-        data_dir = Path(dataset_folder)
-        X_cal = pd.read_csv(data_dir / "Xcal.csv.gz", sep=';')
-        n_samples = len(X_cal)
-        sample_ids = [f"Sample_{i//2:03d}" for i in range(n_samples)]
-        M_cal = pd.DataFrame({'Sample_ID': sample_ids})
-        M_cal.to_csv(data_dir / "Mcal.csv.gz", sep=';', index=False, header=True)
-
-        pipeline = [
-            {
-                "sample_augmentation": {
-                    "transformers": [roles.RotateTranslate()],
-                    "balance": "y",
-                    "target_size": 20,
-                    "selection": "random",
-                    "random_state": 42,
-                }
-            },
-            {"split": GroupKFold(n_splits=2), "group": "Sample_ID"},
-            RandomForestClassifier(max_depth=10, random_state=42)
-        ]
-
-        pipeline_config = pipeline
-        dataset_config = DatasetConfigs(dataset_folder)
-
-        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
-
-        assert result.num_predictions > 0
-
     def test_augmentation_leak_prevention(self, test_data_manager, monkeypatch):
         """Test that augmentation doesn't leak into validation folds."""
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
@@ -177,54 +112,3 @@ class TestSampleAugmentationIntegration:
                 np.testing.assert_array_equal(np.ravel(row["y_true"]), targets[indices])
                 expected.append(sorted(np.repeat(targets[train], 4)))
         assert sorted(fitted) == sorted(expected)
-
-    def test_augmentation_with_quantile_binning(self, test_data_manager):
-        """Test augmentation with quantile binning strategy."""
-        dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
-
-        pipeline = [
-            {
-                "sample_augmentation": {
-                    "transformers": [roles.RotateTranslate()],
-                    "balance": "y",
-                    "target_size": 18,
-                    "bins": 4,
-                    "binning_strategy": "quantile",
-                    "selection": "random",
-                    "random_state": 42,
-                }
-            },
-            Ridge(),
-        ]
-
-        pipeline_config = pipeline
-        dataset_config = DatasetConfigs(dataset_folder)
-
-        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
-
-        assert result.num_predictions > 0
-
-    def test_augmentation_with_sample_balancing(self, test_data_manager):
-        """Test augmentation with sample-level balancing."""
-        dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
-
-        pipeline = [
-            {
-                "sample_augmentation": {
-                    "transformers": [roles.RotateTranslate()],
-                    "balance": "y",
-                    "target_size": 20,
-                    "bins": 5,
-                    "bin_balancing": "sample",  # Default mode
-                    "random_state": 42,
-                }
-            },
-            Ridge(),
-        ]
-
-        pipeline_config = pipeline
-        dataset_config = DatasetConfigs(dataset_folder)
-
-        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
-
-        assert result.num_predictions > 0

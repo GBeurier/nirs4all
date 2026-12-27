@@ -53,6 +53,7 @@ result.predictions.to_dataframe()                # all rows without their arrays
 | `dataset`, `run_id` | The dataset and the run |
 | `variant_id`, `config_name` | The variant of the recipe |
 | `model_name`, `model_id` | The model, and its step in the recipe |
+| `output` | The name of the output of the model, for a model with several outputs |
 | `branch_name` | The branch of the model, or `None` |
 | `preprocessings`, `steps` | The steps before the model, as text such as `SNV>PCA`, and with their parameters |
 | `partition`, `fold_id` | See {doc}`understanding_predictions` |

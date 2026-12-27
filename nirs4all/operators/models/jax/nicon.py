@@ -1,8 +1,6 @@
 from collections.abc import Callable, Sequence
-from typing import Any, Optional, Union
 
 import flax.linen as nn
-import jax
 import jax.numpy as jnp
 
 from nirs4all.utils import framework

@@ -6,14 +6,14 @@ from collections.abc import Mapping
 from typing import Any, Self
 
 import numpy as np
+from nirs4all_core import SklearnHost
 from scipy.sparse import issparse
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, TransformerMixin, clone, is_classifier
 from sklearn.decomposition import PCA
-from sklearn.pipeline import Pipeline
 from sklearn.utils import get_tags
 from sklearn.utils.metaestimators import available_if
 from sklearn.utils.multiclass import check_classification_targets
-from sklearn.utils.validation import check_consistent_length, check_is_fitted, column_or_1d, has_fit_parameter
+from sklearn.utils.validation import check_consistent_length, check_is_fitted, column_or_1d
 
 
 class TensorPCA(TransformerMixin, BaseEstimator):
@@ -48,9 +48,6 @@ class TensorPCA(TransformerMixin, BaseEstimator):
 
 class _Multimodal(BaseEstimator):
     """A transform for each source, then one model on what they give."""
-
-    #: Core gives this model each source apart: `X` maps the name of a source to its block.
-    reads_sources = True
 
     def __init__(
         self, transformers: Mapping[str, Any], model: Any, *, fusion: str = "early", source_weights: Mapping[str, float] | None = None,
@@ -91,9 +88,9 @@ class _Multimodal(BaseEstimator):
         return self
 
     @property
-    def takes_sample_weights(self) -> bool:
-        """Whether every part that learns reads the weights of the rows. Core asks it before a run."""
-        return not self._reads_widths() and all(_takes_weights(part) for part in (*self.transformers.values(), self.model))
+    def reads_sources(self) -> tuple[str, ...]:
+        """Core gives this model each source apart: `X` maps the name of a source to its block. It needs these ones only."""
+        return tuple(self.transformers)
 
     def fit(self, X: Any, y: Any, *, source_masks: Mapping[str, np.ndarray] | None = None, sample_weight: np.ndarray | None = None) -> Self:
         """Learn the transforms and the model.
@@ -118,26 +115,27 @@ class _Multimodal(BaseEstimator):
         masks = self._masks(X, blocks, source_masks)
         if absent := [name for name, rows in masks.items() if not rows.any()]:
             raise ValueError(f"No training sample has the source `{absent[0]}`.")
-        if sample_weight is not None and not self.takes_sample_weights:
-            parts = [part for part in (*self.transformers.values(), self.model) if not _takes_weights(part)]
-            named = ", ".join(sorted({f"`{type(part).__name__}`" for part in parts})) or "an early network"
-            raise ValueError(f"These rows have weights, as the rows of an independent unit have, and {named} takes no `sample_weight`. Use a transform and a model that take it.")
         if sample_weight is not None and not all(rows.all() for rows in masks.values()):
             raise ValueError("Weighted rows need every source: some samples lack one.")
+        if sample_weight is not None and np.ptp(sample_weight) and self._reads_widths():
+            raise ValueError(f"`{type(self.model).__name__}` takes no sample weights beside its blocks, and the rows of this fit do not all have the same weight.")
+        weighted = {name: _weighted(transformer, sample_weight) for name, transformer in self.transformers.items()}
+        model_weights = _weighted(self.model, sample_weight)
         fitted: dict[str, Any] = {}
+        shapes: dict[str, tuple[int, ...]] = {}
         for name, transformer in self.transformers.items():
             passes = transformer is None or isinstance(transformer, str) and transformer == "passthrough"
-            fitted[name] = None if passes else clone(transformer).fit(_rows(blocks[name], masks[name]), y[masks[name]], **_weights(transformer, sample_weight))
-        encoded = self._encoded(blocks, masks, fitted, weights)
+            fitted[name] = None if passes else clone(transformer).fit(_rows(blocks[name], masks[name]), y[masks[name]], **weighted[name])
+        encoded = self._encoded(blocks, masks, fitted, weights, shapes)
         if self.fusion == "early":
-            model = clone(self.model).fit(np.hstack(encoded), y, **_weights(self.model, sample_weight))
+            model = clone(self.model).fit(np.hstack(encoded), y, **model_weights)
         elif self._reads_widths():
             model = _fit_blocks(self.model, encoded, y)
         else:
-            model = clone(self.model).fit(encoded, y, **_weights(self.model, sample_weight))
+            model = clone(self.model).fit(encoded, y, **model_weights)
         # A fit that fails leaves the model as it was.
         self.transformers_, self.source_weights_, self.model_ = fitted, weights, model
-        self.source_names_ = tuple(fitted)
+        self.source_names_, self.output_shapes_ = tuple(fitted), shapes
         self.input_shapes_ = {name: np.shape(blocks[name])[1:] for name in fitted}
         self.output_widths_ = {name: block.shape[1] for name, block in zip(fitted, encoded, strict=True)}
         return self
@@ -153,7 +151,7 @@ class _Multimodal(BaseEstimator):
         for name, shape in self.input_shapes_.items():
             if np.shape(blocks[name])[1:] != shape:
                 raise ValueError(f"The model learned samples of shape {shape} from the source `{name}`, and these have {np.shape(blocks[name])[1:]}.")
-        encoded = self._encoded(blocks, self._masks(X, blocks, masks), self.transformers_, self.source_weights_)
+        encoded = self._encoded(blocks, self._masks(X, blocks, masks), self.transformers_, self.source_weights_, self.output_shapes_)
         return np.hstack(encoded) if self.fusion == "early" or self._reads_widths() else encoded
 
     def _reads_widths(self) -> bool:
@@ -191,8 +189,13 @@ class _Multimodal(BaseEstimator):
             masks[name] = mask
         return masks
 
-    def _encoded(self, blocks: Mapping[str, Any], masks: Mapping[str, np.ndarray], transformers: Mapping[str, Any], weights: Mapping[str, float]) -> list[np.ndarray]:
-        """What each transform gives, with the weight of its source. A sample without a source has zeros, and one more column says so."""
+    def _encoded(
+        self, blocks: Mapping[str, Any], masks: Mapping[str, np.ndarray], transformers: Mapping[str, Any], weights: Mapping[str, float], shapes: dict[str, tuple[int, ...]],
+    ) -> list[np.ndarray]:
+        """What each transform gives, with the weight of its source. A sample without a source has zeros, and one more column says so.
+
+        `shapes` has the shape of one sample of each source after its transform. The fit writes it, and a prediction needs the same.
+        """
         encoded = []
         for name, transformer in transformers.items():
             rows = masks[name]
@@ -204,6 +207,8 @@ class _Multimodal(BaseEstimator):
             found = np.asarray(made.toarray() if issparse(made) else made, dtype=float)
             if found.ndim != 2 and (self.fusion == "early" or self._reads_widths()):
                 raise ValueError(f"The model reads one row of numbers for each sample, and the source `{name}` gives {found.shape[1:]}: use a transform such as `TensorPCA`.")
+            if found.shape != (rows.sum(), *shapes.setdefault(name, found.shape[1:])):
+                raise ValueError(f"The transform of the source `{name}` gives an array of shape {found.shape} for {rows.sum()} samples, and the model needs {shapes[name]} for each one.")
             if self.missing_source_policy == "zero_with_indicator":
                 full = np.zeros((len(rows), found.shape[1] + 1))
                 full[rows, :-1], full[:, -1] = found, rows
@@ -272,19 +277,9 @@ def _rows(block: Any, rows: np.ndarray) -> Any:
         return np.asarray(self.model_.decision_function(self._features(X, source_masks)))
 
 
-def _takes_weights(part: Any) -> bool:
-    if part is None or isinstance(part, str):  # It learns nothing.
-        return True
-    return all(_takes_weights(step) for _, step in part.steps) if isinstance(part, Pipeline) else bool(has_fit_parameter(part, "sample_weight"))
-
-
-def _weights(part: Any, weights: np.ndarray | None) -> dict[str, Any]:
-    """How `fit` of a part receives the weights: a Pipeline takes them for each step."""
-    if weights is None or part is None or isinstance(part, str):
-        return {}
-    if isinstance(part, Pipeline):
-        return {f"{name}__{key}": value for name, step in part.steps for key, value in _weights(step, weights).items()}
-    return {"sample_weight": weights}
+def _weighted(part: Any, weights: np.ndarray | None) -> dict[str, Any]:
+    """How `fit` of a part receives the weights: the host knows it for a Pipeline too."""
+    return SklearnHost.row_arguments(part, "fit", {"sample_weight": weights}) if hasattr(part, "fit") else {}
 
 
 def _fit_blocks(model: Any, blocks: list[np.ndarray], y: np.ndarray) -> Any:

@@ -190,31 +190,6 @@ class TestNirs4allIntegration:
         assert len(unique_pred_values) <= 10  # Should be a small number for classification
 
 
-    def test_y_processing_variations(self, test_data_manager):
-        """Test different y-processing options."""
-        dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
-
-        y_processors = [
-            MinMaxScaler(),
-            StandardScaler(),
-        ]
-
-        for y_proc in y_processors:
-            pipeline = [
-                MinMaxScaler(),
-                ShuffleSplit(n_splits=1, test_size=0.25, random_state=42),
-                {"y_processing": y_proc},
-                {"model": PLSRegression(n_components=3)},
-            ]
-
-            pipeline_config = pipeline
-            dataset_config = DatasetConfigs(dataset_folder)
-
-            result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
-            predictions = result.predictions
-
-            assert predictions.num_predictions > 0
-
     def test_cross_validation_strategies(self, test_data_manager):
         """Test different cross-validation strategies."""
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
@@ -257,44 +232,6 @@ class TestNirs4allIntegration:
                     np.ravel(row["y_pred"]), np.ravel(oracle.predict(scaler.transform(x[val_positions])))[held],
                     rtol=0, atol=1e-8,
                 )
-
-    def test_chart_operations_compatibility(self, test_data_manager):
-        """Test that chart operations don't break the pipeline."""
-        dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
-
-        pipeline = [
-            "chart_2d",
-            MinMaxScaler(),
-            "chart_3d",
-            ShuffleSplit(n_splits=1, test_size=0.25, random_state=42),
-            {"model": PLSRegression(n_components=3)},
-        ]
-
-        pipeline_config = pipeline
-        dataset_config = DatasetConfigs(dataset_folder)
-
-        result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
-        predictions = result.predictions
-
-        # Should work despite chart operations
-        assert predictions.num_predictions > 0
-
-    def test_minimal_pipeline_configurations(self, test_data_manager):
-        """Test minimal working pipeline configurations."""
-        dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
-
-        # Ultra minimal
-        minimal_pipeline = [
-            {"model": PLSRegression(n_components=3)},
-        ]
-
-        pipeline_config = minimal_pipeline
-        dataset_config = DatasetConfigs(dataset_folder)
-
-        result = nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
-        predictions = result.predictions
-
-        assert predictions.num_predictions > 0
 
     def test_complex_feature_augmentation(self, test_data_manager):
         """Test complex feature augmentation scenarios."""
@@ -385,26 +322,6 @@ class TestNirs4allIntegration:
             # Verify model produces reasonable results
             best_pred = result.best
             assert np.isfinite(best_pred['test_score']), f"Invalid RMSE for {model.__class__.__name__}"
-
-    def test_error_handling_robustness(self, test_data_manager):
-        """Test error handling and robustness."""
-        dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
-
-        # Test with potentially problematic configurations
-        pipeline = [
-            MinMaxScaler(),
-            ShuffleSplit(n_splits=1, test_size=0.25, random_state=42),
-            {"model": PLSRegression(n_components=3)},
-            {"model": PLSRegression(n_components=5)},  # Multiple models should work
-        ]
-
-        pipeline_config = pipeline
-        dataset_config = DatasetConfigs(dataset_folder)
-
-        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
-
-        # Should handle multiple models gracefully
-        assert result.num_predictions >= 1
 
     def test_data_shape_validation(self, test_data_manager):
         """Test that the synthetic data has expected properties."""

@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from n4m import roles
-from sklearn.base import BaseEstimator, ClassifierMixin, clone, is_classifier, is_regressor
+from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, TransformerMixin, clone, is_classifier, is_regressor
 from sklearn.compose import ColumnTransformer
 from sklearn.decomposition import PCA
 from sklearn.dummy import DummyRegressor
@@ -15,7 +15,8 @@ from sklearn.exceptions import NotFittedError
 from sklearn.feature_selection import SelectKBest, f_regression
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.naive_bayes import GaussianNB
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
 from sklearn.svm import LinearSVC
 from sklearn.utils import get_tags
 
@@ -151,6 +152,17 @@ class _Blocks(ClassifierMixin, BaseEstimator):
         return self.model_.predict_proba(np.hstack(X))[:, ::-1]
 
 
+class _BlockRidge(RegressorMixin, BaseEstimator):
+    """A Ridge of a list of blocks."""
+
+    def fit(self, X, y):
+        self.model_ = Ridge().fit(np.hstack(X), y)
+        return self
+
+    def predict(self, X):
+        return self.model_.predict(np.hstack(X))
+
+
 @pytest.mark.parametrize("partial", [False, True])
 @pytest.mark.parametrize("targets", [1, 2])
 @pytest.mark.parametrize("model", [Ridge(0.7), roles.MBPLS(n_components=2)], ids=["early", "intermediate"])
@@ -282,6 +294,48 @@ def test_new_rows_have_the_shape_that_the_model_learned():
     for unfitted in (MultimodalRegressor(_parts(), Ridge()).predict, MultimodalClassifier(_parts(), LogisticRegression()).predict_proba, TensorPCA().transform):
         with pytest.raises(NotFittedError):
             unfitted(_cohort()[0])
+
+
+def test_the_weights_go_to_the_steps_that_learn():
+    weights = np.resize([1.0, 0.5, 0.25], 30)
+    model = MultimodalRegressor({"nir": make_pipeline(FunctionTransformer(np.tanh), StandardScaler()), "vis": None}, Ridge()).fit(X, Y, sample_weight=weights)
+    nir = np.tanh(X["nir"])
+    columns = np.hstack([StandardScaler().fit(nir, sample_weight=weights).transform(nir), X["vis"]])
+    np.testing.assert_allclose(model.predict(X), Ridge().fit(columns, Y, sample_weight=weights).predict(columns))
+    with pytest.raises(ValueError, match="`PCA` takes no sample weights"):
+        MultimodalRegressor({"nir": PCA(2), "vis": None}, Ridge()).fit(X, Y, sample_weight=weights)
+    with pytest.raises(ValueError, match="`MBPLS` takes no sample weights beside its blocks"):
+        MultimodalRegressor({"nir": None, "vis": None}, roles.MBPLS(n_components=2), fusion="intermediate").fit(X, Y, sample_weight=weights)
+
+
+class _Changed(TransformerMixin, BaseEstimator):
+    """A transform that gives something else once its rows are not those of its fit."""
+
+    def __init__(self, change=None):
+        self.change = change
+
+    def fit(self, X, y=None):
+        self.learned_ = len(X)
+        return self
+
+    def transform(self, X):
+        return X if len(X) == self.learned_ else self.change(X)
+
+
+@pytest.mark.parametrize("policy", ["error", "zero_with_indicator"])
+@pytest.mark.parametrize("fusion", ["early", "intermediate"])
+def test_a_transform_gives_new_samples_the_shape_of_the_fit(policy, fusion):
+    """One row would stand for every sample, and two sources could exchange a column."""
+    model = Ridge() if fusion == "early" else _BlockRidge()
+    new = {name: block[:3] for name, block in X.items()}
+    for changes, message in [
+        ((lambda rows: rows[:1], lambda rows: rows), r"source `nir` gives an array of shape \(1, 4\) for 3 samples"),
+        ((lambda rows: rows[:, :3], lambda rows: np.hstack([rows, rows[:, :1]])), r"source `nir` gives an array of shape \(3, 3\) for 3 samples, and the model needs \(4,\)"),
+    ]:
+        parts = {name: _Changed(change) for name, change in zip(X, changes, strict=True)}
+        fitted = MultimodalRegressor(parts, model, fusion=fusion, missing_source_policy=policy).fit(X, Y)
+        with pytest.raises(ValueError, match=message):
+            fitted.predict(new)
 
 
 def test_the_estimators_say_what_they_are():
