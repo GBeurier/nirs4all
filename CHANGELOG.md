@@ -69,7 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   again, and `chart` draws `candlestick`, `branch_summary` and `pipeline_diagram`.
 - The commands `dataset-diff` and `robustness-report`, and a filter on the scores in
   `workspace-predictions`.
-- Dataset configurations read `.xls`, `.csv.xz`, `.tar`, `.tar.gz`, `.tar.xz` and MATLAB 7.3 files.
+- Dataset configurations read `.xls`, `.csv.xz`, `.tar`, `.tar.gz`, `.tar.xz` and MATLAB 7.3 files, and the
+  texts of a MATLAB file, as class names. `h5py` is no longer a dependency.
 
 ### Independent units in Core
 
