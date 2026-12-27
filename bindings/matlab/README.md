@@ -46,7 +46,13 @@ prediction.y_pred
 
 The other languages read `model.n4a` too. `NaN` is a missing value, and a cell of text for `y` makes a
 classification. `help nirs4all.dataset` lists what a dataset can hold: sample names, metadata, groups,
-wavelengths, several sources, your own folds.
+wavelengths, several sources, your own folds. The dataset can also be a file, a folder or a configuration:
+`nirs4all.run(recipe, struct('X', 'wheat.csv', 'target', 'protein'))`. See
+[datasets and folds](https://github.com/GBeurier/nirs4all-core/blob/main/docs/datasets_and_folds.md).
+
+The option `progress` is a function that receives each finished task, with `folds_done` and `folds_total`. In a
+search, `tuning.progress_callback` receives the finished trials, and answers `false` to stop the search. An
+error of these functions stops the run too. Both need Octave: MATLAB does not give the lines of a running program.
 
 `nirs4all.run` keeps its results in a workspace, the folder that `nirs4all.getActiveWorkspace()` names.
 `'saveArtifacts', false` keeps them in memory only.

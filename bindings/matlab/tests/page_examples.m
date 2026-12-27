@@ -3,7 +3,7 @@ function page_examples()
 here = fileparts(mfilename('fullpath')); addpath(fileparts(here));
 docs = fullfile(here, '..', '..', '..', 'docs');
 pages = {fullfile(here, '..', 'README.md'), fullfile(docs, 'installation.md'), fullfile(docs, 'getting_started.md'), ...
-    fullfile(docs, 'native_workspace.md'), fullfile(docs, 'workspace-session-bridge.md')};
+    fullfile(docs, 'datasets_and_folds.md'), fullfile(docs, 'native_workspace.md'), fullfile(docs, 'workspace-session-bridge.md')};
 pages = pages(cellfun(@(page) exist(page, 'file') == 2, pages)); count = 0;
 for page = pages
     place = tempname(); mkdir(place); previous = cd(place); addpath(place); back = onCleanup(@() leave(previous, place));
@@ -25,12 +25,14 @@ end
 end
 
 function inputs(place)
-% The files that the pages take as known: spectra.csv and new.csv, and the workspaces `fruit` and `project` with a run.
+% The files that the pages take as known: spectra.csv, new.csv and wheat.csv, and the workspaces `fruit` and `project` with a run.
 rand('state', 2); names = arrayfun(@(i) sprintf('s%d', i), 1:30, 'UniformOutput', false); X = rand(30, 8); y = 3 * X(:, 2) - X(:, 5) + 10;
 table = @(rows, values) strrep(strjoin(arrayfun(@(i) strjoin([names(i), arrayfun(@(v) sprintf('%.6f', v), values(i, :), 'UniformOutput', false)], ';'), ...
     rows, 'UniformOutput', false), sprintf('\n')), '.', ',');
 head = ['sample_id;' strjoin(arrayfun(@(i) sprintf('%d', i), 1100:20:1240, 'UniformOutput', false), ';')];
 write(fullfile(place, 'spectra.csv'), sprintf('%s;protein\n%s\n', head, table(1:25, [X y]))); write(fullfile(place, 'new.csv'), sprintf('%s\n%s\n', head, table(26:30, X)));
+rows = arrayfun(@(i) sprintf('p%d,%s%.6f', mod(i, 6), sprintf('%.6f,', X(i, :)), y(i)), 1:30, 'UniformOutput', false);
+write(fullfile(place, 'wheat.csv'), sprintf('plot,%sprotein\n%s\n', sprintf('%d,', 1100:20:1240), strjoin(rows, sprintf('\n'))));
 for name = {'fruit', 'project'}
     nirs4all.createWorkspace(name{1}, name{1});
     nirs4all.run({struct('model', nirs4all.operator('n4m:models.regularized.ridge'))}, struct('X', X, 'y', y), 'workspacePath', name{1});

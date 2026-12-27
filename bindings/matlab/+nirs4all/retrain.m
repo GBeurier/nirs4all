@@ -13,7 +13,7 @@ if strcmp(model.kind, 'multimodal')
 elseif full && strcmp(model.kind, 'run')
     data = nirs4all.internal.asDataset(data);
     made = nirs4all.internal.Model('run', nirs4all.internal.call('pipeline-retrain', nirs4all.internal.ask('retrain'), nirs4all.internal.object( ...
-        'model', model.native_json, 'dataset', data.record, 'operands', nirs4all.internal.optional(data.operands))));
+        'model', model.native_json, 'dataset', data.record, 'operands', data.beside.operands)));
 else
     [destination, cleanup] = nirs4all.internal.temporary(); flags = nirs4all.internal.ask('retrain'); flags.destination = destination; %#ok<ASGLU>
     if strcmp(model.kind, 'fit'), [flags.archive, given] = nirs4all.internal.temporary(model.archive); end %#ok<ASGLU>

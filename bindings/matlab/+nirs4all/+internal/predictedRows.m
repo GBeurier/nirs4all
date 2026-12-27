@@ -15,17 +15,15 @@ if ~isempty(yTrue)
     end
 end
 groups = '';
-if ~isempty(o.groups)
-    [names, values] = nirs4all.internal.metadataColumns(o.groups, n); pairs = [names; cellfun(@nirs4all.internal.list, values, 'UniformOutput', false)]; groups = nirs4all.internal.object(pairs{:});
-end
+if ~isempty(o.groups), groups = nirs4all.internal.metadataText(o.groups); end
 augmented = ''; if isfield(o, 'augmented') && ~isempty(o.augmented), augmented = nirs4all.internal.list(logical(o.augmented)); end
-text = nirs4all.internal.object('sample_ids', nirs4all.internal.list(nirs4all.internal.sampleNames(sampleIds, n, 'sampleIds')), 'predictions', nirs4all.internal.matrixJSON(finite(yPred, 'yPred')), ...
-    'unit_ids', named(o.unitIds, n, 'unitIds'), 'origin_ids', named(o.originIds, n, 'originIds'), ...
+text = nirs4all.internal.object('sample_ids', nirs4all.internal.nameList(sampleIds, 'sampleIds'), 'predictions', nirs4all.internal.matrixJSON(finite(yPred, 'yPred')), ...
+    'unit_ids', named(o.unitIds, 'unitIds'), 'origin_ids', named(o.originIds, 'originIds'), ...
     'truth', truth, 'augmented', augmented, 'groups', groups);
 end
 
-function text = named(ids, n, what)
-text = ''; if ~isempty(ids), text = nirs4all.internal.list(nirs4all.internal.sampleNames(ids, n, what)); end
+function text = named(ids, what)
+text = ''; if ~isempty(ids), text = nirs4all.internal.nameList(ids, what); end
 end
 
 function values = finite(values, what)

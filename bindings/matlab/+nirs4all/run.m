@@ -15,7 +15,11 @@ function result = run(pipeline, dataset, varargin)
 %     tuning         a search of the parameters of named steps, with space, metric, n_trials and its other
 %                    options. storage, a folder, keeps the trials, and resume = true goes on with them.
 %                    score_data has the rows that score the trials, and calibration_data those that
-%                    calibrate their intervals: no model learns from them
+%                    calibrate their intervals: no model learns from them. progress_callback, a function,
+%                    receives a struct with checkpoint, the finished trials, after each new one: it answers
+%                    true, or false to stop the search
+%     progress       a function that receives each finished task, with folds_done and folds_total. Its error
+%                    stops the run. MATLAB has no progress
 %     nJobs          how many folds train at the same time, and -1 for one per processor
 %     checkpoint     a file that keeps each finished fold: the same call goes on after a stop
 %     saveArtifacts  keep the scores, the predictions and the models in the workspace: true by default
@@ -36,8 +40,12 @@ function result = run(pipeline, dataset, varargin)
 %     found = nirs4all.predict(result, X(1:3, :)); found.y_pred
 o = nirs4all.internal.options(struct('name', '', 'randomState', [], 'refit', true, 'selection', [], 'tuning', [], 'nJobs', [], ...
     'checkpoint', '', 'saveArtifacts', true, 'workspacePath', '', 'saveCharts', true, 'resultsPath', '', ...
-    'testData', [], 'sourceId', '', 'predictionNames', {{}}), varargin);
+    'testData', [], 'sourceId', '', 'predictionNames', {{}}, 'progress', []), varargin);
+follow = struct(); if ~isempty(o.progress), follow.task = o.progress; end
 search = ''; extra = struct('score_data', '', 'calibration_data', '');
+if isfield(o.tuning, 'progress_callback')
+    callback = o.tuning.progress_callback; follow.trials = @(found) callback(struct('checkpoint', found)); o.tuning = rmfield(o.tuning, 'progress_callback');
+end
 if ~isempty(o.tuning)
     kept = intersect(fieldnames(o.tuning), {'storage', 'study_name', 'resume'}); study = struct();
     for k = 1:numel(kept), study.(kept{k}) = o.tuning.(kept{k}); end
@@ -75,7 +83,7 @@ else
     request = nirs4all.internal.object('datasets', ['[' strjoin(items, ',') ']'], 'pipelines', ['[' strjoin(texts, ',') ']'], computing{:});
 end
 flags = nirs4all.internal.ask('pipeline'); flags.source_id = o.sourceId;
-[answer, text] = nirs4all.internal.call('pipeline-run', flags, request);
+[answer, text] = nirs4all.internal.call('pipeline-run', flags, request, '', follow);
 answers = {text}; if ~single, answers = nirs4all.internal.parts(nirs4all.internal.member(text, 'runs')); end
 kinds = {'runs', 'run'}; result = nirs4all.internal.Model(kinds{single + 1}, answer);
 if o.saveCharts && o.saveArtifacts

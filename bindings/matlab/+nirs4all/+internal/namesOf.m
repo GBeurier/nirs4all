@@ -5,7 +5,7 @@ if isempty(given)
     if isempty(names), error('nirs4all:Argument', 'Give sampleIds, the names of the new samples'); end
     return
 end
-given = nirs4all.internal.sampleNames(given, size(prediction.y_pred, 1), 'sampleIds');
+given = jsondecode(nirs4all.internal.nameList(given, 'sampleIds'));
 if ~isempty(names) && ~isequal(names(:), given(:)), error('nirs4all:Argument', 'sampleIds must match the names of the predictions, in their order'); end
 names = given;
 end

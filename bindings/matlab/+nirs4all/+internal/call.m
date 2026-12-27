@@ -1,10 +1,12 @@
-function [answer, text] = call(command, options, record, file)
+function [answer, text] = call(command, options, record, file, follow)
 %CALL The one way to Core: its program reads a request in a file and writes its answer in another one.
 %   OPTIONS is a struct with one field for each option; an empty one is left out. RECORD is JSON text, or
 %   '' for none. TEXT is the exact answer, and the field native_json of ANSWER holds it. With FILE, Core
-%   writes this file, and ANSWER is its path.
+%   writes this file, and ANSWER is its path. FOLLOW has the functions that receive the finished tasks (task)
+%   and the finished trials (trials) of a run.
 if nargin < 3, record = ''; end
 if nargin < 4, file = ''; end
+if nargin < 5, follow = struct(); end
 directory = tempname(); mkdir(directory);
 cleanup = onCleanup(@() rmdir(directory, 's')); %#ok<NASGU>
 output = file; if isempty(file), output = fullfile(directory, 'output'); end
@@ -19,8 +21,11 @@ for name = fieldnames(options).'
     if ~ischar(value), value = nirs4all.internal.toJSON(value); end
     arguments = [arguments {['--' strrep(name{1}, '_', '-')], value}]; %#ok<AGROW>
 end
-quoted = cellfun(@quote, arguments, 'UniformOutput', false);
-[status, said] = system([environment() strjoin(quoted, ' ') ' 2>&1']);
+if ~isempty(fieldnames(follow)), stop = fullfile(directory, 'stop'); arguments = [arguments {'--stop', stop}]; end
+if isfield(follow, 'task'), arguments = [arguments {'--progress', 'stderr'}]; end
+if isfield(follow, 'trials'), arguments = [arguments {'--trials', 'stderr'}]; end
+quoted = cellfun(@quote, arguments, 'UniformOutput', false); line = [environment() strjoin(quoted, ' ') ' 2>&1'];
+if isempty(fieldnames(follow)), [status, said] = system(line); else, said = followed(line, follow, stop); status = exist(output, 'file') ~= 2; end
 said = strtrim(said);
 if status ~= 0, error('nirs4all:Core', '%s', regexprep(said, '(^|\n)Core archive refusal: ', '$1')); end
 if ~isempty(said), warning('nirs4all:Core', '%s', said); end
@@ -29,6 +34,33 @@ text = fileread(output); answer = text;
 if isempty(regexp(text, '^\s*[\[{"0-9tfn-]', 'once')), return; end
 answer = nirs4all.internal.fromJSON(text);
 if isstruct(answer) && isscalar(answer), answer.native_json = text; end
+end
+
+% Give each finished task and the trials to the functions of the user, while the program runs. An error of
+% these functions stops the run, and so does false from trials.
+function said = followed(line, follow, stop)
+if exist('popen') == 0, error('nirs4all:Core', 'MATLAB does not give the lines of a running program: progress and progress_callback need Octave'); end %#ok<EXIST>
+lines = popen(line, 'r'); said = ''; failure = [];
+cleanup = onCleanup(@() ended(lines, stop)); %#ok<NASGU>
+while ischar(one = fgetl(lines))
+    word = regexp(one, '^nirs4all-(task|trials) ', 'tokens', 'once');
+    if isempty(word), said = [said one newline]; continue; end %#ok<AGROW>
+    if exist(stop, 'file') == 2, continue; end
+    told = nirs4all.internal.fromJSON(one(numel(word{1}) + 11:end)); goes = true;
+    try
+        if strcmp(word{1}, 'task'), follow.task(told); else, goes = follow.trials(told); end
+    catch failure
+        goes = false;
+    end
+    if isequal(goes, false), fclose(fopen(stop, 'w')); end
+end
+if ~isempty(failure), rethrow(failure); end
+end
+
+% The program stops too when the user interrupts this function.
+function ended(lines, stop)
+if ~feof(lines), fclose(fopen(stop, 'w')); end
+pclose(lines);
 end
 
 function path = program()

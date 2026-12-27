@@ -17,10 +17,12 @@ assert(strcmp(json(struct('a', {{}}, 'b', [], 'c', '', 'd', [true false], 'e', {
 refused(@() json([1 NaN]), 'finite'); assert(strcmp(json([1 NaN], true), '[1,null]'));
 
 % The names of rows in every form of the language.
-names = @(ids, n) nirs4all.internal.sampleNames(ids, n, 'sampleIds');
-for ids = {{'a'; 'b'}, {'a', 'b'}, ['a'; 'b']}, assert(isequal(names(ids{1}, 2), {'a', 'b'})); end
-assert(isequal(names([bitshift(int64(1), 53) + int64(1), int64(2)], 2), {'9007199254740993', '2'}));
-refused(@() names({'a'}, 2), 'has 1 names for 2 rows'); refused(@() names([1.5 2], 2), 'whole numbers'); refused(@() names({'a', ' '}, 2), 'without a name');
+names = @(ids) nirs4all.internal.nameList(ids, 'sampleIds');
+for ids = {{'a'; 'b'}, {'a', 'b'}, ['a'; 'b']}, assert(strcmp(names(ids{1}), '["a","b"]')); end
+assert(strcmp(names([bitshift(int64(1), 53) + int64(1), int64(2)]), '["9007199254740993","2"]')); refused(@() names([1.5 2]), 'whole numbers');
+if isempty(getenv('NIRS4ALL_CORE_CLI')), disp('values: without the program of Core'); return; end
+
+read = @(data) jsondecode(data.record);
 
 % A record of IO: missing spectra and targets, classes, names in UTF-8.
 data = nirs4all.dataset([1 NaN; 3 4], {['bl' char([195 169])]; 'orge'}, 'sampleIds', {'x', 'y'}, 'metadata', struct('site', {{'n'; ''}}), 'wavelengths', [1100 1102]);
@@ -28,11 +30,28 @@ record = jsondecode(data.record); source = record.dataset.sources(1);
 assert(isnan(source.array.values(1, 2)) && source.array.values(2, 2) == 4 && isequal(source.axis_coordinates.feature(:).', [1100 1102]));
 assert(strcmp(record.dataset.task_type, 'classification'));
 data = nirs4all.dataset([1 2; 3 4], [NaN; 2]); record = jsondecode(data.record);
-assert(~isfield(record.dataset, 'task_type') && isequal(record.dataset.target_mask.values(:).', [false true]) && isequal(record.dataset.sample_ids(:).', {'s0', 's1'}));
-refused(@() nirs4all.dataset([1 2; 3 4], [1; 2; 3]), '3');
+assert(isempty(record.dataset.task_type) && isequal(record.dataset.target_mask.values(:).', [false true]) && isequal(record.dataset.sample_ids(:).', {'s0', 's1'}));
+refused(@() nirs4all.dataset([1 2; 3 4], [1; 2; 3]), 'same number of rows'); refused(@() nirs4all.dataset([1 2; 3 4], [], 'sampleIds', {'a'}), '1 for 2 rows');
 refused(@() nirs4all.dataset([1 2; 3 4], [1; 2], 'groups', {'a'}), 'groups');
 refused(@() nirs4all.dataset([1 2; 3 4], [1; 2], 'colour', 1), 'colour');
-if isempty(getenv('NIRS4ALL_CORE_CLI')), disp('values: without the program of Core'); return; end
+record = read(nirs4all.dataset([1e17 2^60], 2^62)); assert(isequal(record.dataset.sources(1).array.values(:).', [1e17 2^60]) && record.dataset.y.values == 2^62);
+record = read(nirs4all.dataset([1 2; 3 4], [true; false])); assert(isequal(record.dataset.y.values(:).', {'true', 'false'}));
+
+% IO reads files, and has the rules on groups and partitions.
+folder = tempname(); mkdir(folder); cleanup = onCleanup(@() rmdir(folder, 's')); put = @(name, text) nirs4all.internal.writeBytes(fullfile(folder, name), uint8(text));
+put('wheat.csv', sprintf('1100,1102,protein\n0.1,0.2,9\n0.3,0.4,10\n0.5,0.6,11\n')); put('X.csv', sprintf('a;b\n1;2\n3;4\n')); put('y.csv', sprintf('y\n1\n2\n'));
+record = read(nirs4all.dataset(fullfile(folder, 'wheat.csv'), [], 'target', 'protein', 'sampleIds', {'p', 'q', 'r'}));
+assert(strcmp(record.dataset.name, 'wheat') && isequal(record.dataset.y.values(:).', 9:11) && isequal(record.dataset.sample_ids(:).', {'p', 'q', 'r'}));
+record = read(nirs4all.dataset(struct('train_x', fullfile(folder, 'X.csv'), 'train_y', fullfile(folder, 'y.csv')))); assert(isequal(record.dataset.y.values(:).', [1 2]));
+refused(@() nirs4all.dataset(fullfile(folder, 'none.csv')), 'there is no file');
+X = [1 2; 3 4; 5 6]; lastwarn('');
+record = read(nirs4all.dataset(X, [1 2 3], 'groups', {'a', '', ''})); groups = record.dataset.groups.values;
+assert(strcmp(groups{2}, groups{3}) && ~isempty(strfind(lastwarn(), '2 of 3 training rows have no label'))); %#ok<STREMP>
+record = read(nirs4all.dataset(X, [1 2 3], 'partition', struct('test', 1, 'train', 2:3)));
+assert(isequal(record.dataset.partitions.values(:).', {'test', 'train', 'train'}) && isequal(record.dataset.y.values(:).', [1 2 3]));
+folds = struct('fold_id', 'mine', 'train_sample_ids', {{'s0', 's1'}}, 'validation_sample_ids', {{'s2'}}); data = nirs4all.dataset(X, [1 2 3], 'folds', folds);
+found = jsondecode(data.beside.folds); assert(strcmp(found.fold_id, 'mine') && isequal(cellstr(found.validation_sample_ids), {'s2'}));
+refused(@() nirs4all.dataset(data.record, [1 2 3]), 'already holds');
 
 % Core gives back every digit, and names in UTF-8.
 digits = [1 / 3, 1 + 2^-52, 2^-60, pi * 1e-300]; name = ['bl' char([195 169]) '"1"'];
