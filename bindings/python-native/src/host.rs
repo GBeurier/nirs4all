@@ -117,11 +117,13 @@ impl Host for PythonHost {
         let fields = serde_json::to_string(call).map_err(|error| failed(error.to_string()))?;
         let answer = Python::attach(|py| {
             self.frame(py, call, &fields).map_err(|error| {
-                use pyo3::exceptions::PyArithmeticError;
-                // As a status of Methods: these rows or parameters, not the machine.
+                use pyo3::exceptions::{PyArithmeticError, PyRuntimeError};
+                // As a status of Methods: these rows or parameters, not the machine. Torch and
+                // many estimators have `RuntimeError` for them.
                 let pruned = prunes(py, &error).unwrap_or(false);
                 let refused = pruned
                     || error.is_instance_of::<PyValueError>(py)
+                    || error.is_instance_of::<PyRuntimeError>(py)
                     || error.is_instance_of::<PyArithmeticError>(py);
                 HostError {
                     message: error.to_string(),

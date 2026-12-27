@@ -19,7 +19,6 @@ class OptunaStudy:
             import optuna
         except ImportError as error:
             raise ImportError("`engine: optuna` needs the package optuna; install it, or write `engine: n4m`") from error
-        optuna.logging.set_verbosity(optuna.logging.WARNING)
         pruners = {
             "none": optuna.pruners.NopPruner,
             "median": optuna.pruners.MedianPruner,
@@ -34,7 +33,12 @@ class OptunaStudy:
         self._trials: dict[int, Any] = {}
         direction, pruner = options["direction"], pruners[options["pruner"]]()
         # The brackets of Hyperband follow the name of the study, which has a random one by default.
-        self._study = optuna.create_study(study_name="nirs4all", direction=direction, sampler=self._sampler(options["sampler"], 0), pruner=pruner)
+        level = optuna.logging.get_verbosity()
+        optuna.logging.set_verbosity(max(level, optuna.logging.WARNING))
+        try:
+            self._study = optuna.create_study(study_name="nirs4all", direction=direction, sampler=self._sampler(options["sampler"], 0), pruner=pruner)
+        finally:
+            optuna.logging.set_verbosity(level)
         # A complete grid stops the study, which here has no loop of its own.
         self._study.stop = self._stop  # type: ignore[method-assign]
         forced = {}
