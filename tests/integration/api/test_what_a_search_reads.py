@@ -64,6 +64,21 @@ class Labelled(Ridge):
         return super().predict(X)
 
 
+class Grouped(Ridge):
+    """A Ridge that learns less from rows with groups or metadata."""
+
+    def fit(self, X, y, groups=None, metadata=None):
+        return super().fit(X, y, sample_weight=np.full(len(X), 1. if groups is None and metadata is None else 1e-3))
+
+
+@pytest.mark.parametrize("more", [{"groups": LOT[32:]}, {"metadata": {"site": SITE[32:]}}], ids=["groups", "metadata"])
+def test_columns_of_the_scored_rows_alone_are_not_given_to_the_training(more, tmp_path):
+    tuning = {"metric": "rmse", "sampler": "grid", "space": {"model.alpha": [1.]}, "score_data": {"X": X[32:], "y": Y[32:], **more}}
+    result = nirs4all.run([{"model": Grouped()}], (X[:32], Y[:32]), tuning=tuning, workspace_path=tmp_path, **QUIET)
+    expected = np.sqrt(np.mean((Ridge().fit(X[:32], Y[:32]).predict(X[32:]) - Y[32:]) ** 2))
+    assert result.tuning_best_value == pytest.approx(expected, rel=1e-6)
+
+
 class Stopped(Ridge):
     """A Ridge that ends the trial of a large penalty."""
 

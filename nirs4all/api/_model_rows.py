@@ -9,7 +9,7 @@ from typing import Any
 import nirs4all_core as core
 import numpy as np
 import pandas as pd
-from nirs4all_io import dataset_item, metadata_columns, target_columns
+from nirs4all_io import dataset_item, metadata_columns, row_names, target_columns
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import Rows, SpectroDataset
@@ -37,6 +37,8 @@ class LabelledRows:
     """The metadata column of the groups."""
     task: str | None = None
     """What the targets are, once a prediction of the model showed it."""
+    named: bool = True
+    """Whether the user gave the names of the rows."""
 
     @property
     def X(self) -> np.ndarray:
@@ -78,7 +80,7 @@ def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed:
         ids = [f"{unnamed}{at}" for at in range(len(rows[1][0]))] if names is None else [str(name) for name in names]
         if (groups := data.get("groups")) is not None:
             metadata["groups"] = np.asarray(groups).tolist()
-        return LabelledRows(rows, _column_of(y), ids, metadata, groups=None if groups is None else "groups")
+        return LabelledRows(rows, _column_of(y), ids, metadata, groups=None if groups is None else "groups", named=names is not None)
     data = _one_dataset(data)
     chosen = _selected(data, selector)
     # Whole numbers and text are read as they were measured, not as label numbers.
@@ -89,7 +91,7 @@ def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed:
     names = sample_names(data)
     frame = data.metadata(chosen, include_augmented=False)
     metadata = {name: frame[name].to_list() for name in frame.columns}
-    return LabelledRows(({"name": data.name, "sources": sources}, matrices), _column_of(y), [names[sample] for sample in _samples(data, chosen)], metadata, data, data.repetition, data.groups_column)
+    return LabelledRows(({"name": data.name, "sources": sources}, matrices), _column_of(y), [names[sample] for sample in _samples(data, chosen)], metadata, data, data.repetition, data.groups_column, named=row_names(data.declared()[0])[1])
 
 
 def _given_arrays(data: Any) -> dict[str, Any] | None:
@@ -175,7 +177,7 @@ def predictor(model: Any) -> Callable[[LabelledRows, np.ndarray], PredictResult]
 
     def ask(rows: LabelledRows, X: np.ndarray) -> PredictResult:
         classes = getattr(model, "classes_", None)
-        given = {"sample_ids": rows.sample_ids, "metadata": rows.metadata, "groups": None if rows.groups is None else rows.metadata[rows.groups]}
+        given = {"sample_ids": rows.sample_ids, "numbered_rows": not rows.named, "metadata": rows.metadata, "groups": None if rows.groups is None else rows.metadata[rows.groups]}
         answer = core.SklearnHost.call_rows(model, "predict", [X], given)
         if isinstance(answer, PredictResult):
             if answer.sample_ids not in (None, rows.sample_ids):

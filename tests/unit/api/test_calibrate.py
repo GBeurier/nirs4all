@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.ensemble import StackingRegressor
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
@@ -320,6 +321,22 @@ def test_an_estimator_that_names_its_rows_keeps_their_order(data):
         nirs4all.calibrate(estimator, rows, training_ids=())
     with pytest.raises(ValueError, match="not 5 values"):
         nirs4all.calibrate(model, (*rows, {}, "extra"), training_ids=())
+
+
+def test_a_stack_that_cannot_bring_the_names_is_refused_for_given_names_only(data):
+    X, y = data
+
+    class Named(Ridge):
+        def predict(self, X, sample_ids=None):
+            assert sample_ids is None
+            return super().predict(X)
+
+    stack, plain = (StackingRegressor([("a", model)], Ridge(), cv=2).fit(X[:30], y[:30]) for model in (Named(), Ridge()))
+    rows = (X[30:60], y[30:60])
+    for given in (rows, spectro(*rows, {"test": 30})):
+        assert nirs4all.calibrate(stack, given, training_ids=()) == nirs4all.calibrate(plain, given, training_ids=())
+    with pytest.raises(ValueError, match="`Named` reads `sample_ids` in its `predict`, and `StackingRegressor` does not"):
+        nirs4all.calibrate(stack, (*rows, [f"c{at}" for at in range(30)]), training_ids=())
 
 
 def test_the_calibration_that_was_applied_wins_over_the_metadata_of_the_user(data):
