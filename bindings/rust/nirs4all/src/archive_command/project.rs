@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 type Values = BTreeMap<String, OsString>;
 
 /// The name, the options and the purpose of each command.
-const COMMANDS: [(&str, &[&str], &str); 23] = [
+const COMMANDS: [(&str, &[&str], &str); 24] = [
     ("help", &["output"], "Show this text"),
     (
         "recipe-check",
