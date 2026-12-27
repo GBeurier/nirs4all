@@ -2,6 +2,12 @@
 
 ## [0.11.0] - Unreleased
 
+- **Two float64 targets with another value are two targets for `best`, `top`, `compare`, `score_summary` and `report`.** 99,999,992 beside
+  99,999,995 gave a winner, because float32 has all values of the first target. A run now records the type of its target in
+  `target_dtype`, and only a target that the user gave in float32 is compared as float32.
+- `report` and `score_summary` say in `rank_notice` that a ranking mixes the errors of several datasets, as `best` and `top` do.
+- `compare` on results that a workspace gives without arrays says to read them with their arrays. It said that the two rows
+  have no common sample.
 - **A run needs the rows of the sources that its recipe reads, and no others.** A row that another source lacks stopped the
   fit. An operator of a host that takes its sources apart can name them in `reads_sources`: its model then predicts
   from these sources alone, also after a search, whose sources are those that any of its models reads. `auto_transfer_preproc`

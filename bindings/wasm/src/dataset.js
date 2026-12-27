@@ -63,6 +63,7 @@ function targets(y, { taskType, targetNames }) {
   const given = lists.map(cells), classes = given.flat().some((value) => typeof value === 'string' || typeof value === 'boolean');
   return {
     targets: given.map((column) => column.map((value) => (classes ? value === null ? null : String(value) : number(value, 'y')))),
+    target_dtype: [y, y.data ?? y.values, y[0], ...lists].some((list) => list instanceof Float32Array) ? 'float32' : undefined,
     target_names: targetNames ?? (named ? Object.keys(y) : undefined), task_type: taskType ?? (classes ? 'classification' : undefined),
   };
 }
