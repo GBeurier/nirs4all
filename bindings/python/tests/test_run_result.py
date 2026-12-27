@@ -107,6 +107,15 @@ class RunResultTest(unittest.TestCase):
         self.assertIn("Best: ridge", str(result))
         self.assertEqual(len(result.predictions.to_dataframe()), result.num_predictions)
 
+    def test_a_run_without_a_final_model_lists_its_models_in_validation(self):
+        result = RunResult(run_pipelines([{"dataset": data()}], [{"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"model": {"class": RIDGE}}], "refit": False}]))
+        entry = result.models["ridge"]
+        self.assertIsNone(result.final)
+        self.assertIsNone(entry["final_entry"])
+        self.assertIsNone(result.cv_best["refit_context"])
+        self.assertEqual(entry["cv_score"], result.cv_best_score)
+        self.assertTrue(math.isnan(result.final_score) and math.isnan(entry["final_score"]))
+
     def test_a_row_names_the_model_to_export(self):
         best, other = self.result.top(2)
         with tempfile.TemporaryDirectory() as folder:

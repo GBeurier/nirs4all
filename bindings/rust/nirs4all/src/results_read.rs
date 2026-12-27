@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::pipeline_workflow::dsl_aggregation::alone;
+use crate::pipeline_workflow::dsl_cut_target::CUT_POINTS;
 use crate::run_result::{shown_name, HELD_OUT, REFIT, TARGET_CLASS_NAMES};
 use dag_ml_core::{UNCOMPARED_ROWS, UNPREDICTED_ROWS};
 
@@ -364,10 +365,41 @@ fn best(
         };
         Ok::<_, String>(top(views, &ranking)?.into_iter().next())
     };
+    one_cut(views, &filters)?;
     let cv = first(RankScope::Cv, "val")?;
     // A run without validation has no score to rank its one model with.
     let partition = if cv.is_some() { "val" } else { "train" };
     Ok(json!({"final": first(RankScope::Refit, partition)?, "cv": cv}))
+}
+
+/// Refuse a winner among recipes that cut the target of a dataset into other classes: an accuracy
+/// for two classes and one for three do not compare.
+fn one_cut(views: &[NativeResultsView], filters: &Filters) -> Result<(), String> {
+    let mut cuts = BTreeMap::<&str, (&Value, &Value)>::new();
+    for view in views {
+        let run = &view.manifest["run"];
+        let ranked = || {
+            view.predictions
+                .iter()
+                .any(|row| filters.matches(view, row))
+        };
+        if run[CUT_POINTS].is_null() || !ranked() {
+            continue;
+        }
+        let dataset = run["dataset"].as_str().unwrap_or_default();
+        let (points, recipe) = cuts
+            .entry(dataset)
+            .or_insert((&run[CUT_POINTS], &run["pipeline"]));
+        if **points != run[CUT_POINTS] {
+            return Err(format!(
+                "{recipe} and {} cut the target of `{dataset}` into other classes, so their \
+                 scores have no common best one: read the result of each run, or all of them with \
+                 `top`",
+                run["pipeline"]
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// One answer for each model name: `cv_entry`, its best row in cross-validation, and
@@ -416,7 +448,7 @@ fn notes(views: &[NativeResultsView]) -> Value {
             warnings.extend(of_ranking("rank_warning"));
             notices.extend(of_ranking("rank_notice"));
         }
-        // The recipes have different metrics, so none of them is the best.
+        // The recipes have different metrics or classes, so none of them is the best.
         Err(mixed) => notices.push(mixed.into()),
     }
     json!({"warnings": warnings, "notices": notices})
@@ -522,6 +554,9 @@ fn shown(
     let mut value = serde_json::to_value(row).map_err(|e| e.to_string())?;
     let fields = value.as_object_mut().expect("a row is an object");
     fields.remove("score_links");
+    if row.refit_context.is_empty() {
+        fields.insert("refit_context".into(), Value::Null);
+    }
     fields.insert("model_id".into(), json!(node(row)));
     let made = model(view, row);
     fields.insert("preprocessings".into(), made["preprocessings"].clone());

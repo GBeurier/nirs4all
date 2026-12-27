@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::methods::FINAL_MODEL_OF_FOLD;
+use crate::pipeline_workflow::dsl_cut_target::CUT_POINTS;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
     branch_name, joins_models, refit_params, step_text, ClassificationProbabilityBlock, FoldId,
@@ -704,6 +705,9 @@ pub(crate) fn run_results(
     });
     if let Some(choice) = metadata.get(TRANSFER_CHOICE) {
         manifest["run"][TRANSFER_CHOICE] = choice.clone();
+    }
+    if let Some(points) = metadata.get(CUT_POINTS) {
+        manifest["run"][CUT_POINTS] = points.clone();
     }
     let split = outcome.effective_plan.campaign.split_invocation.as_ref();
     if split.is_some_and(|split| split.refit_scope == RefitScope::HoldoutTrain) {

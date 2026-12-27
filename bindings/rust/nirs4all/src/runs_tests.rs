@@ -109,6 +109,43 @@ fn runs_with_different_metrics_need_a_metric_or_a_dataset() {
     assert_eq!(read_results(&results, &request).unwrap().len(), 2);
 }
 
+/// An accuracy for two classes and one for three have no common winner. Each run has its own.
+#[test]
+fn recipes_that_cut_the_target_into_other_classes_have_no_common_best_one() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let cut = |id: &str, bins: usize| {
+        let class = "n4m:preprocessing.resampling.kbins_discretizer";
+        let bins = json!({"class": class, "params": {"n_bins": bins, "strategy": "quantile"}});
+        let model = json!({"class": "n4m:models.classification.pls_lda"});
+        let steps = json!([{"y_processing": bins}, {"model": model}]);
+        json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": {"id": id, "pipeline": steps}})
+    };
+    let results = |pipelines: Value| {
+        let record = json!({"datasets": [{"dataset": data()}], "pipelines": pipelines});
+        let record = run(record).unwrap();
+        let runs = record["runs"].as_array().unwrap().iter();
+        runs.map(|run| run["results"].clone())
+            .collect::<Vec<Value>>()
+    };
+    let best = |results: &Value| read_results(results, &json!({"name": "best"}));
+    let mixed = results(json!([cut("two", 2), cut("three", 3)]));
+    let error = best(&json!(mixed)).unwrap_err();
+    assert!(
+        error.contains("\"two\" and \"three\" cut the target"),
+        "{error}"
+    );
+    let notes = read_results(&json!(mixed), &json!({"name": "notes"})).unwrap();
+    assert!(notes[0]["notices"].to_string().contains("other classes"));
+    let ranked = read_results(&json!(mixed), &json!({"name": "top"})).unwrap();
+    assert_eq!(ranked.len(), 2);
+    for one in &mixed {
+        assert!(best(one).unwrap()[0]["cv"]["rank_score"].is_number());
+    }
+    best(&json!(results(json!([cut("a", 2), cut("b", 2)])))).unwrap();
+}
+
 /// A run stores the scores of a few metrics, and a reader has all of them. Any of them selects.
 #[test]
 fn every_metric_ranks_and_selects() {
