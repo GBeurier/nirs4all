@@ -15,16 +15,17 @@ use crate::n4a::{open_owned_n4a_bytes, N4aMemoryBudget, OwnedN4a};
 use crate::n4a_owner_portable::n4a_container_view;
 use crate::pipeline_workflow::dsl_sources::training_columns;
 use crate::pipeline_workflow::{
-    predict_pipeline, retrain_pipeline, run_pipeline, trained_on, transform_pipeline,
-    validate_pipeline,
+    explain_pipeline, predict_pipeline, retrain_pipeline, run_pipeline, trained_on,
+    transform_pipeline, validate_pipeline,
 };
+use crate::runs::{watch, RunError, RunWatcher};
 use crate::{conformal, conformal_rows, results_read, robustness_page};
 use crate::{dataset_read, procedure_charts, procedure_page, read_run};
 use crate::{pipeline_robustness, pipeline_uncertainty, portable_execution};
 
 /// `[answer, archive]`: the JSON answer of `command`, and the `.n4a` file that it makes. A
 /// command that needs Methods has its `host`. With `follow`, the host also receives each finished
-/// task of a run, and its error stops the run.
+/// task and trial of a run. Its error stops the run, and so does `false` after a trial.
 #[wasm_bindgen]
 pub fn browser_command(
     command: &str,
@@ -48,22 +49,27 @@ pub fn browser_command(
 
 type Made = (String, Option<Box<[u8]>>);
 
-/// Call `run`, whose finished tasks go to the host. An error of the host stops the run.
-fn followed<T>(run: impl FnOnce() -> T) -> T {
+/// Call `run`, whose finished tasks and trials go to the host.
+fn followed(run: impl FnOnce() -> Result<Value, RunError>) -> Result<Value, RunError> {
     let stopped = Arc::new(AtomicBool::new(false));
-    let asked = Arc::clone(&stopped);
-    let listener = dag_ml_core::RunListener {
-        on_task: Arc::new(move |event| {
-            let event = serde_json::to_string(event).map_err(text);
-            let told =
-                event.and_then(|event| crate::bridge::call("nirs4all-task", &[event.into()]));
-            if told.is_err() {
-                stopped.store(true, Ordering::SeqCst);
-            }
-        }),
-        stop: Arc::new(move || asked.load(Ordering::SeqCst)),
+    let tell = |stopped: &AtomicBool, name, told: serde_json::Result<String>| {
+        let told = told.map_err(text);
+        let answer = told.and_then(|told| crate::bridge::call(name, &[told.into()]));
+        if answer.map_or(true, |answer| answer == JsValue::FALSE) {
+            stopped.store(true, Ordering::SeqCst);
+        }
     };
-    dag_ml_core::observe_tasks(listener, run)
+    let (of_task, of_trial) = (Arc::clone(&stopped), Arc::clone(&stopped));
+    let watcher = RunWatcher {
+        on_task: Arc::new(move |task| {
+            tell(&of_task, "nirs4all-task", serde_json::to_string(task));
+        }),
+        on_trial: Arc::new(move |trials| {
+            tell(&of_trial, "nirs4all-trials", serde_json::to_string(trials));
+        }),
+        stop: Arc::new(move || stopped.load(Ordering::SeqCst)),
+    };
+    watch(watcher, run)
 }
 
 fn text(error: impl std::fmt::Display) -> String {
@@ -108,6 +114,16 @@ fn execute(
         "pipeline-export" => {
             let made = recipe_archive(&input, budget).map_err(text)?;
             return Ok(("{}".into(), Some(made.into_archive_bytes())));
+        }
+        "pipeline-explain" => {
+            if let Some(archive) = archive {
+                let model = recipe_record(&archive).map_err(text)?;
+                let fields = input.as_object_mut();
+                fields
+                    .ok_or("the request is an object")?
+                    .insert("model".into(), model);
+            }
+            explain_pipeline(&input, library, run)?
         }
         "pipeline-predict" => predict_pipeline(&input, library, run)?,
         "pipeline-retrain" => {
@@ -194,8 +210,9 @@ fn with_model(input: &mut Value, archive: &OwnedN4a) -> Result<(), String> {
 /// Why a command does not run on a page.
 fn refusal(command: &str) -> String {
     match command {
-        "pipeline-explain" => "a page does not explain the model of a recipe: Core has no JavaScript carrier for the explainers of Methods. Export the model to a .n4a file and use Node.js, Python, R or Octave".into(),
-        "pipeline-save" => "a page has no folder for an experiment: export the model to a .n4a file".into(),
+        "pipeline-save" => {
+            "a page has no folder for an experiment: export the model to a .n4a file".into()
+        }
         _ => format!("a page does not run {command}: use the program of Core"),
     }
 }

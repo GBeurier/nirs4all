@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after, before } from 'node:test';
 import * as n4a from '../src/index.js';
+import { explained, finetuned, tuned } from './browser-search.mjs';
 
 const methods = await import('@nirs4all/methods').catch(() => null);
 const skip = !methods && '@nirs4all/methods is not installed', both = skip || !process.env.NIRS4ALL_CORE_CLI && 'needs NIRS4ALL_CORE_CLI, the program of Core';
@@ -61,6 +62,30 @@ test('a page reads the rows of a user as IO does, and follows its run', { skip }
   assert.equal(seen.at(-1).folds_total, 3);
   await assert.rejects(n4a.run([folds, { model }], data, { progress: () => { throw new Error('enough'); } }), /enough/);
   await n4a.run([folds, { model }], data);
+});
+
+/** `found` has the texts of `expected`, and its numbers to `limit`. */
+const same = (found, expected, limit) => {
+  if (typeof expected === 'number') near([found], [expected], limit);
+  else if (expected === null || typeof expected !== 'object') assert.equal(found, expected);
+  else { assert.deepEqual(Object.keys(found), Object.keys(expected)); for (const key of Object.keys(expected)) same(found[key], expected[key], limit); }
+};
+
+test('a page searches and explains with the numbers of the program of Core', { skip: both }, async () => {
+  for (const [ask, limit] of [[finetuned, 1e-10], [tuned, 1e-10], [explained, 1e-9]]) {
+    const page = await ask(n4a);
+    n4a.useWasm(false);
+    try { same(page, await ask(n4a), limit); } finally { n4a.useWasm({ methods }); }
+  }
+});
+
+test('the callback of the trials stops a page, and the trials have no file there', { skip }, async () => {
+  const tuning = { n_trials: 6, metric: 'rmse', space: { 'ridge.alpha': { type: 'float', low: 0.01, high: 10, log: true } } }, counts = [];
+  const search = (more) => n4a.run([{ split: 'kfold', params: { n_splits: 3 } }, { model: n4a.operator('n4m:models.regularized.ridge'), name: 'ridge' }], { X, y }, { randomState: 3, tuning: { ...tuning, ...more } });
+  await assert.rejects(search({ progressCallback: ({ checkpoint }) => counts.push(checkpoint.trials.length) < 2 }), /cancelled/);
+  assert.deepEqual(counts, [1, 2]);
+  await assert.rejects(search({ progressCallback: () => { throw new Error('enough'); } }), /enough/);
+  await assert.rejects(search({ storage: 'trials' }), /use Node\.js/);
 });
 
 test('a page says what it cannot do', { skip }, async () => {

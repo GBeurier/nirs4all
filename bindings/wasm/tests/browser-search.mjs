@@ -1,0 +1,31 @@
+// Searches and explanations that give the same numbers in the program of Core, in a page and in Chromium.
+const X = Array.from({ length: 24 }, (_, i) => Array.from({ length: 6 }, (_, c) => Math.sin(i * 0.7 + c) + 0.1 * i)), y = X.map((row, i) => 2 * row[0] - row[3] + (i % 3) * 0.1);
+const split = { split: 'kfold', params: { n_splits: 4 } }, ridge = { model: { class: 'n4m:models.regularized.ridge' }, name: 'ridge' };
+
+/** `finetune_params` with two kinds of axes: the scores and the winner. */
+export async function finetuned(n4a) {
+  const pls = { class: 'n4m:models.pls.pls_regression' };
+  const run = await n4a.run([split, { model: pls, finetune_params: { n_trials: 5, seed: 7, model_params: { n_components: ['int', 1, 4], scale_x: [true, false] } } }], { X, y }, { randomState: 3, saveArtifacts: false });
+  const [top] = await n4a.results(run);
+  return { params: top.params, score: top.rank_score, y_pred: (await n4a.predict(run, X.slice(0, 5))).y_pred };
+}
+
+/** `tuning` on a choice of steps with a pruner: every trial that the callback received. */
+export async function tuned(n4a) {
+  const told = [], tuning = { n_trials: 8, metric: 'rmse', pruner: 'median', space: { 'ridge.alpha': { type: 'float', low: 0.001, high: 10, log: true } },
+    progressCallback: ({ checkpoint }) => { told.push(checkpoint.trials); } };
+  const run = await n4a.run([{ _or_: [null, { class: 'n4m:preprocessing.scatter.snv' }] }, split, ridge], { X, y }, { randomState: 3, saveArtifacts: false, tuning });
+  const [top] = await n4a.results(run);
+  return { counts: told.map((trials) => trials.length), trials: told.at(-1), params: top.params, score: top.rank_score };
+}
+
+/** One explanation with each method of Methods, on a pipeline that is affine and on one that is not. */
+export async function explained(n4a) {
+  const straight = await n4a.run([split, ridge], { X, y }, { randomState: 3, saveArtifacts: false });
+  const curved = await n4a.run([n4a.operator('n4m:preprocessing.scatter.snv'), split, ridge], { X, y }, { randomState: 3, saveArtifacts: false });
+  const options = { sampleIndices: [0, 5, 7], nBackground: 9, seed: 11, groupWidth: 2 }, found = {};
+  for (const method of ['auto', 'permutation', 'kernel', 'exact', 'lime', 'occlusion']) found[method] = await n4a.explain(curved, X, { ...options, method });
+  found.interpolate = await n4a.explain(curved, X, { ...options, baseline: 'interpolate' });
+  found.linear = await n4a.explain(await n4a.export(straight), X, { ...options, groupWidth: undefined });
+  return found;
+}

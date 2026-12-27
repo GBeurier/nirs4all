@@ -55,7 +55,6 @@ pub(crate) fn at_place<T>(pair: &str, run: impl FnOnce() -> T) -> T {
 }
 
 /// The recipe and the dataset of the run of this thread, in a call with several.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn pair() -> Option<String> {
     let pair = CURRENT.with_borrow(|current| current.pair.clone());
     (!pair.is_empty()).then_some(pair)

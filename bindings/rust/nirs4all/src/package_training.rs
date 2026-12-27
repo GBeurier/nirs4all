@@ -115,12 +115,8 @@ pub(crate) fn execute_ranked_training(
         warnings: provider.unused_input_warnings(),
         diagnostics: BTreeMap::new(),
     };
-    #[cfg(not(target_arch = "wasm32"))]
     let search = crate::pipeline_workflow::dsl_search::scope_optimizer();
-    #[cfg(not(target_arch = "wasm32"))]
     let search: Option<&dag_ml_core::ScopeOptimizer> = Some(&search);
-    #[cfg(target_arch = "wasm32")]
-    let search = None;
     let trained = crate::run_options::supported(training_request, &runtime, |support| {
         dag_ml_core::execute_ranked_training(input, search, top_k, support)
     });

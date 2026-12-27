@@ -1,5 +1,7 @@
 import { exactJson, parseExact } from '../json.js';
 import { analysis } from './browser-analysis.mjs';
+import { explainOperations } from './browser-explain.mjs';
+import { optimizerOperations } from './browser-optimizer.mjs';
 import { transferOperations } from './browser-transfer.mjs';
 
 // The stack controller calls the Ridge ABI with a single supplied penalty.
@@ -284,6 +286,8 @@ export function bindOperations(methods, native, options, inspectState) {
       model.destroy();
       contexts.get(model).destroy();
     },
+    ...explainOperations(methods),
+    ...optimizerOperations(methods),
     ...transferOperations(methods),
     analysis: (text, x) => {
       const operation = parseExact(text), fitted = operation.fitted ?? operation.model?.fitted;

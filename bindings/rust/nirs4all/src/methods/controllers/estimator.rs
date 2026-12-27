@@ -24,7 +24,6 @@
 //! attest class probabilities on the report-only CV surfaces when their method
 //! defines them.
 
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "affine.rs"]
 mod affine;
 #[path = "apply_steps.rs"]
@@ -66,7 +65,6 @@ mod step_columns;
 #[path = "target.rs"]
 mod target;
 use crate::methods::{FitDeclarations, MethodsDatasetOperands};
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use affine::not_affine;
 pub(crate) use apply_steps::apply_steps;
 pub(crate) use balance::bin_points;

@@ -19,6 +19,3 @@ recipe:
         model_params: {n_components: {type: int, low: 1, high: 2}}
 expect:
   outcome: {refused: "leaves one declared fold to search on; declare at least three folds"}
-hosts:
-  browser:
-    pending: {refused: "a page does not search with trials", gap: "The WebAssembly engine has no search; the Node.js functions run it"}

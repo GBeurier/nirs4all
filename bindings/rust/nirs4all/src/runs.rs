@@ -14,7 +14,8 @@ use serde_json::{json, Map, Value};
 use crate::pipeline_workflow::dsl_pipeline::run_dsl_fields;
 use crate::run_options::{at_place, RUN_OPTIONS};
 #[cfg(not(target_arch = "wasm32"))]
-pub use crate::run_watch::{watch, RunEvent, RunWatcher};
+pub use crate::run_watch::RunEvent;
+pub use crate::run_watch::{watch, RunWatcher};
 
 /// Schema of the records of several runs.
 pub const RUNS_SCHEMA: &str = "nirs4all.pipeline-runs.v1";

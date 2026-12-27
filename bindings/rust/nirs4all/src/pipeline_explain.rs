@@ -277,11 +277,7 @@ fn answers<'a, 'm>(
             })
             .map_err(|message| {
                 *refused = Some(message.clone());
-                n4m::Error {
-                    kind: n4m::ErrorKind::Unknown,
-                    status: -1,
-                    message,
-                }
+                refusal(message)
             })
     }
 }
@@ -401,9 +397,23 @@ struct Attributed {
     prediction: Matrix,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn native(error: n4m::Error) -> String {
     error.message
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+fn refusal(message: String) -> n4m::Error {
+    n4m::Error {
+        kind: n4m::ErrorKind::Unknown,
+        status: -1,
+        message,
+    }
+}
+
+/// The errors of Methods are texts on a page.
+#[cfg(target_arch = "wasm32")]
+use std::convert::{identity as native, identity as refusal};
 
 /// Explain rows with a stored model: `model` and the rows as `predict_pipeline` takes
 /// them, and `options`. The answer is a `nirs4all.explanation.v1` record.
@@ -492,7 +502,7 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
             ShapOptions::default().max_batch_rows,
             answers(&mut model, &parts[0].0, &mut Range::new(), &mut refused),
         );
-        affine = form.map_err(|error| refused.unwrap_or(error.message))?;
+        affine = form.map_err(|error| refused.unwrap_or_else(|| native(error)))?;
     }
     if options.method == Method::Linear && affine.is_none() {
         let reason = not_affine
@@ -682,10 +692,8 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         json!(values.chunks(block).map(row).collect::<Vec<_>>())
     };
     let flat = |values: &[f64]| json!(values.chunks(outputs).collect::<Vec<_>>());
-    let identity = crate::methods_runtime_attestation()
-        .map_err(|error| error.to_string())?
-        .runtime;
-    let (major, minor, patch) = identity.abi_version;
+    let engine = crate::procedure_charts::procedure_chart_runtime();
+    let engine = engine.map_err(|error| error.to_string())?;
     let complete = method == Method::Kernel && enumerates(options.n_coalitions, groups.len());
     let exact = complete || matches!(method, Method::Linear | Method::Exact | Method::Occlusion);
     let additive = !matches!(method, Method::Lime | Method::Occlusion);
@@ -728,7 +736,7 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     Ok(json!({
         "schema": "nirs4all.explanation.v1",
         "kind": kind,
-        "engine": {"name": "nirs4all-methods", "version": identity.version, "abi": format!("{major}.{minor}.{patch}")},
+        "engine": {"name": "nirs4all-methods", "version": engine.version, "abi": engine.abi},
         "exactness": if exact { "exact" } else { "sampled" },
         "additive": additive,
         "group_aggregation": match (grouped.is_some(), method) {
@@ -843,7 +851,7 @@ fn sampled(
         settings,
         answers(model, metadata, range, &mut refused),
     );
-    let answer = answer.map_err(|error| refused.unwrap_or(error.message))?;
+    let answer = answer.map_err(|error| refused.unwrap_or_else(|| native(error)))?;
     Ok(Attributed {
         kind,
         attributions: answer.attributions,
