@@ -1,6 +1,7 @@
 //! A model of a DAG-ML recipe outside its run: what its file holds, its training on new
 //! rows, and its answer in the shape of `pipeline-predict`.
 use super::*;
+use crate::conformal_rows::{RowIdentity, ROW_IDENTITY};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::n4a_native_package::read_native_package_for_operation;
 use crate::n4a_native_package::NATIVE_PACKAGE_FEATURE;
@@ -127,6 +128,18 @@ pub fn predict_rows(
     library: &Path,
     run_id: &str,
 ) -> ActionResult<Value> {
+    let mut answer = answer_rows(container, rows, library, run_id)?;
+    let count = rows["x"].as_array().map_or(0, Vec::len);
+    answer[ROW_IDENTITY] = json!(RowIdentity::of_new_rows(rows, count));
+    Ok(answer)
+}
+
+fn answer_rows(
+    container: &OwnedN4a,
+    rows: &Value,
+    library: &Path,
+    run_id: &str,
+) -> ActionResult<Value> {
     let refused = |text: &str| NativeActionError::Record(text.into());
     let fields = rows.as_object();
     let given = |name: &str| fields.is_some_and(|fields| fields.contains_key(name));
@@ -190,7 +203,7 @@ fn predict_package(
     let package = read_native_package_for_operation(container, None, "predict-external", budget)
         .map_err(NativeActionError::Container)?;
     let x: Vec<Vec<f64>> = serde_json::from_value(rows["x"].clone()).map_err(FacetRefusal::from)?;
-    let ids = names_of_new_rows(&rows["sample_ids"], x.len());
+    let ids = names_of_new_rows(rows, x.len());
     let ids = serde_json::from_value(ids).map_err(FacetRefusal::from)?;
     let request = matrix_request(&package, ids, x, library, None, run_id, BTreeMap::new());
     let replay = replay_matrix(&package, request.map_err(refused)?);
@@ -210,10 +223,7 @@ pub fn transform_rows(
     let stored = read_stored_training(container, container.memory_budget())?;
     let ids = match rows.get("dataset") {
         Some(dataset) => dataset["dataset"]["sample_ids"].clone(),
-        None => names_of_new_rows(
-            &rows["sample_ids"],
-            rows["x"].as_array().map_or(0, Vec::len),
-        ),
+        None => names_of_new_rows(&rows, rows["x"].as_array().map_or(0, Vec::len)),
     };
     let ids = ids.as_array().into_iter().flatten();
     let ids = ids.filter_map(Value::as_str).map(str::to_owned);
@@ -299,7 +309,7 @@ fn matrix_dataset(container: &OwnedN4a, rows: &Value) -> ActionResult<Value> {
     let stored = read_stored_training(container, container.memory_budget())?;
     let x = rows["x"].as_array();
     let x = x.ok_or_else(|| refused("`x` is a list of rows"))?;
-    let ids = names_of_new_rows(&rows["sample_ids"], x.len());
+    let ids = names_of_new_rows(rows, x.len());
     let count = ids.as_array().map(Vec::len);
     let count =
         count.ok_or_else(|| refused("`sample_ids` is a list with one name for each row"))?;

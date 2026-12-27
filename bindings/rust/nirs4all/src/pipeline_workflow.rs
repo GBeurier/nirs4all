@@ -47,6 +47,7 @@ mod training_dataset;
 #[cfg(not(target_arch = "wasm32"))]
 pub use dsl_transfer::transfer_choice;
 pub(crate) use fitted_pipeline::FittedPipeline;
+use crate::conformal_rows::{RowIdentity, ROW_IDENTITY};
 use nirs4all_io_core::public_dataset::{unnamed_rows, NUMBERED};
 pub use pipeline_explain::explain_pipeline;
 pub use pipeline_result::*;
@@ -940,7 +941,21 @@ pub(crate) fn listed_classes(classes: &[Vec<String>]) -> Value {
 pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
     runtime_for_series(record, library)?;
     let rows = read_rows(record, "pipeline-predict", &[], None)?;
-    FittedPipeline::open(&record["model"], library, run_id)?.answer(rows, run_id)
+    answer_rows(record, rows, library, run_id)
+}
+
+/// The predictions of the `rows` of a request, with what tells these rows from others.
+fn answer_rows(
+    record: &Value,
+    rows: dsl_sources::NewRows,
+    library: &Path,
+    run_id: &str,
+) -> Result<Value, String> {
+    let identity = RowIdentity::of_new_rows(record, rows.x.rows);
+    let mut answer =
+        FittedPipeline::open(&record["model"], library, run_id)?.answer(rows, run_id)?;
+    answer[ROW_IDENTITY] = serde_json::json!(identity);
+    Ok(answer)
 }
 
 /// [`predict_pipeline`] for a host that has the rows as a matrix, whatever `x` holds.
@@ -951,7 +966,7 @@ pub fn predict_pipeline_matrix(
     run_id: &str,
 ) -> Result<Value, String> {
     let rows = read_rows(record, "pipeline-predict", &[], Some(x))?;
-    FittedPipeline::open(&record["model"], library, run_id)?.answer(rows, run_id)
+    answer_rows(record, rows, library, run_id)
 }
 
 /// Methods summarizes the series of `dataset` before a model reads them, so its runtime comes
@@ -1002,7 +1017,7 @@ fn read_rows(
             Some(x) => x,
             None => dsl_sources::read_matrix(&record["x"])?,
         };
-        let sample_ids = dsl_sources::names_of_new_rows(&record["sample_ids"], x.rows);
+        let sample_ids = dsl_sources::names_of_new_rows(record, x.rows);
         let sample_ids = Vec::deserialize(&sample_ids).map_err(|e| e.to_string())?;
         let metadata = record.get("metadata").cloned().unwrap_or_default();
         dsl_sources::matrix_rows(config, signed, sample_ids, x, metadata)

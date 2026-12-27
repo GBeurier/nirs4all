@@ -953,28 +953,41 @@ fn a_prediction_reads_one_partition() {
     assert!(ask(json!({"dataset": new, "partition": "other"})).is_err());
 }
 
-/// New rows without names have their numbers from 1, in the answer of a run and of its file.
+/// The rows of a matrix have the names of `sample_ids`, else those of the column `sample_id`, else
+/// their numbers from 1, in the answer of a run and of its file.
 #[test]
-fn new_rows_without_names_are_numbered() {
+fn the_rows_of_a_matrix_have_the_names_that_io_reads() {
     if !crate::methods::test_runtime::available() {
         return;
     }
     let record = run(json!([RIDGE]), &data()).unwrap();
     let archive = sealed(&record);
     let x = &data()["dataset"]["sources"][0]["array"]["values"];
-    let rows = json!({"x": [x[0], x[1]]});
-    let mut asked = rows.clone();
-    asked["model"] = record.clone();
-    let shown = transform_rows(&archive, rows.clone(), &library(), "run:rows").unwrap();
-    assert_eq!(
-        shown["tables"][0]["sample_ids"],
-        json!(["predict:1", "predict:2"])
-    );
-    for answer in [
-        predict_pipeline(&asked, &library(), "rows").unwrap(),
-        predict_rows(&archive, &rows, &library(), "run:rows").unwrap(),
+    let numbers = json!(["predict:1", "predict:2"]);
+    let column = |cells: Value| json!({"sample_id": cells});
+    for (given, metadata, names) in [
+        (Value::Null, Value::Null, &numbers),
+        (Value::Null, column(json!(["a", 7])), &json!(["a", "7"])),
+        // Scans of one sample do not name their rows.
+        (Value::Null, column(json!(["a", "a"])), &numbers),
+        (json!(["b", "c"]), column(json!(["a", 7])), &json!(["b", "c"])),
     ] {
-        let ids = &answer["outputs"][0]["predictions"][0]["sample_ids"];
-        assert_eq!(*ids, json!(["predict:1", "predict:2"]));
+        let mut rows = json!({"x": [x[0], x[1]], "sample_ids": given});
+        if !metadata.is_null() {
+            rows["metadata"] = metadata;
+        }
+        let mut asked = rows.clone();
+        asked["model"] = record.clone();
+        let shown = transform_rows(&archive, rows.clone(), &library(), "run:rows").unwrap();
+        assert_eq!(shown["tables"][0]["sample_ids"], *names);
+        let unnamed = if names == &numbers { numbers.clone() } else { json!([]) };
+        for answer in [
+            predict_pipeline(&asked, &library(), "rows").unwrap(),
+            predict_rows(&archive, &rows, &library(), "run:rows").unwrap(),
+        ] {
+            let ids = &answer["outputs"][0]["predictions"][0]["sample_ids"];
+            assert_eq!(ids, names);
+            assert_eq!(answer["row_identity"]["numbered_rows"], unnamed);
+        }
     }
 }

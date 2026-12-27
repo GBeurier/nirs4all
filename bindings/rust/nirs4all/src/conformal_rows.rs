@@ -7,16 +7,58 @@ use std::collections::{BTreeMap, BTreeSet};
 use dag_ml_core::conformal::aligned::{self, CalibrationScores};
 use dag_ml_core::conformal::minimum_conformal_sample_count;
 use dag_ml_core::{ConformalMultiTargetPolicy, ConformalRadius, ConformalSmallSamplePolicy};
+use nirs4all_io_core::public_dataset as io;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::n4a::{ArtifactKind, N4aManifest, N4aMember, N4aMemberBytes, N4aMemoryBudget};
 use crate::pipeline_uncertainty::{known_samples, training_samples};
+use crate::pipeline_workflow::dsl_sources::{given_names, numbers_of_new_rows};
 use crate::pipeline_workflow::{content_of_plan, unnamed_of_plan};
 
 pub(crate) const CALIBRATION_MEMBER: &str = "conformal/calibration.json";
 
 pub const PREDICTION_CALIBRATION_SCHEMA: &str = "nirs4all.conformal.v1";
+
+/// The member of a prediction that a host gives back with it, as it is.
+pub(crate) const ROW_IDENTITY: &str = "row_identity";
+
+/// Which rows were predicted, when their names alone do not say it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RowIdentity {
+    /// The content identity of the dataset of the rows.
+    pub dataset: Option<Value>,
+    /// The names of this dataset that nobody gave. They say nothing outside it.
+    pub numbered_rows: BTreeSet<String>,
+}
+
+impl RowIdentity {
+    /// The `count` new rows of a request: its `dataset`, or a matrix, which has no identity. The
+    /// identity of a dataset serves its numbers alone.
+    pub(crate) fn of_new_rows(rows: &Value, count: usize) -> Self {
+        let Some(dataset) = rows.get("dataset") else {
+            let numbers = given_names(rows, count).is_none();
+            let numbers = numbers.then(|| numbers_of_new_rows(count));
+            return Self {
+                dataset: None,
+                numbered_rows: numbers.into_iter().flatten().collect(),
+            };
+        };
+        let numbered_rows = io::unnamed_rows(dataset);
+        let numbers = !numbered_rows.is_empty();
+        let identity = numbers.then(|| io::labelled_dataset_content_identity(dataset).ok());
+        Self {
+            dataset: identity.flatten(),
+            numbered_rows,
+        }
+    }
+
+    /// Whether the rows are in the dataset of this content identity.
+    pub(crate) fn is_of(&self, dataset: Option<&Value>) -> bool {
+        self.dataset.is_some() && self.dataset.as_ref() == dataset
+    }
+}
 
 /// Predictions of one model. Every column has one entry per row.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -25,12 +67,8 @@ pub struct ConformalRows {
     /// What the user has to know about the rows that the model read.
     #[serde(skip)]
     pub warnings: Vec<String>,
-    /// The content identity of the dataset of the rows.
-    #[serde(skip)]
-    pub dataset: Option<Value>,
-    /// The names of this dataset that nobody gave. They say nothing outside it.
-    #[serde(skip)]
-    pub numbered_rows: BTreeSet<String>,
+    /// The member of this name in the answer of Core that has the predictions.
+    pub row_identity: RowIdentity,
     /// Measured sample. Repeated scans of one sample repeat its name.
     pub sample_ids: Vec<String>,
     /// One number per target, or one probability per class.
@@ -50,11 +88,6 @@ impl ConformalRows {
     pub(crate) fn names(&self) -> impl Iterator<Item = &String> + Clone {
         let origins = self.origin_ids.iter().flatten();
         self.sample_ids.iter().chain(origins)
-    }
-
-    /// Whether the rows are in the dataset of this content identity.
-    pub(crate) fn is_of(&self, dataset: Option<&Value>) -> bool {
-        self.dataset.is_some() && self.dataset.as_ref() == dataset
     }
 }
 
@@ -382,9 +415,10 @@ pub fn calibrate_predictions(
         ("active", "not checked".into())
     };
     warnings.extend(rows.warnings.iter().cloned());
+    let identity = &rows.row_identity;
     let numbered = sample_ids
         .iter()
-        .filter(|name| rows.numbered_rows.contains(*name));
+        .filter(|name| identity.numbered_rows.contains(*name));
     let numbered = numbered.cloned().collect::<BTreeSet<_>>();
     let mut made = PredictionCalibration {
         schema: PREDICTION_CALIBRATION_SCHEMA.into(),
@@ -392,7 +426,7 @@ pub fn calibrate_predictions(
         width,
         calibrators,
         sample_ids,
-        dataset: rows.dataset.clone().filter(|_| !numbered.is_empty()),
+        dataset: identity.dataset.clone().filter(|_| !numbered.is_empty()),
         numbered_rows: numbered,
         unit_ids: ids.units.iter().cloned().collect(),
         guarantee: guarantee.into(),
@@ -445,9 +479,9 @@ pub(crate) fn calibrate_container<C: N4aMemberBytes>(
                 groups.extend(record.group_id.iter().map(ToString::to_string));
             }
         }
-        let same = rows.is_of(plan.and_then(content_of_plan));
+        let same = rows.row_identity.is_of(plan.and_then(content_of_plan));
         let unnamed = plan.and_then(unnamed_of_plan);
-        let numbers = &rows.numbered_rows;
+        let numbers = &rows.row_identity.numbered_rows;
         let seen = (!samples.is_empty()).then_some(samples);
         let seen = seen.and_then(|seen| known_samples(seen, unnamed, rows.names(), numbers, same));
         if let Some(seen) = seen {
@@ -538,8 +572,8 @@ impl PredictionCalibration {
         let (options, points) = (&self.options, &rows.predictions);
         let ids = options.identities(rows)?;
         check_width(points, self.width, "predictions")?;
-        let here = rows.is_of(self.dataset.as_ref());
-        let numbers = [&self.numbered_rows, &rows.numbered_rows];
+        let here = rows.row_identity.is_of(self.dataset.as_ref());
+        let numbers = [&self.numbered_rows, &rows.row_identity.numbered_rows];
         let same = |id: &&String| here || !numbers.iter().any(|names| names.contains(*id));
         let samples = ids.samples.iter().filter(same);
         let known = self.sample_ids.iter().collect::<BTreeSet<_>>();
