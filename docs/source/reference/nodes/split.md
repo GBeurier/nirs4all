@@ -80,7 +80,7 @@ pipeline = [
 
 ::::
 
-The JSON and YAML recipes refer to Python classes. The Python tab creates the same operators directly. For R, Octave and WebAssembly, see {doc}`/guide/languages` for recipes that use native method IDs and {doc}`/guide/interfaces` for package names.
+The JSON and YAML recipes refer to Python classes. The Python tab creates the same operators directly. A recipe of `n4m` steps runs in every language: see {doc}`/guide/start`.
 
 ## Choices and controls
 
@@ -164,7 +164,7 @@ generalization after selecting a design.
           "n_splits": 3
         }
       },
-      "group": "Sample_ID"
+      "group_by": "specimen"
     },
     {
       "model": {
@@ -188,7 +188,7 @@ pipeline:
     class: sklearn.model_selection.GroupKFold
     params:
       n_splits: 3
-  group: Sample_ID
+  group_by: specimen
 - model:
     class: sklearn.cross_decomposition.PLSRegression
     params:
@@ -204,7 +204,7 @@ from sklearn.model_selection import GroupKFold
 from sklearn.cross_decomposition import PLSRegression
 
 pipeline = [
-    {"split": GroupKFold(n_splits=3), "group": "Sample_ID"},
+    {"split": GroupKFold(n_splits=3), "group_by": "specimen"},
     {"model": PLSRegression(n_components=2)},
 ]
 ```
@@ -212,7 +212,7 @@ pipeline = [
 
 ::::
 
-This requires a `Sample_ID` metadata column and at least three independent groups. A dataset that declares its repetitions keeps them together without `group_by`.
+This requires the metadata column `specimen`, as in {doc}`/guide/start`, and at least three independent groups. A dataset that declares its repetitions keeps them together without `group_by`.
 
 Fold files carry sample IDs, not arbitrary positions after filtering or joins. The assignment CSV format has `sample_id,fold` columns: each unique fold value identifies that cohort's validation samples. Keep IDs stable across loading, exclusion, augmentation and replay.
 
@@ -226,37 +226,15 @@ A fold file and `PredefinedSplit` take `group_by` too: `{"split": "folds.json", 
 
 **Worked source:** [sample filtering and CV](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U03_sample_filtering.py). See {doc}`/guide/evaluation` for metric interpretation.
 
-## Run the recipe on the downloadable observations
+## Run the recipe
 
-Install the nirs4all Python library as described in {doc}`/guide/start`, execute the Python tab in the **Worked recipe** section to define `pipeline`, then run this box. It reads the first experiment's complete single-source dense fixture into its numeric Python arrays. The fixture has **12 rows × 7 features**, one target and training rows only; its figures' small numeric examples explain the mechanisms independently of the fixture's fitted predictions.
-
-::::{tab-set}
-:sync-group: language
-
-:::{tab-item} Run in Python
-:sync: python
+Take `dataset.json` and `spectra.csv` of {doc}`/guide/start`. After the Python tab of the worked recipe, run:
 
 ```python
-import json
-from pathlib import Path
-import numpy as np
 import nirs4all
-from sklearn.model_selection import KFold
-from sklearn.cross_decomposition import PLSRegression
 
-# Download dataset.json, then run the Python tab in the Worked recipe section.
-observations = json.loads(Path("dataset.json").read_text())["dataset"]
-X = np.asarray(observations["sources"][0]["array"]["values"], dtype=float)
-y = np.asarray(observations["y"]["values"], dtype=float)
-complete_pipeline = pipeline
-result = nirs4all.run(
-    complete_pipeline, (X, y), 
-    workspace_path="workspace-node-example", verbose=0,
-)
-validation = result.predictions.filter_predictions(partition="val")
-print(validation[0]["val_score"])
+result = nirs4all.run(pipeline, "dataset.json", random_state=17)
+print(result.cv_best_score)
 ```
-:::
-::::
 
-**Expected:** a completed three-fold calibration, finite validation scores, and stored results in `workspace-node-example`. With no independent test rows in this teaching fixture, inspect `val_score`; a final-test convenience score may be absent/NaN. The chart recipe also saves its diagnostics. Keep your own study's sample/source identities and group metadata when replacing this simple fixture.
+**Expected result:** the RMSE of the cross-validation.
