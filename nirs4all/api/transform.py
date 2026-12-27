@@ -41,5 +41,5 @@ def transform(model: RunResult | Mapping[str, Any] | str | Path | Any, data: Any
         data = {**(data if isinstance(data, Mapping) and "X" in data else {"X": data}), "sample_ids": sample_ids}
     fitted = core_model(model)
     if fitted is None:
-        raise ValueError("`transform` reads the result of `nirs4all.run`, one of its rows, or a `.n4a` file of `result.export`. Train a model of nirs4all 1.10 again.")
+        raise ValueError("`transform` reads the result of `nirs4all.run`, one of its rows, or a `.n4a` file of `result.export`.")
     return transform_on_core(fitted, data, step)

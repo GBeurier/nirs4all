@@ -9,8 +9,6 @@ from typing import Any
 from nirs4all_core import RunResult
 from nirs4all_io import MultimodalDataset, TensorSource, metadata_columns
 
-from nirs4all import archive_1_10
-
 from .core_model import core_model, refuse
 from .core_model import predict as predict_on_core
 from .results import PredictResult
@@ -22,7 +20,7 @@ def predict(model: RunResult | Mapping[str, Any] | str | Path | Any, data: Any, 
     Args:
         model: The result of :func:`nirs4all.run`, one of its rows such as ``result.best``, what :func:`nirs4all.retrain` returned,
             or a ``.n4a`` file. A file with Python operators loads their fitted objects, which can run code: open only a
-            file that you trust. The files that nirs4all 1.10 wrote are read too.
+            file that you trust.
         data: The rows: an array, ``{"X": X, "sample_ids": names, "metadata": columns}``, or a dataset as for :func:`nirs4all.run`.
             A model with a branch by metadata needs these columns. Sensors with their own order of the rows are
             ``{"sample_ids": names, "sources": {"source_0": {"sample_ids": own_names, "values": X}}}``, joined by the names.
@@ -51,11 +49,6 @@ def predict(model: RunResult | Mapping[str, Any] | str | Path | Any, data: Any, 
     if isinstance(data, Mapping) and "sample_ids" in data and isinstance(data.get("sources"), Mapping):
         data = _joined_by_name(**data)
     fitted = core_model(model)
-    old = model if isinstance(model, archive_1_10.Archive) else archive_1_10.open_archive(model) if fitted is None and isinstance(model, (str, Path)) else None
-    if old is not None:
-        return old.predict(data)
-    if fitted is None and isinstance(model, (str, Path)):
-        raise ValueError(f"`{model}` is not a model file of nirs4all 1.10 or later. Predict with the version that wrote it, or train again and write the file with `result.export`.")
     if fitted is None:
         raise ValueError("`predict` reads the result of `nirs4all.run`, one of its rows, or a `.n4a` file of `result.export`.")
     return predict_on_core(fitted, data, options)

@@ -37,7 +37,6 @@ recipe that Core does not run raises `UnsupportedRecipe`, and nothing else tries
 | `nirs4all/workspace/` | The Python functions over the workspaces of Core. |
 | `nirs4all/sklearn/` | A trained model as a scikit-learn estimator. |
 | `nirs4all/cli/` | The commands of Core, and the check of the installation. |
-| `nirs4all/archive_1_10/` | The reader of the `.n4a` files that version 1.10 wrote. It predicts only. |
 
 ## Use your own operator
 

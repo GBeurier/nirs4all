@@ -7,8 +7,6 @@ from typing import Any, Unpack
 
 from nirs4all_core import FittedModel, NativePipeline, RunResult
 
-from nirs4all import archive_1_10
-
 from .core_model import core_model
 from .predict import predict
 from .results import PredictResult
@@ -47,7 +45,7 @@ class Session:
 
     def __init__(self, pipeline: Recipe | None = None, name: str = "", **options: Unpack[RunOptions]) -> None:
         self.pipeline, self.name, self.options = pipeline, name, options
-        self.model: RunResult | NativePipeline | FittedModel | archive_1_10.Archive | None = None
+        self.model: RunResult | NativePipeline | FittedModel | None = None
         self._closed = False
 
     @property
@@ -109,14 +107,12 @@ def session(pipeline: Recipe | None = None, name: str = "", **options: Unpack[Ru
 
 
 def load_session(path: str | Path) -> Session:
-    """Open the ``.n4a`` file of a model as a session that predicts and trains again. A file of nirs4all 1.10 only predicts.
+    """Open the ``.n4a`` file of a model as a session that predicts and trains again.
 
     A file with Python operators loads their fitted objects, which can run code: open only a file that you trust.
     """
     if not Path(path).is_file():
         raise FileNotFoundError(f"There is no model file `{path}`.")
     opened = Session(name=Path(path).stem)
-    opened.model = core_model(path) or archive_1_10.open_archive(path)
-    if opened.model is None:
-        raise ValueError(f"`{path}` is not a model that nirs4all 1.10 or later wrote.")
+    opened.model = core_model(path)
     return opened

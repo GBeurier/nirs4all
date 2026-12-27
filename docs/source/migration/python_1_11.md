@@ -4,7 +4,7 @@ This page is for people with scripts written for nirs4all 1.10. It says what to 
 to do with saved work. The [changelog](https://github.com/GBeurier/nirs4all/blob/main/CHANGELOG.md) has the full list,
 with the rare cases and the reasons. Version 1.11 is not released yet.
 
-**Before you upgrade**, export the models you still need with 1.10: see [Saved work](#saved-work).
+**Before you upgrade**, keep the environment you used for your [saved work](#saved-work).
 
 ## What left the package
 
@@ -40,7 +40,7 @@ to change. No other engine tries it.
 | `sources` in a selection of `{"merge": {"predictions": [...]}}` | 1.10 read the word and did not use it. Give the source to the branch: `{"branch": {"by_source": True, "steps": {...}}}` |
 | `top(display_metrics=..., display_partition=...)`, `row["rmse"]` | `row["scores"]["val"]["rmse"]`, `row["val_score"]` |
 | `result.failed_variants` | `result.warnings` |
-| `BundleLoader`, `BundleGenerator`, `WorkspaceStore` | `nirs4all.predict("model.n4a", X)` and `nirs4all.workspace.open_workspace(path)`. `predict` refuses the file that `write_single_model_bundle` wrote for an estimator alone, as in 1.10: read it with the `BundleLoader` of 1.10, or train again |
+| `BundleLoader`, `BundleGenerator`, `WorkspaceStore` | `nirs4all.predict("model.n4a", X)` and `nirs4all.workspace.open_workspace(path)` |
 | `NIRSPipeline.from_result(result)`, `.from_bundle(path)` | The same names. They have `predict`, `score` and, for classifiers, `predict_proba` |
 | `PredictionAnalyzer`, `chart_2d`, `y_chart` as functions | `nirs4all.visualization.chart(name, result)` |
 | `MultimodalRegressor(target_policy=..., backend=...)`, `source_schemas` and `target_mask` in its `fit`, its `close()` | Remove them. `fusion`, `source_weights` and `missing_source_policy` stay, and the `MultimodalDataset` has the mask of the targets. In place of `target_policy="per_target"`, fit one model for each target, on the rows that have it |
@@ -100,7 +100,7 @@ to change. No other engine tries it.
 | `"eval_mode": "robust_best"` in `finetune_params` | `"best"` |
 | `"engine": "grid"`, `"native"` or `"dagml"` in `finetune_params`, and `{"_range_": [2, 6, 2]}` in its `model_params` | `"sampler": "grid"` and the values: `{"sampler": "grid", "n_trials": 3, "model_params": {"n_components": [2, 4, 6]}}` |
 | `n_jobs` in `finetune_params` | `n_jobs` of `run`: the workers share the folds, and the trials of one search follow each other |
-| `MultimodalRegressor(..., fusion="intermediate")` with a Torch module or factory that reads its inputs by their names | An estimator with both parts: see [below](#one-torch-network-on-several-sources). A 1.10 file with such a network is not read |
+| `MultimodalRegressor(..., fusion="intermediate")` with a Torch module or factory that reads its inputs by their names | An estimator with both parts: see [below](#one-torch-network-on-several-sources) |
 | `"warm_start_fold": "best"`, `"last"` or `"fold_1"` | The name of a fold: `"fold0"`, `"fold1"` |
 | The path of a saved operator as a step, `{"model": "model.joblib"}` | `{"model": joblib.load("model.joblib")}` |
 | `"approach": "individual"` in `finetune_params` | `"grouped"`, the default, or `"single"`. Each outer fold always has its own search |
@@ -384,6 +384,8 @@ Write `from n4m import roles` at the top of your script, then copy the middle co
 | 1.10 | 1.11 | Same values |
 | --- | --- | --- |
 | `OKLMPLS()` | `roles.KoopmanPLS(n_components=5)`; `featurizer=PolynomialFeaturizer(3)` becomes `feature_map="polynomial", degree=3`, and `RBFFeaturizer(50)` becomes `feature_map="rbf", n_random_features=50` | no: the dynamics of the old class pulled the wrong way, and it could predict worse than a PLS |
+| `IdentityFeaturizer()` as a step of a `Pipeline` | `FunctionTransformer()`, from `sklearn.preprocessing` | yes |
+| `PolynomialFeaturizer(degree=2)` as a step of a `Pipeline` | `make_union(FunctionTransformer(), FunctionTransformer(np.square))`, with `make_union` from `sklearn.pipeline`: `X` and `X**2` side by side | yes |
 | `RBFFeaturizer(20)` as a step | `RBFSampler(n_components=20)`, from `sklearn.kernel_approximation` | no: other draws |
 | `StandardNormalVariate()`, `SNV()`, `MethodsSNV()` | `roles.SNV()` | yes |
 | `SavitzkyGolay()` | `roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")` | yes |
@@ -463,7 +465,7 @@ result.interval(0.9).lower, result.interval(0.9).upper
 
 The model must not have seen the calibration samples. A result of a run and its `.n4a` file know their samples. They compare
 names: give them in a `sample_id` column of the metadata, for the run and for the calibration rows. For an estimator, give
-`training_ids`. Without names, the calibration says `not checked`, except for rows of the dataset of the run itself. Calibrations saved by 1.10 are not read: make them again.
+`training_ids`. Without names, the calibration says `not checked`, except for rows of the dataset of the run itself.
 
 ### Robustness reports
 
@@ -501,7 +503,7 @@ nirs4all.robustness_rows(report).to_csv("report.csv", index=False)
 Two severities have another meaning. For `spectral_noise` it is a part of the standard deviation of each spectrum, and
 was an absolute value: divide by that standard deviation. A positive `spectral_shift` moves to higher columns: change
 its sign. `prediction_noise` and `prediction_bias` are removed, because they changed the predictions and not the
-spectra. Reports saved in a workspace by 1.10 are not read: make them again.
+spectra.
 
 ### Synthetic spectra
 
@@ -639,6 +641,9 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | Two files of one configuration with the same sample names in other rows: paired by position | Declare the names as the key: see [below](#files-with-their-rows-in-another-order). Names under two titles, as `id` and `code`, give a warning |
 | One targets file for both training and test rows | Give one file for each |
 | A key at the root of a recipe that nothing reads, such as `random_stat` | Correct its name (`random_state`), or remove it. 1.10 ignored it without a message |
+| `score_data` or `calibration_data` that a `selector` takes from the training dataset: the training rows scored their own model | Take rows of another dataset. The run stops, also when the rows have no names |
+| `score_data` or `calibration_data` with the spectra and the targets of the training dataset, as in `"score_data": {"X": X.copy(), "y": y.copy()}`: 1.10 gave a score, 0.0 for a nearest neighbour | Give rows that the model did not learn. The run stops, whatever names the copy has. The same spectra with other targets are another batch, and run |
+| The same rows of one dataset in `score_data` and in `calibration_data` | Choose them apart. The run stops, and says how many rows are in both |
 | `sample_ids` with a name for several rows, or not one name for each row, in `predict` | Give one name for each row. 1.10 ignored the names |
 | `scale_x` or `scale_y` in `roles.AOMPLS` or `roles.POPPLS`; `center_x` or `center_y` in the POP classes; all four in `roles.AOMOperatorPLSStack` | Remove it. It never had an effect |
 
@@ -737,8 +742,7 @@ whole = {**data, "train_y": grade[:90], "test_y": grade[90:]}
 print(nirs4all.run([KFold(3), PLSRegression(4)], whole, **quiet).cv_best_score)  # 1.10: 0.457   1.11: 2.287
 ```
 
-Train again, and do not compare the two errors. An old `.n4a` model still predicts ranks, and nothing in the file shows
-it. Classifiers do not change.
+Train again, and do not compare the two errors. Classifiers do not change.
 
 ### Recipes without a splitter
 
@@ -825,7 +829,8 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | A PyTorch classifier without `loss` | balanced accuracy 0.52 | 0.86 | It learned the class number as a quantity |
 | Folds that repeat the validation rows, such as `RepeatedStratifiedKFold`, for classes | balanced accuracy 0.396 | 0.380 | The average of the folds was a vote. It is now the class of the mean probability |
 | A `Pipeline` with your own model, whose `fit` or `predict` has an argument `groups`, `metadata` or `sample_ids` | nothing given | those of the rows | The model reads them, as it does without a `Pipeline` |
-| Your own operator with an argument `groups`, `metadata` or `sample_ids` in its `transform`, or inside a `ColumnTransformer`, a search or a stack of scikit-learn | nothing given | those of the rows, or a refusal where scikit-learn cannot give them | Where it is refused, write the operator as a step, and tune with `finetune_params` in place of `GridSearchCV` |
+| Your own model with an argument `groups`, and a splitter that reads no groups, such as `KFold` | nothing given | the groups of the dataset | The folds are the same. For the old result, leave the groups out of the dataset |
+| Your own operator with an argument `groups`, `metadata` or `sample_ids` in its `transform`, or inside a `ColumnTransformer`, a search or a stack of scikit-learn | nothing given | those of the rows, or a refusal where scikit-learn cannot give them | Where it is refused, write the operator as a step, and tune with `finetune_params` in place of `GridSearchCV`. A dataset without groups and metadata gives none, and the result is that of 1.10. Rows that nobody named have numbers for `sample_ids`, `s0`, `s1`, and are never refused |
 | `{"model": Ridge(), "params": {"alpha": 500}}` | 0.283 | 3.186 | `params` had no effect beside an object. It now sets the parameters |
 | `retrain(..., mode="full")` of a search over two values of `alpha` | the winner of the first run | the winner on the new rows | The recipe runs again, with its search. For the first winner, give its parameters in a recipe |
 | A class in the test rows that no training row has, with `MultimodalClassifier` | refused | an error in the test score | A warning names the class |
@@ -872,11 +877,8 @@ Version 1.11 does not open a workspace of 1.10 (a directory with `store.sqlite`)
 there stops with `nirs4all 1.10 or an earlier version wrote it, and this version cannot read it`. The directory is
 not changed. The shortest way on is to rename it, for example to `workspace-1.10`, and to run the script again.
 
-1. **With 1.10**, export each model you need, in the script that trains it: `result.export("model.n4a")`. If the run
-   is over, run the script again with this line. Do not use `WorkspaceStore.export_chain` of 1.10 there: no version
-   can predict with the file that it writes.
-2. **Keep the 1.10 environment** to read old scores, and to predict with a stored model that you did not export.
-3. **With 1.11**, work in a new directory, or give `workspace_path="project"`. The default is still `./workspace`.
+Keep the 1.10 environment to read old scores. With 1.11, work in a new directory or give
+`workspace_path="project"`. The default is still `./workspace`.
 
 Loading a model of scikit-learn or Torch can run Python code. Do it only for a workspace that you, or people you trust,
 have written.
@@ -899,18 +901,7 @@ A `SpectroDataset` of 1.10 that was saved with `pickle` cannot be read. With 1.1
 
 ### Archives `.n4a`
 
-A file written before 1.10 is refused. Predict with the version that wrote it, or train again.
-
-A file written by `result.export` of 1.10 predicts the same values in 1.11. It only predicts: to train again, run the
-recipe with 1.11. The files of `engine="native"` are read too. One that was trained on an IO record predicts a partition
-of a record: `predict("model.n4a", {"record": "record.json", "partition": "test"})`. `load_session` opens all these files to
-predict. The objects of scikit-learn or Torch in a file need the versions of these packages that wrote it: another version of scikit-learn
-gives a warning, and can fail. A file of a version before 1.10 is refused, and its message names the version that wrote it: predict with this one, or train again.
-Six kinds of 1.10 are refused, with a message: means of classifiers, `OKLMPLS` and its featurizers, AOM models other than
-`AOMPLSRegressor`, `POPPLSRegressor` and `AOMPLSAomlibRegressor`, a stack whose `test_aggregation` is `BEST_FOLD` or `WEIGHTED_MEAN`,
-a `MultimodalRegressor` with `backend="methods"`, and what `retrain` wrote for a model of `engine="native"`. Predict with 1.10, or train again.
-A model on the named sources of a `MultimodalDataset` finds them by name, in any order. A model trained by
-one of the errors above keeps that error: train it again.
+A model file from an earlier version is refused, so train again or predict with the version that wrote it.
 
 ### Recipes in JSON or YAML
 

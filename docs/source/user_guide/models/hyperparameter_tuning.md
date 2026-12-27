@@ -326,6 +326,11 @@ result = nirs4all.run([Ridge()], (X_train, y_train), tuning={
 Each trial learns from the training rows and takes the width of its intervals from `calibration_data`. No model learns
 from these rows, the final one included. A coverage of 0.9 needs 9 calibration samples or more.
 
+A run stops when `calibration_data` or `score_data` has training samples, and when these two share samples. Two rows are the same
+when you gave them one name, or when they have one place in one dataset. A dataset is known by its spectra and its targets, so the
+same spectra with other targets are other rows. nirs4all cannot know the rows of an array that you cut yourself, as `X[:6]`: give
+`sample_ids`.
+
 | `metric` | Rows that it needs |
 | --- | --- |
 | `conformal_mean_width`, `conformal_median_width` | `calibration_data`. With `score_data` too, a warning says that these rows do not take part in the choice. |

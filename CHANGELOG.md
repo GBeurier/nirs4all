@@ -9,23 +9,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+- A model file from an earlier version is refused, so train again or predict with the version that wrote it.
+
 ### Numbers and rows that are checked
 
-- **The files of 1.10 with a model on named sources predict the values of 1.10**: stacks of `by_source` branches, also with
-  probabilities, missing rows or a model for each target, sources joined for one model, and `MultimodalClassifier`. They were
-  refused or stopped on an internal error. A stack with a `weighted_mean` is read too, and a new row that lacks a source stops a
-  model that needs it: it was predicted from the filling values.
 - **`OKLMPLS` and its featurizers left the package: use `n4m.roles.KoopmanPLS`.** The step on the dynamics had the wrong sign,
   and its penalty is in no publication. The new class is the published part, equal to scikit-learn and PyDMD.
 - **`score_data` that holds training samples stops the run also when they are named `s0`, `s1`.** Their own fit was scored.
   Rows that a `selector` takes from a dataset keep the names of their samples without `sample_id_column`, and the copies of
   an augmentation are left out.
+- **Rows without names that a `selector` takes from the training dataset stop a search too**, in `score_data` and
+  `calibration_data`: they scored their own fit. Other names in `sample_id_column` or `sample_ids` do not hide them. Declared
+  names `s0`, `s1` do not collide with training rows that nobody named.
+- **The same rows of one dataset cannot score and calibrate a search**, also without names. A second batch with the spectra of the
+  training rows and other targets scores a search again, and `sample_id_column` always gives its names to the model.
+- **`predict_calibrated` takes the names that you give after the prediction of a matrix as names**: real names such as `predict:1`
+  were read as numbers, so calibration rows had active intervals.
+- `calibrate` asks a transferred model for the selected rows alone. It predicted the whole dataset a second time.
+- **`predict_calibrated` refuses the calibration rows also when nobody named them**, and accepts new rows without names beside a
+  calibration with declared names `s0`, `s1`. `prediction.metadata["row_identity"]` tells them apart.
+- **`predict` reads the names of a matrix in the metadata column `sample_id`**, as `run` does, and gives them back. A model that
+  reads the names received `predict:1`. `sample_ids` comes first.
 - **Declared sample names `s0`, `s1` are compared as any other name** by `calibrate`, `robustness` and `retrain`: a
   calibration on the training samples kept its intervals `active`, and `retrain` replaced listed folds.
 - **`metadata` in a DataFrame or with pandas columns follows the order of the rows** in `score_data` and in the datasets of
   arrays. It followed the labels of the index, so the rows of a slice got the values of others, or none.
 - `MultimodalRegressor` and `MultimodalClassifier` need the sources that their `transformers` name, and no others: they
-  predict from these sources alone, and a row that another source lacks stops no fit. `auto_transfer_preproc` before them
+  predict from these sources alone, and a row that another source lacks stops no fit. After a search, these are the sources
+  of all its trials. `auto_transfer_preproc` before them
   compares these sources only: other values of an unused sensor could change its choice.
 - `prediction.scoring_targets` gives no class to a masked value, and refuses a `validity_mask` with a missing flag. A masked
   value and a NaN flag counted as measured.
@@ -86,7 +97,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MultimodalClassifier` has `decision_function` again when its model has it. A second `fit` that fails leaves the model as it was.
 - `result.searches` lists the searches of every recipe, with their `run_id`.
 - `predict` accepts numbers in `sample_ids`, and answers with texts, as the training does.
-- A file of 1.10 with a `by_filter` or `by_tag` branch before the model predicts. It was refused.
 - A search with `tuning` that goes on with other training rows, another recipe or other folds is refused with a message that says so.
 
 ### Rules that IO and Core have now
@@ -156,16 +166,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `verbose` of `train_params` reaches a network: 1 reports an early stop, and 2 the losses.
 - The groups and the metadata of the rows reach a model whose `predict` has an argument for them, in `tuning` with
   `score_data`, `predict` and `calibrate`. `calibrate` takes `groups` beside `X` and `y`.
-- A multimodal file of 1.10 that needs a missing or an older package is refused with the name of the package, before its
-  models are loaded.
-- A `.n4a` file of 1.10 predicts when its steps or its MBPLS read several sources (`by_source`, then `merge: "concat"`).
 - `predict` and `export` refuse the row of one fold, such as `fold0`: a run keeps no model of a fold, and the final model
   answered in its place. Take the row `final` or `avg` of this pipeline: `result.cv_best` predicts as before.
-- `predict` and `load_session` read the files that 1.10 wrote with `engine="native"`, with `{"record": ..., "partition": ...}`
-  for an IO record. `inspect_n4a` describes every 1.10 file, and loads no object of Python.
 - `prediction.scoring_targets(y)` gives the classes of new measured values, with the points that cut the training target.
-  `prediction.metadata["cut_points"]` has the points. Files of 1.10 have them too.
-- A 1.10 classifier with several targets of other numbers of classes predicts again. Its probabilities are None.
+  `prediction.metadata["cut_points"]` has the points.
 - `fit` of your own model gets the names of the groups again, and the metadata of its rows, when it has the arguments
   `groups` and `metadata`. It got the numbers of the groups, and no metadata.
 - `tuning` reads again `("ridge", Ridge())` and `"sklearn.dummy.DummyRegressor"` as whole recipes, `{"transform": None}`
@@ -805,8 +809,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A run without `random_state` leaves the Python, NumPy and PyTorch generators
   of your session as they were. Runs in several threads at the same time do not.
 - The workspace and the `.n4a` archive record the seed. `retrain` uses it,
-  unless you pass `random_state`. SDK 1.10.0 reads these archives. An archive
-  written by SDK 1.10.0 holds no seed: `retrain` uses 0.
+  unless you pass `random_state`.
 - Models by source and Methods multimodal models use the recorded seed too. With
   `N4A_DAGML_INPROCESS=0`, the forest of a source used 12345.
 - **Compare again runs with `random_state` that use one of these steps.** SDK
@@ -1887,20 +1890,12 @@ refused now get a message that says what to write instead.
   each estimator and fold. The exported file of a stack with
   `aggregate: "proba_mean"` now predicts. In SDK 1.10.0 it stopped on the number
   of features.
-- `.n4a` files exported by SDK 1.10.0 predict in SDK 1.11 the values that they
-  predicted in 1.10.0. This includes stacks, means of branches and multimodal
-  models.
 - `NIRSPipelineClassifier.classes_` returns the labels, for example `low` and
   `high`. SDK 1.10.0 returned the class numbers `0.0` and `1.0`. The order of the
   probability columns does not change.
 - For a classifier without probabilities (`LinearSVC`, `RidgeClassifier`,
   `SGDClassifier`, `SVC()`), `predict_proba` returns 1 for the predicted class
   and 0 for the others. SDK 1.10.0 returned 0 everywhere.
-- A multimodal `.n4a` file of 1.10 no longer checks the package versions of the
-  export. Its objects need these versions: scikit-learn warns about another one,
-  and Python names a package that is missing.
-- A `.n4a` file that this version cannot read is refused with a message that
-  names the version that exported it.
 - **Recheck intervals calibrated on samples that trained the model.** They
   cover fewer new samples than requested: 36 % instead of 90 % in one example.
   `nirs4all.calibrate` still accepts these samples. For a run result, a
@@ -1972,8 +1967,7 @@ refused now get a message that says what to write instead.
   1, without a message. In one example the predictions move by up to 3.11, for
   targets with a standard deviation of 6.6. Both now read the column of the new data, as
   `mode="full"` from an `.n4a` file always did, and refuse data without it. A full
-  retrain after a transfer reads it too, also for a preprocessing such as `EPO`. A transfer
-  from an archive of 1.10.0 still uses weights 1, with a warning.
+  retrain after a transfer reads it too, also for a preprocessing such as `EPO`.
 - **Recheck a stack of PLS models with a final `Ridge` that you ran with
   `engine="native"`.** SDK 1.10.0 scaled the PLS predictions before the `Ridge`, which
   scikit-learn does not do: with `alpha=1` the predictions moved by about 5 % of their
@@ -1986,10 +1980,9 @@ refused now get a message that says what to write instead.
   before `nir` gave wrong predictions without a message when the widths fit: up to 25.0 away
   in one example. With `DatasetConfigs.from_io`, the model now stores the `id` of each source.
   `predict` and `retrain` find the sources by name, and refuse data that lacks one of them.
-  Arrays, files without an `id`, and models saved before this version are read by position, as before.
+  Arrays and files without an `id` are read by position, as before.
 - `predict` on another number of columns than the training data gives both numbers for every
-  recipe, also after `feature_augmentation`, `concat_transform`, a stack or an `n4m` step. A
-  model file of 1.10 gives them when its first step knows its number of columns.
+  recipe, also after `feature_augmentation`, `concat_transform`, a stack or an `n4m` step.
 - `retrain(mode="transfer")` runs for a model trained on `{"merge": "features"}`. It keeps the
   fitted branches and fits the model on their columns. It stopped with a traceback.
 - A session loaded with `load_session` can `retrain`, and then predicts and saves with the new
@@ -2084,10 +2077,7 @@ refused now get a message that says what to write instead.
   single call.
 - **Breaking:** networks that classify predict your labels and give class
   probabilities. A PyTorch classifier gave class numbers: 1, 0, 2 for the labels
-  3, 1, 5. A file saved by 1.10.0 keeps the class numbers. TensorFlow and JAX
-  networks use the same decoder. A file of 1.10.0 with a Keras network of one
-  sigmoid output now predicts the class, 1 where 1.10.0 gave 0.937: the decimal is
-  in `y_proba`.
+  3, 1, 5. TensorFlow and JAX networks use the same decoder.
 - A run is stored when a file of its code changes during the training, for example
   when you save your script. A warning names the file, and the stored run
   describes the file as it was at the start.
@@ -2393,22 +2383,7 @@ refused now get a message that says what to write instead.
 - A recipe that names `n4m:preprocessing.derivatives.savitzky_golay` without
   `window_length`, `polyorder` or `mode` gives a warning: the defaults are those of
   Methods (5, 2, `mirror`).
-- An archive of 1.10.0 with one of the two transforms, `AOMPLSRegressor` or
-  `POPPLSRegressor` predicts the same values. An archive with another model of the
-  Python AOM copy is refused. The message names the version that exported it and,
-  when there is one, the model of `n4m.roles` to train again.
-- `retrain` of an archive written by 1.10.0 trains the method of the archive again.
-  The recipe in it leaves out the parameters that had their default, and several
-  defaults of `n4m` changed since: `AOMPLS`, `POPPLS`, three other AOM roles,
-  `RobustPLS`, `LWPLS`, `RandomSubspacePLS`, `SparsePLSDA`, `BiPLS`, `SwpaPLS`, `REP`
-  and `YOutlierFilter`. They now get their values of 1.10.0, also in the
-  archive of a sweep, which holds a model and no recipe: `retrain` of a `RobustPLS`
-  or a `CPPLS` stopped there with an `AttributeError`. A search in the recipe still
-  ranks a trial by its best fold (`eval_mode="best"`).
-  The trained pipelines that 1.10 exchanged as JSON with R and JavaScript follow the
-  same rule. Those of `n4m:` steps load and predict as before, and their recipe then
-  names these values.
-  Archives and workspaces hold every parameter of an `n4m` step from now on, so a
+- Archives and workspaces hold every parameter of an `n4m` step from now on, so a
   later change of a default does not change what they describe.
 - An exported model with a transform of `n4m` before a sample augmentation now
   predicts exactly as its run. Its scores differed by about 1e-7.
@@ -2433,7 +2408,6 @@ refused now get a message that says what to write instead.
   gives the replacement of each name, or says that there is none.
 - A recipe, a dataset or an option that Core does not run raises
   `nirs4all.UnsupportedRecipe`. No other engine tries it.
-- A `.n4a` file of 1.10 still predicts. It cannot be trained again.
 
 ## [1.10.0] — 2026-12-19
 

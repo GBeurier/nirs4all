@@ -47,7 +47,7 @@ class _TrainedModel(BaseEstimator):
         """The model of a `.n4a` file."""
         if not Path(path).is_file():
             raise FileNotFoundError(f"There is no model file `{path}`.")
-        return cls(core_model(path) or path)
+        return cls(core_model(path))
 
     def fit(self, X: Any, y: Any = None) -> Self:
         """Refused: `nirs4all.run` trains, and `nirs4all.retrain` trains again on new data."""

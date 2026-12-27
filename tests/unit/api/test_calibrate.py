@@ -7,18 +7,21 @@ Core tests the quantiles, the units, the groups, several targets, the classes, a
 from __future__ import annotations
 
 import json
+import warnings
 
 import numpy as np
 import pytest
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.ensemble import StackingRegressor
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import FunctionTransformer
+from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
 import nirs4all
 from nirs4all.api.calibrate import PROFILE
+from nirs4all.api.core_run import record_of
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 
@@ -200,6 +203,73 @@ def test_the_rows_of_a_run_without_names_are_found_in_its_dataset_alone(data, tm
     assert len(limits(prediction, 0.8)[0]) == 20
 
 
+def test_a_prediction_of_the_calibration_rows_is_refused_with_and_without_names(data):
+    X, y = data
+    result = nirs4all.run([KFold(3), Ridge()], {"X": X[:30], "y": y[:30], "sample_ids": [f"train{at}" for at in range(30)]}, verbose=0, save_artifacts=False)
+    rows = lambda part, **names: record_of({"X": X[part], "y": y[part], **names})  # noqa: E731
+    held, other = slice(30, 50), slice(50, 70)
+    numbers = {"sample_ids": [f"s{at}" for at in range(20)]}
+    for given in ({}, numbers):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            calibration = nirs4all.calibrate(result, rows(held, **given), coverages=0.8)
+        same = nirs4all.predict(result, rows(held, **given))
+        with pytest.raises(ValueError, match="20 samples or units were used to calibrate"):
+            nirs4all.predict_calibrated(calibration, same)
+        # A number that nobody gave is no declared name.
+        prediction = nirs4all.predict_calibrated(calibration, nirs4all.predict(result, rows(other)))
+        half = radius(y[held] - same.y_pred, 0.8)
+        np.testing.assert_allclose(prediction.interval(0.8).upper, prediction.y_pred + half)
+        assert nirs4all.conformal_metrics(prediction, y[other])[0]["unit_coverage"] == np.mean(np.abs(prediction.y_pred - y[other]) <= half)
+
+
+def test_a_transferred_model_knows_the_calibration_rows_that_nobody_named(data):
+    X, y = data
+    result = nirs4all.run([KFold(3), StandardScaler(), Ridge()], (X[:30], y[:30]), verbose=0, save_artifacts=False)
+    moved = nirs4all.retrain(result, (X[:30], y[:30] + 1), mode="transfer", new_model=Ridge())
+    held, other = spectro(X[30:50], y[30:50], {"test": 20}), spectro(X[50:70], y[50:70], {"test": 20})
+    with pytest.warns(UserWarning, match="nobody could check"):
+        calibration = nirs4all.calibrate(moved, held, coverages=0.8)
+    with pytest.raises(ValueError, match="20 samples or units were used to calibrate"):
+        nirs4all.predict_calibrated(calibration, nirs4all.predict(moved, held))
+    assert len(nirs4all.predict_calibrated(calibration, nirs4all.predict(moved, other)).interval(0.8).lower) == 20
+
+
+class _Counting(Ridge):
+    """A Ridge that keeps the number of rows of each prediction."""
+
+    asked: list[int] = []
+
+    def predict(self, X):
+        self.asked.append(len(X))
+        return super().predict(X)
+
+
+def test_a_transferred_model_predicts_the_selected_rows_alone_and_knows_their_places(data):
+    X, y = data
+    result = nirs4all.run([KFold(3), Ridge()], (X[:30], y[:30]), verbose=0, save_artifacts=False)
+    moved = nirs4all.retrain(result, (X[:30], y[:30] + 1), mode="transfer", new_model=_Counting())
+    held = spectro(X[30:60], y[30:60], {"train": 10, "test": 20})
+    _Counting.asked.clear()
+    with pytest.warns(UserWarning, match="nobody could check"):
+        calibration = nirs4all.calibrate(moved, held, selector={"partition": "test"}, coverages=0.8)
+    assert _Counting.asked == [20]
+    assert calibration["sample_ids"][0] == "s10"
+    # The numbers of the selected rows are those of the whole dataset.
+    with pytest.raises(ValueError, match="20 samples or units were used to calibrate: s10, s11"):
+        nirs4all.predict_calibrated(calibration, nirs4all.predict(moved, held))
+
+
+def test_names_that_come_after_the_prediction_are_names(data):
+    X, y = data
+    result = nirs4all.run([KFold(3), Ridge()], {"X": X[:30], "y": y[:30], "sample_ids": [f"train{at}" for at in range(30)]}, verbose=0, save_artifacts=False)
+    names = [f"predict:{at + 1}" for at in range(20)]
+    calibration = nirs4all.calibrate(result, {"X": X[30:50], "y": y[30:50], "sample_ids": names}, coverages=0.8)
+    with pytest.raises(ValueError, match="20 samples or units were used to calibrate"):
+        nirs4all.predict_calibrated(calibration, nirs4all.predict(result, X[30:50]), names)
+    assert nirs4all.predict_calibrated(calibration, nirs4all.predict(result, X[30:50]), NEW).sample_ids == NEW
+
+
 def test_a_calibrated_prediction_in_a_workspace(data, tmp_path):
     X, y = data
     model = Ridge().fit(X[:30], y[:30])
@@ -286,6 +356,22 @@ def test_an_estimator_that_names_its_rows_keeps_their_order(data):
         nirs4all.calibrate(estimator, rows, training_ids=())
     with pytest.raises(ValueError, match="not 5 values"):
         nirs4all.calibrate(model, (*rows, {}, "extra"), training_ids=())
+
+
+def test_a_stack_that_cannot_bring_the_names_is_refused_for_given_names_only(data):
+    X, y = data
+
+    class Named(Ridge):
+        def predict(self, X, sample_ids=None):
+            assert sample_ids is None
+            return super().predict(X)
+
+    stack, plain = (StackingRegressor([("a", model)], Ridge(), cv=2).fit(X[:30], y[:30]) for model in (Named(), Ridge()))
+    rows = (X[30:60], y[30:60])
+    for given in (rows, spectro(*rows, {"test": 30})):
+        assert nirs4all.calibrate(stack, given, training_ids=()) == nirs4all.calibrate(plain, given, training_ids=())
+    with pytest.raises(ValueError, match="`Named` reads `sample_ids` in its `predict`, and `StackingRegressor` does not"):
+        nirs4all.calibrate(stack, (*rows, [f"c{at}" for at in range(30)]), training_ids=())
 
 
 def test_the_calibration_that_was_applied_wins_over_the_metadata_of_the_user(data):

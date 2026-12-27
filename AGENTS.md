@@ -11,7 +11,7 @@
 - Read the [public functions](docs/source/api/module_api.md), the [architecture](docs/source/developer/architecture.md) and the [migration page](docs/source/migration/python_1_11.md) before a change of the execution or of the files.
 - Discover current package/license/version from owner manifests and LICENSE/notices; never freeze old instruction release labels.
 - Core owns `.n4a` container/inventory; payload owners keep semantics.
-- A `.n4a` file with Python operators holds their pickled objects: open only a file of a trusted producer. `nirs4all/archive_1_10/` reads the files that version 1.10 wrote, to predict only.
+- A `.n4a` file with Python operators holds their pickled objects: open only a file of a trusted producer.
 - Route by declared schema/owner/profile/operation, not suffix; a readable artifact is not executable support.
 - [Development](docs/development.md) and [agent workflow](docs/AGENT_WORKFLOW.md) retain local commands/mechanics. [Pipeline keywords](docs/source/reference/pipeline_keywords.md) links its generator reference; neither is a complete inventory of all registered tokens.
 

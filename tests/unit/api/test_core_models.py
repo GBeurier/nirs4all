@@ -3,6 +3,7 @@
 import warnings
 
 import numpy as np
+import pandas as pd
 import pytest
 from n4m import roles
 from sklearn.linear_model import Ridge
@@ -37,6 +38,30 @@ def test_the_result_its_best_row_and_its_file_give_the_same_predictions(result, 
     assert named.sample_ids == list("abcde")
     # A name is a text, as in the training.
     assert nirs4all.predict(path, {"X": new, "sample_ids": [1, 2, 3, 4, "z"]}).sample_ids == ["1", "2", "3", "4", "z"]
+
+
+class Named(Ridge):
+    """A model that reads the names of its rows."""
+
+    def predict(self, X, sample_ids=None):
+        return super().predict(X) + [0 if name.startswith("lot") else 10 for name in sample_ids]
+
+
+def test_the_rows_of_a_matrix_have_the_names_of_the_column_sample_id(tmp_path):
+    """In a prediction as in the training, and explicit names come first."""
+    names = [f"lot{at}" for at in range(40)]
+    run = nirs4all.run([KFold(3), Named()], {"X": X, "y": Y, "metadata": {"sample_id": names}}, save_artifacts=False)
+    expected = Ridge().fit(X, Y).predict(X[:3])
+    columns = {"sample_id": names[:3]}
+    for model in (run, run.export(tmp_path / "named.n4a")):
+        for metadata in (columns, pd.DataFrame(columns, index=[20, 22, 17])):
+            answer = nirs4all.predict(model, {"X": X[:3], "metadata": metadata})
+            assert answer.sample_ids == names[:3]
+            np.testing.assert_allclose(answer.y_pred, expected)
+        other = nirs4all.predict(model, {"X": X[:3], "metadata": columns}, sample_ids=list("abc"))
+        assert other.sample_ids == list("abc")
+        np.testing.assert_allclose(other.y_pred, expected + 10)
+        assert nirs4all.predict(model, X[:3]).sample_ids is None
 
 
 def test_a_row_of_another_model_says_what_the_run_keeps():
@@ -111,8 +136,9 @@ def test_a_calibration_on_the_rows_of_the_training_loses_its_guarantee(source):
 
     assert status("first", first) == status("second", second) == ("invalidated", "20 of 20 calibration", 1)
     assert status("first", second) == status("second", first) == ("active", "not checked", 1)
-    # Names of the new rows change nothing: the training rows had none.
-    assert status("first", (X[:20], Y[:20])) == status("first", (X[:20], Y[:20], [f"n{row}" for row in range(20)])) == ("active", "not checked", 1)
+    # A dataset is known by its spectra and its targets. Names of the new rows cannot say that they are others: the training rows had none.
+    assert status("first", (X[:20], Y[:20])) == ("invalidated", "20 of 20 calibration", 1)
+    assert status("first", (X[:20], Y[:20], [f"n{row}" for row in range(20)])) == ("active", "not checked", 1)
 
 
 @pytest.mark.parametrize("named_first", [False, True])

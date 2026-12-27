@@ -213,7 +213,8 @@ with nirs4all.run(
 `fit` and `predict` of your class can also have the arguments `sample_ids`,
 `groups` and `metadata`, inside a `Pipeline` too. `metadata` is a list with
 one dictionary for each row. It has the columns of the dataset, and the groups
-and the sample names when the dataset declares them.
+and the sample names when the dataset declares them. Give `groups` and
+`metadata` the default `None`: a dataset without them gives none.
 
 This example runs in one Python process. For reuse, package the class
 in an importable module and test replay in a fresh environment with

@@ -6,19 +6,17 @@ A model of Core is the result of `nirs4all.run`, a row of this result, or its `.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from nirs4all_core import FittedModel, NativePipeline, RunResult, StepRows, load_model, open_n4a_file, retrain_model
+from nirs4all_core import FittedModel, NativePipeline, RunResult, StepRows, load_model, retrain_model
 from nirs4all_io import dataset_item, metadata_cells, metadata_column
 
 from nirs4all.data.dataset import SpectroDataset, real_array
 from nirs4all.data.inputs import rows_of
 from nirs4all.hosts import PythonHost
 
-from .archive import refuse_web_model
 from .core_run import bands_in, in_text, methods_library, record_of
 from .results import PredictResult
 
@@ -31,14 +29,8 @@ def core_model(source: Any) -> NativePipeline | FittedModel | None:
         return source.pipeline
     if isinstance(source, Mapping) and {"run_id", "variant_id", "refit_context"} <= source.keys():
         return _model_of_row(source)
-    if isinstance(source, (str, Path)) and Path(source).suffix == ".n4a" and Path(source).is_file():
-        model = load_model(source, methods_library_path=methods_library(), host=PythonHost())
-        if model is None:
-            manifest: Mapping[str, Any] = {}
-            with suppress(ValueError), open_n4a_file(source) as file:  # A file of 1.10 is no container.
-                manifest = file.view()["readability"]["manifest"]
-            refuse_web_model(source, manifest)
-        return model
+    if isinstance(source, (str, Path)):
+        return load_model(source, methods_library_path=methods_library(), host=PythonHost())
     return None
 
 
@@ -55,20 +47,17 @@ def _model_of_row(row: Mapping[str, Any]) -> NativePipeline:
 def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str, Any]) -> PredictResult:
     """Predict new rows. `options` are those of `nirs4all.predict`; an option that Core does not have is refused."""
     refuse(options)
-    given, names = _given(data)
-    answer = model.predict(**given)
+    answer = model.predict(**_given(data))
     (block,) = answer["outputs"][0]["predictions"]
-    if "sample_ids" in names and len(block["sample_ids"]) < len(names["sample_ids"]):  # `rep_to_sources` and `rep_to_pp` join the scans of a sample.
-        names = {"sample_ids": block["sample_ids"]}
     values = np.asarray(block["values"])
     if answer.get("labels"):
         values = np.asarray(answer["labels"])
     scores = (answer.get("classification_probabilities") or [None])[0]
     return PredictResult(
         y_pred=values[:, 0] if values.ndim == 2 and values.shape[1] == 1 else values,
-        metadata={"target_names": block.get("target_names"), **({"cut_points": answer["cut_points"]} if "cut_points" in answer else {})},
+        metadata={"target_names": block.get("target_names"), "row_identity": answer["row_identity"], **({"cut_points": answer["cut_points"]} if "cut_points" in answer else {})},
         model_name=name_of(model) if isinstance(model, NativePipeline) else "",
-        sample_ids=list(names["sample_ids"]) if "sample_ids" in names else None,
+        sample_ids=None if answer["unnamed_matrix"] else block["sample_ids"],
         y_proba=np.asarray(scores["values"]) if scores else None,
         class_names=answer["class_labels"] if scores else None,
     )
@@ -76,18 +65,16 @@ def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
 
 def transform(model: NativePipeline | FittedModel, data: Any, step: str | None) -> list[StepRows]:
     """New rows after the fitted steps, for `nirs4all.transform`."""
-    given, _ = _given(data)
-    return model.transform(step=step, **given)
+    return model.transform(step=step, **_given(data))
 
 
-def _given(data: Any) -> tuple[dict[str, Any], dict[str, Any]]:
-    """New rows as a model of Core takes them, and their names when the user gave some."""
+def _given(data: Any) -> dict[str, Any]:
+    """New rows as a model of Core takes them."""
     if _is_matrix(data):
         rows, names = _rows(data)
-        return {"x": rows, **names}, names
+        return {"x": rows, **names}
     # The sources go to the steps that read them, by their names, and their columns by their bands.
-    record = dict(data) if isinstance(data, Mapping) and "schema" in data else record_of(data)
-    return {"dataset": record}, {"sample_ids": record["dataset"]["sample_ids"]}
+    return {"dataset": dict(data) if isinstance(data, Mapping) and "schema" in data else record_of(data)}
 
 
 def _is_matrix(data: Any) -> bool:

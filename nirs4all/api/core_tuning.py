@@ -13,9 +13,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from nirs4all_core.methods import UnsupportedRecipe
-from nirs4all_io import dataset_item, row_names
+from nirs4all_io import dataset_item
 
 from nirs4all.data.inputs import array_rows, read_dataset
+
+from .core_run import origin_of, sample_names
 
 #: The options that the recipe language has under the same name.
 SEARCH = ("engine", "sampler", "pruner", "seed", "metric", "coverage", "direction", "n_trials", "phases", "force_params", "space", "storage", "study_name", "resume")
@@ -46,9 +48,7 @@ class Tuning:
 
     def rows_beside(self, item: Mapping[str, Any]) -> dict[str, Any]:
         """The records of `score_data` and `calibration_data`, for a run on the dataset `item`."""
-        targets = item["dataset"]["dataset"]["y"]
-        as_written = targets is None or not targets["dtype"].startswith("float")
-        return {part: _record(f"tuning.{part}", rows, as_written) for part, rows in self._beside.items()}
+        return {part: _record(f"tuning.{part}", rows, item["dataset"]["dataset"]) for part, rows in self._beside.items()}
 
     @property
     def follow(self) -> Callable[[dict[str, Any]], None] | None:
@@ -76,23 +76,27 @@ def searched_steps(steps: list[Any]) -> list[Any]:
     return [step for step in steps if not (isinstance(step, Mapping) and any(step.get(key, "") in skipped for key in ("step", "transform")))]
 
 
-def _record(place: str, data: Any, as_written: bool) -> dict[str, Any]:
+def _record(place: str, data: Any, trained: Mapping[str, Any]) -> dict[str, Any]:
     """The rows of an option as a record, from arrays or from some rows of a dataset. The models decide the task.
-    The targets are numbers when those of the training are, or `as_written`."""
+    The targets are numbers when those of the dataset `trained` are. Rows of a dataset say which ones they are, and Core compares them."""
+    as_written = trained["y"] is None or not trained["y"]["dtype"].startswith("float")
     if isinstance(data, (tuple, list)):
         data = dict(zip(ROWS, data, strict=False)) if 2 <= len(data) <= len(ROWS) else {}
     if not (isinstance(data, Mapping) and ("X" in data or "selector" in data)):
         raise ValueError(f"`{place}` takes arrays, as `(X, y)` or a mapping with `X` and `y`, or `{{'dataset': ..., 'selector': ...}}`.")
-    sources = None
+    sources, origin = None, {}
     if "dataset" in data:
         _known(data, SELECTION, place)
         dataset, selector = read_dataset(data["dataset"]), dict(data["selector"])
         columns, declared, measured = data.get("metadata_columns") or [], dataset.declared()[0], {"include_augmented": False}
-        sources, (names, named) = declared["sources"], row_names(declared)
-        own = dict(zip(dataset.index_column("sample"), names, strict=False))  # A copy has no name here.
+        sources, own = declared["sources"], sample_names(dataset)
+        chosen = [own[sample] for sample in dataset.index_column("sample", selector) if sample in own]  # A copy has no name here.
+        origin = origin_of(dataset, chosen)
+        if any(data.get(name) is not None for name in ("sample_ids", "sample_id_column")):
+            origin["numbered_rows"] = False
         data = {
             "X": dataset.x(selector, concat_source=False, **measured), "y": dataset.y({**selector, "y": "raw" if as_written or dataset.is_classification else "numeric"}, **measured),
-            **({"sample_ids": [own[sample] for sample in dataset.index_column("sample", selector) if sample in own]} if named else {}),
+            "sample_ids": chosen,
             **{name: dataset.metadata_column(data[column], selector, **measured) for name, column in (("sample_ids", "sample_id_column"), ("groups", "group_column")) if data.get(column) is not None},
             **({"metadata": dataset.metadata(selector, columns=[columns] if isinstance(columns, str) else list(columns), **measured)} if columns else {}),
             **{name: data[name] for name in ("sample_ids", "groups", "metadata") if data.get(name) is not None},
@@ -111,5 +115,4 @@ def _record(place: str, data: Any, as_written: bool) -> dict[str, Any]:
     rows, matrices = array_rows(data["X"] if several else np.asarray(data["X"], dtype=float), targets, name="dataset", **given)
     if sources is not None:  # The trained model checks the bands of new rows.
         rows["sources"] = [{**source, "shape": matrix.shape} for source, matrix in zip(sources, matrices, strict=True)]
-    record: dict[str, Any] = dataset_item(rows, matrices)["dataset"]
-    return record
+    return {**dataset_item(rows, matrices)["dataset"], **origin}
