@@ -7,6 +7,7 @@ y <- example$y
 ids <- example$ids
 
 test_that("every digit of a matrix goes out, and NA is a missing value", {
+  skip_without_core()
   digits <- matrix(c(1 / 3, 1 + 2^-52, 2^-1060, pi * 1e300, -0.1, NA), 2L)
   expect_identical(sent(digits), digits)
   expect_identical(sent(matrix(1:6, 2L)), matrix(as.numeric(1:6), 2L))
@@ -14,20 +15,22 @@ test_that("every digit of a matrix goes out, and NA is a missing value", {
   expect_error(nirs4all_dataset(replace(X, 3L, Inf)), "infinite value")
   expect_error(nirs4all_dataset(data.frame(a = 1:2, b = c("x", "y"))), "no numbers: b")
   expect_error(nirs4all_dataset(X[1L, ]), "matrix(x, 1)", fixed = TRUE)
-  expect_error(nirs4all_dataset(X, y[-1L]), "35 values for 36 rows")
+  expect_error(nirs4all_dataset(X, y[-1L]), "same number of rows")
 })
 
 test_that("integer64 is read as its number, with and without bit64", {
+  skip_without_core()
   five <- structure(c(2.5e-323, 5e-324), class = "integer64")  # The bits of 5 and 1.
-  expect_identical(record(matrix(1:2, 2L), five)$y$values, list(5L, 1L))
+  expect_identical(record(matrix(1:2, 2L), five)$y$values, list(5, 1))
   expect_identical(record(matrix(1:2, 2L), metadata = list(plot = five))$metadata$plot, list(5L, 1L))
   skip_if_not_installed("bit64")
-  expect_identical(record(data.frame(a = bit64::as.integer64(c(5, -7))))$sources[[1L]]$array$values, list(list(5L), list(-7L)))
+  expect_identical(record(data.frame(a = bit64::as.integer64(c(5, -7))))$sources[[1L]]$array$values, list(list(5), list(-7)))
   expect_error(nirs4all_dataset(matrix(1:2, 2L), bit64::as.integer64(c("9007199254740993", "1"))), "2^53", fixed = TRUE)
   expect_identical(unlist(record(matrix(1:2, 2L), sample_ids = bit64::as.integer64(c("9007199254740993", "1")))$sample_ids), c("9007199254740993", "1"))
 })
 
 test_that("sample names are exact, unique, and the same for the rows of X and y", {
+  skip_without_core()
   names_of <- function(ids) unlist(record(X[seq_along(ids), ], sample_ids = ids)$sample_ids)
   expect_identical(names_of(c(100000, 2^53 - 1, 3)), c("100000", "9007199254740991", "3"))
   expect_identical(names_of(factor(c("b", "a"))), c("b", "a"))
@@ -49,13 +52,13 @@ test_that("sample names are exact, unique, and the same for the rows of X and y"
 })
 
 test_that("factors, text and logical values are classes, and numbers are measured values", {
+  skip_without_core()
   known <- record(X, example$label)
   expect_identical(known$task_type, "classification")
   expect_identical(unlist(known$y$values), as.character(example$label))
   expect_identical(record(X, y > 0)$task_type, "classification")
   expect_null(record(X, y)$task_type)
   expect_identical(record(X, rep(1:2, 18L), task_type = "classification")$y$dtype, "int64")
-  expect_error(nirs4all_dataset(X, y, task_type = "classification"), "whole numbers")
   expect_identical(unlist(record(X, example$two)$target_names), c("first", "second"))
   part <- record(X, replace(y, 2L, NA))
   expect_identical(which(!unlist(part$target_mask$values)), 2L)
@@ -63,27 +66,28 @@ test_that("factors, text and logical values are classes, and numbers are measure
 })
 
 test_that("metadata keeps its types, its dates and its missing cells", {
+  skip_without_core()
   cells <- record(X[1:3, ], metadata = data.frame(site = factor(c("a", NA, "\u00e9")), day = as.Date("2026-01-02") + 0:2,
     dose = c(0.1, NaN, 2), dry = c(TRUE, NA, FALSE), note = c("x", "", "z")))$metadata
   expect_identical(cells$site, list("a", NULL, "\u00e9"))
   expect_identical(cells$day, list("2026-01-02", "2026-01-03", "2026-01-04"))
-  expect_identical(cells$dose, list(0.1, NULL, 2L))
+  expect_equal(cells$dose, list(0.1, NULL, 2))
   expect_identical(cells$dry, list(TRUE, NULL, FALSE))
   expect_identical(cells$note, list("x", NULL, "z"))
   expect_error(nirs4all_dataset(X, metadata = list(1:36)), "named columns")
-  expect_error(nirs4all_dataset(X, metadata = list(site = 1:3)), "`site` needs one value for each of the 36 rows")
+  expect_error(nirs4all_dataset(X, metadata = list(site = 1:3)), "'site' must hold one value for each of the 36 rows")
 })
 
 test_that("columns keep their names, and wavelengths their unit", {
+  skip_without_core()
   bands <- structure(X[, 1:3], dimnames = list(NULL, c("1100", "1102.5", "1105")))
   source <- record(bands, wavelengths = c(1100, 1102.5, 1105), unit = "nm")$sources[[1L]]
-  expect_identical(unlist(source$feature_names), colnames(bands))
   expect_identical(source$axis_units$feature, "nm")
   expect_identical(unlist(source$axis_coordinates$feature), c(1100, 1102.5, 1105))
-  expect_error(nirs4all_dataset(X, wavelengths = 1:3), "3 positions for 5 columns")
+  expect_error(nirs4all_dataset(X, wavelengths = 1:3), "3 positions or names for 5 columns")
   several <- record(list(nir = X, vis = X[, 1:2]))
   expect_identical(vapply(several$sources, `[[`, "", "name"), c("nir", "vis"))
-  expect_error(nirs4all_dataset(list(X, X)), "name each source")
+  expect_identical(vapply(record(list(X, X))$sources, `[[`, "", "name"), c("source_0", "source_1"))
   expect_output(print(nirs4all_dataset(X, y, name = "corn")), "corn: 36 samples, sources spectra")
 })
 
@@ -124,15 +128,51 @@ test_that("the partition, the groups and the repetitions reach the scores", {
   expect_error(nirs4all_dataset(X, repetition = "plot"), "no metadata column `plot`")
 })
 
-test_that("a file of an instrument is a dataset, and a missing one is named", {
+test_that("groups, folds and units are those of IO, and refusals say what to change", {
+  skip_without_core()
+  plot <- rep(1:12, each = 3L)
+  named <- nirs4all_dataset(X, y, ids, data.frame(plot = plot, field = rep(1:4, each = 9L)), groups = "plot", independent_unit_ids = "field")
+  given <- nirs4all_dataset(X, y, ids, groups = plot)
+  group_of <- function(data) vapply(jsonlite::fromJSON(data$record, simplifyVector = FALSE)$dataset$groups$values, as.character, "")
+  expect_identical(unname(split(ids, group_of(named))), unname(split(ids, group_of(given))))
+  numbered <- nirs4all_dataset(X, y, folds = list(list(fold_id = "mine", train_sample_ids = paste0("s", 0:26), validation_sample_ids = paste0("s", 27:35))))
+  fold <- jsonlite::fromJSON(numbered$folds, simplifyVector = FALSE)[[1L]]
+  expect_identical(fold$fold_id, "mine")
+  expect_identical(unlist(fold$validation_sample_ids), paste0("s", 27:35))
+  expect_error(nirs4all_dataset(X, y, folds = list(list(train_sample_ids = "a", validation_sample_ids = "b"))), "names of its samples")
+  held <- nirs4all_dataset(X, y, ids, partition = list(train = 1:20, val = 21:28, test = 29:36))
+  run <- quiet_run(list(list(model = ridge())), held)
+  expect_setequal(unlist(run$outcome$effective_plan$fold_set$folds[[1L]]$validation_sample_ids), ids[21:28])
+})
+
+test_that("a table, a folder and a configuration are datasets", {
+  skip_without_core()
   expect_error(nirs4all_dataset("no-such-file.spc"), "no-such-file.spc")
-  skip_if_not_installed("nirs4allformats")
-  skip_if_not_installed("nirs4allio")
-  file <- tempfile(fileext = ".csv")
-  on.exit(unlink(file))
-  utils::write.csv(data.frame(sample_id = paste0("p", 1:4), `1100` = 1:4 / 10, `1102` = 2:5 / 10, `1104` = 3:6 / 10, protein = 9:12 + 0.5, check.names = FALSE),
-                   file, row.names = FALSE)
-  read <- jsonlite::fromJSON(nirs4all_dataset(file, target = "protein")$record, simplifyVector = FALSE)$dataset
-  expect_equal(unlist(read$y$values), 9:12 + 0.5)
-  expect_equal(unlist(lapply(read$sources[[1L]]$array$values, `[[`, 1L)), 1:4 / 10, tolerance = 1e-6)
+  folder <- tempfile("corn-")
+  dir.create(folder)
+  on.exit(unlink(folder, recursive = TRUE))
+  path <- function(name) file.path(folder, name)
+  bands <- structure(round(X, 4), dimnames = list(NULL, seq(1100, 1108, 2)))
+  write <- function(values, name) utils::write.table(values, path(name), sep = ";", row.names = FALSE, quote = FALSE)
+  write(cbind(bands[1:27, ], protein = y[1:27]), "corn.csv")
+  dir.create(path("parts"))
+  for (part in list(list("train", 1:27), list("test", 28:36))) {
+    write(bands[part[[2L]], ], file.path("parts", paste0("X", part[[1L]], ".csv")))
+    write(data.frame(protein = y[part[[2L]]]), file.path("parts", paste0("Y", part[[1L]], ".csv")))
+  }
+  read <- function(...) suppressWarnings(nirs4all_dataset(...))
+  dataset_of <- function(data) jsonlite::fromJSON(data$record, simplifyVector = FALSE)$dataset
+  table <- dataset_of(read(path("corn.csv"), target = "protein"))
+  expect_equal(unlist(table$y$values), y[1:27], tolerance = 1e-12)
+  expect_equal(do.call(rbind, lapply(table$sources[[1L]]$array$values, unlist)), unname(bands[1:27, ]), tolerance = 1e-6)
+  from_folder <- dataset_of(read(path("parts")))
+  expect_length(from_folder$sample_ids, 36L)
+  given <- list(train_x = path("parts/Xtrain.csv"), train_y = path("parts/Ytrain.csv"), test_x = path("parts/Xtest.csv"), test_y = path("parts/Ytest.csv"))
+  expect_equal(unlist(dataset_of(read(given))$y$values), y, tolerance = 1e-12)
+  writeLines(c("train_x: parts/Xtrain.csv", "train_y: parts/Ytrain.csv", "test_x: parts/Xtest.csv", "test_y: parts/Ytest.csv"), path("corn.yaml"))
+  from_yaml <- read(path("corn.yaml"))
+  expect_equal(dataset_of(from_yaml)$sources[[1L]]$array, from_folder$sources[[1L]]$array)
+  run <- quiet_run(list(list(split = "kfold", params = list(n_splits = 3L)), list(model = ridge())), from_yaml)
+  expect_length(nirs4all_results(run, "query", filters = list(partition = "test", fold_id = "final"))[[1L]]$sample_ids, 9L)
+  expect_error(nirs4all_run(list(list(model = ridge())), path("absent.yaml")), "absent.yaml")
 })

@@ -32,7 +32,8 @@
 .nirs4all_read_text <- function(path) paste(readLines(path, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
 
 # `record` is the text of the request, or a list. The answer keeps its exact text. With `file`, Core writes this file.
-.nirs4all_call <- function(command, options = list(), record = NULL, file = NULL) {
+# `follow` has functions that receive the tasks and the trials of a run while it goes on.
+.nirs4all_call <- function(command, options = list(), record = NULL, file = NULL, follow = NULL) {
   cli <- .nirs4all_cli()
   directory <- tempfile("nirs4all-")
   dir.create(directory)
@@ -47,9 +48,15 @@
   options <- options[!vapply(options, is.null, logical(1))]
   for (name in names(options))
     args <- c(args, paste0("--", gsub("_", "-", name, fixed = TRUE)), as.character(options[[name]]))
-  log <- file.path(directory, "log")
-  status <- .nirs4all_with_own_r(system2(cli, shQuote(args), stdout = FALSE, stderr = log))
-  said <- .nirs4all_short(readLines(log, warn = FALSE, encoding = "UTF-8"))
+  if (length(follow)) {
+    done <- .nirs4all_with_own_r(.nirs4all_follow(cli, args, follow, file.path(directory, "stop")))
+    status <- done$status
+    said <- .nirs4all_short(done$said)
+  } else {
+    log <- file.path(directory, "log")
+    status <- .nirs4all_with_own_r(system2(cli, shQuote(args), stdout = FALSE, stderr = log))
+    said <- .nirs4all_short(readLines(log, warn = FALSE, encoding = "UTF-8"))
+  }
   if (!identical(status, 0L) || !file.exists(output))
     stop(sub("^Core archive refusal: ", "", paste(said, collapse = "\n")), call. = FALSE)
   if (length(said)) warning(paste(said, collapse = "\n"), call. = FALSE)
@@ -57,6 +64,38 @@
   text <- .nirs4all_read_text(output)
   if (!grepl("^\\s*[[{\"0-9tfn-]", text) || !jsonlite::validate(text)) return(text)
   .nirs4all_with_text(.nirs4all_decode(text), text)
+}
+
+# Run Core and give each finished task to `follow$task` and the trials to `follow$trials`. An error of these
+# functions stops the run, and so does FALSE from `follow$trials`.
+.nirs4all_follow <- function(cli, args, follow, stop_file) {
+  options <- c(if (!is.null(follow$task)) c("--progress", "stderr"), if (!is.null(follow$trials)) c("--trials", "stderr"), "--stop", stop_file)
+  windows <- .Platform$OS.type == "windows"
+  call <- paste(c(shQuote(c(cli, args, options)), "2>&1", if (windows) ">NUL" else ">/dev/null"), collapse = " ")
+  # `cmd.exe` removes the first and the last quote of a line.
+  lines <- pipe(if (windows) paste0("\"", call, "\"") else call, open = "r", encoding = "UTF-8")
+  said <- character()
+  failure <- NULL
+  finished <- FALSE
+  on.exit(if (!finished) {
+    file.create(stop_file)
+    close(lines)
+  })
+  while (length(line <- readLines(lines, 1L, warn = FALSE))) {
+    word <- sub(" .*", "", line)
+    if (!word %in% c("nirs4all-task", "nirs4all-trials")) {
+      said <- c(said, line)
+      next
+    }
+    if (file.exists(stop_file)) next
+    told <- .nirs4all_decode(substring(line, nchar(word) + 2L))
+    answer <- tryCatch(if (word == "nirs4all-task") follow$task(told) else follow$trials(told), error = function(error) failure <<- error)
+    if (!is.null(failure) || word == "nirs4all-trials" && isFALSE(answer)) file.create(stop_file)
+  }
+  finished <- TRUE
+  status <- close(lines)
+  if (!is.null(failure)) stop(failure)
+  list(status = if (is.null(status)) 0L else as.integer(status), said = said)
 }
 
 # A message that shows the parameters of a step has the bytes of an R object there, which hide the reason.
@@ -74,7 +113,12 @@
 
 .nirs4all_run_id <- function(what) paste0("run:r:", what, ":", basename(tempfile()))
 
-.nirs4all_full_path <- function(path) if (!is.null(path)) normalizePath(path, mustWork = FALSE)
+.nirs4all_full_path <- function(path) {
+  if (is.null(path)) return(NULL)
+  # A relative path that is not there yet stays relative in normalizePath().
+  path <- normalizePath(path, mustWork = FALSE)
+  ifelse(grepl("^(/|~|[A-Za-z]:|\\\\)", path), path, file.path(getwd(), path))
+}
 
 #' Run a command of Core
 #'

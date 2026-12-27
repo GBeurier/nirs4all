@@ -17,8 +17,7 @@ BugReports: https://github.com/GBeurier/nirs4all-r/issues
 Depends: R (>= 4.1)
 Imports: digest, jsonlite, stats, tools, utils
 Suggests: bit64, glmnet, hardhat, mixOmics, mlr3, n4m (>= 1.11.0),
-    nirs4allformats (>= 0.6.0), nirs4allio (>= 0.8.0), parsnip, pls, processx,
-    prospectr, ranger, recipes, rpart, testthat (>= 3.0.0), torch, xgboost
+    parsnip, pls, processx, prospectr, ranger, recipes, rpart, testthat (>= 3.0.0), torch, xgboost
 Config/testthat/edition: 3
 Additional_repositories: https://gbeurier.r-universe.dev
 Encoding: UTF-8

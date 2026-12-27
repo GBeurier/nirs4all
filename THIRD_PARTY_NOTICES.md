@@ -19,7 +19,7 @@ rpart 4.1.24, testthat 3.3.2, torch 0.17.0, xgboost 3.2.1.1).
 | `digest` | Imports | GPL (>= 2) |
 | `jsonlite` | Imports | MIT + file LICENSE |
 | `stats`, `tools`, `utils` | Imports (base R) | Part of R: GPL-2 \| GPL-3 |
-| `n4m`, `nirs4allformats`, `nirs4allio` | Suggests (nirs4all ecosystem) | Project license `CECILL-2.1 OR AGPL-3.0-or-later` |
+| `n4m` | Suggests (nirs4all ecosystem) | Project license `CECILL-2.1 OR AGPL-3.0-or-later` |
 | `bit64` | Suggests | GPL-2 \| GPL-3 |
 | `glmnet` | Suggests | GPL-2 |
 | `hardhat` | Suggests | MIT + file LICENSE |

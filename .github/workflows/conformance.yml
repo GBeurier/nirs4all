@@ -69,8 +69,6 @@ jobs:
           extra-packages: |
             any::testthat
             any::processx
-            any::nirs4allformats
-            any::nirs4allio
       - name: Install Methods for R on that library, then this package
         run: |
           export N4M_INCLUDE_DIR="$RUNNER_TEMP/n4m/src/vendor/cpp/include" N4M_GENERATED_DIR="$RUNNER_TEMP/n4m/src/vendor/generated"
