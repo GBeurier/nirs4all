@@ -624,6 +624,10 @@ class SpectroDataset:
 
     # What a run reads
 
+    def source_name(self, index: int) -> str | None:
+        """The name of a source, from `source_ids`. New rows find their source by it. A subclass can give the names itself."""
+        return self.source_ids[index] if len(self.source_ids) == len(self._x) else None
+
     @property
     def settings(self) -> dict[str, Any]:
         """The declared `task_type`, `repetition` and `aggregate`. IO completes the last two by each other."""
@@ -633,7 +637,7 @@ class SpectroDataset:
 
     def declared(self) -> Rows:
         """What the user declared about the rows, as `nirs4all_io.dataset_item` reads it, and the matrix of each source."""
-        names = self.source_ids if len(self.source_ids) == len(self._x) else [None] * len(self._x)
+        names = [self.source_name(index) for index in range(len(self._x))]
         return {
             "name": self.name,
             "sources": [nio.source_rows(x, name=name, headers=headers, unit=unit) for x, name, headers, unit in zip(self._x, names, self._headers, self._units, strict=True)],

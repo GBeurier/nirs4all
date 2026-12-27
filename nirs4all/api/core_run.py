@@ -138,6 +138,8 @@ def _as_written(pipeline: Any, named: bool) -> Any:
     """A recipe as its author wrote it, for Core: the content of a file or of a text, and the steps of a scikit-learn `Pipeline`, `named` or not."""
     if isinstance(pipeline, (str, Path)):
         return load_pipeline_definition(pipeline).source
+    if isinstance(pipeline, np.ndarray):
+        return pipeline.tolist()
     if isinstance(pipeline, Pipeline):
         return [(name, step) if named else step for name, step in pipeline.steps]
     return pipeline if isinstance(pipeline, (list, tuple, Mapping)) else [pipeline]

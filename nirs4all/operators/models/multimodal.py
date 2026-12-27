@@ -146,9 +146,9 @@ class _Multimodal(BaseEstimator):
 
     def _blocks(self, X: Any) -> dict[str, np.ndarray]:
         blocks = dict(X) if isinstance(X, Mapping) else {next(iter(self.transformers)): X} if len(self.transformers) == 1 else {}
-        if set(blocks) != set(self.transformers):
-            raise ValueError(f"The dataset has the sources {sorted(blocks)}, and `transformers` names {sorted(self.transformers)}: name each source of the dataset once.")
-        return {name: np.asarray(block) for name, block in blocks.items()}
+        if absent := [name for name in self.transformers if name not in blocks]:
+            raise ValueError(f"`transformers` names the source {absent[0]!r}, and the dataset has {sorted(blocks)}.")
+        return {name: np.asarray(blocks[name]) for name in self.transformers}
 
     def _present(self, name: str, blocks: Mapping[str, np.ndarray], masks: Mapping[str, np.ndarray] | None) -> np.ndarray:
         rows = np.ones(len(blocks[name]), dtype=bool) if masks is None or name not in masks else np.asarray(masks[name], dtype=bool)
@@ -179,7 +179,8 @@ class MultimodalRegressor(RegressorMixin, _Multimodal):
     """A transform for each source, then one model on their columns.
 
     Args:
-        transformers: The transform of each source by its name. `None` or `"passthrough"` keeps the source as it is.
+        transformers: The transform of each source by its name. `None` or `"passthrough"` keeps the source as it is. The model does not
+            read a source of the dataset without a name here.
         model: The model.
         fusion: `"early"` puts the columns side by side for the model. `"intermediate"` gives the model a list of blocks, as `MBPLS` reads.
         source_weights: What multiplies the columns of a source, 1 by default. 0 leaves the source out.
