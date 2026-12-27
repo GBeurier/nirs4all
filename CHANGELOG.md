@@ -4,11 +4,11 @@
 
 - **A run needs the rows of the sources that its recipe reads, and no others.** A row that another source lacks stopped the
   fit. An operator of a host that takes its sources apart can name them in `reads_sources`: its model then predicts
-  from these sources alone. `auto_transfer_preproc` compares these sources and no others, and a source of series that
-  nothing reads needs no summary.
+  from these sources alone, also after a search, whose sources are those that any of its models reads. `auto_transfer_preproc`
+  compares these sources and no others, and a source of series that nothing reads needs no summary: none is computed.
 - **`scoring_targets` cuts new measured values into the classes of the training**, for the score of a model that cuts its
   target: `nirs4all_scoring_targets` in R, `scoringTargets` in JavaScript and Octave. A missing or a masked value has no class.
-  Every row needs one value for each predicted target.
+  Every row needs one value for each predicted target, and a list inside a value is refused.
 - **The answer of a prediction says which rows it has in `row_identity`**: the identity of their dataset and the names that nobody
   gave. The hosts give it back to a calibration, which then refuses its own rows without names, and takes new rows without
   names for no declared `s0`, `s1`. `rows` of `conformal-predictions` has this member.

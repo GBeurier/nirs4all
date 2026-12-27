@@ -1766,6 +1766,13 @@ fn a_source_that_nothing_reads_can_be_absent() {
     let choice = |record: &Value| {
         record["package"]["template"]["campaign"]["metadata"]["transfer_choice"].clone()
     };
+    // A search reads what its trials read, whatever the written model reads.
+    let tuned = |space: &Value| {
+        let options = json!({"n_trials": 2, "sampler": "random", "seed": 1, "model_params": space});
+        json!({"model": reads(json!(["swir"])), "finetune_params": options})
+    };
+    let slopes = json!({"slope": ["float", 0.5, 2.0]});
+    let both = json!({"slope": [1, 2], "reads": [["swir"]]});
     let mut alone = complete.clone();
     alone["dataset"]["sources"].as_array_mut().unwrap().pop();
     for (steps, on_one) in [
@@ -1776,6 +1783,8 @@ fn a_source_that_nothing_reads_can_be_absent() {
         (json!([ask, swir, ridge()]), json!([ask, ridge()])),
         (json!([ask, read]), json!([ask, read])),
         (json!([views, ask, read]), json!([views, ask, read])),
+        (json!([ask, tuned(&slopes)]), json!([ask, tuned(&slopes)])),
+        (json!([ask, tuned(&both)]), json!([ask, tuned(&both)])),
     ] {
         let model = run(steps.clone(), &some).unwrap_or_else(|e| panic!("{steps}: {e}"));
         let expected = run(on_one, &alone).unwrap();
@@ -1787,12 +1796,23 @@ fn a_source_that_nothing_reads_can_be_absent() {
     }
     let spxy = json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 2}}});
     let low = json!({"exclude": {"class": "toy:lib.Low"}});
+    let mut final_model = tuned(&slopes);
+    final_model["refit_params"] = json!({"reads": ["swir", "nir"]});
     for steps in [
         json!([ridge()]),
         json!([ask, ridge()]),
         json!([{"model": reads(json!([]))}]),
         json!([{"model": reads(json!(["nir"]))}]),
         json!([{"_or_": [read, {"model": reads(json!(["nir"]))}]}]),
+        // One of the trials can read the other source, or every one, or nobody knows.
+        json!([tuned(&json!({"reads": [["swir"], ["nir"]]}))]),
+        json!([tuned(&json!({"reads": [["swir"], []]}))]),
+        json!([tuned(&json!({"slope": [1, "steep"]}))]),
+        json!([tuned(
+            &json!({"slope": {"type": "sorted_tuple", "length": 2, "low": 0, "high": 1}})
+        )]),
+        json!([final_model]),
+        json!([{"_grid_": {"reads": [["swir"], ["nir"]]}, "model": "toy:lib.Fusion"}]),
         // A step that joins the sources leaves none of them alone.
         json!([{"merge": {"sources": "concat"}}, {"class": SCALE}, read]),
         // The folds or the training rows come from the spectra of both.
