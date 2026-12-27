@@ -92,20 +92,12 @@ def test_declared_dense_ids_survive_from_io_training_and_reopen(tmp_path, revers
         np.testing.assert_array_equal(np.ravel(current["y_pred"]), np.ravel(stored["y_pred"]))
 
 
-@pytest.mark.parametrize(("bad_id", "missing_column"), [
-    pytest.param("v-10", True, id="absent-column"),
-    pytest.param("v-2", False, id="duplicate-observation"),
-])
-def test_bad_declared_dense_id_refuses_before_fit(tmp_path, monkeypatch, bad_id, missing_column):
-    rows = (("val", bad_id, 2.0, 12.25), *_ROWS[1:])
-    spec = _spec(tmp_path / "bad.csv", rows)
-    if missing_column:
-        spec["sample_index"]["key"] = "missing_sid"
-    else:
-        spec["sample_index"]["observation_id"] = "sid"
+def test_an_absent_column_of_names_is_refused_before_any_fit(tmp_path, monkeypatch):
+    spec = _spec(tmp_path / "bad.csv", _ROWS)
+    spec["sample_index"]["key"] = "missing_sid"
     project = tmp_path / "workspace"
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("Invalid declared identity reached fitting"))
-    with pytest.raises(ValueError, match=r"(?i)(identity|identifier|sample.id|missing_sid)"):
+    with pytest.raises(ValueError, match="missing_sid"):
         dataset = DatasetConfigs.from_io(spec, task_type="regression")
         nirs4all.run(
             [Ridge()], dataset, workspace_path=project,

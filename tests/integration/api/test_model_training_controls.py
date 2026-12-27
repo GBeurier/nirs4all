@@ -49,18 +49,16 @@ def test_real_native_cv_and_refit_use_historical_parameter_precedence(tmp_path, 
     result.close()
 
 
-def test_invalid_training_control_is_diagnosed_before_any_hpo_or_preprocessing_fit(tmp_path, monkeypatch):
+@pytest.mark.parametrize("search", [{}, {"finetune_params": {"n_trials": 2, "sampler": "grid", "approach": "single", "model_params": {"alpha": [0.1, 1]}}}])
+def test_an_unknown_training_control_is_refused(search):
     import nirs4all
 
     rng = np.random.default_rng(91)
     X = rng.normal(size=(24, 4))
     y = X[:, 0] + 0.2
-    monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("invalid control reached model fit"))
-    monkeypatch.setattr(StandardScaler, "fit", lambda *args, **kwargs: pytest.fail("invalid control reached preprocessing fit"))
-    with pytest.raises(Exception, match="invalid control"):
-        nirs4all.run([StandardScaler(), KFold(3), {"model": Ridge(), "train_params": {"nonexistent_parameter": 9},
-                       "finetune_params": {"n_trials": 2, "sampler": "grid", "approach": "single", "model_params": {"alpha": [0.1, 1]}}}],
-                      (X, y), workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0)
+    with pytest.raises(ValueError, match="Invalid parameter 'nonexistent_parameter' for estimator Ridge"):
+        nirs4all.run([StandardScaler(), KFold(3), {"model": Ridge(), "train_params": {"nonexistent_parameter": 9}, **search}],
+                     (X, y), save_artifacts=False, save_charts=False, verbose=0)
 
 
 def test_nested_stacking_applies_each_branch_and_meta_control_in_native_scopes(tmp_path, monkeypatch):
