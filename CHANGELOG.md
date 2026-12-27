@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+- A chart step and `chart()` accept a `renderer`, a host name or a Python function that returns a matplotlib figure or file content.
 - A model file from an earlier version is refused, so train again or predict with the version that wrote it.
 
 ### Numbers and rows that are checked

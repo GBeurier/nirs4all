@@ -43,7 +43,7 @@ figure.savefig("chart.pdf")
 drawn.description           # The numbers, axes, units and colours, as a dictionary
 ```
 
-A notebook shows the picture of Core when a cell ends with `drawn`.
+A notebook shows the picture when a cell ends with `drawn`. `drawn.figure()` explicitly requests the built-in matplotlib view.
 
 ## Choose what is shown
 
@@ -173,7 +173,39 @@ step in the recipe: {doc}`in_pipeline_charts`.
 
 ## Your own chart
 
-`result.filter()` gives the rows of the run, for any library:
+Give `renderer` a function of one chart description. Core computes the numbers and calls the
+function when you ask for a picture. For example, draw the lines of the first series with matplotlib:
+
+```python
+from matplotlib.figure import Figure
+from nirs4all.visualization import chart
+
+def draw(description):
+    panel = description["panels"][0]
+    lines = panel["series"][0]
+    figure = Figure()
+    axes = figure.subplots()
+    for row in lines["y"]:
+        axes.plot(lines["x"], row)
+    axes.set(xlabel=panel["x"]["label"], title=f"{len(lines['y'])} spectra")
+    return figure
+
+picture = chart("spectra", dataset=dataset, renderer=draw)
+picture.save("spectra.pdf")
+```
+
+A chart step takes the same function, `{"chart_2d": {"renderer": draw}}`. For a recipe in a file,
+name the function, for example `"python:my_package.draw"`. You can also name an operator of another
+language, such as `"r:mypackage::draw"`, `"octave:my_draw"` or `"javascript:./draw.js#bars"`, with its
+[host program](https://github.com/GBeurier/nirs4all-core/blob/main/docs/host_programs.md).
+
+A function can also return a dictionary such as `{"format": "svg", "content": svg_text}`. The
+content is text or bytes, and the format is `svg`, `png`, `pdf` or `html`. It must match the file
+extension, `.svg()` or `.png()` that you ask for. Recipe pictures use the returned format, or PNG
+for a figure. If drawing fails, the warning names the renderer and the run keeps its results.
+Only draw descriptions from a trusted source.
+
+To work directly with the rows of the run, use `result.filter()`:
 
 ```python
 import pandas as pd

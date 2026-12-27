@@ -275,3 +275,47 @@ def test_a_chart_of_several_recipes_and_datasets_shows_them_all(tmp_path):
     assert found == pytest.approx(expected)
     titles = [panel["title"] for panel in chart("top_models", result, "high", k=5).description["panels"] if "|" in panel["title"]]
     assert list(dict.fromkeys(title.split(" ")[0] for title in titles)) == ["near", "far"]  # Two panels for each model.
+
+
+def test_a_chart_renderer_receives_the_lines_only_when_drawing(tmp_path):
+    dataset, _ = _dataset()
+    seen = []
+
+    def draw(description):
+        lines = description["panels"][0]["series"][0]["y"]
+        seen.append(len(lines))
+        figure = plt.Figure()
+        figure.subplots().set_title(f"{len(lines)} spectra")
+        return figure
+
+    picture = chart("spectra", dataset=dataset, renderer=draw)
+    assert not seen
+    assert "8 spectra" in picture.svg()
+    assert picture.png().startswith(b"\x89PNG")
+    assert picture.save(tmp_path / "spectra.pdf").read_bytes().startswith(b"%PDF")
+    steps = [{"chart_2d": {"renderer": draw}}, KFold(2), Ridge()]
+    result = nirs4all.run(steps, dataset, workspace_path=tmp_path, verbose=0)
+    assert seen == [8] * 4
+    assert next(tmp_path.glob("charts/*/01_chart_2d.png")).read_bytes().startswith(b"\x89PNG")
+    assert result.pipeline._record["charts"][0]["description"]["renderer"].startswith("python:")
+
+
+def test_a_failed_renderer_leaves_the_run(tmp_path):
+    dataset, _ = _dataset()
+
+    def broken(description):
+        raise ValueError("no colour")
+
+    with pytest.warns(UserWarning, match="broken.*no colour"):
+        result = nirs4all.run([{"chart_2d": {"renderer": broken}}, KFold(2), Ridge()], dataset, workspace_path=tmp_path, verbose=0)
+    assert result.pipeline is not None
+
+
+def test_a_notebook_shows_the_html_of_the_renderer(tmp_path):
+    def draw(chart):
+        label = chart["panels"][0]["x"]["label"]
+        return {"format": "html", "content": f"<p>{label}</p>"}
+
+    picture = chart("spectra", dataset=_dataset()[0], renderer=draw)
+    assert picture._repr_mimebundle_() == {"text/html": "<p>Wavelength</p>"}
+    assert picture.save(tmp_path / "plot.html").read_text() == "<p>Wavelength</p>"
