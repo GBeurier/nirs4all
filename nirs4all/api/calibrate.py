@@ -77,7 +77,7 @@ def calibrate(
             return _calibrated(
                 core.calibrate_pipeline, run if archive is None else model, data, host=PythonHost(), coverages=coverages, unit=unit,
                 group_by=names(group_by), multi_target_policy=multi_target_policy, small_sample_policy=small_sample_policy,
-                training_unit_ids=training_unit_ids, archive=archive)
+                training_unit_ids=training_unit_ids, archive=archive, same_names=isinstance(known_rows, LabelledRows))
     rows = labelled_rows(data, selector)
     points = predictor(model)(rows, rows.X)
     if points.y_proba is not None or points.class_names is not None or np.asarray(points.y_pred).dtype.kind not in "biuf":

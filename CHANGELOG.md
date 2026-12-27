@@ -116,6 +116,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `nirs4all.calibrate` recognises the training dataset of a model read from its `.n4a` file, when
   the samples have no names. It said that nobody could check.
 
+- An object in the parameters of a saved recipe refuses a key beside `class` and `params`, and `_range_`,
+  `_log_range_` and `_sample_` refuse a key that they do not read. These keys had no effect.
+
 ### More recipes in Core
 
 - `{"exclude": MetadataFilter(...)}` removes its rows before the folds, from the validation

@@ -403,8 +403,6 @@ def test_generate_oracle(artifacts_dir: Path) -> None:
         rmse = np.sqrt(np.mean((expected[winner] - targets[validation]) ** 2))
         np.testing.assert_allclose(result.cv_best_score, rmse, rtol=0, atol=PREDICTION_TOLERANCE)
         assert winner == oracle["selected"]["n_components"]
-        final = result.final
-        final_id = final["id"]
         exported = result.export(export_path)
         run_summary = {
             "status": "passed",
