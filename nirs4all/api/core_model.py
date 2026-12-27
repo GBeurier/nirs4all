@@ -65,7 +65,7 @@ def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
     scores = (answer.get("classification_probabilities") or [None])[0]
     return PredictResult(
         y_pred=values[:, 0] if values.ndim == 2 and values.shape[1] == 1 else values,
-        metadata={"target_names": block.get("target_names"), "row_identity": answer["row_identity"], **({"cut_points": answer["cut_points"]} if "cut_points" in answer else {})},
+        metadata={"target_names": block.get("target_names"), **({"row_identity": answer["row_identity"]} if named else {}), **({"cut_points": answer["cut_points"]} if "cut_points" in answer else {})},
         model_name=name_of(model) if isinstance(model, NativePipeline) else "",
         sample_ids=block["sample_ids"] if named else None,
         y_proba=np.asarray(scores["values"]) if scores else None,

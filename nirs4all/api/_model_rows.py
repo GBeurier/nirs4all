@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import cache
 from typing import Any
 
 import nirs4all_core as core
@@ -17,7 +18,7 @@ from nirs4all.data.inputs import array_rows, names_in_metadata, read_dataset
 
 from .core_model import core_model
 from .core_model import predict as predict_on_core
-from .core_run import in_text, record_of, sample_names
+from .core_run import in_text, origin_of, record_of, sample_names
 from .results import PredictResult
 
 
@@ -30,7 +31,6 @@ class LabelledRows:
     y: np.ndarray
     sample_ids: list[str]
     metadata: dict[str, list[Any]] = field(default_factory=dict)
-    spectro: SpectroDataset | None = None
     unit: str | None = None
     """The column that names the physical sample of each row, when the dataset declares repeated scans."""
     groups: str | None = None
@@ -39,6 +39,8 @@ class LabelledRows:
     """What the targets are, once a prediction of the model showed it."""
     named: bool = True
     """Whether the user gave the names of the rows."""
+    origin: Callable[[], dict[str, Any]] = dict
+    """What the record says about the dataset that the rows come from."""
 
     @property
     def X(self) -> np.ndarray:
@@ -64,7 +66,7 @@ class LabelledRows:
             names = [f"row{at}" for at in range(len(names))]
         declared, matrices = self.rows
         rows = {**declared, "sample_ids": names, "targets": target_columns(self.y), "metadata": metadata_columns(self.metadata), "groups": self.groups, "task_type": self.task}
-        return {**in_text(dataset_item(rows, matrices, targets_read=True)["dataset"]), "origin_ids": self.sample_ids}
+        return {**in_text(dataset_item(rows, matrices, targets_read=True)["dataset"]), "origin_ids": self.sample_ids, **self.origin()}
 
 
 def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed: str = "sample") -> LabelledRows:
@@ -88,10 +90,11 @@ def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed:
     blocks = data.x(chosen, concat_source=False, include_augmented=False)
     matrices = blocks if isinstance(blocks, list) else [blocks]
     sources = [{**source, "shape": matrix.shape} for source, matrix in zip(data.declared()[0]["sources"], matrices, strict=True)]
-    names = sample_names(data)
+    own = sample_names(data)
+    names = [own[sample] for sample in _samples(data, chosen)]
     frame = data.metadata(chosen, include_augmented=False)
     metadata = {name: frame[name].to_list() for name in frame.columns}
-    return LabelledRows(({"name": data.name, "sources": sources}, matrices), _column_of(y), [names[sample] for sample in _samples(data, chosen)], metadata, data, data.repetition, data.groups_column, named=row_names(data.declared()[0])[1])
+    return LabelledRows(({"name": data.name, "sources": sources}, matrices), _column_of(y), names, metadata, data.repetition, data.groups_column, named=row_names(data.declared()[0])[1], origin=cache(lambda: origin_of(data, names)))
 
 
 def _given_arrays(data: Any) -> dict[str, Any] | None:

@@ -642,6 +642,8 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | One targets file for both training and test rows | Give one file for each |
 | A key at the root of a recipe that nothing reads, such as `random_stat` | Correct its name (`random_state`), or remove it. 1.10 ignored it without a message |
 | `score_data` or `calibration_data` that a `selector` takes from the training dataset: the training rows scored their own model | Take rows of another dataset. The run stops, also when the rows have no names |
+| `score_data` or `calibration_data` with the spectra and the targets of the training dataset, as in `"score_data": {"X": X.copy(), "y": y.copy()}`: 1.10 gave a score, 0.0 for a nearest neighbour | Give rows that the model did not learn. The run stops, whatever names the copy has. The same spectra with other targets are another batch, and run |
+| The same rows of one dataset in `score_data` and in `calibration_data` | Choose them apart. The run stops, and says how many rows are in both |
 | `sample_ids` with a name for several rows, or not one name for each row, in `predict` | Give one name for each row. 1.10 ignored the names |
 | `scale_x` or `scale_y` in `roles.AOMPLS` or `roles.POPPLS`; `center_x` or `center_y` in the POP classes; all four in `roles.AOMOperatorPLSStack` | Remove it. It never had an effect |
 

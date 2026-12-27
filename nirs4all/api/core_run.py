@@ -20,7 +20,7 @@ import numpy as np
 from nirs4all_core import NativePipeline, RunResult, load_pipeline_definition, run_pipelines, training_columns
 from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
-from nirs4all_io import DataProvider, MultimodalDataset, class_labels, dataset_item, row_names, source_bands
+from nirs4all_io import DataProvider, MultimodalDataset, class_labels, dataset_item, parent_of_rows, row_names, source_bands
 from nirs4all_io.multimodal import RaggedSeriesSource
 from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
@@ -177,6 +177,11 @@ def _has_splitter(recipe: Any) -> bool:
 def sample_names(data: SpectroDataset) -> dict[Any, str]:
     """The name that a run gives to each sample id of `data`."""
     return dict(zip(data.index_column("sample"), row_names(data.declared()[0])[0], strict=False))
+
+
+def origin_of(data: SpectroDataset, names: list[str]) -> dict[str, Any]:
+    """What the record of the rows of `data` with these names says about where they come from."""
+    return {"parent": parent_of_rows(record_of(data), names), "numbered_rows": not row_names(data.declared()[0])[1]}
 
 
 def record_of(data: Any) -> dict[str, Any]:

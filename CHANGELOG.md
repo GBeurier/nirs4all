@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Rows without names that a `selector` takes from the training dataset stop a search too**, in `score_data` and
   `calibration_data`: they scored their own fit. Other names in `sample_id_column` or `sample_ids` do not hide them. Declared
   names `s0`, `s1` do not collide with training rows that nobody named.
+- **The same rows of one dataset cannot score and calibrate a search**, also without names. A second batch with the spectra of the
+  training rows and other targets scores a search again, and `sample_id_column` always gives its names to the model.
+- **`predict_calibrated` takes the names that you give after the prediction of a matrix as names**: real names such as `predict:1`
+  were read as numbers, so calibration rows had active intervals.
+- `calibrate` asks a transferred model for the selected rows alone. It predicted the whole dataset a second time.
 - **`predict_calibrated` refuses the calibration rows also when nobody named them**, and accepts new rows without names beside a
   calibration with declared names `s0`, `s1`. `prediction.metadata["row_identity"]` tells them apart.
 - **`predict` reads the names of a matrix in the metadata column `sample_id`**, as `run` does, and gives them back. A model that
