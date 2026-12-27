@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use dag_ml_core::{PortablePredictorPackage, TrainingInfluenceKind};
+use dag_ml_core::PortablePredictorPackage;
 use nirs4all_io_core::public_dataset as io;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -57,7 +57,7 @@ impl ModelCalibration {
             .sample_ids
             .iter()
             .chain(rows.origin_ids.iter().flatten());
-        let trained = training_samples(model, pipeline.package());
+        let trained = training_samples(pipeline.package());
         if let Some(known) = known_samples(trained, names, same) {
             let ids = options.training_ids.get_or_insert_with(BTreeSet::new);
             ids.extend(known);
@@ -148,20 +148,12 @@ pub fn conformal_pipeline(
 
 /// Samples that fitted the model, and those whose score selected it. DAG-ML records the
 /// selection of a single candidate too, which chose nothing.
-pub(crate) fn training_samples(
-    model: &Value,
-    package: &PortablePredictorPackage,
-) -> BTreeSet<String> {
-    let searches = model["results"]["manifest"]["run"]["searches"].as_array();
-    let searched = searches.is_some_and(|searches| !searches.is_empty());
-    let chosen = searched || package.effective_plan.variants.len() > 1;
-    let mut samples = BTreeSet::new();
-    let entries = package.training_influence.entries.iter();
-    for entry in entries.filter(|e| chosen || e.kind != TrainingInfluenceKind::HpoSelection) {
-        let ids = entry.physical_sample_ids.iter();
-        samples.extend(ids.chain(&entry.origin_sample_ids).map(ToString::to_string));
-    }
-    samples
+pub(crate) fn training_samples(package: &PortablePredictorPackage) -> BTreeSet<String> {
+    let samples = package.influences().flat_map(|entry| {
+        let samples = entry.physical_sample_ids.iter();
+        samples.chain(&entry.origin_sample_ids)
+    });
+    samples.map(ToString::to_string).collect()
 }
 
 /// The samples of `trained` that the `names` of other rows can be compared with, or `None` when

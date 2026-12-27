@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::n4a::{ArtifactKind, N4aManifest, N4aMember, N4aMemberBytes, N4aMemoryBudget};
+use crate::pipeline_uncertainty::training_samples;
 
 pub(crate) const CALIBRATION_MEMBER: &str = "conformal/calibration.json";
 
@@ -401,9 +402,8 @@ pub(crate) fn calibrate_container<C: N4aMemberBytes>(
     for proof in proofs {
         let (mut samples, mut groups) = (BTreeSet::new(), BTreeSet::new());
         if let Some(package) = proof.predictor_package() {
-            for entry in &package.training_influence.entries {
-                samples.extend(entry.physical_sample_ids.iter().map(ToString::to_string));
-                samples.extend(entry.origin_sample_ids.iter().map(ToString::to_string));
+            samples.extend(training_samples(package));
+            for entry in package.influences() {
                 groups.extend(entry.group_ids.iter().map(ToString::to_string));
             }
         }

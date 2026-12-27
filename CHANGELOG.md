@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+- The rows that validate a single candidate chose nothing: a calibration with the `.n4a` file of the model now accepts
+  them, as one with the run did.
 - **The JavaScript and MATLAB/Octave packages are thin forms of Core.** They have the functions of Python and
   R under the same names. They give the data to Core, and run your own models. In JavaScript the recipe now
   comes first, `run(recipe, data, options)`, columns and targets count from 0, and settings such as the

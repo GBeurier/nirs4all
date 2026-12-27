@@ -478,8 +478,8 @@ pub fn robustness_pipeline(
         Points::of(model, opened, dataset, &format!("{run_id}:{step}"))
     };
     // `same`: the rows are in the dataset that fitted the model.
-    let known = |model: &Value, pipeline: &FittedPipeline, rows: &Predicted, same: bool| {
-        let trained = training_samples(model, pipeline.package());
+    let known = |pipeline: &FittedPipeline, rows: &Predicted, same: bool| {
+        let trained = training_samples(pipeline.package());
         let names = rows.0.every_name(&rows.1);
         let same = same || request.same_names;
         let known = known_samples(trained, names.iter(), same).into_iter();
@@ -515,10 +515,10 @@ pub fn robustness_pipeline(
         .map(|dataset| predict(model, &mut opened, dataset, "calibration"))
         .transpose()?;
     let trained = rows.as_ref();
-    let trained = trained.and_then(|rows| known(model, &opened, rows, same(1, of_run)));
+    let trained = trained.and_then(|rows| known(&opened, rows, same(1, of_run)));
     let calibration = audit.calibrate(rows, trained.as_ref())?;
     let clean = predict(model, &mut opened, &audit.dataset, "reference")?;
-    let trained = known(model, &opened, &clean, same(0, of_run));
+    let trained = known(&opened, &clean, same(0, of_run));
     let reference = audit.read(&clean, calibration.as_ref(), trained.as_ref(), false)?;
     let mut results = Vec::new();
     for (at, scenario) in request.scenarios.iter().enumerate() {
@@ -554,14 +554,14 @@ pub fn robustness_pipeline(
         let own = match recalibrated {
             Some(_) => {
                 let rows = predict(model, opened, &changed[1], &format!("calibration:{at}"))?;
-                let trained = known(model, opened, &rows, same(1, learned));
+                let trained = known(opened, &rows, same(1, learned));
                 audit.calibrate(Some(rows), trained.as_ref())?
             }
             None => None,
         };
         let rows = predict(model, opened, &changed[0], &format!("scenario:{at}"))?;
         let shifted = own.is_none();
-        let trained = known(model, opened, &rows, same(0, learned));
+        let trained = known(opened, &rows, same(0, learned));
         let mut result = audit.read(
             &rows,
             own.as_ref().or(calibration.as_ref().filter(|_| !refit)),
