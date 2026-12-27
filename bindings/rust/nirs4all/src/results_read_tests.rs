@@ -126,7 +126,7 @@ fn average_row(model: &str, score: Option<f64>) -> Value {
         "dataset": "d", "config_name": model, "variant_id": model, "model_name": model,
         "partition": "val", "fold_id": "avg", "refit_context": "", "sample_ids": null,
         "y_true_shape": [2, 1], "y_pred_shape": [2, 1], "y_proba_shape": [],
-        "arrays_present": true, "val_score": score, "test_score": null, "train_score": null,
+        "arrays_present": true, "scored_rows": "the same two", "val_score": score, "test_score": null, "train_score": null,
         "scores": {"val": score.map_or(json!({}), |score| json!({"rmse": score}))},
         "metric": "rmse", "task_type": "regression", "target_width": 1, "target_names": ["y"]
     })
@@ -189,6 +189,7 @@ fn run_with_errors(recipe: &str, missing: usize, errors: &[f64]) -> Value {
     let squares = errors.iter().map(|error| error * error).sum::<f64>();
     let mut row = average_row(recipe, Some((squares / errors.len() as f64).sqrt()));
     row["sample_ids"] = ids.collect();
+    row["scored_rows"].take();
     row["score_links"] = json!({"val": {"purpose": "measurement", "report": {
         "producer_node": recipe, "producer_port": "oof", "partition": "validation",
         "fold_id": "avg", "variant_id": recipe, "level": "sample",
@@ -207,7 +208,8 @@ fn run_with_errors(recipe: &str, missing: usize, errors: &[f64]) -> Value {
     if missing > 0 {
         run["unpredicted_rows"] = json!(missing);
     }
-    json!({"manifest": {"run": run}, "score_set": {}, "predictions": [row, last]})
+    let manifest = json!({"score_links": "dag-ml.native-score-links.v1", "run": run});
+    json!({"manifest": manifest, "score_set": {}, "predictions": [row, last]})
 }
 
 /// The two last rows are hard, and the models of the groups do not predict them. On the six
@@ -255,6 +257,134 @@ fn runs_are_ranked_on_the_rows_that_all_of_them_predict() {
     assert!(
         refused.contains("read the results with their arrays"),
         "{refused}"
+    );
+}
+
+/// These runs as a workspace gives them without arrays.
+fn bare(runs: &Value) -> Value {
+    let bare = |run: &Value| {
+        let rows = results_view(run).unwrap().predictions.into_iter();
+        let rows = rows.map(|row| without_arrays(row).unwrap());
+        let mut run = run.clone();
+        run["predictions"] = rows.collect();
+        run
+    };
+    runs.as_array().unwrap().iter().map(bare).collect()
+}
+
+/// The names of the models in the order of a reader, with the notice of its first line.
+type Order = (Vec<String>, Option<String>);
+
+fn orders(runs: &Value) -> Vec<Result<Order, String>> {
+    let summary = json!({"name": "summary", "by": ["model_name"], "scope": "cv"});
+    let workspace_best = json!({"name": "top", "group_by": ["dataset"], "n": 10});
+    let requests = [
+        json!({"name": "top"}),
+        workspace_best,
+        json!({"name": "report"}),
+        summary,
+    ];
+    let orders = requests.into_iter().map(|request| {
+        let rows = ask(runs, request)?;
+        let names = rows
+            .iter()
+            .map(|row| row["model_name"].as_str().unwrap().to_string());
+        Ok((
+            names.collect(),
+            rows[0]["rank_notice"].as_str().map(String::from),
+        ))
+    });
+    orders.collect()
+}
+
+/// `a` misses the row 0 and `b` the row 5: each one has five rows. `b` has the smaller error on its
+/// own rows, and `a` on the four that both predict.
+#[test]
+fn every_reader_gives_one_order_with_and_without_arrays() {
+    let run = |recipe: &str, first: usize, errors: &[f64]| {
+        let mut run = run_with_errors(recipe, 0, errors);
+        let ids = (first..first + errors.len()).map(|row| format!("s{row}"));
+        run["predictions"][0]["sample_ids"] = ids.collect();
+        // The report reads the scores of the folds alone.
+        run["predictions"].as_array_mut().unwrap().truncate(1);
+        run
+    };
+    let mut held = run("held", 6, &[0.3; 3]);
+    held["manifest"]["run"]["held_out"] = json!(true);
+    let folds = run("folds", 0, &[0.7; 6]);
+    let cases = [
+        (
+            [
+                run("a", 1, &[0.6, 0.6, 0.6, 0.6, 1.0]),
+                run("b", 0, &[0.0, 0.7, 0.7, 0.7, 0.7]),
+            ],
+            Some("the 4 rows that all of them predict"),
+        ),
+        (
+            [folds.clone(), held],
+            Some("The recipes with folds rank first"),
+        ),
+        ([run("four", 0, &[0.5; 6]), folds], None),
+    ];
+    for ([first, second], said) in cases {
+        let names = [&first, &second].map(|run| run["predictions"][0]["model_name"].clone());
+        for runs in [json!([first, second]), json!([second, first])] {
+            let common_rows = said.is_some_and(|said| said.contains("4 rows"));
+            for (runs, arrays) in [(runs.clone(), true), (bare(&runs), false)] {
+                let best = ask(&runs, json!({"name": "best"}));
+                if common_rows && !arrays {
+                    let refused = orders(&runs).into_iter().map(Result::unwrap_err);
+                    for error in refused.chain([best.unwrap_err()]) {
+                        assert!(
+                            error.contains("read the results with their arrays"),
+                            "{error}"
+                        );
+                    }
+                    continue;
+                }
+                let best = &best.unwrap()[0]["cv"];
+                assert_eq!(best["model_name"], names[0]);
+                // A host gives its shape to each array that is there.
+                assert_eq!(best.get("y_pred").is_some(), arrays);
+                for order in orders(&runs) {
+                    let (order, notice) = order.unwrap();
+                    assert_eq!(json!(order), json!(names));
+                    match said {
+                        Some(said) => assert!(notice.unwrap().contains(said)),
+                        None => assert_eq!(notice, None),
+                    }
+                }
+            }
+        }
+    }
+    // Equal scores keep the order of the runs.
+    let equal = json!([run("b", 0, &[0.5; 6]), run("a", 0, &[0.5; 6])]);
+    for order in orders(&equal) {
+        assert_eq!(order.unwrap().0, ["b", "a"]);
+    }
+}
+
+/// A model with one run of each kind ranks by its folds, as its best row in `top` does.
+#[test]
+fn a_summary_does_not_mix_the_scores_of_folds_and_of_held_out_rows() {
+    let run = |recipe: &str, held_out: bool, error: f64| {
+        let mut run = run_with_errors(recipe, 0, &[error; 4]);
+        run["manifest"]["run"]["held_out"] = json!(held_out);
+        run
+    };
+    let runs = json!([
+        run("a", false, 0.5),
+        run("a", true, 0.9),
+        run("b", false, 0.6)
+    ]);
+    let lines = ask(
+        &runs,
+        json!({"name": "summary", "by": ["model_name"], "scope": "cv"}),
+    );
+    let lines = lines.unwrap();
+    assert_eq!(
+        (&lines[0]["model_name"], &lines[0]["count"]),
+        (&json!("a"), &json!(2))
     );
 }
 
@@ -435,6 +565,42 @@ fn a_target_read_as_float32_is_the_same_target() {
         for said in said_of(&json!([run("a", left), run("b", right)])) {
             let other = said.is_some_and(|said| said.contains("other true values"));
             assert_eq!(other, !same, "{left:?} {right:?}");
+        }
+    }
+}
+
+/// Two targets that differ do not compare, wherever a run that agrees with both of them stands.
+#[test]
+fn the_order_of_the_runs_does_not_say_whether_they_compare() {
+    let run = |recipe: &str, truth: f64| {
+        let mut run = run_with_errors(recipe, 0, &[0.1; 3]);
+        run["predictions"][0]["y_true"] = json!([truth, 0.0, 1.0]);
+        run
+    };
+    let copy = run("copy", f64::from(0.1_f32));
+    let doubles = [run("a", 0.1), run("b", 0.1 + 1e-10), copy];
+    let classed = |recipe: &str, names: Value| {
+        let mut run = run_with_errors(recipe, 0, &[0.0; 3]);
+        run["manifest"]["run"]["target_class_names"] = names;
+        run
+    };
+    let classes = [
+        classed("a", json!(["dry", "wet"])),
+        classed("b", json!(["no", "yes"])),
+        classed("numbers", Value::Null),
+    ];
+    for (runs, reason) in [(doubles, "other true values"), (classes, "other classes")] {
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let runs = json!(order.map(|at| &runs[at]));
+            let refused = ask(&runs, json!({"name": "best"})).unwrap_err();
+            assert!(refused.contains(reason), "{order:?} {refused}");
         }
     }
 }
@@ -738,9 +904,10 @@ fn each_output_of_a_model_has_its_own_place() {
 
 /// Without the names of the samples, nobody knows which rows two runs share.
 #[test]
-fn runs_with_other_numbers_of_rows_need_their_samples() {
+fn two_runs_without_the_names_of_their_samples_do_not_rank() {
     let run = |model, rows: usize| {
         let mut row = average_row(model, Some(0.5));
+        row["scored_rows"].take();
         row["y_pred_shape"] = json!([rows, 1]);
         row["y_true_shape"] = json!([rows, 1]);
         row["sample_indices"] = json!((0..rows).collect::<Vec<_>>());
@@ -753,10 +920,14 @@ fn runs_with_other_numbers_of_rows_need_their_samples() {
     };
     let ranking = serde_json::from_value::<Ranking>(json!({})).unwrap();
     let ranked = |runs: &[NativeResultsView]| top(runs, &ranking);
-    let uneven = ranked(&[run("a", 2), run("b", 6)]).unwrap_err();
-    assert!(uneven.contains("do not predict the same rows"), "{uneven}");
-    let even = ranked(&[run("a", 6), run("b", 6)]).unwrap();
-    assert!(even.iter().all(|row| row.get("rank_notice").is_none()));
+    for other in [2, 6] {
+        let refused = ranked(&[run("a", 6), run("b", other)]).unwrap_err();
+        assert!(
+            refused.contains("nothing says that the recipes"),
+            "{refused}"
+        );
+    }
+    assert_eq!(ranked(&[run("a", 6)]).unwrap().len(), 1);
 }
 
 #[test]

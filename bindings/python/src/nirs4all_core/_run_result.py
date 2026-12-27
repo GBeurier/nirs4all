@@ -198,7 +198,8 @@ class Predictions:
         `mean`, `sd` (the population value), `min` and `max` of each metric over the rows of the group: the
         single folds, or those of another `score_scope`. The first metric ranks. `rank_notice` says when
         the runs have another target, whose scores do not compare, or when the order comes from the rows that all of
-        them predict: `rank_score_common` is then the mean on these rows, as in `top`.
+        them predict: `rank_score_common` is then the mean on these rows, as in `top`. Scores of folds rank before
+        those of the declared validation rows, and a group with both ranks by its folds.
         """
         by = [by] if isinstance(by, str) else list(by)
         return self._answers("summary", by=by, metrics=[metrics] if isinstance(metrics, str) else list(metrics), partition=partition, scope=score_scope, filters=filters)

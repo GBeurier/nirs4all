@@ -686,14 +686,17 @@ selection metric by default. A score on all common samples together can differ f
 the scores of the folds. The answer has no confidence interval.
 
 Errors on several datasets, such as an RMSE, have no common scale. `best` and `top` then add
-`rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset. They also add it
-when one recipe of a list has a splitter and another one uses the declared validation rows.
+`rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset. They also add it, as `summary` and `report` do,
+when one recipe of a list has a splitter and another one uses the declared validation rows. The recipes with a splitter
+rank first.
 
 Recipes that do not predict the same rows of the ranked partition, whatever the reason, are ranked on the rows that all
 of them predict and know the true value of, and `rank_notice` gives their number. `best`, `top`, `summary`, `report` and
 the command `workspace-best` follow this rule, and `compare` reads the common rows of its two rows. Each row then has two scores: `rank_score` counts every row that its recipe
 predicts, and `rank_score_common` counts the common rows. The second one gave the order, so a row can stand before
 another one with a better `rank_score`. The other rankings have no `rank_score_common`.
+A view that a workspace gives without arrays has in each row `scored_rows`, the fingerprint of its samples and their true
+values. Recipes with the same ones rank as with the arrays, and the others are refused: read them with their arrays.
 
 The test scores take no part in `best`. Runs with different selection metrics have no common
 ranking: give `metric`, or the `dataset` to rank.

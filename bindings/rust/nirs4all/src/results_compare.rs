@@ -110,30 +110,26 @@ impl Summary {
                     .filter_map(|row| row.scores.get(&self.partition)?.get(*metric)?.as_f64());
                 line["scores"][*metric] = spread(&scores.collect::<Vec<_>>());
             }
-            let ranked = places
-                .into_iter()
-                .filter(|place| !compared.left_out[*place]);
+            // The scores of held-out rows do not count beside those of folds.
+            let held = places.iter().all(|place| compared.held[*place]);
+            let ranked = places.iter().copied();
+            let ranked = ranked.filter(|at| !compared.left_out[*at] && compared.held[*at] == held);
             let ranked = ranked.map(|place| compared.score(place, found[place].1, first));
             let ranked = ranked.filter_map(Result::transpose);
             let mean = spread(&ranked.collect::<Result<Vec<_>, _>>()?)["mean"].as_f64();
-            if compared.notice.is_some() {
+            if compared.on_common_rows {
                 line["rank_score_common"] = json!(mean);
             }
-            lines.push((mean, line));
+            lines.push(((held, mean, places[0]), line));
         }
-        lines.sort_by(|(left, _), (right, _)| compare(ascending, *left, *right));
-        let notice = compared.other_targets.or(compared.notice);
+        lines.sort_by(|((held, left, place), _), ((other, right, next), _)| {
+            let scores = compare(ascending, *left, *right);
+            held.cmp(other).then(scores).then(place.cmp(next))
+        });
         let lines = lines.into_iter().enumerate();
-        let lines = lines.map(|(place, (mean, mut line))| {
+        let lines = lines.map(|(place, ((_, mean, _), mut line))| {
             line["rank"] = json!(mean.map(|_| place + 1));
-            for (name, text) in [
-                ("rank_notice", &notice),
-                ("rank_warning", &compared.warning),
-            ] {
-                if let Some(text) = text {
-                    line[name] = json!(text);
-                }
-            }
+            compared.tell(&mut line);
             line
         });
         Ok(lines.collect())
