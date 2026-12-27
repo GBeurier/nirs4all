@@ -46,7 +46,7 @@ nirs4all_predict(result, X[1:2, 4:1])
 
 Files are datasets too: `nirs4all_dataset("spectra.jdx", target = "protein")`, a folder with files such as `Xtrain.csv` and
 `Ytrain.csv`, a configuration `"corn.yaml"`, or the same as a list, `list(train_x = "X.csv", train_y = "y.csv")`. Core reads
-them as for every language.
+them as for every language, also NumPy and MATLAB files: `list(train_x = "corn.mat", train_x_params = list(variable = "X"))`.
 
 ## Folds
 
