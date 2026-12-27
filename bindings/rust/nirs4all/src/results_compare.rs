@@ -1,6 +1,6 @@
 //! Compare the scores of a result: two rows on the samples that both predict, or groups of rows
 //! by the mean and the spread of their scores.
-use super::results_common_rows::known;
+use super::results_common_rows::{has_samples, known, mixed_datasets, needs_arrays};
 use super::*;
 
 /// Every pair of these rows, scored again on the samples that both predict.
@@ -56,12 +56,14 @@ fn directed(asked: &str) -> Result<(&str, bool), String> {
 }
 
 /// The one metric that selected the models of these runs.
-fn common_metric<'a>(views: impl Iterator<Item = &'a NativeResultsView>) -> Result<String, String> {
+pub(super) fn common_metric<'a>(
+    views: impl Iterator<Item = &'a NativeResultsView>,
+) -> Result<String, String> {
     let metrics = views.map(selection_metric).collect::<BTreeSet<_>>();
     match Vec::from_iter(metrics).as_slice() {
         [one] => Ok((*one).into()),
         several => Err(format!(
-            "the runs have different metrics ({}); name one",
+            "the runs have different metrics ({}); give `metric`, or the `dataset` to rank",
             several.join(", ")
         )),
     }
@@ -99,6 +101,7 @@ impl Summary {
         let metrics = metrics.collect::<Result<Vec<_>, _>>()?;
         let (first, ascending) = metrics[0];
         let compared = Compared::of(&found, &self.partition, true)?;
+        let mixed = mixed_datasets(found.iter().map(|(_, row)| *row), first);
         let mut lines = Vec::new();
         for (names, places) in groups.into_values() {
             let mut line = Value::Object(names);
@@ -129,7 +132,7 @@ impl Summary {
         let lines = lines.into_iter().enumerate();
         let lines = lines.map(|(place, ((_, mean, _), mut line))| {
             line["rank"] = json!(mean.map(|_| place + 1));
-            compared.tell(&mut line);
+            compared.tell(&mut line, mixed.as_ref());
             line
         });
         Ok(lines.collect())
@@ -198,10 +201,11 @@ impl Comparison {
             model(view, row)["feeds_model"] != true && filters.matches(view, row)
         });
         match Vec::from_iter(rows).as_slice() {
-            [(view, row)] if row.arrays_present => Ok((view, row)),
-            [_] => Err(format!(
-                "the row with {named} has no predictions: name one fold with `fold_id`, or read the results with their arrays"
+            [(view, row)] if has_samples(row) => Ok((view, row)),
+            [(_, row)] if !row.arrays_present => Err(format!(
+                "the row with {named} has no predictions of its own: name one fold with `fold_id`"
             )),
+            [_] => Err(needs_arrays(&format!("the row with {named}"))),
             [] => Err(format!("no row has {named}")),
             several => {
                 let names = several

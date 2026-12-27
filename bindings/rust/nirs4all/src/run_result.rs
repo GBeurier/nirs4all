@@ -50,6 +50,8 @@ pub(crate) struct RunFacts<'a> {
     pub others: &'a [TrainingOutcome],
     /// The metadata columns of the dataset, with one value for each of `rows`.
     pub metadata: &'a Value,
+    /// The type of the target values, `float32` for a user who gave such numbers.
+    pub target_dtype: &'a Value,
     /// The class names of each target by class number, empty when the numbers are the classes.
     pub class_names: Vec<&'a [String]>,
     /// The seeds that the operators of a host received. The outcome has it as a warning.
@@ -694,7 +696,7 @@ pub(crate) fn run_results(
         "score_links": if masked { SCORE_LINKS_V2_SCHEMA } else { SCORE_LINKS_SCHEMA },
         "run": {
             "dataset": facts.dataset, "pipeline": facts.graph.id,
-            "task_type": facts.task_type, "metric": metric,
+            "task_type": facts.task_type, "target_dtype": facts.target_dtype, "metric": metric,
             "feature_count": facts.feature_count, "warnings": warnings, "refits": refits,
             "random_state": random_state, "notices": notices,
             "variants": outcome.variant_records, "models": models,

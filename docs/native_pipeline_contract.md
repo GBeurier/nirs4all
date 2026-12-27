@@ -686,8 +686,8 @@ is the average over the folds, or the final model when `partition` is `test`. `m
 selection metric by default. A score on all common samples together can differ from the mean of
 the scores of the folds. The answer has no confidence interval.
 
-Errors on several datasets, such as an RMSE, have no common scale. `best` and `top` then add
-`rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset. They also add it, as `summary` and `report` do,
+Errors on several datasets, such as an RMSE, have no common scale. `best`, `top`, `summary` and `report` then add
+`rank_notice`, and `group_by: ["dataset"]` in `top` ranks inside each dataset. They also add it
 when one recipe of a list has a splitter and another one uses the declared validation rows. The recipes with a splitter
 rank first.
 
@@ -697,14 +697,15 @@ the command `workspace-best` follow this rule, and `compare` reads the common ro
 predicts, and `rank_score_common` counts the common rows. The second one gave the order, so a row can stand before
 another one with a better `rank_score`. The other rankings have no `rank_score_common`.
 A view that a workspace gives without arrays has in each row `scored_rows`, the fingerprint of its samples and their true
-values. Recipes with the same ones rank as with the arrays, and the others are refused: read them with their arrays.
+values. Recipes with the same ones rank as with the arrays, and the others are refused: read them with their arrays. `compare` always needs the arrays.
 
 The test scores take no part in `best`. Runs with different selection metrics have no common
 ranking: give `metric`, or the `dataset` to rank.
 
 Runs on one dataset name compare when their target is the same: the same classes, the same cut points or
 none, and the same true values for the samples that they share, on the partition that ranks. A target and its reading
-as float32 are the same one, and a missing value is no other value. If not, `best` and `compare` refuse with the
+as float32 are the same one: `target_dtype` in `manifest.run` says `float32` for a user who gave such numbers. Two float64
+targets compare digit by digit, and a missing value is no other value. If not, `best` and `compare` refuse with the
 reason, and `top` and `summary` give it in `rank_notice`. A target that one run cuts and that another one reads
 as classes counts as two targets.
 

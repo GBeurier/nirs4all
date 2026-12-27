@@ -18,10 +18,10 @@ use dag_ml_core::{UNCOMPARED_ROWS, UNPREDICTED_ROWS};
 
 #[path = "results_compare.rs"]
 mod results_compare;
-use results_compare::{Comparison, Summary};
+use results_compare::{common_metric, Comparison, Summary};
 #[path = "results_common_rows.rs"]
 mod results_common_rows;
-use results_common_rows::Compared;
+use results_common_rows::{mixed_datasets, needs_arrays, Compared};
 #[path = "results_record.rs"]
 mod results_record;
 use results_record::View;
@@ -208,7 +208,7 @@ impl BySample {
         let mut unit_by_sample = BTreeMap::new();
         for row in &view.predictions {
             if !row.arrays_present {
-                return Err(invalid("read the results with their arrays"));
+                return Err(needs_arrays("`aggregate`"));
             }
             for (id, at) in row.sample_ids.iter().flatten().zip(&row.sample_indices) {
                 let unit = cells.get(*at as usize).and_then(metadata_text);
@@ -410,7 +410,7 @@ struct Target {
     /// None where the target has no value. The numbers of the classes are those of one run, so a
     /// class stands here by its place among the sorted names.
     truth: Vec<Option<f64>>,
-    /// Whether each value is one that float32 has.
+    /// Whether the user gave numbers in float32.
     single: bool,
 }
 
@@ -436,13 +436,11 @@ fn target((view, row): Found<'_>) -> Target {
         let known = mask.is_none_or(|mask| mask[at]);
         known.then(|| place(*value).map_or(*value, |place| place as f64))
     });
-    let truth = truth.collect::<Vec<_>>();
-    let single = |value: &f64| f64::from(*value as f32) == *value;
-    let single = truth.iter().flatten().all(single);
+    let truth = truth.collect();
     Target {
         classes,
         truth,
-        single,
+        single: view.manifest["run"]["target_dtype"] == "float32",
     }
 }
 
@@ -804,27 +802,19 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
     }
     // The single folds never have the same rows.
     let on_common_rows = ranking.scope != RankScope::Folds;
-    let mut compared = Compared::of(&rows, &ranking.partition, on_common_rows)?;
+    let compared = Compared::of(&rows, &ranking.partition, on_common_rows)?;
     let mut rows = rows.into_iter().enumerate().collect::<Vec<_>>();
     rows.retain(|(place, _)| !compared.left_out[*place]);
-    let metrics: BTreeSet<_> = rows
-        .iter()
-        .map(|(_, (view, _))| selection_metric(view))
-        .collect();
-    if ranking.metric.is_none() && metrics.len() > 1 {
-        return Err(format!(
-            "the runs have different metrics ({}); give `metric`, or the `dataset` to rank",
-            Vec::from_iter(metrics).join(", ")
-        ));
-    }
-    let selection = metrics.first().copied();
-    let asked = ranking.metric.as_deref().or(selection).unwrap_or_default();
-    let known = describe_score_metric(asked);
-    let name = known.map_or(asked, |metric| metric.canonical_name);
-    let direction = known.and_then(|metric| metric.objective);
     if rows.is_empty() {
         return Ok(Vec::new());
     }
+    let asked = match &ranking.metric {
+        Some(metric) => metric.clone(),
+        None => common_metric(rows.iter().map(|(_, (view, _))| *view))?,
+    };
+    let known = describe_score_metric(&asked);
+    let name = known.map_or(asked.as_str(), |metric| metric.canonical_name);
+    let direction = known.and_then(|metric| metric.objective);
     let ascending = ranking
         .ascending
         .or(direction.map(|objective| objective == MetricObjective::Minimize))
@@ -847,23 +837,15 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
     for (place, (_, row)) in &rows {
         order.insert(*place, compared.score(*place, row, name)?);
     }
-    let datasets = rows.iter().map(|(_, (_, row))| &row.dataset);
-    let datasets = datasets.collect::<BTreeSet<_>>().len();
     let apart = ranking.group_by.iter().any(|field| field == "dataset");
-    let mixed = datasets > 1 && !apart && direction == Some(MetricObjective::Minimize);
-    let notice = mixed.then(|| {
-        format!(
-            "this ranking mixes {datasets} datasets, whose errors ({name}) are not comparable: \
-             rank inside each one with `group_by` `dataset`"
-        )
-    });
+    let mixed = mixed_datasets(rows.iter().map(|(_, (_, row))| *row), name);
+    let mixed = mixed.filter(|_| !apart);
     let other_targets = compared.other_targets.as_ref();
     if let Some(reason) = other_targets.filter(|_| ranking.one_winner) {
         return Err(format!(
             "{reason}. Read the result of each run, or all of them with `top`"
         ));
     }
-    compared.notice = notice.or(compared.notice);
     // A stable sort keeps the order of the run between equal scores.
     rows.sort_by(|(left, _), (right, _)| {
         let held = compared.held[*left].cmp(&compared.held[*right]);
@@ -891,7 +873,7 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
         }
         value["rank_metric"] = json!(name);
         value["rank_partition"] = json!(ranking.partition);
-        compared.tell(&mut value);
+        compared.tell(&mut value, mixed.as_ref());
         best.push(value);
     }
     Ok(best)
@@ -923,11 +905,20 @@ fn report(views: &[NativeResultsView], naming: Naming) -> Result<Vec<Value>, Str
     };
     let found = ranked.iter().copied().flatten().collect::<Vec<_>>();
     let compared = Compared::of(&found, "val", true)?;
+    let mixed = metrics.iter().map(|metric| {
+        let own = found.iter();
+        let own = own.filter(|(view, _)| selection_metric(view) == *metric);
+        (*metric, mixed_datasets(own.map(|(_, row)| *row), metric))
+    });
+    let mixed = mixed.collect::<BTreeMap<_, _>>();
     let mut places = 0..found.len();
     let mut keyed = Vec::with_capacity(rows.len());
     for (mut line, ranked) in rows.into_iter().zip(ranked) {
-        compared.tell(&mut line);
         let metric = line["metric"].as_str().unwrap_or_default().to_string();
+        compared.tell(
+            &mut line,
+            mixed.get(metric.as_str()).and_then(Option::as_ref),
+        );
         let mut key = (true, line["cv_score"].as_f64());
         if let Some((found, place)) = ranked.and_then(|found| Some((found, places.next()?))) {
             key = match compared.left_out[place] {

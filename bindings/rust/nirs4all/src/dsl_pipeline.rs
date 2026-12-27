@@ -1827,6 +1827,7 @@ fn fit_dsl_fields(
             sample_ids,
             rows: provider.dataset_rows(),
             metadata: &features.dataset["dataset"]["metadata"],
+            target_dtype: &features.dataset["dataset"]["y"]["dtype"],
             feature_count: provider.feature_count(),
             others: &others,
             class_names: class_names.collect(),

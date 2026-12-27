@@ -23,6 +23,33 @@ pub(super) fn known(row: &NativePredictionRow) -> impl Iterator<Item = Known<'_>
     })
 }
 
+/// Whether a row has the names of its samples. A view that was read without arrays has none.
+pub(super) fn has_samples(row: &NativePredictionRow) -> bool {
+    row.arrays_present && row.sample_ids.as_ref().is_some_and(|ids| !ids.is_empty())
+}
+
+/// The refusal of what needs the arrays of rows that were read without them.
+pub(super) fn needs_arrays(what: &str) -> String {
+    format!("{what} needs the predictions: read the results with their arrays")
+}
+
+/// What to tell of these rows when an error ranks them and they are of several datasets, whose
+/// targets have their own units.
+pub(super) fn mixed_datasets<'a>(
+    rows: impl Iterator<Item = &'a NativePredictionRow>,
+    metric: &str,
+) -> Option<String> {
+    let known = describe_score_metric(metric)?;
+    let datasets = rows.map(|row| &row.dataset).collect::<BTreeSet<_>>().len();
+    (datasets > 1 && known.objective == Some(MetricObjective::Minimize)).then(|| {
+        format!(
+            "this ranking mixes {datasets} datasets, whose errors ({}) are not comparable: rank \
+             inside each one, by `top` with `group_by` `dataset`",
+            known.canonical_name
+        )
+    })
+}
+
 /// The rows of one ranking: their order can come from other scores than those that a reader sees.
 #[derive(Default)]
 pub(super) struct Compared<'a> {
@@ -40,7 +67,7 @@ pub(super) struct Compared<'a> {
     /// Whether the scores on common rows give the order.
     pub(super) on_common_rows: bool,
     warning: Option<String>,
-    pub(super) notice: Option<String>,
+    notice: Option<String>,
     /// Why the scores do not compare at all.
     pub(super) other_targets: Option<String>,
 }
@@ -54,10 +81,7 @@ struct Recipe<'a> {
 
 impl<'a> Recipe<'a> {
     fn has_samples(&self) -> bool {
-        let named = |row: &&NativePredictionRow| {
-            row.arrays_present && row.sample_ids.as_ref().is_some_and(|ids| !ids.is_empty())
-        };
-        self.rows.iter().all(named)
+        self.rows.iter().all(|row| has_samples(row))
     }
 
     /// The fingerprints of its rows, which a view without arrays has in the place of the samples.
@@ -163,7 +187,7 @@ impl<'a> Compared<'a> {
         for recipes in groups.into_values().filter(|recipes| recipes.len() > 1) {
             if !recipes.iter().all(Recipe::has_samples) {
                 if can_differ(&recipes) {
-                    return Err("nothing says that the recipes predict the same rows with the same true values, so their order needs the predictions: read the results with their arrays".into());
+                    return Err(needs_arrays("nothing says that the recipes predict the same rows with the same true values, so their order"));
                 }
                 continue;
             }
@@ -246,11 +270,11 @@ impl<'a> Compared<'a> {
         })
     }
 
-    /// Say in a ranked line what limits the ranking.
-    pub(super) fn tell(&self, line: &mut Value) {
+    /// Say in a ranked line what limits the ranking: first `mixed`, see [`mixed_datasets`].
+    pub(super) fn tell(&self, line: &mut Value, mixed: Option<&String>) {
         for (name, text) in [
-            ("rank_notice", &self.notice),
-            ("rank_warning", &self.warning),
+            ("rank_notice", mixed.or(self.notice.as_ref())),
+            ("rank_warning", self.warning.as_ref()),
         ] {
             if let Some(text) = text {
                 line[name] = json!(text);

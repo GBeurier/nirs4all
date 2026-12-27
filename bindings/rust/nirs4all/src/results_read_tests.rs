@@ -312,6 +312,8 @@ fn every_reader_gives_one_order_with_and_without_arrays() {
     let mut held = run("held", 6, &[0.3; 3]);
     held["manifest"]["run"]["held_out"] = json!(true);
     let folds = run("folds", 0, &[0.7; 6]);
+    let mut oats = run("oats", 0, &[0.01; 6]);
+    oats["predictions"][0]["dataset"] = json!("oats");
     let cases = [
         (
             [
@@ -324,6 +326,10 @@ fn every_reader_gives_one_order_with_and_without_arrays() {
             [folds.clone(), held],
             Some("The recipes with folds rank first"),
         ),
+        (
+            [oats, folds.clone()],
+            Some("mixes 2 datasets, whose errors (rmse) are not comparable"),
+        ),
         ([run("four", 0, &[0.5; 6]), folds], None),
     ];
     for ([first, second], said) in cases {
@@ -331,6 +337,15 @@ fn every_reader_gives_one_order_with_and_without_arrays() {
         for runs in [json!([first, second]), json!([second, first])] {
             let common_rows = said.is_some_and(|said| said.contains("4 rows"));
             for (runs, arrays) in [(runs.clone(), true), (bare(&runs), false)] {
+                let pair = names.clone().map(|name| json!({"model_name": name}));
+                let pair = ask(&runs, json!({"name": "compare", "rows": pair}));
+                if !arrays {
+                    let refused = pair.unwrap_err();
+                    assert!(
+                        refused.contains("read the results with their arrays"),
+                        "{refused}"
+                    );
+                }
                 let best = ask(&runs, json!({"name": "best"}));
                 if common_rows && !arrays {
                     let refused = orders(&runs).into_iter().map(Result::unwrap_err);
@@ -346,8 +361,10 @@ fn every_reader_gives_one_order_with_and_without_arrays() {
                 assert_eq!(best["model_name"], names[0]);
                 // A host gives its shape to each array that is there.
                 assert_eq!(best.get("y_pred").is_some(), arrays);
-                for order in orders(&runs) {
+                for (reader, order) in orders(&runs).into_iter().enumerate() {
                     let (order, notice) = order.unwrap();
+                    // The command ranks inside each dataset.
+                    let said = said.filter(|said| reader != 1 || !said.contains("datasets"));
                     assert_eq!(json!(order), json!(names));
                     match said {
                         Some(said) => assert!(notice.unwrap().contains(said)),
@@ -539,28 +556,29 @@ fn the_target_is_compared_on_the_partition_that_ranks() {
     assert_eq!(said_of(&both), [None, None, None, None]);
 }
 
-/// A target and its reading as float32 are one target. Nothing else is: the one of the two runs
-/// must be the exact float32 of every value of the other one, so two float64 targets always
-/// compare digit by digit, however near they are. A tolerance would join these.
+/// A target and its reading as float32 are one target. Nothing else is: two targets that their
+/// users gave in float64 compare digit by digit, also when float32 has every value of one of them.
 #[test]
 fn a_target_read_as_float32_is_the_same_target() {
-    let run = |recipe: &str, truth: [f64; 3]| {
+    let run = |recipe: &str, (truth, dtype): ([f64; 3], &str)| {
         let mut run = run_with_errors(recipe, 0, &[0.1; 3]);
         run["predictions"][0]["y_true"] = json!(truth);
+        run["manifest"]["run"]["target_dtype"] = json!(dtype);
         run
     };
     let wide = [-1.879_324_93, 0.1, 2.0];
     let narrow = wide.map(|value| f64::from(value as f32));
     let near = [-1.879_324_93, 0.100_000_000_1, 2.0];
-    // One value that float32 does not hold makes the whole target a float64 one.
-    let mixed = [narrow[0], 0.1, 2.0];
     let far = [narrow[0], narrow[1], 2.000_001];
+    let large = |first: f64| ([first, 1e8, 0.0], "float64");
+    let (wide, narrow) = ((wide, "float64"), (narrow, "float32"));
     for (left, right, same) in [
         (wide, narrow, true),
         (narrow, wide, true),
-        (wide, near, false),
-        (wide, mixed, false),
-        (narrow, far, false),
+        (wide, (near, "float64"), false),
+        (wide, (narrow.0, "float64"), false),
+        (narrow, (far, "float64"), false),
+        (large(99_999_992.0), large(99_999_995.0), false),
     ] {
         for said in said_of(&json!([run("a", left), run("b", right)])) {
             let other = said.is_some_and(|said| said.contains("other true values"));
@@ -577,7 +595,8 @@ fn the_order_of_the_runs_does_not_say_whether_they_compare() {
         run["predictions"][0]["y_true"] = json!([truth, 0.0, 1.0]);
         run
     };
-    let copy = run("copy", f64::from(0.1_f32));
+    let mut copy = run("copy", f64::from(0.1_f32));
+    copy["manifest"]["run"]["target_dtype"] = json!("float32");
     let doubles = [run("a", 0.1), run("b", 0.1 + 1e-10), copy];
     let classed = |recipe: &str, names: Value| {
         let mut run = run_with_errors(recipe, 0, &[0.0; 3]);
