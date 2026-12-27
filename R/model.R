@@ -274,6 +274,24 @@ nirs4all_training_columns <- function(object, data) {
   lapply(answer$columns, function(columns) as.integer(unlist(columns)) + 1L)
 }
 
+#' The classes of new measured values
+#'
+#' For a score of predictions whose model cuts its target into classes. The points of the cut are those of the training.
+#' @param prediction The result of [nirs4all_predict()].
+#' @param values The measured values of the predicted rows, in their order: a vector, or a matrix with one column for each target.
+#' @param validity_mask `FALSE` for the values to leave out, as a missing one is.
+#' @return A list with `values`, the class numbers with `NA` for a value left out, `validity_mask` and `task_type`. `NULL` when no step
+#'   cuts the target.
+#' @export
+nirs4all_scoring_targets <- function(prediction, values, validity_mask = NULL) {
+  rows <- function(table) .nirs4all_json(unname(as.matrix(table)))
+  scoring <- .nirs4all_call("scoring-targets", record = .nirs4all_object(
+    prediction = attr(prediction, "native_json"), values = rows(values), validity_mask = .nirs4all_maybe(validity_mask, rows)))$scoring
+  if (is.null(scoring)) return(NULL)
+  scoring[c("values", "validity_mask")] <- lapply(scoring[c("values", "validity_mask")], .nirs4all_bound)
+  scoring
+}
+
 #' What a .n4a file holds
 #' @param path The file.
 #' @return Its format, its members and the parts of its model. No model is loaded.

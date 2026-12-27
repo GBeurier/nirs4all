@@ -11,6 +11,8 @@ of the `calibration` of `nirs4all_robustness()`.
 
 `nirs4all_retrain()` takes `random_state`, the seed of the new run.
 
+`nirs4all_scoring_targets()` cuts new measured values into the classes of the training, for the score of a model that cuts its target.
+
 ## The new form of each function
 
 | Before | Now |
