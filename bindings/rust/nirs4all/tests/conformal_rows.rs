@@ -308,13 +308,32 @@ fn a_stored_calibration_is_complete() {
     let text = calibration.to_string();
     let read = PredictionCalibration::from_value(serde_json::from_str(&text).unwrap()).unwrap();
     assert_eq!(json!(read), calibration);
+    let turned = with(
+        scans(),
+        json!({"sample_ids": ["c", "c", "a", "a", "b", "b"]}),
+    );
+    let turned = calibrate(&turned, &options(json!([0.5]))).unwrap();
+    assert_eq!(turned["sample_ids"], json!(["c", "a", "b"]));
     let mut other = calibration.clone();
     other["calibrators"][0]["[]"]["radii"] = json!([]);
-    assert!(PredictionCalibration::from_value(other.clone()).is_err());
-    // The scores 2 4 5 give 4.
-    other["calibrators"][0]["[]"]["radii"] = json!([finite(1.0)]);
+    assert!(PredictionCalibration::from_value(other).is_err());
+    // Two groups that exchange their names would exchange their intervals.
+    let of_groups = with(
+        scans(),
+        json!({"groups": {"site": ["a", "a", "b", "b", "a", "a"]}}),
+    );
+    let of_groups = calibrate(
+        &of_groups,
+        &json!({"coverages": [0.5], "group_by": ["site"]}),
+    );
+    let mut other = of_groups.unwrap();
+    let groups = other["calibrators"][0].as_object_mut().unwrap();
+    let (first, second) = (groups["[\"a\"]"].take(), groups["[\"b\"]"].take());
+    assert_ne!(first, second);
+    groups["[\"a\"]"] = second;
+    groups["[\"b\"]"] = first;
     let error = PredictionCalibration::from_value(other).unwrap_err();
-    assert!(error.contains("not those of its scores"), "{error}");
+    assert!(error.contains("was changed after it was made"), "{error}");
     assert!(
         PredictionCalibration::from_value(with(calibration, json!({"calibrators": []}))).is_err()
     );

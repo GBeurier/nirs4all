@@ -105,7 +105,8 @@ pub struct PredictionCalibration {
     /// One map per target, or a single one for `joint_max` and for classes. Its keys are the
     /// `group_by` values as a JSON list, `[]` without groups.
     pub calibrators: Vec<BTreeMap<String, CalibrationScores>>,
-    pub sample_ids: BTreeSet<String>,
+    /// The samples in the order of the rows, each one once.
+    pub sample_ids: Vec<String>,
     pub unit_ids: BTreeSet<String>,
     /// The content identity of the dataset of these samples, when some have only a number.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,6 +117,8 @@ pub struct PredictionCalibration {
     pub warnings: Vec<String>,
     /// Identity of each model of the `.n4a` that holds this calibration.
     pub models: BTreeMap<String, String>,
+    /// SHA-256 of the other fields.
+    pub fingerprint: String,
 }
 
 struct Identities<'a> {
@@ -360,7 +363,9 @@ pub fn calibrate_predictions(
             || training_units.contains(&ids.units[*row])
     });
     let (known, names) = named(known.map(|row| &ids.samples[row]));
-    let sample_ids = ids.samples.iter().cloned().collect::<BTreeSet<_>>();
+    let mut listed = BTreeSet::new();
+    let sample_ids = ids.samples.iter().filter(|name| listed.insert(*name));
+    let sample_ids = sample_ids.cloned().collect::<Vec<_>>();
     let (guarantee, training_overlap) = if known > 0 {
         let count = sample_ids.len();
         let overlap = format!("{known} of {count} calibration samples were used to train or select this model: {names}");
@@ -374,7 +379,7 @@ pub fn calibrate_predictions(
     };
     warnings.extend(rows.warnings.iter().cloned());
     let numbered = sample_ids.iter().any(|name| is_row_number(name));
-    Ok(PredictionCalibration {
+    let mut made = PredictionCalibration {
         schema: PREDICTION_CALIBRATION_SCHEMA.into(),
         options,
         width,
@@ -386,7 +391,10 @@ pub fn calibrate_predictions(
         training_overlap,
         warnings,
         models: BTreeMap::new(),
-    })
+        fingerprint: String::new(),
+    };
+    made.fingerprint = made.digest()?;
+    Ok(made)
 }
 
 /// Identity of each model of a file: a calibration belongs to these models only.
@@ -444,6 +452,7 @@ pub(crate) fn calibrate_container<C: N4aMemberBytes>(
     if calibration.models.is_empty() {
         return Err("the file holds no model to calibrate".into());
     }
+    calibration.fingerprint = calibration.digest()?;
     let bytes = serde_json::to_vec(&calibration).map_err(|e| e.to_string())?;
     let sha256 = crate::archive_codec::sha256(&bytes);
     let artifact = json!({
@@ -466,6 +475,13 @@ pub(crate) fn calibrate_container<C: N4aMemberBytes>(
 }
 
 impl PredictionCalibration {
+    fn digest(&self) -> Result<String, String> {
+        let mut own = self.clone();
+        own.fingerprint.clear();
+        let bytes = serde_json::to_vec(&own).map_err(text)?;
+        Ok(crate::archive_codec::sha256(&bytes))
+    }
+
     /// Read the calibration of a `.n4a`, for the models that it was made with.
     pub(crate) fn of_file<C: N4aMemberBytes>(file: &C) -> Result<Self, String> {
         let bytes = file
@@ -489,13 +505,10 @@ impl PredictionCalibration {
         {
             return Err("this is not a complete conformal calibration".into());
         }
-        for (group, part) in parts() {
-            let own = aligned::calibrate_scores(&part.scores, &read.options.coverages, None, None);
-            if own.map_err(text)?.all.radii != part.radii {
-                return Err(format!(
-                    "the radii of group {group} are not those of its scores: the calibration was changed after it was made"
-                ));
-            }
+        if read.fingerprint != read.digest()? {
+            return Err(
+                "this conformal calibration was changed after it was made: calibrate again".into(),
+            );
         }
         Ok(read)
     }
@@ -510,7 +523,8 @@ impl PredictionCalibration {
         let elsewhere = self.dataset.is_some() && !rows.is_of(self.dataset.as_ref());
         let same = |id: &&String| !(elsewhere && is_row_number(id));
         let samples = ids.samples.iter().filter(same);
-        let samples = samples.filter(|id| self.sample_ids.contains(*id));
+        let known = self.sample_ids.iter().collect::<BTreeSet<_>>();
+        let samples = samples.filter(|id| known.contains(id));
         let units = ids.units.iter();
         let units = units.filter(|id| options.unit.is_some() || same(id));
         let units = units.filter(|id| self.unit_ids.contains(*id));
