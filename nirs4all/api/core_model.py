@@ -40,7 +40,7 @@ def _model_of_row(row: Mapping[str, Any]) -> NativePipeline:
     if run is None:
         raise ValueError("This row does not hold its run. Pass the row as the result gives it, the result, or the `.n4a` file that `result.export` writes.")
     final = RunResult(run).final or {}
-    if all(row[name] == final.get(name) for name in ("variant_id", "model_id")):
+    if all(row[name] == final.get(name) for name in ("variant_id", "model_id", "fold_id")):
         return run
     return RunResult(run).model_of(row)
 

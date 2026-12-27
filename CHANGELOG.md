@@ -60,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Functions of 1.10 that come back
 
+- A `.n4a` file of 1.10 predicts when its steps or its MBPLS read several sources (`by_source`, then `merge: "concat"`).
+- `predict` and `export` refuse the row of one fold, such as `fold0`: a run keeps no model of a fold, and the final model
+  answered in its place. Take the row `final` or `avg` of this pipeline: `result.cv_best` predicts as before.
 - `predict` and `load_session` read the files that 1.10 wrote with `engine="native"`, with `{"record": ..., "partition": ...}`
   for an IO record. `inspect_n4a` describes every 1.10 file, and loads no object of Python.
 - A closed session raises `SessionClosedError`. After `close()`, it could still run, and gave errors about a missing model.
@@ -596,8 +599,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no longer stops the run. The model is trained, validated and refitted. The new samples get
   predictions without a score, in the partition `"prediction"`, and a warning says so, as with
   a column of empty cells.
-- A step such as `SavitzkyGolay` before `sample_augmentation` accepts missing values, for
-  a model that takes them. SDK 1.10.0 said that the replay of the transform differs.
+- A step that accepts missing values, such as `StandardScaler`, runs before
+  `sample_augmentation`, for a model that takes them. SDK 1.10.0 said that the replay of the
+  transform differs.
 - **Recheck runs on `(X, y, {"train": 18})`, and on masks or slices in this form,
   when `y` is a pandas Series.** SDK 1.10.0 chose the rows of `y` by their index, so
   after `train_test_split` the targets belonged to other spectra: an RMSECV of 1.989

@@ -20,7 +20,10 @@ to change. No other engine tries it.
 | `register_controller`, `OperatorController`, `nirs4all.controllers` | A class with `fit` and `transform` or `predict`: see {doc}`/developer/architecture` |
 | `nirs4all.pipeline.config.generator` | `nirs4all_core.generator`: `expand_spec`, `expand_spec_iter`, `expand_spec_with_choices`, `count_combinations`, `resolve_presets` |
 | `nirs4all.core.metrics`: `eval`, `eval_multi`, `eval_list` | `nirs4all_core.regression_diagnostics` and `classification_diagnostics` give a dictionary of the scores: `[scores[name] for name in ("rmse", "r2")]` for a list |
-| `nirs4all.optimization`: `OptunaManager`, `FinetuneResult`, `TrialSummary` | `finetune_params` in a recipe. Each row has the chosen parameters (`best_params`), and `run(..., tuning=...)` gives the trials |
+| `nirs4all.optimization`: `OptunaManager`, `FinetuneResult`, `TrialSummary` | `finetune_params` in a recipe. `result.searches` has one mapping for each search, with `params`, `score` and `trials`. A trial has `params`, `score` and `status`: `Counter(trial["status"] for trial in result.searches[-1]["trials"])` counts the trials that are `scored` or `pruned` |
+| `stack_params(final_estimator_params={"alpha": [1, 2]}, cv=3)` | The mapping that it gave: `"model_params": {"final_estimator__alpha": [1, 2], "cv": 3}` |
+| `MergeConfig(...).to_dict()`, `BranchPredictionConfig` | The step of the recipe is this mapping: `{"merge": {"predictions": [{"branch": 0, "select": "best"}]}}` |
+| `BranchScope.SPECIFIED` | The branches in the merge: `{"merge": {"predictions": [0, 2]}}`, then the model |
 | `nirs4all.workspace.compat`: `inspect_workspace_format`, `WorkspaceFormatInfo` | `nirs4all.workspace.open_workspace(path)` refuses a folder of 1.10 with a message, and does not change it |
 | `sources` in a selection of `{"merge": {"predictions": [...]}}` | 1.10 read the word and did not use it. Give the source to the branch: `{"branch": {"by_source": True, "steps": {...}}}` |
 | `top(display_metrics=..., display_partition=...)`, `row["rmse"]` | `row["scores"]["val"]["rmse"]`, `row["val_score"]` |
@@ -66,6 +69,10 @@ to change. No other engine tries it.
 | `fit_on_all` | No replacement: every step learns from the training rows of its fold |
 | `sample` in `finetune_params` | `sampler` |
 | `use_all_partitions` in `refit_params` | Remove it: the final model learns from every training row |
+| `"sampler": "auto"` without `engine`, on lists of values: it tried each value once | `"sampler": "grid"`. `n4m` is now the default engine, and its `auto` is `tpe`, which can try a value twice and miss another one |
+| `force_params` with `"sampler": "grid"` | Remove it: the grid tries every value. For a first trial of your choice, add `"engine": "optuna"` |
+| `sampler` or another `n_trials` beside `phases` | Remove them: each phase has its own `sampler` and `n_trials` |
+| `direction` against the metric, such as `"maximize"` with `"rmse"` | Remove it: the metric gives the direction |
 | `"eval_mode": "robust_best"` in `finetune_params` | `"best"` |
 | `"warm_start_fold": "best"`, `"last"` or `"fold_1"` | The name of a fold: `"fold0"`, `"fold1"` |
 | The path of a saved operator as a step, `{"model": "model.joblib"}` | `{"model": joblib.load("model.joblib")}` |
@@ -100,11 +107,11 @@ of the whole recipe.
 | `result.get("best_rmse")` and other uses of a result as a mapping | The attribute: `result.best_rmse`. A row such as `result.best` is still a mapping |
 | `result.per_dataset["corn"]["run_predictions"]` | `result.per_dataset["corn"]` is a result, with `top`, `best` and `predictions` |
 | `result.models["Ridge"].cv_score`, `.cv_entry`, `.final_entry` | `result.models["Ridge"]["cv_score"]`, `["cv_entry"]`, `["final_entry"]` |
-| `result.final_score is None` for a run without test rows | `math.isnan(result.final_score)` |
 | `RunResult(predictions, per_dataset)` | `nirs4all.run` makes it. `RunResult(pipeline)` takes a run of `nirs4all_core.run_pipeline`, or a list of them |
 | The partition `prediction` in the workspace: the predictions of the rows without a target | Ask for them: `nirs4all.predict(result, X[np.isnan(y)])` |
 | `result.tuning_result`, `tuning_id` | `result.searches`: one mapping for each search, with its `trials` |
 | `result.export(path, source=row)` with the row of a base model of a stack | The same call. The file keeps the complete recipe, and answers with this base model |
+| `predict(row, X)` or `export(path, source=row)` with the row of one fold of several (`fold0`), which gave the final model | The row `final` or `avg` of this pipeline, as `result.cv_best`: `nirs4all.predict(result.cv_best, X)`. The row of one fold is refused, since a run keeps no model of a single fold |
 | `result.artifacts_path` | The same name. It is the folder of the workspace |
 | `run(..., save_artifacts=False)`, which kept the scores and the predictions in the workspace | It writes nothing now. `run(..., refit=False)` keeps the scores and the predictions, without a model |
 | `N4A_NATIVE_RESULTS=1` | `run(..., results_path="nirs4all_results")` |
@@ -124,8 +131,11 @@ of the whole recipe.
 | `predictions.get_similar(model_name="Ridge")` | `result.filter(model_name="Ridge")[0]` |
 | `result.final_score is None`, without test rows | `math.isnan(result.final_score)`. `result.final["test_score"]` is `None` |
 | `Predictions.from_workspace(path, dataset_name="corn", load_arrays=False)` | `open_workspace(path).predictions()`, then `.filter_predictions(dataset="corn", load_arrays=False)` |
+| `model_name="PLSRegression"` for `roles.PLSRegression` without a name | `"pls_regression"`, the name of the method. For your own filters, name the model: `{"model": roles.PLSRegression(n_components=5), "name": "PLSRegression"}` |
 | `Predictions.merge_predictions(...)` | `open_workspace(path).predictions(run_1, run_2)`: one list for several runs, or for all runs without a name |
 | `Predictions.remove_bottom(...)` | `result.top(n)` gives the best rows. `open_workspace(path).remove_run(run_id)` removes a run from the workspace |
+| `Predictions.pred_short_string(row)`, `pred_long_string(row)` | `f"{row['model_name']} {row['metric']} {row['val_score']:.4f}"` |
+| `Predictions.aggregate(y_pred, group_ids, y_true=y_true)` on your own arrays | `pandas.DataFrame({"y_pred": y_pred, "y_true": y_true}).groupby(group_ids).mean()`. For the rows of a run, `result.top(1, by_repetition="lot")` |
 | `Predictions.save_predictions_to_csv(y_true, y_pred, path)` | `pandas.DataFrame({"y_true": y_true, "y_pred": y_pred}).to_csv(path)` |
 | `save_workspace_predict_result`, `load_workspace_predict_result(s)` | `prediction.to_dataframe().to_csv(path)`, then `pandas.read_csv(path)`. The workspace keeps the predictions of its runs: `open_workspace(path).predictions()` |
 | `save_workspace_tuning_result`, `load_workspace_tuning_result` | Each run of a workspace keeps its searches: `open_workspace(path).experiment(run_id).view["manifest"]["run"]["searches"]`, the same list as `result.searches` |
@@ -174,7 +184,7 @@ of the whole recipe.
 | `tune_single_estimator(model, X, y, tuning, X_score=..., y_score=...)` | `nirs4all.run(model, (X, y), tuning={..., "score_data": {"X": ..., "y": ...}})` |
 | `inspect_tuning_space(tuning)` | `nirs4all.generate_variants(space)`: the choices, one entry for each |
 | `tune_native`, `resume_native_tuning`, `load_native_tuning` | `tune`, `resume_tuning` and `load_tuning` of `nirs4all_core`, with the same arguments |
-| `get_metric_info("rmse")`, `is_better_score(...)` | `nirs4all.get_keyword_registry()` lists each metric, with `"metric"` as its place, and says whether the lowest or the highest value is the best. `result.compare(...)` says which of two rows is `better`, and `top` ranks in the right direction |
+| `get_metric_info("rmse")`, `is_higher_better("rmse")`, `is_better_score(...)` | `nirs4all.get_keyword_registry()` lists each metric, with `"metric"` as its place, and says whether the lowest or the highest value is the best. `result.compare(...)` says which of two rows is `better`, and `top` ranks in the right direction |
 | `push_results`, `push_archive`, `fetch_archive`, `pull_scores`, `pull_public_scores` | The same names and arguments in `nirs4all_providers.server`, with `pip install nirs4all-providers "nirs4all-server[client]"` |
 | `backend` in `MultimodalRegressor` and `MultimodalClassifier` | Remove it. The model that you give decides the library |
 | `DataProvider(generate_view=...)` in a run | Refused: a run reads the rows of a provider once. Leave `generate_view` out |
@@ -186,6 +196,7 @@ of the whole recipe.
 | `plot_branch_comparison`, `plot_branch_boxplot` | `chart("branch_summary", result)`, `chart("candlestick", result, x="branch", scope="cv")` |
 | `BranchAnalyzer(...).compare(...)`, `pairwise_comparison()` | `result.compare({"branch_name": "a"}, {"branch_name": "b"})`: the difference of the scores on the samples that both rows predict. It gives no confidence interval yet |
 | `NativeRoleFilter(roles.YOutlierFilter())`, `as_augmenter(roles.Moisture())` | The class of `roles` alone. `.fit(X, y).get_mask(X, y)` for a filter, `.augment(X, axis=wavelengths)` for a method of augmentation |
+| `as_augmenter(roles.Temperature(temperature_delta=40.0, seed=42))` as a step on every row, or in `concat_transform` | `FunctionTransformer(roles.Temperature(temperature_delta=40.0, seed=42).augment, kw_args={"axis": wavelengths})` of scikit-learn. Same results. For more training rows only, `sample_augmentation` |
 | `serialize_component`, `deserialize_component` | Keep the recipe in a JSON or YAML file, or in a workspace with `save_recipe`: see {doc}`/reference/storage` |
 | `is_generator_node`, `sample_with_seed`, `batch_iter`, `summarize_configs`, `to_dataframe` of `config.generator` | Removed. `expand_spec(recipe, seed=1)` gives an ordinary list. `pandas.json_normalize(list)` makes a table of it |
 | `register_strategy` and `ExpansionStrategy` | Make the choices in Python, and give the list: `{"_or_": [Ridge(alpha) for alpha in my_choices(seed=1)]}` |
@@ -196,6 +207,7 @@ of the whole recipe.
 | `DagMLTorchEstimator` | The network as a model of the recipe, with its options in `train_params`: see {doc}`/user_guide/models/deep_learning` |
 | `PortableN4MTrainedPipeline.from_json(text)` for a pipeline that R saved as JSON (versions 1 to 7) | Train it again in R or Python and export it as `.n4a`, which every language reads |
 | `open_n4a_source` | `nirs4all.inspect_n4a(path)`, or `nirs4all_core.open_n4a_file(path)` for the members |
+| The member `pipeline.json` of an `.n4a` | `nirs4all_core.open_n4a_file(path).member("recipe.json")` |
 | `inspect_n4a(path, include_host_json=True)` | `nirs4all_core.open_n4a_file(path).member("host/bundle_manifest.json")`: the bytes of one member, checked with its SHA-256. No object of Python is loaded |
 | The archive reference of a run, with its identifier and SHA-256 | `view = nirs4all.inspect_n4a(path)`, then `view["manifest"]["container_id"]` and `view["receipt"]["container_sha256"]` |
 | `explain(..., attribution_space="transformed_features")` | Removed: the values are those of the columns that you give. `nirs4all.transform(result, data)` gives the rows after the steps, to train and explain the last model alone |
@@ -355,6 +367,7 @@ Import `chart` from `nirs4all.visualization`.
 | --- | --- |
 | `analyzer.plot_top_k(k=5, rank_metric="rmse")` | `chart("top_models", result, k=5, metric="rmse")` |
 | `analyzer.plot_confusion_matrix(k=4)` | `chart("confusion_matrix", result, k=4)` |
+| `analyzer.plot_confusion_matrix(aggregate="lot")`: the most frequent class of the scans of a lot | `chart("confusion_matrix", result, by_repetition="lot", repetition_method="vote")`. The default is now the class with the largest mean probability |
 | `analyzer.plot_histogram(display_metric="r2")` | `chart("score_distribution", result, metric="r2")` |
 | `analyzer.plot_heatmap("model_name", "preprocessings")` | `chart("score_heatmap", result, x="model", y="steps")` |
 | `analyzer.plot_branch_heatmap(y_var="fold_id")` | `chart("score_heatmap", result, x="steps", y="fold", scope="cv")` |
@@ -423,6 +436,8 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | 1.10 | 1.11 |
 | --- | --- |
 | `y_processing` or `exclude` after the last model | Place it before the model |
+| A regressor, then a target cut into classes, then a classifier, in one recipe | Two recipes: `nirs4all.run([[splitter, PLSRegression(3)], [splitter, {"y_processing": KBinsDiscretizer(3, encode="ordinal")}, LogisticRegression()]], data)` |
+| A function in the `values` of a `by_tag` branch | The two groups by name: `"values": {"clean": False, "flagged": True}` |
 | A parameter in `train_params` and in `finetune_params["model_params"]` of one model | Keep one of them. The fixed value won, and each trial fitted the same model |
 | A regressor and a classifier in one `_or_`, with three classes or more | Use classifiers only, such as `roles.PLSDA(n_components=3)` |
 | Regression targets written `1,234.5` or `1234,5` | Write `1234.5` |

@@ -211,3 +211,18 @@ def test_several_sources_are_explained_together(tmp_path):
         explained(model, data, engine="shap")
     with pytest.raises(ValueError, match="`visualizations` reads one source"):
         explained(model, data, visualizations=["spectral"])
+
+
+def test_a_stack_with_original_columns_is_explained_on_the_spectra(tmp_path):
+    """The values of a row of the run and of its archive add up to the predictions, one column for each band."""
+    x = spectra()
+    y = np.tanh(x @ SLOPES) + x[:, 0] * x[:, 1]
+    steps = [KFold(3), {"branch": {"scaled": [StandardScaler(), PLSRegression(2)], "raw": [KNeighborsRegressor(3), LinearRegression()]}},
+             {"merge": {"predictions": [{"branch": "scaled"}, {"branch": "raw", "select": "best"}], "include_original": True}}, {"model": LinearRegression(), "name": "Last"}]
+    run = nirs4all.run(steps, (x, y), workspace_path=tmp_path / "ws", save_charts=False, verbose=0)
+    row, = (row for row in run.predictions.filter_predictions(fold_id="final", partition="train") if row["model_name"] == "Last")
+    predicted = np.ravel(nirs4all.predict(run.export(tmp_path / "stack.n4a", source=row), x[:6]).y_pred)
+    for model in (row, tmp_path / "stack.n4a"):
+        result = explained(model, x[:6], explainer_type="kernel")
+        assert np.shape(result.values) == (6, 5)
+        np.testing.assert_allclose(np.sum(result.values, axis=1) + result.base_value, predicted, rtol=1e-6)

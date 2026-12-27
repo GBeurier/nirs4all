@@ -232,9 +232,24 @@ def test_the_charts_of_the_rows_go_to_the_workspace(tmp_path):
 @pytest.mark.parametrize("keyword", ["chart_2d", "chart_3d"])
 def test_a_run_keeps_its_result_when_its_charts_cannot_be_written(tmp_path, keyword):
     (tmp_path / "charts").write_text("a file with the name of the folder")
-    with pytest.warns(UserWarning, match="The charts are not written: "):
+    with pytest.warns(UserWarning, match=f"The chart `{keyword}` \\(number 1\\) is not drawn: "):
         result = nirs4all.run([keyword, KFold(3), {"model": Ridge()}], dataset(), workspace_path=tmp_path)
     assert result.final is not None
+
+
+def test_a_chart_that_fails_leaves_the_others(tmp_path, monkeypatch):
+    draw = core_run._draw
+
+    def broken(run, number, step, *place):
+        if number == 1:
+            raise IndexError("no band")
+        draw(run, number, step, *place)
+
+    monkeypatch.setattr(core_run, "_draw", broken)
+    with pytest.warns(UserWarning, match="is not drawn") as told:
+        result = nirs4all.run(["chart_2d", KFold(3), "y_chart", {"model": Ridge()}], dataset(), workspace_path=tmp_path)
+    assert [str(one.message) for one in told if "chart" in str(one.message)] == ["The chart `chart_2d` (number 1) is not drawn: no band"]
+    assert result.final is not None and [file.name for file in tmp_path.glob("charts/*/*.png")] == ["02_y_chart.png"]
 
 
 def test_a_chart_shows_what_the_filters_and_the_scaler_of_python_leave(tmp_path):
@@ -488,3 +503,33 @@ def test_a_closed_result_says_that_it_is_closed(tmp_path):
         assert len(np.ravel(nirs4all.predict(result, X[:3]).y_pred)) == 3
     with pytest.raises(ValueError, match="This result is closed"):
         result.predict(X[:3])
+
+
+def test_the_best_row_of_the_folds_predicts_with_its_final_model(tmp_path):
+    """`cv_best` is the mean of the folds (`avg`): its model learned every training row."""
+    recipe = [KFold(3), {"model": {"_or_": [Ridge(alpha=0.1), Ridge(alpha=50.0)]}}]
+    result = nirs4all.run(recipe, (X, Y, PARTS), save_artifacts=False)
+    expected = Ridge(alpha=0.1).fit(X[:24], Y[:24]).predict(X[24:])
+    rows = [result.cv_best, result.top(1)[0], *result.predictions.filter_predictions(partition="val", fold_id="w_avg", variant_id=result.cv_best["variant_id"])]
+    assert len(rows) == 3 and result.cv_best["fold_id"] == "avg"
+    for row in rows:
+        archive = result.export(tmp_path / "best.n4a", source=row)
+        for model in (row, archive):
+            np.testing.assert_allclose(np.ravel(nirs4all.predict(model, X[24:]).y_pred), expected, rtol=1e-6)
+
+
+def test_the_row_of_the_only_fold_predicts_with_the_final_model():
+    """A single split has no `avg`: `cv_best` is its only fold."""
+    result = nirs4all.run([ShuffleSplit(1, test_size=0.25, random_state=0), {"model": Ridge()}], (X, Y, PARTS), save_artifacts=False)
+    assert result.cv_best["fold_id"] == "fold0"
+    np.testing.assert_allclose(np.ravel(result.predict(X[24:]).y_pred), np.ravel(nirs4all.predict(result.cv_best, X[24:]).y_pred))
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(result.cv_best, X[24:]).y_pred), Ridge().fit(X[:24], Y[:24]).predict(X[24:]), rtol=1e-6)
+
+
+def test_the_row_of_one_fold_is_refused(tmp_path):
+    """The final model learned other rows than the model of `fold0`, so it does not answer for it."""
+    result = nirs4all.run([KFold(3), {"model": Ridge()}], (X, Y, PARTS), save_artifacts=False)
+    row = result.predictions.filter_predictions(partition="val", fold_id="fold0")[0]
+    for use in (lambda: nirs4all.predict(row, X[24:]), lambda: result.export(tmp_path / "fold.n4a", source=row)):
+        with pytest.raises(ValueError, match="keeps no model of a single fold. Take the row `final` or `avg`"):
+            use()
