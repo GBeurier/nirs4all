@@ -24,8 +24,8 @@ use super::dsl_metadata_filter::{excluded_rows, REASON};
 use super::dsl_repetitions::{applied_step, one_row_per_sample};
 use super::dsl_roles::place_operators;
 use super::dsl_rows::{
-    hold_out_fold, hold_out_split, listed_folds_of, read_validation, rows_of, unplaced_rows,
-    EXCLUDED_ROWS,
+    hold_out_fold, hold_out_split, listed_folds_of, read_validation, recipe_for_rows, rows_of,
+    unplaced_rows, EXCLUDED_ROWS,
 };
 use super::dsl_series::{has_series, summarized};
 use super::dsl_sources::{Features, LACKED};
@@ -78,6 +78,8 @@ struct Input {
     row_numbers: Option<Vec<usize>>,
 }
 
+/// The rows that trained a recipe before, as the fold set of its run.
+const FIRST_ROWS: &str = "first_rows";
 /// The task of a dataset that declares none, as the models of the recipe decided it.
 pub(crate) const LEARNED_TASK: &str = "learned_task";
 /// The classes of each target that the training rows have, when they are numbers. The names of
@@ -727,6 +729,9 @@ pub(super) fn run_dsl_pipeline(
     let (dataset, mut fields) = split_record(record)?;
     let written = crate::written_recipe::read(&record["pipeline"], record)?;
     crate::written_recipe::place(written, &mut fields)?;
+    if let Some(first) = record["retrain_of"].pointer("/training_outcome/effective_plan/fold_set") {
+        fields.insert(FIRST_ROWS.into(), first.clone());
+    }
     run_dsl_fields(dataset, fields.into(), source_id, library, run_id)
 }
 
@@ -868,6 +873,14 @@ fn fit_dsl_fields(
         joined.get_or_insert_with(|| dataset.clone())["dataset"]["groups"] = groups;
     }
     let dataset = joined.as_ref().unwrap_or(dataset);
+    let first = recipe
+        .as_object_mut()
+        .and_then(|recipe| recipe.shift_remove(FIRST_ROWS));
+    if let Some(first) = first {
+        let (kept, warning) = recipe_for_rows(&recipe["pipeline"], dataset, &first, true)?;
+        recipe["pipeline"] = kept;
+        warnings.extend(warning);
+    }
     let written = dataset;
     let mut manifest = methods_manifest(library)?;
     let hosted = read_operators(&mut recipe["pipeline"], &manifest)?;
