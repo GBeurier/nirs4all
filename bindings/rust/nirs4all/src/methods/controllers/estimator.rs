@@ -80,10 +80,7 @@ use projection::Layout;
 pub(crate) use projection::{reads_positions, NativeInputs};
 use row_branch::{RowBranch, RowLabels, RowUse};
 use run_notes::{FewerFits, RunNote};
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use shown_rows::StepCopy;
-pub(crate) use shown_rows::StepRows;
-pub(crate) use shown_rows::{ModelWidth, ShownSteps};
+pub(crate) use shown_rows::{ModelWidth, ShownSteps, StepCopy, StepRows};
 use source_columns::NodeSources;
 pub(crate) use step_columns::ReadColumns;
 pub(crate) use target::{admit_target_steps, target_state_index};

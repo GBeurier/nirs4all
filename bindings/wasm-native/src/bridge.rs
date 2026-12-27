@@ -616,6 +616,8 @@ pub(crate) mod explain;
 #[path = "optimizer.rs"]
 mod optimizer;
 pub(crate) use optimizer::{ConstraintKind, Optimizer, TrialError, TrialStatus};
+#[path = "preflight.rs"]
+pub(crate) mod preflight;
 #[path = "role_transport.rs"]
 pub(crate) mod roles;
 #[path = "transfer.rs"]

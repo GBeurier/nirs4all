@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import * as nirs4all from '../src/index.js';
 import { recipes } from './browser-recipes.mjs';
+import * as searches from './browser-search.mjs';
 
 // Runs the package in an installed Chromium. NIRS4ALL_PLAYWRIGHT names a local playwright-core/index.mjs.
 const { NIRS4ALL_CHROMIUM, NIRS4ALL_PLAYWRIGHT, NIRS4ALL_METHODS_JS, NIRS4ALL_DAG_JS, NIRS4ALL_IO_JS } = process.env;
@@ -49,15 +50,33 @@ const reloadInPage = async (name) => {
   return recipes[name].reload(saved, { methods, dagMl, io }, nirs4all);
 };
 
-test('Chromium trains, saves and reloads five recipes with the values of Node', { skip }, async (t) => {
+/** Load the packages in this Node.js, as in a page, and start Chromium. */
+async function start(t) {
   const [methods, dagMl, io] = await Promise.all([NIRS4ALL_METHODS_JS, NIRS4ALL_DAG_JS, NIRS4ALL_IO_JS].map((path) => import(pathToFileURL(path))));
   dagMl.initSync({ module: readFileSync(resolve(dirname(NIRS4ALL_DAG_JS), 'dag_ml_wasm_bg.wasm')) });
   await methods.loadModule();
   nirs4all.useWasm({ methods });
   const { chromium } = await import(pathToFileURL(NIRS4ALL_PLAYWRIGHT)), browser = await chromium.launch({ executablePath: NIRS4ALL_CHROMIUM, args: ['--disable-gpu'] });
   t.after(() => browser.close());
-  const context = await browser.newContext(), serve = server();
-  await context.route('**/*', serve);
+  const context = await browser.newContext();
+  await context.route('**/*', server());
+  return { context, packages: { methods, dagMl, io } };
+}
+
+test('Chromium searches, explains and draws with the values of Node', { skip }, async (t) => {
+  const { context } = await start(t), page = await context.newPage();
+  await page.goto(origin);
+  for (const name of ['finetuned', 'tuned', 'explained']) {
+    const found = await page.evaluate(async (name) => {
+      const [searches, nirs4all] = await Promise.all([import('/core/tests/browser-search.mjs'), import('nirs4all')]);
+      return searches[name](nirs4all);
+    }, name);
+    searches.same(found, await searches[name](nirs4all), 1e-12);
+  }
+});
+
+test('Chromium trains, saves and reloads five recipes with the values of Node', { skip }, async (t) => {
+  const { context, packages: { methods, dagMl, io } } = await start(t);
   for (const name of Object.keys(recipes)) await t.test(name, async () => {
     const node = await recipes[name].train({ methods, dagMl, io }, nirs4all);
     assert.equal(node.predictions.values.length, 6);

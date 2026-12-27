@@ -38,7 +38,7 @@ export async function ask(command, request, { archive, makes, output, flags = {}
   if (onPage()) {
     if (typeof archive === 'string') throw new TypeError('A page reads a .n4a file from its bytes, a Uint8Array');
     const { pageCommand } = await import('./page.js');
-    return pageCommand(command, record ?? '', { archive, run, source: flags.source_id, numeric: NUMERIC.has(command), settings: page ?? {}, follow });
+    return pageCommand(command, record ?? '', { archive, run, source: flags.source_id ?? flags.format, numeric: NUMERIC.has(command), settings: page ?? {}, follow });
   }
   const [{ mkdtemp, writeFile, readFile, rm }, { tmpdir }, { join }] = await Promise.all([
     import('node:fs/promises'), import('node:os'), import('node:path')]);

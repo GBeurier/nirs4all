@@ -61,6 +61,12 @@ impl Params {
     pub fn set_double(&mut self, key: &str, value: f64) -> Transport<()> {
         self.set(key, &ParamValue::Double(value))
     }
+    pub fn set_int(&mut self, key: &str, value: i64) -> Transport<()> {
+        self.set(key, &ParamValue::Int(value))
+    }
+    pub fn set_bool(&mut self, key: &str, value: bool) -> Transport<()> {
+        self.set(key, &ParamValue::Bool(value))
+    }
     fn text(&self) -> JsValue {
         serde_json::to_string(&self.0).unwrap().into()
     }

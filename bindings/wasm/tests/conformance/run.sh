@@ -16,6 +16,6 @@ fi
 host=node
 if [ "${NIRS4ALL_JS_ROUTE:-}" = browser ]; then
     host=browser   # the other routes are the same functions in both hosts
-    export SCENARIOS="${SCENARIOS:-native.cl* native.merge.* native.models.* native.transfer.* native.tune.[gt]* native.[!cmt]*}"
+    export SCENARIOS="${SCENARIOS:-native.cl* native.conformal.[cgptu]* native.conformal.re* native.merge.* native.models.* native.transfer.* native.tune.[gt]* native.[!cmt]*}"
 fi
 exec bash "$pack/run_host.sh" "$host" "${1:-$(mktemp -d)}" "${NODE:-node}" "$here/run_scenarios.mjs"

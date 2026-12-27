@@ -941,7 +941,6 @@ fn fit_dsl_fields(
     let mut dsl = Value::Null;
     let (mut repetitions, mut unplaced) = (None, UnplacedRows::default());
     let (mut excluded, mut cut_points) = (BTreeMap::new(), None);
-    #[cfg(not(target_arch = "wasm32"))]
     let mut drawn_rows = None;
     // DAG-ML gives the order, and each rule reads the dataset that the one before leaves.
     for rule in needs.dataset_rules() {
@@ -1060,7 +1059,6 @@ fn fit_dsl_fields(
                 warnings.extend(repetitions.iter().flat_map(|made| made.warnings.clone()));
                 let made = repetitions.as_ref().map(|made| &made.record);
                 unplaced = unplaced_rows(made.unwrap_or(&given), &input.pipeline)?;
-                #[cfg(not(target_arch = "wasm32"))]
                 if !input.pipeline.charts.is_empty() {
                     drawn_rows = Some(crate::charts::Rows::new(&given, made));
                 }
@@ -1070,7 +1068,6 @@ fn fit_dsl_fields(
                 for (step, rows) in excluded_rows(&needs.excludes, made.unwrap_or(&given))? {
                     let reasons = rows.iter().map(|id| (id.clone(), REASON.to_owned()));
                     excluded.extend(reasons);
-                    #[cfg(not(target_arch = "wasm32"))]
                     if let Some(drawn) = &mut drawn_rows {
                         drawn
                             .excluded
@@ -1513,9 +1510,7 @@ fn fit_dsl_fields(
     if !charts.is_empty() {
         results.manifest["run"]["charts"] = json!(charts);
     }
-    #[cfg(not(target_arch = "wasm32"))]
     let mut pictures = Vec::new();
-    #[cfg(not(target_arch = "wasm32"))]
     if let Some(rows) = &drawn_rows {
         let _runtime = crate::methods::configure_methods_runtime_for_source(library)
             .map_err(|e| e.to_string())?;
@@ -1568,7 +1563,6 @@ fn fit_dsl_fields(
     };
     let mut run = record(&training, format!("package:{run_id}"))?;
     run["results"] = json!(results);
-    #[cfg(not(target_arch = "wasm32"))]
     if drawn_rows.is_some() {
         // For the caller only: a workspace keeps the results, not the spectra.
         run["charts"] = json!(pictures);

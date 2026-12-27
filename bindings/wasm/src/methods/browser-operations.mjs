@@ -222,6 +222,11 @@ export function bindOperations(methods, native, options, inspectState) {
       if (!catalog.has(id)) throw new TypeError('Unknown Methods method ' + id);
       return JSON.stringify(catalog.get(id));
     },
+    summary: (values) => methods.preflightSummary(values),
+    principalComponents: (x, components) => {
+      const { scores, eigenvalues, fullMoments } = methods.preflightPca(x, components);
+      return [scores, eigenvalues, Float64Array.from(fullMoments)];
+    },
     observing: () => typeof options.onTrainingAugmentation === 'function',
     augmentation: (...args) => options.onTrainingAugmentation(receipt(...args)),
     create,

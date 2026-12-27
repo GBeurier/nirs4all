@@ -11,7 +11,9 @@ use wasm_bindgen::prelude::*;
 use crate::bridge::n4a_owner_native::{
     predict_rows, recipe_archive, recipe_record, retrain_request, transform_rows, ModelFile,
 };
+use crate::conformal_rows::{ConformalRequest, PredictionCalibration};
 use crate::n4a::{open_owned_n4a_bytes, N4aMemoryBudget, OwnedN4a};
+use crate::n4a_native_package::read_native_package;
 use crate::n4a_owner_portable::n4a_container_view;
 use crate::pipeline_workflow::dsl_sources::training_columns;
 use crate::pipeline_workflow::{
@@ -19,12 +21,13 @@ use crate::pipeline_workflow::{
     transform_pipeline, validate_pipeline,
 };
 use crate::runs::{watch, RunError, RunWatcher};
-use crate::{conformal, conformal_rows, results_read, robustness_page};
+use crate::{charts, conformal, conformal_rows, results_read, robustness_page};
 use crate::{dataset_read, procedure_charts, procedure_page, read_run};
 use crate::{pipeline_robustness, pipeline_uncertainty, portable_execution};
 
 /// `[answer, archive]`: the JSON answer of `command`, and the `.n4a` file that it makes. A
-/// command that needs Methods has its `host`. With `follow`, the host also receives each finished
+/// command that needs Methods has its `host`. `source` is the source of the samples, or the format
+/// of a chart. With `follow`, the host also receives each finished
 /// task and trial of a run. Its error stops the run, and so does `false` after a trial.
 #[wasm_bindgen]
 pub fn browser_command(
@@ -91,6 +94,15 @@ fn execute(
         let file = open(archive.ok_or("model-file reads the bytes of a file")?).ok();
         let kind = file.and_then(|file| ModelFile::of(file.manifest()));
         return Ok((json!({"kind": kind.map(ModelFile::name)}).to_string(), None));
+    }
+    if command == "chart" {
+        let format = if source.is_empty() {
+            "description"
+        } else {
+            source
+        };
+        let chart = charts::chart_json(request, format)?;
+        return Ok((String::from_utf8(chart).map_err(text)?, None));
     }
     let archive = archive.map(open).transpose().map_err(text)?;
     let mut input: Value = match request {
@@ -172,7 +184,7 @@ fn execute(
         }
         "conformal-pipeline" | "robustness-pipeline" => {
             if let Some(archive) = archive {
-                with_model(&mut input, &archive)?;
+                with_model(command, &mut input, &archive)?;
             }
             let request = input.to_string();
             match command {
@@ -185,7 +197,24 @@ fn execute(
                 }
             }
         }
-        "conformal-predictions" => conformal_rows::conformal_request(request)?,
+        "conformal-predictions" => match archive {
+            Some(archive) => {
+                let asked: ConformalRequest = serde_json::from_value(input).map_err(text)?;
+                if asked.options.is_some() || asked.calibration.is_some() {
+                    return Err("with the bytes of a file, give rows alone: a page applies the calibration of the file, and writes none".into());
+                }
+                PredictionCalibration::of_file(&archive)?.apply(&asked.rows)?
+            }
+            None => conformal_rows::conformal_request(request)?,
+        },
+        "conformal-load" => {
+            let archive = archive.ok_or("conformal-load reads the bytes of a file")?;
+            let archive = read_native_package(&archive, None).map_err(text)?;
+            let package = archive.predictor_package().map_err(text)?;
+            let calibration = package.conformal_calibration.as_ref();
+            let calibration = calibration.ok_or("archive has no calibrator")?;
+            json!({"schema": "nirs4all.calibrated.v1", "calibration": calibration})
+        }
         "robustness-report" => json!({"rows": robustness_page::rows(&input)?}),
         "robustness-datasets" => pipeline_robustness::robustness_datasets(request, library)?,
         "robustness-predictions" => pipeline_robustness::robustness_predictions(request, library)?,
@@ -194,15 +223,25 @@ fn execute(
     Ok((answer.to_string(), None))
 }
 
-/// The model of a file in the request.
-fn with_model(input: &mut Value, archive: &OwnedN4a) -> Result<(), String> {
-    let given = |name: &str| input.get(name).is_some_and(|value| !value.is_null());
-    let own = given("calibration") || given("calibrated") || given("options");
-    if !own && archive.member(conformal::CALIBRATION_MEMBER).is_some() {
-        return Err("a page does not read the calibration of a .n4a file: give the result of calibrate, or use Node.js".into());
-    }
-    let model = recipe_record(archive).map_err(text)?;
+/// The model of a file in the request, with the calibration that the file holds for this command.
+fn with_model(command: &str, input: &mut Value, archive: &OwnedN4a) -> Result<(), String> {
     let fields = input.as_object_mut().ok_or("the request is an object")?;
+    let absent = |name: &str| fields.get(name).is_none_or(Value::is_null);
+    let stored = archive.member(conformal::CALIBRATION_MEMBER).is_some();
+    let frozen = absent("mode") || fields["mode"] == "clean_frozen";
+    let reads = match command {
+        "conformal-pipeline" => absent("options") && absent("calibration"),
+        _ => stored && frozen && absent("calibration") && absent("calibrated"),
+    };
+    let model = recipe_record(archive).map_err(text)?;
+    if reads {
+        let name = match command {
+            "conformal-pipeline" => "calibration",
+            _ => "calibrated",
+        };
+        let read = PredictionCalibration::of_file(archive)?;
+        fields.insert(name.into(), json!(read));
+    }
     fields.insert("model".into(), model);
     Ok(())
 }
