@@ -22,6 +22,8 @@ pub(super) struct Scope<'a> {
     pub phase: Phase,
     pub fold_id: Option<&'a str>,
     pub params: &'a BTreeMap<String, Value>,
+    /// Whether each independent unit counts once in this fit.
+    pub units: bool,
 }
 impl<'a> From<&'a NodeTask> for Scope<'a> {
     fn from(task: &'a NodeTask) -> Self {
@@ -30,6 +32,7 @@ impl<'a> From<&'a NodeTask> for Scope<'a> {
             phase: task.phase,
             fold_id: task.fold_id.as_ref().map(|id| id.as_str()),
             params: &task.node_plan.params,
+            units: !task.fit_influence.row_weights.is_empty(),
         }
     }
 }
@@ -415,6 +418,32 @@ impl Layout {
         let units = self.data.metadata.get(dag_ml_core::INDEPENDENT_UNIT_KEY)?;
         let origin = || units.get(self.data.origins.get(key)?);
         units.get(key).or_else(origin)?.as_str()
+    }
+
+    /// Refuse units with different numbers of rows in the fit of a method without weights. With
+    /// one number for all of them, each unit already counts as much as another.
+    pub(super) fn same_units(&self, method: &str, rows: &NumericView) -> Result<()> {
+        let mut counts = BTreeMap::<&str, usize>::new();
+        for id in &rows.sample_ids {
+            let unit = self.unit(self.key(id)).unwrap_or(id.as_str());
+            *counts.entry(unit).or_default() += 1;
+        }
+        let least = counts.iter().min_by_key(|(_, rows)| **rows);
+        let most = counts.iter().max_by_key(|(_, rows)| **rows);
+        let (Some((few, least)), Some((many, most))) = (least, most) else {
+            return Ok(());
+        };
+        if least == most {
+            return Ok(());
+        }
+        Err(invalid(format!(
+            "`{method}` takes no sample weights, and `independent_unit_ids` gives {most} rows to \
+             `{many}` and {least} to `{few}`, which must count the same. Choose one: a method that \
+             takes weights, such as `n4m:models.regularized.weighted_pls`; one row for each unit, \
+             made before the run as the mean of its rows; `aggregate`, which learns from every row \
+             and adds the scores by unit; or the units in `groups` instead of \
+             `independent_unit_ids`, which only keeps their rows together in the folds"
+        )))
     }
 
     fn metadata(&self, name: &str) -> Result<&BTreeMap<String, Value>> {
@@ -1246,6 +1275,7 @@ mod tests {
                 phase: Phase::Refit,
                 fold_id: None,
                 params: &params,
+                units: false,
             };
             Layout::default().invoke(&method, &decl, &rows, scope, None, |_| Ok(()))
         };

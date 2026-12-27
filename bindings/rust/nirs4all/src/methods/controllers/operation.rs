@@ -99,6 +99,7 @@ impl FeatureStore {
             phase: Phase::Refit,
             fold_id: None,
             params: &step.params,
+            units: false,
         };
         let result = layout.invoke(&method, &declared, &rows, scope, None, |inputs| {
             operator_clock(|| roles::run_procedure(&ctx, &step.method_id, Some(&params), inputs))

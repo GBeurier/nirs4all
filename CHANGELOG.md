@@ -28,6 +28,10 @@
   the copies of `sample_augmentation` and of `copy_of`, which train and are not scored.
 - Python: `save_recipe` writes the objects of a recipe in words, as a run does, or names the step
   that has no words. `{"model": {"_or_": [...]}}` takes operators that stand for several steps.
+- A dataset whose sources measured a sample another number of times has `repetitions`, which says how IO joins the scans:
+  `mean`, `median`, `combinations`, `columns` or `rows`. A run, a prediction and a new training take it, in every language.
+- A method without sample weights, such as a PLS, learns from a dataset with `independent_unit_ids` when every unit
+  has the same number of training rows. It was always refused.
 - A stack of one model for each source runs when some samples lack a source, with
   `missing_source_policy: zero_with_indicator`. Each model learns from the samples that have its source.
 - `exclude`, `tag` and a branch by filter, tag or metadata can follow an augmentation: a copy follows the

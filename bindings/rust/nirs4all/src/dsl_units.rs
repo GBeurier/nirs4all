@@ -1,6 +1,7 @@
 //! Each independent unit of the dataset counts once: the n rows of a unit weigh 1/n in every
 //! fit, and a score compares one prediction for each unit. DAG-ML weighs and scores. This
-//! module reads the units and gives the weights to the steps that learn.
+//! module reads the units and gives the weights to the steps that learn. A method without weights
+//! learns when every unit has the same number of rows.
 use super::*;
 use crate::methods_contracts::{N4mManifestMethod, NativePipelineStep};
 use dag_ml_core::{ControllerCapability, NodeKind, SampleRelationSet, INDEPENDENT_UNIT_KEY};
@@ -29,15 +30,9 @@ pub(super) fn weigh_step(
     if step.role == "splitter" || !method.learns_rows() {
         return Ok(());
     }
+    // Its fit refuses the units that do not all have the same number of rows.
     if !method.uses("sample_weight") {
-        return Err(format!(
-            "`{id}` learns from every row and takes no sample weights, and `independent_unit_ids` \
-             gives several rows to one unit, which must count once. Choose one: a method that takes \
-             weights, such as `n4m:models.regularized.weighted_pls`; one row for each unit, made \
-             before the run as the mean of its rows; `aggregate`, which learns from every row and \
-             adds the scores by unit; or the units in `groups` instead of `independent_unit_ids`, \
-             which only keeps their rows together in the folds"
-        ));
+        return Ok(());
     }
     let weights = json!({"influence": true});
     let given = step
@@ -83,8 +78,8 @@ pub(super) fn count_once(
         return Ok(());
     }
     for manifest in &mut request.controller_manifests {
-        // `weigh_step` admitted each step. When only test units have several rows, every
-        // training row weighs 1, as in any fit.
+        // A step without weights checks the units of its fit. When only test units have several
+        // rows, every training row weighs 1, as in any fit.
         if manifest.operator_kind != NodeKind::Split {
             let weights = ControllerCapability::SupportsSampleWeights;
             manifest.capabilities.insert(weights);
