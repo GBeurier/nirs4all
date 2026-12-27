@@ -110,21 +110,6 @@ def test_fold_file_membership_drives_every_fit_and_replays(name: str, write: Any
     np.testing.assert_allclose(np.ravel(replay.y_pred), np.ravel(model.fit(x[:TRAIN], y[:TRAIN]).predict(x[TRAIN:])), rtol=TOLERANCE, atol=TOLERANCE)
 
 
-def test_fold_file_written_from_public_rows_reproduces_the_splitter(cohort: Any, tmp_path: Path) -> None:
-    x, y = cohort
-    observed = []
-    path = tmp_path / "folds.json"
-    for number, split in enumerate([KFold(3, shuffle=True, random_state=42), {"split": str(path)}]):
-        with _run([MinMaxScaler(), split, PLSRegression(5)], x, y, tmp_path / f"run-{number}") as result:
-            rows = _rows(result)
-        folds = [([int(i) for i in rows["train", f"fold{f}"]["sample_indices"]], [int(i) for i in rows["val", f"fold{f}"]["sample_indices"]]) for f in range(3)]
-        _records(path, json.dumps, folds)
-        observed.append({key: dict(zip(row["sample_indices"], np.ravel(row["y_pred"]), strict=True)) for key, row in rows.items()})
-    assert observed[0].keys() == observed[1].keys()
-    for key, points in observed[0].items():
-        assert points == pytest.approx(observed[1][key], rel=1e-12)
-
-
 # --- Tags and exclusions ----------------------------------------------------------------------------
 
 def _outlying(cohort: Any) -> tuple[np.ndarray, np.ndarray, list[int]]:

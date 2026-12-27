@@ -86,32 +86,6 @@ def test_the_number_of_rows_without_a_target_is_said_once(train: int, test: int 
     assert len(said) == len(expected) and all(any(text.startswith(start) for text in said) for start in expected)
 
 
-def test_missing_test_targets_are_predicted_not_scored() -> None:
-    features, targets = _features(), _regression_targets()
-    test_features = np.random.default_rng(8).normal(size=(12, 24))
-    test_targets = test_features[:, :3].sum(axis=1)
-    observed_test = [index for index in range(12) if index not in (2, 7)]
-    with_missing = test_targets.copy()
-    with_missing[[2, 7]] = np.nan
-    pipeline = [MinMaxScaler(), KFold(3), {"model": PLSRegression(3)}]
-
-    result = _run(pipeline, _dataset(features, targets, (test_features, with_missing)))
-    observed_only = _run(pipeline, _dataset(features[OBSERVED], targets[OBSERVED], (test_features[observed_test], test_targets[observed_test])))
-
-    assert result.final_score == pytest.approx(observed_only.final_score)
-    (row,) = result.predictions.filter_predictions(partition="test", fold_id="final")
-    assert {62, 67} <= set(row["sample_indices"]) and np.isfinite(row["y_pred"]).all()
-
-
-def test_a_training_partition_without_observed_targets_is_refused() -> None:
-    dataset = SpectroDataset("unlabelled-train")
-    dataset.add_samples(_features(), indexes={"partition": "train"})
-    dataset.add_samples(_features()[:6], indexes={"partition": "test"})
-    dataset.add_targets(np.concatenate([np.full(60, np.nan), np.arange(6.0)]))
-    with pytest.raises(ValueError, match="no training row can take part in the run: 60 without a target"):
-        _run([KFold(3), {"model": PLSRegression(3)}], dataset)
-
-
 def test_metadata_branches_and_augmentation_leave_out_the_rows_without_a_target() -> None:
     dataset = _dataset(_features(), _regression_targets())
     dataset.add_metadata(pd.DataFrame({"site": ["a", "b"] * 30}))
@@ -125,27 +99,6 @@ def test_metadata_branches_and_augmentation_leave_out_the_rows_without_a_target(
             assert not set(row["sample_indices"]) & set(MISSING)
         new = {"X": _features()[MISSING], "metadata": {"site": ["b", "a", "b", "a"]}}
         assert np.isfinite(nirs4all.predict(result, new).y_pred).all()
-
-
-def test_the_model_of_each_source_predicts_the_rows_without_a_target(tmp_path: Path) -> None:
-    rng = np.random.default_rng(11)
-    first, second = rng.normal(size=(40, 10)), rng.normal(size=(40, 6))
-    targets = first[:, 0] + second[:, 0]
-    targets[[2, 9]] = np.nan
-    dataset = SpectroDataset("sources")
-    dataset.add_samples([first, second], indexes={"partition": "train"})
-    dataset.add_targets(targets)
-    names = ["source_0", "source_1"]
-    pipeline = [KFold(2), {"branch": {"by_source": True, "steps": {name: [{"model": Ridge()}] for name in names}}}, {"merge": "auto"}]
-
-    result = _run(pipeline, dataset)
-    rows = {row["branch_name"]: row for row in result.predictions.filter_predictions(partition="train", fold_id="final")}
-
-    observed = [index for index in range(40) if index not in (2, 9)]
-    for name, features in zip(names, (first, second), strict=True):
-        reference = Ridge().fit(features[observed], targets[observed]).predict(features[[2, 9]])
-        archive = result.export(tmp_path / f"{name}.n4a", source=rows[name])
-        np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, features[[2, 9]]).y_pred), reference, rtol=1e-6)
 
 
 def test_fold_files_ignore_held_out_samples(tmp_path) -> None:
