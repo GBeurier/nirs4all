@@ -93,7 +93,8 @@ wavenumbers are in `nm`).
 | `release` | nothing; the model of this `handle` is not needed any more |
 
 A failure is `{"error": {"message": "...", "refused": true}}`. With `refused`, the operator
-does not take these rows or parameters, and a comparison goes on without it. What a library
+does not take these rows or parameters, and a comparison goes on without it. A message about too
+little memory, such as `cannot allocate memory`, stops the run in every language. What a library
 prints before an answer goes to the error output. A `fit` has the training rows of its fold
 only.
 

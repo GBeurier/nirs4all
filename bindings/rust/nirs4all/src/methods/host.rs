@@ -305,11 +305,39 @@ impl HostColumns {
 pub struct HostError {
     /// Type and text of the error of the library.
     pub message: String,
-    /// The operator refused these rows or parameters: a comparison goes on without it.
+    /// The operator refused these rows or parameters: a comparison goes on without it, unless
+    /// the message is about too little memory.
     pub refused: bool,
     /// The operator ended its trial of a search, as `optuna.TrialPruned` does: the trial is
     /// pruned, not failed. It implies `refused`.
     pub pruned: bool,
+}
+
+/// What the libraries and the systems write when the machine has too little memory, in lower case.
+const TOO_LITTLE_MEMORY: [&str; 14] = [
+    "memoryerror",
+    "out of memory",
+    "not enough memory",
+    "insufficient memory",
+    "allocate memory",
+    "cannot allocate",
+    "unable to allocate",
+    "failed to allocate",
+    "allocation failed",
+    "oom when allocating",
+    "bad_alloc",
+    "bad allocation",
+    "alloc_failed",
+    "resource_exhausted",
+];
+
+impl HostError {
+    /// Whether a comparison goes on without the operator. Too little memory says nothing of these
+    /// rows or parameters, whatever the type of its error is.
+    pub(crate) fn is_refusal(&self) -> bool {
+        let text = self.message.to_lowercase();
+        self.pruned || self.refused && !TOO_LITTLE_MEMORY.iter().any(|words| text.contains(words))
+    }
 }
 
 /// The language of a reference. The `::` of an R or a C++ name is not one.
