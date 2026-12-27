@@ -39,7 +39,7 @@ whether it stays. Without \code{fit}, a function of \code{X}. It can also have t
 list of columns: its rows then leave the run before the folds.}
 
 \item{split}{For the folds of a run: a function of \code{X} that returns a list with one entry for each fold, the numbers of its
-validation rows, or \code{list(train =, validation =)}. It can also have the arguments \code{y}, \code{groups}, a number for each row, and \code{seed}.}
+validation rows, or \code{list(train =, validation =)}. One fold is a list too: \code{list(list(train =, validation =))}. It can also have the arguments \code{y}, \code{groups}, a number for each row, and \code{seed}.}
 }
 \value{
 The operator, for a step of a recipe.
@@ -53,4 +53,11 @@ ridge <- nirs4all_controller(
   fit = function(X, y) solve(crossprod(X) + diag(ncol(X)), crossprod(X, y)),
   predict = function(model, X) X \%*\% model)
 recipe <- list(n4m::n4m_snv(), list(model = ridge))
+
+# One fold, whose validation rows are the last quarter.
+last_quarter <- nirs4all_controller(split = function(X) {
+  first <- seq_len(floor(0.75 * nrow(X)))
+  list(list(train = first, validation = setdiff(seq_len(nrow(X)), first)))
+})
+recipe <- list(list(split = last_quarter), list(model = ridge))
 }

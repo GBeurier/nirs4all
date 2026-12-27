@@ -52,7 +52,7 @@ of the DAG functions) cannot be read. Train its recipe again, or keep version 0.
 - The recipe has words for the usual folds: `kfold`, `stratified_kfold`, `group_kfold`, `leave_one_out`,
   `leave_one_group_out` and `shuffle_split`. Without `shuffle`, the folds are those of scikit-learn.
 - `nirs4all_controller()` also makes a filter (`keep`) and folds (`split`). Your transformation runs under
-  `sample_augmentation` too.
+  `sample_augmentation` too. `split` returns a list of folds, also for one fold: `list(list(train = , validation = ))`.
 - `nirs4all_run(progress = )` calls your function after each task, and `tuning$progress_callback` after each trial of a search.
   `FALSE` from the second one stops the search.
 - `nirs4all_results()` reads `compare`, `summary`, `classes` and `steps`, and the weights of the folds.
