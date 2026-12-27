@@ -44,7 +44,7 @@ pub(crate) mod pipeline_steps;
 mod stack_recipe;
 #[path = "training_dataset.rs"]
 mod training_dataset;
-use crate::conformal_rows::{RowIdentity, ROW_IDENTITY};
+use crate::conformal_rows::RowIdentity;
 #[cfg(not(target_arch = "wasm32"))]
 pub use dsl_transfer::transfer_choice;
 pub(crate) use fitted_pipeline::FittedPipeline;
@@ -910,7 +910,7 @@ fn answer_rows(
     let identity = RowIdentity::of_new_rows(record, rows.x.rows);
     let mut answer =
         FittedPipeline::open(&record["model"], library, run_id)?.answer(rows, run_id)?;
-    answer[ROW_IDENTITY] = serde_json::json!(identity);
+    identity.write_to(&mut answer);
     Ok(answer)
 }
 

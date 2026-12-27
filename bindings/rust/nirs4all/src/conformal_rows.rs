@@ -21,7 +21,7 @@ pub(crate) const CALIBRATION_MEMBER: &str = "conformal/calibration.json";
 pub const PREDICTION_CALIBRATION_SCHEMA: &str = "nirs4all.conformal.v1";
 
 /// The member of a prediction that a host gives back with it, as it is.
-pub(crate) const ROW_IDENTITY: &str = "row_identity";
+const ROW_IDENTITY: &str = "row_identity";
 
 /// Which rows were predicted, when their names alone do not say it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -60,6 +60,15 @@ impl RowIdentity {
             dataset: Self::dataset_of(record),
             numbered_rows: io::unnamed_rows(record),
         }
+    }
+
+    fn unnamed_matrix(&self) -> bool {
+        self.dataset.is_none() && !self.numbered_rows.is_empty()
+    }
+
+    pub(crate) fn write_to(&self, answer: &mut Value) {
+        answer["unnamed_matrix"] = json!(self.unnamed_matrix());
+        answer[ROW_IDENTITY] = json!(self);
     }
 
     /// Whether the rows are in this dataset.
@@ -663,15 +672,38 @@ impl PredictionCalibration {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ConformalRequest {
     pub(crate) rows: ConformalRows,
+    /// Names the user gives when asking for intervals, after the prediction.
+    pub(crate) given_ids: Option<Vec<String>>,
     pub(crate) options: Option<ConformalOptions>,
     pub(crate) calibration: Option<Value>,
 }
 
+impl ConformalRequest {
+    pub(crate) fn apply(mut self, calibration: PredictionCalibration) -> Result<Value, String> {
+        let rows = &mut self.rows;
+        if let Some(names) = self.given_ids {
+            // Only a matrix without names can be named later, even with its own numbers.
+            let identity = &mut rows.row_identity;
+            if identity.unnamed_matrix() {
+                identity.numbered_rows.clear();
+                rows.sample_ids = names;
+            } else if names != rows.sample_ids {
+                return Err(
+                    "sample_ids must match the names of the predictions, in their order".into(),
+                );
+            }
+        }
+        let mut answer = calibration.apply(rows)?;
+        rows.row_identity.write_to(&mut answer);
+        Ok(answer)
+    }
+}
+
 pub fn conformal_request(request: &str) -> Result<Value, String> {
-    let request: ConformalRequest = serde_json::from_str(request).map_err(text)?;
-    match (request.options, request.calibration) {
+    let mut request: ConformalRequest = serde_json::from_str(request).map_err(text)?;
+    match (request.options.take(), request.calibration.take()) {
         (Some(options), None) => Ok(json!(calibrate_predictions(&request.rows, &options)?)),
-        (None, Some(stored)) => PredictionCalibration::from_value(stored)?.apply(&request.rows),
+        (None, Some(stored)) => request.apply(PredictionCalibration::from_value(stored)?),
         _ => Err("give either options or a calibration".into()),
     }
 }

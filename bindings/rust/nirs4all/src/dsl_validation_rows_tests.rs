@@ -652,3 +652,29 @@ fn the_rows_left_out_of_a_record_keep_their_numbers_and_empty_groups_make_a_bloc
         assert_eq!(row["sample_ids"], named.collect::<Value>());
     }
 }
+
+#[test]
+fn names_given_after_a_matrix_prediction_are_names() {
+    use crate::conformal_rows::{conformal_request, RowIdentity};
+    let names = json!(["predict:1", "predict:2", "predict:3"]);
+    let mut rows = json!({"sample_ids": names, "predictions": [[1.], [2.], [3.]], "truth": [[1.], [2.], [3.]]});
+    let request = json!({"rows": rows, "options": {"coverages": [0.5]}});
+    let calibration = conformal_request(&request.to_string()).unwrap();
+    rows["row_identity"] = json!(RowIdentity::of_new_rows(&json!({}), 3));
+    let mut request = json!({"rows": rows, "calibration": calibration});
+    conformal_request(&request.to_string()).unwrap();
+    request["given_ids"] = names;
+    let error = conformal_request(&request.to_string()).unwrap_err();
+    assert!(
+        error.contains("3 samples or units were used to calibrate"),
+        "{error}"
+    );
+    request["given_ids"] = json!(["a", "b", "c"]);
+    let answer = conformal_request(&request.to_string()).unwrap();
+    assert_eq!(answer["sample_ids"], request["given_ids"]);
+    assert_eq!(answer["row_identity"]["numbered_rows"], json!([]));
+    request["rows"]["row_identity"] = answer["row_identity"].clone();
+    assert!(conformal_request(&request.to_string())
+        .unwrap_err()
+        .contains("sample_ids must match"));
+}

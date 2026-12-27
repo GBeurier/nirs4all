@@ -53,42 +53,34 @@ export async function calibratePredictions(yTrue, yPred, sampleIds, given) {
 }
 
 /** Apply a calibration, or the one of a `.n4a` file, to new predictions. With `yTrue`, its coverage. `rowIdentity` is the
- * `row_identity` of the prediction: it tells rows without names from the calibration rows. */
+ * `row_identity` of the prediction: it tells rows without names from the calibration rows.
+ * `givenIds` are names supplied after the prediction. */
 export async function applyCalibration(calibration, yPred, sampleIds, given) {
-  const o = options(given, ['yTrue', 'unitIds', 'groups', 'originIds', 'rowIdentity']), stored = isModelFile(calibration);
+  const o = options(given, ['yTrue', 'unitIds', 'groups', 'originIds', 'rowIdentity', 'givenIds']), stored = isModelFile(calibration);
   const classes = stored ? Array.from(o.yTrue ?? []).some((value) => typeof value === 'string') : Boolean(calibration.options?.classes?.length);
-  return call('conformal-predictions', { rows: predictedRows(yPred, sampleIds, o.yTrue, classes, o), calibration: stored ? undefined : textOf(calibration) },
+  if (!sampleIds && !o.givenIds) throw new TypeError('Give sampleIds, the names of the new samples');
+  const given_ids = sampleIds && o.givenIds && list(namesOf(o.givenIds, 'sampleIds'));
+  return call('conformal-predictions', { given_ids, rows: predictedRows(yPred, sampleIds ?? o.givenIds, o.yTrue, classes, o), calibration: stored ? undefined : textOf(calibration) },
     { archive: stored ? calibration : undefined });
 }
-
-const givenNames = ({ sample_ids: known, y_pred: yPred }, given) => {
-  if (!given) {
-    if (!known) throw new TypeError('Give sampleIds, the names of the new samples');
-    return known;
-  }
-  const names = namesOf(given, 'sampleIds');
-  if (known && exactJson(known) !== exactJson(names)) throw new TypeError('sampleIds must match the names of the predictions, in their order');
-  return names;
-};
 
 /** Predictions, of `predict` or of your own, with their `intervals`: one item for each coverage and target. */
 export async function predictCalibrated(calibration, prediction, given) {
   const { sampleIds, unitIds, groups } = options(given, ['sampleIds', 'unitIds', 'groups']);
   const found = Array.isArray(prediction) || ArrayBuffer.isView(prediction) ? { y_pred: prediction } : { ...prediction };
-  found.sample_ids = givenNames(found, sampleIds);
-  const applied = await applyCalibration(calibration, found.y_pred, found.sample_ids, { unitIds, groups, rowIdentity: found.row_identity });
+  const applied = await applyCalibration(calibration, found.y_pred, found.sample_ids, { givenIds: sampleIds, unitIds, groups, rowIdentity: found.row_identity });
   if (applied.classes?.length) throw new TypeError('This calibration gives sets of classes: use applyCalibration');
   // A bound that Core leaves out is infinite.
   found.intervals = applied.results.flatMap(({ coverage, columns: places, cells }) => places.map((target, at) => ({
     coverage, target, lower: cells.map((row) => row[at].lower ?? -Infinity), upper: cells.map((row) => row[at].upper ?? Infinity) })));
-  return Object.assign(found, { calibration });
+  return Object.assign(found, { calibration, sample_ids: applied.sample_ids, row_identity: applied.row_identity, unnamed_matrix: applied.unnamed_matrix });
 }
 
 /** Coverage and width of the intervals of `predictCalibrated`, against the targets `yTrue`. */
 export async function conformalMetrics(prediction, yTrue, given) {
   const { sampleIds, unitIds, groups } = options(given, ['sampleIds', 'unitIds', 'groups']);
   if (!prediction.calibration) throw new TypeError('This prediction has no calibration: use the result of predictCalibrated');
-  const applied = await applyCalibration(prediction.calibration, prediction.y_pred, givenNames(prediction, sampleIds), { yTrue, unitIds, groups, rowIdentity: prediction.row_identity });
+  const applied = await applyCalibration(prediction.calibration, prediction.y_pred, prediction.sample_ids, { givenIds: sampleIds, yTrue, unitIds, groups, rowIdentity: prediction.row_identity });
   return applied.results.map(({ cells, ...result }) => result);
 }
 

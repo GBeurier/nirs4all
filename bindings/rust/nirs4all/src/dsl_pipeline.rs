@@ -1385,7 +1385,11 @@ fn fit_dsl_fields(
             }
             DslDatasetRule::Excludes => {
                 let made = repetitions.as_ref().map(|made| &made.record);
-                for (step, rows) in excluded_rows(&needs.excludes, made.unwrap_or(&given))? {
+                for (step, rows) in excluded_rows(
+                    &needs.excludes,
+                    made.unwrap_or(&given),
+                    input.pipeline.tuning.as_ref(),
+                )? {
                     let reasons = rows.iter().map(|id| (id.clone(), REASON.to_owned()));
                     excluded.extend(reasons);
                     if let Some(drawn) = &mut drawn_rows {

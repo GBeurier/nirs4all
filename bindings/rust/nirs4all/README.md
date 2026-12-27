@@ -188,14 +188,6 @@ binary64 bytes of their rows as every chart sent them to Methods.
 runs, so identical outputs on other data are never reported as a
 reproduction; the same rows in another source order reproduce.
 
-## Archive V1
-
-`load_archive_v1()` and `write_archive_v1()` implement only the stored-ZIP,
-native portable subset of the frozen DAG-ML archive/workspace V1 contract.
-Compressed ZIP members, workspace snapshots, legacy migration, signatures, and
-declared methods/host-sidecar payloads are deliberately rejected with typed
-capability or format errors; this crate does not silently broaden the format.
-
 ## Archive V2 native replay and conformal presentation
 
 `replay_methods_archive_v2()` combines an integrity-checked Archive V2 with a

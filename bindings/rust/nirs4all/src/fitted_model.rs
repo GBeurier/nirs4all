@@ -1,7 +1,7 @@
 //! A model of a DAG-ML recipe outside its run: what its file holds, its training on new
 //! rows, and its answer in the shape of `pipeline-predict`.
 use super::*;
-use crate::conformal_rows::{RowIdentity, ROW_IDENTITY};
+use crate::conformal_rows::RowIdentity;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::n4a_native_package::read_native_package_for_operation;
 use crate::n4a_native_package::NATIVE_PACKAGE_FEATURE;
@@ -145,7 +145,7 @@ pub fn predict_rows(
 ) -> ActionResult<Value> {
     let mut answer = answer_rows(container, rows, library, run_id)?;
     let count = rows["x"].as_array().map_or(0, Vec::len);
-    answer[ROW_IDENTITY] = json!(RowIdentity::of_new_rows(rows, count));
+    RowIdentity::of_new_rows(rows, count).write_to(&mut answer);
     Ok(answer)
 }
 

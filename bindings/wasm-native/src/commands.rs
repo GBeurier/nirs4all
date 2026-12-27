@@ -219,12 +219,12 @@ fn execute(
         }
         "conformal-predictions" => match archive {
             Some(archive) => {
-                let asked: ConformalRequest = serde_json::from_value(input).map_err(text)?;
-                match (asked.options, asked.calibration) {
+                let mut asked: ConformalRequest = serde_json::from_value(input).map_err(text)?;
+                match (asked.options.take(), asked.calibration.take()) {
                     (Some(options), None) => {
                         return calibrated(&archive, &asked.rows, options, budget)
                     }
-                    (None, None) => PredictionCalibration::of_file(&archive)?.apply(&asked.rows)?,
+                    (None, None) => asked.apply(PredictionCalibration::of_file(&archive)?)?,
                     _ => {
                         return Err(
                             "with the bytes of a file, give rows with options, or rows alone"

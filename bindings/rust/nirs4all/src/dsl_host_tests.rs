@@ -842,6 +842,36 @@ fn a_metadata_filter_removes_its_rows_before_the_folds() {
 }
 
 #[test]
+fn a_metadata_filter_leaves_the_score_rows_alone() {
+    let mut train = data();
+    train["fold_ids"] = json!(vec![Value::Null; 12]);
+    train["dataset"]["metadata"] = json!({"site": vec!["A"; 12]});
+    train["dataset"]["metadata"]["site"][0] = json!("B");
+    let mut score = train.clone();
+    score["numbered_rows"] = json!(true);
+    score["dataset"]["y"]["values"][0] = json!(0.5);
+    let exclude = json!({"exclude": {"class": "toy:lib.Site", "params": {"drop": "B"}}});
+    let tuning = json!({"sampler": "grid", "space": {"alpha": [0.125, 800.0]}});
+    let pipeline = json!({"schema": "dag-ml.pipeline-dsl.v1", "tuning": tuning,
+        "dsl": [exclude, {"model": ridge()}]});
+    let run = |score: &Value| {
+        hosted(
+            &toy("toy"),
+            json!([]),
+            &train,
+            json!({"pipeline": pipeline, "score_data": score}),
+        )
+        .unwrap()
+    };
+    let record = run(&score);
+    let metadata = &record["training_outcome"]["effective_plan"]["campaign"]["metadata"];
+    assert_eq!(metadata[EXCLUDED_ROWS], json!({"s03": REASON}));
+    score["dataset"]["metadata"]["site"][0] = json!("A");
+    assert_eq!(oof(&record), oof(&run(&score)));
+    assert_eq!(oof(&record)[0].len(), 12);
+}
+
+#[test]
 fn a_host_model_takes_every_place_of_a_model() {
     let data = data();
     let other = json!({"model": ridge()});

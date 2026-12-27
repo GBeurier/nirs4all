@@ -69,6 +69,7 @@ test('any prediction has intervals or class sets', { skip }, async () => {
 test('rows without names are known in their dataset, and a matrix has the names of its metadata', { skip }, async () => {
   const bare = { X: unseen.X, y: unseen.y }, calibration = await n4a.calibrate(run, bare, { coverages: 0.8 });
   await assert.rejects(n4a.predictCalibrated(calibration, await n4a.predict(run, bare)), /20 samples or units were used to calibrate/);
+  await assert.rejects(n4a.predictCalibrated(await n4a.calibratePredictions([1], [1], ['predict:3'], { coverages: 0.5 }), await n4a.predict(run, fresh), { sampleIds: ['predict:1', 'predict:2', 'predict:3', 'predict:4'] }), /used to calibrate: predict:3/);
   const others = await n4a.predictCalibrated(calibration, await n4a.predict(run, { X: fresh, y: fresh.map(target) }));
   assert.equal((await n4a.conformalMetrics(others, fresh.map(target))).length, 1);
   const named = { X: fresh, metadata: { sample_id: ['a', 'b', 'c', 'd'] } };

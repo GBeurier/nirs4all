@@ -76,7 +76,7 @@ export function session(pipeline?: Recipe, options?: RunOptions): Session;
 export interface RowIdentity { dataset: unknown; numbered_rows: string[] }
 export interface Prediction extends Answer {
   y_pred: any[]; sample_ids: string[]; target_names: string[]; y_proba?: number[][]; class_names?: (string | number)[]; cut_points?: number[][];
-  row_identity?: RowIdentity;
+  row_identity?: RowIdentity; unnamed_matrix?: boolean;
 }
 export function predict(model: ModelSource, data: Data, options?: { sampleIds?: Names }): Promise<Prediction>;
 export interface RowTable extends Answer { sample_ids: string[]; values: number[][] }
@@ -110,7 +110,7 @@ export function calibratePredictions(yTrue: Targets, yPred: Numbers | Matrix, sa
   classes?: readonly (string | number)[]; augmented?: readonly boolean[]; trainingIds?: Names; model?: string | Uint8Array; archive?: string }): Promise<Answer>;
 export function calibratePredictions(yTrue: Targets, yPred: Numbers | Matrix, sampleIds: Names, options: CalibrationOptions & RowNames & {
   classes?: readonly (string | number)[]; augmented?: readonly boolean[]; trainingIds?: Names; model: string | Uint8Array; archive: true }): Promise<Uint8Array>;
-export function applyCalibration(calibration: Answer | string, yPred: Numbers | Matrix, sampleIds: Names, options?: RowNames & { yTrue?: Targets; rowIdentity?: RowIdentity }): Promise<Answer>;
+export function applyCalibration(calibration: Answer | string, yPred: Numbers | Matrix, sampleIds: Names, options?: RowNames & { yTrue?: Targets; rowIdentity?: RowIdentity; givenIds?: Names }): Promise<Answer>;
 export interface Interval { coverage: number; target: number; lower: number[]; upper: number[] }
 export interface CalibratedPrediction extends Prediction { intervals: Interval[]; calibration: Answer | string }
 export function predictCalibrated(calibration: Answer | string, prediction: Prediction | Numbers | readonly Numbers[],

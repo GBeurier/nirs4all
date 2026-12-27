@@ -46,6 +46,7 @@ applied = nirs4all.applyCalibration(sets, proba(1:2, :), {'x', 'y'}); assert(ise
 % Rows without names are known in their dataset, and a matrix has the names of its metadata.
 bare = struct('X', fresh.X, 'y', fresh.y); calibration = nirs4all.calibrate(run, bare, 'coverages', 0.8);
 refused(@() nirs4all.predictCalibrated(calibration, nirs4all.predict(run, bare)), '20 samples or units were used to calibrate');
+refused(@() nirs4all.predictCalibrated(nirs4all.calibratePredictions(truth, truth, arrayfun(@(i) sprintf('predict:%d', i), 1:20, 'UniformOutput', false)), expected, 'sampleIds', expected.sample_ids), '4 samples or units were used to calibrate');
 others = nirs4all.predictCalibrated(calibration, nirs4all.predict(run, struct('X', new, 'y', y(1:4))));
 assert(numel(nirs4all.internal.cells(nirs4all.conformalMetrics(others, y(1:4)))) == 1);
 named = struct('X', new, 'metadata', struct('sample_id', {{'a', 'b', 'c', 'd'}}));

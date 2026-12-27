@@ -2,6 +2,9 @@
 
 ## [0.11.0] - Unreleased
 
+- A name given after a matrix prediction counts as a name in calibration, even when it is `predict:3`.
+- An `exclude` on metadata leaves the rows of `score_data` and `calibration_data` intact.
+
 - Model files and workspaces of earlier versions are refused. Train again or predict with the version that wrote the file.
 
 - **Two float64 targets with another value are two targets for `best`, `top`, `compare`, `score_summary` and `report`.** 99,999,992 beside

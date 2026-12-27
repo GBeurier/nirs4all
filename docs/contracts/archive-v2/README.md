@@ -5,24 +5,14 @@ RolePipeline profile and the complete `dagml.methods.multimodal.v1` predictor.
 DAG-ML assembles and validates the replay closure; Core
 owns the archive writer and bounded reader.
 
-Archive V2 is the strict native-only successor to the frozen Archive V1 wire.
-Its dispatch identity is exact:
+Archive V2 has this identity.
 
 - `schema_version`: `2`
 - `profile`: `nirs4all.archive_workspace.v2`
 - writer owner: `nirs4all-core`
 - writer ID: `nirs4all-core.archive_workspace_writer.v2`
 
-The V2-capable reader is dual-read: exact V1 remains immutable and exact V2 is
-accepted; future versions and version-family mixing are refused before
-extraction. A V1-to-V2 migration is copy-on-write, retains the raw V1 source and
-creates a new archive identity. The frozen files under `archive-v1/` are not a
-template to rewrite, and their validator remains byte-identical. W1 conformance
-packs are separate governed provenance: independently approved changes to inputs
-such as the ADR registry, CI, or `validate_contracts.py` require canonical pack
-regeneration by the owning release workflow. They must not be reconciled by
-manually patching individual hashes, and that regeneration does not modify the
-frozen Archive V1 wire.
+The reader refuses other versions and mixed version families before extraction.
 
 ## Replay closure
 
@@ -39,8 +29,7 @@ The six mandatory DAG-ML members are distinct and inventory-closed:
 The package and every runtime V2 reference declare
 `producer_port_required: true`. Package V2 embeds Bundle V2; Package V1 remains
 closed, rejects V2-only keys even when their value is null, and embeds Bundle
-V1. Archive V1 therefore pairs only with Package V1, while Archive V2 pairs only
-with Package V2.
+V1. Archive V2 pairs only with Package V2.
 
 Portable package V2 owns `conformal_calibration` and
 `conformal_calibration_replay`. Archive V2 requires the older archive-level

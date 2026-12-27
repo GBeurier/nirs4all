@@ -122,16 +122,18 @@ def calibrate_predictions(y_true: Any, y_pred: Any, sample_ids: Any, *, coverage
 
 def apply_calibration(calibration: dict[str, Any] | str | Path, y_pred: Any, sample_ids: Any, *, y_true: Any = None,
                       unit_ids: Any = None, groups: Any = None, origin_ids: Any = None,
-                      row_identity: dict[str, Any] | None = None, cli: str | Path | None = None) -> dict[str, Any]:
+                      row_identity: dict[str, Any] | None = None, given_ids: Any = None, cli: str | Path | None = None) -> dict[str, Any]:
     """Intervals or class sets of new predictions, and their coverage when ``y_true`` is known.
 
     ``calibration`` is the one of ``calibrate_predictions``, or the ``.n4a`` that holds it. ``row_identity`` is the
     member of this name in the answer that has the predictions: it tells rows without names from the calibration rows.
+    ``given_ids`` are names supplied after the prediction.
     """
     rows = _rows(y_pred, sample_ids, y_true, unit_ids=unit_ids, groups=groups, origin_ids=origin_ids, row_identity=row_identity)
+    request = {"rows": rows, "given_ids": _column(given_ids)}
     if isinstance(calibration, (str, Path)):
-        return _invoke(cli, "conformal-predictions", {"rows": rows}, archive=calibration)
-    return _invoke(cli, "conformal-predictions", {"rows": rows, "calibration": calibration})
+        return _invoke(cli, "conformal-predictions", request, archive=calibration)
+    return _invoke(cli, "conformal-predictions", {**request, "calibration": calibration})
 
 
 def _on_dataset(model: Any, data: Any, partition: str | dict[str, Any] | None, host: Any, cli: Any, library: Any,

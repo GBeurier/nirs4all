@@ -44,15 +44,6 @@ from parity.conformal.oracle import (  # noqa: E402
 )
 from parity.training.oracle import _serde_sha256  # noqa: E402
 from parity.training.training_replay_oracle import replay_relation_fingerprint  # noqa: E402
-from scripts.validate_archive_v1_contract import (  # noqa: E402
-    ARCHIVE_ROOT as ARCHIVE_V1_ROOT,
-    ArchiveContractError as ArchiveV1ContractError,
-    load_json as load_v1_json,
-    schema_validate as schema_validate_v1,
-    validate_schema as validate_schema_v1,
-)
-
-
 from scripts.validate_classification_state import (
     RAW_KIND as CLASSIFIER_RAW_KIND, META_KIND as CLASSIFIER_META_KIND,
     RAW_PROFILE as CLASSIFIER_RAW_PROFILE, META_PROFILE as CLASSIFIER_META_PROFILE,
@@ -84,7 +75,6 @@ ARCHIVE_V2_SCHEMA_ID = (
 REQUIRED_REFUSAL_CASE_IDS = frozenset(
     {
         "archive_v2_package_v1_mixing_is_refused",
-        "archive_v1_package_v2_mixing_is_refused",
         "manifest_host_reference_is_refused",
         "package_host_sidecar_is_refused_pre_write",
         "package_reference_hash_mismatch_is_refused",
@@ -1508,7 +1498,7 @@ def apply_mutations(document: Any, mutations: list[dict[str, Any]]) -> Any:
 def _expect_refusal(expected: str, operation: Any, case_id: str) -> None:
     try:
         operation()
-    except (ArchiveV2ContractError, ArchiveV1ContractError) as exc:
+    except ArchiveV2ContractError as exc:
         require(
             str(exc).startswith(f"{expected}:"),
             "fixture_refusal",
@@ -1545,26 +1535,9 @@ def validate_refusal_cases(
         "Archive V2 refusal ids must be unique",
     )
 
-    archive_v1 = load_v1_json(
-        ARCHIVE_V1_ROOT / "fixtures/positive/portable_split_conformal.json"
-    )
-    archive_v1_schema = validate_schema_v1(
-        load_v1_json(ARCHIVE_V1_ROOT / "archive_workspace_manifest.v1.schema.json")
-    )
     for case in cases:
         case_id = case["id"]
         expected = case["expected_error"]
-        if case["base"] == "archive_v1":
-            mutated_v1 = apply_mutations(archive_v1, case.get("mutations", []))
-            _expect_refusal(
-                expected,
-                lambda value=mutated_v1: schema_validate_v1(
-                    value, archive_v1_schema
-                ),
-                case_id,
-            )
-            continue
-
         if "package_mutations" in case:
             document, payloads = materialize_fixture(manifest, root)
             package = load_json_bytes(payloads[PACKAGE_MEMBER], PACKAGE_MEMBER)

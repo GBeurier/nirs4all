@@ -5,11 +5,12 @@ function found = predictCalibrated(calibration, prediction, varargin)
 o = nirs4all.internal.options(struct('sampleIds', {{}}, 'unitIds', {{}}, 'groups', []), varargin);
 if isstruct(prediction), found = prediction; else, found = struct('y_pred', prediction, 'sample_ids', {{}}); end
 if ~isfield(found, 'row_identity'), found.row_identity = ''; end
-found.sample_ids = nirs4all.internal.namesOf(found, o.sampleIds);
-applied = nirs4all.applyCalibration(calibration, found.y_pred, found.sample_ids, 'unitIds', o.unitIds, 'groups', o.groups, 'rowIdentity', found.row_identity);
+applied = nirs4all.applyCalibration(calibration, found.y_pred, found.sample_ids, 'givenIds', o.sampleIds, 'unitIds', o.unitIds, 'groups', o.groups, 'rowIdentity', found.row_identity);
 if isfield(applied, 'classes') && ~isempty(applied.classes)
     error('nirs4all:Argument', 'This calibration gives sets of classes: use nirs4all.applyCalibration');
 end
+found.sample_ids = nirs4all.internal.cells(applied.sample_ids).';
+found.row_identity = nirs4all.internal.member(applied.native_json, 'row_identity');
 found.intervals = struct('coverage', {}, 'target', {}, 'lower', {}, 'upper', {});
 for result = nirs4all.internal.cells(applied.results)
     places = result{1}.columns; table = result{1}.cells; if iscell(table), table = cellfun(@(row) nirs4all.internal.cells(row), table(:), 'UniformOutput', false); end

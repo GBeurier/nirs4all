@@ -52,7 +52,6 @@ over `tests/parity/fixtures/n4a_host_opaque_v1` is pending its first executed ru
 | Family | Meaning | Compatibility boundary |
 | --- | --- | --- |
 | Historical pipeline bundle (`bundle_format_version: 1.0`) | Full Python pipeline bundle, handled by `BundleLoader` | Retire this reader in the clean V1 migration; preserve separately identified research provenance. |
-| `nirs4all.archive_workspace.v1` | Pre-V1 native archive family | Retire the reader and its compatibility dispatch. Reserved schema fields are not executable capabilities. |
 | `nirs4all.archive_workspace.v2` | Native predictor package and training evidence | Distinct graph, execution bundle, outcome, prediction-cache and score-set companions; bounded Methods artifact families. DAG-ML validates replay closure and controller trust. |
 | `nirs4all.archive_workspace.v3` | Native target-bound full-refit child | Distinct refit package, graph, refit bundle and outcome. Source CV/selection scores and copied calibration state do not become child evidence. |
 
@@ -63,8 +62,8 @@ closure, raw hashes and manifest dispatch. DAG-ML then validates graph,
 package, result and replay semantics. Methods imports its own numerical state.
 Bindings pass the original bytes to these owners.
 
-The interim manifests and fixtures are owned by DAG-ML under
-`docs/contracts/archive-v1/`, `archive-v2/` and `archive-v3/`. Core's readers
+The interim manifests and fixtures are in Core under
+`docs/contracts/archive-v2/` and `docs/contracts/archive-v3/`. Core's readers
 implement their bounded storage profiles. Language-specific support must be
 qualified through the actual operation: a browser V2 reader is not evidence of
 a browser V3 refit API, and a CLI bridge is not a Python-free workspace API.
