@@ -229,6 +229,14 @@ def test_the_charts_of_the_rows_go_to_the_workspace(tmp_path):
     assert sorted(file.name for file in folder.iterdir()) == ["01_chart_2d.png", "02_fold_lot.png", "03_y_chart.png"]
 
 
+def test_the_charts_need_no_saved_model_and_the_log_names_the_best_one(tmp_path, capfd):
+    steps = ["chart_2d", KFold(3), {"model": {"_or_": [Ridge(alpha=1000.0), Ridge(alpha=0.1)]}}]
+    result = nirs4all.run(steps, dataset(), workspace_path=tmp_path, save_artifacts=False, verbose=1)
+    assert [path.name for path in tmp_path.rglob("*") if path.is_file()] == ["01_chart_2d.png"]
+    written = capfd.readouterr()
+    assert f"The best model in validation is Ridge: rmse = {result.cv_best_score:.4g}" in written.out + written.err
+
+
 @pytest.mark.parametrize("keyword", ["chart_2d", "chart_3d"])
 def test_a_run_keeps_its_result_when_its_charts_cannot_be_written(tmp_path, keyword):
     (tmp_path / "charts").write_text("a file with the name of the folder")

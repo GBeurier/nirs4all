@@ -49,6 +49,7 @@ def run_on_core(
     charts: bool = True,
     visible: bool = False,
     workspace: Path | None = None,
+    pictures: Path | None = None,
 ) -> RunResult:
     """Run each recipe on each dataset, and save the runs in `workspace` when one is given.
 
@@ -60,9 +61,10 @@ def run_on_core(
         name: The name of the recipes.
         random_state: The seed of the runs.
         refit: `True`, `False`, or what the final models are, as `{"top_k": 3}`. None: what the recipe says, or `True`.
-        charts: Whether the chart steps draw. Their pictures go to `charts/` of the workspace.
+        charts: Whether the chart steps draw.
         visible: Whether they also open a window.
         workspace: The folder that keeps the runs.
+        pictures: The folder whose `charts/` gets the pictures of the chart steps.
 
     Raises:
         UnsupportedRecipe: Core does not run this request yet.
@@ -103,9 +105,12 @@ def run_on_core(
     for notice in result.notices:
         logger.info(notice)
     result.artifacts_path = workspace
+    row = result.cv_best
+    if row.get("rank_score") is not None:
+        logger.info(f"The best model in validation is {row['model_name']}: {row['rank_metric']} = {row['rank_score']:.4g}")
     for run in runs:
         try:
-            _draw(run, workspace, visible)
+            _draw(run, pictures, visible)
         except OSError as error:  # The run is complete without its pictures.
             warnings.warn(f"The charts are not written: {error}", UserWarning, stacklevel=3)
     return result
@@ -116,14 +121,14 @@ def _folder(run: NativePipeline) -> str:
     return str(run._record["results"]["manifest"]["run_id"]).replace(":", "-")
 
 
-def _draw(run: NativePipeline, workspace: Path | None, visible: bool) -> None:
-    """Draw the chart steps of a recipe in `charts/<run>/` of the workspace, and in windows when they are visible."""
+def _draw(run: NativePipeline, pictures: Path | None, visible: bool) -> None:
+    """Draw the chart steps of a recipe in `charts/<run>/` of this folder, and in windows when they are visible."""
     from nirs4all.visualization.core_charts import Chart
     from nirs4all.visualization.display import keep_or_close_figures
 
     for number, step in enumerate(run._record.get("charts", []), start=1):
         keyword, picture = step["keyword"], Chart(step["description"])
-        file = None if workspace is None else Path(workspace) / "charts" / _folder(run) / f"{number:02d}_{keyword}.png"
+        file = None if pictures is None else pictures / "charts" / _folder(run) / f"{number:02d}_{keyword}.png"
         if visible or "3d" in keyword:  # Core has no drawing in three dimensions.
             figure = picture.figure(projection="3d" if "3d" in keyword else None)
             if file is not None:
