@@ -8,7 +8,6 @@ Tests end-to-end pipeline execution with wavelength-aware transformers.
 import numpy as np
 import pandas as pd
 import pytest
-from dag_ml import DagMlRuntimeError
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit

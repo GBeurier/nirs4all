@@ -10,7 +10,6 @@ Note: Full separation branch testing with merge will be in Phase 5.
 """
 
 import numpy as np
-import pandas as pd
 import pytest
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit

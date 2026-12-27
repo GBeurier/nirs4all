@@ -201,7 +201,7 @@ class TestFinetuneIntegration:
                 "finetune_params": {
                     "n_trials": 1,
                     "verbose": 0,
-                    "sample": "random",
+                    "sampler": "random",
                     "approach": "single",
                     "model_params": {
                         "filters1": [4, 8],

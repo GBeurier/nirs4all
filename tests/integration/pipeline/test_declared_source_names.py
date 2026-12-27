@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +12,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
-from nirs4all.data import DatasetConfigs, SpectroDataset
-from tests._core_reads import predict_stored
+from nirs4all.data import DatasetConfigs
 
 pytestmark = pytest.mark.sklearn
 

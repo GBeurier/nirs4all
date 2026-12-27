@@ -12,7 +12,6 @@ from typing import Any
 
 import numpy as np
 import pytest
-from dag_ml import DagMlRuntimeError
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
