@@ -164,6 +164,9 @@ pub struct PredictionCalibration {
     pub options: ConformalOptions,
     /// Regression targets in the order of the calibrators.
     pub target_names: Vec<String>,
+    /// The probabilities of the calibration had the names of the classes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub named_classes: bool,
     /// Number of targets or of classes.
     pub width: usize,
     /// One map per target, or a single one for `joint_max` and for classes. Its keys are the
@@ -242,12 +245,13 @@ pub(crate) fn infer_classes(classes: &mut Vec<Value>, names: &[String], targets:
     }
 }
 
-/// Column of each class in a table of probabilities. Without headings, classes
-/// explicitly declares the order.
+/// Column of each class in a table of probabilities. Without headings, `classes` gives the order,
+/// with a warning when they were read from the headings of the first table (`from_headings`).
 pub(crate) fn probability_columns(
     classes: &[Value],
     names: &[String],
     counted: bool,
+    from_headings: bool,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<usize>, String> {
     let labels = classes.iter().map(label).collect::<Result<Vec<_>, _>>()?;
@@ -255,6 +259,10 @@ pub(crate) fn probability_columns(
     check_target_names(&labels, width)?;
     check_target_names(names, width)?;
     if names.is_empty() && !counted {
+        if from_headings {
+            let classes = labels.join(", ");
+            warnings.push(format!("the calibration has a probability for {classes} and the new probabilities have no names: columns are read in this order"));
+        }
         return Ok((0..width).collect());
     }
     target_columns(&labels, width, names, width, counted, warnings)
@@ -359,13 +367,15 @@ impl ConformalOptions {
         &self,
         rows: &ConformalRows,
         targets: &[String],
+        named_classes: bool,
         width: usize,
         warnings: &mut Vec<String>,
     ) -> Result<Vec<usize>, String> {
         check_width(&rows.predictions, width, "predictions")?;
         let names = &rows.prediction_names;
         if !self.classes.is_empty() {
-            return probability_columns(&self.classes, names, rows.counted_predictions, warnings);
+            let counted = rows.counted_predictions;
+            return probability_columns(&self.classes, names, counted, named_classes, warnings);
         }
         check_target_names(names, width)?;
         check_target_names(&rows.truth_names, width)?;
@@ -398,25 +408,15 @@ impl ConformalOptions {
         let width = if classes.is_empty() { order.len() } else { 1 };
         check_width(truth, width, "truth")?;
         let columns = if classes.is_empty() {
-            // Even when the calibration has no names, the two new tables can have them.
-            let given;
-            let wanted = if targets.is_empty() && !rows.prediction_names.is_empty() {
-                given = order
-                    .iter()
-                    .map(|&i| rows.prediction_names[i].clone())
-                    .collect::<Vec<_>>();
-                &given
-            } else {
-                targets
-            };
-            target_columns(
-                wanted,
-                width,
-                &rows.truth_names,
-                width,
-                rows.counted_truth,
-                warnings,
-            )?
+            // The measurements stand beside the predictions: they have their names or their order.
+            let beside = &rows.prediction_names;
+            let wanted = if beside.is_empty() { targets } else { beside };
+            let (names, counted) = (&rows.truth_names, rows.counted_truth);
+            let columns = target_columns(wanted, width, names, width, counted, warnings)?;
+            match beside.is_empty() {
+                true => columns,
+                false => order.iter().map(|&i| columns[i]).collect(),
+            }
         } else {
             vec![0]
         };
@@ -485,7 +485,7 @@ pub fn calibrate_predictions(
         options.classes.len()
     };
     let mut notices = rows.warnings.clone();
-    let order = options.prediction_order(rows, &target_names, width, &mut notices)?;
+    let order = options.prediction_order(rows, &target_names, false, width, &mut notices)?;
     let truth = options
         .truth(rows, &target_names, &order, &mut notices)?
         .ok_or("a calibration needs the measured truth")?;
@@ -562,6 +562,7 @@ pub fn calibrate_predictions(
     let numbered = numbered.cloned().collect::<BTreeSet<_>>();
     let mut made = PredictionCalibration {
         schema: PREDICTION_CALIBRATION_SCHEMA.into(),
+        named_classes: !options.classes.is_empty() && !rows.prediction_names.is_empty(),
         options,
         target_names,
         width,
@@ -723,8 +724,8 @@ impl PredictionCalibration {
         }
         let ids = options.identities(rows)?;
         let mut warnings = rows.warnings.clone();
-        let order =
-            options.prediction_order(rows, &self.target_names, self.width, &mut warnings)?;
+        let (targets, classes) = (&self.target_names, self.named_classes);
+        let order = options.prediction_order(rows, targets, classes, self.width, &mut warnings)?;
         let truth = options.truth(rows, &self.target_names, &order, &mut warnings)?;
         let probabilities =
             (!options.classes.is_empty()).then(|| select(&rows.predictions, &order));
@@ -949,6 +950,16 @@ fn named_calibration_columns() {
     for result in answer["results"].as_array().unwrap() {
         assert_eq!(result["unit_coverage"], 1.);
     }
+    // Measurements without names are in the order of the predictions beside them.
+    let mut bare = query.clone();
+    bare["truth"] = json!([[114., 5.]]);
+    bare.as_object_mut().unwrap().remove("truth_names");
+    let told = conformal_request(&json!({"rows":bare,"calibration":cal}).to_string()).unwrap();
+    assert_eq!(told["results"], answer["results"]);
+    assert!(told["warnings"][0]
+        .as_str()
+        .unwrap()
+        .contains("oil, ash and the new targets have no names"));
     let probabilities = json!({"sample_ids":["a","b","c"],"truth":[["a"],["b"],["a"]],
         "prediction_names":["b","a"],"predictions":[[0.,1.],[1.,0.],[0.,1.]]});
     let fit = |classes: Value| {
@@ -968,4 +979,18 @@ fn named_calibration_columns() {
         conformal_request(&json!({"rows":query,"calibration":explicit}).to_string()).unwrap();
     assert_eq!(answer["predictions"], json!([[1., 0.]]));
     assert_eq!(answer["results"][0]["sets"], json!([[true, false]]));
+    // Named classes in the calibration, and probabilities that say nothing: one warning.
+    let query = json!({"sample_ids":["d"], "predictions":[[0.,1.]]});
+    let apply = |cal: &Value| {
+        conformal_request(&json!({"rows":query,"calibration":cal}).to_string()).unwrap()
+    };
+    let told = apply(&inferred)["warnings"].to_string();
+    assert!(
+        told.contains("a probability for b, a and the new probabilities have no names"),
+        "{told}"
+    );
+    let numbers = json!({"rows":{"sample_ids":["a","b","c"],"truth":[["a"],["b"],["a"]],"predictions":[[1.,0.],[0.,1.],[1.,0.]]},
+        "options":{"classes":["a","b"],"coverages":[0.75],"training_ids":[]}});
+    let numbers = conformal_request(&numbers.to_string()).unwrap();
+    assert_eq!(apply(&numbers)["warnings"], json!([]));
 }

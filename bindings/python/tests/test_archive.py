@@ -59,6 +59,7 @@ class ArchiveFacadeTests(unittest.TestCase):
             )
 
         self.assertEqual(outcome["outcome_id"], "outcome:matrix")
+        self.assertEqual(len(observed), 2)  # One call.
         self.assertEqual(observed[0], MODEL_PATH)
         self.assertEqual(
             json.loads(str(observed[1])),
@@ -79,7 +80,7 @@ class ArchiveFacadeTests(unittest.TestCase):
     def test_v2_matrix_prediction_refuses_non_finite_x_before_native_call(self) -> None:
         called = False
 
-        def predict(*_: object) -> str:
+        def predict(*_: object, **__: object) -> str:
             nonlocal called
             called = True
             return "{}"

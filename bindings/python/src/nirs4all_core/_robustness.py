@@ -17,7 +17,8 @@ from ._run_result import RunResult
 def _audit(calibration: Any, slice_by: Any, training_ids: Any) -> dict[str, Any]:
     audit = {"slice_by": [slice_by] if isinstance(slice_by, str) else list(slice_by),
              "training_ids": _column(training_ids)}
-    if isinstance(calibration, dict) and "dataset" in calibration:
+    # A finished calibration can also name the dataset of its rows.
+    if isinstance(calibration, dict) and "dataset" in calibration and "calibrators" not in calibration:
         options = dict(calibration)
         beside = {name: options.pop(name, None) for name in ("selector", "repetition")}
         data = dataset(options.pop("dataset")).to_dict()

@@ -441,12 +441,15 @@ fn folds_and_targets_count_each_sample_once() {
     let total: usize = bars(&folds, 0).iter().map(|bar| bar.1.len()).sum();
     assert_eq!(total, 12 + 6 + 6 + 12 + 6);
 
-    // The folds of a run replace those of the dataset. One fold: train against test, 12 bins.
+    // The folds of a run replace those of the dataset. One fold, then train against test, 12 bins.
     let run = json!({"training_outcome": {"effective_plan": {"fold_set": {"folds": [
         {"fold_id": "f", "train_sample_ids": ["s1", "s2"], "validation_sample_ids": ["s3"]}]}}}});
     let targets = chart(json!({"chart": "targets", "dataset": regression(), "result": run}));
-    assert_eq!(targets.panels.len(), 1);
-    let heights = bars(&targets, 0);
+    assert_eq!(targets.panels.len(), 2);
+    let fold = bars(&targets, 0);
+    let samples = [0, 1].map(|side: usize| fold[side].1.iter().sum::<f64>());
+    assert_eq!(samples, [2., 1.]);
+    let heights = bars(&targets, 1);
     assert_eq!(
         heights[0].1,
         [5., 2., 2., 1., 1., 1., 1., 1., 1., 0., 2., 1.]
@@ -636,6 +639,26 @@ fn a_preprocessing_is_compared_with_the_raw_spectra_and_between_datasets() {
     {
         assert!((centre / expected - 1.0).abs() < 1e-4, "{centres:?}");
     }
+
+    // The datasets of a preprocessing can come in another order.
+    let mut turned = sets.clone();
+    let datasets = turned["preprocessed"][0][1].as_array_mut().unwrap();
+    datasets.reverse();
+    let turned = run(&turned).unwrap();
+    assert_eq!(turned.distances, found.distances);
+    assert_eq!(turned.pairs, found.pairs);
+    // The shape of two components does not move with the third one.
+    let sign = |row: usize, step: usize| 1.0 - 2.0 * (row / step % 2) as f64;
+    let bands = |third: f64| -> Vec<Vec<f64>> {
+        let row = |i| vec![3.0 * sign(i, 1), 2.0 * sign(i, 2), third * sign(i, 4)];
+        (0..16).map(row).collect()
+    };
+    let cka = |components: usize| {
+        let sets = json!({"raw": [["A", bands(1.9)]], "preprocessed": [["thin", [["A", bands(0.19)]]]],
+            "components": components, "neighbors": 2});
+        run(&sets).unwrap().measures[0].cka
+    };
+    assert!((cka(2) - 1.0).abs() < 1e-9 && cka(3) < 0.95);
 
     let draw = |name: &str| chart(json!({"chart": name, "result": found}));
     let planes = draw("preprocessing_planes");

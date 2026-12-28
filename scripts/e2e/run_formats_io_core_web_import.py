@@ -93,14 +93,14 @@ def _case_evidence(fixture: dict[str, Any]) -> dict[str, Any]:
     variant_rmse_delta = max(
         (
             abs(float(js_variant["rmse"]) - float(py_variant["rmse"]))
-            for js_variant, py_variant in zip(actual["variants"], python_result["variants"])
+            for js_variant, py_variant in zip(actual["variants"], python_result["variants"], strict=True)
         ),
         default=0.0,
     )
     variant_prediction_delta = max(
         (
             _max_abs_diff(js_variant["predictions"], py_variant["predictions"])
-            for js_variant, py_variant in zip(actual["variants"], python_result["variants"])
+            for js_variant, py_variant in zip(actual["variants"], python_result["variants"], strict=True)
         ),
         default=0.0,
     )

@@ -562,6 +562,7 @@ impl Points {
                 &classes,
                 names,
                 self.counted_predictions,
+                false,
                 &mut rows.warnings,
             )?
         } else if self.target_names.is_some() {

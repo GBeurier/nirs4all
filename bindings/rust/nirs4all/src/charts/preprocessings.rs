@@ -3,7 +3,7 @@
 use n4m::roles::{run_procedure, FitInputs, MethodResult, Params};
 use n4m::{Context, MatrixRef};
 
-use super::numbers::principal_plane;
+use super::numbers::{principal_plane, principal_scores};
 use super::*;
 
 type Rows = Vec<Vec<f64>>;
@@ -81,7 +81,8 @@ pub struct PreprocessingMeasures {
     /// Share of the variance that the components explain.
     pub explained_raw: f64,
     pub explained_preprocessed: f64,
-    /// Linear centred kernel alignment: 1 when the distances between samples keep their ratios.
+    /// Linear centred kernel alignment of the kept components: 1 when the distances between samples
+    /// keep their ratios there.
     pub cka: f64,
     /// Share of the first two scores that no rotation and scale can align: 0 is the same shape.
     pub procrustes: f64,
@@ -139,36 +140,42 @@ pub fn compare_preprocessings(sets: &PreprocessingSets) -> Result<PreprocessingC
                     raw.len()
                 ));
             }
-            let found = transfer(raw, rows, sets, true)?;
             let (before, after) = (width(raw)?, width(rows)?);
+            let components = sets.components.min(raw.len()).min(before).min(after);
+            let spectra = transfer(raw, rows, sets, false)?;
+            // The three measures of the shape read the kept components alone.
+            let kept = |rows| principal_scores(rows, components);
+            let shape = transfer(&kept(raw)?, &kept(rows)?, sets, true)?;
             let same_width = before == after;
             measures.push(PreprocessingMeasures {
                 dataset: dataset.clone(),
                 preprocessing: preprocessing.clone(),
-                components: sets.components.min(raw.len()).min(before).min(after),
-                explained_raw: scalar(&found, "evr_source")?,
-                explained_preprocessed: scalar(&found, "evr_target")?,
-                cka: scalar(&found, "cka_similarity")?,
-                procrustes: scalar(&found, "procrustes_disparity")?,
-                trustworthiness: scalar(&found, "trustworthiness")?,
+                components,
+                explained_raw: scalar(&spectra, "evr_source")?,
+                explained_preprocessed: scalar(&spectra, "evr_target")?,
+                cka: scalar(&shape, "cka_similarity")?,
+                procrustes: scalar(&shape, "procrustes_disparity")?,
+                trustworthiness: scalar(&shape, "trustworthiness")?,
                 grassmann: same_width
-                    .then(|| scalar(&found, "grassmann_distance"))
+                    .then(|| scalar(&spectra, "grassmann_distance"))
                     .transpose()?,
             });
         }
     }
-    let views = std::iter::once((None, &sets.raw));
-    let views = views.chain(
-        sets.preprocessed
-            .iter()
-            .map(|(name, all)| (Some(name), all)),
-    );
+    // The spread is drawn from both datasets in turn, so a pair keeps the order of the raw spectra.
+    let place = |name: &String| sets.raw.iter().position(|(raw, _)| raw == name);
+    let ordered = sets.preprocessed.iter().map(|(name, all)| {
+        let mut all = all.iter().collect::<Vec<_>>();
+        all.sort_by_key(|(dataset, _)| place(dataset));
+        (Some(name), all)
+    });
+    let views = std::iter::once((None, sets.raw.iter().collect())).chain(ordered);
     let mut raw = BTreeMap::<_, usize>::new();
     let mut pairs = Vec::new();
     let mut summary = Vec::new();
     for (preprocessing, datasets) in views {
         let mut all: Vec<f64> = Vec::new();
-        for (dataset, rows) in datasets {
+        for (dataset, rows) in &datasets {
             if width(rows)? != width(&datasets[0].1)? {
                 return Err(format!(
                     "{} columns in the dataset `{dataset}` and {} in `{}`: put the datasets on \
@@ -184,21 +191,19 @@ pub fn compare_preprocessings(sets: &PreprocessingSets) -> Result<PreprocessingC
         for (at, (dataset, rows)) in datasets.iter().enumerate() {
             for (other, others) in &datasets[at + 1..] {
                 let found = transfer(rows, others, sets, false)?;
-                let mut row = DatasetDistances {
+                let row = DatasetDistances {
                     datasets: [dataset.clone(), other.clone()],
                     preprocessing: preprocessing.cloned(),
                     centroid: scalar(&found, "centroid_distance")?,
                     spread: scalar(&found, "spread_distance")?,
                     grassmann: scalar(&found, "grassmann_distance")?,
                 };
-                let mut key = [dataset, other];
-                key.sort();
+                let key = [dataset, other];
                 if let Some(name) = preprocessing {
                     let index = raw
                         .get(&key)
                         .ok_or_else(|| format!("`{name}` lists dataset `{dataset}` twice"))?;
                     let before: &DatasetDistances = &distances[*index];
-                    row.datasets.clone_from(&before.datasets);
                     let improvement = |a: f64, b: f64| (a != 0.).then(|| 1. - b / a);
                     pairs.push(PreprocessingPair {
                         dataset_1: before.datasets[0].clone(),
@@ -231,7 +236,7 @@ pub fn compare_preprocessings(sets: &PreprocessingSets) -> Result<PreprocessingC
         planes.push(PreprocessingPlane {
             preprocessing: preprocessing.cloned(),
             explained,
-            datasets: datasets.iter().map(own).collect(),
+            datasets: datasets.into_iter().map(own).collect(),
         });
     }
     let score = |row: &PreprocessingSummary| match sets.metric {

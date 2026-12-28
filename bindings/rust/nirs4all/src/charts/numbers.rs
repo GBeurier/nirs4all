@@ -77,6 +77,18 @@ pub(super) fn principal_plane(x: &[f64], rows: usize) -> Result<(Vec<[f64; 2]>, 
     Ok((scores.collect(), [share(0), share(1)]))
 }
 
+/// The scores of the rows on their first principal components.
+pub(super) fn principal_scores(rows: &[Vec<f64>], components: usize) -> Result<Vec<Vec<f64>>> {
+    let cols = rows.first().map_or(0, Vec::len);
+    let pca = n4m::Context::new().and_then(|ctx| {
+        let flat = rows.concat();
+        let x = n4m::MatrixRef::row_major(&flat, rows.len(), cols)?;
+        n4m::preflight::pca(&ctx, x, components as i32)
+    });
+    let scores = pca.map_err(|error| error.to_string())?.scores.data;
+    Ok(scores.chunks(components).map(<[f64]>::to_vec).collect())
+}
+
 /// Equal intervals over the range of all `sets`: the centres, the width, and the number of
 /// values of each set in each interval.
 pub(super) fn bins(sets: &[Vec<f64>], count: usize) -> Result<(Vec<f64>, f64, Vec<Vec<f64>>)> {
