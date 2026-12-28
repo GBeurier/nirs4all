@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+- SHAP and LIME use the same background draw, row checks, feature order and output names as Methods. Predictions and explanations name the fitted model.
+- A search accepts `n_jobs: 1` and refuses other values. Give the run its own `n_jobs` to train folds together.
 Python Core now uses recipes for Methods training, stacking, multimodal prediction and refitting. Use `run_pipeline`, `model.export` and `load_model`.
 - Explanations keep the names, groups and metadata of masked rows and compare contributions with the model's prediction.
 - Classification robustness scores use the rows with a measured label.

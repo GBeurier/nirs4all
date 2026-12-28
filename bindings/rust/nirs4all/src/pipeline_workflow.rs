@@ -50,6 +50,7 @@ pub use dsl_transfer::transfer_choice;
 pub(crate) use fitted_pipeline::FittedPipeline;
 use nirs4all_io_core::public_dataset::{unnamed_rows, NUMBERED};
 pub use pipeline_explain::explain_pipeline;
+pub(crate) use pipeline_explain::explanation_summary;
 pub use pipeline_result::*;
 pub use pipeline_steps::{transform_pipeline, transform_pipeline_matrix, STEP_ROWS_SCHEMA};
 #[cfg(not(target_arch = "wasm32"))]
@@ -1016,6 +1017,7 @@ fn answer_rows(
         FittedPipeline::open(&record["model"], library, run_id)?.answer(rows, run_id)?;
     identity.write_to(&mut answer);
     prediction_columns(&mut answer);
+    answer["model_name"] = crate::read_run::model_name(&record["model"]).into();
     Ok(answer)
 }
 

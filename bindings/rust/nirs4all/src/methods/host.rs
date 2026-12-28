@@ -58,6 +58,8 @@ pub enum HostAction {
     Describe,
     /// Draw `params.chart` and answer its file format in `result` and its bytes in the block.
     Render,
+    /// Explain `x` against the background `y`. The first group of each row holds its base values.
+    Explain,
     /// Answers `handle`, and `classes` for a classifier. With a `state`, only for an operator
     /// with the capability `warm_start`: the fit starts from the weights of this fitted model.
     /// A transformer that gives the rows of its own fit another form than `Transform`, as one

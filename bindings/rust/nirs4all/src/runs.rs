@@ -139,7 +139,8 @@ pub(crate) fn run_pairs(
             let numbers = &dataset["dataset"];
             let pair = format!("pipelines[{p}] on datasets[{d}]");
             let run = || {
-                let written = written_recipe::read(pipeline, record)?;
+                let written =
+                    written_recipe::read(pipeline, record).map_err(RunError::unsupported)?;
                 if !is_native(pipeline) {
                     written_recipe::place(written, &mut one)?;
                     if let Some(name) = &names[d] {

@@ -1236,8 +1236,14 @@ fn fit_dsl_fields(
     let mut manifest = methods_manifest(library)?;
     let hosted = read_operators(&mut recipe["pipeline"], &manifest)?;
     manifest.methods.extend(hosted.into_values());
-    let mut input: Input = Deserialize::deserialize(&recipe)
-        .map_err(|e: serde_json::Error| format!("pipeline-run with a DSL recipe: {e}"))?;
+    let mut input: Input = Deserialize::deserialize(&recipe).map_err(|e: serde_json::Error| {
+        let message = format!("pipeline-run with a DSL recipe: {e}");
+        if e.to_string().starts_with("unknown field") {
+            RunError::unsupported(message)
+        } else {
+            RunError::from(message)
+        }
+    })?;
     let step_places = input.pipeline.step_places()?;
     let charts = match input.charts {
         true => input.pipeline.charts()?,
