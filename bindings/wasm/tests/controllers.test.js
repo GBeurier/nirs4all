@@ -103,6 +103,9 @@ const grouped = { X, y, groups: offset.map((i) => Math.floor(i / 2)), metadata: 
 test('a fit reads groups and the axis, and predictions read new metadata', { skip }, async () => {
   const run = await n4a.run([{ split: 'kfold', params: { n_splits: 2 } }, { model: named('offset') }], grouped, quiet);
   const found = await n4a.predict(run, { X, wavelengths, metadata: { offset: y } });
+  const why = await n4a.explain(run, { X, wavelengths, metadata: { offset: y } }, { sampleIndices: [1, 0], nPermutations: 2 });
+  close(why.prediction.flat(), [found.y_pred[1], found.y_pred[0]]);
+  assert.ok(why.additivity_max_abs_error < 1e-10);
   close(found.y_pred, y.map((v) => v + 501 + y.reduce((sum, target, i) => sum + target - i, 0) / X.length));
 });
 
@@ -201,4 +204,10 @@ test('a page cannot start a chart renderer', async () => {
   try {
     await assert.rejects(n4a.chart('spectra', { renderer: named('spectra') }), /page cannot start a chart renderer/);
   } finally { n4a.useWasm(false); }
+});
+
+test('ml-random-forest refuses a misspelt option before fitting', { skip }, async () => {
+  const model = n4a.operator('ml-random-forest#RandomForestRegression');
+  const finetune_params = { sampler: 'grid', model_params: { n_estimators: [3, 5] } };
+  await assert.rejects(n4a.run([folds, { model, finetune_params }], { X, y }, quiet), /n_estimators.*nEstimators/);
 });

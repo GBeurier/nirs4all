@@ -175,11 +175,13 @@ class SklearnHost:
         if action in ("ask_trial", "report_trial", "tell_trial"):
             return json.dumps({"result": getattr(fitted, action.removesuffix("_trial"))(**call["params"])}), None
         if action == "describe":
-            described = self._describe(name)
+            made = None
             if call["task"]["role"] is not None:  # The operator of a step, before any fit.
                 made = self._make(name, call["params"])
                 if hasattr(made, "_parameter_constraints"):
                     made._validate_params()
+            described = self._describe(name, made)
+            if made is not None:
                 described = described and {**described, "inner_folds": _inner_folds(made), "sources": _named_sources(made), "columns": _columns(made)}
                 if getattr(made, "reads_metadata_only", False):
                     described = {**described, "inputs": {"x": "none", "y": "none", "metadata": "required"}}
@@ -326,7 +328,7 @@ class SklearnHost:
             return None
         return found if renderer or isinstance(found, type) else None
 
-    def _describe(self, name: str) -> dict[str, Any] | None:
+    def _describe(self, name: str, made: Any = None) -> dict[str, Any] | None:
         # An object of another session is known by its class, which is enough to load its fitted state.
         gone = _bare(name).startswith("object.") and _bare(name) not in self._objects
         found = self._find(_bare(name).split(".", 2)[2] if gone else name)
@@ -337,14 +339,18 @@ class SklearnHost:
         cls = found if isinstance(found, type) else type(found)
         bases = {base.__name__ for base in cls.__mro__}
         capabilities = ["column_aligned"] if bases & {"OneToOneFeatureMixin", "SpectraTransformerMixin"} else []
-        capabilities += ["open_params"] if "_BaseComposition" in bases else []
+        # A composition lists the parameters of its steps once assembled.
+        if "_BaseComposition" in bases and made is not None:
+            found = made
+        elif "_BaseComposition" in bases or _takes_any(cls):
+            capabilities.append("open_params")
         capabilities += ["open_params", "reads_sources"] if getattr(cls, "reads_sources", False) else []
         capabilities += [name for name in ("inverse_transform", "predict_proba") if hasattr(found, name)]
         # An explanation reads the coefficients of these steps, and checks them on its rows.
         capabilities += ["affine_transform"] if bases & _AFFINE_TRANSFORMS else []
         capabilities += ["stateless"] if role == "transformer" and _is_stateless(found) else []
         # The class of a `Pipeline` or of a search does not say what the operators inside it read.
-        labels = any(_names(found, call, name) for call in _ROW_CALLS[1:] for name in ("groups", "metadata"))
+        labels = any(_names(found, call, name) for call in _ROW_CALLS[1:] for name in ("groups", "metadata", "sample_ids"))
         capabilities += ["labelled_rows"] if role != "splitter" and (labels or _routes(cls)) else []
         # A target that it cuts has classes, with the same points in every fold.
         capabilities += ["discretizer"] if "KBinsDiscretizer" in bases else []
@@ -368,7 +374,9 @@ class SklearnHost:
                 inputs["y"] = "required" if y.default is y.empty else "optional"
         # An object has the parameters of the objects inside it, as `ridge__alpha` in a Pipeline.
         inside = hasattr(found, "get_params") and not isinstance(found, type)
-        params = found.get_params() if inside else _defaults(cls)
+        params = _defaults(cls)
+        if inside:
+            params.update(found.get_params())
         params = [{"name": key, "type": "any", "default": item if _is_json(item) else None} for key, item in params.items()]
         # The recipe says if a transformer changes the rows or makes copies of them.
         roles = {"transformer": [role, "augmenter"], "model": ["regressor", "classifier"]}.get(role, [role])
@@ -395,8 +403,9 @@ class SklearnHost:
         for key, item in sorted(values.items(), key=lambda pair: pair[0].count("__")):
             # `cfg__depth` is a parameter of the object `cfg`, or an entry of this dictionary.
             outer, _, inner = key.partition("__")
-            held = made.get_params(deep=False).get(outer) if inner else None
-            if inner and key not in made.get_params() and not hasattr(held, "set_params"):
+            deep = made.get_params() if inner else {}
+            held = deep.get(outer)
+            if inner and key not in deep and not hasattr(held, "set_params"):
                 *path, last = inner.split("__")
                 if held is not None and not isinstance(held, dict):  # An object of the user without parameters: `made` has its own copy.
                     place = held

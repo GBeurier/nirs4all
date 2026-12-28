@@ -204,3 +204,17 @@ def test_a_file_with_its_calibration(cohorts, tmp_path):
     report = core.pipeline_robustness(calibrated, data, shift)
     assert report["scenarios"][0]["conformal"]["guarantee"] == "invalidated"
     assert "conformal" not in core.pipeline_robustness(path, data, shift)["reference"]
+
+
+def test_class_metrics_skip_only_the_missing_pair(cohorts):
+    x, y = cohorts["new"]
+    labels = np.where(y > 0, "01", "02")
+    data = record("n", x, labels) | {"schema": "nirs4all.dataset.v2", "schema_version": 2}
+    mask = np.arange(len(y)) != 3
+    data["dataset"]["target_mask"] = {"dtype": "bool", "shape": [len(y)], "values": mask.tolist()}
+    data["dataset"]["y"]["values"][3] = ""
+    points = {"sample_ids": data["dataset"]["sample_ids"], "values": np.column_stack((y > 0, y <= 0)).astype(float), "classes": ["01", "02"]}
+    report = core.robustness_report(data, {"points": points}, [])
+    [result] = report["reference"]["metrics"]
+    assert result["n_samples"] == len(y) - 1
+    assert result["metrics"]["accuracy"] == 1
