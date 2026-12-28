@@ -1,6 +1,6 @@
 // The model of a run: train, predict, train again, read the results, save and load.
 import { ask, call, fullPath, isPath, needsNode, onPage, warned } from './core.js';
-import { asDataset, dataset, datasetText, members, newRows, check_options } from './dataset.js';
+import { asDataset, dataset, datasetText, members, newRows, targets, check_options } from './dataset.js';
 import { answered, exactJson, isAnswer, list, object, optional, textOf, tokens } from './json.js';
 import { recipeText } from './recipe.js';
 
@@ -279,12 +279,19 @@ export async function trained_on(object, data) {
  * with null for a value left out, `validity_mask` and `task_type`. null when no step cuts the target. False in
  * `validity_mask` leaves a value out, as a missing one is. */
 export async function scoring_targets(prediction, values, validity_mask) {
-  const { cut_points, outputs } = prediction;
-  const rows = (table) => Array.from(table, (row) => typeof row === 'object' && row !== null ? Array.from(row) : row);
-  return (await call('scoring_targets', {
-    prediction: JSON.stringify({ cut_points, outputs }), values: JSON.stringify(rows(values)),
-    ...(validity_mask == null ? {} : { validity_mask: JSON.stringify(rows(validity_mask)) }),
-  })).scoring;
+  const { cut_points, cut_targets, outputs } = prediction;
+  const request = { prediction: JSON.stringify({ cut_points, cut_targets, outputs }) };
+  for (const [key, labels, table] of [['values', 'target_names', values], ['validity_mask', 'mask_names', validity_mask]]) {
+    if (table == null) continue;
+    const { targets: columns, target_names } = targets(table, {});
+    request[key] = JSON.stringify(Array.from(columns[0], (_, i) => columns.map(column => column[i])));
+    if (target_names) request[labels] = JSON.stringify(target_names);
+  }
+  const { scoring } = await call('scoring_targets', request);
+  if (scoring && (Array.isArray(values) || ArrayBuffer.isView(values)) && typeof values[0] !== 'object') {
+    for (const key of ['values', 'validity_mask']) scoring[key] = scoring[key].flat();
+  }
+  return scoring;
 }
 
 /** For each source, the columns of `data`, from 0, that hold the bands of a training, in its order. `trained`

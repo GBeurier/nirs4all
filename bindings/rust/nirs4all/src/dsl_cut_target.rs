@@ -177,19 +177,18 @@ pub fn scoring_targets(request: &Value) -> Result<Value, String> {
     if points.is_null() {
         return Ok(json!({"scoring": null}));
     }
-    let mut points: Vec<Vec<f64>> =
+    let points: Vec<Vec<f64>> =
         Deserialize::deserialize(points).map_err(|e| format!("`{CUT_POINTS}`: {e}"))?;
-    if let (Some(names), Some(learned)) = (
-        request.get("target_names"),
-        request["prediction"].get(CUT_TARGETS),
-    ) {
-        let names = Vec::<String>::deserialize(names).map_err(|e| e.to_string())?;
-        let learned = Vec::<String>::deserialize(learned).map_err(|e| e.to_string())?;
-        if learned.len() != points.len() {
-            return Err("each cut needs its target name".into());
-        }
-        let columns = nirs4all_io_core::training_record::target_columns(&names, &learned)?;
-        points = columns.into_iter().map(|at| points[at].clone()).collect();
+    use nirs4all_io_core::training_record::target_columns;
+    let labels = |value: &Value| {
+        Option::<Vec<String>>::deserialize(value)
+            .map(Option::unwrap_or_default)
+            .map_err(|e| e.to_string())
+    };
+    let names = labels(&request["target_names"])?;
+    let learned = labels(&request["prediction"][CUT_TARGETS])?;
+    if !learned.is_empty() && learned.len() != points.len() {
+        return Err("each cut needs its target name".into());
     }
     let mut values = request["values"].clone();
     let rows = values.as_array().ok_or("`values` is a list of rows")?;
@@ -204,7 +203,8 @@ pub fn scoring_targets(request: &Value) -> Result<Value, String> {
     // One list of points cuts every target, so the predictions say how many there are.
     let first = predicted.unwrap_or(rows).first();
     let targets = match points.len() {
-        1 => first.map_or(1, width),
+        1 if learned.is_empty() => first.map_or(1, width),
+        _ if !names.is_empty() && names.len() < learned.len() => names.len(),
         targets => targets,
     };
     if let Some(row) = rows.iter().position(|row| width(row) != targets) {
@@ -214,12 +214,21 @@ pub fn scoring_targets(request: &Value) -> Result<Value, String> {
             width(&rows[row])
         ));
     }
-    let flags = request
-        .get("validity_mask")
-        .filter(|flags| !flags.is_null());
-    let valid = leave_out(&mut values, flags, 2)?;
-    let mut record = json!({"dataset": {"y": {"values": values}}});
-    nirs4all_io_core::training_record::cut_targets(&mut record, &points, &[])?;
+    let mut flags = request["validity_mask"].clone();
+    let masks = labels(&request["mask_names"])?;
+    if let Some(rows) = flags.as_array_mut().filter(|_| !masks.is_empty()) {
+        let wanted = if names.is_empty() { &learned } else { &names };
+        let order = target_columns(wanted, targets, &masks, masks.len())?;
+        for cells in rows.iter_mut().filter_map(Value::as_array_mut) {
+            if masks.len() != cells.len() {
+                return Err("each mask column needs a name".into());
+            }
+            *cells = order.iter().map(|&at| cells[at].take()).collect();
+        }
+    }
+    let valid = leave_out(&mut values, (!flags.is_null()).then_some(&flags), 2)?;
+    let mut record = json!({"dataset": {"y": {"values": values}, "target_names": names}});
+    nirs4all_io_core::training_record::cut_targets(&mut record, &points, &learned)?;
     let task = match points.iter().any(|points| points.len() > 1) {
         true => "multiclass_classification",
         false => "binary_classification",
@@ -330,6 +339,8 @@ mod tests {
         assert!(one(two, json!([-1, 2])).is_err());
         let alone = json!({"prediction": {"cut_points": [[0.0]]}, "values": [[-1], [2, 1]]});
         assert!(scoring_targets(&alone).is_err());
+        let named = json!({"prediction": {"cut_points": [[0.0]], "cut_targets": ["protein"]}, "values": [[1,2]]});
+        assert!(scoring_targets(&named).is_err());
         let plain = json!({"prediction": {}, "values": [1]});
         assert_eq!(scoring_targets(&plain).unwrap(), json!({"scoring": null}));
     }

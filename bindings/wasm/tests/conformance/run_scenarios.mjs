@@ -198,7 +198,7 @@ async function observe(plan, recipe, work) {
       if (entry.columns) table = { data: Float64Array.from(x.flat()), rows: x.length, cols: entry.columns.length, columns: entry.columns };
       if (entry.typed) {
         table = x.map(row => Int32Array.from(row));
-        targets = entry.targets ? { amount: Float64Array.from(targets.amount) } : Float64Array.from(y.flat());
+        targets = entry.targets ? { amount: Float64Array.from(targets.amount) } : y.map(row => Float64Array.from(row));
       }
       let data;
       try { data = entry.files ? await n4a.dataset(plan.query) : await n4a.dataset(table, targets, options); }
@@ -211,7 +211,7 @@ async function observe(plan, recipe, work) {
       }
       fit[name] = exact(data.record);
       if (asks('run')) {
-        const rows = entry.files ? await n4a.dataset(plan.data) : await n4a.dataset(train.x, train.y), quiet = { save_artifacts: false, save_charts: false };
+        const rows = entry.train_file ? await n4a.dataset(plan.data) : await n4a.dataset(train.x, train.y), quiet = { save_artifacts: false, save_charts: false };
         const run = await n4a.run(pipeline, rows, { ...quiet, test_data: data });
         const search = await n4a.run(pipeline.slice(1), rows, { ...quiet, tuning: { ...tuning, score_data: data } });
         const cal = await n4a.calibrate(run, data, { coverages: .5 });

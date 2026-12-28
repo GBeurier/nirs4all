@@ -434,7 +434,9 @@ fn a_class_seen_only_in_validation() {
 /// The fixture starts with the user's targets, before any transformation or class encoding.
 fn recipe(case: &Value) -> (Value, Value) {
     let mut raw = json!({"targets":case["targets"],"partitions":{"train":9,"test":[9,10,11]}});
-    if case["targets"].as_array().unwrap().len() == 2 {
+    if let Some(names) = case.get("target_names") {
+        raw["target_names"] = names.clone();
+    } else if case["targets"].as_array().unwrap().len() == 2 {
         raw["target_names"] = json!(["first", "second"]);
     }
     let kind = case["kind"].as_str().unwrap();
@@ -759,12 +761,12 @@ fn check_operations(case: &Value, library: &Path) {
             json!([case["targets"][1]]),
         ] {
             held["targets"] = columns;
-            let (mut other, _) = recipe(&held);
-            other["dataset"]["target_names"] = if held["targets"].as_array().unwrap().len() == 2 {
+            held["target_names"] = if held["targets"].as_array().unwrap().len() == 2 {
                 json!(["second", "first"])
             } else {
                 json!(["second"])
             };
+            let (other, _) = recipe(&held);
             let query = selected(&other, Some(&json!({"partition":"test"}))).unwrap();
             let measured = &query["dataset"];
             let scored = crate::scoring_targets(&json!({

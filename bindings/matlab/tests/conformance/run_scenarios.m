@@ -298,7 +298,7 @@ if strcmp(plan.route, 'dataset-records')
         end
         records = [records {key{1}, nirs4all.internal.datasetText(table)}];
         if asks(plan, 'run')
-            if isfield(entry, 'files'), rows = nirs4all.dataset(plan.data);
+            if isfield(entry, 'train_file'), rows = nirs4all.dataset(plan.data);
             else, rows = nirs4all.dataset(plan.recipe.train.x, plan.recipe.train.y); end
             quiet = {'save_artifacts',false,'save_charts',false};
             run = nirs4all.run(member(recipe,'pipeline'),rows,'test_data',table,quiet{:});

@@ -940,10 +940,14 @@ impl Scenario<'_> {
                 if self.runs("run") {
                     for (name, case) in cases {
                         let data = &records[name];
-                        let train = if case["files"] == true {
+                        let train = if case["train_file"] == true {
                             file("data")?
                         } else {
-                            arrays(&recipe["train"])?["dataset"].take()
+                            let y = recipe["train"]["y"].as_array().unwrap();
+                            let columns = (0..y[0].as_array().unwrap().len())
+                                .map(|i| y.iter().map(|row| row[i].clone()).collect::<Value>())
+                                .collect::<Value>();
+                            read_dataset(json!({"rows":{"targets":columns}, "matrices":[recipe["train"]["x"]]}))?.0["dataset"].take()
                         };
                         let steps = &recipe["pipeline"];
                         let model = run(

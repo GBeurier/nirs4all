@@ -1500,8 +1500,10 @@ fn fit_dsl_fields(
                 };
                 let once = input.aggregate.is_none();
                 let (points, told) = cut.points(record, &unplaced.training, once)?;
-                nirs4all_io_core::training_record::cut_targets(record, &points, &[])?;
-                if points.len() > 1 {
+                let (labels, width) =
+                    nirs4all_io_core::training_record::target_labels(&record["dataset"]);
+                nirs4all_io_core::training_record::cut_targets(record, &points, &labels)?;
+                if !labels.is_empty() && points.len() == width {
                     cut_names = record["dataset"]["target_names"].clone();
                 }
                 cut_points = Some(points);
@@ -1753,6 +1755,9 @@ fn fit_dsl_fields(
     metadata.extend(identity);
     metadata.extend(own_rows);
     metadata.insert(NUMBERED.into(), json!(unnamed));
+    if features.dataset["dataset"][UNNAMED_TARGETS] == true {
+        metadata.insert(UNNAMED_TARGETS.into(), json!(true));
+    }
     if undeclared {
         metadata.insert(LEARNED_TASK.into(), json!(task));
     }

@@ -3,6 +3,11 @@ function [described, matrices] = datasetSources(X)
 if isa(X, 'containers.Map'), names = X.keys(); sources = X.values();
 elseif isstruct(X) && isscalar(X), names = fieldnames(X).'; sources = struct2cell(X).';
 else, names = {''}; sources = {X}; end
+if isstruct(X) && all(cellfun(@iscolumn, sources))
+    matrices = {nirs4all.internal.matrix(cell2mat(sources), 'X')};
+    described = {struct('columns', {names})};
+    return
+end
 matrices = cell(size(names)); described = cell(size(names));
 for i = 1:numel(names)
     source = struct(); block = sources{i};
