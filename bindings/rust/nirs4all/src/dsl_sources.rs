@@ -306,7 +306,7 @@ pub(super) fn positions_without_unit<'a>(
             let names = source["feature_names"].as_array().into_iter().flatten();
             let names = names.filter_map(Value::as_str).map(str::to_owned);
             let names = names.collect::<Vec<_>>();
-            if bands::band_positions(&names).is_none() {
+            if bands::undeclared_positions(&names).is_none() {
                 continue;
             }
             let step = id.rsplit(['.', ':']).next().unwrap_or(id);

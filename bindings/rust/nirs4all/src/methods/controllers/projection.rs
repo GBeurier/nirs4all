@@ -8,7 +8,7 @@ use crate::methods::{
 };
 use crate::methods_contracts::N4mManifestMethod;
 use dag_ml_core::SampleId;
-use nirs4all_io_core::bands::{band_positions, in_unit};
+use nirs4all_io_core::bands::{in_unit, undeclared_positions};
 use nirs4all_io_core::public_dataset::is_reserved;
 use serde_json::Value;
 use std::borrow::Cow;
@@ -1062,7 +1062,7 @@ impl Layout {
         // The positions in the names of the columns, for a method that needs no unit.
         let named = match decl.axis.as_ref().unwrap_or(&of_source) {
             AxisRef::Source { unit: None, .. } if !known && without_unit => {
-                self.columns.as_deref().and_then(band_positions)
+                self.columns.as_deref().and_then(undeclared_positions)
             }
             _ => None,
         };

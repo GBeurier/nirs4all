@@ -472,6 +472,9 @@ mod tests {
             assert!(methods_pls_role_pipeline_contract(&p).is_err());
         }
         let mut p = params(true);
+        p.insert("phase_controls".into(), json!(null));
+        assert!(methods_pls_role_pipeline_contract(&p).is_err());
+        let mut p = params(true);
         p.insert("scale".into(), json!(1));
         assert!(methods_pls_role_pipeline_contract(&p).is_err());
     }
