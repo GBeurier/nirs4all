@@ -261,7 +261,16 @@ def observe(plan: dict, work: Path) -> dict:
         recipe = plan["recipe"]
         records = {}
         for name, case in recipe["cases"].items():
-            data = nirs4all.dataset(np.array(recipe["x"]), np.array(recipe["y"]), **case.get("options", {}))
+            options = case.get("options", {})
+            if case.get("integer64"):
+                options["sample_ids"] = np.array(options["sample_ids"], dtype=np.int64)
+            x = pd.DataFrame(recipe["x"], columns=case["columns"]) if "columns" in case else np.array(recipe["x"])
+            y = pd.DataFrame(case["targets"]) if "targets" in case else np.array(recipe["y"])
+            try:
+                data = nirs4all.dataset(x, y, **options)
+            except ValueError as error:
+                records[name] = {"refusal": str(error)}
+                continue
             if "metadata" in case:
                 data.add_metadata(pd.DataFrame(case["metadata"]))
             if "declare" in case:

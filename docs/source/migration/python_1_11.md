@@ -49,6 +49,11 @@ The dataset operations take their dataset as the receiver. For example, `data.ro
 | `partition="test"` in calibration or robustness | `selector={"partition": "test"}`. As in `rows`, use `{"sample": ["a", "b"]}` for names or `{"site": "north"}` for metadata. |
 | `seed=7` in `explain`, `generate`, `expand_recipe`, `generate_variants` or `robustness` | `random_state=7`, as in `run` and `retrain`. Keep `_seed_`, `finetune_params.seed` and `tuning.seed` inside recipes. |
 
+A pandas DataFrame passed as `X` gives the same bands during training and replay. Numeric column labels are wavelengths in nm.
+Other labels are feature names. Give `sample_ids` to name rows. The DataFrame index is ignored.
+To replace the column labels, pass either `wavelengths` or `feature_names`. Giving both raises an error.
+For sample IDs at or above 2⁵³, use integers or text so that no digits are lost.
+
 `dataset` accepts step inputs in `operands`. Pass a data frame or a mapping of column names to values to `metadata` or `add_metadata`.
 Full retraining uses the folds, repeated scans and aggregation declared by the new data. With `aggregate`, read the scores by sample as after `run`.
 

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeAlias, TypedDict, TypeGuard, Unpack, overload
 
 import numpy as np
+import pandas as pd
 from nirs4all_core import NativePipeline, RunResult
 from nirs4all_io import DataProvider, MultimodalDataset
 
@@ -22,7 +23,7 @@ if TYPE_CHECKING:
     from .session import Session
 
 Recipe: TypeAlias = list[Any] | Mapping[str, Any] | str | Path
-Data: TypeAlias = str | Path | np.ndarray | tuple[Any, ...] | Mapping[str, Any] | SpectroDataset | DatasetConfigs | MultimodalDataset | DataProvider | CatalogDataset
+Data: TypeAlias = str | Path | np.ndarray | pd.DataFrame | tuple[Any, ...] | Mapping[str, Any] | SpectroDataset | DatasetConfigs | MultimodalDataset | DataProvider | CatalogDataset
 
 
 class RunOptions(TypedDict, total=False):
@@ -137,4 +138,4 @@ def _are_recipes(pipeline: Any) -> TypeGuard[list[Any]]:
 
 
 def _are_datasets(dataset: Any) -> TypeGuard[list[Any]]:
-    return isinstance(dataset, list) and bool(dataset) and all(isinstance(item, (str, Path, np.ndarray, tuple, Mapping, SpectroDataset, DatasetConfigs, MultimodalDataset, DataProvider, CatalogDataset)) for item in dataset)
+    return isinstance(dataset, list) and bool(dataset) and all(isinstance(item, (str, Path, np.ndarray, pd.DataFrame, tuple, Mapping, SpectroDataset, DatasetConfigs, MultimodalDataset, DataProvider, CatalogDataset)) for item in dataset)

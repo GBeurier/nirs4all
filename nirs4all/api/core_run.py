@@ -18,6 +18,7 @@ from typing import Any
 
 import n4m
 import numpy as np
+import pandas as pd
 from nirs4all_core import NativePipeline, RunResult, load_pipeline_definition, run_pipelines
 from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
@@ -233,7 +234,7 @@ def item_of(data: Any) -> dict[str, Any]:
     """Write a dataset for a run: its record, and the folds and the aggregation that it declares."""
     if isinstance(data, MultimodalDataset):
         return {"dataset": _multimodal(data)}
-    if not isinstance(data, (DatasetConfigs, SpectroDataset, str, Path, Mapping, tuple, list, np.ndarray, CatalogDataset)):
+    if not isinstance(data, (DatasetConfigs, SpectroDataset, str, Path, Mapping, tuple, list, np.ndarray, pd.DataFrame, CatalogDataset)):
         raise UnsupportedRecipe(f"Core does not read a `{type(data).__name__}` as a dataset.")
     rows = rows_of(data)
     given = data.configs[0][0].get("_preloaded_dataset") if isinstance(data, DatasetConfigs) else data

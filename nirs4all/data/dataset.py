@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Iterable, Mapping, Sequence
+from copy import deepcopy
 from functools import cached_property
 from typing import Any, Literal
 
@@ -17,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from nirs4all.core.logging import get_logger
-from nirs4all.core.task_type import TASK_NAMES, TaskType
+from nirs4all.core.task_type import IO_TASKS, TaskType
 from nirs4all.data.signal_type import SignalType, SignalTypeInput, detect_signal_type, normalize_signal_type
 
 logger = get_logger(__name__)
@@ -25,11 +26,15 @@ logger = get_logger(__name__)
 Selector = Mapping[str, Any]
 #: What a user declared about the rows of a dataset, as `nirs4all_io.dataset_item` reads it, and the matrix of each source.
 Rows = tuple[dict[str, Any], list[np.ndarray]]
-_TASKS = {"regression": TaskType.REGRESSION, "binary": TaskType.BINARY_CLASSIFICATION, "multiclass": TaskType.MULTICLASS_CLASSIFICATION}
 
 
 def real_array(values: Any) -> np.ndarray:
     """The values as numbers in double precision. A conversion of NumPy would drop the imaginary parts."""
+    if isinstance(values, pd.DataFrame):
+        for name, column in values.items():
+            if not pd.api.types.is_numeric_dtype(column) or pd.api.types.is_complex_dtype(column):
+                raise ValueError(f"X needs numbers in column {name!r}")
+        return values.to_numpy(dtype=float, na_value=np.nan)
     if np.iscomplexobj(values):
         raise ValueError("The samples have real numbers, and not complex ones: give np.abs(X), X.real, or both parts as columns.")
     return np.asarray(values, dtype=float)
@@ -44,12 +49,18 @@ def matrices_of(data: Any) -> list[np.ndarray]:
     return blocks
 
 
-def task_of(task_type: str | TaskType) -> str:
-    """The name of a declared task for IO: "regression", "binary", "multiclass", or "classification" when the targets say how many classes."""
-    name = TASK_NAMES.get(str(getattr(task_type, "value", task_type)).lower())
-    if name is None:
-        raise ValueError(f"Unknown task_type {task_type!r}. Valid values: {', '.join(sorted(TASK_NAMES))}")
-    return next((short for short, task in _TASKS.items() if name == task), "classification")
+def sources_of(tables: Sequence[Any], names: Sequence[Any] = ()) -> list[dict[str, Any]]:
+    """Pass table labels separately from the bands the user gives."""
+    return [
+        {"name": str(names[i]) if names else None, "columns": list(map(str, table.columns)) if isinstance(table, pd.DataFrame) else None}
+        for i, table in enumerate(tables)
+    ]
+
+
+def _bands(values: Any) -> Any:
+    if isinstance(values, (pd.Index, np.ndarray, np.generic)):
+        return values.tolist()
+    return [_bands(value) for value in values] if isinstance(values, (list, tuple)) else values
 
 
 class SpectroDataset:
@@ -120,13 +131,9 @@ class SpectroDataset:
         given = dict(selector or {})
         for key, value in given.items():
             if callable(value):
-                if key == "partition":
-                    cells = self.index_column(key)
-                elif key in self.tags:
-                    cells = self.get_tag(key).tolist()
-                else:
-                    cells = self._metadata_cells(key).tolist()
-                given[key] = nio.metadata_cells(list(dict.fromkeys(cell for cell in cells if pd.notna(cell) and value(cell))))
+                column = self._view.ask("selector_cells", {"name": key})
+                cells = self._metadata[key].iloc[column["positions"]] if "positions" in column else column["values"]
+                given[key] = nio.metadata_cells([cell for cell in cells if value(cell)])
             elif isinstance(value, (list, tuple, set, np.ndarray, range)):
                 given[key] = nio.metadata_cells(list(value))
             else:
@@ -156,18 +163,14 @@ class SpectroDataset:
             unit: The unit of the wavelengths, "nm" or "cm-1", or one for each source. None marks a source whose columns have names.
             feature_names: The names of the columns in place of wavelengths, or a list with those of each source.
         """
-        if wavelengths is not None and feature_names is not None:
-            raise ValueError("Give `wavelengths` or `feature_names`.")
         given = dict(indexes or {})
-        if unknown := sorted(set(given) - {"partition", "sample"}):
-            raise ValueError(f"`add_samples` reads the indexes 'partition' and 'sample', and not {unknown[0]!r}. Give other columns with `add_metadata`.")
         if "sample" in given:
             given["sample"] = nio.metadata_cells(list(given["sample"]))
         if "partition" in given and not isinstance(given["partition"], str):
             given["partition"] = list(map(str, given["partition"]))
-        self._append("add_samples", X, feature_names if wavelengths is None else wavelengths, None if wavelengths is None else unit, **given)
+        self._append("add_samples", X, feature_names=_bands(feature_names), wavelengths=_bands(wavelengths), unit=unit, **given)
 
-    def _append(self, operation: str, data: Any, headers: Any = None, header_unit: Any = None, **options: Any) -> list[Any]:
+    def _append(self, operation: str, data: Any, **options: Any) -> list[Any]:
         """Apply the source and column order of IO to the new matrices."""
         named = list(data) if isinstance(data, Mapping) else []
         data = list(data.values()) if named else nio.as_matrix(data)
@@ -177,14 +180,7 @@ class SpectroDataset:
             blocks = [block[:, 0] if block.ndim == 3 and block.shape[1] == 1 else block for block in blocks]
         else:
             blocks = matrices_of(tables)
-        nested = headers is not None and len(headers) and isinstance(headers[0], (list, tuple, np.ndarray, type(None)))
-        labels = headers if nested else [headers] * len(blocks)
-        units = [header_unit] * len(blocks) if header_unit is None or isinstance(header_unit, str) else header_unit
-        sources = []
-        for i, (table, names, unit) in enumerate(zip(tables, labels, units, strict=True)):
-            if names is None and isinstance(table, pd.DataFrame) and not table.columns.equals(pd.RangeIndex(table.shape[1])):
-                names = table.columns
-            sources.append({"name": str(named[i]) if named else None, "headers": None if names is None else list(map(str, names)), "unit": unit})
+        sources = sources_of(tables, named)
         if named and self._x:
             options["current_names"] = [self.source_name(i) for i in range(len(self._x))]
         answer = self._change(operation, shapes=[block.shape for block in blocks], sources=sources, **options)
@@ -332,10 +328,10 @@ class SpectroDataset:
 
         A text names a class. None, NaN and an empty text are a missing target.
         """
-        table = nio.target_cells(values)
+        table = target_table(values)
         if not table.size:
             return
-        answer = self._change("add_targets", columns=nio.target_columns(table), target_names=_target_names(values))
+        answer = self._change("add_targets", columns=nio.target_columns(table), target_names=target_names_of(values))
         if answer["order"] is not None:
             table = table[:, answer["order"]]
         known = self._raw
@@ -360,7 +356,7 @@ class SpectroDataset:
     @property
     def task_type(self) -> TaskType | None:
         """The declared task, or the one of the targets."""
-        return _TASKS.get(self._summary["task_type"])
+        return IO_TASKS.get(self._summary["task_type"])
 
     @property
     def task_type_declared(self) -> bool:
@@ -369,7 +365,7 @@ class SpectroDataset:
 
     def set_task_type(self, task_type: str | TaskType, forced: bool = True) -> None:
         """Declare what the targets are: "regression", "binary", "multiclass" or "classification". Without `forced`, new targets decide again."""
-        self._change("declare", task_type=task_of(task_type), forced=forced)
+        self._change("declare", task_type=str(task_type), forced=forced)
 
     @property
     def is_regression(self) -> bool:
@@ -583,7 +579,7 @@ class SpectroDataset:
 
     def source_name(self, index: int) -> str | None:
         """The name of a source, from `source_ids`. New rows find their source by it. A subclass can give the names itself."""
-        return self.source_ids[index] if len(self.source_ids) == len(self._x) else None
+        return self._view.ask("source_name", {"src": index, "current_names": self.source_ids}) if self.source_ids else None
 
     @property
     def settings(self) -> dict[str, Any]:
@@ -651,7 +647,17 @@ def _column(cells: pd.Series, values: list[Any]) -> pd.Series:
     return pd.Series(values, index=cells.index, dtype=float if any(isinstance(cell, float) for cell in values) else object)
 
 
-def _target_names(values: Any) -> list[str] | None:
+def target_table(values: Any) -> np.ndarray:
+    """Preserve numbers beside labels and turn pandas missing cells into None."""
+    if isinstance(values, (pd.Series, pd.DataFrame)):
+        array = values.to_numpy()
+        values = values.to_numpy(na_value=None) if array.dtype.kind == "O" else array
+    if isinstance(values, (list, tuple)) and np.asarray(values).dtype.kind in "US":
+        values = np.asarray(values, dtype=object)
+    return nio.target_cells(values)
+
+
+def target_names_of(values: Any) -> list[str] | None:
     if isinstance(values, pd.DataFrame) and not values.columns.equals(pd.RangeIndex(values.shape[1])):
         return list(map(str, values.columns))
     return None
@@ -663,27 +669,37 @@ def dataset(
     task_type: str | None = None, folds: Any = None, aggregate: Any = None, operands: Mapping[str, Any] | None = None, target: str | None = None,
     name: str | None = None, independent_unit_ids: str | None = None, feature_names: Any = None, target_names: Any = None,
 ) -> SpectroDataset:
-    """Read files or build a dataset from arrays. Give one partition name or one per row. Supply metadata as named columns or a table, and transfer inputs in `operands`."""
+    """Read files or build a dataset from arrays. DataFrame columns name the bands. The index never names samples.
+
+    Give one partition name or one per row. Supply metadata as named columns or a table, and transfer inputs in `operands`.
+    """
     from .inputs import read_dataset
 
     rows = {
-        "sample_ids": None if sample_ids is None else list(map(str, sample_ids)),
+        "sample_ids": None if sample_ids is None else nio.metadata_cells(list(sample_ids)),
         "metadata": None if metadata is None else nio.metadata_columns(metadata),
-        "groups": groups.tolist() if isinstance(groups, np.ndarray) else groups,
+        "groups": nio.metadata_cells(list(groups)) if isinstance(groups, (np.ndarray, pd.Series, pd.Index, pd.Categorical)) else groups,
         "partitions": [partition] if isinstance(partition, str) else partition,
         "repetition": repetition, "task_type": task_type, "folds": folds, "aggregate": aggregate,
-        "independent_unit_ids": independent_unit_ids, "target_names": _target_names(y) if target_names is None else target_names,
+        "independent_unit_ids": independent_unit_ids, "target_names": target_names_of(y) if target_names is None else target_names,
     }
     rows = {key: value for key, value in rows.items() if value is not None}
     if y is not None:
-        cells = nio.target_cells(y)
+        cells = target_table(y)
         rows.update(targets=nio.target_columns(cells), target_dtype=cells.dtype.name)
-    if wavelengths is not None or feature_names is not None:
-        headers = wavelengths if wavelengths is not None else feature_names
-        rows["sources"] = [{"headers": np.asarray(headers).tolist(), "unit": unit if wavelengths is not None else None}]
     X = nio.as_matrix(X)
-    if isinstance(X, np.ndarray) or isinstance(X, list) and X and isinstance(X[0], np.ndarray):
-        data = view(*nio.load_rows(name=name or "dataset", matrices=matrices_of(X), rows=rows))
+    if wavelengths is not None or feature_names is not None:
+        rows.update(wavelengths=_bands(wavelengths), feature_names=_bands(feature_names), unit=unit)
+    if isinstance(X, (np.ndarray, pd.DataFrame)) or isinstance(X, list) and X and isinstance(X[0], (np.ndarray, pd.DataFrame)):
+        rows["sources"] = sources_of(X if isinstance(X, list) else [X])
+        data = view(*nio.load_rows(name=name or "dataset", matrices=matrices_of(X), rows=rows, target=target))
+    elif isinstance(X, SpectroDataset):
+        data = deepcopy(X)
+        if name is not None:
+            rows["name"] = name
+        if target is not None:
+            rows["target"] = target
+        data.declare(rows)
     elif not rows and target is None and name is None:
         data = read_dataset(X)
     else:
