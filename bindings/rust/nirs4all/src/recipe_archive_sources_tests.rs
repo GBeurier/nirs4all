@@ -284,6 +284,97 @@ fn an_archive_keeps_the_repetitions_of_a_sample() {
     }
 }
 
+/// The scans of two instruments: a transfer pairs the instruments and their bands by name.
+#[test]
+fn a_transfer_pairs_the_instruments_of_repeated_scans() {
+    let mut data = scanned(2);
+    let mut other = data["dataset"]["sources"][0].clone();
+    for (at, row) in other["array"]["values"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        for (band, cell) in row.as_array_mut().unwrap().iter_mut().enumerate() {
+            *cell = json!(cell.as_f64().unwrap() * 30. + (at * (band + 2) % 5) as f64);
+        }
+    }
+    data["dataset"]["sources"][0]["name"] = json!("nir");
+    other["name"] = json!("uv");
+    data["dataset"]["sources"]
+        .as_array_mut()
+        .unwrap()
+        .push(other);
+    for source in data["dataset"]["sources"].as_array_mut().unwrap() {
+        let width = source["array"]["shape"][1].as_u64().unwrap();
+        let names = (0..width).map(|band| format!("b{band}"));
+        source["feature_names"] = json!(names.collect::<Vec<_>>());
+        source["axis_coordinates"] = json!({});
+    }
+    let record = trained(
+        &model(&[json!({"rep_to_sources": "leaf"}), json!(SCALE)]),
+        &data,
+    );
+    let archive = sealed(&record);
+    let expected = in_the_run(&record);
+    let transfer = |data: &Value| again(&archive, data, RetrainMode::Transfer { new_model: None });
+    let close = |data: &Value| {
+        let made = transfer(data).unwrap_or_else(|error| panic!("{error}"));
+        for data in [data, &self::swapped(data)] {
+            let (rows, _) = replayed(&made.container, data).unwrap();
+            for (id, row) in &expected {
+                assert!((rows[id][0] - row[0]).abs() < 1e-8, "{id}");
+            }
+        }
+    };
+    close(&data);
+    close(&swapped(&data));
+    let mut reversed = data.clone();
+    for source in reversed["dataset"]["sources"].as_array_mut().unwrap() {
+        source["feature_names"].as_array_mut().unwrap().reverse();
+        for row in source["array"]["values"].as_array_mut().unwrap() {
+            row.as_array_mut().unwrap().reverse();
+        }
+    }
+    close(&reversed);
+    let mut more = data.clone();
+    let mut third = more["dataset"]["sources"][0].clone();
+    third["name"] = json!("third");
+    more["dataset"]["sources"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, third);
+    close(&more);
+
+    let mut renamed = data.clone();
+    renamed["dataset"]["sources"][0]["name"] = json!("other");
+    let error = transfer(&renamed).err().unwrap().to_string();
+    assert!(
+        error.contains("the model reads the source \"nir\""),
+        "{error}"
+    );
+    let mut narrow = data.clone();
+    let source = &mut narrow["dataset"]["sources"][0];
+    let width = source["array"]["shape"][1].as_u64().unwrap() - 1;
+    source["array"]["shape"][1] = json!(width);
+    source["feature_names"].as_array_mut().unwrap().pop();
+    for row in source["array"]["values"].as_array_mut().unwrap() {
+        row.as_array_mut().unwrap().pop();
+    }
+    let error = transfer(&narrow).err().unwrap().to_string();
+    assert!(
+        error.contains("the source `nir` lacks 1 band(s)"),
+        "{error}"
+    );
+}
+
+/// The sources in the other order.
+fn swapped(data: &Value) -> Value {
+    let mut data = data.clone();
+    data["dataset"]["sources"].as_array_mut().unwrap().reverse();
+    data
+}
+
 #[test]
 fn a_workspace_predicts_a_dataset_of_several_sources() {
     let data = measured();

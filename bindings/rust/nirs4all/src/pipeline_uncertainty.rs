@@ -710,12 +710,15 @@ impl<'a> Labelled<'a> {
         if values.is_null() {
             return Ok(None);
         }
-        let (known, width) = nirs4all_io_core::training_record::target_labels(self.raw);
+        use nirs4all_io_core::training_record::{
+            check_order_of_unnamed, target_columns, target_labels,
+        };
+        let (known, width) = target_labels(self.raw);
         let targets = points.target_names.as_deref().unwrap_or(&known);
         let count = points.target_names.as_ref().map_or(width, Vec::len);
         let names = if points.unnamed_targets { &[] } else { targets };
-        let columns =
-            nirs4all_io_core::training_record::target_columns(names, count, &known, width)?;
+        check_order_of_unnamed(names, &known)?;
+        let columns = target_columns(names, count, &known, width)?;
         let mask = &self.raw["target_mask"]["values"];
         let cell = |values: &Value, row: usize, column: usize| match &values[row] {
             Value::Array(cells) => cells[column].clone(),

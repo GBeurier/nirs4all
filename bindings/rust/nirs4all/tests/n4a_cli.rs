@@ -616,10 +616,14 @@ fn predict_refuses_through_the_owner_and_never_writes_output() {
     }
     assert_eq!(sha256_file(&source.archive), source.sha256);
 
-    // A source schema that differs from the training anchor is an owner refusal.
+    // Spectra with fewer bands than the training are an owner refusal.
     let mut changed = fixtures.future.clone();
-    changed["dataset"]["sources"][0]["axis_units"] = json!({"wavelength": "nm"});
-    let changed = write_json(directory.path(), "changed-units.json", &changed);
+    let array = &mut changed["dataset"]["sources"][0]["array"];
+    array["shape"][1] = json!(6);
+    for row in array["values"].as_array_mut().unwrap() {
+        row.as_array_mut().unwrap().pop();
+    }
+    let changed = write_json(directory.path(), "fewer-bands.json", &changed);
     refuses(
         &[
             "n4a-predict",

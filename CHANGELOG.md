@@ -2,13 +2,14 @@
 
 ## [0.11.0] - Unreleased
 
-- Results and charts now join scans with `by_repetition`, `repetition_method` and `repetition_exclude_outliers` in every language. These replace `aggregate` in results and `by_sample` in charts.
+- Results and charts now join scans with `by_repetition`, `repetition_method` and `repetition_exclude_outliers` in every language. These replace `aggregate` in results and `by_sample` in charts. A chart without predictions, such as `targets` or `folds`, refuses them. `compare` joins the scans with the method that the dataset declares; it took the mean.
+- After `rep_to_sources` or `rep_to_pp`, new data pairs its instruments and their bands by name in a prediction and a retraining. A renamed instrument or a missing band is refused, and an additional instrument is left out.
 - A run reads a single recipe file in the same way as a list of files, including in Octave.
 - Python workspace predictions accept NumPy sample IDs. After a failed archive read, even an empty read reports the failure.
 - Saving a run writes its model once and shares the same experiment files between the workspace and the results folder.
 - Removed unused Rust helpers for staged selection, PLS, tuning, file conversion and archive updates, along with unused Python and WebAssembly calls. The recipe and archive formats are unchanged.
 
-- RESULT-CHANGES Headers and supplied labels name bands and targets, including digits. Plain arrays and default column numbers leave them unnamed. When both tables have names, IO looks up each training name and reports missing ones. When only new rows have names, IO matches a complete set of numbers from 0 in any order (also `y`, or `y0`, `y1`, … for targets). Otherwise it reads by position and requires the same width, as it does for unnamed new rows.
+- RESULT-CHANGES Headers and supplied labels name bands and targets, including digits. Plain arrays and default column numbers leave them unnamed. When both tables have names, IO looks up each training name and reports missing ones. When only new rows have names, IO matches a complete set of numbers from 0 in any order (also `y`, or `y0`, `y1`, … for targets). Otherwise it reads by position and requires the same width, as it does for unnamed new rows. When the names of the training are the numbers of its columns in another order (`1, 0`, `y1, y0`, `V2, V1`), new columns without names are refused.
 - Octave keeps missing cells when adding or updating text metadata.
 - A result row selects its own refitted model from the path or bytes of a run’s `.n4a` file. Without a row the winner still answers.
 - Saved experiments and workspaces keep every refitted pipeline. Selecting a result row returns its own model or tells you how to refit it. Robustness also opens experiment folders.

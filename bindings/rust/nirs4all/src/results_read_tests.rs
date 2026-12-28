@@ -1660,6 +1660,13 @@ fn ranking_by_repetition_joins_the_scans() {
     assert_eq!(points.names, ["a", "b"]);
     assert_eq!(serde_json::to_value(points).unwrap()["y"], json!([2., 5.]));
 
+    for chart in ["targets", "folds", "spectra", "pipeline_diagram"] {
+        let request = json!({"chart":chart, "result":run, "options":{"by_repetition":true}});
+        let request = serde_json::from_value(request).unwrap();
+        let error = crate::charts::describe(&request).unwrap_err();
+        assert!(error.contains(&format!("`{chart}` shows no predictions")));
+    }
+
     // Two of the three scans vote for class 1 on a and for class 0 on b.
     run["manifest"]["run"]["metric"] = json!("accuracy");
     let row = &mut run["predictions"][0];

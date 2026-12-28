@@ -7,6 +7,7 @@ use crate::n4a::N4aMemberBytes;
 use crate::n4a_native_package::read_native_package;
 use crate::native_pipeline_contract::{validate_parts, validate_run, DSL_PIPELINE_SCHEMA};
 use crate::pipeline_workflow::dsl_pipeline::{fit_dsl_pipeline, DslFit};
+use crate::pipeline_workflow::dsl_repetitions::sources_before;
 use crate::pipeline_workflow::dsl_rows::{first_rows, recipe_for_rows};
 use crate::pipeline_workflow::run;
 use dag_ml_core::{DslTrainingRecipe, GraphSpec, NodeKind, StateBytes, DSL_TRAINING_RECIPE_SCHEMA};
@@ -247,22 +248,24 @@ fn trained_sources<'a>(
     };
     let given = value["dataset"]["sources"].as_array();
     let given = given.ok_or("the dataset has no source")?;
-    if let Some(count) = config["repetitions"].as_u64() {
-        // The names of the trained sources are those of the repetitions.
-        let sources = trained.len() / count as usize;
-        if !stored.source_id.is_empty() || given.len() == sources {
+    let names = |sources: &[Value]| Vec::from_iter(sources.iter().map(|s| s["name"].clone()));
+    let wanted = match sources_before(&config) {
+        Some(names) => names.into_iter().map(Value::from).collect(),
+        None if config["repetitions"].is_null() => names(trained),
+        None if !stored.source_id.is_empty() || given.len() == 1 => {
             return Ok(Cow::Borrowed(value));
         }
-        return Err(format!(
-            "the model reads the repetitions of {sources} source(s), and the dataset has {}: give the same sources",
-            given.len()
-        ));
-    }
-    let names = |sources: &[Value]| Vec::from_iter(sources.iter().map(|s| s["name"].clone()));
-    if names(given) == names(trained) {
+        None => {
+            return Err(format!(
+                "the model reads the repetitions of 1 source, and the dataset has {}: give the same source",
+                given.len()
+            ));
+        }
+    };
+    if names(given) == wanted {
         return Ok(Cow::Borrowed(value));
     }
-    let kept = names(trained).into_iter().map(|name| {
+    let kept = wanted.into_iter().map(|name| {
         let source = given.iter().find(|source| source["name"] == name);
         source.cloned().ok_or_else(|| {
             format!("the model reads the source {name}, and the dataset has none with this name")

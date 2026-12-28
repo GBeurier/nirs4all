@@ -152,9 +152,9 @@ fn strict_structure_aliases_and_independent_record_budget() {
 }
 
 #[test]
-fn schema_axis_units_and_column_order_refuse_on_both_actions() {
+fn new_bands_follow_a_training_without_names_and_need_its_width_on_both_actions() {
     let source = source(false, false, "schema");
-    for kind in 0..3 {
+    for kind in 0..4 {
         let mut raw = record("external", 12, false, true);
         match kind {
             0 => {
@@ -162,9 +162,16 @@ fn schema_axis_units_and_column_order_refuse_on_both_actions() {
                     json!({"wavelength":[7,6,5,4,3,2,1]})
             }
             1 => raw["dataset"]["sources"][0]["axis_units"] = json!({"wavelength":"nm"}),
-            _ => {
+            2 => {
                 raw["dataset"]["sources"][0]["feature_names"] =
                     json!(["b", "a", "c", "d", "e", "f", "g"])
+            }
+            _ => {
+                let array = &mut raw["dataset"]["sources"][0]["array"];
+                array["shape"][1] = json!(6);
+                for row in array["values"].as_array_mut().unwrap() {
+                    row.as_array_mut().unwrap().pop();
+                }
             }
         }
         let bytes = serde_json::to_vec(&raw).unwrap();
@@ -185,13 +192,12 @@ fn schema_axis_units_and_column_order_refuse_on_both_actions() {
                     Ok(_) => panic!("schema must refuse"),
                 }
             };
-            assert!(
-                matches!(
-                    error,
-                    NativeActionError::Schema(_) | NativeActionError::Record(_)
-                ),
-                "{error}"
+            // The training has no names: the new ones are read by position, up to the missing library.
+            let refused = matches!(
+                error,
+                NativeActionError::Schema(_) | NativeActionError::Record(_)
             );
+            assert_eq!(refused, kind == 3, "{operation} {kind}: {error}");
         }
     }
 }

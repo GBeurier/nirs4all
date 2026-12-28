@@ -14,7 +14,7 @@ use nirs4all_io_core::training_record::partitions;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use super::dsl_repetitions::one_row_per_sample;
+use super::dsl_repetitions::{one_row_per_sample, sources_before};
 use super::dsl_series::tables;
 use crate::methods::{NativePipelineRecipe, SourceColumns};
 use crate::methods_contracts::N4mManifestMethod;
@@ -480,10 +480,16 @@ fn trained_schema<'a>(
 ) -> Option<&'a Value> {
     let only = only && is_any_name_read(config, source);
     let schema = match (config["sources"].as_array(), config["repetitions"].as_u64()) {
-        // The scans of the only source all have its bands.
-        (Some(trained), Some(count)) if trained.len() as u64 == count => {
-            trained.first().filter(|_| only)
-        }
+        // The scans of a source all have its bands.
+        (Some(trained), Some(count)) => match sources_before(config) {
+            Some(names) => {
+                let at = names.iter().position(|name| source["name"] == **name);
+                at.and_then(|at| trained.get(at * count as usize))
+            }
+            None => trained
+                .first()
+                .filter(|_| only || source["name"] == config["source_id"]),
+        },
         (Some(trained), _) => trained.iter().find(|s| s["name"] == source["name"]),
         (None, _) => Some(signed).filter(|_| only || source["name"] == config["source_id"]),
     };

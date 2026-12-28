@@ -151,7 +151,8 @@ pub enum Marks {
     },
 }
 
-/// The choices of a chart. A chart ignores the names that it does not use.
+/// The choices of a chart. A chart ignores the names that it does not use, except `by_repetition`,
+/// which is refused on a chart without predictions.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ChartOptions {
@@ -231,6 +232,23 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
         runs.first().unwrap_or(&Value::Null)
     };
     let by = options.repetition.requested()?;
+    let joins = [
+        "observed_predicted",
+        "residuals",
+        "top_models",
+        "confusion_matrix",
+        "score_heatmap",
+        "score_distribution",
+        "candlestick",
+        "branch_summary",
+    ];
+    if by.is_some() && !joins.contains(&request.chart.as_str()) {
+        return Err(format!(
+            "`{}` shows no predictions: `by_repetition` is for the charts {}",
+            request.chart,
+            joins.join(", ")
+        ));
+    }
     let read = |run: &Value| predictions::read(run)?.level(by);
     let result = || {
         let mut others = runs.iter().enumerate();

@@ -179,7 +179,7 @@ pub fn scoring_targets(request: &Value) -> Result<Value, String> {
     }
     let points: Vec<Vec<f64>> =
         Deserialize::deserialize(points).map_err(|e| format!("`{CUT_POINTS}`: {e}"))?;
-    use nirs4all_io_core::training_record::target_columns;
+    use nirs4all_io_core::training_record::{check_order_of_unnamed, target_columns};
     let labels = |value: &Value| {
         Option::<Vec<String>>::deserialize(value)
             .map(Option::unwrap_or_default)
@@ -216,8 +216,11 @@ pub fn scoring_targets(request: &Value) -> Result<Value, String> {
     }
     let mut flags = request["validity_mask"].clone();
     let masks = labels(&request["mask_names"])?;
+    let wanted = if names.is_empty() { &learned } else { &names };
+    if !flags.is_null() {
+        check_order_of_unnamed(wanted, &masks).map_err(|e| format!("`validity_mask`: {e}"))?;
+    }
     if let Some(rows) = flags.as_array_mut().filter(|_| !masks.is_empty()) {
-        let wanted = if names.is_empty() { &learned } else { &names };
         let order = target_columns(wanted, targets, &masks, masks.len())?;
         for cells in rows.iter_mut().filter_map(Value::as_array_mut) {
             if masks.len() != cells.len() {
