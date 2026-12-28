@@ -44,11 +44,15 @@ choose it. Compare runs on one dataset and one metric.
 
 ```python
 with open_workspace("trial") as workspace:
-    run_id = workspace.predictions().top(1)[0]["run_id"]
-    workspace.export_model(run_id, "best.n4a")
+    row = workspace.predictions().top(1, score_scope="refit")[0]
+    workspace.export_model(row, "best.n4a")
 
 prediction = nirs4all.predict("best.n4a", new_spectra)
 ```
+
+Use `nirs4all.model(workspace, row)` to load the model directly while the workspace is open.
+A run ID alone selects the winner. To keep the two best pipelines of a search, give `run`
+the option `refit={"top_k": 2}`. Only refitted pipelines can predict new rows.
 
 Another language predicts with this file when the model comes from Methods. A model of scikit-learn
 or Torch needs Python: open only the files of people you trust, because loading it can run code.

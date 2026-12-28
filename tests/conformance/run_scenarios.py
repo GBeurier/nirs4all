@@ -291,6 +291,27 @@ def observe(plan: dict, work: Path) -> dict:
     route = plan["route"]
     if route == "dataset-calls":
         return dataset_calls(plan["recipe"])
+    if route == "workspace-rows":
+        recipe = plan["recipe"]
+        folder = work / f"{HOST}.workspace"
+        train = [nirs4all.dataset(np.array(recipe["x"]), y, name=name, sample_ids=recipe["sample_ids"]) for name, y in recipe["targets"].items()]
+        query = recipe["query"]
+        data = nirs4all.dataset(np.array(query["x"]), query["y"], sample_ids=query["sample_ids"])
+        nirs4all.run(recipe["pipeline"], train, refit=recipe["refit"], workspace_path=folder, save_charts=False, verbose=0)
+        fit = {}
+        with nirs4all.open_workspace(folder) as workspace:
+            for row in nirs4all.results(workspace, group_by="dataset"):
+                model = nirs4all.model(workspace, row)
+                key = f'{row["dataset"]}{row["params"]["alpha"]:g}'
+                file = nirs4all.export(model, work / f"{HOST}.{key}.n4a")
+                why = nirs4all.explain(model, data, method="exact", verbose=0, plots_visible=False).to_explanation_v1()
+                cal = nirs4all.calibrate(model, data, coverages=.5)
+                report = nirs4all.robustness(model, data)
+                again = nirs4all.retrain(model, data, mode="transfer")
+                fit[key] = [nirs4all.predict(model, data).y_pred[0], nirs4all.predict(nirs4all.load_model(file), data).y_pred[0],
+                            np.ravel(why["prediction"])[0], cal["calibrators"][0]["[]"]["radii"][0]["value"],
+                            report["reference"]["metrics"][0]["metrics"]["rmse"], nirs4all.predict(again, data).y_pred[0]]
+        return {"status": "ok", "message": "", "fit": fit, "replay": None}
     if route == "dataset-records":
         import pandas as pd
 

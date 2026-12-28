@@ -291,34 +291,21 @@ def results(object: Any, what: str = "top", **options: Any) -> Any:
     if isinstance(object, Workspace):
         rows = object.predictions()
     elif isinstance(object, Experiment):
-        rows = Predictions(object.view)
+        rows = Predictions(object.view, runs={object.index["run_id"]: object})
     else:
         rows = object.predictions
     if what in ("top", "query"):
         return rows._ask(what, **options)
+    if what == "best":
+        return {key: rows._row(value) if isinstance(value, dict) else value for key, value in rows._answers(what, **options).items()}
     return rows._answers(what, **options)
 
 
 def model(object: Any, row: Any = None) -> Any:
     """Select the final model of a result or of a row."""
-    from nirs4all_core import Experiment, RunResult, Workspace
-
     from .api.core_model import core_model
-    from .api.session import Session
 
-    if isinstance(object, Session):
-        object = object._trained()
-    if isinstance(row, str):
-        row = {"run_id": row}
-    if isinstance(object, Workspace):
-        if not row or not row.get("run_id"):
-            raise ValueError("Name the run of the workspace")
-        object = object.experiment(row["run_id"])
-    if isinstance(object, Experiment):
-        object = object.model_archive
-    if isinstance(object, RunResult) and row is not None:
-        return object.model_of(row)
-    fitted = core_model(object)
+    fitted = core_model(object, row)
     if fitted is None:
         raise ValueError("Give a trained model, its run, or its file")
     return fitted
