@@ -816,7 +816,18 @@ fn a_transfer_reports_no_score_and_needs_an_archive() {
     let pair = json!({"model": {}, "dataset": {}, "mode": "transfer"});
     let pair = write_json(directory, "pair.json", &pair);
     let refused = directory.join("refused.json");
-    let args = ["retrain", "--input", s(&pair), "--output", s(&refused)];
+    let library = s(&runtime.library);
+    let args = [
+        "retrain",
+        "--input",
+        s(&pair),
+        "--methods-library",
+        library,
+        "--methods-library-sha256",
+        &runtime.sha256,
+        "--output",
+        s(&refused),
+    ];
     assert!(refuses(&args, &refused).contains("a transfer needs a .n4a file"));
 }
 

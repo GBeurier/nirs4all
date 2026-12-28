@@ -33,6 +33,29 @@ fn read(truth: Value, mut points: Points, copies: Value) -> (Observed, Vec<Value
 }
 
 #[test]
+fn a_selector_counts_the_copies_it_leaves_out() {
+    let points = Points {
+        values: vec![vec![0.]; 4],
+        sample_ids: ["a", "b", "c", "d"].map(String::from).to_vec(),
+        ..Default::default()
+    };
+    let record = json!({"dataset":{"sample_ids":points.sample_ids,"y":{"values":[1., 2., 3., 4.]},"target_names":["y"],
+        "partitions":{"values":["train","train","test","test"]}},
+        "origin_ids":["a","b","c","c"],"copy_of":[null, null, null, "c"]});
+    let rows = |selector: Value| points.rows(&record, Some(&selector), &mut no_intervals(), &[]);
+    let seen = rows(json!({"partition":"test"})).unwrap();
+    assert_eq!(seen.rows.sample_ids, ["c"]);
+    assert_eq!(
+        seen.rows.warnings,
+        ["Excluded 1 copy of training rows from the observations"]
+    );
+    assert!(rows(json!({"sample":"d"}))
+        .err()
+        .unwrap()
+        .contains("No observations remain"));
+}
+
+#[test]
 fn text_targets() {
     if !available() {
         return;

@@ -98,7 +98,7 @@
       "help": "Append spectra with partition and sample in indexes.",
       "refuses": "Invalid selector, missing column or incompatible row counts.",
       "method": "SpectroDataset",
-      "python": "data X indexes=None headers=None header_unit=None",
+      "python": "data X indexes=None wavelengths=None unit='nm' feature_names=None",
       "r": "data X indexes=list() wavelengths=NULL unit=\"nm\"",
       "javascript": "data, X, indexes = {}, bands = {}",
       "command": "add_samples",

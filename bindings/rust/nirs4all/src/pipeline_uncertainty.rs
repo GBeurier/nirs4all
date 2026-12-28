@@ -44,7 +44,7 @@ pub(crate) struct ModelCalibration {
 pub(crate) fn selected(record: &Value, selector: Option<&Value>) -> Result<Value, String> {
     let mut rows = io::normalize_dataset(record)?;
     if let Some(selector) = selector {
-        let keep = nirs4all_io_core::dataset_view::measured_mask(&rows, selector)?;
+        let keep = nirs4all_io_core::dataset_view::row_mask(&rows, selector)?;
         if !keep.contains(&true) {
             if let Some(part) = selector
                 .as_object()
@@ -499,7 +499,7 @@ impl Points {
         rows.warnings.clone_from(&self.warnings);
         rows.row_identity.clone_from(&self.row_identity);
         let keep = selector
-            .map(|s| nirs4all_io_core::dataset_view::measured_mask(record, s))
+            .map(|s| nirs4all_io_core::dataset_view::row_mask(record, s))
             .transpose()?;
         let mut seen = Vec::new();
         let mut copies = 0;
