@@ -30,6 +30,36 @@ SpectroDataset
 
 ---
 
+## Inspect rows before training
+
+```python
+import numpy as np
+import pandas as pd
+from nirs4all.data import SpectroDataset
+
+data = SpectroDataset("leaves")
+data.add_samples(np.arange(12).reshape(4, 3), headers=[900, 910, 920], header_unit="nm")
+data.add_targets([1.2, 1.2, 3.2, 3.2])
+data.add_metadata(pd.DataFrame({"plant": ["p", "p", "q", "q"], "day": [1, 2, 1, 2]}))
+data.set_repetition("plant")
+data.set_tag("checked", [2, 3], True)
+which = {"partition": "train", "checked": True, "day": ">=2"}
+print(data.rows(which))  # position 3, sample 3
+X, y, table = data.x(which), data.y(which), data.metadata(which)
+```
+
+`rows` returns a pandas table of zero-based positions, sample ids, partitions, origins and
+augmentation names. Conditions must all hold. A list gives alternatives and `"1..3"` includes both
+ends. Copies follow the selected originals and share their targets and metadata.
+Pass `include_augmented=False` to omit them. Use `x_rows([3, 1])` to request ids in that order.
+
+Use `add_metadata_column` or `update_metadata` to change the table. Tags stay local to the dataset.
+`set_repetition` keeps scans together in folds, `set_groups` names a grouping column,
+`set_aggregate` joins predictions for scoring and `set_independent_unit_ids` names the units
+that count once in scores. Check the source with `signal_type()`, `wavelengths_nm()` or
+`wavelengths_cm1()`. Use `set_signal_type` and `set_header_unit` to declare what the numbers mean.
+Pass the dataset directly to `nirs4all.run`.
+
 ## Partitions
 
 Data is organised into three partitions:
@@ -38,15 +68,14 @@ Data is organised into three partitions:
 |-----------|---------------------------------------------------|
 | **train** | Used for cross-validation (split into folds)      |
 | **test**  | Held-out data for final evaluation                |
-| **val**   | Created automatically by the splitter from train  |
+| **val**   | Given for model selection or drawn from train  |
 
 The **test** partition is never used during model selection or training. It is
 evaluated once after refit to produce the final performance score (RMSEP in
 chemometrics terminology).
 
-The **val** partition is temporary: it exists only within a given
-cross-validation fold. In fold 0, some training samples become the validation
-set; in fold 1, different samples take that role.
+With explicit **val** rows, those rows choose the variant. With cross-validation,
+the splitter takes a different validation set from **train** in each fold.
 
 :::{note}
 If you provide only training data (no test split), nirs4all still runs
