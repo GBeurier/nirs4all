@@ -173,6 +173,7 @@ Generated from [Core’s API table](../conformance/api.yaml). See [conformance](
 
 - Use pipeline, dataset for run to match Python, R and Octave. Use recipe, data for pipeline_columns because it describes a recipe before fitting. The former Core Python helper took the data first.
 - Use object, data for training_columns and trained_on. This puts the training first, as in predict. Use prediction before values in scoring_targets so that the learned cuts travel with the prediction.
+- On a page, dataset takes a File or { name, bytes } with a Uint8Array, or a list of them. Use dataset({ train_x: 'Xcal.csv', train_y: 'Ycal.csv' }, null, { files }) for a configuration.
 - Use selector before method or count for every row query. A selector is one record, so a metadata column can have the same name as an option. Use sample_ids for a list of ids. The rows table keeps sample because it names the id of one row.
 - Use indexes.partition and indexes.sample for add_samples, the row declaration that IO already accepts from Python. A copy needs an augmentation name. Python can also check a processing label.
 - For compare_preprocessings, raw maps dataset names to matrices. Preprocessed matrices are grouped first by preprocessing, then by dataset. The command takes ordered name and value pairs at both levels. The summary ranks mean centroid_improvement or spread_improvement, largest first, omitting ratios with a zero raw distance.
