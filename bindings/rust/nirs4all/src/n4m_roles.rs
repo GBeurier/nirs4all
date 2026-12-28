@@ -82,12 +82,14 @@ const OPERATION_OUTPUTS: &[(&str, &str)] = &[
 pub fn resolve_n4m_role(class_name: &str) -> Result<MethodInfo, String> {
     let method_id = n4m_role_method_id(class_name)
         .ok_or_else(|| format!("'{class_name}' is not an n4m:<method id> token"))?;
+    crate::native_methods_replay::select_methods_library()?;
     roles::method_info(method_id)
         .map_err(|error| format!("unknown n4m role token '{class_name}': {error}"))
 }
 
 /// Recipe steps the native manifest offers, in catalog order.
 pub fn n4m_role_capabilities() -> Result<Value, String> {
+    crate::native_methods_replay::select_methods_library()?;
     let manifest: Value = serde_json::from_str(&roles::manifest_json().map_err(native)?)
         .map_err(|error| error.to_string())?;
     let methods = manifest["methods"]

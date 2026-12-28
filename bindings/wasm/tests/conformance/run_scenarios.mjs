@@ -174,7 +174,7 @@ async function observe(plan, recipe, work) {
   }
   if (route === 'native-conformal') return conformal(plan, recipe, work, asks);
   const operands = plan.operands && json(plan.operands), folder = join(work, `${host}.workspace`);
-  if (plan.recipe.datasets) {
+  if (plan.recipe?.datasets) {
     const items = Array(plan.recipe.datasets).fill(await n4a.dataset(read(plan.data)));
     return { fit: owner(await n4a.run(recipe.pipeline, items, { save_artifacts: false, ...plan.recipe.run })) };
   }

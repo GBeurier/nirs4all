@@ -83,6 +83,15 @@ fn host_fit(results: &Value, declared: &Value) -> Result<Value> {
     Ok(json!({"folds": folds, "average": block(cv), "rmse": cv["val_score"]}))
 }
 
+/// The command of an operation. The ones of a recipe have the names of the public functions.
+fn named(family: &str, operation: &str) -> String {
+    match (family, operation) {
+        ("pipeline", "load") => "load_model".into(),
+        ("pipeline", operation) => operation.into(),
+        _ => format!("{family}-{operation}"),
+    }
+}
+
 impl Scenario<'_> {
     fn runs(&self, operation: &str) -> bool {
         let operations = self.plan["operations"].as_array();
@@ -121,8 +130,8 @@ impl Scenario<'_> {
         if self.runs("export") {
             let path = self.file("model.json");
             let flags = json!({"destination": path});
-            command(&format!("{family}-export"), &model, &flags)?;
-            model = command(&format!("{family}-load"), &read(&path)?, &json!({}))?;
+            command(&named(family, "export"), &model, &flags)?;
+            model = command(&named(family, "load"), &read(&path)?, &json!({}))?;
         }
         if self.runs("retrain") {
             let mut input = json!({"model": model, "dataset": self.input("retrain_data")?});
@@ -136,7 +145,7 @@ impl Scenario<'_> {
             if let Some(options) = self.plan["recipe"]["retrain"].as_object() {
                 input.as_object_mut().unwrap().extend(options.clone());
             }
-            retrain = command(&format!("{family}-retrain"), &input, &flags)?;
+            retrain = command(&named(family, "retrain"), &input, &flags)?;
         }
         if self.runs("predict") {
             query["model"] = model;
@@ -394,14 +403,14 @@ impl Scenario<'_> {
         family: &str,
         predict: fn(&Value, &Path, &str) -> std::result::Result<Value, String>,
     ) -> Result<Value> {
-        let mut model = command(&format!("{family}-load"), &read(file)?, &json!({}))?;
+        let mut model = command(&named(family, "load"), &read(file)?, &json!({}))?;
         if name == "open" {
             return Ok(model);
         }
         if name == "retrain" {
             let input = json!({"model": model, "dataset": self.input("data")?});
             let flags = json!({"methods-library": self.library, "run-id": RUN});
-            model = command(&format!("{family}-retrain"), &input, &flags)?;
+            model = command(&named(family, "retrain"), &input, &flags)?;
         }
         let query = self.input("query")?;
         let request = match family {
