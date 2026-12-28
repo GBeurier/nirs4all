@@ -54,8 +54,14 @@ def host_run(plan: dict, work: Path) -> dict:
         from nirs4all.data import SpectroDataset
 
         dataset = SpectroDataset()
-        dataset.add_samples(np.asarray(data["x"]), {"sample": data["sample_ids"]})
-        dataset.add_targets(data["y"])
+        x, ids, bands = np.asarray(data["x"]), data["sample_ids"], view["bands"]
+        dataset.add_samples(x[:-2], {"sample": ids[:-2]}, headers=bands, header_unit="nm")
+        dataset.add_targets(data["y"][:-2])
+        dataset.add_samples(x[-2:, ::-1], {"sample": ids[-2:]}, headers=bands[::-1], header_unit="nm")
+        dataset.add_targets(data["y"][-2:])
+        np.testing.assert_array_equal(dataset.x(), x)
+        np.testing.assert_array_equal(dataset.y().ravel(), data["y"])
+        np.testing.assert_array_equal(dataset.wavelengths_nm(), bands)
         dataset.add_metadata(pd.DataFrame(data["metadata"]))
         dataset.set_repetition(view["column"])
         selected = dataset.rows({view["column"]: view["value"]})

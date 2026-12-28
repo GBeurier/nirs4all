@@ -131,12 +131,11 @@ class SpectroDataset:
         """Add rows after the others.
 
         Args:
-            data: One matrix, or a list with one matrix for each source. Every matrix has the same rows.
+            data: One matrix, or a list or mapping with one matrix for each source. Every matrix has the same rows.
             indexes: `partition`, one name or one for each row (default "train"), and `sample`, the ids of the rows.
             headers: The names or the positions of the columns, or a list with those of each source.
             header_unit: The unit of the headers, "nm" or "cm-1", or one for each source. Without it, the unit is unknown.
         """
-        blocks = matrices_of(data)
         given = dict(indexes or {})
         if unknown := sorted(set(given) - {"partition", "sample"}):
             raise ValueError(f"`add_samples` reads the indexes 'partition' and 'sample', and not {unknown[0]!r}. Give other columns with `add_metadata`.")
@@ -144,11 +143,40 @@ class SpectroDataset:
             given["sample"] = nio.metadata_cells(list(given["sample"]))
         if "partition" in given and not isinstance(given["partition"], str):
             given["partition"] = list(map(str, given["partition"]))
+        self._append("add_samples", data, headers, header_unit, **given)
+
+    def _append(self, operation: str, data: Any, headers: Any = None, header_unit: Any = None, **options: Any) -> list[Any]:
+        """Apply the source and column order of IO to the new matrices."""
+        named = list(data) if isinstance(data, Mapping) else []
+        data = list(data.values()) if named else nio.as_matrix(data)
+        tables = data if isinstance(data, (list, tuple)) else [data]
+        if operation == "augment_samples":
+            blocks = [real_array(table) for table in tables]
+            blocks = [block[:, 0] if block.ndim == 3 and block.shape[1] == 1 else block for block in blocks]
+        else:
+            blocks = matrices_of(tables)
         nested = headers is not None and len(headers) and isinstance(headers[0], (list, tuple, np.ndarray, type(None)))
-        names = [None if col is None else list(map(str, col)) for col in (headers if nested else [headers] * len(blocks))]
-        units = [header_unit] * len(blocks) if header_unit is None or isinstance(header_unit, str) else list(header_unit)
-        self._change("add_samples", shapes=[block.shape for block in blocks], headers=names, units=units, **given)
-        self._x = [np.concatenate(pair) for pair in zip(self._x, blocks, strict=True)] if self._x else [block.copy() for block in blocks]
+        labels = headers if nested else [headers] * len(blocks)
+        units = [header_unit] * len(blocks) if header_unit is None or isinstance(header_unit, str) else header_unit
+        sources = []
+        for i, (table, names, unit) in enumerate(zip(tables, labels, units, strict=True)):
+            if names is None and isinstance(table, pd.DataFrame) and not table.columns.equals(pd.RangeIndex(table.shape[1])):
+                names = table.columns
+            sources.append({"name": str(named[i]) if named else None, "headers": None if names is None else list(map(str, names)), "unit": unit})
+        if named and self._x:
+            options["current_names"] = [self.source_name(i) for i in range(len(self._x))]
+        answer = self._change(operation, shapes=[block.shape for block in blocks], sources=sources, **options)
+        if not self._x:
+            self._x = [block.copy() for block in blocks]
+            if named:
+                self.source_ids = list(map(str, named))
+        else:
+            for i, place in enumerate(answer["order"]):
+                block = blocks[place["source"]]
+                if place["columns"] is not None:
+                    block = block[:, place["columns"]]
+                self._x[i] = np.concatenate((self._x[i], block))
+        return answer["sample"]
 
     def augment_samples(self, data: Any, processings: str | Sequence[str], augmentation_id: str, selector: Selector | None = None, count: int | Sequence[int] = 1) -> list[Any]:
         """Add rows that are copies of other rows. A copy has the target and the metadata of its row, and only trains.
@@ -165,12 +193,7 @@ class SpectroDataset:
         """
         if not isinstance(processings, str) and len(processings) > 1:
             raise ValueError(f"`augment_samples` takes the spectra of one processing, and not {list(processings)}")
-        data = nio.as_matrix(data)
-        blocks = [real_array(block) for block in (data if isinstance(data, (list, tuple)) else [data])]
-        blocks = [block[:, 0] if block.ndim == 3 and block.shape[1] == 1 else block for block in blocks]
-        ids = self._change("augment_samples", shapes=[block.shape for block in blocks], selector=self._selector(selector), augmentation=augmentation_id, count=np.asarray(count).tolist())
-        self._x = [np.concatenate(pair) for pair in zip(self._x, blocks, strict=True)]
-        return ids
+        return self._append("augment_samples", data, selector=self._selector(selector), augmentation=augmentation_id, count=np.asarray(count).tolist())
 
     @property
     def copied_rows(self) -> np.ndarray:
@@ -548,6 +571,7 @@ class SpectroDataset:
 
     def declared(self) -> Rows:
         """What the user declared about the rows, as `nirs4all_io.dataset_item` reads it, and the matrix of each source. The targets are those of `y`, which a subclass can redefine."""
+        self.check_row_counts()
         rows = self._view.declared()
         rows["name"] = self.name
         for index, source in enumerate(rows["sources"]):
