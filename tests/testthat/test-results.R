@@ -87,6 +87,11 @@ test_that("a transfer keeps the fitted steps, and a model of one fit is read fro
   expect_identical(cut$validity_mask, c(TRUE, TRUE, FALSE, FALSE))
   expect_identical(cut$task_type, "multiclass_classification")
   expect_error(nirs4all_scoring_targets(prediction, 5, NA), "true or false")
+  named <- structure(list(), native_json = '{"cut_points":[[11],[189]],"cut_targets":["low","high"]}')
+  observed <- cbind(high = c(190, 188), low = c(10, 12))
+  mask <- data.frame(low = c(TRUE, FALSE), high = c(FALSE, TRUE))
+  cut <- nirs4all_scoring_targets(named, observed, mask)
+  expect_equal(cut$values, matrix(c(NA, 0, 0, NA), 2))
   expect_null(nirs4all_scoring_targets(suppressWarnings(nirs4all_predict(best, X, ids)), X[, 1L]))
   for (trained in list(best, text("train")))
     expect_warning(expect_identical(nirs4all_training_columns(trained, text("wide"))[[1L]],

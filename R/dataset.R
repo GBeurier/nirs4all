@@ -158,6 +158,12 @@ print.nirs4all_dataset <- function(x, ...) {
 
 .nirs4all_values <- function(values) as.character(jsonlite::toJSON(unname(values), digits = I(17L), na = "null", auto_unbox = FALSE))
 
+# A data frame made from an unnamed matrix gets V1, V2, ... from R.
+.nirs4all_column_names <- function(table) {
+  labels <- colnames(table)
+  if (length(labels) && !identical(labels, paste0("V", seq_along(labels)))) .nirs4all_values(labels)
+}
+
 # The matrices and what the user says of their columns.
 .nirs4all_sources <- function(X) {
   several <- is.list(X) && !is.data.frame(X)
@@ -165,7 +171,7 @@ print.nirs4all_dataset <- function(x, ...) {
   names <- if (is.null(names(matrices))) rep("", length(matrices)) else names(matrices)
   described <- Map(function(source, name) {
     .nirs4all_object(name = if (nzchar(name)) .nirs4all_quote(name),
-                     columns = .nirs4all_maybe(colnames(source), .nirs4all_values))
+                     columns = .nirs4all_column_names(source))
   }, matrices, names)
   list(matrices = unname(matrices), described = .nirs4all_list(described))
 }
@@ -211,7 +217,7 @@ print.nirs4all_dataset <- function(x, ...) {
     .nirs4all_values(if (is.object(column)) as.character(column) else as.vector(column))
   }
   list(targets = .nirs4all_list(vapply(columns, cells, "")),
-       names = if (!is.null(names(columns)) && all(nzchar(names(columns)))) .nirs4all_values(names(columns)))
+       names = .nirs4all_column_names(y))
 }
 
 # The host keeps the matrices. IO selects row positions and edits the declarations.
