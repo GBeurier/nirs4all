@@ -1211,6 +1211,27 @@ mod tests {
         assert!(plan(&json!({"schema_version":1,"definition":[],"dataset":{}})).is_err());
     }
     #[test]
+    fn portable_refusals_precede_dataset_and_library_access() {
+        for (definition, reason) in [
+            (
+                json!([{"class":"sklearn.ensemble.RandomForestRegressor"}]),
+                "sklearn.ensemble.RandomForestRegressor",
+            ),
+            (
+                json!({"pipeline":[{"class":"n4m.SNV","params":{"unsupported_control":true}},
+                {"model":{"class":"n4m.PLS"}}]}),
+                "params.unsupported_control",
+            ),
+        ] {
+            let mut request = json!({"schema_version":1,"definition":definition});
+            let error = plan(&request).unwrap_err();
+            assert!(error.contains(reason), "{error}");
+            request["dataset"] = json!({});
+            assert_eq!(run(&request, Path::new("missing")).unwrap_err(), error);
+        }
+    }
+
+    #[test]
     fn portable_plan_keeps_scaling_controls_and_component_ranges() {
         let mut recipes = std::collections::BTreeSet::new();
         for with_std in [true, false] {

@@ -150,15 +150,3 @@ def calibrate_pipeline(model: NativePipeline | RunResult | str | Path | Callable
     """
     options = _options(coverages, unit, group_by, multi_target_policy, small_sample_policy, training_unit_ids, training_ids)
     return _on_dataset(model, data, selector, host, cli, methods_library_path, archive, options=options, repetition=repetition)
-
-
-def predict_intervals(model: NativePipeline | RunResult | str | Path, data: Any, calibration: dict[str, Any] | None = None, *,
-                      selector: dict[str, Any] | None = None, host: Any = None, methods_library_path: str | Path | None = None,
-                      cli: str | Path | None = None) -> dict[str, Any]:
-    """Intervals or class sets of a dataset, and their coverage when it has targets.
-
-    ``calibration`` is the one of ``calibrate_pipeline``. A ``.n4a`` file that holds its
-    calibration does not need it.
-    """
-    request = {} if calibration is None else {"calibration": calibration}
-    return _on_dataset(model, data, selector, host, cli, methods_library_path, **request)

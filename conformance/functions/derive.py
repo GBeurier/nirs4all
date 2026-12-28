@@ -9,10 +9,12 @@ the radius and the errors again here, so a wrong answer of Core is not written.
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import warnings
 from pathlib import Path
 
+import nirs4all
 from nirs4all_core import _conformal, _fitted_model, _native_pipeline, _robustness, _run_result, _training_columns
 import numpy as np
 from nirs4all_core._generator import generate_variants
@@ -101,7 +103,8 @@ def main() -> None:
     errors = np.abs(calibration[1] - fitted.predict(scaler.transform(calibration[0])))
     for name, first in (('["south"]', 0), ('["north"]', 1)):
         np.testing.assert_allclose(radii[name], np.sort(errors[first::2])[int(np.ceil(11 * 0.8)) - 1], rtol=1e-9)
-    intervals = _conformal.predict_intervals(best, data["new"], calibrated)["results"][0]
+    intervals = nirs4all.command("calibrate", {"methods_library": os.environ["N4M_LIBRARY_PATH"], "run_id": "run:predict"},
+                                 {"model": best.to_dict(), "dataset": data["new"], "calibration": calibrated})["results"][0]
 
     audit = {"mode": "clean_frozen", "slice_by": "site"}
     report = _robustness.pipeline_robustness(best, data["new"], SCENARIOS, **audit)

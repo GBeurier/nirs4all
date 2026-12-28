@@ -6,7 +6,7 @@ used for, and what a saved archive contains.
 
 It applies to the runs that DAG-ML executes. Examples are `nirs4all.run` in Python,
 `nirs4all_run` in R, and `run` in JavaScript and MATLAB/Octave. The
-portable runner (`run_portable_pipeline`) works in a simpler way, described
+portable runner (`portable-pipeline-run`) works in a simpler way, described
 [at the end](#the-portable-runner).
 
 <!-- Evidence is cited in comments after each statement. Paths starting with

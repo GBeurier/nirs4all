@@ -66,12 +66,3 @@ def native_workspace(
         methods_library=methods_library_path,
         hosts=_hosts(host),
     )
-
-
-def native_workspace_capabilities(*, cli: str | Path | None = None) -> dict[str, Any]:
-    """Describe this Core build's workspace operations without opening a project.
-
-    A read-only operation leaves the catalog unchanged. It can still create an
-    export or require a separately supplied Methods library.
-    """
-    return _invoke(cli, "workspace-capabilities", None)

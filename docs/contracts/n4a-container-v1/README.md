@@ -65,9 +65,8 @@ container from an immutable base: each declared path takes its bytes from the
 replacements, else from the base; omission deletes; an undeclared or duplicate
 replacement is refused; it delegates to `write_n4a_bytes`) and the generic
 `n4a_owner_portable::n4a_container_view`, whose report states `readability` and
-leaves `executability` as `not_evaluated`. Python exposes `open_n4a_container`
-and `write_n4a_container`, and the CLI exposes `n4a-write` and `n4a-read`, as
-thin byte transports over these functions. Readable is not executable: no
+leaves `executability` as `not_evaluated`. Python calls `nirs4all.command` with
+`n4a-write` or `n4a-read` to transport the bytes. Readable is not executable: no
 host payload is interpreted, deserialized or admitted by this exchange, and an
 unknown owner's artifact stays `opaque`.
 

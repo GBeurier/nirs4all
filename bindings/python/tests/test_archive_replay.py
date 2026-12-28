@@ -4,9 +4,9 @@ import os
 import zipfile
 
 import pytest
-from nirs4all_core._conformal import calibrate_pipeline, predict_intervals
+from nirs4all_core._conformal import calibrate_pipeline
 from nirs4all_core._fitted_model import load_model
-from nirs4all_core._native_pipeline import run_pipeline
+from nirs4all_core._native_pipeline import command, run_pipeline
 from test_native_pipeline import fixture, pls_recipe
 
 
@@ -29,6 +29,6 @@ def test_changed_model_is_refused(tmp_path, calibrated):
 
     with pytest.raises((ValueError, RuntimeError), match="integrity"):
         if calibrated:
-            predict_intervals(changed, fixture("test."), methods_library_path="/no/such/library")
+            command("calibrate", {"archive": changed, "methods_library": "/no/such/library", "run_id": "run:predict"}, {"dataset": fixture("test.")})
         else:
             load_model(changed)

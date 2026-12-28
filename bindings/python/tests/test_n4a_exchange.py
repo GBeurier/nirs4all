@@ -5,12 +5,6 @@ fixture ``bindings/rust/nirs4all/tests/parity/fixtures/n4a_host_opaque_v1``:
 write, open once, read every member byte-exact, immutable update, refusals.
 The storage cases use no Methods runtime and never deserialize host payloads.
 
-Both routes are covered: the in-memory ``N4aContainer`` over caller bytes and
-the file-backed ``N4aFile`` (verified streaming reads, ``write_n4a_file``,
-change-after-open refusals at the read that would deliver the last byte, and an
-explicit ``memory_budget_bytes``). Core has no content-size cap, so no test
-depends on a numeric default; budget tests declare their own budget.
-
 The tests need the ``nirs4all_core._native`` wheel. Without it they are skipped
 with an explicit reason, unless ``NIRS4ALL_REQUIRE_CORE_N4A=1`` turns the skip
 into a failure. The create and update goldens in ``expected.json`` are mandatory:
@@ -60,168 +54,29 @@ def _member_paths(listing: Path) -> list[tuple[str, Path]]:
     return [(entry["path"], listing.parent / entry["file"]) for entry in entries]
 
 
-def _assert_golden(case: unittest.TestCase, label: str, section: dict, archive: bytes) -> None:
-    for key in ("container_sha256", "manifest_sha256", "byte_length"):
-        case.assertIsNotNone(
-            section[key],
-            f"expected.json {label}.{key} is pending: record the real CLI output first",
-        )
-    handle = _n4a.open_n4a_container(archive)
-    readability = handle.view()["readability"]
-    case.assertEqual(_sha(archive), section["container_sha256"], label)
-    case.assertEqual(readability["container_sha256"], section["container_sha256"], label)
-    case.assertEqual(readability["manifest_sha256"], section["manifest_sha256"], label)
-    case.assertEqual(len(archive), section["byte_length"], label)
-    case.assertEqual(readability["byte_length"], section["byte_length"], label)
-
-
-@unittest.skipUnless(NATIVE, "nirs4all_core._native is not installed; build the Core native wheel to run the exchange tests")
-class N4aExchangeTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.manifest = (FIXTURE / "manifest.json").read_bytes()
-        cls.files = _members(FIXTURE / "members.json")
-        cls.expected = json.loads((FIXTURE / "expected.json").read_text(encoding="utf-8"))
-        cls.update_manifest = (FIXTURE / "update/manifest.json").read_bytes()
-        cls.replacement = _members(FIXTURE / "update/members.json")
-
-    def assert_golden(self, label: str, section: dict, archive: bytes) -> None:
-        _assert_golden(self, label, section, archive)
-
-    def written(self) -> bytes:
-        return core.write_n4a_container(self.manifest, self.files)
-
-    def test_write_open_and_read_every_member_byte_exact(self) -> None:
-        archive = self.written()
-        self.assertIsInstance(archive, bytes)
-        self.assertEqual(archive, core.write_n4a_container(self.manifest.decode("utf-8"), self.files))
-        handle = _n4a.open_n4a_container(archive)
-        self.assertEqual(handle.archive_bytes(), archive)
-        self.assert_golden("container", self.expected["container"], archive)
-        for path, original in self.files:
-            self.assertEqual(handle.member(path), original, path)
-        for entry in self.expected["members"]:
-            data = handle.member(entry["path"])
-            self.assertEqual(len(data), entry["byte_length"])
-            self.assertEqual(_sha(data), entry["sha256"])
-        model = handle.member("host/model.bin")
-        self.assertEqual(model[:2], b"\x80\x04", "inert pickle prefix is preserved as bytes")
-        self.assertTrue(b"\x00" in model and b"\xff" in model and b"\r\n" in model)
-        self.assertEqual(handle.artifact_members("model"), {"host/model.bin": model})
-        self.assertEqual(handle.artifact_members("dataset-ref"), {})
-        with self.assertRaises(KeyError):
-            handle.member("host/absent.bin")
-        with self.assertRaises(KeyError):
-            handle.artifact_members("absent")
-        # The stored manifest is re-serialized by Core from its typed form.
-        stored = json.loads(handle.manifest_bytes())
-        self.assertEqual(stored["container_id"], "container:host.opaque.v1")
-        self.assertEqual(stored["members"][0]["sha256"], _sha(self.files[0][1]))
-
-    def test_the_native_model_inspector_still_refuses_a_host_container(self) -> None:
-        with self.assertRaises(ValueError):
-            core.inspect_n4a_bytes(self.written())
-
-    def test_handle_is_immutable_and_not_constructible(self) -> None:
-        handle = _n4a.open_n4a_container(self.written())
-        with self.assertRaises(TypeError):
-            type(handle)()
-        with self.assertRaises(AttributeError):
-            handle.archive_bytes = lambda: b""  # type: ignore[misc]
-
-    def test_update_creates_a_new_container_and_never_touches_the_base(self) -> None:
-        archive = self.written()
-        base = _n4a.open_n4a_container(archive)
-        updated = core.write_n4a_container(self.update_manifest, self.replacement, base=base)
-        self.assertEqual(base.archive_bytes(), archive)
-        self.assertNotEqual(updated, archive)
-        self.assert_golden("update.container", self.expected["update"]["container"], updated)
-        after = _n4a.open_n4a_container(updated)
-        self.assertEqual(after.member("host/model.bin"), self.replacement[0][1])
-        originals = dict(self.files)
-        for path in ("host/recipe.json", "host/data.csv", "host/scores.json", "host/results.json"):
-            self.assertEqual(after.member(path), originals[path], path)
-        with self.assertRaises(KeyError):
-            after.member("host/foreign-model.bin")
-        with self.assertRaises(KeyError):
-            after.artifact_members("foreign-model")
-
-    def test_refusals_are_typed_and_never_collapsed(self) -> None:
-        base = _n4a.open_n4a_container(self.written())
-        extra = [("host/undeclared.bin", b"\x01")]
-        with self.assertRaises(ValueError):
-            core.write_n4a_container(self.update_manifest, self.replacement + extra, base=base)
-        with self.assertRaises(ValueError):
-            core.write_n4a_container(self.update_manifest, self.replacement * 2, base=base)
-        with self.assertRaises(ValueError):
-            core.write_n4a_container(self.manifest, self.files + self.files[:1])
-        with self.assertRaises(ValueError):
-            core.write_n4a_container(self.manifest, self.files[:-1])
-        future = self.manifest.replace(b'"schema_version": 1,', b'"schema_version": 2,')
-        with self.assertRaisesRegex(ValueError, "unsupported format"):
-            core.write_n4a_container(future, self.files)
-        with self.assertRaises(TypeError):
-            core.write_n4a_container(123, self.files)  # type: ignore[arg-type]
-
-    def test_tampered_and_foreign_bytes_are_refused(self) -> None:
-        archive = bytearray(self.written())
-        offset = bytes(archive).index(b"HOST-OPAQUE-MODEL")
-        archive[offset] ^= 0xFF
-        with self.assertRaisesRegex(ValueError, "n4a (integrity|physical) refusal"):
-            _n4a.open_n4a_container(bytes(archive))
-        with self.assertRaises(ValueError):
-            _n4a.open_n4a_container(b"not a container")
-
-    def test_python_layer_never_imports_a_deserializer(self) -> None:
-        source = Path(_n4a.__file__).read_text(encoding="utf-8").lower()
-        for name in ("pickle", "joblib", "dill", "cloudpickle"):
-            self.assertNotIn(name, source)
-
-
 class FacadeContractTests(unittest.TestCase):
-    """Facade-only checks: they need no native wheel and run everywhere."""
-
-    def test_view_has_exactly_the_three_core_keys(self) -> None:
-        self.assertEqual(_n4a._VIEW_KEYS, frozenset({"manifest", "receipt", "training"}))
-        three = json.dumps({"manifest": {}, "receipt": {}, "training": {}})
-        self.assertEqual(set(_n4a._decode(three, "inspection", _n4a._VIEW_KEYS)), set(_n4a._VIEW_KEYS))
-        with self.assertRaises(RuntimeError):
-            _n4a._decode(json.dumps({"manifest": {}, "receipt": {}, "training": {}, "limits": {}}), "inspection", _n4a._VIEW_KEYS)
-        with self.assertRaises(RuntimeError):
-            _n4a._decode(json.dumps({"manifest": {}, "receipt": {}}), "inspection", _n4a._VIEW_KEYS)
-
     def test_memory_budget_is_optional_and_validated_at_the_boundary(self) -> None:
-        self.assertIsNone(_n4a._budget(None))
-        self.assertEqual(_n4a._budget(0), 0)
-        self.assertEqual(_n4a._budget(1 << 40), 1 << 40)
-        with self.assertRaises(ValueError):
-            _n4a._budget(-1)
-        for bad in (True, 1.5, "10"):
-            with self.subTest(bad=bad), self.assertRaises(TypeError):
-                _n4a._budget(bad)  # type: ignore[arg-type]
-
-    def test_budget_is_forwarded_unchanged_and_defaults_to_none(self) -> None:
         view = json.dumps({"manifest": {}, "receipt": {}, "training": {}})
-        native = mock.Mock(return_value=view)
-        with mock.patch.object(_n4a, "_native", return_value=native) as lookup:
-            _n4a.inspect_n4a_bytes(b"x")
-            native.assert_called_with(b"x", memory_budget_bytes=None)
-            _n4a.inspect_n4a_bytes(b"x", memory_budget_bytes=123)
-            native.assert_called_with(b"x", memory_budget_bytes=123)
-            lookup.assert_called_with("inspect_n4a_bytes")
-        produced = mock.Mock(return_value=(b"archive", view))
-        with mock.patch.object(_n4a, "_native", return_value=produced):
-            result = _n4a.produce_n4a_native(
-                b"record", "spectra", "{}",
-                methods_library_path="/lib", methods_library_sha256="0" * 64,
+        with mock.patch.object(core, "_native", create=True) as native:
+            native.inspect_n4a_bytes.return_value = view
+            core.inspect_n4a_bytes(b"x")
+            native.inspect_n4a_bytes.assert_called_with(b"x", memory_budget_bytes=None)
+            for budget in (0, 123, 1 << 40):
+                core.inspect_n4a_bytes(b"x", memory_budget_bytes=budget)
+                native.inspect_n4a_bytes.assert_called_with(b"x", memory_budget_bytes=budget)
+            native.inspect_n4a_bytes.reset_mock()
+            with self.assertRaises(ValueError):
+                core.inspect_n4a_bytes(b"x", memory_budget_bytes=-1)
+            for bad in (True, 1.5, "10"):
+                with self.subTest(bad=bad), self.assertRaises(TypeError):
+                    core.inspect_n4a_bytes(b"x", memory_budget_bytes=bad)
+            native.inspect_n4a_bytes.assert_not_called()
+            native.produce_n4a_native_with_view.return_value = (b"archive", view)
+            core.produce_n4a_native(
+                b"record", "spectra", "{}", methods_library_path="/lib", methods_library_sha256="0" * 64,
                 run_id="r", container_id="c", memory_budget_bytes=7,
             )
-        self.assertEqual(produced.call_args.kwargs["memory_budget_bytes"], 7)
-        self.assertEqual(set(result["view"]), {"manifest", "receipt", "training"})
-        with mock.patch.object(_n4a, "_native", return_value=mock.Mock()) as lookup:
-            with self.assertRaises(ValueError):
-                _n4a.inspect_n4a_bytes(b"x", memory_budget_bytes=-5)
-            lookup.return_value.assert_not_called()
+            self.assertEqual(native.produce_n4a_native_with_view.call_args.kwargs["memory_budget_bytes"], 7)
 
     def test_new_names_are_exported_once_from_the_facade(self) -> None:
         for name in ("open_n4a_file", "write_n4a_file"):
@@ -247,7 +102,6 @@ class N4aFileTests(unittest.TestCase):
         cls.originals = dict(cls.files)
         cls.expected = json.loads((FIXTURE / "expected.json").read_text(encoding="utf-8"))
         cls.update_manifest = (FIXTURE / "update/manifest.json").read_bytes()
-        cls.replacement = _members(FIXTURE / "update/members.json")
         cls.replacement_paths = _member_paths(FIXTURE / "update/members.json")
 
     def setUp(self) -> None:
@@ -272,11 +126,27 @@ class N4aFileTests(unittest.TestCase):
                 source_id="spectra", partition="predict", request_id="request:refused",
                 run_id="run:refused", **runtime, **kwargs,
             ),
-            "retrain": lambda: _n4a.retrain_n4a_native(
-                archive, record=b"unreached", run_id="run:refused",
-                container_id="container:refused", **runtime, **kwargs,
-            ),
         }
+
+    def test_matrix_replay_takes_a_path_or_an_open_file(self) -> None:
+        def replay(source):
+            return core.predict_methods_archive_v2_matrix(
+                source, ["s"], [[1.0]], ["protein"], methods_library_path="/not-loaded",
+                methods_library_sha256="0" * 64, request_id="q", outcome_id="o", run_id="r",
+            )
+
+        with self.open() as handle:
+            # This host archive has no native Methods model.
+            with self.assertRaises(ValueError) as error:
+                replay(self.path)
+            with self.assertRaises(ValueError) as same:
+                replay(handle)
+            self.assertEqual(str(error.exception), str(same.exception))
+            self.assertEqual(handle.member(self.MODEL), self.originals[self.MODEL])
+        with self.assertRaisesRegex(ValueError, "closed"):
+            replay(handle)
+        with self.assertRaises(TypeError):
+            replay(object())
 
     def test_native_actions_refuse_closed_changed_and_incorrect_archive_types(self) -> None:
         closed = self.open()
@@ -284,7 +154,7 @@ class N4aFileTests(unittest.TestCase):
         for name, call in self.native_calls(closed).items():
             with self.subTest(action=name, source="closed"), self.assertRaisesRegex(ValueError, "closed"):
                 call()
-        for wrong in (object(), str(self.path), _n4a.open_n4a_container(self.path.read_bytes())):
+        for wrong in (object(), str(self.path), bytearray(self.path.read_bytes())):
             for name, call in self.native_calls(wrong).items():
                 with self.subTest(action=name, source=type(wrong)), self.assertRaises(TypeError):
                     call()
@@ -323,11 +193,33 @@ class N4aFileTests(unittest.TestCase):
 
     # -- writer -----------------------------------------------------------------
 
+    def test_host_payloads_are_inert_bytes(self) -> None:
+        archive = core.write_n4a_container(self.manifest.decode("utf-8"), self.files)
+        self.assertIsInstance(archive, bytes)
+        self.assertEqual(archive, self.path.read_bytes())
+        with self.assertRaises(ValueError):
+            core.inspect_n4a_bytes(archive)
+        with self.assertRaises(TypeError):
+            core.write_n4a_container(123, self.files)  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            core.write_n4a_container(self.manifest, [(self.MODEL, "text")])  # type: ignore[list-item]
+        with mock.patch("pickle.loads", side_effect=AssertionError("loaded a host model")), self.open() as handle:
+            model = handle.member(self.MODEL)
+            self.assertEqual(model[:2], b"\x80\x04")
+            self.assertEqual(model, self.originals[self.MODEL])
+            with self.assertRaises(TypeError):
+                type(handle)()
+            with self.assertRaises(AttributeError):
+                handle.member = lambda path: b""  # type: ignore[misc]
+        source = Path(_n4a.__file__).read_text(encoding="utf-8").lower()
+        for name in ("pickle", "joblib", "dill", "cloudpickle"):
+            self.assertNotIn(name, source)
+
     def test_file_writer_matches_the_byte_writer_and_reports_what_it_wrote(self) -> None:
         expected = core.write_n4a_container(self.manifest, self.files)
         written = self.path.read_bytes()
         self.assertEqual(written, expected)
-        readability = _n4a.open_n4a_container(expected).view()["readability"]
+        readability = self.expected["container"]
         self.assertEqual(
             self.receipt,
             {
@@ -344,7 +236,7 @@ class N4aFileTests(unittest.TestCase):
         )
         self.assertEqual(len(self.receipt["members"]), len(self.files))
         self.assertTrue(all(set(entry) == {"path", "byte_length", "sha256"} for entry in self.receipt["members"]))
-        _assert_golden(self, "container (file writer)", self.expected["container"], written)
+        self.assertEqual(_sha(written), readability["container_sha256"])
 
     def test_path_and_mixed_members_are_streamed_by_core(self) -> None:
         expected = self.path.read_bytes()
@@ -359,21 +251,12 @@ class N4aFileTests(unittest.TestCase):
         )
         self.assertEqual(mixed.read_bytes(), expected)
 
-    def test_update_from_a_file_base_or_a_byte_base_never_touches_the_base(self) -> None:
+    def test_update_from_a_file_never_touches_the_base(self) -> None:
         before = self.path.read_bytes()
-        reference = core.write_n4a_container(
-            self.update_manifest, self.replacement, base=_n4a.open_n4a_container(before)
-        )
-        _assert_golden(self, "update.container", self.expected["update"]["container"], reference)
-        from_file = self.dir / "from-file.n4a"
-        with self.open() as base_file:
-            core.write_n4a_file(from_file, self.update_manifest, self.replacement_paths, base=base_file)
-        from_bytes = self.dir / "from-bytes.n4a"
-        core.write_n4a_file(
-            from_bytes, self.update_manifest, self.replacement, base=_n4a.open_n4a_container(before)
-        )
-        self.assertEqual(from_file.read_bytes(), reference)
-        self.assertEqual(from_bytes.read_bytes(), reference)
+        destination = self.dir / "updated.n4a"
+        with self.open() as base:
+            core.write_n4a_file(destination, self.update_manifest, self.replacement_paths, base=base)
+        self.assertEqual(_sha(destination.read_bytes()), self.expected["update"]["container"]["container_sha256"])
         self.assertEqual(self.path.read_bytes(), before)
 
     def test_writer_never_replaces_and_refuses_before_publishing(self) -> None:
@@ -382,11 +265,11 @@ class N4aFileTests(unittest.TestCase):
             core.write_n4a_file(self.path, self.manifest, self.files)
         self.assertEqual(self.path.read_bytes(), before)
         listing = sorted(os.listdir(self.dir))
-        base = _n4a.open_n4a_container(before)
+        base = self.open()
         refused = self.dir / "refused.n4a"
         bad_cases = {
-            "undeclared": (self.update_manifest, self.replacement + [("host/undeclared.bin", b"\x01")], base),
-            "duplicate": (self.update_manifest, self.replacement * 2, base),
+            "undeclared": (self.update_manifest, self.replacement_paths + [("host/undeclared.bin", b"\x01")], base),
+            "duplicate": (self.update_manifest, self.replacement_paths * 2, base),
             "uncovered": (self.manifest, self.files[:-1], None),
             "missing source": (self.update_manifest, [(self.MODEL, self.dir / "absent.bin")], base),
         }
@@ -402,15 +285,14 @@ class N4aFileTests(unittest.TestCase):
 
     # -- handle -----------------------------------------------------------------
 
-    def test_file_handle_agrees_with_the_in_memory_handle(self) -> None:
+    def test_file_handle_reads_the_exact_members(self) -> None:
         archive = self.path.read_bytes()
-        memory = _n4a.open_n4a_container(archive)
         handle = self.open()
-        self.assertEqual(handle.manifest_bytes(), memory.manifest_bytes())
+        self.assertEqual(_sha(handle.manifest_bytes()), self.receipt["manifest_sha256"])
         view = handle.view()
         self.assertEqual(view["executability"], "not_evaluated")
-        for key in ("storage", "container_sha256", "manifest_sha256", "byte_length"):
-            self.assertEqual(view["readability"][key], memory.view()["readability"][key], key)
+        for key in ("container_sha256", "manifest_sha256", "byte_length"):
+            self.assertEqual(view["readability"][key], self.receipt[key], key)
         for path, original in self.files:
             self.assertEqual(handle.member(path), original, path)
         self.assertEqual(handle.artifact_member_paths("model"), [self.MODEL])
@@ -600,13 +482,6 @@ class N4aFileTests(unittest.TestCase):
         archive = self.path.read_bytes()
         budget = 1 << 30
         self.assertEqual(core.write_n4a_container(self.manifest, self.files, memory_budget_bytes=budget), archive)
-        handle = _n4a.open_n4a_container(archive, memory_budget_bytes=budget)
-        self.assertEqual(handle.archive_bytes(), archive)
-        self.assertEqual(handle.member(self.MODEL), self.originals[self.MODEL])
-        updated = core.write_n4a_container(
-            self.update_manifest, self.replacement, base=handle, memory_budget_bytes=budget
-        )
-        self.assertEqual(updated, core.write_n4a_container(self.update_manifest, self.replacement, base=handle))
 
     def test_in_memory_copies_admit_the_resident_archive_and_destination(self) -> None:
         destination, big = self.large_archive()
@@ -616,11 +491,11 @@ class N4aFileTests(unittest.TestCase):
         budget = 65_536
         self.assertLess(len(archive), budget)
         self.assertGreater(len(archive) + len(big), budget)
-        handle = _n4a.open_n4a_container(archive, memory_budget_bytes=budget)
-        for copy in (handle.archive_bytes, lambda: handle.member("host/data.csv"), lambda: handle.artifact_members("dataset")):
-            with self.subTest(copy=copy), self.assertRaisesRegex(ValueError, "authorized"):
-                copy()
-        self.assertEqual(_n4a.open_n4a_container(archive).archive_bytes(), archive)
+        with self.open(destination) as handle:
+            members = [(path, handle.member(path)) for path, _ in self.files]
+            with self.assertRaisesRegex(ValueError, "authorized"):
+                core.write_n4a_container(handle.manifest_bytes(), members, memory_budget_bytes=budget)
+            self.assertEqual(core.write_n4a_container(handle.manifest_bytes(), members), archive)
 
 
 @unittest.skipUnless(NATIVE and os.environ.get("N4M_LIBRARY_PATH"), "needs nirs4all_core._native and N4M_LIBRARY_PATH")
@@ -669,6 +544,7 @@ class N4aNativeFileTests(unittest.TestCase):
 
     def test_real_native_file_inspection_and_prediction_match_bytes(self) -> None:
         expected = core.inspect_n4a_bytes(self.archive)
+        self.assertEqual(set(expected), {"manifest", "receipt", "training"})
         self.assertEqual(core.inspect_n4a_bytes(self.handle), expected)
         self.assertEqual(core.inspect_n4a_bytes(self.handle, memory_budget_bytes=1 << 30), expected)
         with self.assertRaisesRegex(ValueError, "authorized"):
@@ -677,18 +553,21 @@ class N4aNativeFileTests(unittest.TestCase):
         self.assert_handle_usable()
 
     def test_real_native_file_retrain_seals_one_fit_and_preserves_source(self) -> None:
-        produced = _n4a.retrain_n4a_native(
-            self.handle, record=self.training_record, run_id="run:file-retrain",
-            container_id="container:file-retrain", **self.runtime,
-        )
-        # Inspect and replay this same single fit via file and bytes, without
-        # retraining a second time merely to obtain a second view.
-        self.assertEqual(core.inspect_n4a_bytes(produced["archive_bytes"]), produced["view"])
+        from nirs4all_core._native_pipeline import command
+
+        data = self.path.with_name("record.json")
+        data.write_bytes(self.training_record)
         path = self.path.with_name("retrained.n4a")
-        path.write_bytes(produced["archive_bytes"])
+        report = command("n4a-retrain", {
+            "archive": self.path, "expected_archive_sha256": _sha(self.archive), "input": data,
+            "destination": path, "run_id": "run:file-retrain", "container_id": "container:file-retrain",
+            "methods_library": self.runtime["methods_library_path"], "methods_library_sha256": self.runtime["methods_library_sha256"],
+        })
+        archive = path.read_bytes()
+        self.assertEqual(report["archive_sha256"], _sha(archive))
         with core.open_n4a_file(path) as retrained:
-            self.assertEqual(core.inspect_n4a_bytes(retrained), produced["view"])
-            self.assertEqual(self.prediction(retrained), self.prediction(produced["archive_bytes"]))
+            self.assertEqual(core.inspect_n4a_bytes(retrained), core.inspect_n4a_bytes(archive))
+            self.assertEqual(self.prediction(retrained), self.prediction(archive))
         self.assert_handle_usable()
 
 

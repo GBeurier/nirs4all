@@ -129,6 +129,15 @@ fn package_and_outcome_bytes_survive_without_legacy_zip_or_uri_aliases() {
 fn standalone_child_uses_full_refit_without_fabricated_parent_or_score() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("child.n4a");
+    assert!(write_native_package_file(
+        &path,
+        None,
+        CHILD,
+        "transport:child",
+        N4aMemoryBudget::bytes(1)
+    )
+    .is_err());
+    assert!(!path.exists());
     write_native_package_file(
         &path,
         None,
@@ -258,6 +267,15 @@ fn file_handle_reuses_metadata_and_writer_never_replaces_destination() {
         N4aMemoryBudget::bytes(0)
     )
     .is_err());
+    let calibration =
+        read_native_package_from_file(&file, None, "calibrate-external", file.memory_budget())
+            .unwrap();
+    drop(file);
+    assert!(loaded.require_operation("calibrate-external").is_err());
+    assert!(calibration.require_operation("predict-external").is_err());
+    assert!(loaded
+        .admit_memory_budget(N4aMemoryBudget::bytes(0))
+        .is_err());
     let original = std::fs::read(&path).unwrap();
     assert!(write_native_package_file(
         &path,
@@ -268,6 +286,9 @@ fn file_handle_reuses_metadata_and_writer_never_replaces_destination() {
     )
     .is_err());
     assert_eq!(std::fs::read(&path).unwrap(), original);
+    std::fs::write(&path, b"changed").unwrap();
+    assert_eq!(loaded.portable_predictor_package().unwrap(), PACKAGE);
+    assert_eq!(calibration.training_outcome_bytes().unwrap(), OUTCOME);
 }
 
 #[test]

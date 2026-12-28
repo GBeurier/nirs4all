@@ -71,7 +71,7 @@ def test_a_model_is_calibrated_by_leaf_in_each_site(data, step, host):
 
     x, y = data["new"]
     new = record("n", x, y, leaf=[f"new{i}" for i in range(20) for _ in range(3)], site=["south"] * 60)
-    level = _conformal.predict_intervals(result, new, calibration)["results"][0]
+    level = _conformal._on_dataset(result, new, None, host, None, None, calibration=calibration)["results"][0]
     error = np.abs(y - Ridge(alpha=1.0).fit(*data["train"]).predict(x)).reshape(20, 3).max(axis=1)
     assert level["n_covered_units"] == int((error <= radii["south"]).sum())
     assert level["n_units"] == 20
@@ -175,8 +175,8 @@ def test_a_file_holds_the_model_and_its_calibration(data, tmp_path, step, host):
     assert calibration["training_overlap"] == "none"
     x, y = data["new"]
     new = record("n", x[::3], y[::3])
-    stored = _conformal.predict_intervals(tmp_path / "calibrated.n4a", new, host=host)
-    assert stored == _conformal.predict_intervals(result, new, _conformal.calibrate_pipeline(result, one))
+    stored = _conformal._on_dataset(tmp_path / "calibrated.n4a", new, None, host, None, None)
+    assert stored == _conformal._on_dataset(result, new, None, host, None, None, calibration=_conformal.calibrate_pipeline(result, one))
     with pytest.raises(Exception, match="give options and a destination"):
         _conformal.calibrate_pipeline(model, one, host=host)
 
@@ -197,7 +197,7 @@ def test_a_classifier_gives_sets(names):
     observed = (np.array(y["c"]) == names[1]).astype(int)
     assert calibration["options"]["classes"] == list(names)
     limit = radius(mass(x["c"])[np.arange(50), observed], 0.8)
-    level = _conformal.predict_intervals(result, record("n", x["n"], y["n"]), calibration)["results"][0]
+    level = _conformal._on_dataset(result, record("n", x["n"], y["n"]), None, None, None, None, calibration=calibration)["results"][0]
     np.testing.assert_array_equal(level["sets"], mass(x["n"]) <= limit)
 
 

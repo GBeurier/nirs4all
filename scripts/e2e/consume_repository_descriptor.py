@@ -33,16 +33,17 @@ def _stable_hash(payload: Any) -> str:
 
 
 def _load_python(pipeline_path: Path) -> dict[str, Any]:
-    from nirs4all_core import _pipeline
+    import nirs4all
 
-    definition = _pipeline.load_pipeline_definition(pipeline_path)
+    definition = _read_json(pipeline_path)
+    plan = nirs4all.command("portable-pipeline-plan", {"definition_yaml": pipeline_path}, {"schema_version": 1})
     return {
         "surface": "bindings/python",
         "status": "passed",
-        "name": definition.name,
-        "random_state": definition.random_state,
-        "classes": _pipeline.portable_class_names(definition),
-        "pipeline": definition.as_dict(),
+        "name": plan["name"],
+        "random_state": plan["root_seed"],
+        "classes": [step.get("model", step)["class"] for step in definition["pipeline"]],
+        "pipeline": definition,
     }
 
 
@@ -141,9 +142,10 @@ def _execution_evidence(surface: str, actual: dict[str, Any], extra: dict[str, A
 
 
 def _run_python_execution(pipeline_path: Path, dataset: dict[str, Any]) -> dict[str, Any]:
-    from nirs4all_core import _execution
+    import nirs4all
 
-    actual = _execution.run_portable_pipeline(pipeline_path, dataset)
+    actual = nirs4all.command("portable-pipeline-run", {"methods_library": os.environ["N4M_LIBRARY_PATH"], "definition_yaml": pipeline_path},
+                              {"schema_version": 1, "dataset": dataset})
     return _execution_evidence("bindings/python", actual)
 
 

@@ -94,7 +94,7 @@ const EXPECTED_STATUS = {
   'native-workflow': { compile: [U, U, S, U], fit: [S, S, S, S], predict: [S, S, S, S], import: [S, S, U, S], export: [S, S, U, S], ...NO_CANONICAL, ...NO_STORAGE },
   'native-conformal': { compile: [U, U, U, U], fit: [S, S, S, S], predict: [S, S, S, S], import: [S, S, U, S], export: [S, S, U, S], ...NO_CANONICAL, ...NO_STORAGE },
   [NATIVE_PACKAGE]: {
-    compile: [U, U, U, U], fit: [U, U, U, U], predict: [S, S, S, U], import: [S, S, S, U], export: [S, S, S, U], ...NO_CANONICAL, ...NO_STORAGE,
+    compile: [U, U, U, U], fit: [U, U, U, U], predict: [S, S, S, U], import: [U, S, S, U], export: [U, S, S, U], ...NO_CANONICAL, ...NO_STORAGE,
   },
   [CANONICAL]: {
     compile: [U, U, U, U], fit: [U, U, U, U], predict: [S, S, S, S], import: [U, U, U, U], export: [U, U, U, U],
@@ -106,8 +106,8 @@ const EXPECTED_STATUS = {
     read: [S, S, S, S], write: [S, S, S, S], update: [S, S, S, S],
   },
   [ONNX_LINEAR]: {
-    compile: [U, U, U, U], fit: [U, U, U, U], predict: [S, S, U, U], import: [U, U, U, U], export: [U, U, U, U],
-    ...NO_CANONICAL, ...NO_STORAGE, inspect: [S, S, S, U], write: [S, S, S, U],
+    compile: [U, U, U, U], fit: [U, U, U, U], predict: [U, S, U, U], import: [U, U, U, U], export: [U, U, U, U],
+    ...NO_CANONICAL, ...NO_STORAGE, inspect: [U, S, S, U], write: [S, S, S, U],
   },
 };
 const EXPECTED_WASM_SYMBOLS = {

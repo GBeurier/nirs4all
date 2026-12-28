@@ -104,6 +104,28 @@ fn collect_classes(value: &Value, output: &mut Vec<String>) {
 mod tests {
     use super::*;
     #[test]
+    fn portable_source_keeps_comments_and_root_controls() {
+        let steps = serde_json::json!([
+            {"_comment": "Keep this position"},
+            {"class": "n4m.SNV", "params": {"with_std": false, "ddof": 3}},
+            {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"scale": false, "n_components": 5}},
+             "param": "n_components", "_range_": [1, 3, 1]}
+        ]);
+        let recipe = serde_json::json!({
+            "steps": steps, "target": {"name": "response", "grain": "sample"},
+            "selection": {"metric": "rmse"}, "provenance": {"source": "example.v1.2"}
+        });
+        for original in [&steps, &recipe] {
+            let (source, view) = read(&original.to_string(), |_| Ok(())).unwrap();
+            assert_eq!(&source, original);
+            assert_eq!(
+                view["pipeline"].as_array().unwrap(),
+                &steps.as_array().unwrap()[1..]
+            );
+        }
+    }
+
+    #[test]
     fn portable_documents() {
         let read = |s: &str| read(s, |_| Ok(()));
         for seed in ["false", "-1", r#""7""#, "1.5"] {

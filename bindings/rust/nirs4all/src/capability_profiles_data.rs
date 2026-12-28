@@ -53,8 +53,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
       ],
       "runtime_requirements": {
         "python": [
-          "Methods native library (methods_library_path argument or N4M_LIBRARY_PATH)",
-          "nirs4all-core-archive CLI (cli argument or NIRS4ALL_CORE_CLI)"
+          "Methods native library (N4M_LIBRARY_PATH)",
+          "nirs4all-core native extension (nirs4all_core._native)"
         ],
         "javascript_wasm": [
           "The Core program (NIRS4ALL_CORE_CLI) and the Methods native library (N4M_LIBRARY_PATH) in Node.js; matching Core and Methods WASM builds in a browser"
@@ -104,8 +104,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "run_pipeline",
-                "source": "bindings/python/src/nirs4all_core/_native_pipeline.py"
+                "symbol": "run",
+                "source": "../nirs4all/nirs4all/__init__.py"
               }
             ]
           },
@@ -142,8 +142,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "NativePipeline.predict",
-                "source": "bindings/python/src/nirs4all_core/_native_pipeline.py"
+                "symbol": "predict",
+                "source": "../nirs4all/nirs4all/__init__.py"
               }
             ]
           },
@@ -180,8 +180,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "NativePipeline.load",
-                "source": "bindings/python/src/nirs4all_core/_native_pipeline.py"
+                "symbol": "load_model",
+                "source": "../nirs4all/nirs4all/__init__.py"
               }
             ]
           },
@@ -213,8 +213,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "NativePipeline.export",
-                "source": "bindings/python/src/nirs4all_core/_native_pipeline.py"
+                "symbol": "export",
+                "source": "../nirs4all/nirs4all/__init__.py"
               }
             ]
           },
@@ -389,8 +389,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
       ],
       "runtime_requirements": {
         "python": [
-          "Methods native library (methods_library_path argument or N4M_LIBRARY_PATH)",
-          "nirs4all-core-archive CLI (cli argument or NIRS4ALL_CORE_CLI)"
+          "Methods native library (N4M_LIBRARY_PATH)",
+          "nirs4all-core native extension (nirs4all_core._native)"
         ],
         "javascript_wasm": [
           "The Core program (NIRS4ALL_CORE_CLI) and the Methods native library (N4M_LIBRARY_PATH) in Node.js; matching Core and Methods WASM builds in a browser"
@@ -435,8 +435,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "calibrate_pipeline",
-                "source": "bindings/python/src/nirs4all_core/_conformal.py"
+                "symbol": "calibrate",
+                "source": "../nirs4all/nirs4all/__init__.py"
               }
             ]
           },
@@ -473,8 +473,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "predict_intervals",
-                "source": "bindings/python/src/nirs4all_core/_conformal.py"
+                "symbol": "predict_calibrated",
+                "source": "../nirs4all/nirs4all/__init__.py"
               }
             ]
           },
@@ -512,7 +512,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "entrypoints": [
               {
                 "symbol": "apply_calibration",
-                "source": "bindings/python/src/nirs4all_core/_conformal.py"
+                "source": "../nirs4all/nirs4all/__init__.py"
               }
             ]
           },
@@ -544,8 +544,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "calibrate_pipeline",
-                "source": "bindings/python/src/nirs4all_core/_conformal.py"
+                "symbol": "calibrate",
+                "source": "../nirs4all/nirs4all/__init__.py"
               }
             ]
           },
@@ -720,7 +720,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
       "runtime_requirements": {
         "python": [
           "nirs4all-core native extension (nirs4all_core._native); no CLI",
-          "Methods native library path and SHA-256 (methods_library_path, methods_library_sha256) for predict; reading and writing need neither"
+          "Methods native library path and SHA-256 (methods_library_path, methods_library_sha256) for predict"
         ],
         "javascript_wasm": [
           "Matching Core and Methods WASM builds loaded in the browser; no native library path and no CLI"
@@ -814,17 +814,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
         },
         "import": {
           "python": {
-            "status": "supported",
-            "entrypoints": [
-              {
-                "symbol": "open_native_package",
-                "source": "bindings/python/src/nirs4all_core/_archive.py"
-              },
-              {
-                "symbol": "read_archive_v2_payloads",
-                "source": "bindings/python/src/nirs4all_core/_archive.py"
-              }
-            ]
+            "status": "unsupported",
+            "reason": "Python does not import standalone Methods packages"
           },
           "javascript_wasm": {
             "status": "supported",
@@ -851,17 +842,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
         },
         "export": {
           "python": {
-            "status": "supported",
-            "entrypoints": [
-              {
-                "symbol": "write_native_predictor_package",
-                "source": "bindings/python/src/nirs4all_core/_archive.py"
-              },
-              {
-                "symbol": "write_native_refit_package",
-                "source": "bindings/python/src/nirs4all_core/_archive.py"
-              }
-            ]
+            "status": "unsupported",
+            "reason": "Python does not write standalone Methods packages"
           },
           "javascript_wasm": {
             "status": "supported",
@@ -1040,7 +1022,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
       "runtime_requirements": {
         "python": [
           "nirs4all-core native extension (nirs4all_core._native); no CLI",
-          "Methods native library path and SHA-256 (methods_library_path, methods_library_sha256) for produce, predict and retrain; inspect needs neither"
+          "Methods native library path and SHA-256 (methods_library, methods_library_sha256) for produce, predict and retrain; inspect needs neither"
         ],
         "javascript_wasm": [
           "Matching Core, DAG-ML, Methods and IO WASM builds with the Methods WASM manifest of the same cohort and the DAG-ML estimator controller; no native library path and no CLI",
@@ -1109,8 +1091,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "predict_n4a_native",
-                "source": "bindings/python/src/nirs4all_core/_n4a.py"
+                "symbol": "command",
+                "source": "../nirs4all/nirs4all/__init__.py"
               }
             ]
           },
@@ -1183,8 +1165,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "produce_n4a_native",
-                "source": "bindings/python/src/nirs4all_core/_n4a.py"
+                "symbol": "command",
+                "source": "../nirs4all/nirs4all/__init__.py"
               }
             ]
           },
@@ -1221,8 +1203,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "inspect_n4a_bytes",
-                "source": "bindings/python/src/nirs4all_core/_n4a.py"
+                "symbol": "inspect_n4a",
+                "source": "../nirs4all/nirs4all/__init__.py"
               }
             ]
           },
@@ -1282,8 +1264,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "retrain_n4a_native",
-                "source": "bindings/python/src/nirs4all_core/_n4a.py"
+                "symbol": "command",
+                "source": "../nirs4all/nirs4all/__init__.py"
               }
             ]
           },
@@ -1528,8 +1510,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "open_n4a_container",
-                "source": "bindings/python/src/nirs4all_core/_n4a.py"
+                "symbol": "command",
+                "source": "../nirs4all/nirs4all/__init__.py"
               }
             ]
           },
@@ -1602,8 +1584,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "N4aContainer.member",
-                "source": "bindings/python/src/nirs4all_core/_n4a.py"
+                "symbol": "command",
+                "source": "../nirs4all/nirs4all/__init__.py"
               }
             ]
           },
@@ -1640,8 +1622,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "write_n4a_container",
-                "source": "bindings/python/src/nirs4all_core/_n4a.py"
+                "symbol": "command",
+                "source": "../nirs4all/nirs4all/__init__.py"
               }
             ]
           },
@@ -1678,8 +1660,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "write_n4a_container",
-                "source": "bindings/python/src/nirs4all_core/_n4a.py"
+                "symbol": "command",
+                "source": "../nirs4all/nirs4all/__init__.py"
               }
             ]
           },
@@ -1738,7 +1720,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
       "runtime_requirements": {
         "python": [
           "nirs4all-core native extension (nirs4all_core._native); no CLI and no Methods library",
-          "NumPy and a caller-supplied onnxruntime module (ort argument) with CPUExecutionProvider for predict; write and inspect need neither"
+          "scikit-learn and skl2onnx for export"
         ],
         "javascript_wasm": [
           "The Core WASM bridge only, with no Methods, DAG-ML or IO WASM builds, no native library path and no CLI",
@@ -1795,13 +1777,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
         },
         "predict": {
           "python": {
-            "status": "supported",
-            "entrypoints": [
-              {
-                "symbol": "predict_onnx_linear",
-                "source": "bindings/python/src/nirs4all_core/_onnx_linear.py"
-              }
-            ]
+            "status": "unsupported",
+            "reason": "Python exports fitted estimators only"
           },
           "javascript_wasm": {
             "status": "supported",
@@ -1877,13 +1854,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
         },
         "inspect": {
           "python": {
-            "status": "supported",
-            "entrypoints": [
-              {
-                "symbol": "inspect_onnx_linear",
-                "source": "bindings/python/src/nirs4all_core/_onnx_linear.py"
-              }
-            ]
+            "status": "unsupported",
+            "reason": "Python exports fitted estimators only"
           },
           "javascript_wasm": {
             "status": "supported",
@@ -1967,8 +1939,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "write_onnx_linear",
-                "source": "bindings/python/src/nirs4all_core/_onnx_linear.py"
+                "symbol": "export_onnx_linear",
+                "source": "../nirs4all/nirs4all/__init__.py"
               }
             ]
           },
@@ -2017,7 +1989,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
       "limits": [
         "Not general ONNX support. DAG-ML admits one closed graph shape: a single ai.onnx.ml LinearRegressor, optionally preceded by one Scaler, with one float32 input and one float32 output. Any other graph, operator, field or encoding is refused.",
         "write packs an existing admitted graph with caller-declared feature names, target names, input representation and output representation. inspect verifies the archive and graph without loading an execution runtime. Predictions retain the declared output scale.",
-        "predict returns point values for one finite dense float32 matrix. Core checks the feature order, input representation, sample labels and the full output shape; the caller supplies the runtime. Python runs ONNX Runtime with CPUExecutionProvider only and JavaScript runs onnxruntime-web with the wasm provider only, with no provider fallback.",
+        "predict returns point values for one finite dense float32 matrix. Core checks the feature order, input representation, sample labels and the full output shape; the caller supplies the runtime. Python exports fitted linear estimators. JavaScript runs onnxruntime-web with the wasm provider only, with no provider fallback.",
         "Rust declares write and inspect only, behind the onnx-linear Cargo feature. It bundles no ONNX runtime; execution of a prepared plan is owned by the caller and is not claimed.",
         "The receipt labels a host-reported output. It does not attest the runtime, authenticate the publisher or prove execution.",
         "The archive is admitted by its own Core owner check, separate from native-n4a-canonical; neither admission grants the other. Reading its members as opaque bytes belongs to n4a-container and grants no prediction.",
