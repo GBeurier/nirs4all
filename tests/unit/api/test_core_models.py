@@ -202,6 +202,6 @@ def test_shap_predicts_with_the_name_of_the_row_it_explains():
     rows = {"X": X[:, :2], "y": Y, "sample_ids": [f"lot{i}" for i in range(len(X))]}
     run = nirs4all.run([KFold(3), Named()], rows, save_artifacts=False)
     data = {"X": X[:3, :2], "sample_ids": rows["sample_ids"][:3]}
-    result = nirs4all.explain(run, data, engine="shap", explainer_type="exact", sample_indices=[1])
+    result = nirs4all.explain(run, data, engine="shap", method="exact", sample_indices=[1])
     expected = Ridge().fit(rows["X"], Y).predict(X[1:2, :2])
     np.testing.assert_allclose(result.base_value + result.values.sum(axis=1), expected)

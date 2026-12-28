@@ -104,7 +104,7 @@ def test_calibration_and_robustness_exclude_training_copies():
     data = SpectroDataset("leaves")
     data.add_samples(x)
     data.add_targets(y)
-    data.augment_samples(x[8:] + 100, "raw", "shift", {"sample": [8, 9]})
+    data.augment_samples(x[8:] + 100, "shift", {"sample": [8, 9]})
     with pytest.warns(UserWarning, match="2 copies"):
         calibration = nirs4all.calibrate(model, data, coverages=0.8, training_ids=[])
     assert calibration["calibrators"][0]["[]"]["radii"][0]["value"] == pytest.approx(0)

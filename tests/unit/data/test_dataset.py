@@ -357,7 +357,7 @@ def test_added_rows_and_copies_follow_the_first_bands():
     data = SpectroDataset()
     data.add_samples([[1, 11]], wavelengths=[1000, 1010], unit="nm")
     data.add_samples([[12, 2]], wavelengths=[1010, 1000], unit="nm")
-    data.augment_samples(pd.DataFrame([[13, 3]], columns=[1010, 1000]), "raw", "noise", {"sample": 0})
+    data.augment_samples(pd.DataFrame([[13, 3]], columns=[1010, 1000]), "noise", {"sample": 0})
     np.testing.assert_array_equal(data.x(), [[1, 11], [2, 12], [3, 13]])
 
 
