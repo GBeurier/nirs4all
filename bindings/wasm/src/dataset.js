@@ -116,7 +116,7 @@ export class Dataset {
 
 const NAMES = ['sample_ids', 'metadata', 'groups', 'repetition', 'independent_unit_ids', 'partition', 'wavelengths', 'unit', 'feature_names', 'target_names',
   'task_type', 'folds', 'aggregate', 'operands', 'target', 'name'];
-const HELD = ['sample_ids', 'metadata', 'groups', 'independent_unit_ids', 'partition', 'target', 'wavelengths', 'feature_names', 'target_names'];
+const HELD = ['sample_ids', 'metadata', 'groups', 'independent_unit_ids', 'partition', 'target', 'wavelengths', 'unit', 'feature_names', 'target_names'];
 const BESIDE = ['folds', 'operands', 'aggregate', 'repetition', 'row_numbers'];
 // The arguments of `dataset` in one object.
 const inOneObject = (value) => Boolean(value) && !(value instanceof Dataset) && !isList(value) && value.X !== undefined;
@@ -164,7 +164,7 @@ export async function dataset(X, y, options) {
       tables.push({ name: X[key], ...targetRows(table, key) });
     }
   }
-  const input = files(X), { matrices, ...sources } = input ? { wavelengths: o.wavelengths, feature_names: o.feature_names } : sourcesOf(X, o);
+  const input = files(X), { matrices, ...sources } = input ? { wavelengths: o.wavelengths, unit: o.unit, feature_names: o.feature_names } : sourcesOf(X, o);
   if (input) needsNode('the files of a dataset');
   const rows = {
     name: o.name ?? (input ? undefined : 'dataset'), ...sources, sample_ids: o.sample_ids, ...targets(y, o),

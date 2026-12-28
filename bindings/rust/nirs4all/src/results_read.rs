@@ -70,6 +70,13 @@ pub(crate) struct Filters {
 }
 
 impl Filters {
+    /// The row that joins the scans of `fold0` is named `fold0_agg`.
+    fn of_joined_scans(&mut self) {
+        if let Some(fold) = self.fold_id.as_mut().filter(|fold| !fold.ends_with("_agg")) {
+            fold.push_str("_agg");
+        }
+    }
+
     pub(crate) fn matches(&self, view: &NativeResultsView, row: &NativePredictionRow) -> bool {
         let same = |wanted: &Option<String>, value: &String| {
             wanted.as_ref().is_none_or(|wanted| wanted == value)
@@ -178,6 +185,9 @@ enum Request {
     Validate,
 }
 
+/// The column of the declared repetitions, in a run whose `aggregate` names another one.
+pub(crate) const REPETITION: &str = "repetition";
+
 /// One prediction for the rows of each sample, made from the stored predictions.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Repetition {
@@ -232,7 +242,8 @@ impl Repetition {
         rows: &[NativePredictionRow],
     ) -> Result<AggregationUnits, String> {
         let invalid = |reason: &str| format!("`by_repetition`: {reason}");
-        let samples = &view.manifest["run"]["samples"];
+        let run = &view.manifest["run"];
+        let samples = &run["samples"];
         let declared = view
             .predictions
             .iter()
@@ -241,6 +252,7 @@ impl Repetition {
         let column = self
             .by_repetition
             .as_str()
+            .or(run[REPETITION].as_str())
             .or(of_run.map(|by| by.by.as_str()));
         let (by, cells) = match column {
             Some(column) => (column, &samples["metadata"][column]),
@@ -382,11 +394,14 @@ impl ResultsReader {
         let request = Request::deserialize(request);
         match request.map_err(|e| format!("results request: {e}"))? {
             Request::Query {
-                filters,
+                mut filters,
                 arrays,
                 repetition,
             } => {
                 let made = repetition.views(views)?;
+                if made.is_some() {
+                    filters.of_joined_scans();
+                }
                 let views = made.as_ref().unwrap_or(views);
                 let rows = views.iter().flat_map(|view| {
                     let rows = view.predictions.iter().map(move |row| (view, row));
@@ -397,6 +412,9 @@ impl ResultsReader {
             Request::Top(mut ranking) => {
                 let made = ranking.repetition.views(views)?;
                 ranking.aggregated |= made.is_some();
+                if ranking.aggregated {
+                    ranking.filters.of_joined_scans();
+                }
                 let mut rows = top(made.as_ref().unwrap_or(views), &ranking)?;
                 // A row without a score, as the R2 of a fold with one sample, has no rank.
                 rows.retain(|row| !row["rank_score"].is_null());

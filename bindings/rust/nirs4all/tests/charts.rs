@@ -796,12 +796,12 @@ fn each_chart_shows_the_models_of_its_task_with_the_metric_of_the_task() {
     assert_eq!(shown("top_models", &rows), ["ridge | rmse 0.2500 [val]"]);
     assert_eq!(
         shown("confusion_matrix", &rows),
-        ["logistic | rmse 0.2500 [val]"]
+        ["logistic | rmse 0.2500 [val] | 0"]
     );
     let own = &rows[1..];
     assert_eq!(
         shown("confusion_matrix", own),
-        ["logistic | balanced_accuracy 0.7500 [val]"]
+        ["logistic | balanced_accuracy 0.7500 [val] | 0"]
     );
 }
 

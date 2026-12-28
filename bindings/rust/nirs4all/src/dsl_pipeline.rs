@@ -31,6 +31,7 @@ use super::dsl_rows::{
 };
 use super::dsl_series::{has_series, summarized};
 use super::dsl_sources::{paired_sources, Features, LACKED, REFERENCE};
+use crate::results_read::REPETITION;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -2009,6 +2010,10 @@ fn fit_dsl_fields(
     }
     if let Some(units) = &units {
         results.aggregate(units).map_err(|e| e.to_string())?;
+        let repetition = input.repetition.as_ref();
+        if let Some(repetition) = repetition.filter(|column| **column != units.by) {
+            results.manifest["run"][REPETITION] = json!(repetition);
+        }
     }
     let mut config = read;
     config["pipeline"] = json!(input.pipeline);

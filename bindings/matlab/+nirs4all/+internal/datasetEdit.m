@@ -5,9 +5,10 @@ if nargin >= 4
     [options.sources, more] = nirs4all.internal.datasetSources(X);
     if nargin >= 5
         if ~isempty(bands.wavelengths)
-            options.wavelengths = bands.wavelengths; options.unit = bands.unit;
+            options.wavelengths = bands.wavelengths;
             if isnumeric(options.wavelengths), options.wavelengths = num2cell(options.wavelengths); end
         end
+        if ~isempty(bands.unit), options.unit = bands.unit; end
         if ~isempty(bands.feature_names), options.feature_names = bands.feature_names; end
     end
     options.shapes = cellfun(@size, more, 'UniformOutput', false);

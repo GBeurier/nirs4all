@@ -2,6 +2,11 @@
 
 ## [0.11.0] - Unreleased
 
+- `exclude` works before a stack that reads predictions and columns. The run was refused as soon as the filter removed a row.
+- `by_repetition: true` joins the scans of the declared `repetition` when `aggregate` names another column, and `fold_id: "fold0"`
+  finds the joined row of this fold.
+- Python reads a named step that holds a `MetaModel`, a `RaggedSeriesEncoder` or a residual model.
+- The confusion matrix of a run without test rows counts the validation predictions of every fold. A matrix of one fold names it in its title. `dataset` and `add_samples` take `unit` for named columns too, and read the unit that the names write.
 - `explain` checks figures before computing predictions. R, Octave and JavaScript can request chart descriptions with shared or per-figure settings.
 - A calibration of named classes warns when new probabilities have no names. Measurements without names follow the order of the predictions beside them, also when these show numbers.
 - `compare_preprocessings` computes `cka` and the explained variance on the kept components, and a pair of datasets keeps the order of the raw spectra.

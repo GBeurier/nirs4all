@@ -40,10 +40,20 @@ impl SharedState {
                 "has other rows than the predictions that it reads",
             ));
         }
+        // A row that `exclude` removed in this fit trains no model of the stack.
+        let store = self.features.lock();
+        let store = store.map_err(|_| lock_poisoned("feature store"))?;
+        let scope = store.get(&FeatureScope::from_task(task));
+        let removed = scope.iter().flat_map(|scope| &scope.removed);
+        let removed =
+            removed.filter(|((phase, fold, _), _)| (phase, fold) == (&task.phase, &task.fold_id));
+        let removed = removed.flat_map(|(_, rows)| rows).cloned();
+        let removed = removed.collect::<BTreeSet<_>>();
+        drop(store);
         // At its port `x`, the features that DAG-ML gives beside the predictions.
         let keeps_features = crate::methods::residual::feature_port(task) == "x";
         let table = |view: (_, Option<&NumericView>)| {
-            let predicted = table(task, view)?;
+            let predicted = table(task, view, &removed)?;
             Ok::<_, DagMlError>(match view.1 {
                 Some(rows) if keeps_features => predicted.map(|table| beside(rows, table)),
                 _ => predicted,
@@ -54,17 +64,8 @@ impl SharedState {
         else {
             return Err(invalid(task, "has no rows"));
         };
-        // A row that `exclude` removed in this fit trains no model of the stack.
-        let store = self.features.lock();
-        let store = store.map_err(|_| lock_poisoned("feature store"))?;
-        let scope = store.get(&FeatureScope::from_task(task));
-        let removed = scope.iter().flat_map(|scope| &scope.removed);
-        let removed =
-            removed.filter(|((phase, fold, _), _)| (phase, fold) == (&task.phase, &task.fold_id));
-        let removed = removed.flat_map(|(_, rows)| rows).collect::<BTreeSet<_>>();
         let keep = fit.sample_ids.iter().map(|id| !removed.contains(id));
         fit = keep_rows(&fit, &keep.collect::<Vec<_>>());
-        drop(store);
         Ok(Arc::new(FeatureSet {
             layout: dataset.layout.host_output(false)?,
             fit,
@@ -145,10 +146,12 @@ pub(super) fn refuse_undelivered(task: &NodeTask) -> Result<()> {
 
 /// The predictions of one delivery, one column for each branch model in the order of the
 /// task, and one more for a model whose source lacks samples: 1 for those that it has. The names
-/// of the rows join them to the targets, never their positions.
+/// of the rows join them to the targets, never their positions. The features beside the
+/// predictions may already lack the rows in `removed`.
 fn table(
     task: &NodeTask,
     (delivery, rows): (StackingDelivery, Option<&NumericView>),
+    removed: &BTreeSet<SampleId>,
 ) -> Result<Option<NumericView>> {
     let Some(rows) = rows else {
         return Ok(None);
@@ -186,7 +189,11 @@ fn table(
     };
     let values = rows.sample_ids.iter().map(row_values);
     let values = values.collect::<Option<Vec<_>>>();
-    let values = values.filter(|values| values.len() == first.len());
+    let given = rows.sample_ids.iter().collect::<BTreeSet<_>>();
+    let complete = first
+        .keys()
+        .all(|id| given.contains(id) || removed.contains(id));
+    let values = values.filter(|_| complete);
     let values = values.ok_or_else(|| {
         let detail = "reads predictions of other rows than those of the dataset";
         invalid(task, detail)
@@ -270,7 +277,11 @@ mod tests {
             y_validity_masks: None,
             target_names: vec!["class".into()],
         };
-        let read = table(&task, (StackingDelivery::Outer, Some(&rows)));
+        let read = table(
+            &task,
+            (StackingDelivery::Outer, Some(&rows)),
+            &BTreeSet::new(),
+        );
         read.unwrap().unwrap().x.values
     }
 

@@ -89,9 +89,12 @@ def _warn_of_two_models(steps: list[Any]) -> None:
             return
 
 
+_WRAPPERS = ("step", "preprocessing")
+
+
 def _writer(step: Any) -> Any:
     """The operator of a step that stands for several steps, or None."""
-    operator = step.get("model", step.get("residual")) if isinstance(step, Mapping) else step
+    operator = next((step[key] for key in ("model", "residual", *_WRAPPERS) if key in step), None) if isinstance(step, Mapping) else step
     return operator if hasattr(operator, "recipe_steps") and not isinstance(operator, type) else None
 
 
@@ -110,7 +113,7 @@ def _expanded(value: Any, before: list[Any] | None = None) -> list[Any]:
             steps, alternatives = choice_steps(steps, written)
             steps.append({**generator, "_or_": alternatives})
         elif (operator := _writer(step)) is not None:
-            steps = operator.recipe_steps(steps, step if isinstance(step, Mapping) else {})
+            steps = operator.recipe_steps(steps, {key: part for key, part in step.items() if key not in _WRAPPERS} if isinstance(step, Mapping) else {})
         else:
             steps.append(step)
     return steps

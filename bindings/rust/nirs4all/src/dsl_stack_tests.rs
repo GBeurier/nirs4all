@@ -89,9 +89,6 @@ fn assert_rows(left: &[f64], right: &[f64]) {
     }
 }
 
-/// The values of scikit-learn alone. A final model that learns from rows which its
-/// branches trained on gives 0.250483611087, and a refit on two inner folds gives
-/// 1.171262687 for the first test row.
 /// No model of a regression has a metric of classes, the first models of a stack included.
 fn only_quantities(record: &Value) {
     let reports = record["results"]["score_set"]["reports"].as_array();
@@ -103,6 +100,9 @@ fn only_quantities(record: &Value) {
     }
 }
 
+/// The values of scikit-learn alone. A final model that learns from rows which its
+/// branches trained on gives 0.250483611087, and a refit on two inner folds gives
+/// 1.171262687 for the first test row.
 #[test]
 fn a_stack_gives_the_values_of_scikit_learn() {
     if !crate::methods::test_runtime::available() {
@@ -469,6 +469,48 @@ fn the_final_model_leaves_out_the_rows_marked_in_its_own_fit() {
         let chosen = filtered(json!({"_or_": choice}));
         assert_eq!(held_out(&chosen), held_out(&best));
         assert_eq!(new_rows(&chosen, &data), new_rows(&best, &data));
+    }
+}
+
+/// The filter comes before a stack in a branch, and before a branch that gives its columns:
+/// the values of the same recipes by hand with scikit-learn. A step that marks no row, or that
+/// only tags, changes nothing. Without the filter, the errors are 0.233158756318 and 0.314829520632.
+#[test]
+fn a_filter_before_the_branches_serves_every_stack_and_its_columns() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = spectra();
+    let mut inner = stack(ridge(0.5));
+    inner[0]["branch"] = json!({"snv": [{"class": SNV}, pls(1)], "msc": [{"class": MSC}, pls(2)]});
+    let nested = json!([{"branch": {"both": inner, "msc": [{"class": MSC}, pls(2)]}},
+        {"merge": "predictions"}, ridge(0.5)]);
+    let mixed = json!([{"branch": {"snv": [{"class": SNV}, pls(3)], "msc": [{"class": MSC}]}},
+        {"merge": {"predictions": ["snv"], "features": ["msc"]}}, ridge(0.5)]);
+    let filter = |threshold: f64| {
+        json!({"class": "n4m:filters.y_outlier",
+            "params": {"method": "zscore", "threshold": threshold}})
+    };
+    let nested_rows = [0.953005837, 0.273637063, 0.456803735, 0.915603601];
+    let mixed_rows = [1.017588341, 0.299380551, 0.483303118, 0.953239693];
+    for (dsl, score, rows, all) in [
+        (nested, 0.347530274754, nested_rows, 0.233158756318),
+        (mixed, 0.501883800831, mixed_rows, 0.314829520632),
+    ] {
+        let after = |step: Value| {
+            let mut dsl = dsl.clone();
+            dsl.as_array_mut().unwrap().insert(0, step);
+            run(dsl, &data).unwrap()
+        };
+        let record = after(json!({"exclude": filter(1.6)}));
+        assert_near(error(&held_out(&record), &data), score);
+        assert_rows(&new_rows(&record, &data), &rows);
+        for step in [
+            json!({"exclude": filter(99.0)}),
+            json!({"tag": {"far": filter(1.6)}}),
+        ] {
+            assert_near(error(&held_out(&after(step)), &data), all);
+        }
     }
 }
 

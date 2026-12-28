@@ -477,7 +477,7 @@ impl Results {
         let best = self.best(
             o,
             &shown,
-            &["refit", "cv", "average"],
+            &["refit", "average", "cv"],
             true,
             o.k.unwrap_or(5),
         )?;
@@ -523,8 +523,13 @@ impl Results {
                 .iter()
                 .map(|row| row.iter().map(i32::to_string).collect())
                 .collect();
+            let (partition, fold) = place_of(row);
+            let mut title = self.title(row, &best, &[partition], &self.metric(o));
+            if in_scope("cv", fold, false)? {
+                title += &format!(" | {fold}");
+            }
             panels.push(Panel {
-                title: self.title(row, &best, &[place_of(row).0], &self.metric(o)),
+                title,
                 x: axis("Predicted label", Some(names.clone())),
                 y: Axis {
                     reversed: true,

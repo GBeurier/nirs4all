@@ -29,7 +29,8 @@ function data = dataset(X, y, varargin)
 %                   unit count once in the scores
 %     partition     'train' (by default), 'val' or 'test', for all rows or a cell with one for each; or a
 %                   struct with the numbers of the rows of each partition, as struct('train', 1:20, 'test', 21:30)
-%     wavelengths   the position of each column, and unit, 'nm' (by default) or 'cm-1'
+%     wavelengths   the position of each column; unit, 'nm' or 'cm-1', is theirs or that of the names of the
+%                   columns. By default the unit that the names write, or 'nm'
 %     feature_names  the names of the columns, in place of wavelengths; target_names those of the targets
 %     task_type      'regression' or 'classification', when the type of y does not say it
 %     folds         your folds: structs with fold_id, train_sample_ids and validation_sample_ids
@@ -45,12 +46,12 @@ held = isstruct(X) && isscalar(X) && isfield(X, 'kind') && strcmp(X.kind, 'datas
 if held && nargin == 1, data = X; return; end
 if nargin < 2, y = []; end
 o = nirs4all.internal.options(struct('sample_ids', {{}}, 'metadata', [], 'groups', [], 'repetition', '', 'independent_unit_ids', '', 'partition', '', ...
-    'wavelengths', [], 'unit', 'nm', 'feature_names', {{}}, 'target_names', {{}}, 'task_type', '', 'folds', [], ...
+    'wavelengths', [], 'unit', '', 'feature_names', {{}}, 'target_names', {{}}, 'task_type', '', 'folds', [], ...
     'aggregate', [], 'operands', [], 'target', '', 'name', ''), varargin);
 text = known(X); some = @nirs4all.internal.optional; quoted = @jsonencode;
 beside = struct('folds', nirs4all.internal.datasetFolds(o.folds), 'operands', some(o.operands), 'aggregate', some(o.aggregate), 'repetition', some(o.repetition, quoted), 'row_numbers', '');
 if held || ~isempty(text)
-    if ~all(cellfun(@isempty, {y, o.sample_ids, o.metadata, o.groups, o.independent_unit_ids, o.partition, o.target, o.wavelengths, o.feature_names, o.target_names}))
+    if ~all(cellfun(@isempty, {y, o.sample_ids, o.metadata, o.groups, o.independent_unit_ids, o.partition, o.target, o.wavelengths, o.unit, o.feature_names, o.target_names}))
         error('nirs4all:Argument', 'This dataset already holds its target, its names, its partitions and its metadata');
     end
     if ~held, data = struct('kind', 'dataset', 'record', text, 'beside', beside); return; end
@@ -81,10 +82,9 @@ end
 single_ = ''; if isa(y, 'single'), single_ = '"float32"'; end
 metadata = ''; if ~isempty(o.metadata), metadata = nirs4all.internal.metadataText(o.metadata); end
 groups = ''; if (ischar(o.groups) && size(o.groups, 1) == 1) || (isstring(o.groups) && isscalar(o.groups)), groups = jsonencode(o.groups); elseif ~isempty(o.groups), groups = nirs4all.internal.list(o.groups); end
-unit = ''; if ~isempty(o.wavelengths), unit = o.unit; end
 rows = nirs4all.internal.object('name', some(o.name, quoted), 'sources', sources, 'sample_ids', some(o.sample_ids, @(ids) nirs4all.internal.nameList(ids, 'sample_ids')), ...
     'wavelengths', some(o.wavelengths, @nirs4all.internal.list), 'feature_names', some(o.feature_names, @nirs4all.internal.list), ...
-    'unit', some(unit, quoted), 'targets', columns, 'target_dtype', single_, 'target_names', names, 'task_type', some(o.task_type, quoted), 'metadata', metadata, 'groups', groups, 'repetition', beside.repetition, ...
+    'unit', some(o.unit, quoted), 'targets', columns, 'target_dtype', single_, 'target_names', names, 'task_type', some(o.task_type, quoted), 'metadata', metadata, 'groups', groups, 'repetition', beside.repetition, ...
     'independent_unit_ids', some(o.independent_unit_ids, quoted), 'partitions', some(o.partition, @partitions), 'folds', beside.folds, 'aggregate', beside.aggregate);
 data = nirs4all.internal.readDataset(rows, matrices, beside, input, some(o.target, quoted), tables);
 end

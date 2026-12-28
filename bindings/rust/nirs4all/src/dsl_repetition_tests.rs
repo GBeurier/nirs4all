@@ -243,6 +243,28 @@ fn check_scores_by_leaf(rows: &[Value], unknown: usize) {
     assert_eq!(without.len(), unknown);
 }
 
+/// `aggregate` joins the pairs of leaves, and a question about the repetitions joins the leaves.
+#[test]
+fn the_declared_repetitions_stay_beside_another_aggregate() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = scanned(3);
+    let pairs = (0..36).map(|at| format!("p{}", at % 12 / 2));
+    data["dataset"]["metadata"]["pair"] = pairs.collect();
+    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"class": SNV}, ridge()]});
+    let mut record = json!({"dataset": data, "pipeline": recipe, "aggregate": {"column": "pair"}});
+    for (repetition, joined) in [(json!("leaf"), "leaf"), (Value::Null, "pair")] {
+        record["repetition"] = repetition;
+        let run = crate::pipeline_workflow::run(&record, "", &library(), "two-columns").unwrap();
+        for (by, column) in [(json!(true), joined), (json!("pair"), "pair")] {
+            let top = json!({"name": "top", "by_repetition": by});
+            let top = crate::results(&run["results"], &top).unwrap();
+            assert_eq!(top[0]["aggregation"]["by"], column);
+        }
+    }
+}
+
 /// The scans stay rows, and `aggregate` gives the scores of the samples beside theirs.
 #[test]
 fn the_scores_by_sample_stand_beside_those_by_row() {
@@ -319,6 +341,9 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
     assert!(nameless(finished(all).unwrap()) == expected);
     let asked = finished(json!({"name": "top", "by_repetition": "leaf", "repetition_method": "median", "scope": "refit"})).unwrap();
     assert_eq!(asked[0]["fold_id"], "final_agg");
+    // A fold has the same name with and without the join.
+    let fold = json!({"name": "top", "by_repetition": "leaf", "scope": "folds", "filters": {"fold_id": "fold0"}});
+    assert_eq!(finished(fold).unwrap()[0]["fold_id"], "fold0_agg");
     let error =
         finished(json!({"name":"top","scope":"refit","by_repetition":"nothing"})).unwrap_err();
     assert!(error.contains("nothing"), "{error}");
