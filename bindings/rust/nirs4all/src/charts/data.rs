@@ -296,9 +296,8 @@ impl Samples {
     }
 
     /// Where a run read the rows of the partition `val`: in its folds, or as its test rows.
-    pub fn place_validation(&mut self, result: &Value) {
-        let folds = items(&result["training_outcome"]["effective_plan"]["fold_set"]["folds"]);
-        let held = folds.iter();
+    pub fn place_validation(&mut self, folds: &Value) {
+        let held = items(folds).iter();
         let held: Vec<_> = held
             .flat_map(|fold| strings(&fold["validation_sample_ids"]))
             .collect();
@@ -342,12 +341,11 @@ impl Samples {
 
     /// The name and the training and validation rows of each fold: those of the run, or those of
     /// the dataset.
-    fn folds(&self, result: &Value) -> Vec<(String, [Vec<usize>; 2])> {
-        let run = &result["training_outcome"]["effective_plan"]["fold_set"]["folds"];
+    fn folds(&self, declared: &Value) -> Vec<(String, [Vec<usize>; 2])> {
         let mut folds: Vec<(String, [Vec<usize>; 2])> = Vec::new();
         let ids = self.ids.iter().enumerate();
         let at: BTreeMap<&str, usize> = ids.map(|(row, id)| (id.as_str(), row)).collect();
-        for fold in items(run) {
+        for fold in items(declared) {
             let sides = ["train_sample_ids", "validation_sample_ids"].map(|side| {
                 let ids = strings(&fold[side]);
                 ids.iter()
@@ -398,15 +396,15 @@ pub(super) fn spectra(tables: &[Table], partition: Option<&str>, highlight: bool
 }
 
 /// The spread of the spectra of each set of rows: from the smallest to the largest value, the
-/// quartiles and the mean. With the folds of `result`, each fold has its panel. The copies that an
+/// quartiles and the mean. With folds, each fold has its panel. The copies that an
 /// augmentation made are no measured spectra, so they have no part in it.
-pub(super) fn spectral_distribution(tables: &[Table], result: &Value) -> Result<Chart> {
+pub(super) fn spectral_distribution(tables: &[Table], folds: &Value) -> Result<Chart> {
     let mut panels = Vec::new();
     for (table, block) in blocks(tables)? {
         let samples = &table.samples;
         let part = |name: &str| (name.to_owned(), samples.rows(Some(name)));
         let mut sets = Vec::new();
-        let folds = samples.folds(result);
+        let folds = samples.folds(folds);
         for (at, (_, [train, validation])) in folds.into_iter().enumerate() {
             let sides = [("train".into(), train), ("validation".into(), validation)];
             sets.push((format!(", fold {}", at + 1), sides.to_vec()));
@@ -563,8 +561,8 @@ pub(super) fn exclusion(tables: &[Table]) -> Result<Chart> {
     Ok(figure("Rows removed by `exclude`".into(), columns, panels))
 }
 
-pub(super) fn folds(mut samples: Samples, result: &Value) -> Result<Chart> {
-    let mut folds = samples.folds(result);
+pub(super) fn folds(mut samples: Samples, folds: &Value) -> Result<Chart> {
+    let mut folds = samples.folds(folds);
     let mut test = samples.rows(Some("test"));
     if folds.is_empty() {
         let train = samples.rows(Some("train"));
@@ -636,8 +634,8 @@ fn stacks(samples: &Samples, label: &str, title: String, bars: Vec<(String, Vec<
 
 /// The targets of the training rows beside those of the validation or test rows. With `highlight`,
 /// the rows that the training leaves out stand above the training rows, in a colour of their own.
-pub(super) fn targets(mut samples: Samples, result: &Value, highlight: bool) -> Result<Chart> {
-    let mut folds = samples.folds(result);
+pub(super) fn targets(mut samples: Samples, folds: &Value, highlight: bool) -> Result<Chart> {
+    let mut folds = samples.folds(folds);
     let test = samples.rows(Some("test"));
     folds.push((String::new(), [samples.rows(Some("train")), test]));
     let whole = folds.clone();
@@ -655,15 +653,12 @@ pub(super) fn targets(mut samples: Samples, result: &Value, highlight: bool) -> 
         .map(|rows| samples.of(&rows));
     let mut parts: Vec<(String, &str)> = Vec::new();
     let mut sets: Vec<Vec<f64>> = Vec::new();
-    for (fold, (_, sides)) in folds.iter().enumerate().filter(|_| folds.len() > 1) {
+    for (fold, (_, sides)) in folds.iter().enumerate() {
         parts.push((
             format!("Fold {} - Val (n={})", fold + 1, sides[1].len()),
             "validation",
         ));
         sets.extend(sides.iter().map(|rows| samples.of(rows)));
-    }
-    if parts.is_empty() {
-        removed.clear();
     }
     if parts.is_empty() || !test.is_empty() {
         parts.push((format!("Test Partition (n={})", test.len()), "test"));

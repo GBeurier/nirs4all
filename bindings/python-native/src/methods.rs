@@ -283,6 +283,21 @@ fn run_numerical_procedure_json(py: Python<'_>, request: &str, library: &str) ->
 }
 
 #[pyfunction]
+fn dataset_signal_json(
+    py: Python<'_>,
+    info: &str,
+    matrix: &[u8],
+    library: &str,
+) -> PyResult<String> {
+    let info = parse_strict_value(info, "signal detector")?;
+    runtime_from_source(library.as_ref()).map_err(py_core_error)?;
+    let result = py
+        .detach(|| nirs4all::dataset_read::dataset_signal(&info, matrix))
+        .map_err(pyo3::exceptions::PyValueError::new_err)?;
+    serialize_json(&result)
+}
+
+#[pyfunction]
 fn run_procedure_json(
     py: Python<'_>,
     source: &str,
@@ -390,6 +405,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(predict_pipeline_json, module)?)?;
     module.add_function(wrap_pyfunction!(explain_pipeline_json, module)?)?;
     module.add_function(wrap_pyfunction!(transform_pipeline_json, module)?)?;
+    module.add_function(wrap_pyfunction!(dataset_signal_json, module)?)?;
     module.add_function(wrap_pyfunction!(run_procedure_json, module)?)?;
     module.add_function(wrap_pyfunction!(generated_sample_ids_json, module)?)?;
     module.add_function(wrap_pyfunction!(n4m_terminal_procedure_refs_json, module)?)?;

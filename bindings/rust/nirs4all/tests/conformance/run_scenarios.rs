@@ -678,6 +678,9 @@ impl Scenario<'_> {
                     Ok(read_dataset(json!({"rows":table.declared(), "matrices":[x]}))?.0)
                 };
                 match step["first"].as_str().unwrap() {
+                    "name" if name == "chart" => {
+                        args = json!({"chart": args["name"], "dataset": dataset()?})
+                    }
                     "datasets" => {
                         args["datasets"] = json!([dataset()?["dataset"]]);
                         flags["methods-library"] = json!(self.library);

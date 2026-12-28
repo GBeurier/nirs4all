@@ -12,7 +12,11 @@ for i = 1:2:numel(varargin)
 end
 if ischar(name)
     if nirs4all.internal.isPath(o.dataset), data = jsonencode(o.dataset);
-    else, data = nirs4all.internal.optional(o.dataset, @nirs4all.internal.datasetText); end
+    elseif isempty(o.dataset), data = '';
+    else
+        pairs = nirs4all.internal.members(o.dataset);
+        data = nirs4all.internal.object(pairs{:});
+    end
     shown = ''; if ~isempty(o.result), if ~isstruct(o.result), o.result = nirs4all.internal.asModel(o.result); end, shown = nirs4all.native_json(o.result); end
     request = nirs4all.internal.object('chart', jsonencode(name), 'options', nirs4all.internal.recipeText(rest), 'result', shown, 'dataset', data);
 else

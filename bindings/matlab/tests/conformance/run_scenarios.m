@@ -194,6 +194,7 @@ for item = cells(r.steps)
         args.prediction = nirs4all.predict(run, args.prediction);
     end
     inputs = struct2cell(args).';
+    if strcmp(step.call, 'chart'), inputs = [inputs {'dataset', data}]; end
     if strcmp(step.first, 'raw')
         keys = fieldnames(args);
         options = [keys(3:end) inputs(3:end).'].';

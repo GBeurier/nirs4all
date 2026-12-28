@@ -15,7 +15,7 @@ origin:
   #     p[v] = Ridge(alpha=1).fit(X[t], y[t]).predict(X[v])
   # root_mean_squared_error(y[:6], p)
 route: dataset-calls
-operations: [dataset, run, predict, scoring_targets, generate_variants, generate, compare_preprocessings]
+operations: [dataset, run, predict, scoring_targets, generate_variants, generate, compare_preprocessings, chart]
 recipe:
   dataset:
     X: [[0, 0], [1, 1], [2, 4], [3, 2], [4, 2], [5, 4]]
@@ -30,6 +30,16 @@ recipe:
       args: {values: [7, 9]}
     - call: declare
       args: {settings: {task_type: regression, signal_type: absorbance}}
+    # Elm is in neither side of the first fold.
+    - call: set_folds
+      args:
+        folds:
+          - {fold_id: fold0, train_sample_ids: [zed, ash], validation_sample_ids: [oak, fir, birch]}
+          - {fold_id: fold1, train_sample_ids: [oak, fir, birch], validation_sample_ids: [zed, ash, elm]}
+    - call: chart
+      args: {name: folds}
+      fields: [panels]
+      answer: split
     # Two rectangles offset by 4. Half the points coincide, the others are 4 apart. Then halve every coordinate or align the rectangles.
     - call: compare_preprocessings
       args:
@@ -119,6 +129,18 @@ expect:
   outcome: run
   spectra: [shifted, spectra, requested, comparison]
   answers:
+    split:
+      panels:
+        - title: ""
+          x: {label: "CV Folds (T=Train, V=Validation) + Test Partition", unit: null, categories: ["T0 (2)", "V0 (3)", "T1 (3)", "V1 (3)", "Test (2)"], limits: null, reversed: false}
+          y: {label: Number of Samples, unit: null, categories: null, limits: null, reversed: false}
+          color_scale: {label: y, palette: viridis, low: 1, high: 9}
+          series:
+            - {kind: bars, x: [0, 0], width: 0.9, base: [0, 1], height: [1, 1], color: {values: [1, 2]}, names: []}
+            - {kind: bars, x: [1, 1, 1], width: 0.9, base: [0, 1, 2], height: [1, 1, 1], color: {values: [4, 5, 7]}, names: []}
+            - {kind: bars, x: [2, 2, 2], width: 0.9, base: [0, 1, 2], height: [1, 1, 1], color: {values: [4, 5, 7]}, names: []}
+            - {kind: bars, x: [3, 3, 3], width: 0.9, base: [0, 1, 2], height: [1, 1, 1], color: {values: [1, 2, 4]}, names: []}
+            - {kind: bars, x: [4, 4], width: 0.9, base: [0, 1], height: [1, 1], color: {values: [7, 9]}, names: []}
     comparison:
       summary:
         - {preprocessing: aligned, centroid_improv_mean: 1, centroid_improv_std: null, spread_improv_mean: 1, spread_improv_std: null, centroid_dist_pp: 0, spread_dist_pp: 0}

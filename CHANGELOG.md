@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+- `chart` draws `spectral`, `beeswarm` and `waterfall` from explanations with input rows. Dataset charts keep the exact training and validation rows, including a single declared split.
+- `procedure-charts-run` names unnamed matrix rows and joins paired samples by ID when `params.paired` is true.
 - The Core CLI retrains classifiers with text labels and names the missing host when a saved recipe needs another language. The release check exchanges fresh files between Python, R, Octave and Node.
 - `compare_preprocessings` gives distances side by side in `pairs` and ranks mean improvements in `summary` in Python, R, Octave and JavaScript.
 

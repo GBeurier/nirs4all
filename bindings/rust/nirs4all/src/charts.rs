@@ -16,6 +16,8 @@ mod data;
 mod diagram;
 #[path = "charts/draw.rs"]
 mod draw;
+#[path = "charts/explanation.rs"]
+mod explanation;
 #[path = "charts/numbers.rs"]
 mod numbers;
 #[path = "charts/predictions.rs"]
@@ -125,6 +127,15 @@ pub enum Marks {
         x: Vec<f64>,
         y: Vec<f64>,
     },
+    /// Shaded intervals across the height of the panel.
+    Spans {
+        bounds: Vec<[f64; 2]>,
+    },
+    /// Horizontal changes, one per category, from base to base + height.
+    Waterfall {
+        base: Vec<f64>,
+        height: Vec<f64>,
+    },
     /// Vertical bars centred on `x`, from `base` to `base + height`.
     Bars {
         x: Vec<f64>,
@@ -180,13 +191,19 @@ pub struct ChartOptions {
     pub aggregate: Option<String>,
     /// Bars of the histogram: 20 by default.
     pub bins: Option<usize>,
+    /// Explanation bins count input columns, rounded to whole groups.
+    pub bin_size: Option<f64>,
+    pub bin_stride: Option<f64>,
+    pub bin_aggregation: Option<String>,
+    pub max_display: Option<usize>,
     /// Shows one prediction for the rows of each sample.
     #[serde(flatten)]
     pub repetition: crate::results_read::Repetition,
 }
 
-/// A chart name with its options and its source: `result` is the answer of a pipeline run, of an
-/// opened experiment or of [`compare_preprocessings`], `dataset` is a public dataset record.
+/// A chart name with its options and its source. `result` is a run, an opened experiment,
+/// an explanation or the answer of [`compare_preprocessings`]. `dataset` is a dataset item
+/// or its public record.
 /// A list of answers in `result` shows the models of several runs. A chart of one run, such as
 /// `pipeline_diagram`, shows the winner on the requested dataset.
 #[derive(Clone, Debug, Deserialize)]
@@ -232,6 +249,15 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
     } else {
         runs.first().unwrap_or(&Value::Null)
     };
+    let dataset = &request.dataset;
+    let record = if dataset.get("schema").is_some() {
+        dataset
+    } else {
+        &dataset["dataset"]
+    };
+    let folds = run["training_outcome"]["effective_plan"]["fold_set"]
+        .get("folds")
+        .unwrap_or(&dataset["folds"]);
     let by = options.repetition.requested()?;
     let joins = [
         "observed_predicted",
@@ -266,21 +292,22 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
         "candlestick" => scores::candlestick(&result()?, options),
         "branch_summary" => scores::branches(&result()?, options),
         "pipeline_diagram" => diagram::pipeline(&read(run)?, run, options),
+        name @ ("spectral" | "beeswarm" | "waterfall") => explanation::chart(name, run, options),
         "spectra" => {
-            let table = data::read(&request.dataset, None)?;
+            let table = data::read(record, None)?;
             data::spectra(&[table], options.partition.as_deref(), false)
         }
         "spectral_distribution" => {
-            let mut table = data::read(&request.dataset, None)?;
-            table.samples.place_validation(run);
-            data::spectral_distribution(&[table], run)
+            let mut table = data::read(record, None)?;
+            table.samples.place_validation(folds);
+            data::spectral_distribution(&[table], folds)
         }
         name @ ("folds" | "targets") => {
-            let mut samples = data::read(&request.dataset, None)?.samples;
-            samples.place_validation(run);
+            let mut samples = data::read(record, None)?.samples;
+            samples.place_validation(folds);
             match name {
-                "folds" => data::folds(samples, run),
-                _ => data::targets(samples, run, false),
+                "folds" => data::folds(samples, folds),
+                _ => data::targets(samples, folds, false),
             }
         }
         name @ ("preprocessing_planes" | "preprocessing_measures" | "dataset_distances") => {
@@ -293,7 +320,7 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
                 _ => preprocessings::distances(&comparison),
             }
         }
-        "exclusion_chart" => steps::exclusion(&request.dataset, run),
+        "exclusion_chart" => steps::exclusion(record, run),
         name @ ("augment_chart" | "augment_details_chart") => Err(format!(
             "`{name}` shows the copies that a run makes, and no result keeps their spectra: write \
              the step `{name}` in the recipe, after its `sample_augmentation`"
@@ -327,12 +354,12 @@ pub fn chart_output(input: &str, format: &str) -> Result<(String, Vec<u8>)> {
         let mut request: ChartRequest = serde_json::from_value(input).map_err(json)?;
         if let Some(name) = request.dataset.as_str() {
             if std::path::Path::new(name).exists() {
-                let (mut item, warnings) =
+                let (item, warnings) =
                     crate::dataset_read::read_dataset(serde_json::json!({"input":name}))?;
                 for warning in warnings {
                     eprintln!("{warning}");
                 }
-                request.dataset = item["dataset"].take();
+                request.dataset = item;
             } else {
                 request.options.dataset = Some(name.into());
                 request.dataset = Value::Null;
@@ -411,6 +438,9 @@ fn figure(title: String, columns: usize, panels: Vec<Panel>) -> Chart {
     for name in names {
         if legend.iter().all(|known| known.0 != *name) {
             let color = match name.as_str() {
+                "Mean spectrum" => "#000000",
+                "increase" => "#ff0051",
+                "decrease" => "#008bfb",
                 "train" => "#0d9488",
                 "validation" => "#4f46e5",
                 "test" => "#d97706",

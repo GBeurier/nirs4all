@@ -78,3 +78,54 @@ def test_a_renderer_needs_a_name_but_the_program_can_come_later(monkeypatch):
     description = chart("spectra", dataset=_dataset(), renderer="octave:lines")
     with pytest.raises(ValueError, match="octave:lines.*NIRS4ALL_HOST_OCTAVE"):
         draw_chart(description)
+
+
+def test_declared_folds_keep_the_training_subset():
+    item = {"dataset": _dataset(), "folds": [
+        {"fold_id": "0", "train_sample_ids": ["b"], "validation_sample_ids": ["a"]},
+        {"fold_id": "1", "train_sample_ids": ["a"], "validation_sample_ids": ["b", "c"]},
+    ]}
+    panel, = chart("folds", dataset=item)["panels"]
+    assert panel["x"]["categories"] == ["T0 (1)", "V0 (1)", "T1 (1)", "V1 (2)"]
+    assert panel["series"][0]["color"]["values"] == [0.1]
+    first = chart("targets", dataset=item)["panels"][0]
+    assert first["series"][0]["height"] == [1, 0, 0]
+    run = {"training_outcome": {"effective_plan": {"fold_set": {"folds": item["folds"][1:]}}}}
+    assert chart("folds", run, item) == chart("folds", run, item["dataset"])
+
+
+@pytest.mark.parametrize("kind", ["spectral", "waterfall", "beeswarm"])
+def test_explanation_charts(kind):
+    record = {
+        "kind": "linear", "output": {"index": 1}, "axis": {"kind": "wavenumber"},
+        "feature_names": list("abcde"), "input_rows": [[5, 4, 3, 2, 1], [7, 6, 5, 4, 3]],
+        "groups": [{"label": label, "feature_start": i, "feature_end": i + 1, "axis_start": 50 - i * 10, "axis_end": 50 - i * 10}
+                   for i, label in enumerate("abcde")],
+        "attributions": [[[0, v] for v in row] for row in ([2, -1, 3, -2, 5], [0, 1, 3, 2, 5])],
+        "summary": {"mean_abs": [1, 1, 3, 2, 5], "base_value": [7, 8]},
+    }
+    description = chart(kind, record, bin_size=2, bin_stride=2)
+    assert b"<svg" in draw_chart(description)
+    panel = description["panels"][0]
+    if kind == "spectral":
+        assert panel["x"]["label"] == "Wavenumber (cm-1)"
+        assert panel["series"][0]["y"] == [[2, 3, 4, 5, 6]]
+        assert panel["series"][1]["bounds"] == [[10, 20], [30, 40]]
+        assert panel["series"][1]["color"]["values"] == pytest.approx([1, 4/7])
+        bars = description["panels"][1]["series"][0]
+        assert bars["x"] == [15, 35, 50]
+        assert bars["height"] == [7, 4, 1]
+    elif kind == "beeswarm":
+        assert sorted(panel["series"][0]["x"]) == [1, 1, 1, 5, 5, 5]
+    else:
+        assert panel["series"][0]["base"] == [7, 8, 9]
+        assert panel["series"][0]["height"] == [1, 1, 5]
+
+
+def test_targets_of_a_single_declared_split_omit_unused_samples():
+    item = {"dataset": _dataset(), "folds": [
+        {"fold_id": "0", "train_sample_ids": ["b"], "validation_sample_ids": ["a"]},
+    ]}
+    panel, = chart("targets", dataset=item)["panels"]
+    assert panel["x"]["categories"] == ["0.1", "0.3"]
+    assert [s["height"] for s in panel["series"]] == [[1, 0], [0, 1]]

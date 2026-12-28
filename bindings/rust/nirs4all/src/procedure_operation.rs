@@ -1,4 +1,6 @@
 //! Lower one public procedure operation to the existing DAG-ML chart grammar.
+use std::borrow::Cow;
+
 use super::*;
 use crate::methods::{DomainMode, RecordedDraws};
 
@@ -15,6 +17,8 @@ pub struct ProcedureOperation {
     pub labels: Option<ProcedureChartPairedSource>,
     pub groups: Option<ProcedureChartPairedSource>,
     pub fold_ids: Option<ProcedureChartPairedSource>,
+    /// A matrix to compare, paired when the method requests it.
+    pub target: Option<ProcedureChartSource>,
     pub target_domain: Option<(DomainMode, ProcedureChartSource)>,
     pub draws: Option<RecordedDraws>,
 }
@@ -46,6 +50,17 @@ fn binding(
     Ok((binding, envelope))
 }
 
+fn named<'a>(source: &'a ProcedureChartSource, prefix: &str) -> Cow<'a, ProcedureChartSource> {
+    if !source.sample_ids.is_empty() || source.cols == 0 {
+        return Cow::Borrowed(source);
+    }
+    let mut source = source.clone();
+    source.sample_ids = (0..source.x.len() / source.cols)
+        .map(|row| format!("{prefix}:{row}"))
+        .collect();
+    Cow::Owned(source)
+}
+
 /// Apply a generic analytical operation to raw rows or an explicitly
 /// selected terminal data block. No predictor or test-selection semantics.
 pub fn run_procedure(
@@ -53,6 +68,21 @@ pub fn run_procedure(
     operation: &ProcedureOperation,
     package_id: &str,
 ) -> Result<ProcedureChartRun> {
+    let reference = match (&operation.target, &operation.target_domain) {
+        (Some(_), Some(_)) => return input("give either target or target_domain"),
+        (Some(target), None) => Some((
+            operation.params.get("paired") == Some(&Value::Bool(true)),
+            target,
+        )),
+        (None, explicit) => explicit
+            .as_ref()
+            .map(|(mode, target)| (*mode == DomainMode::Paired, target)),
+    };
+    if matches!(reference, Some((true, target)) if source.sample_ids.is_empty() || target.sample_ids.is_empty())
+    {
+        return input("paired samples need `sample_ids` and `target_ids`");
+    }
+    let source = named(source, "source");
     let ids = operation.sample_ids.as_ref().unwrap_or(&source.sample_ids);
     let operator = format!("n4m:{}", operation.method_id);
     let mut params = operation.params.clone();
@@ -108,8 +138,8 @@ pub fn run_procedure(
     }
     let mut domains = BTreeMap::new();
     let mut independent = BTreeSet::new();
-    if let Some((mode, reference)) = &operation.target_domain {
-        let paired = *mode == DomainMode::Paired;
+    if let Some((paired, reference)) = reference {
+        let reference = named(reference, "target");
         if !paired {
             let population = source.sample_ids.iter().collect::<BTreeSet<_>>();
             if reference
@@ -144,7 +174,7 @@ pub fn run_procedure(
         if !paired {
             independent.insert(operator.clone());
         }
-        domains.insert("reference".into(), reference.clone());
+        domains.insert("reference".into(), reference.into_owned());
     }
     // Draws contribute to the effective input even without a paired role port.
     let uses_roles = !roles.is_empty() || operation.draws.is_some();
@@ -158,7 +188,7 @@ pub fn run_procedure(
         package_id,
     };
     if !uses_roles {
-        return run_procedure_charts(recipe, source);
+        return run_procedure_charts(recipe, &source);
     }
     let inputs = ProcedureChartRoleInputs {
         procedure_references_json: &json!(references).to_string(),
@@ -166,11 +196,11 @@ pub fn run_procedure(
         paired: &paired,
     };
     if domains.is_empty() {
-        run_procedure_charts_with_roles(recipe, source, inputs)
+        run_procedure_charts_with_roles(recipe, &source, inputs)
     } else {
         run_procedure_charts_with_references(
             recipe,
-            source,
+            &source,
             inputs,
             ProcedureChartReferenceInputs {
                 sources: &domains,

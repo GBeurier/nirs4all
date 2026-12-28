@@ -864,6 +864,22 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
     });
     if options.include_rows {
         record["input_rows"] = explained.iter().map(|&i| json!(x[i])).collect();
+        if grouped.is_some() {
+            // A figure draws one measured value for each explained group.
+            let row = |&i: &usize| {
+                groups
+                    .iter()
+                    .map(|group| {
+                        let values = &x[i][group.start..group.end];
+                        n4m::preflight::summary(&context, values, None)
+                            .map(|s| s[3])
+                            .map_err(native)
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            };
+            record["group_values"] =
+                json!(explained.iter().map(row).collect::<Result<Vec<_>, _>>()?);
+        }
     }
     Ok(record)
 }

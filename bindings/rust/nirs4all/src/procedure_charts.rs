@@ -140,6 +140,7 @@ fn host(message: impl Into<String>) -> dag::DagMlError {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProcedureChartSource {
+    #[serde(default)]
     pub sample_ids: Vec<String>,
     pub x: Vec<f64>,
     pub cols: usize,

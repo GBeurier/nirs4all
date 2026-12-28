@@ -13,6 +13,7 @@ use crate::procedure_charts::{
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
+    #[serde(default)]
     sample_ids: Vec<String>,
     /// Row after row. `null` is a value that is no number.
     x: Vec<Option<f64>>,

@@ -125,11 +125,14 @@ impl StepCharts<'_> {
         let excluded = excluded.collect::<BTreeSet<String>>();
         // Before the splitter of the recipe there is no fold yet.
         let splits = |steps: &[Value]| steps.iter().any(|step| step.get("split").is_some());
-        let result = match splits(self.steps) && !splits(steps) {
+        let shown_folds = match splits(self.steps) && !splits(steps) {
             true => Value::Null,
-            false => json!({"training_outcome": {"effective_plan": {
-                "fold_set": self.outcome.effective_plan.fold_set,
-            }}}),
+            false => json!(self
+                .outcome
+                .effective_plan
+                .fold_set
+                .as_ref()
+                .map(|set| &set.folds)),
         };
         let mut chart = if matches!(step.chart, "folds" | "targets") {
             let own = self.outcome.lineage.iter().filter(|record| {
@@ -163,8 +166,8 @@ impl StepCharts<'_> {
                 )?;
             }
             match step.chart {
-                "folds" => data::folds(table.samples, &result),
-                _ => data::targets(table.samples, &result, step.highlight_excluded),
+                "folds" => data::folds(table.samples, &shown_folds),
+                _ => data::targets(table.samples, &shown_folds, step.highlight_excluded),
             }
         } else {
             let marks = step.include_excluded || step.chart == "exclusion_chart";
@@ -174,7 +177,7 @@ impl StepCharts<'_> {
             };
             match step.chart {
                 "spectra" => data::spectra(&tables, None, step.highlight_excluded),
-                "spectral_distribution" => data::spectral_distribution(&tables, &result),
+                "spectral_distribution" => data::spectral_distribution(&tables, &shown_folds),
                 "exclusion_chart" => data::exclusion(&tables),
                 name => data::augmentation(&tables, name == "augment_details_chart"),
             }

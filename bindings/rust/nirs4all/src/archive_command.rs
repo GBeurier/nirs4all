@@ -1154,6 +1154,7 @@ fn procedure_charts_run(values: &BTreeMap<String, OsString>) -> Result<()> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Request {
+        #[serde(default)]
         sample_ids: Vec<String>,
         cols: usize,
         axis: Option<Vec<f64>>,
@@ -1172,13 +1173,7 @@ fn procedure_charts_run(values: &BTreeMap<String, OsString>) -> Result<()> {
     let request: Request =
         serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
     let matrix = std::fs::read(Path::new(required(values, "matrix")?))?;
-    if request
-        .sample_ids
-        .len()
-        .checked_mul(request.cols)
-        .and_then(|len| len.checked_mul(8))
-        != Some(matrix.len())
-    {
+    if !matrix.len().is_multiple_of(8) {
         return Err("The procedure chart matrix must be row-major binary64 little-endian.".into());
     }
     let source = ProcedureChartSource {

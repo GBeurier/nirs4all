@@ -99,6 +99,9 @@ pub fn dataset_signal(info: &Value, bytes: &[u8]) -> Result<Value, String> {
     use crate::procedure_charts::{run_procedure, ProcedureChartSource};
     use nirs4all_io_core::dataset_view::{signal_request, signal_result};
     let mut request = signal_request(info);
+    if request["detect"] == false {
+        return Ok(request);
+    }
     let decode = |e: serde_json::Error| e.to_string();
     let source = ProcedureChartSource {
         sample_ids: serde_json::from_value(request["sample_ids"].take()).map_err(decode)?,

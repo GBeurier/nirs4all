@@ -42,6 +42,7 @@ fn scene(chart: &Chart) -> Result<Scene> {
             let width = length(x) * BOX.0 + 40.0;
             (width.max(820.0), length(y) * BOX.1 + 60.0)
         }
+        (_, None) if chart.chart == "spectral" => (920.0, 400.0),
         (1, None) => (820.0, 480.0),
         _ => (520.0, 380.0),
     };
@@ -60,7 +61,7 @@ fn scene(chart: &Chart) -> Result<Scene> {
         });
         whole.elements.extend(match boxes {
             Some(_) => draw_boxes(panel, &chart.legend, size),
-            None => draw_panel(panel, &chart.legend, size),
+            None => draw_panel(panel, chart, size),
         });
         whole.add(Primitive::GroupEnd);
     }
@@ -196,6 +197,11 @@ fn extent(series: &Series) -> (Vec<f64>, Vec<f64>) {
             let top = base.iter().zip(height).map(|(base, height)| base + height);
             (ends.collect(), base.iter().copied().chain(top).collect())
         }
+        Marks::Spans { bounds } => (bounds.iter().flatten().copied().collect(), vec![]),
+        Marks::Waterfall { base, height } => {
+            let ends = base.iter().zip(height).flat_map(|(a, b)| [*a, a + b]);
+            (ends.collect(), vec![])
+        }
         Marks::Cells { .. } => Default::default(),
     }
 }
@@ -211,7 +217,9 @@ fn paint(scale: &ColorScale, value: f64) -> String {
     map.map(share.clamp(0.0, 1.0))
 }
 
-fn draw_panel(panel: &Panel, legend: &[(String, String)], size: (f64, f64)) -> Vec<Primitive> {
+fn draw_panel(panel: &Panel, chart: &Chart, size: (f64, f64)) -> Vec<Primitive> {
+    let legend = &chart.legend;
+    let spectral = chart.chart == "spectral";
     let (xs, ys): (Vec<_>, Vec<_>) = panel.series.iter().map(extent).unzip();
     let (xs, ys) = (
         limits(&panel.x, xs.concat(), 0.04),
@@ -296,7 +304,10 @@ fn draw_panel(panel: &Panel, legend: &[(String, String)], size: (f64, f64)) -> V
         !inside && !was_inside
     });
     if let Some(scale) = &panel.color_scale {
-        let x = computed.width - computed.colorbar_x_inset + 10.0;
+        let mut x = computed.width - computed.colorbar_x_inset + 10.0;
+        if spectral {
+            x = x.min(computed.width - 3. * scale.label.len() as f64);
+        }
         let y = computed.margin_top + 0.1 * computed.plot_height() - 8.0;
         elements.push(text(x, y, &scale.label, 12, "#111111"));
     }
@@ -306,15 +317,36 @@ fn draw_panel(panel: &Panel, legend: &[(String, String)], size: (f64, f64)) -> V
         let fill = |at: usize| match (&series.color, &panel.color_scale) {
             (Color::Values(values), Some(scale)) => {
                 let value = values.get(at).copied().flatten();
-                value.map_or("#e5e7eb".into(), |value| paint(scale, value))
+                value.map_or("#e5e7eb".into(), |v| {
+                    paint(scale, if spectral { 0.2 + 0.8 * v } else { v })
+                })
             }
+            (Color::Categories(names), _) => legend
+                .iter()
+                .find(|known| Some(&known.0) == names.get(at))
+                .map_or("#6b7280".into(), |known| known.1.clone()),
             (Color::Category(name), _) => {
                 let known = legend.iter().find(|known| known.0 == *name);
                 known.map_or("#6b7280".into(), |known| known.1.clone())
             }
             _ => "#6b7280".into(),
         };
-        draw_marks(&mut elements, series, &panel.x, &x, &y, &fill);
+        if let (Marks::Spans { bounds }, Color::Values(shares)) = (&series.marks, &series.color) {
+            for (at, ([left, right], share)) in bounds.iter().zip(shares).enumerate() {
+                elements.push(Primitive::Rect {
+                    x: x(*left),
+                    y: computed.margin_top,
+                    width: x(*right) - x(*left),
+                    height: computed.plot_height(),
+                    fill: fill(at).into(),
+                    stroke: None,
+                    stroke_width: None,
+                    opacity: Some(0.15 + 0.55 * share.unwrap_or_default()),
+                });
+            }
+        } else {
+            draw_marks(&mut elements, series, &panel.x, &x, &y, &fill);
+        }
     }
     elements
 }
@@ -413,7 +445,25 @@ fn draw_marks(
                 }
             }
         }
-        Marks::Boxes { .. } => {}
+        Marks::Waterfall { base, height } => {
+            for (at, (from, change)) in base.iter().zip(height).enumerate() {
+                let row = at as f64;
+                elements.push(rect(
+                    (x(*from), y(row - 0.36)),
+                    (x(from + change), y(row + 0.36)),
+                    &fill(at),
+                    1.,
+                ));
+                elements.push(text(
+                    x(from + change / 2.),
+                    y(row) + 4.,
+                    &format!("{change:+.3}"),
+                    11,
+                    "#111111",
+                ));
+            }
+        }
+        Marks::Boxes { .. } | Marks::Spans { .. } => {}
         Marks::Cells { texts } => {
             let cells = texts.iter().enumerate();
             let cells = cells.flat_map(|(row, line)| line.iter().map(move |cell| (row, cell)));

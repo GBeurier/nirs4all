@@ -131,6 +131,7 @@ async function datasetCalls({ dataset: { X, y, ...options }, steps, pipeline }) 
       args.prediction = await n4a.predict(run, args.prediction);
     }
     let inputs = Object.values(args);
+    if (name === 'chart') inputs.push({ dataset: data });
     if (first === 'raw') {
       const { raw, preprocessed, ...options } = args;
       inputs = [raw, preprocessed, options];

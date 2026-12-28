@@ -165,6 +165,13 @@ typed procedure call. `run_procedure_charts`, `replay_procedure_charts`,
 `preflight_methods_archive_v2_library`; a `methods-linked` process uses the
 mapped image.
 
+For one method, `procedure-charts-run` takes the row-major little-endian binary64
+matrix in `--matrix` and a JSON request with `package_id`, `cols`, optional
+`sample_ids` and `axis`, and an `operation` with `method_id` and `params`.
+The optional `operation.target` has `cols`, flat row-major `x` and optional
+`sample_ids`. With `params.paired` true, supply both sets of names. Otherwise
+Core names unnamed rows separately in each population.
+
 `run_procedure_charts_with_roles` also routes the Methods input roles `y` (the
 targets of the procedure rows, `ProcedureChartTargets`) and the row-paired
 signed int64 `labels`, `groups` and `fold_ids` (`ProcedureChartPairedSource`

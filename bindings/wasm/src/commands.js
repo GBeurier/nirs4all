@@ -1,7 +1,7 @@
 // Every command of Core, its charts and its runtimes.
 import { ask, call, fullPath, isPath, onPage } from './core.js';
-import { check_options, datasetText, matrix } from './dataset.js';
-import { answered, exactJson, isAnswer, optional, textOf } from './json.js';
+import { check_options, matrix, members } from './dataset.js';
+import { answered, exactJson, isAnswer, object, optional, textOf } from './json.js';
 import { asModel, native_json } from './model.js';
 
 /** Run a command of Core by its name: `console.log(await command('help'))` lists them. The options `{ run_id: 'a' }`
@@ -35,7 +35,7 @@ export async function chart(name, { result, dataset, file, format, ...rest } = {
   const request = typeof name !== 'string' ? textOf(rest.renderer === undefined ? name : { ...name, renderer: rest.renderer }) : {
     chart: optional(name), options: exactJson(rest, true),
     result: result && native_json(isAnswer(result) ? result : await asModel(result)),
-    dataset: dataset === undefined || isPath(dataset) ? optional(dataset) : await datasetText(dataset),
+    dataset: dataset === undefined || isPath(dataset) ? optional(dataset) : object(await members(dataset)),
   };
   if (format) return (await ask('chart', request, { flags: { format } })).text;
   if (!file) return call('chart', request);

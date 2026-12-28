@@ -97,6 +97,14 @@ takes the mean of the fold scores. Set `search_checkpoint` to `{"storage":"study
 in the request, then add `"resume":true` to that object to continue the search.
 `export` writes the model and `load_model` reads it.
 
+For `folds`, `targets` and `spectral_distribution`, give `chart` the dataset item with
+its declared folds. The folds of a supplied run take precedence. For `spectral`,
+`beeswarm` and `waterfall`, use the answer of `explain` with `include_rows` enabled as
+`result`. The spectral axis comes from the explanation. Chart options `bin_size` (20)
+and `bin_stride` (10) count input columns, rounded to whole groups. `bin_aggregation`
+takes `sum`, `mean`, `sum_abs` or `mean_abs`. A waterfall always sums disjoint bins.
+`max_display` defaults to 20 regions for beeswarms and waterfalls.
+
 `calibrate` calibrates the model or predicts with its calibration.
 `robustness` returns the reference and each scenario with `sample_ids`,
 `point_predictions` and `intervals`. Use `calibrate_predictions` and
