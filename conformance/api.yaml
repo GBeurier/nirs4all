@@ -1158,7 +1158,7 @@
       "fields": [
         "run_id"
       ],
-      "help": "Train and rank variants of one or more recipes.",
+      "help": "Train each recipe on each dataset with its own tuning budget. An empty refit list skips the final fit. Save charts only with artifacts.",
       "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
       "python": "pipeline dataset * name='' session=None prediction_names=None **options",
       "r": "pipeline dataset name=\"\" session=NULL save_artifacts=TRUE workspace_path=NULL save_charts=TRUE random_state=NULL refit=TRUE selection=NULL tuning=NULL n_jobs=NULL checkpoint=NULL results_path=NULL progress=NULL source_id=NULL prediction_names=NULL test_data=NULL",

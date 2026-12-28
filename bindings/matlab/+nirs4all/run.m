@@ -55,10 +55,9 @@ if ~isempty(o.tuning)
     end
     if isfield(o.tuning, 'storage'), o.tuning.storage = nirs4all.internal.fullPath(o.tuning.storage); end
 end
-recipes = {pipeline}; if isempty(o.tuning) && areRecipes(pipeline), recipes = pipeline; end
 datasets = {dataset}; if iscell(dataset), datasets = dataset; end
-texts = cellfun(@nirs4all.internal.recipeText, recipes(:).', 'UniformOutput', false); refit = '';
-if isempty(o.refit), refit = 'false'; elseif ~isequal(o.refit, 'of the recipe'), refit = nirs4all.internal.toJSON(o.refit); end
+recipe = nirs4all.internal.recipeText(pipeline);
+refit = ''; if ~isequal(o.refit, 'of the recipe'), refit = nirs4all.internal.toJSON(o.refit); end
 names = '';
 if iscell(o.prediction_names) || ~isempty(o.prediction_names), names = nirs4all.internal.list(o.prediction_names); end
 beside = {'prediction_names', names, ...
@@ -67,31 +66,16 @@ beside = {'prediction_names', names, ...
 workspace = '';
 if o.save_artifacts, workspace = o.workspace_path; if isempty(workspace), workspace = nirs4all.get_active_workspace(); end, end
 workspace = nirs4all.internal.fullPath(workspace);
-charts = 'false'; if o.save_charts && o.save_artifacts, charts = 'true'; end
-items = cellfun(@(one) [nirs4all.internal.members(one) {'charts', charts, ...
-    'score_data', extra.score_data, 'calibration_data', extra.calibration_data, 'test_data', nirs4all.internal.optional(o.test_data, @nirs4all.internal.datasetText)}], ...
-    datasets(:).', 'UniformOutput', false);
-computing = {'n_jobs', nirs4all.internal.optional(o.n_jobs), 'checkpoint', nirs4all.internal.pathJSON(o.checkpoint), 'workspace', nirs4all.internal.pathJSON(workspace), ...
-    'results_path', nirs4all.internal.pathJSON(o.results_path)};
-single = isscalar(texts) && isscalar(items);
-if single
-    request = nirs4all.internal.object(items{1}{:}, 'pipeline', texts{1}, beside{:}, computing{:});
-else
-    items = cellfun(@(item) nirs4all.internal.object(item{:}), items, 'UniformOutput', false);
-    request = nirs4all.internal.object('datasets', ['[' strjoin(items, ',') ']'], 'pipelines', ['[' strjoin(texts, ',') ']'], beside{:}, computing{:});
-end
+items = cellfun(@nirs4all.internal.members, datasets(:).', 'UniformOutput', false);
+items = cellfun(@(item) nirs4all.internal.object(item{:}), items, 'UniformOutput', false);
+request = nirs4all.internal.object('datasets', ['[' strjoin(items, ',') ']'], 'pipeline', recipe, beside{:}, ...
+    'score_data', extra.score_data, 'calibration_data', extra.calibration_data, 'test_data', nirs4all.internal.optional(o.test_data, @nirs4all.internal.datasetText), ...
+    'save_charts', nirs4all.internal.toJSON(logical(o.save_charts)), 'n_jobs', nirs4all.internal.optional(o.n_jobs), ...
+    'checkpoint', nirs4all.internal.pathJSON(o.checkpoint), 'workspace', nirs4all.internal.pathJSON(workspace), 'results_path', nirs4all.internal.pathJSON(o.results_path));
 flags = nirs4all.internal.ask('pipeline'); flags.source_id = o.source_id;
 [answer, text] = nirs4all.internal.call('run', flags, request, '', follow);
-answers = {text}; if ~single, answers = nirs4all.internal.parts(nirs4all.internal.member(text, 'runs')); end
+single = ~isfield(answer, 'runs'); answers = {text}; if ~single, answers = nirs4all.internal.parts(nirs4all.internal.member(text, 'runs')); end
 kinds = {'runs', 'run'}; result = nirs4all.internal.Model(kinds{single + 1}, answer);
 if ~isempty(o.session), o.session.model = result; end
-if o.save_charts && o.save_artifacts
-    drawn = cellfun(@(one) nirs4all.internal.draw(one, workspace), answers, 'UniformOutput', false); result.charts = [drawn{:}];
-end
-end
-
-% A list whose items are recipes, and not the steps of one.
-function answer = areRecipes(value)
-answer = iscell(value) && ~isempty(value) && all(cellfun(@(item) ~nirs4all.internal.isStep(item) && (ischar(item) || iscell(item) || ...
-    isstruct(item) && any(isfield(item, {'pipeline', 'steps', 'schema', 'dsl', 'candidates', 'bases'}))), value(:)));
+drawn = cellfun(@(one) nirs4all.internal.draw(one, workspace), answers, 'UniformOutput', false); result.charts = [drawn{:}];
 end

@@ -471,10 +471,14 @@ def run_pipelines(
     from ._native import run_pipeline_json
 
     hosts = _hosts(host)
+    rows = ("dataset", "score_data", "calibration_data", "test_data")
+    given = {name: value for name, value in (options or {}).items() if value is not None}
+    shared = {key: _record(given.pop(key)) for key in rows if key in given}
     request = {
-        "datasets": [{name: _record(value) if name in ("dataset", "score_data", "calibration_data", "test_data") else value for name, value in item.items()} for item in datasets],
+        "datasets": [{name: _record(value) if name in rows else value for name, value in item.items()} for item in datasets],
         "pipelines": [_recipe(pipeline, hosts) for pipeline in pipelines],
-        **_recipe({name: value for name, value in (options or {}).items() if value is not None}, hosts),
+        **_recipe(given, hosts),
+        **shared,
         **_run_options(n_jobs, checkpoint, workspace, results_path),
     }
     library, run_id = _library(methods_library_path), run_id or "run:pipeline:" + uuid4().hex

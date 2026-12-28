@@ -14,7 +14,7 @@ classdef Session < handle
         function result = run(self, dataset, varargin)
             %RUN Train the recipe of the session. An option given here goes before the one of the session.
             if isempty(self.pipeline), error('nirs4all:Argument', 'This session has no recipe: give one to nirs4all.session'); end
-            result = nirs4all.run(self.pipeline, dataset, self.options{:}, varargin{:}); self.model = result;
+            result = nirs4all.run(self.pipeline, dataset, 'session', self, varargin{:});
         end
         function disp(self)
             state = 'no model yet'; if ~isempty(self.model), state = 'trained'; end

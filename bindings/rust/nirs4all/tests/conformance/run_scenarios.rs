@@ -163,7 +163,7 @@ impl Scenario<'_> {
         }
         if let Some(count) = request[recipe]["datasets"].as_u64() {
             let mut batch = request[recipe]["run"].take();
-            batch["pipelines"] = json!([request[recipe]["pipeline"]]);
+            batch["pipeline"] = request[recipe]["pipeline"].take();
             batch["datasets"] = vec![json!({"dataset": request["dataset"]}); count as usize].into();
             let fit = run(&batch, "", self.library, RUN)?;
             return Ok([fit, Value::Null, Value::Null]);

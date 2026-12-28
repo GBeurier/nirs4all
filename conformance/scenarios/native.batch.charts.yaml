@@ -1,0 +1,21 @@
+schema: nirs4all.test-scenario.v0
+id: native.batch.charts
+title: A run that saves no artifacts writes no charts
+families: [T05]
+origin:
+  kind: new
+  ref: run with save_artifacts false and save_charts true
+route: native
+data: data/native_dense_14x3.no_folds.json
+operations: [fit]
+recipe:
+  datasets: 2
+  run: {save_charts: true}
+  pipeline:
+    name: ridge
+    pipeline: [y_chart, {model: {class: "n4m:models.regularized.ridge"}}]
+expect:
+  outcome: run
+  batch:
+    pipelines: [ridge, ridge]
+    charts: false

@@ -585,7 +585,8 @@ fn predictor_package(
 /// every source.
 ///
 /// `pipelines` and `datasets` in place of `pipeline` and `dataset` run each recipe on each
-/// dataset, see [`crate::runs`].
+/// dataset, see [`crate::runs`]. With `datasets`, `pipeline` can be a recipe or a list of
+/// recipes. It gives the record of one run when there is only one pair.
 ///
 /// `n_jobs` is the number of workers of the cross-validation, and `checkpoint` the file that
 /// keeps its finished folds: a run that stopped goes on from there. `workspace` is the folder
@@ -605,7 +606,7 @@ fn run_record(
     library: &Path,
     run_id: &str,
 ) -> Result<Value, RunError> {
-    if record.get("pipelines").is_some() {
+    if record.get("pipelines").is_some() || record.get("datasets").is_some() {
         return crate::runs::run_pairs(record, source_id, library, run_id);
     }
     let dsl = record.get("stack").is_none() && !is_native(&record["pipeline"]);

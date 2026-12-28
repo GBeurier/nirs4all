@@ -2,7 +2,7 @@
 import { ask, call, fullPath, isPath, needsNode, onPage, warned } from './core.js';
 import { asDataset, dataset, datasetText, members, newRows, check_options } from './dataset.js';
 import { answered, exactJson, isAnswer, list, object, optional, textOf, tokens } from './json.js';
-import { isRecipe, recipeText } from './recipe.js';
+import { recipeText } from './recipe.js';
 
 /** What `run`, `retrain`, `run_multimodal` and `load_model` give. `kind` is `run`, `runs` for several
  * recipes or datasets, `fit` for the model of a transfer, or `multimodal`. */
@@ -34,7 +34,7 @@ export class Session {
   /** Train the recipe. An option given here goes before the one of the session. */
   async run(dataset, options) {
     if (this.pipeline === undefined) throw new TypeError('This session has no recipe: give one to session');
-    return this.model = await run(this.pipeline, dataset, { ...this.options, ...options });
+    return run(this.pipeline, dataset, { session: this, ...options });
   }
 }
 export const session = (pipeline, options) => new Session(pipeline, options);
@@ -79,32 +79,29 @@ export async function run(pipeline, dataset, options) {
   if (progress_callback) follow.trials = (checkpoint) => progress_callback({ checkpoint });
   for (const [name, one] of Object.entries({ progress: o.progress, progress_callback })) if (one !== undefined && typeof one !== 'function') throw new TypeError(`${name} is a function`);
   if (tuning.storage !== undefined) tuning.storage = await fullPath(tuning.storage);
-  const recipes = !o.tuning && Array.isArray(pipeline) && pipeline.length && pipeline.every(isRecipe) ? pipeline : [pipeline];
   const datasets = Array.isArray(dataset) && dataset.length && !isNumeric(dataset[0]) ? dataset : [dataset];
-  const texts = await Promise.all(recipes.map(recipeText));
-  const beside = { prediction_names: o.prediction_names && list(o.prediction_names), name: optional(o.name), random_state: optional(o.random_state), refit: o.refit === undefined ? undefined : exactJson(o.refit ?? false), selection: optional(o.selection),
-    tuning: o.tuning && exactJson(tuning) };
   const workspace = save_artifacts ? await fullPath(o.workspace_path ?? await get_active_workspace()) : undefined;
-  const extra = {
-    charts: String(Boolean(save_charts && save_artifacts)), score_data: score_data && await datasetText(score_data),
+  const items = await Promise.all(datasets.map((one) => members(one)));
+  const request = {
+    datasets: `[${items.map(object)}]`, pipeline: await recipeText(pipeline), prediction_names: o.prediction_names && list(o.prediction_names),
+    name: optional(o.name), random_state: optional(o.random_state), refit: o.refit === null ? 'false' : optional(o.refit),
+    selection: optional(o.selection), tuning: o.tuning && exactJson(tuning), score_data: score_data && await datasetText(score_data),
     calibration_data: calibration_data && await datasetText(calibration_data), test_data: o.test_data && await datasetText(o.test_data),
+    save_charts: optional(save_charts), workspace: optional(workspace), n_jobs: optional(n_jobs),
+    checkpoint: optional(await fullPath(checkpoint)), results_path: optional(await fullPath(results_path)),
   };
-  const items = await Promise.all(datasets.map(async (one) => ({ ...await members(one), ...extra })));
-  const computing = { n_jobs: optional(n_jobs), checkpoint: optional(await fullPath(checkpoint)), workspace: optional(workspace), results_path: optional(await fullPath(results_path)) };
-  let request;
-  if (texts.length === 1 && items.length === 1) request = { ...items[0], pipeline: texts[0], ...beside, ...computing };
-  else request = { datasets: `[${items.map(object)}]`, pipelines: `[${texts}]`, ...beside, ...computing };
   const { text } = await ask('run', request, { flags: { source_id: o.source_id }, follow });
-  const made = new Model('datasets' in request ? 'runs' : 'run', { text });
+  const answer = tokens(text);
+  const made = new Model(answer.runs ? 'runs' : 'run', { text });
   if (o.session) o.session.model = made;
-  if (save_charts && save_artifacts) made.charts = await draw(text, workspace);
+  made.charts = await draw(answer, workspace);
   return made;
 }
 const isNumeric = (row) => Array.isArray(row) || ArrayBuffer.isView(row);
 
 // The chart steps of a run, in charts/ of its workspace.
-async function draw(text, workspace) {
-  const answer = tokens(text), pictures = [];
+async function draw(answer, workspace) {
+  const pictures = [];
   for (const { charts = [], results: { manifest } = {} } of answer.runs ?? [answer]) {
     if (!charts.length) continue;
     const { mkdir } = await import('node:fs/promises'), folder = await fullPath(`${workspace}/charts/${manifest.run_id.replaceAll(':', '-')}`);
