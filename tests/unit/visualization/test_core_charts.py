@@ -326,3 +326,10 @@ def test_a_notebook_shows_the_html_of_the_renderer(tmp_path):
     picture = chart("spectra", dataset=_dataset()[0], renderer=draw)
     assert picture._repr_mimebundle_() == {"text/html": "<p>Wavelength</p>"}
     assert picture.save(tmp_path / "plot.html").read_text() == "<p>Wavelength</p>"
+
+
+def test_dataset_folds_do_not_replace_the_result_of_a_run():
+    dataset, _ = _dataset()
+    dataset.set_folds([([0, 1, 2], [3, 4, 5]), ([3, 4, 5], [0, 1, 2])])
+    run = nirs4all.run([Ridge()], dataset, save_artifacts=False, verbose=0)
+    assert chart("top_models", run, dataset).description == chart("top_models", run).description

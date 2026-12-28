@@ -180,7 +180,7 @@ def chart(
     ``dataset``: ``spectra``, ``spectral_distribution``, ``folds``, ``targets`` and ``exclusion_chart``. With the ``result``
     of a run too, ``spectral_distribution`` shows each fold and ``exclusion_chart`` the rows that the run removed.
     ``augment_chart`` and ``augment_details_chart`` are steps of a recipe only. ``preprocessing_planes``,
-    ``preprocessing_measures`` and ``dataset_distances`` show a ``PreprocPCAEvaluator``.
+    ``preprocessing_measures`` and ``dataset_distances`` show the answer of ``nirs4all.compare_preprocessings``.
 
     Args:
         name: The name of the chart.
@@ -210,7 +210,8 @@ def chart(
     if isinstance(dataset, SpectroDataset):
         item = item_of(dataset)
         dataset = in_text(item["dataset"])
-        result = {"training_outcome": {"effective_plan": {"fold_set": {"folds": item["folds"]}}}} if "folds" in item else result
+        if result is None and "folds" in item:
+            result = {"training_outcome": {"effective_plan": {"fold_set": {"folds": item["folds"]}}}}
     description = core_chart(
         name, result, dataset, renderer=renderer, by_repetition=by_repetition,
         repetition_method=repetition_method, repetition_exclude_outliers=repetition_exclude_outliers, **options,

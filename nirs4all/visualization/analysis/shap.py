@@ -25,6 +25,7 @@ class ExplanationFigures:
 
     Attributes:
         values: The part of each group in each prediction.
+        mean_abs: Mean absolute contribution of each group from Core.
         data: The measured value of each group.
         base_value: The prediction from which the values start.
         names: The names of the groups.
@@ -33,6 +34,7 @@ class ExplanationFigures:
     """
 
     values: np.ndarray
+    mean_abs: np.ndarray
     data: np.ndarray
     base_value: float
     names: list[str]
@@ -80,7 +82,7 @@ class ExplanationFigures:
         """The mean spectrum with its important regions, above the importance of each region."""
         order = np.argsort(self.axis_values)
         axis, spectrum = self.axis_values[order], self.data.mean(axis=0)[order]
-        heights = _binned(np.abs(self.values).mean(axis=0)[None, order], bins, aggregation)[0]
+        heights = _binned(self.mean_abs[None, order], bins, aggregation)[0]
         shares = heights / (heights.max() or 1.0)
         centers = np.array([axis[part].mean() for part in bins])
         colors = plt.colormaps["viridis"]

@@ -618,10 +618,12 @@ Import `chart` from `nirs4all`.
 | `analyzer.plot_candlestick("model_name")` | `chart("candlestick", result, x="model", scope="cv")` |
 | `ShapAnalyzer().explain_model(model, X)` and its `plot_...` methods | `nirs4all.explain(result, X, visualizations=["spectral", "beeswarm", "waterfall"])` |
 | `ShapAnalyzer.plot_dependence(3)` | `shap.dependence_plot(3, explanation.values, X)` with the package `shap`, when each column is a group (`group_width=1`) |
-| `PreprocPCAEvaluator.fit(raw, {dataset: {name: X}})` | `fit(raw, {name: {dataset: X}})`: the preprocessing comes first |
-| `evaluator.plot_all_datasets_pca()`, `plot_pair(...)` | `chart("preprocessing_planes", evaluator)`. The datasets now share their components: before, each one was centred alone, so they always lay on each other |
-| `evaluator.plot_preservation_summary()` | `chart("preprocessing_measures", evaluator)` |
-| `evaluator.plot_distance_matrices()`, `plot_distance_reduction_ranking()`, `plot_cross_dataset_distances()`, `plot_cross_dataset_heatmap()` | `chart("dataset_distances", evaluator)`, and `evaluator.get_cross_dataset_summary()` for the ranking |
+| `nirs4all.visualization.analysis.transfer.PreprocPCAEvaluator(r_components=10, knn=10).fit(raw, {dataset: {name: X}})` | `answer = nirs4all.compare_preprocessings(raw, {name: {dataset: X}}, components=10, neighbors=10)`. The preprocessing comes first |
+| `evaluator.df_`, `evaluator.cross_dataset_df_` | `pandas.DataFrame(answer["measures"])`, `pandas.DataFrame(answer["pairs"])`. The columns `preproc`, `r_used`, `evr_raw` and `evr_pre` are now `preprocessing`, `components`, `explained_raw` and `explained_preprocessed` |
+| `evaluator.get_cross_dataset_summary()` | `pandas.DataFrame(answer["summary"])`. To rank by spread, pass `metric="spread_improvement"` to `compare_preprocessings`. With one dataset the table is empty |
+| `evaluator.plot_all_datasets_pca()`, `plot_pair(...)` | `chart("preprocessing_planes", answer)`. The datasets now share their components: before, each one was centred alone, so they always lay on each other |
+| `evaluator.plot_preservation_summary()` | `chart("preprocessing_measures", answer)` |
+| `evaluator.plot_distance_matrices()`, `plot_distance_reduction_ranking()`, `plot_cross_dataset_distances()`, `plot_cross_dataset_heatmap()` | `chart("dataset_distances", answer)` and `answer["summary"]` for the ranking |
 | `evaluator.get_quality_metric_convergence()`, `plot_quality_metric_convergence()` | Removed. Their "raw" values were means over the preprocessed data |
 | The column `rv` of `evaluator.df_` | `cka`: the two were the same number |
 | The column `procrustes` of `evaluator.df_` | It reads the first two components, and no longer all of them |

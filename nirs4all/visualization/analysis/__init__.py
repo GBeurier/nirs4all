@@ -1,5 +1,1 @@
-"""The comparison of preprocessings, and the figures of ``nirs4all.explain``."""
-
-from .transfer import PreprocPCAEvaluator
-
-__all__ = ["PreprocPCAEvaluator"]
+"""Figures of explanations. See ``nirs4all.explain``."""

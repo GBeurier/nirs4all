@@ -83,6 +83,7 @@ records in a workspace.
 
 | Function | Use |
 | --- | --- |
+| `compare_preprocessings(raw, preprocessed, *, components=10, neighbors=10, metric="centroid_improvement")` | Compare datasets and rank preprocessings. See {doc}`/user_guide/visualization/prediction_charts` |
 | `get_keyword_registry()` | The words of the recipe language, each with a short text |
 | `inspect_n4a(path)` | The contents of a `.n4a` file, without loading a model |
 | `export_onnx_linear(estimator, ...)` | Write a linear model of scikit-learn for other programs |
