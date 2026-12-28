@@ -726,7 +726,7 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | Two operators in one step, such as `{"y_processing": ..., "exclude": ...}`: only one ran | One step for each |
 | `{"_or_": [None, KFold(3)]}`: a recipe without folds beside one with folds | Two recipes: `nirs4all.run([[Ridge()], [KFold(3), Ridge()]], data)` |
 | `MetaModel` after branches that it does not all read (`BranchScope`), then a merge | The `MetaModel` at the end of each branch: `{"branch": [[SNV(), PLSRegression(3), MetaModel(Ridge())], [...]]}` |
-| `feature_widths` in a `merge`: zeros filled a branch up to this number of columns | Remove it, or add the zeros at the end of the branch: `FunctionTransformer(pad)`, where `pad(x)` gives `np.pad(x, ((0, 0), (0, 5)))` for five more columns. They only change a model that draws columns at random, such as a forest |
+| `feature_widths` in a `merge`: zeros filled a branch up to this number of columns | Remove it, or add the zeros at the end of the branch: `FunctionTransformer(pad)`, where `pad(x)` gives `np.pad(x, ((0, 0), (0, 5)))` for five more columns. The zeros change an `SVR` or a random forest, not a linear model |
 | `"on_missing": "warn"` in a `merge` | Remove it. A missing prediction always stops the run |
 | `parallel` among the names of a `branch` | Remove it. `nirs4all.run(..., n_jobs=4)` runs the folds at the same time |
 | `aggregate_method: "median"` for classes | `"vote"`, or `"mean"` for the mean of the probabilities |

@@ -259,9 +259,9 @@ groups = spectra.repetition_groups  # sample identifier -> row numbers
 
 | `aggregate_method` | Prediction of a sample |
 |--------|----------|
-| `"mean"` (default) | Mean prediction or class with the highest mean probability |
+| `"mean"` (default for regression) | Mean prediction or class with the highest mean probability |
 | `"median"` | Median prediction for regression |
-| `"vote"` | Most frequent predicted class |
+| `"vote"` (default for classes) | Most frequent predicted class |
 
 `aggregate_exclude_outliers=True` leaves out the predictions that lie far from
 the others of the same sample. The rule is the modified z-score,
@@ -281,7 +281,8 @@ dataset = DatasetConfigs(
 These settings determine the stored `_agg` rows. When joining scans in results or charts,
 `repetition_method` and `repetition_exclude_outliers` override them for that request.
 Both options require `by_repetition=True` or a column name. Without stored settings,
-Core uses the mean and keeps every scan.
+Core keeps every scan and uses the mean. For classes, it uses the vote when the dataset
+declares a `repetition`: write `repetition_method="mean"` for the mean probability.
 
 ## Properties and Methods Reference
 
