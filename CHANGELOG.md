@@ -3,6 +3,8 @@
 ## [0.11.0] - Unreleased
 
 - Saved models with learned class boundaries accept measurements written as numbers in text.
+- Workspace operations check the opened revision. Results keep same-named models from different runs. A pipeline diagram of several recipes shows the winner on the requested dataset.
+- Model loading reads the file contents or a saved experiment folder. A list uses the run selected by its scores. Prediction and transformation refuse a second set of sample names.
 - With a host predictor, robustness calls the model on calibration rows first and again for each matched recalibration. Calibration and robustness refuse predictions that return sample IDs in a different order.
 - Calibration requires one observed class per row. Calibrated predictions keep their units, groups and calibration for scoring. Octave now returns infinite bounds when a group has too few samples under `unbounded`.
 - Each recipe gets the full tuning budget on each dataset. An empty `refit` list skips the final fit. Runs save charts only with artifacts.

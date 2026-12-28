@@ -175,7 +175,7 @@ class Predictions:
         return self._ask("report", naming=naming)
 
     def models(self) -> list[dict[str, Any]]:
-        """For each `model_name`: `cv_entry`, its best row in cross-validation, `final_entry`, the
+        """For each `model_name` in a run: `cv_entry`, its best row in cross-validation, `final_entry`, the
         row of its final model when it has one, their scores and their `metric`."""
         entries = self._answers("models")
         return [{**entry, **{name: entry[name] and self._row(entry[name]) for name in ("cv_entry", "final_entry")}} for entry in entries]
@@ -395,11 +395,12 @@ class RunResult:
 
     @property
     def models(self) -> dict[str, dict[str, Any]]:
-        """The best row of each model name, with its refitted row when it has one."""
+        """The models by name, or by run ID for a name shared by several runs."""
         found = {}
         for entry in self.predictions.models():
             entry |= {score: self._number(entry[score]) for score in ("cv_score", "final_score")}
-            found[entry.pop("model_name")] = entry
+            del entry["model_name"]
+            found[entry.pop("model_key")] = entry
         return found
 
     @property

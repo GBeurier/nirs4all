@@ -618,7 +618,7 @@
       "arguments": [],
       "result": "Path",
       "fields": [],
-      "help": "Read the folder used for new runs.",
+      "help": "Use the active folder for new runs. Without a setting, R saves nothing and the other desktop bindings use workspace under the working directory.",
       "refuses": "None."
     },
     "get_keyword_registry": {
@@ -676,7 +676,7 @@
       ],
       "result": "Model",
       "fields": [],
-      "help": "Read a saved model.",
+      "help": "Read a run, a fit or a multimodal model from its contents, or open a saved experiment folder.",
       "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
       "command": "load_model"
     },
@@ -1009,7 +1009,7 @@
       ],
       "result": "Value",
       "fields": [],
-      "help": "best, notes and validate give one record. classes gives the class labels. Other requests give lists of rows. top and query include arrays by default. group_by, by and metrics accept one name or a list.",
+      "help": "best, notes and validate give one record. classes gives the class labels. Other requests give lists of rows. models keeps each model name in each run. model_key uses the name when unique, the run ID for a shared name and run_id/model_name if both repeat. Without test rows the test score is missing. top and query include arrays by default. group_by, by and metrics accept one name or a list.",
       "refuses": "Unknown question, unavailable score or inconsistent selection.",
       "python": "object what='top' **options",
       "r": "object what=\"top\" ...",
@@ -1435,7 +1435,7 @@
       ],
       "result": "Answer",
       "fields": [],
-      "help": "Perform one operation on a project.",
+      "help": "An opened workspace pins its identity and revision. A path uses the latest revision. Reopen a saved snapshot after a write.",
       "refuses": "Missing, stale or incompatible project, record or destination.",
       "python": "path operation * read_only=False **fields",
       "r": "path operation ... read_only=FALSE",

@@ -174,12 +174,14 @@ export async function members(value) {
 }
 
 /** New rows, without a target: a matrix, `{ X, sample_ids, metadata }`, or a dataset. */
-export async function newRows(data) {
+export async function newRows(data, ids) {
   const given = isMatrix(data) ? { X: data } : data;
+  if (ids != null && (given?.sample_ids != null || !isMatrix(given?.X) || given.X.columns))
+    return { dataset: await datasetText(data), sample_ids: list(ids) };
   if (!given || !isMatrix(given.X) || given.X.columns || !Object.keys(given).every((name) => ['X', 'sample_ids', 'metadata'].includes(name))) return { dataset: await datasetText(data) };
   const X = matrix(given.X);
   return {
-    x: exactJson(X), sample_ids: given.sample_ids && list(namesOf(given.sample_ids, 'sample_ids', X.length)),
+    x: exactJson(X), sample_ids: (ids ?? given.sample_ids) && list(namesOf(ids ?? given.sample_ids, 'sample_ids', X.length)),
     metadata: given.metadata && optional(columns(given.metadata)),
   };
 }

@@ -1,0 +1,16 @@
+schema: nirs4all.test-scenario.v0
+id: native.model.replacement
+title: "A full training cannot replace the model"
+families: [T10]
+origin:
+  kind: new
+  ref: "A full training cannot replace the model"
+route: native
+data: data/native_dense_14x3.json
+operations: [fit, replacement]
+recipe:
+  dsl:
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0}}}
+  schema: dag-ml.pipeline-dsl.v1
+expect:
+  outcome: {refused: "new_model needs mode transfer"}

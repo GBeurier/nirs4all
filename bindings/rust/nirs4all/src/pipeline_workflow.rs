@@ -597,6 +597,15 @@ pub fn run(
     library: &Path,
     run_id: &str,
 ) -> Result<Value, RunError> {
+    if record.get("retrain_of").is_some() {
+        let mut request = record.clone();
+        let model = request
+            .as_object_mut()
+            .unwrap()
+            .remove("retrain_of")
+            .unwrap();
+        return rerun(request, model, source_id, library, run_id);
+    }
     with_options(record, || run_record(record, source_id, library, run_id))
 }
 
@@ -721,23 +730,20 @@ pub fn retrain(mut request: Value, library: &Path, run_id: &str) -> Result<Value
     if !matches!(mode, RetrainMode::Full) {
         return Err("retrain fits every step again; a transfer needs a .n4a file".into());
     }
-    let config = &model["config"];
     let multimodal = model["schema"] == "nirs4all.native-multimodal.v1";
     for name in fields.keys() {
         match name.as_str() {
             "dataset" => (),
             "operands" | "random_state" | "folds" | "repetition" | "aggregate" | "row_numbers"
-                if !multimodal =>
-            {
-                ()
-            }
-            _ => return Err(format!("retrain does not take `{name}`").into()),
+                if !multimodal => {}
+            _ => return Err(format!("retrain does not take `{name}`")),
         }
     }
     if multimodal {
         #[cfg(not(target_arch = "wasm32"))]
         {
             crate::multimodal_workflow::validate_multimodal(&model)?;
+            let config = &model["config"];
             request["pipeline"] = config["pipeline"].clone();
             request["source_policies"] = config["source_policies"].clone();
             return crate::multimodal_workflow::run_multimodal(&request, library, run_id);
@@ -745,22 +751,38 @@ pub fn retrain(mut request: Value, library: &Path, run_id: &str) -> Result<Value
         #[cfg(target_arch = "wasm32")]
         return Err("a page does not run native-multimodal-retrain".into());
     }
+    rerun(request, model, "", library, run_id).map_err(String::from)
+}
+
+fn rerun(
+    mut request: Value,
+    model: Value,
+    source_id: &str,
+    library: &Path,
+    run_id: &str,
+) -> Result<Value, RunError> {
     validate_pipeline(&model)?;
+    let config = &model["config"];
     let key = if config.get("stack").is_some() {
         "stack"
     } else {
         "pipeline"
     };
     request[key] = config[key].clone();
-    let source = config["source_id"]
-        .as_str()
-        .ok_or("Invalid native source ID")?
-        .to_owned();
-    let lists_steps = key == "pipeline" && !is_native(&config[key]);
-    if lists_steps || crate::read_run::inner_output(&model).is_some() {
+    let source = if source_id.is_empty() {
+        config["source_id"]
+            .as_str()
+            .ok_or("Invalid native source ID")?
+    } else {
+        source_id
+    };
+    let source = source.to_owned();
+    if key == "pipeline" && !is_native(&config[key])
+        || crate::read_run::inner_output(&model).is_some()
+    {
         request["retrain_of"] = model;
     }
-    crate::pipeline_workflow::run(&request, &source, library, run_id).map_err(String::from)
+    with_options(&request, || run_record(&request, &source, library, run_id))
 }
 
 /// Execute an IO dataset and a catalog recipe, preserving the typed
@@ -1046,6 +1068,14 @@ fn runtime_for_series(record: &Value, library: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn invalid_rows(record: &Value, message: &str) -> String {
+    if record.get("dataset").is_some() && record.get("sample_ids").is_some() {
+        "give the names of the rows in `data` or in `sample_ids`, not in both".into()
+    } else {
+        message.into()
+    }
+}
+
 /// The rows that a request of `command` gives to its model, beside its `optional` keys.
 fn read_rows(
     record: &Value,
@@ -1063,9 +1093,9 @@ fn read_rows(
         known[..2].iter().any(|name| !fields.contains_key(*name))
             || !fields.keys().all(|name| is_known(name))
     }) {
-        return Err(format!(
+        return Err(invalid_rows(record, &format!(
             "{command} requires model and dataset, or model and x, and then accepts sample_ids and metadata"
-        ));
+        )));
     }
     let config = &record["model"]["config"];
     let template = &record["model"]["package"]["template"];

@@ -2,13 +2,15 @@ function [result, text] = workspace(path, operation, varargin)
 %WORKSPACE One operation of Core on a workspace.
 %   PATH is the folder, or the result of nirs4all.open_workspace. nirs4all.command('workspace-capabilities') lists the
 %   operations and their fields, as 'list', 'find_runs', 'query', 'read_records', 'save_recipe' or 'pack'.
+%   The struct names one revision. After a write, reopen the folder or pass the path to use its latest revision.
 %   The other arguments are pairs: the fields of the operation in snake_case, read_only, and expected_revision and
 %   expected_workspace_id, which refuse a workspace that has changed. TEXT is the exact answer of Core, with its
 %   revision.
 fields = nirs4all.internal.pairs(varargin); read_only = 'false'; root = {}; pairs = {};
 if isfield(fields, 'read_only'), if fields.read_only, read_only = 'true'; end, fields = rmfield(fields, 'read_only'); end
 if isstruct(path)
-    if any(strcmp(operation, {'remove_run', 'import_host_experiment'})) && ~isfield(fields, 'workspace_id'), fields.workspace_id = path.workspace_id; end
+    if ~isfield(fields, 'expected_workspace_id'), fields.expected_workspace_id = path.workspace_id; end
+    root = {'opened_revision', jsonencode(path.revision)};
     path = path.path;
 end
 for name = fieldnames(fields).'

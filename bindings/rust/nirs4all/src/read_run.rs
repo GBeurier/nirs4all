@@ -161,6 +161,14 @@ pub fn read_run(answer: &Value, request: &Value) -> Result<Vec<Value>, String> {
     Ok(rows)
 }
 
+/// Resolve a list only for an operation on one model. Results read every run.
+pub(crate) fn select_run(model: &mut Value) -> Result<(), String> {
+    if model.get("runs").is_some() {
+        *model = final_model(model, None)?;
+    }
+    Ok(())
+}
+
 /// The record of the final model of the pipeline that `row` of the results names. Without a
 /// row, the run of the best model, with its other refitted pipelines. A row with a `run_id` alone
 /// names a run. A model whose predictions another one reads keeps the complete recipe. A row of

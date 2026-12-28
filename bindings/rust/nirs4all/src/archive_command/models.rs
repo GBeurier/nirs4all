@@ -6,6 +6,53 @@ use crate::n4a_owner_native::{predict_request, retrain_request, transform_rows, 
 use crate::pipeline_workflow::transform;
 use crate::read_run::final_model;
 
+/// Open a model by content. For training_columns the path can also name a dataset.
+pub(super) fn load(path: &Path, allow_dataset: bool) -> Result<Option<Value>> {
+    let saved;
+    let path = if path.is_dir() {
+        if allow_dataset && !path.join("experiment.json").is_file() {
+            return Ok(None);
+        }
+        saved = crate::results::open_experiment_results(path)?
+            .model_archive
+            .ok_or("this experiment has no model")?;
+        &saved
+    } else {
+        path
+    };
+    let mut bytes = std::io::BufReader::new(File::open(path)?).bytes();
+    match bytes
+        .find(|byte| !matches!(byte, Ok(b' ' | b'\t' | b'\r' | b'\n')))
+        .transpose()?
+    {
+        Some(b'{') => {
+            let model: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+            if allow_dataset
+                && !model["schema"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("nirs4all.native-"))
+            {
+                return Ok(None);
+            }
+            return record(model).map(Some);
+        }
+        Some(b'P') if bytes.next().transpose()? == Some(b'K') => (),
+        _ if allow_dataset => return Ok(None),
+        _ => (),
+    }
+    let file = open_n4a_file(path, N4aMemoryBudget::host_allocator())?;
+    Ok(Some(ModelFile::load(&file, path.display())?))
+}
+
+pub(super) fn record(model: Value) -> Result<Value> {
+    if model["schema"] == "nirs4all.native-multimodal.v1" {
+        crate::multimodal_workflow::validate_multimodal(&model)?;
+    } else {
+        crate::pipeline_workflow::validate_pipeline(&model)?;
+    }
+    Ok(model)
+}
+
 /// The options of a command of this file.
 pub(super) fn options(command: &str) -> Option<&'static [&'static str]> {
     Some(match command {
@@ -33,7 +80,7 @@ pub(super) fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Res
         return emit_json(values, &json!({"kind": kind}));
     }
     let input = read_json_transport(Path::new(required(values, "input")?))?;
-    let input: Value = serde_json::from_str(&input)?;
+    let mut input: Value = serde_json::from_str(&input)?;
     crate::n4a_owner_native::model_fields(command, &input)?;
     if command == "model" {
         let row = input.get("row").filter(|row| !row.is_null());
@@ -50,16 +97,28 @@ pub(super) fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Res
             &predict_request(archive.as_ref(), input, library, run_id)?,
         );
     }
-    if command == "transform" {
-        let answer = match (archive, input.get("model")) {
-            (Some(archive), None) => transform_rows(&archive, input, library, run_id)?,
-            (None, Some(_)) => transform(&input, library, run_id)?,
-            _ => return Err("give the model as --archive or in the input, and not both".into()),
-        };
-        return emit_json(values, &answer);
-    }
-    let made = retrain_request(archive.as_ref(), &input, library, run_id)?;
+    let answer = match (archive, input.get("model")) {
+        (Some(archive), None) => transform_rows(&archive, input, library, run_id)?,
+        (None, Some(_)) => {
+            crate::read_run::select_run(&mut input["model"])?;
+            transform(&input, library, run_id)?
+        }
+        _ => return Err("give the model as --archive or in the input, and not both".into()),
+    };
+    emit_json(values, &answer)
+}
+
+pub(super) fn fit(values: &BTreeMap<String, OsString>, input: Value) -> Result<()> {
+    crate::n4a_owner_native::model_fields("retrain", &input)?;
     let path = Path::new(required(values, "destination")?);
+    let library = Path::new(required(values, "methods-library")?);
+    let run_id = text_option(values, "run-id")?;
+    let budget = N4aMemoryBudget::host_allocator();
+    let archive = values
+        .get("archive")
+        .map(|path| open_n4a_file(Path::new(path), budget)?.into_owned(budget))
+        .transpose()?;
+    let made = retrain_request(archive.as_ref(), &input, library, run_id)?;
     crate::results::publish_archive(&made.container, path)?;
     for warning in &made.warnings {
         eprintln!("{warning}");

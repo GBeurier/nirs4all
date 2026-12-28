@@ -3,22 +3,12 @@
 use super::*;
 use dag_ml_core::StateBytes;
 use nirs4all::n4a_owner_native::{
-    host_model, host_step, model_steps, predict_rows, retrain_model, transform_rows, ModelFile,
-    ModelSource,
+    host_model, host_step, model_steps, predict_rows, retrain_model, transform_rows, ModelSource,
 };
 use pyo3::pybacked::PyBackedBytes;
 
 fn refused(detail: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(detail.to_string())
-}
-
-/// What the model file at `path` holds: `run` or `fit`.
-#[pyfunction]
-fn model_file(py: Python<'_>, path: std::path::PathBuf) -> PyResult<&'static str> {
-    let file = py
-        .detach(|| core_open_n4a_file(&path, memory_budget(None)))
-        .map_err(core_error)?;
-    ModelFile::kind(file.manifest(), path.display()).map_err(core_error)
 }
 
 /// Train `model`, the record of a run as JSON or the bytes of an archive, on `record`. The
@@ -161,7 +151,6 @@ fn host_model_state<'py>(
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add_function(wrap_pyfunction!(model_file, module)?)?;
     module.add_function(wrap_pyfunction!(retrain_model_archive, module)?)?;
     module.add_function(wrap_pyfunction!(predict_model_json, module)?)?;
     module.add_function(wrap_pyfunction!(transform_model_json, module)?)?;

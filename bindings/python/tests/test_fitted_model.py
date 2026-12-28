@@ -48,6 +48,14 @@ def test_a_transfer_keeps_the_steps_and_its_file_predicts(tmp_path):
         load_model(tmp_path / "other.n4a")
 
 
+@pytest.mark.parametrize("operation", ["predict", "transform"])
+def test_a_fit_keeps_the_names_of_its_dataset(operation):
+    (made,) = run([StandardScaler(), Ridge()])
+    fit = retrain_model(made, RECORD, "transfer")
+    with pytest.raises(ValueError, match="not in both"):
+        getattr(fit, operation)(dataset=RECORD, sample_ids=RECORD["dataset"]["sample_ids"])
+
+
 def test_the_model_of_the_host_leaves_alone(tmp_path):
     import joblib
 

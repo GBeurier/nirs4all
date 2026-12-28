@@ -1471,6 +1471,16 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
         let facts = |run: &Value| run["results"]["manifest"]["run"]["pipeline"].clone();
         let names = Value::Array(runs.iter().map(facts).collect());
         push(checks, "batch.pipelines", names == batch["pipelines"], names.to_string());
+        let replay = &observation["replay"];
+        if let Some(count) = batch.get("models") {
+            let keys = replay["keys"].as_array().map_or(&[][..], Vec::as_slice);
+            let all = runs.iter().all(|run| keys.contains(&run["results"]["manifest"]["run_id"]));
+            push(checks, "batch.models", json!(keys.len()) == *count && all, format!("{keys:?}"));
+            push(checks, "batch.validation_only", replay["test_missing"] == true && close(&replay["cv"], &batch["cv_score"], 1e-12), replay["cv"].to_string());
+        }
+        if let Some(step) = batch["diagram"].as_str() {
+            push(checks, "batch.diagram", replay["diagram"].to_string().contains(step), step);
+        }
         for (index, run) in runs.iter().enumerate() {
             if let Some(count) = batch.get("trials") {
                 let searches = &run["results"]["manifest"]["run"]["searches"];

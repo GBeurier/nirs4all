@@ -32,7 +32,7 @@ async function onDataset(command, value, data, request, archive) {
   if (isModelFile(value) && (archive !== undefined || command === 'robustness')) return onFile(command, members, value, archive);
   const { kind, model, archive: file } = await source(value);
   if (kind === 'fit') return onFile(command, members, file);
-  if (kind !== 'run') throw new TypeError('This needs the model of a run');
+  if (kind !== 'run' && kind !== 'runs') throw new TypeError('This needs the model of a run');
   return warned(await call(command, { model, ...members }));
 }
 

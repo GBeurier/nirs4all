@@ -103,11 +103,11 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
     ),
     (
         "workspace-results",
-        &["workspace", "output"],
+        &["workspace", "input", "output"],
         "Read the results of every finished experiment",
     ),
-    ("load_workspace_calibrated_result", &["workspace","record-id","output"],"Read a named calibration."),
-    ("load_workspace_robustness_report", &["workspace","record-id","output"],"Read a named robustness report."),
+    ("load_workspace_calibrated_result", &["workspace","record-id","input","output"],"Read a named calibration."),
+    ("load_workspace_robustness_report", &["workspace","record-id","input","output"],"Read a named robustness report."),
     ("save_workspace_calibrated_result", &["workspace","input","output"],"Keep a calibration and return its record id."),
     ("save_workspace_robustness_report", &["workspace","input","output"],"Keep a robustness report and return its record id."),
     (
@@ -319,14 +319,28 @@ pub(super) fn execute(command: &str, values: &Values) -> Result<()> {
             json!({"same": differences.is_empty(), "differences": differences})
         }
         "robustness_rows" => return robustness_report(values),
-        "load_workspace_calibrated_result" => load_workspace_calibrated_result(
-            Path::new(required(values, "workspace")?),
-            text_option(values, "record-id")?,
-        )?,
-        "load_workspace_robustness_report" => load_workspace_robustness_report(
-            Path::new(required(values, "workspace")?),
-            text_option(values, "record-id")?,
-        )?,
+        "load_workspace_calibrated_result"
+        | "load_workspace_robustness_report"
+        | "workspace-results" => {
+            let root = Path::new(required(values, "workspace")?);
+            let pins = text(values, "input")?
+                .map(|path| -> Result<Value> {
+                    Ok(serde_json::from_str(&read_json_transport(Path::new(
+                        path,
+                    ))?)?)
+                })
+                .transpose()?;
+            if command == "workspace-results" {
+                call(root, pins, json!({"name":"query"}))?["result"].take()
+            } else {
+                let profile = if command == "load_workspace_calibrated_result" {
+                    "conformal"
+                } else {
+                    "robustness"
+                };
+                load_result(root, profile, text_option(values, "record-id")?, pins)?
+            }
+        }
         "save_workspace_calibrated_result" => save_workspace_calibrated_result(
             Path::new(required(values, "workspace")?),
             serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?,
@@ -349,18 +363,6 @@ pub(super) fn execute(command: &str, values: &Values) -> Result<()> {
             match command {
                 "workspace-inspect" => workspace.inspect(),
                 "workspace-runs" => workspace.runs(values)?,
-                "workspace-results" => {
-                    let ids: Vec<_> = workspace
-                        .entries("runs")
-                        .filter(|run| run["profile"] == crate::results::SCHEMA)
-                        .map(|run| &run["run_id"])
-                        .collect();
-                    if ids.is_empty() {
-                        json!([])
-                    } else {
-                        workspace.read(json!({"name":"query", "run_id": ids}))?
-                    }
-                }
                 "workspace-best" => workspace.best(values)?,
                 "workspace-predictions" => workspace.predictions(values)?,
                 "workspace-statistics" => workspace.statistics(values)?,
@@ -558,7 +560,7 @@ pub fn load_workspace_calibrated_result(
     workspace_path: &Path,
     conformal_id: &str,
 ) -> Result<Value> {
-    Workspace::open(workspace_path)?.load_result("conformal", conformal_id)
+    load_result(workspace_path, "conformal", conformal_id, None)
 }
 
 /// Read a named robustness report.
@@ -566,7 +568,7 @@ pub fn load_workspace_robustness_report(
     workspace_path: &Path,
     robustness_id: &str,
 ) -> Result<Value> {
-    Workspace::open(workspace_path)?.load_result("robustness", robustness_id)
+    load_result(workspace_path, "robustness", robustness_id, None)
 }
 
 /// Keep a calibration and return its record id.
@@ -577,6 +579,24 @@ pub fn save_workspace_calibrated_result(workspace_path: &Path, payload: Value) -
 /// Keep a robustness report and return its record id.
 pub fn save_workspace_robustness_report(workspace_path: &Path, payload: Value) -> Result<Value> {
     save_result(workspace_path, "robustness", payload)
+}
+
+fn load_result(root: &Path, kind: &str, id: &str, pins: Option<Value>) -> Result<Value> {
+    let profile = result_profile(kind)?;
+    let record = call(
+        root,
+        pins,
+        json!({"name":"read_record", "profile":profile, "record_id":id}),
+    )?["result"]
+        .take();
+    let payload = record["payload_json"]
+        .as_str()
+        .ok_or_else(|| format!("the workspace has no record `{id}` of {profile}"))?;
+    let mut payload: Value = serde_json::from_str(payload)?;
+    Ok(payload
+        .get_mut("result")
+        .ok_or("the record has no result")?
+        .take())
 }
 
 fn save_result(root: &Path, kind: &str, mut payload: Value) -> Result<Value> {
@@ -596,30 +616,30 @@ fn save_result(root: &Path, kind: &str, mut payload: Value) -> Result<Value> {
         }
         Some(id) => id,
     };
+    let pins = fields.remove("workspace");
     let payload = payload.to_string();
     let fingerprint = format!("{:x}", Sha256::digest(&payload));
-    if !root.join(CATALOG).try_exists()? {
+    if pins.is_none() && !root.join(CATALOG).try_exists()? {
         call(
             root,
             None,
             json!({"name":"create","project_id":"workspace","allow_existing_directory":true}),
         )?;
     }
-    call(
+    let saved = call(
         root,
-        None,
+        pins,
         json!({"name":"append_record", "profile":profile, "record_id":id,
         "payload_json":payload, "fingerprint":fingerprint}),
     )?;
-    Ok(json!({"record_id":id}))
+    Ok(json!({"record_id":id,"revision":saved["revision"]}))
 }
 
 /// A report of a file, or of a workspace, as a page.
 fn robustness_report(values: &Values) -> Result<()> {
     let report = match text(values, "record-id")? {
         Some(id) => {
-            let workspace = Workspace::open(Path::new(required(values, "workspace")?))?;
-            workspace.load_result("robustness", id)?
+            load_workspace_robustness_report(Path::new(required(values, "workspace")?), id)?
         }
         None => document(Path::new(required(values, "input")?))?,
     };
@@ -658,11 +678,13 @@ pub fn import_workspace(archive: &Path, path: &Path) -> Result<Value> {
     )
 }
 
-fn call(root: &Path, revision: Option<i64>, operation: Value) -> Result<Value> {
-    let mut request = json!({"schema": SCHEMA, "operation": operation});
-    if let Some(revision) = revision {
-        request["at_revision"] = revision.into();
-    }
+fn call(root: &Path, pins: Option<Value>, operation: Value) -> Result<Value> {
+    let mut request = pins.unwrap_or_else(|| json!({}));
+    let fields = request
+        .as_object_mut()
+        .ok_or("give the workspace revision in an object")?;
+    fields.insert("schema".into(), SCHEMA.into());
+    fields.insert("operation".into(), operation);
     native_workspace::execute(root, &request.to_string(), None)
 }
 
@@ -768,7 +790,12 @@ impl<'a> Workspace<'a> {
     }
 
     fn read(&self, operation: Value) -> Result<Value> {
-        Ok(call(self.root, Some(self.revision), operation)?["result"].take())
+        Ok(call(
+            self.root,
+            Some(json!({"at_revision": self.revision})),
+            operation,
+        )?["result"]
+            .take())
     }
 
     fn entries(&self, kind: &str) -> impl Iterator<Item = &Value> {
@@ -936,19 +963,6 @@ impl<'a> Workspace<'a> {
             Ok(record)
         };
         records.map(described).collect()
-    }
-
-    fn load_result(&self, kind: &str, id: &str) -> Result<Value> {
-        let profile = result_profile(kind)?;
-        let record = self.read(json!({"name":"read_record", "profile":profile, "record_id":id}))?;
-        let payload = record["payload_json"]
-            .as_str()
-            .ok_or_else(|| format!("the workspace has no record `{id}` of {profile}"))?;
-        let mut payload: Value = serde_json::from_str(payload)?;
-        Ok(payload
-            .get_mut("result")
-            .ok_or("the record has no result")?
-            .take())
     }
 
     fn record(&self, values: &Values) -> Result<Value> {

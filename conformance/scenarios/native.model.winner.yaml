@@ -1,0 +1,22 @@
+schema: nirs4all.test-scenario.v0
+id: native.model.winner
+title: Exporting a list selects the winner of validation
+families: [T05]
+origin:
+  kind: new
+  ref: Two penalties on the same folds
+route: native
+data: data/native_dense_14x3.json
+operations: [fit, winner]
+recipe:
+  datasets: 1
+  run: {random_state: 3}
+  pipeline:
+    - name: first
+      pipeline: [{model: {class: "n4m:models.regularized.ridge", params: {alpha: 10000.0}}}]
+    - name: second
+      pipeline: [{model: {class: "n4m:models.regularized.ridge", params: {alpha: 0.1}}}]
+expect:
+  outcome: run
+  batch:
+    pipelines: [second]

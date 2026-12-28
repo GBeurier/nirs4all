@@ -14,9 +14,7 @@ from ._sklearn_host import SklearnHost
 
 def _record(value: Any) -> Any:
     if isinstance(value, RunResult):
-        best = value.pipeline
-        others = [run for run in value.pipelines if run is not best]
-        return [_record(run) for run in (best, *others)] if others else _record(best)
+        return [_record(run) for run in value.pipelines]
     if isinstance(value, NativePipeline) and "results" in value._record:
         # A chart reads no fitted state.
         return {key: value._record[key] for key in ("config", "training_outcome", "results")}
@@ -49,8 +47,6 @@ def chart(name: str, result: Any = None, dataset: Any = None, *,
     host = SklearnHost() if callable(renderer) else None
     if renderer is not None:
         options["renderer"] = host.reference(renderer, "chart_renderer") if host else renderer
-    if isinstance(dataset, str):
-        options["dataset"], dataset = dataset, None
     request = {"chart": name, "options": options, "result": _record(result), "dataset": _record(dataset)}
     library = methods_library_path or os.environ.get("N4M_LIBRARY_PATH") or os.environ.get("N4M_LIB_PATH")
     _, text = chart_json(json.dumps(request), "description", library and str(library))

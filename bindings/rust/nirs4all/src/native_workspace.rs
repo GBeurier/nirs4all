@@ -54,6 +54,11 @@ struct Request {
     read_only: bool,
     #[serde(default, deserialize_with = "expected_revision")]
     expected_revision: Option<i64>,
+    /// An opened handle pins this revision. A snapshot can still read it after a write.
+    #[serde(default, deserialize_with = "expected_revision")]
+    opened_revision: Option<i64>,
+    #[serde(default)]
+    snapshot: bool,
     /// Read the catalog as it was at this revision, after later commits.
     #[serde(default, deserialize_with = "expected_revision")]
     at_revision: Option<i64>,
@@ -156,7 +161,7 @@ workspace_operations! {
         state: Option<OpaqueState>,
     },
     write "remove_run" => RemoveRun {
-        workspace_id: String,
+        workspace_id: Option<String>,
         run_id: String,
     },
     write "retire_referenced_runs" => RetireReferencedRuns(records::Record),
@@ -179,7 +184,7 @@ workspace_operations! {
     },
     write "import_host_experiment" => ImportHostExperiment {
         artifact: PathBuf,
-        workspace_id: String,
+        workspace_id: Option<String>,
         inventories: Option<Vec<installation::Inventory>>,
         companion: Option<records::Record>,
         unscored_prediction: Option<Box<standalone::Unscored>>,
@@ -1025,7 +1030,7 @@ fn retirement_receipt(
 /// Execute one versioned request. The caller supplies local paths separately.
 /// Each call closes its catalog connection before returning.
 pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Value> {
-    let request: Request = serde_json::from_str(request)?;
+    let mut request: Request = serde_json::from_str(request)?;
     if request.schema != SCHEMA {
         return Err("unsupported_workspace_protocol".into());
     }
@@ -1034,6 +1039,14 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
     if write && request.read_only {
         return Err("read_only".into());
     }
+    let whole = matches!(&request.operation, Backup { .. } | Pack { .. });
+    if request.expected_revision.is_none() && request.at_revision.is_none() {
+        if request.snapshot && !write && !whole {
+            request.at_revision = request.opened_revision;
+        } else {
+            request.expected_revision = request.opened_revision;
+        }
+    }
     let expected = request.expected_revision;
     if matches!(&request.operation, Create { .. } | Unpack { .. })
         && (expected.is_some() || request.expected_workspace_id.is_some())
@@ -1041,11 +1054,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         return Err("revision_not_applicable".into());
     }
     // Backup and Pack copy the whole catalog, not a selection of its rows.
-    if request.at_revision.is_some()
-        && (write
-            || expected.is_some()
-            || matches!(&request.operation, Backup { .. } | Pack { .. }))
-    {
+    if request.at_revision.is_some() && (write || expected.is_some() || whole) {
         return Err("revision_not_applicable".into());
     }
     // The file of the catalog names its folder.
@@ -1114,6 +1123,11 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         checked_revision(&db, expected)?
     };
     let expected_workspace_id = request.expected_workspace_id.as_deref();
+    let identity = |given: Option<String>| {
+        given
+            .or_else(|| request.expected_workspace_id.clone())
+            .ok_or("workspace_identity_required")
+    };
     let result = match request.operation {
         Identity {} => Value::Null,
         Create { .. } | Unpack { .. } => {
@@ -1207,7 +1221,8 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             workspace_id,
             run_id,
         } => {
-            let (committed, receipt) = remove_run(&mut db, root, &workspace_id, &run_id, expected)?;
+            let (committed, receipt) =
+                remove_run(&mut db, root, &identity(workspace_id)?, &run_id, expected)?;
             revision = committed;
             receipt
         }
@@ -1269,7 +1284,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             companion,
             unscored_prediction,
         } => {
-            if workspace_id != id {
+            if identity(workspace_id)? != id {
                 return Err("workspace_identity_mismatch".into());
             }
             let (committed, receipt) = experiment::import(
