@@ -101,6 +101,13 @@ impl<'a> Model<'a> {
         if model.is_some() {
             return Err("the file holds the model; leave `model` out".into());
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if path.is_dir() {
+            let model = crate::archive_command::models::load(path, false)
+                .map_err(text)?
+                .unwrap();
+            return Ok((Self::run(model, library, run_id)?, false));
+        }
         let file = open_n4a_file(path, budget).map_err(text)?;
         let calibrated = file.member_digest(CALIBRATION_MEMBER).is_some();
         let model = if ModelFile::of(file.manifest()) == Some(ModelFile::Fit) {

@@ -524,6 +524,10 @@ def c_top_class_alone(o):
         row[:] = [kept and not any(row[:i]) for i, kept in enumerate(row)]
 
 
+def c_workspace_winner(o):
+    o["fit"]["corn1000"] = o["fit"]["corn0.1"]
+
+
 def c_workspace_score(o):
     o["replay"]["python"]["results"]["score_set"]["reports"][0]["metrics"]["rmse"] += 1e-9
 
@@ -850,6 +854,7 @@ CONTROLS = [
     ("native.finetune.declared_folds", "One common search on the outer folds", c_one_common_search, ["fold_searches.winner", "fold_searches.score", "fold_searches.trials", "selection.ranked_scores"]),
     ("native.finetune.spxy_group_fold", "Search of the final model missing", c_search_missing, ["fold_searches.count", "fold_searches.winner[refit]"]),
     ("native.finetune.spxy_group_fold", "Inner score + 1e-9", c_inner_score, ["fold_searches.score", "fold_searches.trials"]),
+    ("native.workspace.rows", "The winner answers for another row", c_workspace_winner, ["workspace.rows"]),
     ("native.workspace.shared@rust", "Stored score + 1e-9", c_workspace_score, ["workspace.python.scores"]),
     ("native.workspace.shared@rust", "Stored predictions in another order", c_workspace_prediction, ["workspace.python.predictions"]),
     ("native.workspace.shared@rust", "Steps of the stored recipe in another order", c_workspace_recipe, ["workspace.python.recipe"]),

@@ -2,6 +2,7 @@
 
 ## [0.11.0] - Unreleased
 
+- Saved experiments and workspaces keep every refitted pipeline. Selecting a result row returns its own model or tells you how to refit it. Robustness also opens experiment folders.
 - Saved models with learned class boundaries accept measurements written as numbers in text.
 - Workspace operations check the opened revision. Results keep same-named models from different runs. A pipeline diagram of several recipes shows the winner on the requested dataset.
 - Model loading reads the file contents or a saved experiment folder. A list uses the run selected by its scores. Prediction and transformation refuse a second set of sample names.

@@ -188,6 +188,31 @@ function [fit, replay, retrain, dataset] = observe(plan, plan_text, work)
 replay = 'null'; retrain = 'null'; dataset = ''; recipe = member(plan_text, 'recipe');
 if strcmp(plan.route, 'archive'), fit = saved_file(plan, work); return; end
 if any(strcmp(plan.route, {'host', 'fold-cv'})), [fit, replay] = user_run(plan, recipe, work); return; end
+if strcmp(plan.route, 'workspace-rows')
+    spec = plan.recipe; train = {}; scores = {};
+    for name = fieldnames(spec.targets).'
+        train{end+1} = nirs4all.dataset(spec.x, spec.targets.(name{1}), 'name', name{1}, 'sample_ids', spec.sample_ids);
+    end
+    query = spec.query; data = nirs4all.dataset(query.x, query.y, 'sample_ids', query.sample_ids);
+    folder = fullfile(work, 'octave.workspace');
+    nirs4all.run(member(recipe, 'pipeline'), train, 'refit', spec.refit, 'workspace_path', folder, 'save_charts', false);
+    space = nirs4all.open_workspace(folder);
+    rows = nirs4all.results(space, 'top', 'group_by', 'dataset');
+    for k = 1:numel(rows)
+        row = rows{k}; model = nirs4all.model(space, row);
+        key = [row.dataset num2str(row.params.alpha)];
+        path = nirs4all.export(model, fullfile(work, ['octave.' key '.n4a']));
+        predicted = nirs4all.predict(model, data); loaded = nirs4all.predict(nirs4all.load_model(path), data);
+        why = nirs4all.explain(model, data, 'method', 'exact');
+        cal = nirs4all.calibrate(model, data, 'coverages', .5); groups = fieldnames(cal.calibrators);
+        report = nirs4all.robustness(model, data);
+        again = nirs4all.predict(nirs4all.retrain(model, data, 'mode', 'transfer'), data);
+        values = [predicted.y_pred(1), loaded.y_pred(1), why.prediction(1), cal.calibrators.(groups{1}).radii.value, ...
+                  report.reference.metrics.metrics.rmse, again.y_pred(1)];
+        scores = [scores {key,jsonencode(values)}];
+    end
+    fit = object(scores{:}); return
+end
 if strcmp(plan.route, 'dataset-records')
     records = {}; scores = {};
     for key = fieldnames(plan.recipe.cases).'
