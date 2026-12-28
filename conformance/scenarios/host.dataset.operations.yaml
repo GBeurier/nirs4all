@@ -1,11 +1,13 @@
 schema: nirs4all.test-scenario.v0
 id: host.dataset.operations
-title: "The same test, search and calibration rows in five declarations"
+title: "The same test, search and calibration rows in different declarations"
 families: [T01, T05]
 origin:
   kind: definition
   ref: "sklearn Ridge(alpha=1), RMSE and the fourth of six absolute residuals at 50% coverage"
 route: dataset-records
+data: data/digits/train.yaml
+query: data/digits/held.yaml
 operations: [dataset, run, test_data, score_data, calibrate, robustness]
 recipe:
   train: {x: [[0, 0], [1, 1], [2, 4], [3, 2], [4, 2], [5, 4]], y: [1, 2, 4, 4, 5, 7]}
@@ -17,6 +19,8 @@ recipe:
   y: [[7], [9], [9], [11], [13], [11]]
   cases:
     plain: {}
+    digits: {files: true}
+    ordered: {options: {feature_names: ['0', '1'], target_names: ['0']}}
     typed: {typed: true}
     table: {columns: [1200, 1300]}
     factors: {factors: true, options: {metadata: {lot: [z, a, z, b, b, a]}, groups: lot}}

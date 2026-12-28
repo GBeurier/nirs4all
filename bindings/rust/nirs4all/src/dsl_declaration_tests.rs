@@ -418,3 +418,40 @@ fn same_scans_same_numbers() {
         }
     }
 }
+
+#[test]
+fn digit_headers_follow_the_training_columns() {
+    let dir = tempfile::tempdir().unwrap();
+    for header in [Some(true), None, Some(false)] {
+        let named = header != Some(false);
+        let names = if named { ["0", "1"] } else { ["y0", "y1"] };
+        let write = |file: &str, labels: &str, values: &str| {
+            let text = if named {
+                format!("{labels}\n{values}")
+            } else {
+                values.to_string()
+            };
+            std::fs::write(dir.path().join(file), text).unwrap();
+        };
+        write("train.csv", "0;1", "2;3");
+        write("y.csv", "0;1", "6;7");
+        let mut input =
+            json!({"train_x":"train.csv","test_x":"test.csv","train_y":"y.csv","test_y":"yt.csv"});
+        if let Some(header) = header {
+            input["global_params"] = json!({"has_header":header});
+        }
+        for (labels, x, y) in [("0;1", "4;5", "8;9"), ("1;0", "5;4", "9;8")] {
+            write("test.csv", labels, x);
+            write("yt.csv", labels, y);
+            let request = json!({"input":input,"base_dir":dir.path()});
+            let (item, _) = crate::dataset_read::read_dataset(request).unwrap();
+            let data = &item["dataset"]["dataset"];
+            let swapped = !named && labels == "1;0";
+            let bands = if swapped { [5., 4.] } else { [4., 5.] };
+            let targets = if swapped { [9., 8.] } else { [8., 9.] };
+            assert_eq!(data["sources"][0]["array"]["values"][1], json!(bands));
+            assert_eq!(data["y"]["values"][1], json!(targets));
+            assert_eq!(data["target_names"], json!(names));
+        }
+    }
+}

@@ -180,6 +180,8 @@ def _warned(replay: dict[str, Any]) -> dict[str, Any]:
     """Show the warnings of a prediction, such as another version of the library of a model."""
     for text in replay.get("warnings") or []:
         warnings.warn(text, stacklevel=4)
+    if "cut_targets" in replay:
+        replay["cut_points"] = dict(zip(replay.pop("cut_targets"), replay["cut_points"], strict=True))
     return replay
 
 
