@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const { command, nativeJSON } = await import(pathToFileURL(process.env.NIRS4ALL_RAGGED_NODE).href);
+const { command, native_json } = await import(pathToFileURL(process.env.NIRS4ALL_RAGGED_NODE).href);
 const text = (name) => readFileSync(name, 'utf8'), read = (name) => JSON.parse(text(name)), action = process.env.NIRS4ALL_RAGGED_ACTION;
-const ask = async (name, runId, members) => nativeJSON(await command(name, { methodsLibrary: process.env.N4M_LIBRARY_PATH, runId },
+const ask = async (name, run_id, members) => native_json(await command(name, { methods_library: process.env.N4M_LIBRARY_PATH, run_id },
   `{${Object.entries(members).map(([key, value]) => `"${key}":${value}`).join(',')}}`));
 const write = (name, value) => writeFileSync(name, value, { flag: 'wx' });
-const fit = (data, pipeline, runId) => ask('native-multimodal-run', runId, { dataset: text(data), pipeline: text(pipeline), source_policies: text('policies.json') });
-const predict = (model, data, runId) => ask('native-multimodal-predict', runId, { model: text(model), dataset: text(data) });
+const fit = (data, pipeline, run_id) => ask('run_multimodal', run_id, { dataset: text(data), pipeline: text(pipeline), source_policies: text('policies.json') });
+const predict = (model, data, run_id) => ask('native-multimodal-predict', run_id, { model: text(model), dataset: text(data) });
 
 if (action === 'fit') write('node.json', await fit('train.json', 'pipeline.json', 'run:node'));
 else if (action === 'reopen') {

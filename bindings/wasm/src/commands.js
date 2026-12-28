@@ -1,14 +1,14 @@
 // Every command of Core, its charts and its runtimes.
 import { ask, call, fullPath, isPath, onPage } from './core.js';
 import { datasetText } from './dataset.js';
-import { answered, exactJson, optional, snake, textOf } from './json.js';
-import { Model, asModel, nativeJSON } from './model.js';
+import { answered, exactJson, optional, textOf } from './json.js';
+import { Model, asModel, native_json } from './model.js';
 
-/** Run a command of Core by its name: `console.log(await command('help'))` lists them. The options `{ runId: 'a' }`
+/** Run a command of Core by its name: `console.log(await command('help'))` lists them. The options `{ run_id: 'a' }`
  * are `--run-id a`. `record` is what the command reads in `--input`: a value, or JSON text. */
-export async function command(name, given = {}, record) {
+export async function command(name, options = {}, record) {
   const request = record === undefined || typeof record === 'string' ? record : exactJson(record, true);
-  const { archive, ...flags } = snake(given), { text } = await ask(name, request, { archive, flags });
+  const { archive, ...flags } = options, { text } = await ask(name, request, { archive, flags });
   return /^\s*[\[{"0-9tfn-]/.test(text) ? answered(text) : text;
 }
 
@@ -24,8 +24,8 @@ export async function chart(name, { result, dataset, file, format, ...rest } = {
   if (typeof rest.renderer === 'function') throw new TypeError("Name an exported renderer, as javascript:./draw.js#bars, in Node.js");
   const isName = typeof dataset === 'string' && isPath(dataset) && (onPage() || !(await import('node:fs')).existsSync(dataset));
   const request = typeof name !== 'string' ? textOf(rest.renderer === undefined ? name : { ...name, renderer: rest.renderer }) : {
-    chart: optional(name), options: exactJson(snake(isName ? { ...rest, dataset } : rest), true),
-    result: result && (isPath(result) || !(result instanceof Model) && result.kind === undefined ? (await asModel(result)).text : nativeJSON(result)),
+    chart: optional(name), options: exactJson(isName ? { ...rest, dataset } : rest, true),
+    result: result && (isPath(result) || !(result instanceof Model) && result.kind === undefined ? (await asModel(result)).text : native_json(result)),
     dataset: dataset === undefined || isName ? undefined : await datasetText(dataset),
   };
   if (format) return (await ask('chart', request, { flags: { format } })).text;
@@ -36,14 +36,14 @@ export async function chart(name, { result, dataset, file, format, ...rest } = {
 }
 
 /** Lock the packages of a Python, or of an R, for a recipe. */
-export const resolvePythonRuntime = (requirements, python, uv, wheelhouse) => command('runtime-resolve-python', { python, uv, wheelhouse }, requirements);
-export const resolveRRuntime = (requirements, bundle) => command('runtime-resolve-r', { bundle }, requirements);
+export const resolve_python_runtime = (requirements, python, uv, wheelhouse) => command('resolve_python_runtime', { python, uv, wheelhouse }, requirements);
+export const resolve_r_runtime = (requirements, bundle) => command('resolve_r_runtime', { bundle }, requirements);
 /** Install them in a new folder, without the network. */
-export const preparePythonRuntime = (lock, destination, python, uv, wheelhouse, restoreInventorySha256) =>
-  command('runtime-prepare-python', { destination, python, uv, wheelhouse, restoreInventorySha256 }, lock);
-export const prepareRRuntime = (lock, destination, bundle, restoreInventorySha256) =>
-  command('runtime-prepare-r', { destination, bundle, restoreInventorySha256 }, lock);
+export const prepare_python_runtime = (lock, destination, python, uv, wheelhouse, restore_inventory_sha256) =>
+  command('prepare_python_runtime', { destination, python, uv, wheelhouse, restore_inventory_sha256 }, lock);
+export const prepare_r_runtime = (lock, destination, bundle, restore_inventory_sha256) =>
+  command('prepare_r_runtime', { destination, bundle, restore_inventory_sha256 }, lock);
 /** Name the prepared runtimes of a training in its request. */
-export const bindTrainingRuntimes = (trainingRequest, request) => command('runtime-bind-training', { trainingRequest }, request);
+export const bind_training_runtimes = (training_request, request) => command('bind_training_runtimes', { training_request }, request);
 /** Install again the runtimes that a workspace names. */
-export const restoreRuntimes = (workspace, request, destination) => command('runtime-restore', { workspace, destination }, request);
+export const restore_runtimes = (workspace, request, destination) => command('restore_runtimes', { workspace, destination }, request);

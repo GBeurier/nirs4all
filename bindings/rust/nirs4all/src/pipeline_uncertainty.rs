@@ -254,7 +254,7 @@ impl ModelCalibration {
 /// Calibrate the model of a run on a labelled dataset, or predict a dataset with its
 /// calibration. With `archive`, a `.n4a` file holds the model; a calibration is then written
 /// with the model to `destination`, and a prediction reads it from the file.
-pub fn conformal_pipeline(
+pub fn calibrate(
     request: &str,
     archive: Option<&Path>,
     destination: Option<&Path>,

@@ -38,12 +38,12 @@ def exchange(host, root, case, probe):
             return fitted.predict(x, sample_ids=names)
     else:
         left = "rust"
-        model = execute("pipeline-run", case)
+        model = execute("run", case)
         command = ["octave-cli", "-qH", Path(__file__).with_name("exchange.m")]
 
         def predict(record):
             return execute(
-                "pipeline-predict", {"model": record, "sample_ids": names, "x": x}
+                "predict", {"model": record, "sample_ids": names, "x": x}
             )
 
     (root / "incoming").write_text(json.dumps(model))

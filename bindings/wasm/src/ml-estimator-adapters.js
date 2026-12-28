@@ -1,6 +1,6 @@
 /** Optional classical-ML libraries. Numerical work stays in the selected library. */
 
-import { createAsyncJsEstimatorController, createJsEstimatorController } from './js-estimator-controller.js';
+import { create_async_js_estimator_controller, create_js_estimator_controller } from './js-estimator-controller.js';
 
 const MLJS_MODELS = Object.freeze({
   RandomForestRegressor: { exportName: 'RandomForestRegression', training: 'train' },
@@ -66,7 +66,7 @@ function restoreClassifierLeaves(payload) {
 }
 
 /** Load the browser-oriented ml.js collection only when a consumer needs it. */
-export async function loadMlJs() {
+export async function load_ml_js() {
   try {
     return await import('ml');
   } catch (error) {
@@ -79,7 +79,7 @@ export async function loadMlJs() {
  * Scikitjs 1.x needs TensorFlow.js 3.x. Its ESM package has extensionless
  * imports that Node cannot resolve, so Node uses its published CJS entrypoint.
  */
-export async function loadScikitJs(tensorflow = null) {
+export async function load_scikit_js(tensorflow = null) {
   let sk;
   try {
     const isNode = typeof process !== 'undefined' && Boolean(process.versions?.node);
@@ -95,16 +95,16 @@ export async function loadScikitJs(tensorflow = null) {
 }
 
 /** Structural sklearn-style estimator: get/set parameters, fit, predict, transform. */
-export function createMlJsEstimator({ ml, estimatorName, params = {} }) {
-  const spec = MLJS_MODELS[estimatorName];
-  if (!spec) throw new RangeError(`Unsupported ml.js estimator '${estimatorName}'.`);
+export function create_ml_js_estimator({ ml, estimator_name, params = {} }) {
+  const spec = MLJS_MODELS[estimator_name];
+  if (!spec) throw new RangeError(`Unsupported ml.js estimator '${estimator_name}'.`);
   const Constructor = resolved(spec.exportName, ml?.[spec.exportName]);
   let options = { ...params };
   let model = null;
   const api = {
-    getParams() { return { ...options }; },
-    setParams(next) { options = { ...options, ...next }; model = null; return api; },
-    clone() { return createMlJsEstimator({ ml, estimatorName, params: options }); },
+    get_params() { return { ...options }; },
+    set_params(next) { options = { ...options, ...next }; model = null; return api; },
+    clone() { return create_ml_js_estimator({ ml, estimator_name, params: options }); },
     fit(X, y) {
       if (spec.training === 'constructor') {
         model = new Constructor(X, y, options);
@@ -124,13 +124,13 @@ export function createMlJsEstimator({ ml, estimatorName, params = {} }) {
      * sums to 1). ml.js predictProbability() is not used: its vote reduction has no
      * initial value, so it drops the first tree's vote.
      */
-    predictProba(X, classes) {
-      if (estimatorName !== 'RandomForestClassifier') {
-        throw new Error(`predictProba is available for RandomForestClassifier, not ${estimatorName}.`);
+    predict_proba(X, classes) {
+      if (estimator_name !== 'RandomForestClassifier') {
+        throw new Error(`predict_proba is available for RandomForestClassifier, not ${estimator_name}.`);
       }
       if (!model) throw new Error('Fit or restore this ml.js estimator first.');
       if (!Array.isArray(classes) || classes.length < 2 || new Set(classes).size !== classes.length) {
-        throw new TypeError('predictProba needs at least two distinct declared class labels.');
+        throw new TypeError('predict_proba needs at least two distinct declared class labels.');
       }
       const index = new Map(classes.map((label, position) => [label, position]));
       const votes = model.predictionValues(X);
@@ -150,14 +150,14 @@ export function createMlJsEstimator({ ml, estimatorName, params = {} }) {
       const payload = model.toJSON();
       // ml-knn relies on KDTree.toJSON() to flatten its root. Worker transfer
       // strips that method, so flatten before handing the artifact to a host.
-      return estimatorName === 'KNeighborsClassifier'
+      return estimator_name === 'KNeighborsClassifier'
         ? JSON.parse(JSON.stringify(payload)) : payload;
     },
     load(payload) {
       // ml-knn.load() mutates every tree node by adding parent links. Keep the
       // caller's persisted artifact acyclic so it remains JSON serializable.
       model = Constructor.load(restoreClassifierLeaves(
-        estimatorName === 'KNeighborsClassifier' ? structuredClone(payload) : payload,
+        estimator_name === 'KNeighborsClassifier' ? structuredClone(payload) : payload,
       ));
       return api;
     },
@@ -166,23 +166,23 @@ export function createMlJsEstimator({ ml, estimatorName, params = {} }) {
 }
 
 /** PCA is fitted by its constructor in ml.js; expose a TransformerMixin-like API. */
-export function createMlJsPca({ ml, params = {} }) {
+export function create_ml_js_pca({ ml, params = {} }) {
   const Constructor = resolved('PCA', ml?.PCA);
   let options = { ...params };
   let model = null;
   const api = {
-    getParams() { return { ...options }; },
-    setParams(next) { options = { ...options, ...next }; model = null; return api; },
-    clone() { return createMlJsPca({ ml, params: options }); },
+    get_params() { return { ...options }; },
+    set_params(next) { options = { ...options, ...next }; model = null; return api; },
+    clone() { return create_ml_js_pca({ ml, params: options }); },
     fit(X) { model = new Constructor(X, options); return api; },
     transform(X) {
       if (!model) throw new Error('Fit or restore PCA before transform.');
       return normalizeOutput(model.predict(X), 'transform');
     },
-    fitTransform(X) { return api.fit(X).transform(X); },
-    inverseTransform(X) {
-      if (!model) throw new Error('Fit or restore PCA before inverseTransform.');
-      return normalizeOutput(model.invert(X), 'inverseTransform');
+    fit_transform(X) { return api.fit(X).transform(X); },
+    inverse_transform(X) {
+      if (!model) throw new Error('Fit or restore PCA before inverse_transform.');
+      return normalizeOutput(model.invert(X), 'inverse_transform');
     },
     toJSON() {
       if (!model) throw new Error('Fit PCA before export.');
@@ -194,17 +194,17 @@ export function createMlJsPca({ ml, params = {} }) {
 }
 
 /** Bind a supported ml.js classifier/regressor to native DAG-ML folds and phases. */
-export function createMlJsController({ ml, estimatorName, controllerId, ...options }) {
-  if (!ml) throw new TypeError('Load ml.js once with loadMlJs(), then pass the module to this synchronous controller factory.');
+export function create_ml_js_controller({ ml, estimator_name, controller_id, ...options }) {
+  if (!ml) throw new TypeError('Load ml.js once with load_ml_js(), then pass the module to this synchronous controller factory.');
   const module = ml;
-  if (!MLJS_MODELS[estimatorName]) throw new RangeError(`Unsupported ml.js estimator '${estimatorName}'.`);
-  return createJsEstimatorController({
+  if (!MLJS_MODELS[estimator_name]) throw new RangeError(`Unsupported ml.js estimator '${estimator_name}'.`);
+  return create_js_estimator_controller({
     ...options,
-    controllerId: controllerId ?? `controller:mljs.${estimatorName.toLowerCase()}`,
-    createEstimator: ({ params, seed }) => {
+    controller_id: controller_id ?? `controller:mljs.${estimator_name.toLowerCase()}`,
+    create_estimator: ({ params, seed }) => {
       const { n_estimators, n_neighbors, ...rest } = params;
-      return createMlJsEstimator({
-        ml: module, estimatorName,
+      return create_ml_js_estimator({
+        ml: module, estimator_name,
         params: {
           ...rest,
           ...(n_estimators == null ? {} : { nEstimators: n_estimators }),
@@ -213,7 +213,7 @@ export function createMlJsController({ ml, estimatorName, controllerId, ...optio
         },
       });
     },
-    restoreEstimator: (payload) => createMlJsEstimator({ ml: module, estimatorName }).load(payload),
+    restore_estimator: (payload) => create_ml_js_estimator({ ml: module, estimator_name }).load(payload),
   });
 }
 
@@ -221,64 +221,64 @@ export function createMlJsController({ ml, estimatorName, controllerId, ...optio
  * Scikitjs host facade. Its sync and async estimators keep their own fit
  * semantics; output tensors are converted to arrays at the JS boundary.
  */
-export function createScikitJsEstimator({ scikitJs, estimatorName, params = {} }) {
-  const Constructor = resolved(estimatorName, scikitJs?.[estimatorName]);
+export function create_scikit_js_estimator({ scikit_js, estimator_name, params = {} }) {
+  const Constructor = resolved(estimator_name, scikit_js?.[estimator_name]);
   let options = { ...params };
   let model = new Constructor(options);
   const api = {
-    getParams() { return { ...options }; },
-    setParams(next) { options = { ...options, ...next }; model = new Constructor(options); return api; },
-    clone() { return createScikitJsEstimator({ scikitJs, estimatorName, params: options }); },
+    get_params() { return { ...options }; },
+    set_params(next) { options = { ...options, ...next }; model = new Constructor(options); return api; },
+    clone() { return create_scikit_js_estimator({ scikit_js, estimator_name, params: options }); },
     fit(X, y) {
       const result = model.fit(X, y);
       return result && typeof result.then === 'function' ? result.then(() => api) : api;
     },
     predict(X) {
-      if (typeof model.predict !== 'function') throw new TypeError(`${estimatorName} has no predict().`);
+      if (typeof model.predict !== 'function') throw new TypeError(`${estimator_name} has no predict().`);
       return normalizeOutput(model.predict(X), 'predict');
     },
     transform(X) {
-      if (typeof model.transform !== 'function') throw new TypeError(`${estimatorName} has no transform().`);
+      if (typeof model.transform !== 'function') throw new TypeError(`${estimator_name} has no transform().`);
       return normalizeOutput(model.transform(X), 'transform');
     },
-    fitTransform(X, y) {
+    fit_transform(X, y) {
       const trained = api.fit(X, y);
       return trained && typeof trained.then === 'function'
         ? trained.then(() => api.transform(X)) : api.transform(X);
     },
     toJSON() { return model.toJSON(); },
-    async load(payload) { model = await scikitJs.fromJSON(payload); return api; },
+    async load(payload) { model = await scikit_js.fromJSON(payload); return api; },
   };
   return api;
 }
 
 /** Only synchronous scikitjs estimators can enter DAG-ML's current WASM callback. */
-export function createScikitJsController({ scikitJs, estimatorName, controllerId, ...options }) {
-  if (!SCIKITJS_SYNC_MODELS.has(estimatorName)) {
-    throw new RangeError(`${estimatorName} cannot use the synchronous DAG-ML WASM callback; use the scikitjs host estimator API.`);
+export function create_scikit_js_controller({ scikit_js, estimator_name, controller_id, ...options }) {
+  if (!SCIKITJS_SYNC_MODELS.has(estimator_name)) {
+    throw new RangeError(`${estimator_name} cannot use the synchronous DAG-ML WASM callback; use the scikitjs host estimator API.`);
   }
-  if (!scikitJs) throw new TypeError('Load scikitjs once with loadScikitJs(), then pass the module to this synchronous controller factory.');
-  const module = scikitJs;
-  return createJsEstimatorController({
+  if (!scikit_js) throw new TypeError('Load scikitjs once with load_scikit_js(), then pass the module to this synchronous controller factory.');
+  const module = scikit_js;
+  return create_js_estimator_controller({
     ...options,
-    controllerId: controllerId ?? `controller:scikitjs.${estimatorName.toLowerCase()}`,
-    createEstimator: ({ params, seed }) => createScikitJsEstimator({
-      scikitJs: module, estimatorName, params: { ...params, randomState: seed },
+    controller_id: controller_id ?? `controller:scikitjs.${estimator_name.toLowerCase()}`,
+    create_estimator: ({ params, seed }) => create_scikit_js_estimator({
+      scikit_js: module, estimator_name, params: { ...params, randomState: seed },
     }),
-    restoreEstimator: (payload) => createScikitJsEstimator({ scikitJs: module, estimatorName }).load(payload),
+    restore_estimator: (payload) => create_scikit_js_estimator({ scikit_js: module, estimator_name }).load(payload),
   });
 }
 
 /** Await any scikitjs estimator in an asynchronous host phase executor. */
-export function createScikitJsAsyncController({ scikitJs, estimatorName, controllerId, ...options }) {
-  if (!scikitJs) throw new TypeError('Load scikitjs once with loadScikitJs().');
-  resolved(estimatorName, scikitJs[estimatorName]);
-  return createAsyncJsEstimatorController({
+export function create_scikit_js_async_controller({ scikit_js, estimator_name, controller_id, ...options }) {
+  if (!scikit_js) throw new TypeError('Load scikitjs once with load_scikit_js().');
+  resolved(estimator_name, scikit_js[estimator_name]);
+  return create_async_js_estimator_controller({
     ...options,
-    controllerId: controllerId ?? `controller:scikitjs.${estimatorName.toLowerCase()}`,
-    createEstimator: ({ params, seed }) => createScikitJsEstimator({
-      scikitJs, estimatorName, params: { ...params, randomState: seed },
+    controller_id: controller_id ?? `controller:scikitjs.${estimator_name.toLowerCase()}`,
+    create_estimator: ({ params, seed }) => create_scikit_js_estimator({
+      scikit_js, estimator_name, params: { ...params, randomState: seed },
     }),
-    restoreEstimator: (payload) => createScikitJsEstimator({ scikitJs, estimatorName }).load(payload),
+    restore_estimator: (payload) => create_scikit_js_estimator({ scikit_js, estimator_name }).load(payload),
   });
 }

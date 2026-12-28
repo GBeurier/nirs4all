@@ -3,7 +3,7 @@
 #[path = "workspace_change.rs"]
 mod change;
 #[path = "robustness_page.rs"]
-mod robustness_page;
+pub(crate) mod robustness_page;
 use super::*;
 use crate::generation::{count_recipe, expand_recipe_json, recipe_warnings};
 use crate::native_workspace::{self, CATALOG, SCHEMA};
@@ -46,10 +46,12 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
         "Compare how two dataset files, or folders, are read",
     ),
     (
-        "workspace-create",
-        &["workspace", "output"],
+        "create_workspace",
+        &["workspace", "project-id", "output"],
         "Create an empty workspace",
     ),
+    ("open_workspace", &["workspace", "output"], "Open and verify a workspace"),
+    ("import_workspace", &["input", "workspace", "output"], "Unpack a workspace archive"),
     (
         "workspace-inspect",
         &["workspace", "output"],
@@ -103,16 +105,10 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
         &["workspace", "output"],
         "Read the results of every finished experiment",
     ),
-    (
-        "workspace-save-result",
-        &["workspace", "profile", "input", "output"],
-        "Keep a conformal or robustness result in a workspace",
-    ),
-    (
-        "workspace-load-result",
-        &["workspace", "profile", "record-id", "output"],
-        "Read a conformal or robustness result",
-    ),
+    ("load_workspace_calibrated_result", &["workspace","record-id","output"],"Read a named calibration."),
+    ("load_workspace_robustness_report", &["workspace","record-id","output"],"Read a named robustness report."),
+    ("save_workspace_calibrated_result", &["workspace","input","output"],"Keep a calibration and return its record id."),
+    ("save_workspace_robustness_report", &["workspace","input","output"],"Keep a robustness report and return its record id."),
     (
         "workspace-records",
         &["workspace", "profile", "output"],
@@ -124,7 +120,7 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
         "Show one of these records",
     ),
     (
-        "robustness-report",
+        "robustness_rows",
         &["input", "workspace", "record-id", "format", "output"],
         "Write a robustness report as a page: markdown, html, or json for its rows",
     ),
@@ -166,7 +162,7 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
     (
         "workspace-import",
         &["workspace", "input", "output"],
-        "Add a saved run, the folder that pipeline-save writes",
+        "Add a saved run, the folder that save_experiment writes",
     ),
     (
         "workspace-remove-run",
@@ -188,36 +184,88 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
 /// Commands of the other modules that a person uses too.
 const OTHERS: &[(&str, &str)] = &[
     (
-        "dataset-read",
+        "dataset",
         "Read files, a folder, a configuration or arrays as the dataset of a run",
     ),
-    ("pipeline-run", "Run a recipe on a dataset"),
     (
-        "pipeline-columns",
+        "add_metadata",
+        "Append named metadata columns for the samples.",
+    ),
+    ("add_metadata_column", "Add one column of metadata."),
+    (
+        "add_samples",
+        "Append spectra with partition and sample in indexes.",
+    ),
+    ("add_targets", "Append measured responses in row order."),
+    (
+        "augment_samples",
+        "Append copies of selected rows with new spectra.",
+    ),
+    (
+        "bands",
+        "Read band positions in the declared or requested unit.",
+    ),
+    (
+        "dataset_summary",
+        "Read counts and declarations of the dataset.",
+    ),
+    (
+        "declare",
+        "Set shared declarations such as groups and repetition.",
+    ),
+    ("get_tag", "Read a tag for selected samples."),
+    ("metadata", "Select metadata in sample order."),
+    (
+        "metadata_numeric",
+        "Encode a column using labels or one-hot encoding.",
+    ),
+    ("rows", "Select samples and identify their origins."),
+    (
+        "set_folds",
+        "Declare training and validation samples for each fold.",
+    ),
+    ("set_tag", "Mark samples by id."),
+    ("signal_type", "Read or detect the signal type of a source."),
+    ("update_metadata", "Replace a column on selected rows."),
+    ("x", "Read spectra in sample order."),
+    ("x_rows", "Read spectra in the requested sample order."),
+    ("y", "Read measured values in sample order."),
+    ("run", "Run a recipe on a dataset"),
+    ("generate", "Combine lists of parameter values"),
+    ("generate_variants", "Expand the generators of a value"),
+    (
+        "expand_recipe",
+        "List a page of variants with their choices",
+    ),
+    (
+        "run_multimodal",
+        "Fit a model for each target across sources",
+    ),
+    ("export", "Write a trained model"),
+    ("load_model", "Read a trained model"),
+    ("trained_on", "Compare training rows"),
+    ("training_columns", "Locate the columns used for training"),
+    ("scoring_targets", "Apply the learned target cuts"),
+    ("change_spectra", "Apply a scenario to spectra"),
+    ("save_experiment", "Keep a run in a new folder"),
+    ("open_experiment", "Read a saved run"),
+    (
+        "pipeline_columns",
         "Give the number of columns after each step of a recipe, before a run",
     ),
-    ("pipeline-predict", "Predict with the record of a run"),
-    ("pipeline-retrain", "Fit the recipe of a run on new data"),
+    ("predict", "Predict with a run or a .n4a file"),
+    ("retrain", "Fit a run or a .n4a model on new data"),
+    ("model", "Give the final model of a row of the results"),
     (
-        "pipeline-model",
-        "Give the final model of a row of the results",
+        "get_keyword_registry",
+        "List the words that a recipe can hold",
     ),
     (
-        "model-predict",
-        "Predict with the .n4a file of a recipe, or of a transfer",
-    ),
-    (
-        "model-retrain",
-        "Fit a model again on new data, whole or after its fitted steps",
-    ),
-    ("recipe-keywords", "List the words that a recipe can hold"),
-    ("generate", "Generate the variants of a set of choices"),
-    (
-        "pipeline-explain",
+        "explain",
         "Explain the predictions of a model by its columns",
     ),
     (
-        "pipeline-transform",
+        "transform",
         "Give new rows after the fitted steps of a model",
     ),
     (
@@ -225,24 +273,19 @@ const OTHERS: &[(&str, &str)] = &[
         "Rank the steps that bring the rows of another instrument close",
     ),
     (
-        "conformal-pipeline",
+        "calibrate",
         "Calibrate a recipe model or predict with intervals",
     ),
     (
-        "conformal-predictions",
-        "Calibrate or apply intervals to predictions",
+        "calibrate_predictions",
+        "Calibrate intervals from predictions",
     ),
-    (
-        "robustness-pipeline",
-        "Score a recipe model on perturbed data",
-    ),
-    (
-        "robustness-predictions",
-        "Compare predictions on perturbed data",
-    ),
-    ("results-read", "Query, rank or report the results of a run"),
+    ("apply_calibration", "Apply intervals to predictions"),
+    ("robustness", "Score a recipe model on perturbed data"),
+    ("robustness_report", "Compare predictions on perturbed data"),
+    ("results", "Query, rank or report the results of a run"),
     ("chart", "Draw a chart of the results of a run"),
-    ("n4a-inspect", "Show the content of a .n4a file"),
+    ("inspect_n4a", "Show the content of a .n4a file"),
     ("n4a-read", "Read a member of a .n4a file"),
     ("n4a-predict", "Predict with a .n4a file"),
     ("n4a-retrain", "Fit the recipe of a .n4a file on new data"),
@@ -274,18 +317,32 @@ pub(super) fn execute(command: &str, values: &Values) -> Result<()> {
             );
             json!({"same": differences.is_empty(), "differences": differences})
         }
-        "robustness-report" => return robustness_report(values),
-        "workspace-save-result" => save_result(values)?,
-        "workspace-create" => {
-            let root = Path::new(required(values, "workspace")?);
-            if root.join(CATALOG).exists() {
-                return Err(format!("{} is already a workspace", root.display()).into());
-            }
-            let operation = json!({
-                "name": "create", "project_id": "workspace", "allow_existing_directory": true
-            });
-            call(root, None, operation)?
-        }
+        "robustness_rows" => return robustness_report(values),
+        "load_workspace_calibrated_result" => load_workspace_calibrated_result(
+            Path::new(required(values, "workspace")?),
+            text_option(values, "record-id")?,
+        )?,
+        "load_workspace_robustness_report" => load_workspace_robustness_report(
+            Path::new(required(values, "workspace")?),
+            text_option(values, "record-id")?,
+        )?,
+        "save_workspace_calibrated_result" => save_workspace_calibrated_result(
+            Path::new(required(values, "workspace")?),
+            serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?,
+        )?,
+        "save_workspace_robustness_report" => save_workspace_robustness_report(
+            Path::new(required(values, "workspace")?),
+            serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?,
+        )?,
+        "create_workspace" => create_workspace(
+            Path::new(required(values, "workspace")?),
+            text(values, "project-id")?.unwrap_or("workspace"),
+        )?,
+        "open_workspace" => open_workspace(Path::new(required(values, "workspace")?))?,
+        "import_workspace" => import_workspace(
+            Path::new(required(values, "input")?),
+            Path::new(required(values, "workspace")?),
+        )?,
         _ => {
             let workspace = Workspace::open(Path::new(required(values, "workspace")?))?;
             match command {
@@ -303,10 +360,6 @@ pub(super) fn execute(command: &str, values: &Values) -> Result<()> {
                         workspace.read(json!({"name":"query", "run_id": ids}))?
                     }
                 }
-                "workspace-load-result" => workspace.load_result(
-                    text_option(values, "profile")?,
-                    text_option(values, "record-id")?,
-                )?,
                 "workspace-best" => workspace.best(values)?,
                 "workspace-predictions" => workspace.predictions(values)?,
                 "workspace-statistics" => workspace.statistics(values)?,
@@ -507,11 +560,34 @@ fn result_profile(kind: &str) -> Result<&'static str> {
     }
 }
 
-fn save_result(values: &Values) -> Result<Value> {
-    let root = Path::new(required(values, "workspace")?);
-    let profile = result_profile(text_option(values, "profile")?)?;
-    let input = read_json_transport(Path::new(required(values, "input")?))?;
-    let mut payload: Value = serde_json::from_str(&input)?;
+/// Read a named calibration.
+pub fn load_workspace_calibrated_result(
+    workspace_path: &Path,
+    conformal_id: &str,
+) -> Result<Value> {
+    Workspace::open(workspace_path)?.load_result("conformal", conformal_id)
+}
+
+/// Read a named robustness report.
+pub fn load_workspace_robustness_report(
+    workspace_path: &Path,
+    robustness_id: &str,
+) -> Result<Value> {
+    Workspace::open(workspace_path)?.load_result("robustness", robustness_id)
+}
+
+/// Keep a calibration and return its record id.
+pub fn save_workspace_calibrated_result(workspace_path: &Path, payload: Value) -> Result<Value> {
+    save_result(workspace_path, "conformal", payload)
+}
+
+/// Keep a robustness report and return its record id.
+pub fn save_workspace_robustness_report(workspace_path: &Path, payload: Value) -> Result<Value> {
+    save_result(workspace_path, "robustness", payload)
+}
+
+fn save_result(root: &Path, kind: &str, mut payload: Value) -> Result<Value> {
+    let profile = result_profile(kind)?;
     let fields = payload
         .as_object_mut()
         .ok_or("give the result in an object")?;
@@ -561,6 +637,32 @@ fn robustness_report(values: &Values) -> Result<()> {
         "json" => emit_json(values, &json!({"rows": rows})),
         other => Err(format!("--format is markdown, html or json, not {other}").into()),
     }
+}
+
+/// Create a project in a new or empty folder.
+pub fn create_workspace(path: &Path, project_id: &str) -> Result<Value> {
+    if path.join(CATALOG).exists() {
+        return Err(format!("{} is already a workspace", path.display()).into());
+    }
+    call(
+        path,
+        None,
+        json!({"name":"create","project_id":project_id,"allow_existing_directory":true}),
+    )
+}
+
+/// Verify the files and read the catalog of a workspace.
+pub fn open_workspace(path: &Path) -> Result<Value> {
+    call(path, None, json!({"name":"list","verify_objects":true}))
+}
+
+/// Unpack a project into a new workspace.
+pub fn import_workspace(archive: &Path, path: &Path) -> Result<Value> {
+    call(
+        path,
+        None,
+        json!({"name":"unpack","archive":std::path::absolute(archive)?}),
+    )
 }
 
 fn call(root: &Path, revision: Option<i64>, operation: Value) -> Result<Value> {
@@ -658,7 +760,7 @@ impl<'a> Workspace<'a> {
             native_workspace::refuse_old_workspace(root)
                 .map_err(|error| format!("{}: {error}", root.display()))?;
             return Err(format!(
-                "{} is no workspace. Create one with workspace-create",
+                "{} is no workspace. Create one with create_workspace",
                 root.display()
             )
             .into());
@@ -910,7 +1012,7 @@ mod tests {
 
     #[test]
     fn a_command_tells_its_options_and_makes_the_folder_of_its_output() {
-        for command in ["robustness-report", "workspace-best", "recipe-keywords"] {
+        for command in ["robustness_rows", "workspace-best", "get_keyword_registry"] {
             let (name, values) = super::super::options([command.into(), "--help".into()]).unwrap();
             assert_eq!(name, "help");
             let usage = values["usage"].to_str().unwrap();
@@ -920,7 +1022,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let output = folder.path().join("artifact/new/words.json");
         let command = [
-            "recipe-keywords".into(),
+            "get_keyword_registry".into(),
             "--output".into(),
             output.clone().into(),
         ];
@@ -935,7 +1037,7 @@ mod tests {
         let place = |name: &str| folder.path().join(name);
         std::fs::write(place("file"), "text").unwrap();
         for root in [place("absent/trial"), place("file")] {
-            assert!(run("workspace-create", &[("workspace", &root)]).is_err());
+            assert!(run("create_workspace", &[("workspace", &root)]).is_err());
         }
         assert!(!place("absent").exists());
         assert_eq!(std::fs::read_to_string(place("file")).unwrap(), "text");
@@ -958,7 +1060,7 @@ mod tests {
         }
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("project");
-        run("workspace-create", &[("workspace", &root)]).unwrap();
+        run("create_workspace", &[("workspace", &root)]).unwrap();
         let mut data = fitted::data();
         let y = fitted::numbers(&data["dataset"]["y"]["values"]);
         data["dataset"]["y"]["dtype"] = json!("int64");
@@ -1000,7 +1102,7 @@ mod tests {
         }
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("project");
-        run("workspace-create", &[("workspace", &root)]).unwrap();
+        run("create_workspace", &[("workspace", &root)]).unwrap();
         let ridge = json!({"model": {"class": "n4m:models.regularized.ridge"}, "finetune_params":
             {"engine": "n4m", "n_trials": 2, "sampler": "grid", "model_params": {"alpha": [0.1, 100.0]}}});
         let record = fitted::run(json!([ridge]), &fitted::data());
@@ -1185,7 +1287,7 @@ mod tests {
         std::fs::write(place("report.json"), robustness().to_string()).unwrap();
         let page = |format: &str| {
             let output = place(format);
-            let mut args = ["robustness-report", "--format", format]
+            let mut args = ["robustness_rows", "--format", format]
                 .map(OsString::from)
                 .to_vec();
             args.extend(["--input".into(), place("report.json").into()]);
@@ -1219,7 +1321,7 @@ mod tests {
         );
 
         let root = place("project");
-        run("workspace-create", &[("workspace", &root)]).unwrap();
+        run("create_workspace", &[("workspace", &root)]).unwrap();
         let payload = json!({"name": "", "metadata": {}, "result": robustness()}).to_string();
         let operation = json!({"name": "append_record", "record_id": "leaves",
             "profile": "nirs4all.python.robustness-result.v1", "fingerprint": "a".repeat(64),
@@ -1231,7 +1333,7 @@ mod tests {
                 ("record-id", Path::new(id)),
                 ("format", Path::new("json")),
             ];
-            run("robustness-report", &given)
+            run("robustness_rows", &given)
         };
         assert_eq!(&stored("leaves").unwrap()["rows"], rows);
         assert!(stored("other").unwrap_err().contains("no record `other`"));
@@ -1258,7 +1360,7 @@ mod tests {
             run(command, &given.collect::<Vec<_>>())
         };
         let missing = run("workspace-runs", &[]).unwrap_err();
-        assert!(missing.contains("workspace-create"), "{missing}");
+        assert!(missing.contains("create_workspace"), "{missing}");
         let old = temp.path().join("old");
         std::fs::create_dir(&old).unwrap();
         std::fs::write(old.join("store.sqlite"), "runs").unwrap();
@@ -1268,8 +1370,8 @@ mod tests {
             "{refused}"
         );
         assert_eq!(std::fs::read_dir(&old).unwrap().count(), 1);
-        run("workspace-create", &[]).unwrap();
-        assert!(run("workspace-create", &[])
+        run("create_workspace", &[]).unwrap();
+        assert!(run("create_workspace", &[])
             .unwrap_err()
             .contains("already a workspace"));
         assert_eq!(run("workspace-best", &[]).unwrap(), json!([]));

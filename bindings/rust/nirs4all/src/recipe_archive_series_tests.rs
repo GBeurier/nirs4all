@@ -85,12 +85,17 @@ fn trained(steps: &Value, data: &Value) -> Result<Value, String> {
         "dataset": data,
         "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps},
     });
-    Ok(run_pipeline(&record, "", &library(), "series")?)
+    Ok(crate::pipeline_workflow::run(
+        &record,
+        "",
+        &library(),
+        "series",
+    )?)
 }
 
 fn asked(record: &Value, data: &Value) -> Result<Value, String> {
     let request = json!({"model": record, "dataset": data});
-    let answer = predict_pipeline(&request, &library(), "series-replay")?;
+    let answer = crate::pipeline_workflow::predict(&request, &library(), "series-replay")?;
     Ok(answer["outputs"][0]["predictions"][0].clone())
 }
 

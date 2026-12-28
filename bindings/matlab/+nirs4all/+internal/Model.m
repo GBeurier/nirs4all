@@ -1,5 +1,5 @@
 classdef Model
-    %MODEL What run, retrain and loadModel return. Its functions are those of the package: predict, export...
+    %MODEL What run, retrain and load_model return. Its functions are those of the package: predict, export...
     %   KIND is 'run', 'runs' (several recipes or datasets), 'fit' (a model without folds) or 'multimodal'.
     %   RUN has the seeds, the searches, the notices and the operators; FAILED the recipes that did not run.
     properties (SetAccess = private)

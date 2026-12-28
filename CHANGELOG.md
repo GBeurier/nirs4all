@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+- Rust and the command line use short names such as `run` and `predict`. JavaScript and Octave use snake_case for functions, arguments and fields. See `conformance/api.yaml`.
+
 Python Core now uses recipes for Methods training, stacking, multimodal prediction and refitting. Use `run_pipeline`, `model.export` and `load_model`.
 - Explanations keep the names, groups and metadata of masked rows and compare contributions with the model's prediction.
 - Classification robustness scores use the rows with a measured label.

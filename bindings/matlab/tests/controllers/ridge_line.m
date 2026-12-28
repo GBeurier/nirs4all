@@ -1,7 +1,7 @@
 function made = ridge_line()
 %RIDGE_LINE Ridge with an intercept, for one or several targets and with weights.
 made = nirs4all.controller('fit', @learn, 'predict', @(state, x) x * state.slope + state.level, ...
-    'multiOutput', true, 'weights', true, 'params', struct('alpha', 1));
+    'multi_output', true, 'weights', true, 'params', struct('alpha', 1));
 end
 
 function state = learn(x, y, params, info)

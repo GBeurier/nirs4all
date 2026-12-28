@@ -17,6 +17,8 @@ from typing import Any
 __all__ = [
     "count_combinations",
     "describe_variants",
+    "expand_recipe",
+    "generate_variants",
     "expand_spec",
     "expand_spec_iter",
     "expand_spec_with_choices",
@@ -29,6 +31,26 @@ _SLOT = "\x00nirs4all-slot"
 _KEY = "\x00nirs4all-key:"
 _COMPARISON = "\x00nirs4all-value"
 _PAGE = 256
+
+
+def expand_recipe(recipe: Any, seed: int | None = None, sample: int | None = None, start: int = 0, stop: int | None = None, changes: bool = False) -> dict[str, Any]:
+    """Expand a page of a recipe with the choices of each variant."""
+    from ._native import RecipeExpansion
+
+    projection = _Projection()
+    request = {"template": projection.encode(recipe), "recipe": True, "changes": changes, "seed": seed, "sample": sample}
+    expansion = RecipeExpansion(_json(request))
+    page = json.loads(expansion.page_json(start, expansion.total_count if stop is None else stop))
+    for variant in page["variants"]:
+        variant["value"] = projection.restore(variant["value"])
+    for message in expansion.warnings:
+        warnings.warn(message, UserWarning, stacklevel=2)
+    return page
+
+
+def generate_variants(recipe: Any, seed: int | None = None, sample: int | None = None) -> list[Any]:
+    """Expand generators of a value, preserving Python objects."""
+    return list(expand_spec_iter(recipe, seed, sample))
 
 
 def expand_spec(node: Any, seed: int | None = None) -> list[Any]:

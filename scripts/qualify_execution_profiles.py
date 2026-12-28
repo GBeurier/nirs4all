@@ -343,8 +343,8 @@ def js_refusal_probe(node: str, node_env: dict[str, str]) -> dict[str, Any]:
         "import * as core from './src/index.js';"
         f"const removed = {json.dumps(list(REMOVED_JS))};"
         "const present = removed.filter((name) => name in core);"
-        "const keys = Object.keys(core.capabilityManifest()).sort();"
-        "const ok = present.length === 0 && JSON.stringify(keys) === JSON.stringify(['aggregate','executionProfiles','runtimeSurfaces','schema']);"
+        "const keys = Object.keys(core.capability_manifest()).sort();"
+        "const ok = present.length === 0 && JSON.stringify(keys) === JSON.stringify(['aggregate','execution_profiles','runtime_surfaces','schema']);"
         "console.log(JSON.stringify({ok, present, keys}));"
         "process.exit(ok ? 0 : 3);"
     )

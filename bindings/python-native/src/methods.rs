@@ -133,7 +133,7 @@ fn run_pipeline_json<'py>(
     fill_matrices(py, &mut record, &matrices)?;
     let answer = crate::host::beside(py, states, || {
         let output = crate::host::run_watched(py, hosts, progress, trials, || {
-            nirs4all::pipeline_workflow::run_pipeline(&record, source_id, library.as_ref(), run_id)
+            nirs4all::pipeline_workflow::run(&record, source_id, library.as_ref(), run_id)
         })?;
         serialize_json(&output)
     });
@@ -154,7 +154,7 @@ fn release_freed_memory() {
     }
 }
 
-/// The results of one or several runs. It answers the requests of `results-read`.
+/// The results of one or several runs. It answers the requests of `results`.
 #[pyclass(frozen)]
 struct ResultsReader(nirs4all::results::ResultsReader);
 
@@ -187,11 +187,11 @@ fn predict_pipeline_json(
     matrices: Vec<pyo3::buffer::PyBuffer<f64>>,
     states: Vec<PyBackedBytes>,
 ) -> PyResult<String> {
-    use nirs4all::pipeline_workflow::{predict_pipeline, predict_pipeline_matrix};
+    use nirs4all::pipeline_workflow::{predict, predict_pipeline_matrix};
     on_rows(py, request, hosts, matrices, states, |record, x| {
         Ok(match x {
             Some(x) => predict_pipeline_matrix(record, x, library.as_ref(), run_id)?,
-            None => predict_pipeline(record, library.as_ref(), run_id)?,
+            None => predict(record, library.as_ref(), run_id)?,
         })
     })
 }
@@ -209,11 +209,11 @@ fn transform_pipeline_json(
     matrices: Vec<pyo3::buffer::PyBuffer<f64>>,
     states: Vec<PyBackedBytes>,
 ) -> PyResult<String> {
-    use nirs4all::pipeline_workflow::{transform_pipeline, transform_pipeline_matrix};
+    use nirs4all::pipeline_workflow::{transform, transform_pipeline_matrix};
     on_rows(py, request, hosts, matrices, states, |record, x| {
         Ok(match x {
             Some(x) => transform_pipeline_matrix(record, x, library.as_ref(), run_id)?,
-            None => transform_pipeline(record, library.as_ref(), run_id)?,
+            None => transform(record, library.as_ref(), run_id)?,
         })
     })
 }
@@ -265,8 +265,8 @@ fn explain_pipeline_json(
     let record = parse_strict_value(request, "pipeline explanation")?;
     let (answer, _) = crate::host::beside(py, states, || {
         let output = crate::host::run_with(py, hosts, || {
-            use nirs4all::pipeline_workflow::explain_pipeline;
-            Ok(explain_pipeline(&record, library.as_ref(), run_id)?)
+            use nirs4all::pipeline_workflow::explain;
+            Ok(explain(&record, library.as_ref(), run_id)?)
         })?;
         serialize_json(&output)
     })?;

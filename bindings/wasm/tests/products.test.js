@@ -5,13 +5,13 @@ import test from 'node:test';
 
 import * as nirs4all from '../src/index.js';
 import {
-  capabilityManifest, loadDagMlDataWasm, loadDagMlWasm, loadDataIoWasm, loadDatasetsWasm, loadMethodsWasm, loadPipelineDefinition, methodsWasm,
-  portableClassNames, upstreams,
+  capability_manifest, load_dag_ml_data_wasm, load_dag_ml_wasm, load_data_io_wasm, load_datasets_wasm, load_methods_wasm, load_pipeline_definition, methods_wasm,
+  portable_class_names, upstreams,
 } from '../src/index.js';
 
-const { inspectOnnxLinear, predictOnnxLinear, writeOnnxLinear } = nirs4all;
+const { inspect_onnx_linear, predict_onnx_linear, write_onnx_linear } = nirs4all;
 const ort = await import('onnxruntime-web').catch(() => null);
-const executionProfiles = () => capabilityManifest().executionProfiles;
+const execution_profiles = () => capability_manifest().execution_profiles;
 
 const roleRecipe = {
   name: 'role-loader',
@@ -31,23 +31,23 @@ const roleMethods = {
 
 test('each loader gives the installed package of its owner, and one that is missing is named', async () => {
   assert.deepEqual(upstreams.map(({ key }) => key), ['dag_ml', 'dag_ml_data', 'formats', 'io', 'datasets', 'methods']);
-  assert.equal(typeof (await loadDagMlWasm()).derive_controller_manifest_json, 'function');
-  assert.equal(typeof loadDagMlDataWasm, 'function');
+  assert.equal(typeof (await load_dag_ml_wasm()).derive_controller_manifest_json, 'function');
+  assert.equal(typeof load_dag_ml_data_wasm, 'function');
   const formats = await import('@nirs4all/formats-wasm').catch(() => null);
   // dag-ml-data, Formats and IO are builds for a page: Node.js cannot fetch their files.
-  if (!formats) await assert.rejects(loadDataIoWasm(), /@nirs4all\/formats-wasm/);
-  await assert.rejects(loadDatasetsWasm(), /@nirs4all\/datasets-wasm/);
+  if (!formats) await assert.rejects(load_data_io_wasm(), /@nirs4all\/formats-wasm/);
+  await assert.rejects(load_datasets_wasm(), /@nirs4all\/datasets-wasm/);
   const methods = await import('@nirs4all/methods').catch(() => null);
-  if (!methods) return assert.rejects(loadMethodsWasm(), /@nirs4all\/methods/);
-  assert.throws(methodsWasm, /loadMethodsWasm/);
-  await assert.rejects(loadPipelineDefinition(roleRecipe), /loadMethodsWasm/);
-  assert.equal(await loadMethodsWasm(), methods);
-  assert.equal(methodsWasm(), methods);
+  if (!methods) return assert.rejects(load_methods_wasm(), /@nirs4all\/methods/);
+  assert.throws(methods_wasm, /load_methods_wasm/);
+  await assert.rejects(load_pipeline_definition(roleRecipe), /load_methods_wasm/);
+  assert.equal(await load_methods_wasm(), methods);
+  assert.equal(methods_wasm(), methods);
 });
 
 test('manifest-resolved role recipes normalize from JSON and YAML', async () => {
-  const jsonPipeline = await loadPipelineDefinition(JSON.stringify(roleRecipe), { methods: roleMethods });
-  const yamlPipeline = await loadPipelineDefinition(`name: role-loader
+  const jsonPipeline = await load_pipeline_definition(JSON.stringify(roleRecipe), { methods: roleMethods });
+  const yamlPipeline = await load_pipeline_definition(`name: role-loader
 pipeline:
   - n4m:preprocessing.scatter.snv
   - class: n4m:models.pls.cppls
@@ -55,17 +55,17 @@ pipeline:
       n_components: 2
 `, { methods: roleMethods });
   assert.deepEqual(jsonPipeline, yamlPipeline);
-  assert.deepEqual(await portableClassNames(jsonPipeline), [
+  assert.deepEqual(await portable_class_names(jsonPipeline), [
     'n4m:preprocessing.scatter.snv', 'n4m:models.pls.cppls',
   ]);
   assert.equal(jsonPipeline.pipeline[1].params.n_components, 2);
 });
 
 test('class names pass through the Methods module supplied by the page', async () => {
-  const definition = await loadPipelineDefinition({ dsl: { steps: roleRecipe.pipeline } }, { methods: roleMethods });
+  const definition = await load_pipeline_definition({ dsl: { steps: roleRecipe.pipeline } }, { methods: roleMethods });
   assert.deepEqual(definition.pipeline, roleRecipe.pipeline);
-  await assert.rejects(loadPipelineDefinition({ pipeline: ['n4m:not.a.method'] }, { methods: roleMethods }), /not.a.method/);
-  assert.deepEqual(await portableClassNames([{ class: 'n4m.SNV' }]), ['n4m.SNV']);
+  await assert.rejects(load_pipeline_definition({ pipeline: ['n4m:not.a.method'] }, { methods: roleMethods }), /not.a.method/);
+  assert.deepEqual(await portable_class_names([{ class: 'n4m.SNV' }]), ['n4m.SNV']);
 });
 
 const profilesFixtureUrl = new URL('../../../tests/parity/expected/capability_profiles.json', import.meta.url);
@@ -113,31 +113,31 @@ const EXPECTED_STATUS = {
   },
 };
 const EXPECTED_WASM_SYMBOLS = {
-  'native-workflow': { fit: ['run'], predict: ['predict'], import: ['loadModel'], export: ['export'] },
-  'native-conformal': { fit: ['calibrate'], predict: ['predictCalibrated'], import: ['applyCalibration'], export: ['calibrate'] },
-  [NATIVE_PACKAGE]: { predict: ['replayMethodsArchiveV2'], import: ['readPortableArchiveV2'], export: ['export'] },
-  [CANONICAL]: { predict: ['predictN4aNative'], produce: ['produceN4aNative'], inspect: ['inspectN4aBytes'], retrain: ['retrainN4aNative'] },
-  [CONTAINER]: { inspect: ['openN4aContainer'], read: ['openN4aContainer'], write: ['writeN4aContainer'], update: ['writeN4aContainer'] },
-  [ONNX_LINEAR]: { predict: ['predictOnnxLinear'], inspect: ['inspectOnnxLinear'], write: ['writeOnnxLinear'] },
+  'native-workflow': { fit: ['run'], predict: ['predict'], import: ['load_model'], export: ['export'] },
+  'native-conformal': { fit: ['calibrate'], predict: ['predict_calibrated'], import: ['apply_calibration'], export: ['calibrate'] },
+  [NATIVE_PACKAGE]: { predict: ['replay_methods_archive_v2'], import: ['read_portable_archive_v2'], export: ['export'] },
+  [CANONICAL]: { predict: ['predict_n4a_native'], produce: ['produce_n4a_native'], inspect: ['inspect_n4a_bytes'], retrain: ['retrain_n4a_native'] },
+  [CONTAINER]: { inspect: ['open_n4a_container'], read: ['open_n4a_container'], write: ['write_n4a_container'], update: ['write_n4a_container'] },
+  [ONNX_LINEAR]: { predict: ['predict_onnx_linear'], inspect: ['inspect_onnx_linear'], write: ['write_onnx_linear'] },
 };
 const profileById = (profiles, id) => profiles.profiles.find((item) => item.id === id);
 
 test('execution profiles equal the generated TOML-owner fixture and the manifest copy', () => {
-  const profiles = executionProfiles();
+  const profiles = execution_profiles();
   assert.deepEqual(profiles, READ_PROFILES());
   assert.equal(profiles.schema, 'nirs4all-core.execution-profiles.v1');
   assert.equal(profiles.version, 1);
   assert.deepEqual(profiles.runtime_surfaces, SURFACES);
   assert.deepEqual(profiles.operations, OPERATIONS);
-  const manifest = capabilityManifest();
-  assert.deepEqual(Object.keys(manifest).sort(), ['aggregate', 'executionProfiles', 'runtimeSurfaces', 'schema']);
+  const manifest = capability_manifest();
+  assert.deepEqual(Object.keys(manifest).sort(), ['aggregate', 'execution_profiles', 'runtime_surfaces', 'schema']);
   assert.equal(manifest.schema, 'nirs4all-core.capabilities.v1');
-  assert.deepEqual(manifest.runtimeSurfaces, SURFACES);
-  assert.deepEqual(manifest.executionProfiles, profiles);
+  assert.deepEqual(manifest.runtime_surfaces, SURFACES);
+  assert.deepEqual(manifest.execution_profiles, profiles);
 });
 
 test('exactly the native profiles are supported, with version 1 and their content types', () => {
-  const profiles = executionProfiles();
+  const profiles = execution_profiles();
   assert.deepEqual(profiles.profiles.map((item) => item.id), PROFILE_IDS);
   assert.deepEqual(profiles.profiles.map((item) => item.version), [1, 1, 1, 1, 1, 1]);
   assert.deepEqual(profileById(profiles, 'native-workflow').content_types, [
@@ -148,14 +148,14 @@ test('exactly the native profiles are supported, with version 1 and their conten
   ]);
   assert.ok(profileById(profiles, 'native-conformal').dependencies.includes('dag_ml'));
   // No retired scope can be reached through the public surface.
-  const text = JSON.stringify(capabilityManifest());
+  const text = JSON.stringify(capability_manifest());
   for (const term of ['legacy', 'nirs4all-lite', 'portable_pipeline', 'runtime_contract', 'parity-validated', 'conformal_store']) {
     assert.equal(text.includes(term), false, term);
   }
 });
 
 test('operation declarations are exact and unsupported entries carry reasons', () => {
-  const profiles = executionProfiles();
+  const profiles = execution_profiles();
   for (const [id, table] of Object.entries(EXPECTED_STATUS)) {
     const profile = profileById(profiles, id);
     assert.deepEqual(profile.surfaces, surfacesOf(id));
@@ -179,7 +179,7 @@ test('operation declarations are exact and unsupported entries carry reasons', (
 });
 
 test('supported WASM entrypoints are real exports with the declared symbols', () => {
-  const profiles = executionProfiles();
+  const profiles = execution_profiles();
   let checked = 0;
   for (const profile of profiles.profiles) {
     for (const operation of OPERATIONS) {
@@ -202,7 +202,7 @@ test('supported WASM entrypoints are real exports with the declared symbols', ()
 });
 
 test('browser requirements name WASM builds and every surface has its own requirements', () => {
-  const profiles = executionProfiles();
+  const profiles = execution_profiles();
   for (const profile of profiles.profiles) {
     assert.deepEqual(Object.keys(profile.runtime_requirements), surfacesOf(profile.id));
     const browser = profile.runtime_requirements.javascript_wasm.join(' ');
@@ -218,27 +218,27 @@ test('browser requirements name WASM builds and every surface has its own requir
 });
 
 test('execution profiles are returned as independent copies of frozen data', () => {
-  const first = executionProfiles();
+  const first = execution_profiles();
   first.profiles[0].operations.fit.javascript_wasm.status = U;
   first.profiles[1].content_types[0].schema = 'mutated';
   delete first.external_federation;
-  const manifest = capabilityManifest();
-  manifest.executionProfiles.profiles.length = 0;
-  manifest.runtimeSurfaces.push('r');
-  assert.deepEqual(executionProfiles(), READ_PROFILES());
-  assert.deepEqual(capabilityManifest().executionProfiles, READ_PROFILES());
-  assert.deepEqual(capabilityManifest().runtimeSurfaces, SURFACES);
+  const manifest = capability_manifest();
+  manifest.execution_profiles.profiles.length = 0;
+  manifest.runtime_surfaces.push('r');
+  assert.deepEqual(execution_profiles(), READ_PROFILES());
+  assert.deepEqual(capability_manifest().execution_profiles, READ_PROFILES());
+  assert.deepEqual(capability_manifest().runtime_surfaces, SURFACES);
 });
 
 test('the recipe and calibration formats are shared across hosts', () => {
-  const profiles = executionProfiles();
+  const profiles = execution_profiles();
   for (const id of ['native-workflow', 'native-conformal']) {
     assert.deepEqual(profileById(profiles, id).content_routes, []);
   }
 });
 
 test('R is externally federated, outside the Core runtime surfaces, and references only the native profiles', () => {
-  const profiles = executionProfiles();
+  const profiles = execution_profiles();
   assert.equal(profiles.runtime_surfaces.includes('r'), false);
   assert.equal(profiles.external_federation.length, 1);
   const [r] = profiles.external_federation;
@@ -251,7 +251,7 @@ test('R is externally federated, outside the Core runtime surfaces, and referenc
 });
 
 test('ONNX linear prediction requires a caller runtime and rejects unsupported byte buffers', async () => {
-  const profile = profileById(executionProfiles(), ONNX_LINEAR);
+  const profile = profileById(execution_profiles(), ONNX_LINEAR);
   assert.deepEqual(profile.content_types.map(({ schema, owner }) => [schema, owner]), [
     ['nirs4all.onnx-linear.v1', 'nirs4all-core'],
   ]);
@@ -261,26 +261,26 @@ test('ONNX linear prediction requires a caller runtime and rejects unsupported b
   assert.ok(!pkg.peerDependencies?.['onnxruntime-web'] || pkg.peerDependenciesMeta?.['onnxruntime-web']?.optional === true);
 
   const bytes = new Uint8Array();
-  const axes = { featureNames: ['x'], targetNames: ['y'], inputRepresentation: 'raw' };
-  const input = { ...axes, values: new Float32Array([1]), shape: [1, 1], sampleIds: ['sample'] };
-  await assert.rejects(() => nirs4all.predictOnnxLinear(bytes, input), /explicit onnxruntime-web/);
-  await assert.rejects(() => nirs4all.writeOnnxLinear(new Uint8Array(new SharedArrayBuffer(1)), axes), /non-shared Uint8Array/);
-  await assert.rejects(() => nirs4all.inspectOnnxLinear(new Float32Array(1)), /non-shared Uint8Array/);
+  const axes = { feature_names: ['x'], target_names: ['y'], input_representation: 'raw' };
+  const input = { ...axes, values: new Float32Array([1]), shape: [1, 1], sample_ids: ['sample'] };
+  await assert.rejects(() => nirs4all.predict_onnx_linear(bytes, input), /explicit onnxruntime-web/);
+  await assert.rejects(() => nirs4all.write_onnx_linear(new Uint8Array(new SharedArrayBuffer(1)), axes), /non-shared Uint8Array/);
+  await assert.rejects(() => nirs4all.inspect_onnx_linear(new Float32Array(1)), /non-shared Uint8Array/);
 });
 
 test('a linear ONNX graph is written, inspected and predicted', { skip: !ort && 'onnxruntime-web is not installed' }, async () => {
   // y = x [[2, -1], [1, 3]] + (0.5, -1): the graph of the Rust test, made with scikit-learn.
   const rust = readFileSync(new URL('../../rust/nirs4all/tests/n4a_onnx_linear.rs', import.meta.url), 'utf8');
   const graph = Buffer.from(rust.split('concat!(')[1].split('))')[0].match(/"[^"]*"/g).map(text => text.slice(1, -1)).join(''), 'base64');
-  const names = { featureNames: ['signal', 'reference'], inputRepresentation: 'dense-f32' };
-  const archive = await writeOnnxLinear(new Uint8Array(graph),
-    { ...names, targetNames: ['response', 'calibration'], outputRepresentation: 'raw' });
-  const facts = await inspectOnnxLinear(archive);
-  assert.deepEqual([facts.feature_names, facts.target_names], [names.featureNames, ['response', 'calibration']]);
+  const names = { feature_names: ['signal', 'reference'], input_representation: 'dense-f32' };
+  const archive = await write_onnx_linear(new Uint8Array(graph),
+    { ...names, target_names: ['response', 'calibration'], output_representation: 'raw' });
+  const facts = await inspect_onnx_linear(archive);
+  assert.deepEqual([facts.feature_names, facts.target_names], [names.feature_names, ['response', 'calibration']]);
   ort.env.wasm.numThreads = 1;
-  const input = { ...names, values: Float32Array.of(1, 2, 3, -1), shape: [2, 2], sampleIds: ['s12', 's2'] };
-  const prediction = await predictOnnxLinear(archive, input, { ort });
+  const input = { ...names, values: Float32Array.of(1, 2, 3, -1), shape: [2, 2], sample_ids: ['s12', 's2'] };
+  const prediction = await predict_onnx_linear(archive, input, { ort });
   assert.deepEqual(prediction.sample_ids, ['s12', 's2']);
   assert.deepEqual([...prediction.values], [4.5, 4, 5.5, -7]);
-  await assert.rejects(predictOnnxLinear(archive, { ...input, featureNames: ['reference', 'signal'] }, { ort }), /invalid_feature_order/);
+  await assert.rejects(predict_onnx_linear(archive, { ...input, feature_names: ['reference', 'signal'] }, { ort }), /invalid_feature_order/);
 });

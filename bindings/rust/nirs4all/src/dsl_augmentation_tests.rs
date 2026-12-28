@@ -442,13 +442,13 @@ fn a_record_is_loaded_and_trained_again_with_the_same_copies() {
     let dsl = json!([{"class": SNV}, all, {"class": SCALE}, copies(json!({"count": 2})), ridge()]);
     let first = run(dsl, &data).unwrap();
     let again = json!({"dataset": data, "pipeline": first["config"]["pipeline"]});
-    let second = run_pipeline(&again, "spectra", &library(), "again").unwrap();
+    let second = crate::pipeline_workflow::run(&again, "spectra", &library(), "again").unwrap();
     assert_eq!(predict(&first), predict(&second));
     assert_eq!(made(&first), made(&second));
     // Other targets change the model, not the copies.
     data["dataset"]["y"]["values"][0] = json!(3.0);
     let again = json!({"dataset": data, "pipeline": first["config"]["pipeline"]});
-    let third = run_pipeline(&again, "spectra", &library(), "again").unwrap();
+    let third = crate::pipeline_workflow::run(&again, "spectra", &library(), "again").unwrap();
     assert_ne!(predict(&first), predict(&third));
     assert_eq!(made(&first), made(&third));
 }

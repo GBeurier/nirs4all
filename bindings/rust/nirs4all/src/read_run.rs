@@ -1,4 +1,4 @@
-//! What a host reads in the answer of `pipeline-run`, whose text it keeps as it is: the results
+//! What a host reads in the answer of `run`, whose text it keeps as it is: the results
 //! of one or several runs, and the final model of one row of them.
 use std::collections::BTreeSet;
 

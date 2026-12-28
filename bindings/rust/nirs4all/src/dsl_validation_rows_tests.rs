@@ -229,7 +229,8 @@ fn each_recipe_of_a_run_reads_the_validation_of_the_dataset_apart() {
         "datasets": [{"dataset": data}],
         "pipelines": recipes.iter().map(recipe).collect::<Vec<_>>(),
     });
-    let together = run_pipeline(&request, "spectra", &library(), "dsl-test").unwrap();
+    let together =
+        crate::pipeline_workflow::run(&request, "spectra", &library(), "dsl-test").unwrap();
     for (found, dsl) in together["runs"].as_array().unwrap().iter().zip(recipes) {
         let alone = run(dsl, &data).unwrap();
         same(found, &alone);
@@ -292,7 +293,7 @@ fn the_rows_that_validate_one_candidate_are_new_to_its_model() {
         let archive = crate::n4a_owner_native::recipe_archive(&model, Default::default()).unwrap();
         let asked =
             json!({"model": model, "dataset": data, "partition": "val", "options": options});
-        let made = crate::pipeline_uncertainty::conformal_pipeline(
+        let made = crate::pipeline_uncertainty::calibrate(
             &asked.to_string(),
             None,
             None,
@@ -347,8 +348,8 @@ fn a_model_without_the_mark_never_says_that_it_has_not_seen_the_rows() {
 fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
     use crate::conformal_rows::{calibrate_container, conformal_request, PredictionCalibration};
     use crate::n4a_owner_native::predict_rows;
-    use crate::pipeline_robustness::robustness_pipeline;
-    use crate::pipeline_uncertainty::conformal_pipeline;
+    use crate::pipeline_robustness::robustness;
+    use crate::pipeline_uncertainty::calibrate;
     use crate::pipeline_uncertainty::{Model, ModelCalibration};
     if !crate::methods::test_runtime::available() {
         return;
@@ -407,7 +408,7 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
         let mut audit = asked.clone();
         asked["options"] = json!({"coverages": [0.5], "multi_target_policy": "marginal", "small_sample_policy": "error"});
         let asked = asked.to_string();
-        let made = conformal_pipeline(&asked, None, None, &library(), "calibration", budget());
+        let made = calibrate(&asked, None, None, &library(), "calibration", budget());
         let told = made.unwrap()["training_overlap"].to_string();
         assert!(told.contains(overlap), "{told}");
         // The file of the model answers as the run.
@@ -440,7 +441,7 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
             let mut asked = json!({"dataset": rows});
             let of_file = predict_rows(&archive, &asked, &library(), "run:file").unwrap();
             asked["model"] = model.clone();
-            let of_run = predict_pipeline(&asked, &library(), "run").unwrap();
+            let of_run = crate::pipeline_workflow::predict(&asked, &library(), "run").unwrap();
             for answer in [of_file, of_run] {
                 let block = &answer["outputs"][0]["predictions"][0];
                 let rows = json!({"sample_ids": block["sample_ids"], "predictions": block["values"],
@@ -461,7 +462,7 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
         let every = json!(if more == &part { 3 } else { 12 });
         for (asked, after) in [(audit, &trained), (refit, &every)] {
             let asked = asked.to_string();
-            let report = robustness_pipeline(&asked, None, &library(), "report", budget()).unwrap();
+            let report = robustness(&asked, None, &library(), "report", budget()).unwrap();
             assert_eq!(report["reference"]["trained_samples"], trained);
             assert_eq!(report["scenarios"][0]["trained_samples"], *after);
         }
@@ -640,7 +641,7 @@ fn the_rows_left_out_of_a_record_keep_their_numbers_and_empty_groups_make_a_bloc
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": split_ridge()});
     let numbers = (0..count).map(|row| 2 * row + 1).collect::<Vec<_>>();
     let record = json!({"dataset": data, "pipeline": recipe, "row_numbers": numbers});
-    let found = run_pipeline(&record, "", &library(), "numbered-test").unwrap();
+    let found = crate::pipeline_workflow::run(&record, "", &library(), "numbered-test").unwrap();
     let told = said(&found);
     let told = told
         .iter()

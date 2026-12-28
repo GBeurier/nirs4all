@@ -1,15 +1,15 @@
 // How far a model can be trusted: intervals, class sets and robustness. Core calculates them.
 import { ask, call, fullPath, onPage, warned } from './core.js';
-import { asDataset, datasetText, matrix, namesOf, options, predictedRows } from './dataset.js';
+import { asDataset, datasetText, matrix, namesOf, check_options, predictedRows } from './dataset.js';
 import { answered, exactJson, list, object, optional, textOf, tokens } from './json.js';
 import { isModelFile, source } from './model.js';
 import { saveRecord, loadRecord } from './workspace.js';
 
 const some = (values) => (values === undefined || values === null ? undefined : list(values));
 
-const calibrationOptions = ({ coverages = 0.9, multiTargetPolicy = 'marginal', smallSamplePolicy = 'error', unit, groupBy = [], trainingUnitIds, trainingIds, classes }) => object({
-  coverages: list(coverages), multi_target_policy: optional(multiTargetPolicy), small_sample_policy: optional(smallSamplePolicy), unit: optional(unit),
-  group_by: list(groupBy), training_unit_ids: some(trainingUnitIds), training_ids: some(trainingIds), classes: some(classes),
+const calibrationOptions = ({ coverages = 0.9, multi_target_policy = 'marginal', small_sample_policy = 'error', unit, group_by = [], training_unit_ids, training_ids, classes }) => object({
+  coverages: list(coverages), multi_target_policy: optional(multi_target_policy), small_sample_policy: optional(small_sample_policy), unit: optional(unit),
+  group_by: list(group_by), training_unit_ids: some(training_unit_ids), training_ids: some(training_ids), classes: some(classes),
 });
 
 // `made` asks for a copy of the file of the model with its calibration: a path, or true for its bytes.
@@ -29,7 +29,7 @@ async function onDataset(command, value, data, partition, request, archive) {
   const members = { dataset: await datasetText(data), partition: optional(partition), ...request };
   if (typeof value === 'function' || typeof value?.predict === 'function')
     return onPredictor(typeof value === 'function' ? value : value.predict.bind(value), members);
-  if (isModelFile(value) && (archive !== undefined || command === 'robustness-pipeline')) return onFile(command, members, value, archive);
+  if (isModelFile(value) && (archive !== undefined || command === 'robustness')) return onFile(command, members, value, archive);
   const { kind, model, archive: file } = await source(value);
   if (kind === 'fit') return onFile(command, members, file);
   if (kind !== 'run') throw new TypeError('This needs the model of a run');
@@ -38,74 +38,74 @@ async function onDataset(command, value, data, partition, request, archive) {
 
 /** Intervals or class sets for the predictions of a model, from rows with targets that it never saw. For the
  * model of a `.n4a` file, `archive` is the path of a new file with the calibration, or true to answer its bytes. */
-export async function calibrate(value, data, given) {
-  const { partition, archive, ...how } = options(given, ['coverages', 'unit', 'groupBy', 'multiTargetPolicy', 'smallSamplePolicy', 'trainingUnitIds', 'trainingIds', 'partition', 'archive']);
+export async function calibrate(model, data, options) {
+  const { partition, archive, ...how } = check_options(options, ['coverages', 'unit', 'group_by', 'multi_target_policy', 'small_sample_policy', 'training_unit_ids', 'training_ids', 'partition', 'archive']);
   const rows = await asDataset(data);
-  return onDataset('conformal-pipeline', value, rows, partition, { options: calibrationOptions(how), repetition: rows.beside.repetition }, archive);
+  return onDataset('calibrate', model, rows, partition, { options: calibrationOptions(how), repetition: rows.beside.repetition }, archive);
 }
 
 /** The same from predictions that you made yourself. `model` and `archive` copy the `.n4a` file of the model with its
  * calibration, as in `calibrate`. */
-export async function calibratePredictions(yTrue, yPred, sampleIds, given) {
-  const o = options(given, ['coverages', 'multiTargetPolicy', 'smallSamplePolicy', 'unit', 'unitIds', 'groupBy', 'groups', 'classes', 'originIds', 'augmented',
-    'trainingIds', 'trainingUnitIds', 'model', 'archive']);
+export async function calibrate_predictions(y_true, y_pred, sample_ids, options) {
+  const o = check_options(options, ['coverages', 'multi_target_policy', 'small_sample_policy', 'unit', 'unit_ids', 'group_by', 'groups', 'classes', 'origin_ids', 'augmented',
+    'training_ids', 'training_unit_ids', 'model', 'archive']);
   if (o.model === undefined ? o.archive !== undefined : !isModelFile(o.model)) throw new TypeError('`model` is the .n4a file of the model, its path or its bytes, and `archive` needs it');
-  return onFile('conformal-predictions', {
-    rows: predictedRows(yPred, sampleIds, yTrue, Boolean(o.classes), o), options: calibrationOptions({ ...o, groupBy: o.groupBy ?? Object.keys(o.groups ?? {}) }),
+  return onFile('calibrate_predictions', {
+    rows: predictedRows(y_pred, sample_ids, y_true, Boolean(o.classes), o), options: calibrationOptions({ ...o, group_by: o.group_by ?? Object.keys(o.groups ?? {}) }),
   }, o.model, o.archive);
 }
 
-/** Apply a calibration, or the one of a `.n4a` file, to new predictions. With `yTrue`, its coverage. `rowIdentity` is the
+/** Apply a calibration, or the one of a `.n4a` file, to new predictions. With `y_true`, its coverage. `row_identity` is the
  * `row_identity` of the prediction: it tells rows without names from the calibration rows.
- * `givenIds` are names supplied after the prediction. */
-export async function applyCalibration(calibration, yPred, sampleIds, given) {
-  const o = options(given, ['yTrue', 'unitIds', 'groups', 'originIds', 'rowIdentity', 'givenIds']), stored = isModelFile(calibration);
-  const classes = stored ? Array.from(o.yTrue ?? []).some((value) => typeof value === 'string') : Boolean(calibration.options?.classes?.length);
-  if (!sampleIds && !o.givenIds) throw new TypeError('Give sampleIds, the names of the new samples');
-  const given_ids = sampleIds && o.givenIds && list(namesOf(o.givenIds, 'sampleIds'));
-  return call('conformal-predictions', { given_ids, rows: predictedRows(yPred, sampleIds ?? o.givenIds, o.yTrue, classes, o), calibration: stored ? undefined : textOf(calibration) },
+ * `given_ids` are names supplied after the prediction. */
+export async function apply_calibration(calibration, y_pred, sample_ids, options) {
+  const o = check_options(options, ['y_true', 'unit_ids', 'groups', 'origin_ids', 'row_identity', 'given_ids']), stored = isModelFile(calibration);
+  const classes = stored ? Array.from(o.y_true ?? []).some((value) => typeof value === 'string') : Boolean(calibration.options?.classes?.length);
+  if (!sample_ids && !o.given_ids) throw new TypeError('Give sample_ids, the names of the new samples');
+  const given_ids = sample_ids && o.given_ids && list(namesOf(o.given_ids, 'sample_ids'));
+  return call('apply_calibration', { given_ids, rows: predictedRows(y_pred, sample_ids ?? o.given_ids, o.y_true, classes, o), calibration: stored ? undefined : textOf(calibration) },
     { archive: stored ? calibration : undefined });
 }
 
 /** Predictions, of `predict` or of your own, with their `intervals`: one item for each coverage and target. */
-export async function predictCalibrated(calibration, prediction, given) {
-  const { sampleIds, unitIds, groups } = options(given, ['sampleIds', 'unitIds', 'groups']);
+export async function predict_calibrated(calibration, prediction, options) {
+  const { sample_ids, unit_ids, groups } = check_options(options, ['sample_ids', 'unit_ids', 'groups']);
   const found = Array.isArray(prediction) || ArrayBuffer.isView(prediction) ? { y_pred: prediction } : { ...prediction };
-  const applied = await applyCalibration(calibration, found.y_pred, found.sample_ids, { givenIds: sampleIds, unitIds, groups, rowIdentity: found.row_identity });
-  if (applied.classes?.length) throw new TypeError('This calibration gives sets of classes: use applyCalibration');
+  const applied = await apply_calibration(calibration, found.y_pred, found.sample_ids, { given_ids: sample_ids, unit_ids, groups, row_identity: found.row_identity });
+  if (applied.classes?.length) throw new TypeError('This calibration gives sets of classes: use apply_calibration');
   // A bound that Core leaves out is infinite.
   found.intervals = applied.results.flatMap(({ coverage, columns: places, cells }) => places.map((target, at) => ({
     coverage, target, lower: cells.map((row) => row[at].lower ?? -Infinity), upper: cells.map((row) => row[at].upper ?? Infinity) })));
   return Object.assign(found, { calibration, sample_ids: applied.sample_ids, row_identity: applied.row_identity, unnamed_matrix: applied.unnamed_matrix });
 }
 
-/** Coverage and width of the intervals of `predictCalibrated`, against the targets `yTrue`. */
-export async function conformalMetrics(prediction, yTrue, given) {
-  const { sampleIds, unitIds, groups } = options(given, ['sampleIds', 'unitIds', 'groups']);
-  if (!prediction.calibration) throw new TypeError('This prediction has no calibration: use the result of predictCalibrated');
-  const applied = await applyCalibration(prediction.calibration, prediction.y_pred, prediction.sample_ids, { givenIds: sampleIds, yTrue, unitIds, groups, rowIdentity: prediction.row_identity });
+/** Coverage and width of the intervals of `predict_calibrated`, against the targets `y_true`. */
+export async function conformal_metrics(prediction, y_true, options) {
+  const { sample_ids, unit_ids, groups } = check_options(options, ['sample_ids', 'unit_ids', 'groups']);
+  if (!prediction.calibration) throw new TypeError('This prediction has no calibration: use the result of predict_calibrated');
+  const applied = await apply_calibration(prediction.calibration, prediction.y_pred, prediction.sample_ids, { given_ids: sample_ids, y_true, unit_ids, groups, row_identity: prediction.row_identity });
   return applied.results.map(({ cells, ...result }) => result);
 }
 
 // `calibration` is a result of `calibrate`, or its arguments: `{ data, ...options }`.
-async function audited({ mode = 'clean_frozen', partition, sliceBy = [], trainingIds, calibration }) {
+async function audited({ mode = 'clean_frozen', partition, slice_by = [], training_ids, calibration }) {
   const { data, partition: part, ...how } = calibration?.data === undefined ? {} : calibration;
   const rows = data && await asDataset(data);
   return {
-    mode: optional(mode), partition: optional(partition), slice_by: list(sliceBy), training_ids: some(trainingIds),
+    mode: optional(mode), partition: optional(partition), slice_by: list(slice_by), training_ids: some(training_ids),
     calibration: rows && object({ dataset: rows.record, repetition: rows.beside.repetition, partition: optional(part), options: calibrationOptions(how) }),
     calibrated: calibration && !data ? textOf(calibration) : undefined,
   };
 }
 
-const AUDIT = ['mode', 'partition', 'sliceBy', 'trainingIds', 'calibration'];
+const AUDIT = ['mode', 'partition', 'slice_by', 'training_ids', 'calibration'];
 const scenarioList = (scenarios) => (typeof scenarios === 'string' ? scenarios : exactJson([scenarios].flat(), true));
 
 /** The errors of a model on `data`, as it is and after each change of its spectra. `mode` is `clean_frozen`, or
  * one that fits the model again on `training`. */
-export async function robustness(value, data, scenarios, given) {
-  const { training, sources, operands, partition, ...how } = options(given, [...AUDIT, 'training', 'sources', 'operands']);
-  return onDataset('robustness-pipeline', value, data, partition, {
+export async function robustness(model, data, scenarios = [], options) {
+  const { training, sources, operands, partition, ...how } = check_options(options, [...AUDIT, 'training', 'sources', 'operands']);
+  return onDataset('robustness', model, data, partition, {
     ...await audited(how), partition: optional(partition), scenarios: scenarioList(scenarios), sources: some(sources), operands: optional(operands),
     training: training && await datasetText(training),
   });
@@ -120,20 +120,20 @@ async function onPredictor(predict, { dataset, partition, options, repetition, s
     const datasets = both ? `[${dataset},${exactJson(held.dataset)}]` : `[${dataset}]`;
     const parts = [partition ?? 'null'];
     if (both) parts.push(exactJson(held.partition) ?? 'null');
-    const rows = await call('robustness-datasets', { datasets, partitions: `[${parts}]`, scenario, sources });
+    const rows = await call('change_spectra', { datasets, partitions: `[${parts}]`, scenario, sources });
     const results = [];
-    for (const { x, sample_ids: sampleIds, groups, metadata, numbered_rows: numberedRows } of rows.datasets) {
-      const answer = await predict(x, { sampleIds, groups, metadata: metadata ?? {}, numberedRows });
+    for (const { x, sample_ids, groups, metadata, numbered_rows } of rows.datasets) {
+      const answer = await predict(x, { sample_ids, groups, metadata: metadata ?? {}, numbered_rows });
       const result = Array.isArray(answer) || ArrayBuffer.isView(answer) || answer.data ? { values: answer } : answer;
-      results.push(points({ ...result, sample_ids: sampleIds }));
+      results.push(points({ ...result, sample_ids }));
     }
     return options ? results[0] : object({ scenario, points: results[0], calibration: results[1] });
   }
   const reference = await one();
-  if (options) return warned(await call('conformal-pipeline', { dataset, options, repetition, points: reference }));
+  if (options) return warned(await call('calibrate', { dataset, options, repetition, points: reference }));
   const cases = [];
   for (const scenario of tokens(scenarios)) cases.push(await one(exactJson(scenario)));
-  return warned(await call('robustness-predictions', { dataset, ...audit, reference, scenarios: `[${cases}]` }));
+  return warned(await call('robustness_report', { dataset, ...audit, reference, scenarios: `[${cases}]` }));
 }
 
 const points = ({ sample_ids: ids, values, classes, labels }) => {
@@ -142,26 +142,28 @@ const points = ({ sample_ids: ids, values, classes, labels }) => {
 };
 const caseText = ({ scenario, points: made, calibration }) => object({ scenario: optional(scenario), points: made && points(made), calibration: calibration && points(calibration) });
 
-/** The same from predictions that you made yourself, before and after the changes of `changeSpectra`. A case has
+/** The same from predictions that you made yourself, before and after the changes of `change_spectra`. A case has
  * `points` and, with a calibration, `calibration`, both with `sample_ids`, `values` and the `classes` of
  * probabilities. Each scenario also has its `scenario`. */
-export async function robustnessReport(data, reference, scenarios, given) {
-  return warned(await call('robustness-predictions', {
-    dataset: await datasetText(data), reference: caseText(reference), scenarios: `[${scenarios.map(caseText)}]`, ...await audited(options(given, AUDIT)) }));
+export async function robustness_report(data, reference, scenarios, options) {
+  return warned(await call('robustness_report', {
+    dataset: await datasetText(data), reference: caseText(reference), scenarios: `[${scenarios.map(caseText)}]`, ...await audited(check_options(options, AUDIT)) }));
 }
 
 /** The rows of a report: one for each scenario and part. */
-export const robustnessRows = async (report) => (await call('robustness-report', textOf(report), { flags: { format: 'json' } })).rows;
+export const robustness_rows = async (report) => (await call('robustness_rows', textOf(report), { flags: { format: 'json' } })).rows;
 
 /** The records of datasets after one change of their spectra. Give together those of one scenario: each row has its own draw. */
-export async function changeSpectra(datasets, scenario, given) {
-  const { sources } = options(given, ['sources']), texts = await Promise.all([datasets].flat().map(datasetText));
-  const { text } = await ask('robustness-datasets', { datasets: `[${texts}]`, scenario: optional(scenario), sources: some(sources) });
+export async function change_spectra(datasets, scenario, options) {
+  const { sources } = check_options(options, ['sources']), texts = await Promise.all([datasets].flat().map(datasetText));
+  const { text } = await ask('change_spectra', { datasets: `[${texts}]`, scenario: optional(scenario), sources: some(sources) });
   return Promise.all(tokens(text).datasets.map((record) => exactJson(record)));
 }
 
 /** Keep a calibration or a report in a workspace, and read it again, in every language. */
-export const saveWorkspaceCalibratedResult = (workspace, calibration, given) => saveRecord(workspace, 'conformal', calibration, given);
-export const loadWorkspaceCalibratedResult = (workspace, id) => loadRecord(workspace, 'conformal', id);
-export const saveWorkspaceRobustnessReport = (workspace, report, given) => saveRecord(workspace, 'robustness', report, given);
-export const loadWorkspaceRobustnessReport = (workspace, id) => loadRecord(workspace, 'robustness', id);
+export const save_workspace_calibrated_result = (workspace_path, calibration, { name, conformal_id, metadata } = {}) =>
+  saveRecord(workspace_path, 'conformal', calibration, { name, id: conformal_id, metadata });
+export const load_workspace_calibrated_result = (workspace_path, conformal_id) => loadRecord(workspace_path, 'conformal', conformal_id);
+export const save_workspace_robustness_report = (workspace_path, report, { name, robustness_id, metadata } = {}) =>
+  saveRecord(workspace_path, 'robustness', report, { name, id: robustness_id, metadata });
+export const load_workspace_robustness_report = (workspace_path, robustness_id) => loadRecord(workspace_path, 'robustness', robustness_id);

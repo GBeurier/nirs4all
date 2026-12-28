@@ -3,12 +3,12 @@ function explained = explain(model, data, varargin)
 %   The columns are those of DATA, the rows to explain as in nirs4all.predict: the explanation goes through
 %   every step of the recipe. Nothing is fitted, and no target is read.
 %   The method is 'auto', 'linear' (affine steps), 'permutation', 'kernel', 'exact', 'lime' or 'occlusion'.
-%   Options include nBackground (background rows), backgroundIndices and sampleIndices (from 0),
-%   featureNames, groupWidth, groupRanges and baseline.
+%   Options include n_background (background rows), background_indices and sample_indices (from 0),
+%   feature_names, group_width, group_ranges and baseline.
 %   EXPLAINED has attributions, base_values, and the method and the rows that Core used.
 model = nirs4all.internal.asModel(model);
 if ~strcmp(model.kind, 'run'), error('nirs4all:Argument', 'Only the model of a run has an explanation'); end
-o = nirs4all.internal.snake(varargin); pairs = {};
+o = nirs4all.internal.pairs(varargin); pairs = {};
 for name = fieldnames(o).'
     value = o.(name{1});
     if any(strcmp(name{1}, {'sample_indices', 'background_indices', 'feature_names'})), value = nirs4all.internal.list(value);
@@ -17,5 +17,5 @@ for name = fieldnames(o).'
     pairs = [pairs {name{1}, value}]; %#ok<AGROW>
 end
 rows = nirs4all.internal.newRows(data);
-explained = nirs4all.internal.warn(nirs4all.internal.call('pipeline-explain', nirs4all.internal.ask('explain'), nirs4all.internal.object('model', model.native_json, rows{:}, 'options', nirs4all.internal.object(pairs{:}))));
+explained = nirs4all.internal.warn(nirs4all.internal.call('explain', nirs4all.internal.ask('explain'), nirs4all.internal.object('model', model.native_json, rows{:}, 'options', nirs4all.internal.object(pairs{:}))));
 end

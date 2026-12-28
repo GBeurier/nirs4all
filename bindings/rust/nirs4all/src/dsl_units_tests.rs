@@ -112,7 +112,12 @@ fn run_with(dsl: Value, data: &Value, extra: Value) -> Result<Value, String> {
     for (key, value) in extra.as_object().unwrap() {
         record[key] = value.clone();
     }
-    Ok(run_pipeline(&record, "spectra", &library(), "units")?)
+    Ok(crate::pipeline_workflow::run(
+        &record,
+        "spectra",
+        &library(),
+        "units",
+    )?)
 }
 
 fn close(found: &Value, expected: f64) {
@@ -189,7 +194,7 @@ fn a_unit_with_several_rows_counts_once_in_the_fits_the_scores_and_the_choice() 
     let step = json!({"method_id": "models.regularized.weighted_pls", "role": "regressor", "params": {
         "n_components": 1, "center_x": centred, "center_y": centred, "scale_x": false, "scale_y": false}});
     let record = json!({"dataset": data(), "pipeline": {"steps": [step], "candidates": [{}]}});
-    let run = run_pipeline(&record, "spectra", &library(), "steps").unwrap();
+    let run = crate::pipeline_workflow::run(&record, "spectra", &library(), "steps").unwrap();
     let average = &run["training_outcome"]["oof_averages"][0]["predictions"];
     for (at, unit) in average["unit_ids"].as_array().unwrap().iter().enumerate() {
         close(&average["values"][at][0], predicted[row_of(&unit["id"])]);
@@ -207,14 +212,14 @@ fn a_unit_with_several_rows_counts_once_in_the_fits_the_scores_and_the_choice() 
     let fields = alone["dataset"].as_object_mut().unwrap();
     fields.retain(|name, _| name != "independent_unit_ids" && name != "repetition_ids");
     for (rows, weight) in [(data(), &once as &dyn Fn(usize) -> f64), (alone, &|_| 1.0)] {
-        let again = retrain_pipeline(
+        let again = retrain(
             json!({"model": &run, "dataset": &rows}),
             &library(),
             "again",
         )
         .unwrap();
         let ask = json!({"model": again, "sample_ids": ["q"], "x": [[X[14]]]});
-        let answer = predict_pipeline(&ask, &library(), "predict").unwrap();
+        let answer = crate::pipeline_workflow::predict(&ask, &library(), "predict").unwrap();
         let found = &answer["outputs"][0]["predictions"][0]["values"][0][0];
         close(found, line(&whole, centred, weight)(X[14]));
     }
@@ -274,7 +279,7 @@ fn a_step_that_takes_no_weights_is_refused_by_its_name() {
     refused(json!([weighted]), &["remove `sample_weight`"]);
     let steps = json!([{"method_id": "models.regularized.ridge", "role": "regressor"}]);
     let record = json!({"dataset": data(), "pipeline": {"steps": steps, "candidates": [{}]}});
-    let error = run_pipeline(&record, "spectra", &library(), "steps").unwrap_err();
+    let error = crate::pipeline_workflow::run(&record, "spectra", &library(), "steps").unwrap_err();
     assert!(error.to_string().contains(choices[0]), "{error}");
 
     // `aggregate` learns from every row, and adds the scores by unit.

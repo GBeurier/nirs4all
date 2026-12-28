@@ -24,7 +24,7 @@ save the following as `requirements.json` with the actual tool digests.
 ```
 
 ```sh
-nirs4all-core-archive runtime-resolve-python \
+nirs4all-core-archive resolve_python_runtime \
   --input requirements.json --python "$PYTHON" --uv "$UV" \
   --wheelhouse "$WHEELS" --output resolution.json
 ```
@@ -69,7 +69,7 @@ Use modules that have a file inside that site. Preparation does not
 resolve ranges, contact an index, download Python or build from source.
 
 ```sh
-nirs4all-core-archive runtime-prepare-python \
+nirs4all-core-archive prepare_python_runtime \
   --input resolution.json --destination "$CACHE" \
   --wheelhouse "$WHEELS" --python "$PYTHON" --uv "$UV" \
   --output prepared.json

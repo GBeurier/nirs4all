@@ -72,14 +72,14 @@ function inspectState(methods, payload, info, params) {
 /** Registration shares only invocation-local, identity-keyed transform buffers. */
 export class N4mWasmEstimatorControllers {
   static bindMethods(methods, native, options) { return bindOperations(methods, native, options, inspectState); }
-  constructor({methods, dagMl, coreNative, digest, resolveFeatures, resolveTargets, targetNames, onTrainingAugmentation}) {
-    requireValue(methods?.NativeEstimator && typeof digest === 'function' && typeof resolveFeatures === 'function' && typeof resolveTargets === 'function', 'Native role runtime/resolvers required');
-    requireValue(onTrainingAugmentation === undefined || typeof onTrainingAugmentation === 'function',
+  constructor({methods, dag_ml, coreNative, digest, resolve_features, resolve_targets, target_names, on_training_augmentation}) {
+    requireValue(methods?.NativeEstimator && typeof digest === 'function' && typeof resolve_features === 'function' && typeof resolve_targets === 'function', 'Native role runtime/resolvers required');
+    requireValue(on_training_augmentation === undefined || typeof on_training_augmentation === 'function',
       'Training augmentation observer must be a function');
-    this.methods = methods; this.dag = dagMl; this.digest = digest; this.resolveFeatures = resolveFeatures; this.resolveTargets = resolveTargets;
-    this.onTrainingAugmentation = onTrainingAugmentation;
-    this.targetNames = [...targetNames]; this.catalog = new Map(methods.manifest().methods.map(item => [item.method_id, item]));
-    this.manifests = JSON.parse(dagMl.derive_controller_manifest_list_json(coreNative.n4m_host_controller_specs_json(JSON.stringify(methods.manifest()))));
+    this.methods = methods; this.dag = dag_ml; this.digest = digest; this.resolve_features = resolve_features; this.resolve_targets = resolve_targets;
+    this.on_training_augmentation = on_training_augmentation;
+    this.target_names = [...target_names]; this.catalog = new Map(methods.manifest().methods.map(item => [item.method_id, item]));
+    this.manifests = JSON.parse(dag_ml.derive_controller_manifest_list_json(coreNative.n4m_host_controller_specs_json(JSON.stringify(methods.manifest()))));
     this.manifests.sort((a, b) => a.controller_id < b.controller_id ? -1 : a.controller_id > b.controller_id ? 1 : 0);
     this.controllers = new Map(this.manifests.map(item => [item.controller_id, item]));
     this.features = new Map(); this.models = new Map(); this.artifacts = new Map(); this.nextHandle = 1; this.closed = false;
@@ -108,9 +108,9 @@ export class N4mWasmEstimatorControllers {
         const views = direct.filter(([, view]) => view.partition === partition);
         if (!views.length) return null;
         requireValue(views.length === 1, 'Generic pipeline expects one raw source');
-        const [key, view] = views[0], ids = [...view.sample_ids], resolved = this.resolveFeatures({key, view, task});
-        requireValue(resolved && typeof resolved.then !== 'function' && same(resolved.sampleIds, ids), 'Raw feature IDs disagree with the native task');
-        return {sampleIds: ids, matrix: checkMatrix(resolved.matrix, ids), axis: resolved.axis};
+        const [key, view] = views[0], ids = [...view.sample_ids], resolved = this.resolve_features({key, view, task});
+        requireValue(resolved && typeof resolved.then !== 'function' && same(resolved.sample_ids, ids), 'Raw feature IDs disagree with the native task');
+        return {sample_ids: ids, matrix: checkMatrix(resolved.matrix, ids), axis: resolved.axis};
       };
       const fitting = task.phase === 'FIT_CV' ? 'fold_train' : task.phase === 'REFIT' ? 'full_train' : 'predict';
       featureSet = {fit: collect(fitting), prediction: task.phase === 'FIT_CV' ? collect('fold_validation') : task.phase === 'REFIT' ? collect('test') : null};
@@ -120,26 +120,26 @@ export class N4mWasmEstimatorControllers {
       const saved = this.features.get(handle.handle);
       requireValue(saved && saved.owner === handle.owner_controller && saved.scope === scope(task), 'Feature handle belongs to another task scope');
       featureSet = saved.features;
-      requireValue(same(featureSet.fit.sampleIds, task.data_views?.['data:x']?.sample_ids), 'Upstream fitting rows differ from the native view');
-      if (task.phase === 'FIT_CV') requireValue(same(featureSet.prediction?.sampleIds, task.data_views?.['data:x:validation']?.sample_ids), 'Upstream validation rows differ from the native view');
+      requireValue(same(featureSet.fit.sample_ids, task.data_views?.['data:x']?.sample_ids), 'Upstream fitting rows differ from the native view');
+      if (task.phase === 'FIT_CV') requireValue(same(featureSet.prediction?.sample_ids, task.data_views?.['data:x:validation']?.sample_ids), 'Upstream validation rows differ from the native view');
     }
     requireValue(featureSet.fit, 'Missing fitting/prediction features');
-    if (task.phase === 'FIT_CV') requireValue(featureSet.prediction && featureSet.fit.sampleIds.every(id => !featureSet.prediction.sampleIds.includes(id)), 'Fit/validation rows overlap');
+    if (task.phase === 'FIT_CV') requireValue(featureSet.prediction && featureSet.fit.sample_ids.every(id => !featureSet.prediction.sample_ids.includes(id)), 'Fit/validation rows overlap');
     return featureSet;
   }
   targets(block, task) {
-    const resolved = this.resolveTargets({sampleIds: block.sampleIds, task});
-    requireValue(resolved && typeof resolved.then !== 'function' && same(resolved.sampleIds, block.sampleIds), 'Target IDs disagree with the native task');
-    return checkMatrix(resolved.matrix, block.sampleIds);
+    const resolved = this.resolve_targets({sample_ids: block.sample_ids, task});
+    requireValue(resolved && typeof resolved.then !== 'function' && same(resolved.sample_ids, block.sample_ids), 'Target IDs disagree with the native task');
+    return checkMatrix(resolved.matrix, block.sample_ids);
   }
   descriptor(bytes, owner, planned) {
     const {bits, ...native} = inspectState(this.methods, bytes, planned.info, planned.params);
     return JSON.parse(this.dag.native_estimator_descriptor_json(JSON.stringify({descriptor_type: 'dagml.native_estimator_descriptor.v1', schema_version: 1,
       artifact_sha256: this.digest(bytes), owner_controller: owner, format: 'N4ME', ...native, descriptor_fingerprint: ''})));
   }
-  invoke(owner, taskJson) {
+  invoke(owner, task_json) {
     requireValue(!this.closed, 'Estimator registration is closed');
-    const task = JSON.parse(taskJson);
+    const task = JSON.parse(task_json);
     if (task.operation) return this.bridge(owner, task);
     const node = task.node_plan, manifest = this.controllers.get(owner);
     requireValue(manifest && node.controller_id === owner && node.controller_version === manifest.controller_version, 'Native controller identity mismatch');
@@ -177,7 +177,7 @@ export class N4mWasmEstimatorControllers {
       if (planned.role === 'transformer' || planned.role === 'selector') {
         const apply = block => {
           if (!block) return null;
-          const matrix = checkMatrix(model.transform(block.matrix), block.sampleIds);
+          const matrix = checkMatrix(model.transform(block.matrix), block.sample_ids);
           const preservesAxis = planned.role === 'transformer' && planned.info.capabilities.includes('column_aligned')
             && matrix.cols === block.matrix.cols;
           return {...block, matrix, axis: preservesAxis ? block.axis : undefined};
@@ -185,7 +185,7 @@ export class N4mWasmEstimatorControllers {
         outputs.x_out = this.handle(owner, 'data', this.features, {owner, scope: scope(task), features: {fit: apply(features.fit), prediction: apply(features.prediction)}});
       } else {
         requireValue(['regressor', 'classifier'].includes(planned.role), 'Unsupported generic browser role');
-        const pool = task.phase === 'FIT_CV' ? {sampleIds: [...features.fit.sampleIds, ...features.prediction.sampleIds], matrix: {
+        const pool = task.phase === 'FIT_CV' ? {sample_ids: [...features.fit.sample_ids, ...features.prediction.sample_ids], matrix: {
           rows: features.fit.matrix.rows + features.prediction.matrix.rows, cols: features.fit.matrix.cols,
           data: Float64Array.from([...features.fit.matrix.data, ...features.prediction.matrix.data])}} : null;
         const surfaces = task.phase === 'FIT_CV' ? [[features.prediction, 'validation'], [features.fit, 'train'], [pool, 'train_pool']]
@@ -195,12 +195,12 @@ export class N4mWasmEstimatorControllers {
           let predicted;
           if (planned.role === 'classifier') {
             const values = Array.from(model.predictLabels(block.matrix));
-            requireValue(values.length === block.sampleIds.length && values.every(Number.isSafeInteger), 'Invalid native class predictions');
+            requireValue(values.length === block.sample_ids.length && values.every(Number.isSafeInteger), 'Invalid native class predictions');
             predicted = values.map(value => [value]);
-          } else predicted = rows(checkMatrix(model.predict(block.matrix), block.sampleIds));
-          requireValue(predicted.every(row => row.length === this.targetNames.length), 'Native prediction target width mismatch');
-          predictions.push({producer_node: node.node_id, producer_port: 'oof', partition, fold_id: task.fold_id, sample_ids: block.sampleIds, values: predicted, target_names: this.targetNames});
-          if (task.phase !== 'PREDICT') targets.push({level: 'sample', unit_ids: block.sampleIds.map(id => ({level: 'sample', id})), values: rows(this.targets(block, task)), target_names: this.targetNames});
+          } else predicted = rows(checkMatrix(model.predict(block.matrix), block.sample_ids));
+          requireValue(predicted.every(row => row.length === this.target_names.length), 'Native prediction target width mismatch');
+          predictions.push({producer_node: node.node_id, producer_port: 'oof', partition, fold_id: task.fold_id, sample_ids: block.sample_ids, values: predicted, target_names: this.target_names});
+          if (task.phase !== 'PREDICT') targets.push({level: 'sample', unit_ids: block.sample_ids.map(id => ({level: 'sample', id})), values: rows(this.targets(block, task)), target_names: this.target_names});
         }
       }
       return JSON.stringify({node_id: node.node_id, outputs, predictions, regression_targets: targets, artifacts, artifact_handles: artifactHandles,

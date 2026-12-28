@@ -174,7 +174,7 @@ def test_bind_training_before_dispatch(tmp_path: Path) -> None:
             "requirements": requirements,
             "installations": candidates,
         }
-        return _invoke(None, "runtime-bind-training", {**request, **changes}, training_request=path)
+        return _invoke(None, "bind_training_runtimes", {**request, **changes}, training_request=path)
 
     result = bind()
     assert result["schema"] == "nirs4all.training-bindings.v1"

@@ -9,7 +9,7 @@ function result = run(pipeline, dataset, varargin)
 %
 %   Options:
 %     name           a name for the recipe in the results
-%     randomState    the seed. By default the one of the recipe, or one that Core sets: see result.run
+%     random_state    the seed. By default the one of the recipe, or one that Core sets: see result.run
 %     refit          true, false for no final model, or struct('top_k', 3) for the three best variants. By default
 %                    what the recipe says, or true
 %     selection      the score that chooses the variant, as struct('metric', 'r2')
@@ -21,14 +21,14 @@ function result = run(pipeline, dataset, varargin)
 %                    true, or false to stop the search
 %     progress       a function that receives each finished task, with folds_done and folds_total. Its error
 %                    stops the run. MATLAB has no progress
-%     nJobs          how many folds train at the same time, and -1 for one per processor
+%     n_jobs          how many folds train at the same time, and -1 for one per processor
 %     checkpoint     a file that keeps each finished fold: the same call goes on after a stop
-%     saveArtifacts  keep the scores, the predictions and the models in the workspace: true by default
-%     workspacePath  the folder of the workspace: see nirs4all.getActiveWorkspace
-%     saveCharts     draw the chart steps in charts/ of the workspace: true by default
-%     resultsPath    a folder that gets one folder with the results of each run
-%     testData       a dataset with test rows, when DATASET has none
-%     sourceId, predictionNames   for a recipe with steps and candidates: its source, and names for the
+%     save_artifacts  keep the scores, the predictions and the models in the workspace: true by default
+%     workspace_path  the folder of the workspace: see nirs4all.get_active_workspace
+%     save_charts     draw the chart steps in charts/ of the workspace: true by default
+%     results_path    a folder that gets one folder with the results of each run
+%     test_data       a dataset with test rows, when DATASET has none
+%     source_id, prediction_names   for a recipe with steps and candidates: its source, and names for the
 %                    outputs of a model without a score, as a survival model
 %
 %   nirs4all.results reads the scores, nirs4all.predict predicts with the model, and nirs4all.export writes it.
@@ -39,9 +39,9 @@ function result = run(pipeline, dataset, varargin)
 %         struct('model', nirs4all.operator('n4m:models.pls.pls_regression', 'n_components', 3))};
 %     result = nirs4all.run(recipe, struct('X', X, 'y', y));
 %     found = nirs4all.predict(result, X(1:3, :)); found.y_pred
-o = nirs4all.internal.options(struct('name', '', 'randomState', [], 'refit', 'of the recipe', 'selection', [], 'tuning', [], 'nJobs', [], ...
-    'checkpoint', '', 'saveArtifacts', true, 'workspacePath', '', 'saveCharts', true, 'resultsPath', '', ...
-    'testData', [], 'sourceId', '', 'predictionNames', [], 'progress', []), varargin);
+o = nirs4all.internal.options(struct('name', '', 'random_state', [], 'refit', 'of the recipe', 'selection', [], 'tuning', [], 'n_jobs', [], ...
+    'checkpoint', '', 'save_artifacts', true, 'workspace_path', '', 'save_charts', true, 'results_path', '', ...
+    'test_data', [], 'source_id', '', 'prediction_names', [], 'progress', []), varargin);
 follow = struct(); if ~isempty(o.progress), follow.task = o.progress; end
 extra = struct('score_data', '', 'calibration_data', '');
 if isfield(o.tuning, 'progress_callback')
@@ -58,19 +58,19 @@ datasets = {dataset}; if iscell(dataset), datasets = dataset; end
 texts = cellfun(@nirs4all.internal.recipeText, recipes(:).', 'UniformOutput', false); refit = '';
 if isempty(o.refit), refit = 'false'; elseif ~isequal(o.refit, 'of the recipe'), refit = nirs4all.internal.toJSON(o.refit); end
 names = '';
-if iscell(o.predictionNames) || ~isempty(o.predictionNames), names = nirs4all.internal.list(o.predictionNames); end
+if iscell(o.prediction_names) || ~isempty(o.prediction_names), names = nirs4all.internal.list(o.prediction_names); end
 beside = {'prediction_names', names, ...
-    'name', jsonencode(char(o.name)), 'random_state', nirs4all.internal.optional(o.randomState), 'refit', refit, ...
+    'name', jsonencode(char(o.name)), 'random_state', nirs4all.internal.optional(o.random_state), 'refit', refit, ...
     'selection', nirs4all.internal.optional(o.selection), 'tuning', nirs4all.internal.optional(o.tuning)};
 workspace = '';
-if o.saveArtifacts, workspace = o.workspacePath; if isempty(workspace), workspace = nirs4all.getActiveWorkspace(); end, end
+if o.save_artifacts, workspace = o.workspace_path; if isempty(workspace), workspace = nirs4all.get_active_workspace(); end, end
 workspace = nirs4all.internal.fullPath(workspace);
-charts = 'false'; if o.saveCharts && o.saveArtifacts, charts = 'true'; end
+charts = 'false'; if o.save_charts && o.save_artifacts, charts = 'true'; end
 items = cellfun(@(one) [nirs4all.internal.members(one) {'charts', charts, ...
-    'score_data', extra.score_data, 'calibration_data', extra.calibration_data, 'test_data', nirs4all.internal.optional(o.testData, @nirs4all.internal.datasetText)}], ...
+    'score_data', extra.score_data, 'calibration_data', extra.calibration_data, 'test_data', nirs4all.internal.optional(o.test_data, @nirs4all.internal.datasetText)}], ...
     datasets(:).', 'UniformOutput', false);
-computing = {'n_jobs', nirs4all.internal.optional(o.nJobs), 'checkpoint', nirs4all.internal.pathJSON(o.checkpoint), 'workspace', nirs4all.internal.pathJSON(workspace), ...
-    'results_path', nirs4all.internal.pathJSON(o.resultsPath)};
+computing = {'n_jobs', nirs4all.internal.optional(o.n_jobs), 'checkpoint', nirs4all.internal.pathJSON(o.checkpoint), 'workspace', nirs4all.internal.pathJSON(workspace), ...
+    'results_path', nirs4all.internal.pathJSON(o.results_path)};
 single = isscalar(texts) && isscalar(items);
 if single
     request = nirs4all.internal.object(items{1}{:}, 'pipeline', texts{1}, beside{:}, computing{:});
@@ -78,11 +78,11 @@ else
     items = cellfun(@(item) nirs4all.internal.object(item{:}), items, 'UniformOutput', false);
     request = nirs4all.internal.object('datasets', ['[' strjoin(items, ',') ']'], 'pipelines', ['[' strjoin(texts, ',') ']'], beside{:}, computing{:});
 end
-flags = nirs4all.internal.ask('pipeline'); flags.source_id = o.sourceId;
-[answer, text] = nirs4all.internal.call('pipeline-run', flags, request, '', follow);
+flags = nirs4all.internal.ask('pipeline'); flags.source_id = o.source_id;
+[answer, text] = nirs4all.internal.call('run', flags, request, '', follow);
 answers = {text}; if ~single, answers = nirs4all.internal.parts(nirs4all.internal.member(text, 'runs')); end
 kinds = {'runs', 'run'}; result = nirs4all.internal.Model(kinds{single + 1}, answer);
-if o.saveCharts && o.saveArtifacts
+if o.save_charts && o.save_artifacts
     drawn = cellfun(@(one) nirs4all.internal.draw(one, workspace), answers, 'UniformOutput', false); result.charts = [drawn{:}];
 end
 end

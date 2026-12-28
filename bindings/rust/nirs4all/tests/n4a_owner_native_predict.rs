@@ -730,7 +730,7 @@ fn file_inspection_training_view_does_not_materialize_unrelated_attachment() {
     let actual = read_n4a_training_view(&file).unwrap();
     assert_eq!(actual.source_id, expected.source_id);
     assert_eq!(actual.outcome, expected.outcome);
-    // Exercise the actual n4a-inspect report path and its serialized JSON shape.
+    // Exercise the actual inspect_n4a report path and its serialized JSON shape.
     let report: serde_json::Value =
         serde_json::from_str(&n4a_container_view(&file).to_string()).unwrap();
     let readability = &report["readability"];

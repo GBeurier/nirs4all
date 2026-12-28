@@ -12,7 +12,7 @@ exact = jsondecode(all_, 'makeValidName', false); radii = exact.expected.calibra
 recipes = {part(part(all_, 'recipes'), 'search'), part(part(all_, 'recipes'), 'failing')};
 place = tempname(); mkdir(place); cleanup = onCleanup(@() rmdir(place, 's')); %#ok<NASGU>
 previous = warning('off', 'all'); restore = onCleanup(@() warning(previous)); %#ok<NASGU>
-quiet = {'saveArtifacts', false, 'saveCharts', false};
+quiet = {'save_artifacts', false, 'save_charts', false};
 
 % The results of several recipes: failures, parameters, notices.
 runs = nirs4all.run(recipes, nirs4all.dataset(text('train')), quiet{:});
@@ -37,7 +37,7 @@ fold = nirs4all.results(runs, 'query', 'filters', struct('partition', 'val', 'fo
 try, nirs4all.model(runs, fold{1}); catch refusal, told = refusal.message; end
 assert(~isempty(strfind(told, 'no model of a single fold')));
 for suffix = {'.json', '.n4a'}
-    file = nirs4all.export(best, fullfile(place, ['model' suffix{1}])); predicts(nirs4all.loadModel(file), text('new'), wanted.predict.best);
+    file = nirs4all.export(best, fullfile(place, ['model' suffix{1}])); predicts(nirs4all.load_model(file), text('new'), wanted.predict.best);
 end
 for model = {best, file}
     explained = nirs4all.explain(model{1}, text('new'), 'method', 'linear'); close(squeeze(explained.attributions), wanted.explain);
@@ -45,92 +45,92 @@ end
 
 % A transfer keeps the fitted steps, and a model of one fit is read from its file.
 moved = nirs4all.retrain(best, text('calibration'), 'mode', 'transfer'); predicts(moved, text('new'), wanted.transfer);
-other = nirs4all.retrain(file, text('calibration'), 'mode', 'transfer', 'newModel', cases.new_model);
-predicts(nirs4all.loadModel(nirs4all.export(other, fullfile(place, 'fit'))), text('new'), wanted.transfer_new_model);
+other = nirs4all.retrain(file, text('calibration'), 'mode', 'transfer', 'new_model', cases.new_model);
+predicts(nirs4all.load_model(nirs4all.export(other, fullfile(place, 'fit'))), text('new'), wanted.transfer_new_model);
 predicts(nirs4all.retrain(moved, text('train')), text('new'), wanted.retrain_fit);
-assert(nirs4all.trainedOn(best, text('train')) && ~nirs4all.trainedOn(best, text('calibration')));
+assert(nirs4all.trained_on(best, text('train')) && ~nirs4all.trained_on(best, text('calibration')));
 
 % New rows after the only step, which scales with the training rows.
 steps = nirs4all.results(best, 'steps'); assert(strcmp(steps{1}.name, 'standard_scale')); [X, ids] = matrixOf(text('new'));
 [rows, ~, used] = matrixOf(text('train')); rows = rows(used, :); scaled = (X - mean(rows, 1)) ./ std(rows, 1, 1);
 for model = {best, file, moved}
     for step = {'', 'standard_scale'}
-        tables = nirs4all.transform(model{1}, X, step{1}, 'sampleIds', ids); close(tables{1}.values, scaled); assert(isequal(tables{1}.sample_ids(:), ids(:)));
+        tables = nirs4all.transform(model{1}, X, step{1}, 'sample_ids', ids); close(tables{1}.values, scaled); assert(isequal(tables{1}.sample_ids(:), ids(:)));
     end
 end
 tables = nirs4all.transform(best, X, steps{1}.node); close(tables{1}.values, scaled);
 both = nirs4all.results(runs, 'compare', 'rows', {struct('variant_id', top{1}.variant_id), struct('variant_id', top{2}.variant_id)});
 assert(~isempty(both) && isfield(both{1}, 'difference')); parts = nirs4all.results(runs, 'summary', 'by', 'model_name', 'metrics', 'rmse'); assert(parts{1}.count > 1);
-told = nirs4all.expandRecipe('[{"model":"ridge","alpha":{"_or_":[1,2]}}]', 'changes', true);
+told = nirs4all.expand_recipe('[{"model":"ridge","alpha":{"_or_":[1,2]}}]', 'changes', true);
 assert(isequal(cells(told.first), {'ridge(alpha=1)'}) && strcmp(cells(told.variants(2).changes){1}, 'step 1 (ridge): alpha 2, was 1'));
 pls = @(n) struct('model', nirs4all.operator('n4m:models.pls.pls_regression', 'n_components', n)); snv = nirs4all.operator('n4m:preprocessing.scatter.snv');
-said = nirs4all.pipelineColumns({snv, pls(3)}, 200000); assert(isempty(said.refusal) && isequal(said.steps{1}.gives, struct('form', 'exact', 'columns', 200000)));
+said = nirs4all.pipeline_columns({snv, pls(3)}, 200000); assert(isempty(said.refusal) && isequal(said.steps{1}.gives, struct('form', 'exact', 'columns', 200000)));
 assert(isequal(said.steps{2}.gives, struct('form', 'unknown')));
 for width = {2.5, struct('nir', 2.5), 0}
-    try, nirs4all.pipelineColumns({snv, pls(3)}, width{1}); failed = ''; catch failure, failed = failure.message; end
+    try, nirs4all.pipeline_columns({snv, pls(3)}, width{1}); failed = ''; catch failure, failed = failure.message; end
     assert(~isempty(strfind(failed, 'is a number of columns'))); %#ok<STREMP>
 end
-said = nirs4all.pipelineColumns({snv, pls(50)}, text('train')); short_ = 'receives 4 columns, and n_components upper bound is 4; got 50';
+said = nirs4all.pipeline_columns({snv, pls(50)}, text('train')); short_ = 'receives 4 columns, and n_components upper bound is 4; got 50';
 assert(~isempty(strfind(said.refusal, short_))); %#ok<STREMP>
 try, nirs4all.run({snv, pls(50)}, text('train'), quiet{:}); failed = ''; catch failure, failed = failure.message; end
 assert(~isempty(strfind(failed, short_))); %#ok<STREMP>
-cut = nirs4all.scoringTargets(struct('native_json', '{"cut_points":[[10,20]]}'), [5; 10; NaN; 30], [true; true; true; false]);
+cut = nirs4all.scoring_targets(struct('native_json', '{"cut_points":[[10,20]]}'), [5; 10; NaN; 30], [true; true; true; false]);
 assert(isequaln(cut.values, [0; 1; NaN; NaN]) && isequal(cut.validity_mask, [true; true; false; false]) && strcmp(cut.task_type, 'multiclass_classification'));
-assert(isempty(nirs4all.scoringTargets(struct('native_json', '{}'), 1)));
+assert(isempty(nirs4all.scoring_targets(struct('native_json', '{}'), 1)));
 for trained = {best, file, text('train')}
-    columns = nirs4all.trainingColumns(trained{1}, text('wide')); columns = cells(columns);
+    columns = nirs4all.training_columns(trained{1}, text('wide')); columns = cells(columns);
     assert(numel(columns) == 1 && isequal(columns{1}(:), wanted.columns_from_zero(:) + 1));
 end
 
 % Intervals and robustness.
-options = {'coverages', wanted.calibrate.options.coverages, 'groupBy', wanted.calibrate.options.group_by};
+options = {'coverages', wanted.calibrate.options.coverages, 'group_by', wanted.calibrate.options.group_by};
 calibration = nirs4all.calibrate(best, text('calibration'), options{:});
-record = jsondecode(nirs4all.nativeJSON(calibration), 'makeValidName', false);
+record = jsondecode(nirs4all.native_json(calibration), 'makeValidName', false);
 for site = fieldnames(radii).', close(record.calibrators.(site{1}).radii(1).value, radii.(site{1})); end
 % The repeated scans of a dataset are one unit.
-repeated = nirs4all.calibrate(best, nirs4all.dataset(text('calibration'), [], 'repetition', 'site'), 'smallSamplePolicy', 'unbounded');
+repeated = nirs4all.calibrate(best, nirs4all.dataset(text('calibration'), [], 'repetition', 'site'), 'small_sample_policy', 'unbounded');
 assert(strcmp(repeated.options.unit, 'site'));
 full = fullfile(place, 'calibrated.n4a'); nirs4all.calibrate(file, text('calibration'), options{:}, 'archive', full);
 cell_ = wanted.intervals.cells; site = metadata(text('new'), 'site');
 for given = {calibration, full}
     if ischar(given{1}), found = nirs4all.predict(full, text('new')); else, found = nirs4all.predict(best, text('new')); end
-    found = nirs4all.predictCalibrated(given{1}, found, 'groups', struct('site', {site}));
+    found = nirs4all.predict_calibrated(given{1}, found, 'groups', struct('site', {site}));
     close(found.intervals(1).lower, [cell_.lower]); close(found.intervals(1).upper, [cell_.upper]);
 end
-report = nirs4all.robustness(best, text('new'), cases.scenarios, 'sliceBy', wanted.robustness.options.slice_by);
+report = nirs4all.robustness(best, text('new'), cases.scenarios, 'slice_by', wanted.robustness.options.slice_by);
 close(rmse(report.reference), wanted.robustness.reference);
 changes = cells(report.scenarios); close(cellfun(@rmse, changes(:)), wanted.robustness.scenarios(:));
 parts = cells(changes{1}.slices); close(rmse(parts{1}), wanted.robustness.slice);
-assert(numel(nirs4all.robustnessRows(report)) > 2);
-scenarios = cells(cases.scenarios); changed = nirs4all.changeSpectra({text('new'), text('calibration')}, scenarios{2});
+assert(numel(nirs4all.robustness_rows(report)) > 2);
+scenarios = cells(cases.scenarios); changed = nirs4all.change_spectra({text('new'), text('calibration')}, scenarios{2});
 for k = 1:2
     if iscell(wanted.changed), expected = wanted.changed{k}; else, expected = squeeze(wanted.changed(k, :, :)); end
     record = nirs4all.internal.fromJSON(changed{k}); close(record.dataset.sources(1).array.values, expected);
 end
 points = struct('sample_ids', {cellstr(cases.outside.points.sample_ids)}, 'values', cases.outside.points.values);
-alone = nirs4all.robustnessReport(text('new'), struct('points', points), {struct('points', points, 'scenario', scenarios{1})});
+alone = nirs4all.robustness_report(text('new'), struct('points', points), {struct('points', points, 'scenario', scenarios{1})});
 close(rmse(alone.reference), wanted.report.reference);
 
 % A run keeps its checkpoint and its workspace, whatever the number of workers.
-train = @() nirs4all.run(recipes{1}, nirs4all.dataset(text('train')), 'nJobs', 2, 'checkpoint', fullfile(place, 'folds.jsonl'), 'workspacePath', fullfile(place, 'ws'));
+train = @() nirs4all.run(recipes{1}, nirs4all.dataset(text('train')), 'n_jobs', 2, 'checkpoint', fullfile(place, 'folds.jsonl'), 'workspace_path', fullfile(place, 'ws'));
 train(); model = train();
 assert(~isempty(strfind(strjoin(cellstr(model.run.notices).', ' '), 'folds.jsonl'))); %#ok<STREMP>
 rows = nirs4all.results(model); close(rows{1}.rank_score, top{1}.rank_score);
 
 % A recipe gives its variants, and its language its words.
-page = nirs4all.expandRecipe(part(all_, 'expand')); expected = cells(wanted.expanded); variants = cells(page.variants);
+page = nirs4all.expand_recipe(part(all_, 'expand')); expected = cells(wanted.expanded); variants = cells(page.variants);
 assert(numel(variants) == 2 && isequal(variants{2}.value, expected{2}));
-assert(numel(nirs4all.generateVariants(part(all_, 'expand'))) == 2);
-words = nirs4all.getKeywordRegistry(); assert(all(ismember({'pipeline', '_or_', 'finetune_params'}, {words.name})));
+assert(numel(nirs4all.generate_variants(part(all_, 'expand'))) == 2);
+words = nirs4all.get_keyword_registry(); assert(all(ismember({'pipeline', '_or_', 'finetune_params'}, {words.name})));
 
 % A recipe in cells, a session, and what the user must change.
 rng_ = reshape(sin((1:120) .^ 1.5), 24, 5); y = rng_ * [2; -1; 0.5; 0; 0];
 steps = {nirs4all.operator('n4m:preprocessing.scaling.standard_scale'), struct('model', nirs4all.operator('n4m:models.regularized.ridge', 'alpha', 0.1))};
-session = nirs4all.session(steps, 'randomState', 3, quiet{:}); session.run(struct('X', rng_, 'y', y));
+session = nirs4all.session(steps, 'random_state', 3, quiet{:}); session.run(struct('X', rng_, 'y', y));
 found = nirs4all.predict(session, rng_(1:3, :)); close(found.y_pred, y(1:3), 0.1);
-saved = nirs4all.loadSession(nirs4all.export(session, fullfile(place, 'session'))); again = nirs4all.predict(saved, rng_(1:3, :));
+saved = nirs4all.load_session(nirs4all.export(session, fullfile(place, 'session'))); again = nirs4all.predict(saved, rng_(1:3, :));
 assert(isequal(again.y_pred, found.y_pred));
-refused(@() nirs4all.run(steps, struct('X', rng_, 'y', y), 'njobs', 2), 'nJobs');
+refused(@() nirs4all.run(steps, struct('X', rng_, 'y', y), 'njobs', 2), 'n_jobs');
 refused(@() nirs4all.run({struct('model', @sin)}, struct('X', rng_, 'y', y)), 'octave:');
 refused(@() nirs4all.predict(session, rng_(1:3, 1:4)), '4');
 assert(isstruct(nirs4all.command('methods-manifest', struct('methods_library', getenv('N4M_LIBRARY_PATH')))));

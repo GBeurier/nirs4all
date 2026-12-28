@@ -244,6 +244,24 @@ pub fn expand_recipe_json(input: &str) -> Result<String, String> {
     expansion.page_json(start, stop)
 }
 
+/// Expand the generators of a value, without the implicit sweeps of a full recipe.
+pub fn generate_variants(
+    recipe: Value,
+    seed: Option<u64>,
+    sample: Option<usize>,
+) -> Result<Vec<Value>, String> {
+    let request =
+        serde_json::json!({"template": recipe, "recipe": false, "seed": seed, "sample": sample});
+    let page: Value = serde_json::from_str(&expand_recipe_json(&request.to_string())?)
+        .map_err(|error| error.to_string())?;
+    Ok(page["variants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|variant| variant["value"].clone())
+        .collect())
+}
+
 /// The number of variants of a template before its constraints remove some of them.
 pub fn count_recipe(template: &str, recipe: bool) -> Result<usize, String> {
     match recipe {

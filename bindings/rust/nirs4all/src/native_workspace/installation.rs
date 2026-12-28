@@ -472,7 +472,7 @@ impl TrainingBinding {
 /// Bind every training node, including nodes absent from the fitted predictor.
 /// The caller supplies both the path-free requirements and the trusted local
 /// candidates. Only DAG may interpret and validate the original request bytes.
-pub(crate) fn bind_training(request: &str, input: &str) -> Result<Value> {
+pub fn bind_training(request: &str, input: &str) -> Result<Value> {
     let mut bindings: TrainingBindings = serde_json::from_str(input)?;
     if bindings.schema != "nirs4all.runtime-bind-training.v1" {
         return Err("unsupported_training_bindings".into());

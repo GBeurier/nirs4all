@@ -33,7 +33,7 @@ stopifnot(identical(info$executability, "not_evaluated"),
           identical(info$readability$storage, "verified"),
           identical(info$readability$container_sha256, expected$archive_sha256),
           identical(info$readability$manifest$schema, "nirs4all.n4a.container.v1"))
-mismatch <- tryCatch(nirs4all_command("n4a-inspect", list(archive = archive, expected_archive_sha256 = strrep("0", 64L))),
+mismatch <- tryCatch(nirs4all_command("inspect_n4a", list(archive = archive, expected_archive_sha256 = strrep("0", 64L))),
                      error = conditionMessage)
 stopifnot(grepl("archive bytes changed", mismatch, fixed = TRUE))
 results <- list()

@@ -35,12 +35,12 @@ folds = struct('split', 'n4m:splitters.spxy_fold', 'params', struct('n_splits', 
 recipe = {nirs4all.operator('n4m:preprocessing.scaling.standard_scale'), folds, ...
     struct('model', nirs4all.operator('n4m:models.pls.pls_regression', 'n_components', 3))};
 
-result = nirs4all.run(recipe, struct('X', X, 'y', y), 'saveArtifacts', false);
+result = nirs4all.run(recipe, struct('X', X, 'y', y), 'save_artifacts', false);
 best = nirs4all.results(result, 'best');
 fprintf('RMSE in cross-validation: %g\n', best.cv.val_score);
 
 nirs4all.export(result, 'model.n4a');
-prediction = nirs4all.predict('model.n4a', X(1:3, :), 'sampleIds', {'a', 'b', 'c'});
+prediction = nirs4all.predict('model.n4a', X(1:3, :), 'sample_ids', {'a', 'b', 'c'});
 prediction.y_pred
 ```
 
@@ -54,8 +54,8 @@ The option `progress` is a function that receives each finished task, with `fold
 search, `tuning.progress_callback` receives the finished trials, and answers `false` to stop the search. An
 error of these functions stops the run too. Both need Octave: MATLAB does not give the lines of a running program.
 
-`nirs4all.run` keeps its results in a workspace, the folder that `nirs4all.getActiveWorkspace()` names.
-`'saveArtifacts', false` keeps them in memory only.
+`nirs4all.run` keeps its results in a workspace, the folder that `nirs4all.get_active_workspace()` names.
+`'save_artifacts', false` keeps them in memory only.
 
 ## Compare variants and search parameters
 
@@ -66,17 +66,17 @@ in a JSON or YAML file:
 split = '{"split": "n4m:splitters.spxy_fold", "params": {"n_splits": 4}}';
 recipe = ['[' split ', {"_range_": [1, 4], "param": "n_components", ' ...
     '"model": {"class": "n4m:models.pls.pls_regression", "params": {}}}]'];
-compared = nirs4all.run(recipe, struct('X', X, 'y', y), 'saveArtifacts', false);
+compared = nirs4all.run(recipe, struct('X', X, 'y', y), 'save_artifacts', false);
 rows = nirs4all.results(compared, 'top', 'n', 2);
 fprintf('%d components: RMSE %g\n', rows{1}.params.n_components, rows{1}.rank_score);
 
 search = ['[' split ', {"model": {"class": "n4m:models.regularized.ridge", "params": {"alpha": 1}}, ' ...
     '"finetune_params": {"n_trials": 10, "model_params": {"alpha": ["float", 0.01, 10]}}}]'];
-found = nirs4all.run(search, struct('X', X, 'y', y), 'randomState', 3, 'saveArtifacts', false);
+found = nirs4all.run(search, struct('X', X, 'y', y), 'random_state', 3, 'save_artifacts', false);
 rows = nirs4all.results(found, 'top'); rows{1}.params.alpha
 ```
 
-`nirs4all.expandRecipe(recipe)` lists the variants without a run, and `nirs4all.getKeywordRegistry()` the words
+`nirs4all.expand_recipe(recipe)` lists the variants without a run, and `nirs4all.get_keyword_registry()` the words
 of the language.
 
 ## Your own models
@@ -96,7 +96,7 @@ A recipe names it. Core calls it for each fold, with the rows of this fold only:
 
 ```matlab
 own = nirs4all.run({folds, struct('model', nirs4all.operator('my_ridge', 'alpha', 0.1))}, struct('X', X, 'y', y), ...
-    'saveArtifacts', false);
+    'save_artifacts', false);
 nirs4all.export(own, 'own.n4a');
 prediction = nirs4all.predict('own.n4a', X(1:3, :));
 ```
@@ -112,7 +112,7 @@ package, load the package in the function and keep the coefficients or the libra
 
 - `split(x, y, params, info)` returns a cell array of structs with `train` and `validation` row numbers from 1.
 - `keep(state, x, y, info)` returns a logical column. Without `fit`, the state is the parameters.
-  Use `'metadataOnly', true` for a filter that reads only `info.metadata` before the split.
+  Use `'metadata_only', true` for a filter that reads only `info.metadata` before the split.
 - A transformation under `sample_augmentation` makes copies of training rows with a seed per copy.
 
 A fit gets `info.groups` and `info.axis` (a cell with the unit and positions when known).
@@ -128,13 +128,13 @@ In the report from `robustness`, the reference and each scenario include
 `sample_ids`, `point_predictions` and `intervals`.
 
 ```matlab
-fresh = struct('X', X + 0.01 * rand(40, 6), 'y', y, 'sampleIds', {arrayfun(@(i) sprintf('new%d', i), 1:40, 'UniformOutput', false)});
+fresh = struct('X', X + 0.01 * rand(40, 6), 'y', y, 'sample_ids', {arrayfun(@(i) sprintf('new%d', i), 1:40, 'UniformOutput', false)});
 calibration = nirs4all.calibrate(result, fresh, 'coverages', 0.8);
-prediction = nirs4all.predictCalibrated(calibration, nirs4all.predict(result, X(1:3, :)));
+prediction = nirs4all.predict_calibrated(calibration, nirs4all.predict(result, X(1:3, :)));
 [prediction.intervals.lower, prediction.intervals.upper]
 
 report = nirs4all.robustness(result, fresh, struct('kind', 'spectral_offset', 'severity', 0.1));
-rows = nirs4all.robustnessRows(report);
+rows = nirs4all.robustness_rows(report);
 
 explained = nirs4all.explain(result, X(1:3, :));
 size(explained.attributions)
@@ -144,18 +144,18 @@ size(explained.attributions)
 
 | To | Functions |
 | --- | --- |
-| train again on new rows, or keep the fitted steps | `retrain(model, data, 'mode', 'transfer')`, `trainedOn` |
-| see the rows after the fitted steps, or the columns of another instrument | `transform`, `trainingColumns` |
-| cut new measured values into the classes of the training, for a score | `scoringTargets` |
-| keep runs, experiments, intervals and reports | `createWorkspace`, `openWorkspace`, `workspace`, `saveExperiment`, `openExperiment`, `importWorkspace` |
+| train again on new rows, or keep the fitted steps | `retrain(model, data, 'mode', 'transfer')`, `trained_on` |
+| see the rows after the fitted steps, or the columns of another instrument | `transform`, `training_columns` |
+| cut new measured values into the classes of the training, for a score | `scoring_targets` |
+| keep runs, experiments, intervals and reports | `create_workspace`, `open_workspace`, `workspace`, `save_experiment`, `open_experiment`, `import_workspace` |
 | draw a chart | `chart(name, 'result', result, 'file', 'chart.svg')` |
-| train on sources that some samples do not have | `runMultimodal` |
+| train on sources that some samples do not have | `run_multimodal` |
 | call any command of Core | `command(name, options, record)`; `disp(nirs4all.command('help'))` lists them |
 
 In Octave a chart step or `nirs4all.chart` takes a `renderer` such as `@my_draw` or `octave:my_draw`, a function of one description returning SVG text, a figure handle or a struct with `format` and `content`.
 
 `help nirs4all.<name>` describes each function. The numbers of an answer are doubles, so whole numbers above
-2^53 are rounded: `nirs4all.nativeJSON(answer)` gives its exact text.
+2^53 are rounded: `nirs4all.native_json(answer)` gives its exact text.
 
 ## Tests
 
@@ -165,4 +165,17 @@ for name in values controllers functions workspaces page_examples; do
   octave --quiet --eval "addpath('bindings/matlab', 'bindings/matlab/tests'); $name"
 done
 bash bindings/matlab/tests/conformance/run.sh   # the shared scenarios of all languages
+```
+
+## Shared names
+
+Core lists the functions, arguments and defaults in `conformance/api.yaml`. Use snake_case for options and result fields.
+A selector holds all conditions. A metadata column can therefore have the same name as an option.
+For example, given spectra `X`, targets `y`, sample names `ids` and a recipe, select only original training rows as follows.
+
+```matlab
+data = nirs4all.dataset(X, y, 'sample_ids', ids);
+selected = nirs4all.rows(data, struct('partition', 'train'), false);
+result = nirs4all.run(recipe, data, 'random_state', 7);
+disp(result.run_id);
 ```

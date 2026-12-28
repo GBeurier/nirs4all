@@ -35,4 +35,4 @@ def pipeline_columns(
     counted = isinstance(data, (int, float)) or (isinstance(data, Mapping) and "schema" not in data)
     given = {"columns": data} if counted else {"dataset": _record(data)}
     request = {**given, "pipeline": _recipe(pipeline, hosts)}
-    return _invoke(None, "pipeline-columns", request, hosts=hosts, source_id=source_id or "", methods_library=_library(methods_library_path))
+    return _invoke(None, "pipeline_columns", request, hosts=hosts, source_id=source_id or "", methods_library=_library(methods_library_path))

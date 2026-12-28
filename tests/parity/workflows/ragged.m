@@ -3,14 +3,14 @@ addpath(getenv('NIRS4ALL_MATLAB'));
 assert(system('command -v python || command -v python3') ~= 0);
 % The native transport keeps ragged arrays, missing targets and singleton axes.
 library = getenv('N4M_LIBRARY_PATH'); read = @(name) strtrim(fileread(name));
-ask = @(command, runId, record) nirs4all.command(command, struct('methodsLibrary', library, 'runId', runId), record);
-fit = @(data, pipeline, runId) ask('native-multimodal-run', runId, sprintf('{"dataset":%s,"pipeline":%s,"source_policies":%s}', read(data), read(pipeline), read('policies.json')));
-write = @(name, value) nirs4all.internal.writeBytes(name, uint8(nirs4all.nativeJSON(value)));
+ask = @(command, run_id, record) nirs4all.command(command, struct('methods_library', library, 'run_id', run_id), record);
+fit = @(data, pipeline, run_id) ask('run_multimodal', run_id, sprintf('{"dataset":%s,"pipeline":%s,"source_policies":%s}', read(data), read(pipeline), read('policies.json')));
+write = @(name, value) nirs4all.internal.writeBytes(name, uint8(nirs4all.native_json(value)));
 switch getenv('NIRS4ALL_RAGGED_ACTION')
     case 'fit'
         write('octave.json', fit('train.json', 'pipeline.json', 'run:octave'));
     case 'reopen'
-        predict = @(model, data, runId) ask('native-multimodal-predict', runId, sprintf('{"model":%s,"dataset":%s}', read(model), read(data)));
+        predict = @(model, data, run_id) ask('native-multimodal-predict', run_id, sprintf('{"model":%s,"dataset":%s}', read(model), read(data)));
         for producer = {'python', 'r', 'octave', 'node'}
             host = producer{1}; model = ['selected-' host '.json'];
             write(['octave-from-' host '-original.json'], predict(model, 'predict.json', ['run:octave:' host ':original']));

@@ -45,7 +45,7 @@ def pipeline_robustness(model: NativePipeline | RunResult | str | Path, data: An
     request = _audit(calibration, slice_by, training_ids) | {
         "mode": mode, "scenarios": _column(list(scenarios)), "sources": sources, "operands": operands,
         "training": None if training is None else dataset(training).to_dict()}
-    return _on_dataset(model, data, partition, host, cli, methods_library_path, command="robustness-pipeline", **request)
+    return _on_dataset(model, data, partition, host, cli, methods_library_path, command="robustness", **request)
 
 
 def change_spectra(datasets: Any, scenario: dict[str, Any], *, sources: Any = None,
@@ -56,7 +56,7 @@ def change_spectra(datasets: Any, scenario: dict[str, Any], *, sources: Any = No
     Give the datasets of one scenario together: each row then has its own draw.
     """
     request = {"datasets": [dataset(data).to_dict() for data in datasets], "scenario": scenario, "sources": sources}
-    return _invoke(cli, "robustness-datasets", request, methods_library=_library(methods_library_path))["datasets"]
+    return _invoke(cli, "change_spectra", request, methods_library=_library(methods_library_path))["datasets"]
 
 
 def robustness_report(data: Any, reference: dict[str, Any], scenarios: Any, *, mode: str = "clean_frozen",
@@ -74,16 +74,16 @@ def robustness_report(data: Any, reference: dict[str, Any], scenarios: Any, *, m
     request = _audit(calibration, slice_by, training_ids) | {
         "dataset": dataset(data).to_dict(), "partition": partition, "mode": mode,
         "reference": _points(reference), "scenarios": [_points(case) for case in scenarios]}
-    return _invoke(cli, "robustness-predictions", request, methods_library=_library(methods_library_path))
+    return _invoke(cli, "robustness_report", request, methods_library=_library(methods_library_path))
 
 
 def robustness_rows(report: Any, *, cli: str | Path | None = None) -> list[dict[str, Any]]:
     """One row for each scenario, slice, target and coverage of a robustness report.
 
-    ``run_command(["robustness-report", "--input", "report.json", "--format", "html"])`` gives the
+    ``run_command(["robustness_rows", "--input", "report.json", "--format", "html"])`` gives the
     same rows as a page.
     """
-    return _invoke(cli, "robustness-report", report, format="json")["rows"]
+    return _invoke(cli, "robustness_rows", report, format="json")["rows"]
 
 
 def _points(case: dict[str, Any]) -> dict[str, Any]:

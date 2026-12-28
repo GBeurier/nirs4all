@@ -1,7 +1,6 @@
 //! Explanations of the fitted recipes. Methods checks its explainers; here a line whose
 //! slope is known, or two explainers that must agree, check what they are asked.
 use super::*;
-use crate::pipeline_workflow::explain_pipeline;
 
 const RIDGE_STEP: &str =
     r#"{"model": {"class": "n4m:models.regularized.ridge", "params": {"alpha": 0.5}}}"#;
@@ -12,7 +11,7 @@ fn step(text: &str) -> Value {
 
 fn explain(record: &Value, data: &Value, options: Value) -> Result<Value, String> {
     let request = json!({"model": record, "dataset": data, "options": options});
-    explain_pipeline(&request, &library(), "explain")
+    crate::pipeline_workflow::explain(&request, &library(), "explain")
 }
 
 type Table = Vec<Vec<f64>>;
@@ -198,7 +197,7 @@ fn the_values_explain_the_raw_spectra_through_the_complete_recipe() {
     });
     let hybrids: Table = hybrids.collect();
     let ids = (0..hybrids.len()).map(|at| format!("h{at:04}"));
-    let known = predict_pipeline(
+    let known = crate::pipeline_workflow::predict(
         &json!({"model": record, "x": hybrids, "sample_ids": ids.collect::<Vec<_>>()}),
         &library(),
         "hybrids",
@@ -294,7 +293,7 @@ fn a_branch_by_metadata_explains_each_row_in_its_group() {
     .unwrap();
     let answer = explain(&record, &data, json!({"method": "exact"})).unwrap();
     attributions(&answer, 0);
-    let replay = predict_pipeline(
+    let replay = crate::pipeline_workflow::predict(
         &json!({"model": record, "dataset": data}),
         &library(),
         "replay",
@@ -400,7 +399,7 @@ fn the_command_explains_an_archive() {
     crate::results::publish_archive(&sealed, &path("model.n4a")).unwrap();
     let request = json!({"dataset": data, "options": {"group_width": 3}});
     std::fs::write(path("input.json"), request.to_string()).unwrap();
-    let mut command: Vec<std::ffi::OsString> = vec!["pipeline-explain".into()];
+    let mut command: Vec<std::ffi::OsString> = vec!["explain".into()];
     for (name, value) in [
         ("--input", path("input.json")),
         ("--archive", path("model.n4a")),

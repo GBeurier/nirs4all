@@ -5,7 +5,7 @@ type Later<T> = T | Promise<T>;
 export interface RowInfo {
   seed: number;
   classes?: number[];
-  sampleIds: string[];
+  sample_ids: string[];
   metadata: Record<string, (string | number | boolean | null)[]>;
   groups?: number[] | string[];
   axis: [string, number[]] | null;
@@ -16,16 +16,16 @@ export interface FitInfo extends RowInfo { weights: number[] | null; task: 'regr
 export interface ControllerFunctions<State = any> {
   fit?(x: Rows, y: Rows | null, params: any, info: FitInfo): Later<State>;
   predict?(state: State, x: Rows, info: RowInfo): Later<Predicted>;
-  predictProba?(state: State, x: Rows, info: RowInfo): Later<readonly ArrayLike<number>[]>;
+  predict_proba?(state: State, x: Rows, info: RowInfo): Later<readonly ArrayLike<number>[]>;
   transform?(state: State, x: Rows, info: RowInfo): Later<Predicted>;
   split?(x: Rows, y: Rows | null, params: any, info: RowInfo): Later<readonly { train: number[]; validation: number[] }[]>;
   keep?(state: State, x: Rows, y: Rows | null, info: RowInfo): Later<ArrayLike<boolean>>;
-  metadataOnly?: boolean;
+  metadata_only?: boolean;
   task?: 'regression' | 'classification' | readonly ('regression' | 'classification')[];
-  multiOutput?: boolean;
+  multi_output?: boolean;
   weights?: boolean;
   params?: Record<string, unknown>;
-  /** How many columns `transform` gives, for `pipelineColumns`. */
+  /** How many columns `transform` gives, for `pipeline_columns`. */
   columns?: ColumnCount | ((params: any) => ColumnCount);
 }
 /** Without `columns`: as many as the step receives. */

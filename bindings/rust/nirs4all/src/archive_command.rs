@@ -21,9 +21,7 @@ use crate::n4a_owner_native::{
     NativeProduceRequest, NativeRetrainRequest, NativeRuntime, NativeSchemaPolicy, RetrainMode,
 };
 use crate::n4a_owner_portable::n4a_container_view;
-use crate::pipeline_robustness::{
-    robustness_datasets, robustness_pipeline, robustness_predictions,
-};
+use crate::pipeline_robustness::{change_spectra, robustness, robustness_report};
 use crate::preflight_methods_archive_v2_library;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -34,7 +32,7 @@ mod datasets;
 #[cfg(not(target_arch = "wasm32"))]
 mod models;
 #[cfg(not(target_arch = "wasm32"))]
-mod project;
+pub(crate) mod project;
 mod roles;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -58,17 +56,17 @@ fn options(
         "dataset-normalize" | "dataset-content" | "dataset-compatible-schemas" => {
             &["input", "output"]
         }
-        "runtime-resolve-r" => &["input", "output", "bundle"],
-        "runtime-prepare-r" => &[
+        "resolve_r_runtime" => &["input", "output", "bundle"],
+        "prepare_r_runtime" => &[
             "input",
             "output",
             "destination",
             "bundle",
             "restore-inventory-sha256",
         ],
-        "runtime-restore" => &["input", "output", "workspace", "destination"],
-        "runtime-resolve-python" => &["input", "output", "python", "uv", "wheelhouse"],
-        "runtime-prepare-python" => &[
+        "restore_runtimes" => &["input", "output", "workspace", "destination"],
+        "resolve_python_runtime" => &["input", "output", "python", "uv", "wheelhouse"],
+        "prepare_python_runtime" => &[
             "input",
             "output",
             "destination",
@@ -77,7 +75,7 @@ fn options(
             "wheelhouse",
             "restore-inventory-sha256",
         ],
-        "runtime-bind-training" => &["input", "output", "training-request"],
+        "bind_training_runtimes" => &["input", "output", "training-request"],
         "runtime-inventory" => &["input", "output"],
         "workspace" => &["workspace", "input", "output", "methods-library"],
         "chart" => &[
@@ -87,11 +85,10 @@ fn options(
             "methods-library",
             "destination",
         ],
-        "experiment-open" => &["input", "output"],
-        "pipeline-save" => &["input", "destination", "output"],
-        "pipeline-load" => &["input", "archive", "output"],
-        "results-read" => &["input", "output"],
-        "experiment-save" => &["input", "destination", "archive", "output"],
+        "open_experiment" => &["input", "output"],
+        "load_model" => &["input", "archive", "output"],
+        "results" => &["input", "output"],
+        "save_experiment" => &["input", "destination", "archive", "output"],
         "publish-directory" => &["input", "destination", "output"],
         "procedure-results-content-types" | "workspace-capabilities" => &["output"],
         "stack-export-affine"
@@ -110,9 +107,9 @@ fn options(
             "methods-library-sha256",
             "output",
         ],
-        "generate" | "recipe-expand" => &["input", "output"],
-        "recipe-keywords" => &["output"],
-        "robustness-pipeline" => &[
+        "generate" | "generate_variants" | "expand_recipe" => &["input", "output"],
+        "get_keyword_registry" => &["output"],
+        "robustness" => &[
             "input",
             "archive",
             "methods-library",
@@ -120,9 +117,9 @@ fn options(
             "output",
             "memory-budget-bytes",
         ],
-        "training-columns" | "scoring-targets" => &["input", "output"],
-        "robustness-predictions" | "robustness-datasets" => &["input", "methods-library", "output"],
-        "conformal-pipeline" => &[
+        "training_columns" | "scoring_targets" => &["input", "output"],
+        "robustness_report" | "change_spectra" => &["input", "methods-library", "output"],
+        "calibrate" => &[
             "input",
             "archive",
             "destination",
@@ -131,15 +128,16 @@ fn options(
             "output",
             "memory-budget-bytes",
         ],
-        "conformal-predictions" => &[
+        "apply_calibration" => &["input", "archive", "output", "memory-budget-bytes"],
+        "calibrate_predictions" => &[
             "input",
             "archive",
             "destination",
             "output",
             "memory-budget-bytes",
         ],
-        "pipeline-export" | "native-multimodal-export" => &["input", "output", "destination"],
-        "native-multimodal-run"
+        "export" | "native-multimodal-export" => &["input", "output", "destination"],
+        "run_multimodal"
         | "native-multimodal-load"
         | "native-multimodal-predict"
         | "native-multimodal-retrain" => &["input", "output", "methods-library", "run-id"],
@@ -147,7 +145,7 @@ fn options(
             &["input", "output", "definition-yaml"]
         }
         "portable-pipeline-run" => &["input", "output", "methods-library", "definition-yaml"],
-        "pipeline-run" => &[
+        "run" => &[
             "input",
             "output",
             "source-id",
@@ -157,16 +155,22 @@ fn options(
             "trials",
             "stop",
         ],
-        "pipeline-predict" | "pipeline-retrain" => {
-            &["input", "output", "source-id", "methods-library", "run-id"]
-        }
-        "pipeline-explain" => &["input", "archive", "output", "methods-library", "run-id"],
-        "pipeline-trained-on" => &["input", "output"],
-        "pipeline-columns" => &["input", "output", "source-id", "methods-library"],
+        "retrain" => &[
+            "input",
+            "output",
+            "source-id",
+            "methods-library",
+            "run-id",
+            "archive",
+            "destination",
+        ],
+        "explain" => &["input", "archive", "output", "methods-library", "run-id"],
+        "trained_on" => &["input", "output"],
+        "pipeline_columns" => &["input", "output", "source-id", "methods-library"],
         "transfer-choice" => &["input", "output", "methods-library"],
         // Canonical V1 `.n4a` operations. None of them accepts a recipe on
         // retrain, a phase, an adapter or a controller: owners decide.
-        "n4a-inspect" => &[
+        "inspect_n4a" => &[
             "archive",
             "expected-archive-sha256",
             "output",
@@ -263,7 +267,7 @@ fn named_values(
             .ok_or_else(|| format!("missing value for --{key}"))?;
         // An empty name reads every source.
         let every_source =
-            matches!(command.as_str(), "pipeline-run" | "pipeline-columns") && key == "source-id";
+            matches!(command.as_str(), "run" | "pipeline_columns") && key == "source-id";
         if value.is_empty() && !every_source || values.insert(key.to_owned(), value).is_some() {
             return Err(format!("empty or duplicate --{key}").into());
         }
@@ -560,10 +564,15 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         return datasets::execute(command, values);
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if models::options(command).is_some() {
+    if models::options(command).is_some()
+        || (command == "retrain" && values.contains_key("destination"))
+    {
         return models::execute(command, values);
     }
-    if command == "runtime-restore" {
+    if command == "retrain" && values.contains_key("archive") {
+        return Err("give --destination for the retrained archive".into());
+    }
+    if command == "restore_runtimes" {
         #[cfg(not(unix))]
         return Err("unsupported_runtime_provider".into());
         #[cfg(unix)]
@@ -579,14 +588,14 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             );
         }
     }
-    if matches!(command, "runtime-prepare-r" | "runtime-resolve-r") {
+    if matches!(command, "prepare_r_runtime" | "resolve_r_runtime") {
         #[cfg(not(target_os = "linux"))]
         return Err("unsupported_runtime_provider".into());
         #[cfg(target_os = "linux")]
         {
             let input = read_json_transport(Path::new(required(values, "input")?))?;
             let bundle = Path::new(required(values, "bundle")?);
-            if command == "runtime-resolve-r" {
+            if command == "resolve_r_runtime" {
                 return emit_json(values, &crate::r_provider::resolve(&input, bundle)?);
             }
             return emit_json(
@@ -603,7 +612,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             );
         }
     }
-    if command == "runtime-resolve-python" {
+    if command == "resolve_python_runtime" {
         #[cfg(not(unix))]
         return Err("unsupported_runtime_provider".into());
         #[cfg(unix)]
@@ -620,7 +629,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             );
         }
     }
-    if command == "runtime-prepare-python" {
+    if command == "prepare_python_runtime" {
         #[cfg(not(unix))]
         return Err("unsupported_runtime_provider".into());
         #[cfg(unix)]
@@ -643,7 +652,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if command == "runtime-bind-training" {
+    if command == "bind_training_runtimes" {
         let input = read_json_transport(Path::new(required(values, "input")?))?;
         let request = read_json_transport(Path::new(required(values, "training-request")?))?;
         return emit_json(
@@ -709,7 +718,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         };
         return emit_json(values, &result);
     }
-    if command.starts_with("n4a-") {
+    if command == "inspect_n4a" || command.starts_with("n4a-") {
         return n4a_command(command, values);
     }
     if command == "publish-directory" {
@@ -819,29 +828,43 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             &json!({"schema": "nirs4all.generation.v1", "variants": variants, "seed_decimals": seeds}),
         );
     }
-    if command == "recipe-expand" {
+    if command == "generate_variants" {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Request {
+            recipe: Value,
+            seed: Option<u64>,
+            sample: Option<usize>,
+        }
+        let input: Request =
+            serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
+        let variants = crate::generate_variants(input.recipe, input.seed, input.sample)?;
+        return emit_json(values, &json!(variants));
+    }
+    if command == "expand_recipe" {
         let input = read_json_transport(Path::new(required(values, "input")?))?;
         let page = crate::generation::expand_recipe_json(&input)?;
         return emit_bytes(values, page.as_bytes());
     }
-    if command == "recipe-keywords" {
+    if command == "get_keyword_registry" {
         let keywords = serde_json::from_str(&crate::generation::recipe_keywords_json()?)?;
         return emit_json(values, &keywords);
     }
-    if command == "conformal-predictions" {
+    if matches!(command, "calibrate_predictions" | "apply_calibration") {
         let request = read_json_transport(Path::new(required(values, "input")?))?;
+        let request = crate::conformal_rows::ConformalRequest::read(command, &request)?;
         let destination = values.get("destination").map(Path::new);
         let result = match values.get("archive").map(Path::new) {
             Some(archive) => {
                 let budget = memory_budget(values)?;
-                crate::conformal::conformal_archive_request(&request, archive, destination, budget)?
+                crate::conformal::on_archive(request, archive, destination, budget)?
             }
-            None => crate::conformal::conformal_request(&request)?,
+            None => request.answer()?,
         };
         return emit_json(values, &result);
     }
-    if command == "conformal-pipeline" {
-        let result = crate::pipeline_uncertainty::conformal_pipeline(
+    if command == "calibrate" {
+        let result = crate::pipeline_uncertainty::calibrate(
             &read_json_transport(Path::new(required(values, "input")?))?,
             values.get("archive").map(Path::new),
             values.get("destination").map(Path::new),
@@ -851,26 +874,29 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         )?;
         return emit_json(values, &result);
     }
-    if matches!(command, "training-columns" | "scoring-targets") {
+    if matches!(command, "training_columns" | "scoring_targets") {
         use crate::pipeline_workflow::{dsl_cut_target, dsl_sources};
         let input = read_json_transport(Path::new(required(values, "input")?))?;
         let input = serde_json::from_str(&input)?;
         let result = match command {
-            "scoring-targets" => dsl_cut_target::scoring_targets(&input)?,
+            "scoring_targets" => dsl_cut_target::scoring_targets(&input)?,
             _ => dsl_sources::training_columns(&input)?,
         };
         return emit_json(values, &result);
     }
-    if command.starts_with("robustness-") {
+    if matches!(
+        command,
+        "robustness" | "robustness_report" | "change_spectra"
+    ) {
         let input = read_json_transport(Path::new(required(values, "input")?))?;
         let library = Path::new(required(values, "methods-library")?);
         let result = match command {
-            "robustness-predictions" => robustness_predictions(&input, library)?,
-            "robustness-datasets" => robustness_datasets(&input, library)?,
+            "robustness_report" => robustness_report(&input, library)?,
+            "change_spectra" => change_spectra(&input, library)?,
             _ => {
                 let archive = values.get("archive").map(Path::new);
                 let budget = memory_budget(values)?;
-                robustness_pipeline(
+                robustness(
                     &input,
                     archive,
                     library,
@@ -881,7 +907,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         };
         return emit_json(values, &result);
     }
-    if command == "experiment-save" {
+    if command == "save_experiment" && Path::new(required(values, "input")?).is_dir() {
         let experiment = crate::results::save_experiment_results(
             Path::new(required(values, "input")?),
             Path::new(required(values, "destination")?),
@@ -911,13 +937,13 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             None => Ok(std::io::stdout().write_all(&chart)?),
         };
     }
-    if command == "experiment-open" {
+    if command == "open_experiment" {
         let experiment =
             crate::results::open_experiment_results(Path::new(required(values, "input")?))
                 .map_err(|error| format!("experiment validation refused: {error}"))?;
         return emit_json(values, &serde_json::to_value(experiment.native)?);
     }
-    if command == "results-read" {
+    if command == "results" {
         let input = read_json_transport(Path::new(required(values, "input")?))?;
         let input: Value = serde_json::from_str(&input)?;
         let rows = match input.get("model") {
@@ -926,26 +952,36 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         };
         return emit_json(values, &json!({"rows": rows}));
     }
-    if let ("pipeline-load", Some(path)) = (command, values.get("archive")) {
+    if let ("load_model", Some(path)) = (command, values.get("archive")) {
         if values.contains_key("input") {
-            return Err("pipeline-load reads --input or --archive, not both".into());
+            return Err("load_model reads --input or --archive, not both".into());
         }
         let budget = N4aMemoryBudget::host_allocator();
         let archive = crate::n4a_file::open_n4a_file(Path::new(path), budget)?;
         return emit_json(values, &crate::n4a_owner_native::recipe_record(&archive)?);
     }
-    if command.starts_with("pipeline-") || command.starts_with("native-multimodal-") {
+    if matches!(
+        command,
+        "run"
+            | "retrain"
+            | "export"
+            | "save_experiment"
+            | "pipeline_columns"
+            | "load_model"
+            | "trained_on"
+            | "explain"
+            | "run_multimodal"
+    ) || command.starts_with("native-multimodal-")
+    {
         let record: Value =
             serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
         let result = match command {
-            "pipeline-retrain" | "native-multimodal-retrain" => {
-                crate::pipeline_workflow::retrain_pipeline(
-                    record,
-                    Path::new(required(values, "methods-library")?),
-                    text_option(values, "run-id")?,
-                )?
-            }
-            "native-multimodal-run" => crate::multimodal_workflow::run_multimodal(
+            "retrain" | "native-multimodal-retrain" => crate::pipeline_workflow::retrain(
+                record,
+                Path::new(required(values, "methods-library")?),
+                text_option(values, "run-id")?,
+            )?,
+            "run_multimodal" => crate::multimodal_workflow::run_multimodal(
                 &record,
                 Path::new(required(values, "methods-library")?),
                 text_option(values, "run-id")?,
@@ -959,21 +995,20 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                 crate::multimodal_workflow::validate_multimodal(&record)?;
                 record
             }
-            "pipeline-run" => {
+            "run" => {
                 let source = match values.contains_key("source-id") {
                     true => text_option(values, "source-id")?,
                     false => "",
                 };
                 let library = Path::new(required(values, "methods-library")?);
                 let run_id = text_option(values, "run-id")?;
-                let run =
-                    || crate::pipeline_workflow::run_pipeline(&record, source, library, run_id);
+                let run = || crate::pipeline_workflow::run(&record, source, library, run_id);
                 match follower(values)? {
                     Some(follower) => crate::runs::watch(follower, run)?,
                     None => run()?,
                 }
             }
-            "pipeline-columns" => {
+            "pipeline_columns" => {
                 let source = match values.contains_key("source-id") {
                     true => text_option(values, "source-id")?,
                     false => "",
@@ -981,24 +1016,24 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                 let library = Path::new(required(values, "methods-library")?);
                 crate::pipeline_workflow::pipeline_columns(&record, source, library)?
             }
-            "pipeline-save" => {
+            "save_experiment" => {
                 let destination = Path::new(required(values, "destination")?);
                 let saved = crate::results::save_run(&record, destination)?;
                 json!({"path": saved.path, "run_id": saved.run_id})
             }
-            "pipeline-export" if !is_json(Path::new(required(values, "destination")?)) => {
+            "export" if !is_json(Path::new(required(values, "destination")?)) => {
                 let path = model_file(Path::new(required(values, "destination")?))?;
                 let budget = N4aMemoryBudget::host_allocator();
                 let archive = crate::n4a_owner_native::recipe_archive(&record, budget)?;
                 crate::results::publish_archive(&archive, &path)?;
                 json!({"path": path, "archive_sha256": archive.receipt().container_sha256})
             }
-            "pipeline-load" => {
+            "load_model" => {
                 crate::pipeline_workflow::validate_pipeline(&record)?;
                 record
             }
-            "pipeline-export" | "native-multimodal-export" => {
-                if command == "pipeline-export" {
+            "export" | "native-multimodal-export" => {
+                if command == "export" {
                     crate::pipeline_workflow::validate_pipeline(&record)?;
                 } else {
                     crate::multimodal_workflow::validate_multimodal(&record)?;
@@ -1015,7 +1050,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                 file.persist(path)?;
                 json!({"path":path})
             }
-            "pipeline-explain" => {
+            "explain" => {
                 let mut request = record;
                 if let Some(path) = values.get("archive") {
                     if request.get("model").is_some() {
@@ -1025,26 +1060,24 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                     let archive = crate::n4a_file::open_n4a_file(Path::new(path), budget)?;
                     let model = crate::n4a_owner_native::recipe_record(&archive)?;
                     let fields = request.as_object_mut();
-                    let fields = fields.ok_or("the input of pipeline-explain is an object")?;
+                    let fields = fields.ok_or("the input of explain is an object")?;
                     fields.insert("model".into(), model);
                 }
-                crate::pipeline_workflow::explain_pipeline(
+                crate::pipeline_workflow::explain(
                     &request,
                     Path::new(required(values, "methods-library")?),
                     text_option(values, "run-id")?,
                 )?
             }
-            "pipeline-trained-on" => {
+            "trained_on" => {
                 json!({"trained_on": crate::pipeline_workflow::trained_on(&record)?})
             }
-            "pipeline-predict" => crate::pipeline_workflow::predict_pipeline(
-                &record,
-                Path::new(required(values, "methods-library")?),
-                text_option(values, "run-id")?,
-            )?,
             _ => unreachable!(),
         };
-        if command.ends_with("-run") || command.ends_with("-retrain") {
+        if matches!(
+            command,
+            "run" | "run_multimodal" | "retrain" | "native-multimodal-retrain"
+        ) {
             // The hosts show the error stream of a command that worked.
             let targets = result["target_models"].as_array().into_iter().flatten();
             let runs = result["runs"].as_array().into_iter().flatten();
@@ -1246,7 +1279,7 @@ fn memory_budget(values: &BTreeMap<String, OsString>) -> Result<N4aMemoryBudget>
 fn n4a_command(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     let budget = memory_budget(values)?;
     match command {
-        "n4a-inspect" => n4a_inspect(values, budget),
+        "inspect_n4a" => n4a_inspect(values, budget),
         "n4a-write" => n4a_write(values, budget),
         "n4a-read" => n4a_read(values, budget),
         "n4a-produce" => n4a_produce(values, budget),
@@ -1304,7 +1337,7 @@ fn n4a_inspect(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> 
     // The shared owner-neutral view loads no Methods runtime and grants no operation.
     let mut report = n4a_container_view(&container);
     if let Some(object) = report.as_object_mut() {
-        object.insert("operation".into(), json!("n4a-inspect"));
+        object.insert("operation".into(), json!("inspect_n4a"));
     }
     emit_json(values, &report)
 }
@@ -1811,6 +1844,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn public_commands_follow_the_table() {
+        let api: Value =
+            serde_json::from_str(include_str!("../../../../conformance/api.yaml")).unwrap();
+        for (name, spec) in api["functions"].as_object().unwrap() {
+            if let Some(command) = spec["command"].as_str() {
+                assert_eq!(command, name);
+                options([command.into()]).unwrap();
+            }
+        }
+        let _ = (
+            crate::run,
+            crate::predict,
+            crate::transform,
+            crate::explain,
+            crate::retrain,
+            crate::calibrate,
+            crate::robustness,
+            crate::chart,
+            crate::dataset,
+            crate::diagnostics,
+        );
+        assert!(options(["pipeline-run".into()]).is_err());
+    }
+
+    #[test]
     fn portable_split_cannot_be_overwritten_by_a_duplicate_key() {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("request.json");
@@ -2263,23 +2321,23 @@ mod tests {
             vec!["n4a-predict", "--phase", "FIT_CV"],
             vec!["n4a-predict", "--adapter", "borrowed-controller"],
             vec!["n4a-produce", "--dag-cli", "dag"],
-            vec!["n4a-inspect", "--methods-library", "libn4m.so"],
-            vec!["n4a-inspect", "--archive", "a", "--archive", "b"],
+            vec!["inspect_n4a", "--methods-library", "libn4m.so"],
+            vec!["inspect_n4a", "--archive", "a", "--archive", "b"],
         ] {
             assert!(options(args.into_iter().map(OsString::from)).is_err());
         }
-        for command in ["n4a-inspect", "n4a-produce", "n4a-predict", "n4a-retrain"] {
+        for command in ["inspect_n4a", "n4a-produce", "n4a-predict", "n4a-retrain"] {
             assert!(options([OsString::from(command)]).is_ok());
         }
         let source = |command| options([command, "--source-id", ""].map(OsString::from));
-        assert!(source("pipeline-run").is_ok());
-        assert!(source("pipeline-predict").is_err());
+        assert!(source("run").is_ok());
+        assert!(source("predict").is_err());
     }
 
     #[test]
     fn memory_budget_flag_is_optional_decimal_u64_on_every_n4a_command() {
         for command in [
-            "n4a-inspect",
+            "inspect_n4a",
             "n4a-write",
             "n4a-read",
             "n4a-produce",
@@ -2333,7 +2391,7 @@ mod tests {
             ("archive".to_owned(), archive.into_os_string()),
             ("output".to_owned(), output.clone().into_os_string()),
         ]);
-        assert!(execute("n4a-inspect", &args).is_err());
+        assert!(execute("inspect_n4a", &args).is_err());
         assert!(execute("n4a-predict", &args).is_err());
         assert!(!output.exists());
     }

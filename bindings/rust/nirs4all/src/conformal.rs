@@ -57,7 +57,20 @@ pub fn conformal_archive_request(
     destination: Option<&Path>,
     budget: N4aMemoryBudget,
 ) -> Result<Value, String> {
-    let mut request: ConformalRequest = serde_json::from_str(request).map_err(|e| e.to_string())?;
+    on_archive(
+        serde_json::from_str(request).map_err(|e| e.to_string())?,
+        archive,
+        destination,
+        budget,
+    )
+}
+
+pub(crate) fn on_archive(
+    mut request: ConformalRequest,
+    archive: &Path,
+    destination: Option<&Path>,
+    budget: N4aMemoryBudget,
+) -> Result<Value, String> {
     let rows = &request.rows;
     match (
         request.options.take(),

@@ -93,7 +93,7 @@ struct Requirements {
 
 /// Check one approved binary distribution as a unit. R owns comparison of R
 /// package versions. The complete private library is pinned for restoration.
-pub(crate) fn resolve(input: &str, bundle: &Path) -> Result<Value> {
+pub fn resolve(input: &str, bundle: &Path) -> Result<Value> {
     let request: Requirements = serde_json::from_str(input)?;
     if request.schema != "nirs4all.r-requirements.v1" {
         return Err("unsupported_r_requirements".into());
@@ -162,12 +162,7 @@ fn install(lock: &RLock, bundle: &Path, generation: &Path) -> Result<()> {
     )
 }
 
-pub(crate) fn prepare(
-    input: &str,
-    root: &Path,
-    bundle: &Path,
-    restore: Option<&str>,
-) -> Result<Value> {
+pub fn prepare(input: &str, root: &Path, bundle: &Path, restore: Option<&str>) -> Result<Value> {
     let spec: Value = serde_json::from_str(input)?;
     let lock: RLock = serde_json::from_value(spec.clone())?;
     lock.validate()?;

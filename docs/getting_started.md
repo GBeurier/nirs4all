@@ -359,7 +359,7 @@ print(prediction["replay"]["outputs"][0]["predictions"][0])
 
 Rust, Python and the command line write the standard `.n4a` file here. `run` in R, JavaScript and
 Octave writes a file that holds a run, as `nirs4all.run` in Python. Every language opens it:
-`nirs4all_predict` in R, `predict` in JavaScript and Octave, and `core.load_model` in Python.
+`nirs4all_predict` in R, `predict` in JavaScript and Octave, and `nirs4all.load_model` in Python.
 
 To open a standard file, use `nirs4all_command("n4a-predict", ...)` in R,
-`command('n4a-predict', ...)` in JavaScript and Octave, or `predictN4aNative` in JavaScript.
+`command('n4a-predict', ...)` in JavaScript and Octave, or `predict_n4a_native` in JavaScript.

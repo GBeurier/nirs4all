@@ -5,7 +5,7 @@ const split = { split: 'kfold', params: { n_splits: 4 } }, ridge = { model: { cl
 /** `finetune_params` with two kinds of axes: the scores, the winner and its picture. */
 export async function finetuned(n4a) {
   const pls = { class: 'n4m:models.pls.pls_regression' };
-  const run = await n4a.run([split, { model: pls, finetune_params: { n_trials: 5, seed: 7, model_params: { n_components: ['int', 1, 4], scale_x: [true, false] } } }], { X, y }, { randomState: 3, saveArtifacts: false });
+  const run = await n4a.run([split, { model: pls, finetune_params: { n_trials: 5, seed: 7, model_params: { n_components: ['int', 1, 4], scale_x: [true, false] } } }], { X, y }, { random_state: 3, save_artifacts: false });
   const [top] = await n4a.results(run);
   return { params: top.params, score: top.rank_score, y_pred: (await n4a.predict(run, X.slice(0, 5))).y_pred,
     picture: await n4a.chart('observed_predicted', { result: run, format: 'svg' }) };
@@ -14,20 +14,20 @@ export async function finetuned(n4a) {
 /** `tuning` on a choice of steps with a pruner: every trial that the callback received. */
 export async function tuned(n4a) {
   const told = [], tuning = { n_trials: 8, metric: 'rmse', pruner: 'median', space: { 'ridge.alpha': { type: 'float', low: 0.001, high: 10, log: true } },
-    progressCallback: ({ checkpoint }) => { told.push(checkpoint.trials); } };
-  const run = await n4a.run([{ _or_: [null, { class: 'n4m:preprocessing.scatter.snv' }] }, split, ridge], { X, y }, { randomState: 3, saveArtifacts: false, tuning });
+    progress_callback: ({ checkpoint }) => { told.push(checkpoint.trials); } };
+  const run = await n4a.run([{ _or_: [null, { class: 'n4m:preprocessing.scatter.snv' }] }, split, ridge], { X, y }, { random_state: 3, save_artifacts: false, tuning });
   const [top] = await n4a.results(run);
   return { counts: told.map((trials) => trials.length), trials: told.at(-1), params: top.params, score: top.rank_score };
 }
 
 /** One explanation with each method of Methods, on a pipeline that is affine and on one that is not. */
 export async function explained(n4a) {
-  const straight = await n4a.run([split, ridge], { X, y }, { randomState: 3, saveArtifacts: false });
-  const curved = await n4a.run([n4a.operator('n4m:preprocessing.scatter.snv'), split, ridge], { X, y }, { randomState: 3, saveArtifacts: false });
-  const options = { sampleIndices: [0, 5, 7], nBackground: 9, seed: 11, groupWidth: 2 }, found = {};
+  const straight = await n4a.run([split, ridge], { X, y }, { random_state: 3, save_artifacts: false });
+  const curved = await n4a.run([n4a.operator('n4m:preprocessing.scatter.snv'), split, ridge], { X, y }, { random_state: 3, save_artifacts: false });
+  const options = { sample_indices: [0, 5, 7], n_background: 9, seed: 11, group_width: 2 }, found = {};
   for (const method of ['auto', 'permutation', 'kernel', 'exact', 'lime', 'occlusion']) found[method] = await n4a.explain(curved, X, { ...options, method });
   found.interpolate = await n4a.explain(curved, X, { ...options, baseline: 'interpolate' });
-  found.linear = await n4a.explain(await n4a.export(straight), X, { ...options, groupWidth: undefined });
+  found.linear = await n4a.explain(await n4a.export(straight), X, { ...options, group_width: undefined });
   return found;
 }
 

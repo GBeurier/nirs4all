@@ -13,7 +13,7 @@ fn drawn(steps: Value, data: &Value) -> Value {
     });
     let sources = data["dataset"]["sources"].as_array().unwrap().len();
     let source = if sources == 1 { "spectra" } else { "" };
-    run_pipeline(&record, source, &library(), "dsl-test").unwrap()
+    crate::pipeline_workflow::run(&record, source, &library(), "dsl-test").unwrap()
 }
 
 fn charts(run: &Value) -> Vec<Chart> {
@@ -327,7 +327,7 @@ fn a_run_says_which_chart_it_does_not_draw() {
             "dataset": data, "charts": true,
             "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps, "refit": refit},
         });
-        run_pipeline(&record, "", &library(), "dsl-test").unwrap()
+        crate::pipeline_workflow::run(&record, "", &library(), "dsl-test").unwrap()
     };
     let made = recipe(false, json!(["chart_2d", SNV, "chart_2d", model()]));
     assert_eq!(charts(&made).len(), 1);

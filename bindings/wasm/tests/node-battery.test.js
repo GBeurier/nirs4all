@@ -24,12 +24,12 @@ const cases = (declaration?.nodes ?? []).flatMap((node) => node.cases.map((item)
 const toleranceOf = (item) => host.tolerances[item.id] ?? host.tolerances[`role:${item.role}`];
 const outcomes = new Map();
 let runtime, direct, directory;
-const trained = async (record, recipe, { operands, predictionNames } = {}) => n4a.run(recipe, await n4a.dataset(record, undefined, { operands }), { predictionNames });
+const trained = async (record, recipe, { operands, prediction_names } = {}) => n4a.run(recipe, await n4a.dataset(record, undefined, { operands }), { prediction_names });
 
 before(async () => {
   if (skip) return;
   runtime = await batteryRuntime();
-  n4a.useWasm({ methods: runtime.methods });
+  n4a.use_wasm({ methods: runtime.methods });
   direct = directCalls(runtime.methods, downstream);
   directory = mkdtempSync(join(tmpdir(), 'node-battery-'));
 });
@@ -73,12 +73,12 @@ async function runCase({ node, item }, prefix) {
   const failure = compare('pipeline', oof, expected.oof, tolerance);
   writeFileSync(`${prefix}.test.json`, JSON.stringify(record(item, 'test')));
   if (model.blocks) writeFileSync(`${prefix}.fitted.json`, JSON.stringify(model.blocks.at(-1).fitted));
-  else writeFileSync(`${prefix}.pipeline.json`, n4a.nativeJSON(model));
+  else writeFileSync(`${prefix}.pipeline.json`, n4a.native_json(model));
   let archive;
   try {
-    const { archiveBytes } = await n4a.produceN4aNative(new TextEncoder().encode(JSON.stringify(training)),
-      { ...runtime, recipe, sourceId: 'spectra', predictionNames: options.predictionNames });
-    writeFileSync(`${prefix}.n4a`, archiveBytes);
+    const { archive_bytes } = await n4a.produce_n4a_native(new TextEncoder().encode(JSON.stringify(training)),
+      { ...runtime, recipe, source_id: 'spectra', prediction_names: options.prediction_names });
+    writeFileSync(`${prefix}.n4a`, archive_bytes);
   } catch (error) { archive = message(error); }
   return { ...failure, expected, prefix, archive };
 }

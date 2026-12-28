@@ -1,8 +1,8 @@
 export interface OnnxLinearAxes {
-  featureNames: readonly string[];
-  targetNames: readonly string[];
-  inputRepresentation: string;
-  outputRepresentation: string;
+  feature_names: readonly string[];
+  target_names: readonly string[];
+  input_representation: string;
+  output_representation: string;
 }
 
 export interface OnnxLinearInspection {
@@ -25,9 +25,9 @@ export interface OnnxLinearInspection {
 export interface OnnxLinearInput {
   values: Float32Array;
   shape: readonly [rows: number, features: number];
-  featureNames: readonly string[];
-  inputRepresentation: string;
-  sampleIds: readonly string[];
+  feature_names: readonly string[];
+  input_representation: string;
+  sample_ids: readonly string[];
 }
 
 interface OrtTensor {
@@ -72,8 +72,8 @@ export interface OnnxLinearPrediction {
 }
 
 /** Validate and write an ONNX-linear archive through Core. */
-export function writeOnnxLinear(graph: Uint8Array, axes: OnnxLinearAxes): Promise<Uint8Array>;
+export function write_onnx_linear(graph: Uint8Array, axes: OnnxLinearAxes): Promise<Uint8Array>;
 /** Inspect the Core archive and graph without loading an execution runtime. */
-export function inspectOnnxLinear(archive: Uint8Array): Promise<OnnxLinearInspection>;
+export function inspect_onnx_linear(archive: Uint8Array): Promise<OnnxLinearInspection>;
 /** Predict with the caller-supplied local onnxruntime-web WASM runtime. */
-export function predictOnnxLinear(archive: Uint8Array, input: OnnxLinearInput, options: { ort: OnnxLinearOrt }): Promise<OnnxLinearPrediction>;
+export function predict_onnx_linear(archive: Uint8Array, input: OnnxLinearInput, options: { ort: OnnxLinearOrt }): Promise<OnnxLinearPrediction>;

@@ -1,12 +1,12 @@
 // One command of Core: its program on Node.js, or Core compiled to WebAssembly on a page.
 import { answered, object } from './json.js';
 
-let page; // The settings of `useWasm`.
+let page; // The settings of `use_wasm`.
 
 /** Run in this process with Core and Methods compiled to WebAssembly, without the program of Core. A
  * page always does. `methods` is the module `@nirs4all/methods` when the bundler gives it, and
- * `onTrainingAugmentation` receives the rows of each augmentation. `useWasm(false)` ends it. */
-export function useWasm(settings = {}) { page = settings || undefined; }
+ * `on_training_augmentation` receives the rows of each augmentation. `use_wasm(false)` ends it. */
+export function use_wasm(settings = {}) { page = settings || undefined; }
 
 const isNode = () => Boolean(globalThis.process?.versions?.node);
 export const onPage = () => page !== undefined || !isNode();
@@ -24,9 +24,9 @@ export function library(needed = true) {
   return path || undefined;
 }
 
-const RUNS = new Set(['pipeline-run', 'pipeline-predict', 'pipeline-retrain', 'pipeline-transform', 'pipeline-explain', 'model-predict',
-  'model-retrain', 'conformal-pipeline', 'robustness-pipeline', 'native-multimodal-run', 'native-multimodal-predict', 'native-multimodal-retrain']);
-const NUMERIC = new Set([...RUNS, 'dataset-signal', 'diagnostics', 'pipeline-columns', 'robustness-datasets', 'robustness-predictions', 'chart', 'portable-pipeline-run', 'numerical-procedure-run', 'procedure-charts-run']);
+const RUNS = new Set(['run', 'predict', 'retrain', 'transform', 'explain',
+   'calibrate', 'robustness', 'run_multimodal', 'native-multimodal-predict', 'native-multimodal-retrain']);
+const NUMERIC = new Set([...RUNS, 'dataset-signal', 'diagnostics', 'pipeline_columns', 'change_spectra', 'robustness_report', 'chart', 'portable-pipeline-run', 'numerical-procedure-run', 'procedure-charts-run']);
 
 /** Ask Core. `request` is a JSON text, or the JSON texts of its members. `archive` is the path or the bytes of
  * a `.n4a` file, `makes` asks for the bytes of the file that the command writes, and `output` is a

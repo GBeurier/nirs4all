@@ -94,7 +94,7 @@ class Predictions:
         request = {"name": name, **request}
         if self._cli is None:
             return list(json.loads(self._reader.read(json.dumps(request))))
-        return list(_invoke(self._cli, "results-read", {"results": self._results, "request": request})["rows"])
+        return list(_invoke(self._cli, "results", {"results": self._results, "request": request})["rows"])
 
     def _ask(self, name: str, **request: Any) -> list[dict[str, Any]]:
         return [self._row(row) for row in self._answers(name, **request)]
@@ -503,7 +503,7 @@ class RunResult:
         runs = [] if owner is None else [owner._record]  # Core reads the run of the row, so the others stay here.
         wanted = {name: row.get(name) for name in ("run_id", "variant_id", "model_id", "model_name", "fold_id")}
         try:
-            record = _invoke(self.predictions._cli, "pipeline-model", {"model": {"runs": runs}, "row": wanted})
+            record = _invoke(self.predictions._cli, "model", {"model": {"runs": runs}, "row": wanted})
         except RuntimeError as refusal:
             raise ValueError(str(refusal)) from None
         assert owner is not None
@@ -534,4 +534,4 @@ class RunResult:
     def save(self, path: str | Path) -> dict[str, Any]:
         """Save the results and the model of `best` as an experiment, which a workspace imports."""
         destination = Path(path).resolve()
-        return _invoke(self.pipeline._cli, "pipeline-save", self.pipeline._record, destination=destination)
+        return _invoke(self.pipeline._cli, "save_experiment", self.pipeline._record, destination=destination)

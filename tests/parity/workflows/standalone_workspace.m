@@ -1,7 +1,7 @@
 1; % A script with a function.
 function text = receipt(name, workspace, operation, fields)
 % Write the exact text of one operation.
-fields.readOnly = true; pairs = [fieldnames(fields), struct2cell(fields)].';
+fields.read_only = true; pairs = [fieldnames(fields), struct2cell(fields)].';
 [~, text] = nirs4all.workspace(workspace, operation, pairs{:});
 file = fopen(name, 'w'); fprintf(file, '%s', text); fclose(file);
 end
@@ -9,9 +9,9 @@ setenv('PATH', getenv('WORKSPACE_TEST_PATH'));
 addpath(getenv('NIRS4ALL_MATLAB'));
 assert(system('command -v python || command -v python3') ~= 0);
 fixture = jsondecode(fileread('fixture.json'));
-nirs4all.createWorkspace('octave-project', 'standalone');
+nirs4all.create_workspace('octave-project', 'standalone');
 % The exact text of the prediction keeps its signed zeros and its singleton dimensions.
-request = @(readOnly) ['{"schema":"nirs4all.native-workspace.v1","read_only":' readOnly ',"operation":' fileread('append.json') '}'];
+request = @(read_only) ['{"schema":"nirs4all.native-workspace.v1","read_only":' read_only ',"operation":' fileread('append.json') '}'];
 try
     nirs4all.command('workspace', struct('workspace', 'octave-project'), request('true')); error('Unexpected write');
 catch failure

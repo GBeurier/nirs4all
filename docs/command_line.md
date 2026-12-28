@@ -18,16 +18,16 @@ nirs4all workspace-best --help
 | `recipe-check --input recipe.yaml` | Reads a recipe in JSON or YAML with DAG-ML: number of steps, number of variants and warnings. A name in `_mutex_`, `_requires_` or `_exclude_` that no choice has is one of the warnings. Nothing is fitted and no operator is created, so an unknown class or parameter is found by the run. |
 | `recipe-read --input recipe.yaml` | Shows a recipe in JSON or YAML as JSON, with every digit of its numbers |
 | `recipe-variants --input recipe.yaml` | Lists the variants: the steps of the first one, and what each one changes from it, such as `step 2 (ridge): alpha 10, was 0.1`. `--count` limits the list and `--seed` fixes the draws. |
-| `recipe-expand`, `generate` | Give the variants themselves. `"changes": true` in the request of `recipe-expand` adds the same words. |
-| `pipeline-columns --input request.json --methods-library LIB` | Gives the number of columns that each step receives and gives, without a fit: see below. |
-| `recipe-keywords` | Lists the words that a recipe can hold. |
+| `expand_recipe`, `generate` | Give the variants themselves. `"changes": true` in the request of `expand_recipe` adds the same words. |
+| `pipeline_columns --input request.json --methods-library LIB` | Gives the number of columns that each step receives and gives, without a fit: see below. |
+| `get_keyword_registry` | Lists the words that a recipe can hold. |
 | `dataset-check --input dataset.yaml` | Shows how IO reads a dataset file or a folder, the files that are missing and the keys that nothing reads. |
-| `dataset-read --input request.json` | Reads files, a folder, a configuration or arrays as the dataset of a run: see [Datasets and folds](datasets_and_folds.md). `--record` writes the record in its own file. |
+| `dataset --input request.json` | Reads files, a folder, a configuration or arrays as the dataset of a run: see [Datasets and folds](datasets_and_folds.md). `--record` writes the record in its own file. |
 | `dataset-diff --input a.yaml --other b.yaml` | Lists the places where IO reads two dataset files differently, such as `sources[0].params.delimiter`. |
 
 ### Columns of each step
 
-`pipeline-columns` reads the `pipeline` and the `dataset` of a run. In place of `dataset`, `columns` is the number
+`pipeline_columns` reads the `pipeline` and the `dataset` of a run. In place of `dataset`, `columns` is the number
 of columns, or the number of each source: `{"nir": 200, "raman": 900}`. A recipe that reads groups, metadata or
 folds of the dataset needs the dataset.
 
@@ -58,7 +58,7 @@ Every command takes `--workspace DIR`.
 
 | Command | What it does |
 | --- | --- |
-| `workspace-create` | Creates an empty workspace. The folder can hold other files. |
+| `create_workspace` | Creates an empty workspace. The folder can hold other files. |
 | `workspace-inspect` | Gives the identity and the revision, and counts the runs, failed runs, recipes, datasets, predictions and records. |
 | `workspace-runs` | Lists the runs by date with their name, status (`finished` or `failed`), dates, datasets, models, metric, number of variants and selected variant, or their error. `failed_variants` counts the candidates that failed, and `warnings` says why. |
 | `workspace-best` | Ranks the models of all runs. `test_score` is that of the mean of the folds, and `final_test_score` that of the final model. |
@@ -66,14 +66,14 @@ Every command takes `--workspace DIR`.
 | `workspace-statistics` | Counts the models of each dataset and gives the mean, lowest and highest score. |
 | `workspace-searches` | Lists the parameter searches (`finetune_params`, `tuning`) of the runs: the model, the best parameters and score, and the number of trials. The search without `fold_id` is the one of the final model. `--run-id` shows those of one run with their trials, and `--dataset` keeps one dataset. |
 | `workspace-records` | Lists the saved tuning, conformal and robustness results, with their name and metadata. `--profile` keeps one kind. |
-| `robustness-report --input report.json` | Writes a robustness report as a page: one row for each scenario, slice, target and coverage. `--format` is `markdown`, `html`, or `json` for the rows with every metric. `--workspace trial --record-id leaves` reads a report of a workspace instead. |
+| `robustness_rows --input report.json` | Writes a robustness report as a page: one row for each scenario, slice, target and coverage. `--format` is `markdown`, `html`, or `json` for the rows with every metric. `--workspace trial --record-id leaves` reads a report of a workspace instead. |
 | `workspace-record` | Shows one of them: `--profile` and `--record-id`. |
 | `workspace-recipes` | Lists the named recipes. Options: `--category`, `--tag`, `--text`. |
 | `workspace-recipe` | Shows the recipe `--recipe-id`. |
 | `workspace-recipe-save` | Saves a recipe as `--recipe-id`: the file `--input` in JSON or YAML, or the recipe of the run `--from-run`. Options: `--category`, `--description`, `--tags a,b`, `--replace true`. |
 | `workspace-recipe-remove` | Removes the recipe `--recipe-id`. |
 | `workspace-export-model` | Writes the model of the run `--run-id` to the new file `--destination`, a `.n4a` file. |
-| `workspace-import` | Adds the saved run of the folder `--input`, which `pipeline-save` writes. |
+| `workspace-import` | Adds the saved run of the folder `--input`, which `save_experiment` writes. |
 | `workspace-remove-run` | Removes the run `--run-id`. A backup then has no file of this run. |
 | `workspace-merge` | Copies what the workspace `--input` has and this one does not. |
 | `workspace-backup` | Copies the workspace to the new folder `--destination`. |
@@ -91,28 +91,28 @@ nirs4all workspace-best --workspace results --metric rmse --partition test --sco
 
 ## Results, models and files
 
-`results-read` answers a query, a ranking or the report table of a run, and `chart` draws its
-charts. `pipeline-run` fits a recipe. To search, put `tuning` in the recipe. A trial
+`results` answers a query, a ranking or the report table of a run, and `chart` draws its
+charts. `run` fits a recipe. To search, put `tuning` in the recipe. A trial
 takes the mean of the fold scores. Set `search_checkpoint` to `{"storage":"study.json"}`
 in the request, then add `"resume":true` to that object to continue the search.
-`pipeline-export` writes the model and `pipeline-load` reads it.
+`export` writes the model and `load_model` reads it.
 
-`conformal-pipeline` calibrates the model or predicts with its calibration.
-`robustness-pipeline` returns the reference and each scenario with `sample_ids`,
-`point_predictions` and `intervals`. Use `conformal-predictions` and
-`robustness-predictions` to supply predictions directly.
+`calibrate` calibrates the model or predicts with its calibration.
+`robustness` returns the reference and each scenario with `sample_ids`,
+`point_predictions` and `intervals`. Use `calibrate_predictions` and
+`robustness_report` to supply predictions directly.
 
-`pipeline-predict`, `pipeline-explain`, `pipeline-transform` and `transfer-choice` compute with the Methods library that
-`--methods-library` names. `pipeline-trained-on` reads `model` and `dataset` from its input, and
+`predict`, `explain`, `transform` and `transfer-choice` compute with the Methods library that
+`--methods-library` names. `trained_on` reads `model` and `dataset` from its input, and
 answers whether this dataset trained the model.
 
-`pipeline-model` gives the final model of the `row` of a `model`, which `pipeline-load` or `pipeline-run`
+`model` gives the final model of the `row` of a `model`, which `load_model` or `run`
 wrote. `model-file --archive` says whether a `.n4a` file is of a `run`, of one `fit`, or `null` for another
-part of the ecosystem. `model-predict --archive` predicts the `dataset`, or `x` with `sample_ids` and `metadata`,
-of its input. `model-retrain` fits the `model` of its input, or of `--archive`, on `dataset` and writes the
+part of the ecosystem. `predict --archive` predicts the `dataset`, or `x` with `sample_ids` and `metadata`,
+of its input. `retrain` fits the `model` of its input, or of `--archive`, on `dataset` and writes the
 file `--destination`: `mode` is `full` or `transfer`, which keeps the fitted steps, and `new_model` replaces the
-last one. The request `notes` of `results-read` gives the warnings, the notices and the failed recipes of
-`model`, the answer of `pipeline-run`.
+last one. The request `notes` of `results` gives the warnings, the notices and the failed recipes of
+`model`, the answer of `run`.
 
-`n4a-inspect`, `n4a-read`, `n4a-predict` and `n4a-retrain` work on
+`inspect_n4a`, `n4a-read`, `n4a-predict` and `n4a-retrain` work on
 [`.n4a` files](n4a_native_actions.md).

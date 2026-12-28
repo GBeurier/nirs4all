@@ -36,10 +36,10 @@ snapshot bytes independently of the local project directory.
 
 | Operation | Public consumers | Scope |
 | --- | --- | --- |
-| Open, list and query a native project | Python `open_workspace`, R `nirs4all_open_workspace`, MATLAB/Octave `nirs4all.openWorkspace`, Core CLI `workspace` | Read a pinned workspace identity and catalog revision, verify retained objects and query exact native prediction rows. See [workspace clients](workspace-session-bridge.md). |
+| Open, list and query a native project | Python `open_workspace`, R `nirs4all_open_workspace`, MATLAB/Octave `nirs4all.open_workspace`, Core CLI `workspace` | Read a pinned workspace identity and catalog revision, verify retained objects and query exact native prediction rows. See [workspace clients](workspace-session-bridge.md). |
 | Replay a retained fitted model | Python workspace session, R `nirs4all_workspace(workspace, "predict_matrix", ...)`, MATLAB/Octave workspace session | Explicit fitted Methods replay of an admitted matrix with ordered sample IDs. Requires the compatible local Methods library and retained portable state. |
 | Pack and unpack a project revision | Python workspace export/import; R and MATLAB/Octave direct clients; Core workspace CLI | Whole-project `.n4w` with verified catalog and referenced objects. Unpack publishes a new destination. Older SDK workspaces require their original software. |
-| Inspect a browser snapshot | JavaScript `openExperiment(files)` | Read the files of one experiment, that `export_run` wrote, and check their digests. `results` and `predict` then work on it. See [workspace transport](WORKSPACE_BROWSER_TRANSPORT.md). |
+| Inspect a browser snapshot | JavaScript `open_experiment(files)` | Read the files of one experiment, that `export_run` wrote, and check their digests. `results` and `predict` then work on it. See [workspace transport](WORKSPACE_BROWSER_TRANSPORT.md). |
 
 ## Product extensions in Core 0.4.4 and R 0.7.1
 
@@ -50,9 +50,9 @@ scoring and replay orchestration in DAG.
 
 | Profile | Public consumers | Qualified boundary |
 | --- | --- | --- |
-| Generic native CPU pipeline | Python `run_pipeline` / `NativePipeline`; R `nirs4all_run`; Node and MATLAB/Octave `run`, `loadModel`, `predict` | Finite raw PLS and StandardScale → Ridge regression profiles, complete multiple targets and explicit grouped folds; persisted N4ME state replays without FIT. See [native pipeline contract](native_pipeline_contract.md). |
-| Generic native browser pipeline | `run`, `loadModel`, `predict` of the JavaScript package on a page | StandardScale → Ridge with multiple regression targets and grouped folds; binary PLS-LDA label prediction. CPU/browser consumers share the exact native pipeline JSON envelope, distinct from Archive V2. See [browser pipeline contract](browser-native-pipeline.md). |
-| Native CPU multimodal workflow | Python `run_multimodal` / `NativeMultimodal`; R `nirs4all_run_multimodal`, `nirs4all_export`, `nirs4all_load_model`; Node and MATLAB/Octave `runMultimodal`, `loadModel`, `predict` | Dense identity plus native ragged summary, explicit missing-source policies, observed target masks and one regressor/classifier per target. See [native multimodal contract](native_multimodal_contract.md). |
+| Generic native CPU pipeline | Python `run` / `NativePipeline`; R `nirs4all_run`; Node and MATLAB/Octave `run`, `load_model`, `predict` | Finite raw PLS and StandardScale → Ridge regression profiles, complete multiple targets and explicit grouped folds; persisted N4ME state replays without FIT. See [native pipeline contract](native_pipeline_contract.md). |
+| Generic native browser pipeline | `run`, `load_model`, `predict` of the JavaScript package on a page | StandardScale → Ridge with multiple regression targets and grouped folds; binary PLS-LDA label prediction. CPU/browser consumers share the exact native pipeline JSON envelope, distinct from Archive V2. See [browser pipeline contract](browser-native-pipeline.md). |
+| Native CPU multimodal workflow | Python `run_multimodal` / `NativeMultimodal`; R `nirs4all_run_multimodal`, `nirs4all_export`, `nirs4all_load_model`; Node and MATLAB/Octave `run_multimodal`, `load_model`, `predict` | Dense identity plus native ragged summary, explicit missing-source policies, observed target masks and one regressor/classifier per target. See [native multimodal contract](native_multimodal_contract.md). |
 | CPU archive calibrated in browser | JavaScript `calibrate(cpuArchiveBytes, labelledDataset, options)` | Published dense C-native N4MM/Methods PLS Archive V2 profile with disjoint labelled calibration inputs; frozen predictor replay and DAG calibrator fitting. See [transport and calibration contract](WORKSPACE_BROWSER_TRANSPORT.md). |
 
 IO's opt-in masked matrix projection accepts multiple int64 classification
@@ -80,7 +80,7 @@ and export it. Calibration and robustness use that same model.
 ## Execution profiles
 
 Custom app hosts read the supported profiles from `execution_profiles()` in Python and
-Rust. `capability_manifest()`, or `capabilityManifest()` in JavaScript, also has them, next
+Rust. `capability_manifest()`, or `capability_manifest()` in JavaScript, also has them, next
 to the runtime surface list. Host copies are
 generated from `compat/capabilities.toml` by
 `scripts/generate_capability_profiles.py` (`--check` is the drift gate).
@@ -109,7 +109,7 @@ package replay claim.
 
 Every language accepts the generic step token
 `"n4m:<catalog method id>"`, resolved through the Methods manifest. The JS loader
-refuses legacy class aliases; `portableClassNames` only extracts names from
+refuses legacy class aliases; `portable_class_names` only extracts names from
 supplied content and is not a capability list. Each role binding fits and replays
 recipes through the
 `nirs4all.n4m.trained_pipeline.v8` envelope (N4ME states per fitted step):

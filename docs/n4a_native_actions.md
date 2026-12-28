@@ -299,7 +299,7 @@ This section is the contract of the admitted numeric IO-backed canonical
 production path. The mixed-record regression, numeric oracle and stored plus
 external cold-replay cases exist as Core tests, and the local Linux native and
 WASM mixed cases have been qualified. That does not extend to other families,
-platforms or operations. The transport `run_pipeline` route is separate: it
+platforms or operations. The transport `run` route is separate: it
 scopes the record by this contract or refuses it, and makes no claim beyond
 that.
 

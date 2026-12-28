@@ -21,7 +21,7 @@ fn result_fixture() -> (
             "solver":"nipals", "scale_x":true, "scale_y":true, "n_components":{"_or_":[1,2]}
         }}}
     ]}});
-    let run = nirs4all::pipeline_workflow::run_pipeline(
+    let run = nirs4all::pipeline_workflow::run(
         &request,
         "spectra",
         &library,
@@ -316,7 +316,7 @@ fn sample_names_change_neither_the_default_folds_nor_the_scores() {
     let mut scores = Vec::new();
     for ids in &names {
         let record = thirty_rows(ids);
-        let pipeline = nirs4all::pipeline_workflow::run_pipeline(
+        let pipeline = nirs4all::pipeline_workflow::run(
             &serde_json::json!({"dataset":record,"pipeline":recipe}),
             "spectra",
             &library,

@@ -1,5 +1,4 @@
 use super::*;
-use crate::pipeline_workflow::run_pipeline;
 use crate::run_result::tests::{data, SCALE};
 use std::ffi::OsString;
 use std::sync::Arc;
@@ -13,7 +12,7 @@ fn recipe(id: &str, components: u32) -> Value {
 
 fn run(record: &Value, run_id: &str) -> Result<Value, RunError> {
     let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
-    run_pipeline(record, "spectra", library.as_ref(), run_id)
+    crate::pipeline_workflow::run(record, "spectra", library.as_ref(), run_id)
 }
 
 fn command(root: &Path, name: &str, options: &[(&str, &str)]) -> Result<Value, String> {
@@ -330,12 +329,12 @@ fn a_folder_of_results_gets_one_experiment_for_each_run() {
     second["name"] = json!("second");
     source.as_array_mut().unwrap().push(second);
     let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
-    run_pipeline(&request, "", library.as_ref(), "run:two").unwrap();
+    crate::pipeline_workflow::run(&request, "", library.as_ref(), "run:two").unwrap();
     assert!(folder.join("run-two.1").join("model.n4a").is_file());
     for recipe in request["pipelines"].as_array_mut().unwrap() {
         recipe["refit"] = json!(false);
     }
-    run_pipeline(&request, "", library.as_ref(), "run:several").unwrap();
+    crate::pipeline_workflow::run(&request, "", library.as_ref(), "run:several").unwrap();
     assert!(folder
         .join("run-several.1")
         .join("experiment.json")

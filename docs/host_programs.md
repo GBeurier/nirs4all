@@ -37,7 +37,7 @@ run_pipeline(data, recipe, host=[SklearnHost(), HostProgram("r", "/usr/bin/Rscri
 ```
 
 ```rust
-with_hosts(vec![Arc::new(HostProgram::new("r", "/usr/bin/Rscript"))], || run_pipeline(...))
+with_hosts(vec![Arc::new(HostProgram::new("r", "/usr/bin/Rscript"))], || nirs4all::run(...))
 ```
 
 A training step that names a language without a program is refused before any fit, and the message
@@ -138,4 +138,4 @@ prints before an answer goes to the error output. A `fit` has the training rows 
 only.
 
 The Rust types `HostCall` and `HostAnswer` in `methods/host.rs` hold every field. The shortest
-complete program is `bindings/matlab/+nirs4all/serveHost.m`.
+complete program is `bindings/matlab/+nirs4all/serve_host.m`.

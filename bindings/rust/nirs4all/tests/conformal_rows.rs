@@ -554,8 +554,7 @@ fn a_file_keeps_the_calibration_with_its_model() {
         {"model":{"class":"n4m:models.pls.pls_regression","params":{"n_components":1}}}
     ]}});
     let run =
-        nirs4all::pipeline_workflow::run_pipeline(&request, "spectra", &library, "run:rust:rows")
-            .unwrap();
+        nirs4all::pipeline_workflow::run(&request, "spectra", &library, "run:rust:rows").unwrap();
     let model = nirs4all::n4a_owner_native::recipe_archive(&run, Default::default()).unwrap();
     std::fs::write(path("model.n4a"), model.archive_bytes()).unwrap();
     let keep = |rows: Value, source: &str, target: &str| {

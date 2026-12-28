@@ -419,9 +419,9 @@ fn refusal(message: String) -> n4m::Error {
 #[cfg(target_arch = "wasm32")]
 use std::convert::{identity as native, identity as refusal};
 
-/// Explain rows with a stored model: `model` and the rows as `predict_pipeline` takes
+/// Explain rows with a stored model: `model` and the rows as `predict` takes
 /// them, and `options`. The answer is a `nirs4all.explanation.v1` record.
-pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
+pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
     let options = record.get("options").cloned().unwrap_or(json!({}));
     let options: Options =
         serde_json::from_value(options).map_err(|error| format!("`options`: {error}"))?;
@@ -440,7 +440,7 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     if joins.map_err(|error| error.to_string())? {
         return Err("an explanation changes the columns of one row, and the final model of this stack reads one prediction of each source for all the rows of a sample: explain a base model of the stack, which reads one row alone".into());
     }
-    let rows = read_rows(record, "pipeline-explain", &["options"], None)?;
+    let rows = read_rows(record, "explain", &["options"], None)?;
     let graph = &package.effective_plan.graph_plan.graph;
     let labelled = crate::methods::reads_labels(graph).map_err(|error| error.to_string())?;
     let by_row = labelled

@@ -303,7 +303,7 @@ fn routing_is_explicit_and_options_are_strict_without_a_runtime() {
     // A non-container is refused by the canonical reader, with no output.
     refuses(
         &[
-            "n4a-inspect",
+            "inspect_n4a",
             "--archive",
             s(&garbage),
             "--output",
@@ -383,7 +383,7 @@ fn produce_inspect_and_predict_keep_physical_row_order_and_target_axes() {
     let inspect_output = directory.path().join("inspect.json");
     let inspect = succeeds(
         &[
-            "n4a-inspect",
+            "inspect_n4a",
             "--archive",
             s(&source.archive),
             "--expected-archive-sha256",
@@ -816,13 +816,7 @@ fn a_transfer_reports_no_score_and_needs_an_archive() {
     let pair = json!({"model": {}, "dataset": {}, "mode": "transfer"});
     let pair = write_json(directory, "pair.json", &pair);
     let refused = directory.join("refused.json");
-    let args = [
-        "pipeline-retrain",
-        "--input",
-        s(&pair),
-        "--output",
-        s(&refused),
-    ];
+    let args = ["retrain", "--input", s(&pair), "--output", s(&refused)];
     assert!(refuses(&args, &refused).contains("a transfer needs a .n4a file"));
 }
 

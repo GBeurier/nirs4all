@@ -1,5 +1,5 @@
 //! A model of a DAG-ML recipe outside its run: what its file holds, its training on new
-//! rows, and its answer in the shape of `pipeline-predict`.
+//! rows, and its answer in the shape of `predict`.
 use super::*;
 use crate::conformal_rows::RowIdentity;
 #[cfg(not(target_arch = "wasm32"))]
@@ -137,10 +137,10 @@ pub fn retrain_request(
 /// The program and a page take the same fields for a model.
 pub(crate) fn model_fields(command: &str, input: &Value) -> Result<(), String> {
     let allowed: &[&str] = match command {
-        "pipeline-model" => &["model", "row"],
-        "model-predict" => &["model", "dataset", "x", "sample_ids", "metadata"],
-        "pipeline-transform" => &["model", "dataset", "x", "sample_ids", "metadata", "step"],
-        "model-retrain" => &["model", "dataset", "mode", "new_model", "random_state"],
+        "model" => &["model", "row"],
+        "predict" => &["model", "dataset", "x", "sample_ids", "metadata"],
+        "transform" => &["model", "dataset", "x", "sample_ids", "metadata", "step"],
+        "retrain" => &["model", "dataset", "mode", "new_model", "random_state"],
         _ => return Ok(()),
     };
     let fields = input.as_object().ok_or("the input is not an object")?;
@@ -171,13 +171,13 @@ pub fn predict_request(
             if model.get("runs").is_some() {
                 input["model"] = crate::read_run::final_model(model, None)?;
             }
-            crate::pipeline_workflow::predict_pipeline(&input, library, run_id)
+            crate::pipeline_workflow::predict(&input, library, run_id)
         }
         _ => Err("give the model as an archive or in the request, and not both".into()),
     }
 }
 
-/// Predict new rows with the model of an archive, as `pipeline-predict` does with the one of a
+/// Predict new rows with the model of an archive, as `predict` does with the one of a
 /// run. `rows` has the record `dataset`, whose rows are all read without the name of a `partition`,
 /// or `x` with `sample_ids` and `metadata`.
 pub fn predict_rows(
@@ -268,7 +268,7 @@ fn predict_package(
 }
 
 /// The rows of [`predict_rows`] through the fitted steps of the model: see
-/// [`crate::pipeline_workflow::transform_pipeline`], whose optional `step` is in `rows`.
+/// [`crate::pipeline_workflow::transform`], whose optional `step` is in `rows`.
 pub fn transform_rows(
     container: &OwnedN4a,
     mut rows: Value,
@@ -290,7 +290,7 @@ pub fn transform_rows(
     answer.map_err(NativeActionError::Record)
 }
 
-/// The steps before the model of an archive: those that `results-read` gives with `steps` for the
+/// The steps before the model of an archive: those that `results` gives with `steps` for the
 /// record of a run.
 pub fn model_steps(container: &OwnedN4a) -> ActionResult<Vec<Value>> {
     let stored = read_stored_training(container, container.memory_budget())?;
@@ -453,7 +453,7 @@ fn library_sha256(library: &Path) -> ActionResult<String> {
 }
 
 impl ModelPrediction {
-    /// The answer of `pipeline-predict`, with the rows in the order of the record.
+    /// The answer of `predict`, with the rows in the order of the record.
     pub fn answer_json(&self) -> Result<Value, String> {
         let mut replay = self.replay_json().map_err(|e| e.to_string())?;
         let output = &replay["outputs"][0];

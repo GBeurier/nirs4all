@@ -23,7 +23,7 @@ use crate::pipeline_uncertainty::{
 };
 use crate::pipeline_workflow::dsl_series::tables;
 use crate::pipeline_workflow::dsl_sources::with_training_bands;
-use crate::pipeline_workflow::{parent_of_plan, retrain_pipeline, unnamed_of_plan};
+use crate::pipeline_workflow::{parent_of_plan, retrain, unnamed_of_plan};
 
 const KINDS: &str =
     "spectral_noise, spectral_offset, spectral_slope, spectral_scale or spectral_shift";
@@ -465,7 +465,7 @@ struct ModelRobustness {
 
 /// Read the model of a run on the rows of a labelled dataset, as they are and after each
 /// scenario. With `archive`, a `.n4a` file holds the model, and its calibration if any.
-pub fn robustness_pipeline(
+pub fn robustness(
     request: &str,
     archive: Option<&Path>,
     library: &Path,
@@ -562,7 +562,7 @@ pub fn robustness_pipeline(
                 if let Some(operands) = &request.operands {
                     input["operands"] = operands.clone();
                 }
-                let model = retrain_pipeline(input, library, &run)?;
+                let model = retrain(input, library, &run)?;
                 Some(Model::run(model, library, &run)?)
             }
             false => None,
@@ -614,14 +614,17 @@ struct HostRobustness {
     scenarios: Vec<HostCase>,
 }
 
-/// The report of [`robustness_pipeline`] from the predictions of a model that Core does not
-/// run. The host predicts the datasets of [`robustness_datasets`].
-pub fn robustness_predictions(request: &str, library: &Path) -> Result<Value, String> {
+/// The report of [`robustness`] from the predictions of a model that Core does not
+/// run. The host predicts the datasets of [`change_spectra`].
+pub fn robustness_report(request: &str, library: &Path) -> Result<Value, String> {
     let _runtime = configure_methods_runtime_for_source(library).map_err(text)?;
     let request: HostRobustness = serde_json::from_str(request).map_err(text)?;
     let audit: Audit = serde_json::from_value(request.audit.into()).map_err(text)?;
     if audit.mode == Mode::StructuralRefit {
-        return Err("structural_refit needs a model trained by run_pipeline, whose recipe can be fitted again".into());
+        return Err(
+            "structural_refit needs a model trained by run, whose recipe can be fitted again"
+                .into(),
+        );
     }
     // Each scenario predicts the same rows, even when their spectra change.
     let dataset = |data: &Value| {
@@ -676,7 +679,7 @@ pub fn robustness_predictions(request: &str, library: &Path) -> Result<Value, St
 }
 
 /// `datasets` after a `scenario`, as one matrix, for a host that predicts them itself.
-pub fn robustness_datasets(request: &str, library: &Path) -> Result<Value, String> {
+pub fn change_spectra(request: &str, library: &Path) -> Result<Value, String> {
     let _runtime = configure_methods_runtime_for_source(library).map_err(text)?;
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]

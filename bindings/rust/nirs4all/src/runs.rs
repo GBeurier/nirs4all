@@ -2,7 +2,7 @@
 //!
 //! The record has `datasets`, each one with its `dataset` and its optional `folds` and
 //! `operands`, and `pipelines`. The answer holds the complete record of each pair, datasets
-//! first. `results-read` ranks the results of all of them together. A pair whose operator fails
+//! first. `results` ranks the results of all of them together. A pair whose operator fails
 //! in cross-validation is in `failed`, and `warnings` says it: the others go on.
 use std::collections::BTreeSet;
 use std::fmt;
@@ -153,7 +153,7 @@ pub(crate) fn run_pairs(
                 }
                 one.insert("pipeline".into(), written.record);
                 one.insert("dataset".into(), numbers);
-                crate::pipeline_workflow::run_pipeline(&one.into(), source_id, library, &run_id)
+                crate::pipeline_workflow::run(&one.into(), source_id, library, &run_id)
             };
             let run = at_place(&pair, several, || {
                 crate::methods::host::with_same_hosts(run)

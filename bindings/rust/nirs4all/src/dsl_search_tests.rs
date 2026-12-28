@@ -17,7 +17,12 @@ fn tuned(dsl: &Value, tuning: &Value, data: &Value, extra: &Value) -> Result<Val
     for (key, value) in extra.as_object().unwrap() {
         record[key] = value.clone();
     }
-    Ok(run_pipeline(&record, "spectra", &library(), "search-test")?)
+    Ok(crate::pipeline_workflow::run(
+        &record,
+        "spectra",
+        &library(),
+        "search-test",
+    )?)
 }
 
 /// A scaler or none, then a ridge or a PLS.
@@ -408,7 +413,7 @@ fn a_retrain_searches_again_on_its_rows() {
         let row = values(&data, i);
         rows["dataset"]["y"]["values"][i] = json!(row[1] * row[3] - 3.0 * row[5]);
     }
-    let retrained = run_pipeline(
+    let retrained = crate::pipeline_workflow::run(
         &json!({"dataset": rows, "pipeline": record["config"]["pipeline"]}),
         "spectra",
         &library(),
@@ -1057,7 +1062,8 @@ fn a_search_continues_the_trials_of_its_checkpoint() {
     let mut plain = json!({"dataset": data, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1",
         "dsl": [{"model": {"class": RIDGE}}]}});
     plain["search_checkpoint"] = file["search_checkpoint"].clone();
-    let error = run_pipeline(&plain, "spectra", &library(), "search-test").unwrap_err();
+    let error =
+        crate::pipeline_workflow::run(&plain, "spectra", &library(), "search-test").unwrap_err();
     assert!(error.message.contains("this recipe has none"), "{error}");
 }
 
@@ -1119,7 +1125,7 @@ fn the_searches_of_the_folds_continue_their_trials() {
         let mut fields = data.as_object().unwrap().clone();
         fields = serde_json::Map::from_iter([("dataset".to_owned(), Value::Object(fields))]);
         crate::written_recipe::place(written, &mut fields).unwrap();
-        run_pipeline(&fields.into(), "spectra", &library(), "search-test")
+        crate::pipeline_workflow::run(&fields.into(), "spectra", &library(), "search-test")
     };
     let search = |data: &Value, n_trials: u32, resume: Option<bool>| {
         named(data, n_trials, resume.map(|resume| (Some("ridge"), resume)))
@@ -1189,7 +1195,7 @@ fn a_named_study_is_never_replaced_and_a_missing_one_is_told() {
         let written = crate::written_recipe::read(&json!([model]), &options).unwrap();
         let mut fields = serde_json::Map::from_iter([("dataset".to_owned(), data())]);
         crate::written_recipe::place(written, &mut fields).unwrap();
-        run_pipeline(&fields.into(), "spectra", &library(), "search-test")
+        crate::pipeline_workflow::run(&fields.into(), "spectra", &library(), "search-test")
     };
     let told = |record: &Value| {
         let notices = record["results"]["manifest"]["run"]["notices"].to_string();
@@ -1237,7 +1243,7 @@ fn a_written_default_continues_the_same_study() {
             let written = crate::written_recipe::read(&json!([model]), &options).unwrap();
             let mut fields = serde_json::Map::from_iter([("dataset".to_owned(), data())]);
             crate::written_recipe::place(written, &mut fields).unwrap();
-            run_pipeline(&fields.into(), "spectra", &library(), "search-test")
+            crate::pipeline_workflow::run(&fields.into(), "spectra", &library(), "search-test")
         };
         let (none, same, other) = (
             || json!({}),
@@ -1479,7 +1485,7 @@ fn the_width_of_the_intervals_chooses_the_parameters() {
 /// calibration of its final model, which knows that these rows chose its parameters.
 #[test]
 fn the_intervals_of_a_search_have_one_score_for_each_unit() {
-    use crate::pipeline_uncertainty::conformal_pipeline;
+    use crate::pipeline_uncertainty::calibrate;
     if !crate::methods::test_runtime::available() {
         return;
     }
@@ -1523,7 +1529,7 @@ fn the_intervals_of_a_search_have_one_score_for_each_unit() {
             request["options"]["unit"] = json!("plot");
         }
         let budget = crate::n4a::N4aMemoryBudget::host_allocator();
-        let made = conformal_pipeline(&request.to_string(), None, None, &library(), "c", budget);
+        let made = calibrate(&request.to_string(), None, None, &library(), "c", budget);
         let made = made.unwrap();
         let scores = made["calibrators"][0]["[]"]["scores"].as_array().unwrap();
         assert_eq!(scores.len(), units);

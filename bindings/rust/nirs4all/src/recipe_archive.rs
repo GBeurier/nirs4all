@@ -8,7 +8,7 @@ use crate::n4a_native_package::read_native_package;
 use crate::native_pipeline_contract::{validate_parts, validate_run, DSL_PIPELINE_SCHEMA};
 use crate::pipeline_workflow::dsl_pipeline::{fit_dsl_pipeline, DslFit};
 use crate::pipeline_workflow::dsl_rows::{first_rows, recipe_for_rows};
-use crate::pipeline_workflow::run_pipeline;
+use crate::pipeline_workflow::run;
 use dag_ml_core::{DslTrainingRecipe, GraphSpec, NodeKind, StateBytes, DSL_TRAINING_RECIPE_SCHEMA};
 use nirs4all_io_core::source_scans::joined_record;
 use serde::Deserialize;
@@ -327,7 +327,7 @@ pub(super) fn retrain(
     let read = joined.as_ref().map_or(&*rows, |(rows, _)| rows);
     let (recipe, other_folds) = recipe_for_rows(&recipe, read, Some(&first)).map_err(untrained)?;
     let recipe = &recipe;
-    let run = run_pipeline(
+    let run = run(
         &json!({"dataset": rows, "pipeline": recipe}),
         &stored.source_id,
         request.runtime.library,

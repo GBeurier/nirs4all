@@ -8,7 +8,7 @@ use dag_ml_core::{
 };
 use nirs4all::n4a::*;
 use nirs4all::n4a_owner_native::*;
-use nirs4all::pipeline_workflow::{predict_pipeline, run_pipeline};
+use nirs4all::pipeline_workflow::run;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -481,11 +481,11 @@ fn a_saved_dsl_pipeline_of_a_later_version_is_refused_or_keeps_its_numbers() {
     ]);
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
     let request = json!({"dataset": data, "pipeline": recipe});
-    let stored = run_pipeline(&request, "spectra", &library, "later-dsl").unwrap();
+    let stored = run(&request, "spectra", &library, "later-dsl").unwrap();
     let x = &record("query", 3, false, false)["dataset"]["sources"][0]["array"]["values"];
     let predict = |model: &Value| {
         let query = json!({"model": model, "sample_ids": ["a", "b", "c"], "x": x});
-        predict_pipeline(&query, &library, "later-query")
+        nirs4all::predict(&query, &library, "later-query")
             .map(|replay| replay["outputs"][0]["predictions"][0]["values"].clone())
     };
     let same = predict(&stored).unwrap();

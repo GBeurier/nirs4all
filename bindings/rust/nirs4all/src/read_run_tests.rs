@@ -1,12 +1,11 @@
 use super::*;
-use crate::pipeline_workflow::run_pipeline;
 use crate::run_result::tests::{data, SCALE};
 
 const RIDGE: &str = "n4m:models.regularized.ridge";
 
 fn run(record: Value) -> Value {
     let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
-    run_pipeline(&record, "spectra", library.as_ref(), "run:read").unwrap()
+    crate::pipeline_workflow::run(&record, "spectra", library.as_ref(), "run:read").unwrap()
 }
 
 /// The names of the classes, or their numbers.
