@@ -44,13 +44,20 @@ impl FittedPipeline {
         self.0.package()
     }
 
+    pub(crate) fn reads_labels(&self) -> bool {
+        self.0.labelled
+    }
+
     pub(crate) fn predict(
         &mut self,
         rows: NewRows,
         run_id: &str,
+        masked: Option<&str>,
     ) -> Result<PredictorAnswer, String> {
         let cohort = self.cohort(rows, run_id, false)?;
-        self.0.predict(cohort, run(run_id)?).map_err(replay_error)
+        self.0
+            .predict(cohort, run(run_id)?, masked)
+            .map_err(replay_error)
     }
 
     /// The prediction as a signed record, for a caller that keeps it.
@@ -72,7 +79,7 @@ impl FittedPipeline {
     pub(crate) fn answer(&mut self, mut rows: NewRows, run_id: &str) -> Result<Value, String> {
         let mut warnings = std::mem::take(&mut rows.warnings);
         warnings.extend(self.0.warnings().iter().cloned());
-        let predicted = self.predict(rows, run_id)?;
+        let predicted = self.predict(rows, run_id, None)?;
         let mut answer = serde_json::json!({
             "phase": dag_ml_core::Phase::Predict,
             "run_id": run_id,

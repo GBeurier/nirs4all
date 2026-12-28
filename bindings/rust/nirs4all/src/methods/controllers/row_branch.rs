@@ -391,9 +391,13 @@ impl FeatureStore {
     }
 
     /// Give the steps the facts of the rows of the next prediction.
-    pub(crate) fn bind_operands(&self, operands: MethodsOperandBindings) -> Result<()> {
+    pub(crate) fn bind_operands(
+        &self,
+        operands: MethodsOperandBindings,
+        masked: Option<SampleId>,
+    ) -> Result<()> {
         let bound = self.0.operands.write();
-        *bound.map_err(|_| lock_poisoned("data operands"))? = operands;
+        *bound.map_err(|_| lock_poisoned("data operands"))? = (operands, masked);
         Ok(())
     }
 

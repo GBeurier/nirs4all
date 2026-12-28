@@ -105,6 +105,39 @@ fn a_host_line_gives_its_slope() {
     );
 }
 
+/// Masks of one row share its slope and offset, even in a single prediction call.
+#[test]
+fn a_host_gets_the_masks_of_a_labelled_row_in_batches() {
+    let (mut data, toy) = (data(), toy("toy"));
+    let groups = (1..=12).map(|i| i.to_string()).collect::<Vec<_>>();
+    data["dataset"]["groups"] = json!({"dtype": "<U2", "shape": [12], "values": groups});
+    data["dataset"]["metadata"] =
+        json!({"offset": (10..22).map(|i| i.to_string()).collect::<Vec<_>>()});
+    let model = hosted(&toy, json!(["lib.Labelled"]), &data, json!({})).unwrap();
+    let x = rows(&data);
+    let center = (x[2][0] + x[5][0]) / 2.;
+    for numbered in [false, true] {
+        data["numbered_rows"] = json!(numbered);
+        toy.calls.lock().unwrap().clear();
+        let options = json!({"method": "permutation", "n_permutations": 4,
+            "background_indices": [2, 5], "sample_indices": [9, 0]});
+        let answer = with_toys(&[&toy], || explain(&model, &data, options)).unwrap();
+        let values = attributions(&answer, 0);
+        let expected: Table = read(&answer["expected_value"]);
+        // s00 in group 10, s03 in group 1.
+        for (i, row, slope) in [(0, 9, 10.), (1, 0, 4.)] {
+            assert!((expected[i][0] - (slope * center + 10. + row as f64)).abs() < 1e-10);
+            assert!((values[i][0] - slope * (x[row][0] - center)).abs() < 1e-10);
+        }
+        let predictions = calls(&toy, "predict");
+        // One call on the original rows, then one per explained row.
+        assert_eq!(predictions.len(), 3);
+        for call in predictions {
+            assert_eq!(call["rows"]["numbered_rows"] == true, numbered);
+        }
+    }
+}
+
 /// The coefficients of affine steps, also on the target, agree with the permutations.
 #[test]
 fn an_affine_pipeline_is_explained_by_its_coefficients() {

@@ -447,7 +447,7 @@ pub fn register_host_feature_store(
     let shared = Arc::new(SharedState {
         children,
         prediction_names,
-        operands: RwLock::new(operands),
+        operands: RwLock::new((operands, None)),
         augmentations: steps.filter_map(Result::transpose).collect::<Result<_>>()?,
         catalog: NativeCatalog::live()?,
         next_handle: AtomicU64::default(),
@@ -625,12 +625,15 @@ impl SharedState {
         let key = dag_ml_core::data_binding_requirement_key(&binding.node_id, &binding.input_name);
         let operands = self.operands.read();
         let operands = operands.map_err(|_| lock_poisoned("data operands"))?;
+        let (operands, masked) = &*operands;
         let data = operands.get(&key).cloned().unwrap_or_default();
         let data = match self.shown.get() {
             Some(shown) => shown.with_columns(data, rows.x.cols),
             None => data,
         };
-        Layout::raw(data, rows)
+        let mut layout = Layout::raw(data, rows)?;
+        layout.masked = masked.clone();
+        Ok(layout)
     }
 
     /// The copies that the dataset has, each with the row that it copies.
@@ -642,6 +645,7 @@ impl SharedState {
         let operands = self.operands.read();
         let operands = operands.map_err(|_| lock_poisoned("data operands"))?;
         Ok(operands
+            .0
             .get(&key)
             .map(|own| own.copies.clone())
             .unwrap_or_default())
@@ -651,7 +655,7 @@ impl SharedState {
     fn learns_classes(&self) -> Result<bool> {
         let operands = self.operands.read();
         let operands = operands.map_err(|_| lock_poisoned("data operands"))?;
-        Ok(operands.values().any(|own| !own.classes.is_empty()))
+        Ok(operands.0.values().any(|own| !own.classes.is_empty()))
     }
 
     fn input_features(
@@ -849,7 +853,7 @@ struct SharedState {
     // Explicit, unscored outputs (e.g. risk given time + censoring).
     // Only the standalone operation registration can request this.
     prediction_names: Option<Vec<String>>,
-    operands: RwLock<MethodsOperandBindings>,
+    operands: RwLock<(MethodsOperandBindings, Option<SampleId>)>,
     catalog: NativeCatalog,
     next_handle: AtomicU64,
     features: Mutex<BTreeMap<FeatureScope, ScopedFeatures>>,

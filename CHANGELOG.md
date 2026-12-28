@@ -3,7 +3,8 @@
 ## [0.11.0] - Unreleased
 
 Python Core now uses recipes for Methods training, stacking, multimodal prediction and refitting. Use `run_pipeline`, `model.export` and `load_model`.
-- Explanations keep the names, groups and metadata of masked rows and compare contributions with the model's prediction.
+- Explanations send masks to user models in batches, keeping the name, group, unit and metadata of the explained row.
+- Explanations compare contributions with the model's prediction.
 - Classification robustness scores use the rows with a measured label.
 - Searches check parameter names before fitting, including ml.js options and the steps of a scikit-learn Pipeline. Python estimators can take extra constructor arguments through `**kwargs`.
 Regression calibration accepts measured targets written as numeric text and names the first unreadable row.

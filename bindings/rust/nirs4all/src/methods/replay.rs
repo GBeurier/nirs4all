@@ -81,7 +81,7 @@ pub(crate) struct MethodsPredictor {
     /// The sources that the model reads. Empty for one row of numbers.
     sources: Vec<SourceColumns>,
     /// Whether a model reads the groups or the metadata of the rows.
-    labelled: bool,
+    pub(crate) labelled: bool,
     /// What the host says of the states that it loads.
     warnings: Vec<String>,
 }
@@ -168,8 +168,11 @@ impl MethodsPredictor {
         &mut self,
         cohort: MethodsCohort,
         run_id: RunId,
+        masked: Option<&str>,
     ) -> Result<PredictorAnswer> {
-        self.on_rows(cohort, run_id, |opened, batch| opened.predict(batch))
+        self.on_rows(cohort, run_id, masked, |opened, batch| {
+            opened.predict(batch)
+        })
     }
 
     /// The answer as a signed record, for a caller that keeps it.
@@ -184,7 +187,7 @@ impl MethodsPredictor {
         warnings.extend(self.warnings.iter().cloned());
         warnings.sort();
         warnings.dedup();
-        self.on_rows(cohort, run_id, |opened, batch| {
+        self.on_rows(cohort, run_id, None, |opened, batch| {
             opened.replay(batch, outcome_id, warnings, diagnostics)
         })
     }
@@ -193,6 +196,7 @@ impl MethodsPredictor {
         &mut self,
         cohort: MethodsCohort,
         run_id: RunId,
+        masked: Option<&str>,
         answer: impl FnOnce(
             &mut OpenPredictor<Arc<LoadedPredictor<HandleRef>>, Arc<RuntimeControllerRegistry>>,
             &PredictorBatch<'_>,
@@ -205,7 +209,8 @@ impl MethodsPredictor {
         if self.labelled || numbered || !self.sources.is_empty() {
             let (sources, rows) = (&self.sources, &cohort.envelopes);
             let operands = source_operands(sources, rows, self.labelled, numbered)?;
-            self.store.bind_operands(operands)?;
+            self.store
+                .bind_operands(operands, masked.map(SampleId::new).transpose()?)?;
         }
         let provider = MethodsPortableReplayProvider::new(cohort.envelopes.clone(), cohort.inputs)?
             .with_sources(&self.sources);
