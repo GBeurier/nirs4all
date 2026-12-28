@@ -15,15 +15,9 @@ function rows = results(object, what, varargin)
 %                 rows, as {struct('model_name', 'pls'), struct('model_name', 'ridge')}
 %     'summary'   the mean and the spread of the scores in metrics, by the fields of a row in by
 %     'steps'     the steps before the model: node, name, operator and params. nirs4all.transform reads them
-%   ROWS is a cell array of structs. A row has its names, its scores, and sample_ids, y_true and y_pred.
+%   best, notes and validate return a struct, classes gives labels, and other requests give cells. A row has its names, its scores, and sample_ids, y_true and y_pred.
 if nargin < 2, what = 'top'; end
-known = {'top', 'best', 'query', 'report', 'models', 'classes', 'notes', 'validate', 'compare', 'summary', 'steps'};
-if ~any(strcmp(what, known)), error('nirs4all:Argument', 'results reads %s', strjoin(known, ', ')); end
 request = nirs4all.internal.pairs(varargin); request.name = what;
-for name = {'group_by', 'by', 'metrics'}
-    if isfield(request, name{1}) && ischar(request.(name{1})), request.(name{1}) = {request.(name{1})}; end
-end
-if any(strcmp(what, {'top', 'query'})) && ~isfield(request, 'arrays'), request.arrays = true; end
 if isa(object, 'nirs4all.internal.Session'), object = object.model; end
 if isa(object, 'nirs4all.internal.Model')
     source = {'model', object.native_json};
@@ -35,22 +29,22 @@ else
     error('nirs4all:Argument', 'results reads the result of nirs4all.run, an experiment or a workspace');
 end
 answer = nirs4all.internal.call('results', struct(), nirs4all.internal.object(source{:}, 'request', nirs4all.internal.toJSON(request)));
-rows = nirs4all.internal.cells(answer.rows);
+rows = answer.rows;
 switch what
     case 'best'
-        rows = rows{1};
         for part = fieldnames(rows).', rows.(part{1}) = shaped(rows.(part{1})); end
-    case 'validate', rows = rows{1};
-    case 'steps'
+    case 'validate', return
+    case 'steps', rows = nirs4all.internal.cells(rows);
     case 'classes'
-        rows = rows{1}.classes; if ~isnumeric(rows), rows = nirs4all.internal.cells(rows); end
+        if ~isnumeric(rows), rows = nirs4all.internal.cells(rows); end
     case 'notes'
-        rows = rows{1}; rows.warnings = nirs4all.internal.cells(rows.warnings); rows.notices = nirs4all.internal.cells(rows.notices);
+        rows.warnings = nirs4all.internal.cells(rows.warnings); rows.notices = nirs4all.internal.cells(rows.notices);
     case 'models'
+        rows = nirs4all.internal.cells(rows);
         for k = 1:numel(rows)
             for part = {'cv_entry', 'final_entry'}, rows{k}.(part{1}) = shaped(rows{k}.(part{1})); end
         end
-    otherwise, rows = cellfun(@shaped, rows, 'UniformOutput', false);
+    otherwise, rows = cellfun(@shaped, nirs4all.internal.cells(rows), 'UniformOutput', false);
 end
 end
 

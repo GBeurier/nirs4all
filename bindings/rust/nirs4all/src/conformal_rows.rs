@@ -356,8 +356,11 @@ pub fn calibrate_predictions(
     rows: &ConformalRows,
     options: &ConformalOptions,
 ) -> Result<PredictionCalibration, String> {
-    let ids = options.identities(rows)?;
     let mut options = options.clone();
+    if options.group_by.is_empty() {
+        options.group_by.extend(rows.groups.keys().cloned());
+    }
+    let ids = options.identities(rows)?;
     options.coverages.sort_by(f64::total_cmp);
     options.coverages.dedup();
     let clean = |names: BTreeSet<String>| names.iter().map(|name| name.trim().into()).collect();

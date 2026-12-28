@@ -23,7 +23,7 @@ struct Request {
     #[serde(default)]
     count: Option<usize>,
     #[serde(default)]
-    seed: u64,
+    random_state: u64,
     #[serde(default = "limit")]
     max_variants: usize,
 }
@@ -66,14 +66,14 @@ pub fn generate_variants_json(input: &str) -> Result<String, String> {
     let variants = if request.strategy == "random" {
         dag_ml_core::generation::sample_generation_variants(
             &spec,
-            request.seed,
+            request.random_state,
             request.count.ok_or("random generation requires count")?,
         )
     } else {
         if request.count.is_some() {
             return Err("count is used only for random generation".into());
         }
-        dag_ml_core::enumerate_variants(&spec, Some(request.seed))
+        dag_ml_core::enumerate_variants(&spec, Some(request.random_state))
     }
     .map_err(|error| error.to_string())?;
     serde_json::to_string(&variants).map_err(|error| error.to_string())
@@ -113,7 +113,7 @@ struct ExpansionRequest {
     #[serde(default)]
     recipe: bool,
     #[serde(default)]
-    seed: Option<u64>,
+    random_state: Option<u64>,
     #[serde(default)]
     constraint_key: Option<String>,
     #[serde(default)]
@@ -170,9 +170,9 @@ impl RecipeExpansion {
                 entropy: seed.unwrap_or(DEFAULT_SEED),
             })
         };
-        let mut expanded = compile(request.seed)?;
+        let mut expanded = compile(request.random_state)?;
         let drawn = request.sample.is_some() || expanded.draws_unseeded();
-        let unseeded = drawn && request.seed.is_none();
+        let unseeded = drawn && request.random_state.is_none();
         if unseeded && expanded.draws_unseeded() {
             expanded = compile(Some(DEFAULT_SEED))?;
         }
@@ -237,7 +237,7 @@ impl RecipeExpansion {
     }
 }
 
-/// Expand a template: `{"template", "presets"?, "recipe"?, "seed"?, "sample"?, "start"?, "stop"?}`.
+/// Expand a template: `{"template", "presets"?, "recipe"?, "random_state"?, "sample"?, "start"?, "stop"?}`.
 pub fn expand_recipe_json(input: &str) -> Result<String, String> {
     let expansion = RecipeExpansion::new(input)?;
     let (start, stop) = expansion.window;
@@ -247,11 +247,12 @@ pub fn expand_recipe_json(input: &str) -> Result<String, String> {
 /// Expand the generators of a value, without the implicit sweeps of a full recipe.
 pub fn generate_variants(
     recipe: Value,
-    seed: Option<u64>,
+    random_state: Option<u64>,
     sample: Option<usize>,
+    start: usize,
+    stop: Option<usize>,
 ) -> Result<Vec<Value>, String> {
-    let request =
-        serde_json::json!({"template": recipe, "recipe": false, "seed": seed, "sample": sample});
+    let request = serde_json::json!({"template": recipe, "recipe": false, "random_state": random_state, "sample": sample, "start": start, "stop": stop});
     let page: Value = serde_json::from_str(&expand_recipe_json(&request.to_string())?)
         .map_err(|error| error.to_string())?;
     Ok(page["variants"]
@@ -306,15 +307,18 @@ mod tests {
         let request = |more: &str| {
             format!(r#"{{"template":{{"_or_":[1,2,3,4,5,6,7,8],"count":3}},"recipe":true{more}}}"#)
         };
-        assert!(RecipeExpansion::new(&request(r#","seed":-3"#)).is_err());
-        assert!(RecipeExpansion::new(&request(r#","seed":"run""#)).is_err());
+        assert!(RecipeExpansion::new(&request(r#","random_state":-3"#)).is_err());
+        assert!(RecipeExpansion::new(&request(r#","random_state":"run""#)).is_err());
         let (values, warnings) = expanded(&request(""));
         assert_eq!(values.len(), 3);
         assert!(warnings.len() == 1 && warnings[0].contains("the seed 91 is used"));
-        assert_eq!(expanded(&request(r#","seed":91"#)), (values, vec![]));
+        assert_eq!(
+            expanded(&request(r#","random_state":91"#)),
+            (values, vec![])
+        );
         // `random.Random(5).sample(range(1, 9), 3)` of Python.
         assert_eq!(
-            expanded(&request(r#","seed":5"#)),
+            expanded(&request(r#","random_state":5"#)),
             (vec!["5".into(), "6".into(), "3".into()], vec![])
         );
         let ordered = expanded(r#"{"template":{"_or_":[1,2]}}"#);
@@ -323,7 +327,7 @@ mod tests {
 
     #[test]
     fn a_sample_of_the_variants_is_read_by_page() {
-        let request = r#"{"template":{"_range_":[1,50]},"sample":4,"seed":9}"#;
+        let request = r#"{"template":{"_range_":[1,50]},"sample":4,"random_state":9}"#;
         let all = expanded(request).0;
         let expansion = RecipeExpansion::new(request).unwrap();
         assert_eq!((expansion.total_count(), all.len()), (4, 4));
@@ -398,7 +402,7 @@ mod tests {
 
     #[test]
     fn constrained_shaped_random_choices_keep_native_identities() {
-        let request = serde_json::json!({"strategy":"cartesian", "seed":17,
+        let request = serde_json::json!({"strategy":"cartesian", "random_state":17,
             "choices":{"shape":[[2,3],[4,5]],"selection":["one","two"]},
             "constraints":{"exclude":[[{"dimension":"shape","label":"choice:1"},
                 {"dimension":"selection","label":"choice:1"}]]}});

@@ -725,7 +725,11 @@ pub fn retrain(mut request: Value, library: &Path, run_id: &str) -> Result<Value
     for name in fields.keys() {
         match name.as_str() {
             "dataset" => (),
-            "operands" | "random_state" | "folds" if !multimodal => (),
+            "operands" | "random_state" | "folds" | "repetition" | "aggregate" | "row_numbers"
+                if !multimodal =>
+            {
+                ()
+            }
             _ => return Err(format!("retrain does not take `{name}`").into()),
         }
     }

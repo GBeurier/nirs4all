@@ -34,7 +34,7 @@ RECIPES = {
     "failing": {"schema": "dag-ml.pipeline-dsl.v1",
                 "dsl": {"id": "large", "pipeline": [{"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 40}}}]}},
 }
-SCENARIOS = [{"kind": "spectral_offset", "severity": 0.3}, {"kind": "spectral_noise", "severity": 0.1, "seed": 4}]
+SCENARIOS = [{"kind": "spectral_offset", "severity": 0.3}, {"kind": "spectral_noise", "severity": 0.1, "random_state": 4}]
 
 
 def record(prefix: str, x, y, partition: str, folds=None, nanometers=(1100, 1200, 1300, 1400)) -> dict:

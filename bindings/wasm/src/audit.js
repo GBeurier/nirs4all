@@ -24,9 +24,9 @@ async function onFile(command, request, archive, made) {
 }
 
 // Ask about the model of a run on a dataset with targets. A calibrated file is a copy of the file of the model.
-async function onDataset(command, value, data, partition, request, archive) {
+async function onDataset(command, value, data, request, archive) {
   if (archive !== undefined && !isModelFile(value)) throw new TypeError('Write the model to a .n4a file with export, and give this file as the model');
-  const members = { dataset: await datasetText(data), partition: optional(partition), ...request };
+  const members = { dataset: await datasetText(data), ...request };
   if (typeof value === 'function' || typeof value?.predict === 'function')
     return onPredictor(typeof value === 'function' ? value : value.predict.bind(value), members);
   if (isModelFile(value) && (archive !== undefined || command === 'robustness')) return onFile(command, members, value, archive);
@@ -39,19 +39,19 @@ async function onDataset(command, value, data, partition, request, archive) {
 /** Intervals or class sets for the predictions of a model, from rows with targets that it never saw. For the
  * model of a `.n4a` file, `archive` is the path of a new file with the calibration, or true to answer its bytes. */
 export async function calibrate(model, data, options) {
-  const { partition, archive, ...how } = check_options(options, ['coverages', 'unit', 'group_by', 'multi_target_policy', 'small_sample_policy', 'training_unit_ids', 'training_ids', 'partition', 'archive']);
+  const { selector, archive, ...how } = check_options(options, ['coverages', 'unit', 'group_by', 'multi_target_policy', 'small_sample_policy', 'training_unit_ids', 'training_ids', 'selector', 'archive']);
   const rows = await asDataset(data);
-  return onDataset('calibrate', model, rows, partition, { options: calibrationOptions(how), repetition: rows.beside.repetition }, archive);
+  return onDataset('calibrate', model, rows, { selector: optional(selector), options: calibrationOptions(how), repetition: rows.beside.repetition }, archive);
 }
 
 /** The same from predictions that you made yourself. `model` and `archive` copy the `.n4a` file of the model with its
  * calibration, as in `calibrate`. */
 export async function calibrate_predictions(y_true, y_pred, sample_ids, options) {
   const o = check_options(options, ['coverages', 'multi_target_policy', 'small_sample_policy', 'unit', 'unit_ids', 'group_by', 'groups', 'classes', 'origin_ids', 'augmented',
-    'training_ids', 'training_unit_ids', 'model', 'archive']);
+    'training_ids', 'training_unit_ids', 'row_identity', 'model', 'archive']);
   if (o.model === undefined ? o.archive !== undefined : !isModelFile(o.model)) throw new TypeError('`model` is the .n4a file of the model, its path or its bytes, and `archive` needs it');
   return onFile('calibrate_predictions', {
-    rows: predictedRows(y_pred, sample_ids, y_true, Boolean(o.classes), o), options: calibrationOptions({ ...o, group_by: o.group_by ?? Object.keys(o.groups ?? {}) }),
+    rows: predictedRows(y_pred, sample_ids, y_true, Boolean(o.classes), o), options: calibrationOptions(o),
   }, o.model, o.archive);
 }
 
@@ -88,39 +88,39 @@ export async function conformal_metrics(prediction, y_true, options) {
 }
 
 // `calibration` is a result of `calibrate`, or its arguments: `{ data, ...options }`.
-async function audited({ mode = 'clean_frozen', partition, slice_by = [], training_ids, calibration }) {
-  const { data, partition: part, ...how } = calibration?.data === undefined ? {} : calibration;
+async function audited({ mode = 'clean_frozen', selector, slice_by = [], training_ids, calibration }) {
+  const { data, selector: part, ...how } = calibration?.data === undefined ? {} : calibration;
   const rows = data && await asDataset(data);
   return {
-    mode: optional(mode), partition: optional(partition), slice_by: list(slice_by), training_ids: some(training_ids),
-    calibration: rows && object({ dataset: rows.record, repetition: rows.beside.repetition, partition: optional(part), options: calibrationOptions(how) }),
+    mode: optional(mode), selector: optional(selector), slice_by: list(slice_by), training_ids: some(training_ids),
+    calibration: rows && object({ dataset: rows.record, repetition: rows.beside.repetition, selector: optional(part), options: calibrationOptions(how) }),
     calibrated: calibration && !data ? textOf(calibration) : undefined,
   };
 }
 
-const AUDIT = ['mode', 'partition', 'slice_by', 'training_ids', 'calibration'];
+const AUDIT = ['mode', 'selector', 'slice_by', 'training_ids', 'calibration'];
 const scenarioList = (scenarios) => (typeof scenarios === 'string' ? scenarios : exactJson([scenarios].flat(), true));
 
 /** The errors of a model on `data`, as it is and after each change of its spectra. `mode` is `clean_frozen`, or
  * one that fits the model again on `training`. */
 export async function robustness(model, data, scenarios = [], options) {
-  const { training, sources, operands, partition, ...how } = check_options(options, [...AUDIT, 'training', 'sources', 'operands']);
-  return onDataset('robustness', model, data, partition, {
-    ...await audited(how), partition: optional(partition), scenarios: scenarioList(scenarios), sources: some(sources), operands: optional(operands),
+  const { training, sources, operands, random_state = 0, ...how } = check_options(options, [...AUDIT, 'training', 'sources', 'operands', 'random_state']);
+  return onDataset('robustness', model, data, {
+    ...await audited(how), random_state: optional(random_state), scenarios: scenarioList(scenarios), sources: some(sources), operands: optional(operands),
     training: training && await datasetText(training),
   });
 }
 
 // The function stays in the caller, including on a page. Core prepares each batch in row order.
-async function onPredictor(predict, { dataset, partition, options, repetition, scenarios, sources, training, operands, ...audit }) {
+async function onPredictor(predict, { dataset, selector, options, repetition, scenarios, sources, training, operands, ...audit }) {
   if (training || operands || audit.mode === '"structural_refit"') throw new TypeError('structural_refit needs a model of a run');
   const held = audit.calibration && tokens(audit.calibration);
   async function one(scenario) {
     const both = held && (!scenario || audit.mode === '"matched_recalibration"');
     const datasets = both ? `[${dataset},${exactJson(held.dataset)}]` : `[${dataset}]`;
-    const parts = [partition ?? 'null'];
-    if (both) parts.push(exactJson(held.partition) ?? 'null');
-    const rows = await call('change_spectra', { datasets, partitions: `[${parts}]`, scenario, sources });
+    const parts = [selector ?? 'null'];
+    if (both) parts.push(exactJson(held.selector) ?? 'null');
+    const rows = await call('change_spectra', { datasets, selectors: `[${parts}]`, scenario, sources, random_state: audit.random_state });
     const results = [];
     for (const { x, sample_ids, groups, metadata, numbered_rows } of rows.datasets) {
       const answer = await predict(x, { sample_ids, groups, metadata: metadata ?? {}, numbered_rows });

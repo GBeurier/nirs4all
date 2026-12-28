@@ -18,6 +18,28 @@ for item = fieldnames(table.functions).'
     if isfield(spec, 'octave'), expected = spec.octave;
     elseif ~isempty(spec.arguments), expected = strjoin(regexprep(spec.arguments, ':.*', ''), ' '); end
     assert(strcmp(actual, expected), name);
+    if any(strcmp(name, {'run', 'dataset', 'explain', 'generate', 'calibrate', 'calibrate_predictions', 'robustness', 'robustness_report', 'retrain', 'expand_recipe', 'generate_variants'}))
+        if any(strcmp(name, {'expand_recipe', 'generate_variants'}))
+            source = fileread(which('nirs4all.internal.expand'));
+        end
+        source = regexprep(source, '\.\.\.\s*', '');
+        options = regexp(source, '(?:options\(|defaults = )struct\((.*?)\)(?:, varargin\)|;)', 'tokens', 'once');
+        pairs = regexp(options{1}, '''(\w+)'',\s*([^,]+)', 'tokens');
+        if strcmp(name, 'expand_recipe')
+            assert(~isempty(strfind(source, 'defaults.changes = false')));
+            pairs{end + 1} = {'changes', 'false'};
+        end
+        args = spec.arguments(numel(strsplit(actual)):end);
+        assert(numel(args) == numel(pairs), name);
+        for k = 1:numel(pairs)
+            key = pairs{k}{1}; value = pairs{k}{2};
+            if any(strcmp(value, {'[]', '{{}}', 'struct()', ''''''})), value = 'null';
+            elseif strcmp(value, '''of the recipe'''), value = 'recipe';
+            else, value = strrep(value, '''', '"'); end
+            if strcmp(name, 'run') && strcmp(key, 'name'), value = '""'; end
+            assert(any(strcmp(regexprep(args, ':\w+=', '='), [key '=' value])), [name '.' key]);
+        end
+    end
 end
 assert(isequal(sort(properties(nirs4all.session())), sort(table.functions.session.fields)));
 step = nirs4all.operator('n4m:preprocessing.scatter.snv');

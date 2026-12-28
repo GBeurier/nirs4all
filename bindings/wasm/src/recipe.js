@@ -36,8 +36,8 @@ export const isRecipe = (value) => !isStep(value) && (typeof value === 'string' 
   || isObject(value) && ['pipeline', 'steps', 'schema', 'dsl', 'candidates', 'bases'].some((name) => name in value));
 
 const expand = async (recipe, whole, options) => {
-  const { seed, sample, start = 0, stop, changes } = check_options(options, ['seed', 'sample', 'start', 'stop', 'changes']);
-  return warned(await call('expand_recipe', { template: await recipeText(recipe), recipe: String(whole), seed: optional(seed), sample: optional(sample),
+  const { random_state, sample, start = 0, stop, changes = false } = check_options(options, ['random_state', 'sample', 'start', 'stop', ...(whole ? ['changes'] : [])]);
+  return warned(await call('expand_recipe', { template: await recipeText(recipe), recipe: String(whole), random_state: optional(random_state), sample: optional(sample),
     start: optional(start), stop: optional(stop), changes: optional(changes) }));
 };
 
@@ -62,6 +62,8 @@ export async function pipeline_columns(recipe, data, options) {
 export const get_keyword_registry = () => call('get_keyword_registry');
 
 /** Combine named lists of choices, preserving array values. */
-export async function generate(choices, { strategy = 'cartesian', constraints, count, seed = 0, max_variants = 10000 } = {}) {
-  return (await call('generate', exactJson({ choices, strategy, constraints, count, seed, max_variants }, true))).variants;
+export async function generate(choices, options) {
+  const { strategy = 'cartesian', constraints, count, random_state = 0, max_variants = 10000 } =
+    check_options(options, ['strategy', 'constraints', 'count', 'random_state', 'max_variants']);
+  return (await call('generate', exactJson({ choices, strategy, constraints, count, random_state, max_variants }, true))).variants;
 }

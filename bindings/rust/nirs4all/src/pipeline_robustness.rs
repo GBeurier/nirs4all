@@ -19,7 +19,7 @@ use crate::n4a::N4aMemoryBudget;
 use crate::n4m_roles::{recipe_step, scalars, uses_axis};
 use crate::native_methods_replay::configure_methods_runtime_for_source;
 use crate::pipeline_uncertainty::{
-    know_units, known_samples, selected, unit_of_scans, Model, Observed, Part, Points,
+    know_units, known_samples, selected, unit_of_scans, Model, Observed, Points,
 };
 use crate::pipeline_workflow::dsl_series::tables;
 use crate::pipeline_workflow::dsl_sources::with_training_bands;
@@ -42,7 +42,7 @@ pub(crate) struct Scenario {
     #[serde(skip_serializing_if = "Option::is_none")]
     operator: Option<Value>,
     #[serde(default)]
-    seed: u32,
+    random_state: Option<u32>,
 }
 
 fn text(error: impl std::fmt::Display) -> String {
@@ -50,7 +50,8 @@ fn text(error: impl std::fmt::Display) -> String {
 }
 
 impl Scenario {
-    fn name(&mut self) {
+    fn complete(&mut self, random_state: u32) {
+        self.random_state.get_or_insert(random_state);
         if self.id.is_empty() {
             self.id = match (&self.kind, &self.operator) {
                 (Some(kind), _) => format!("{kind}:{}", self.severity.unwrap_or_default()),
@@ -121,7 +122,7 @@ impl Scenario {
         }
         let info = roles::method_info(&method).map_err(text)?;
         if info.params.iter().any(|param| param.name == "seed") {
-            let seed = ParamValue::Int(self.seed.into());
+            let seed = ParamValue::Int(self.random_state.unwrap_or_default().into());
             params.set("seed", &seed).map_err(text)?;
         }
         let flat = x.concat();
@@ -218,7 +219,7 @@ pub(crate) enum Mode {
 #[serde(deny_unknown_fields)]
 struct Cohort {
     dataset: Value,
-    partition: Option<Part>,
+    selector: Option<Value>,
     options: ConformalOptions,
     /// The repeated scans that `dataset` declares, see [`unit_of_scans`].
     #[serde(default)]
@@ -231,9 +232,11 @@ struct Cohort {
 struct Audit {
     #[serde(default)]
     mode: Mode,
+    #[serde(default)]
+    random_state: u32,
     /// The labelled rows to predict.
     dataset: Value,
-    partition: Option<Part>,
+    selector: Option<Value>,
     /// Metadata columns: each combination of their values has its own results.
     #[serde(default)]
     slice_by: Vec<String>,
@@ -250,7 +253,9 @@ type Predicted = (Points, Value);
 
 impl Audit {
     fn check(&self, scenarios: &mut [Scenario]) -> Result<(), String> {
-        scenarios.iter_mut().for_each(Scenario::name);
+        for scenario in &mut *scenarios {
+            scenario.complete(self.random_state);
+        }
         let mut ids = BTreeSet::new();
         if let Some(twice) = scenarios.iter().find(|scenario| !ids.insert(&scenario.id)) {
             return Err(format!(
@@ -282,7 +287,7 @@ impl Audit {
         let mut options = cohort.options.clone();
         unit_of_scans(&mut options, &record, &cohort.repetition);
         options.training_ids = points.named_training(options.training_ids.as_ref());
-        let part = cohort.partition.as_ref();
+        let part = cohort.selector.as_ref();
         let rows = points.rows(&record, part, &mut options, &[])?.rows;
         if let Some(known) = known {
             know_units(&mut options, &record, known);
@@ -301,7 +306,7 @@ impl Audit {
         shifted: bool,
     ) -> Result<Value, String> {
         let mut options = calibration.map_or_else(no_intervals, |c| c.options.clone());
-        let part = self.partition.as_ref();
+        let part = self.selector.as_ref();
         let seen = points.rows(record, part, &mut options, &self.slice_by)?;
         let every = (0..seen.rows.sample_ids.len()).collect::<Vec<_>>();
         let targets = points.targets(record);
@@ -520,8 +525,8 @@ pub fn robustness(
         *dataset = read.0;
         warnings.extend(read.1);
     }
-    let evaluation = audit.partition.take();
-    let calibration_part = audit.calibration.as_mut().and_then(|c| c.partition.take());
+    let evaluation = audit.selector.take();
+    let calibration_part = audit.calibration.as_mut().and_then(|c| c.selector.take());
     let predict = |opened: &mut Model, dataset: (usize, &Value), step: &str| {
         let part = if dataset.0 == 0 {
             evaluation.as_ref()
@@ -686,7 +691,9 @@ pub fn change_spectra(request: &str, library: &Path) -> Result<Value, String> {
     struct Request {
         datasets: Vec<Value>,
         scenario: Option<Scenario>,
-        partitions: Option<Vec<Option<Part>>>,
+        #[serde(default)]
+        random_state: u32,
+        selectors: Option<Vec<Option<Value>>>,
         sources: Option<Vec<String>>,
         /// Each dataset as a JSON text, for a language whose values do not keep every record.
         #[serde(default)]
@@ -696,14 +703,14 @@ pub fn change_spectra(request: &str, library: &Path) -> Result<Value, String> {
     let datasets = request.datasets.iter().collect::<Vec<_>>();
     let changed = match request.scenario.as_mut() {
         Some(scenario) => {
-            scenario.name();
+            scenario.complete(request.random_state);
             scenario.apply(&datasets, request.sources.as_deref())?
         }
         None => request.datasets,
     };
-    if let Some(parts) = request.partitions {
+    if let Some(parts) = request.selectors {
         if changed.len() != parts.len() {
-            return Err("give a partition or null for each dataset".into());
+            return Err("give a selector or null for each dataset".into());
         }
         let rows = changed.iter().zip(parts).map(|(record, part)| {
             let selected = selected(record, part.as_ref())?;

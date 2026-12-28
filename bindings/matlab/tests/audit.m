@@ -4,7 +4,7 @@ X = [(0:9).' (1:10).']; ids = arrayfun(@(i) sprintf('row%d', i), 0:9, 'UniformOu
 groups = repelem({'a','b','c','d','e'}, 2);
 data = nirs4all.dataset(X, X, 'sample_ids', ids, 'groups', groups, 'metadata', struct('leaf', {groups}), ...
     'repetition', 'leaf', 'partition', struct('train', 1:2, 'test', 3:10));
-how = {'partition', 'test', 'training_ids', {'row2'}};
+how = {'selector', struct('partition', 'test', 'leaf', {groups(3:end)}), 'training_ids', {'row2'}};
 made = nirs4all.calibrate(@selected, data, 'coverages', 0.6, how{:});
 assert(strcmp(made.guarantee, 'invalidated') && numel(made.calibrators) == 2);
 assert(numel(made.unit_ids) == 4);
@@ -18,7 +18,7 @@ assert(report.reference.metrics.metrics.accuracy == 1);
 held = nirs4all.dataset(X, X(:, 1) + 0.25, 'sample_ids', ids, 'partition', struct('train', 1:2, 'test', 3:10));
 fresh = nirs4all.dataset(X, X(:, 1) + 0.25, 'sample_ids', strcat('new', ids));
 report = nirs4all.robustness(@(x) x(:, 1), fresh, {struct('kind', 'spectral_offset', 'severity', 1)}, ...
-    'mode', 'matched_recalibration', 'training_ids', {'row0'}, 'calibration', struct('data', held, 'partition', 'test', 'coverages', 0.8));
+    'mode', 'matched_recalibration', 'training_ids', {'row0'}, 'calibration', struct('data', held, 'selector', struct('partition', 'test'), 'coverages', 0.8));
 assert(report.reference.conformal.results.row_metrics.mean_width == 0.5);
 assert(report.scenarios.conformal.results.row_metrics.mean_width == 1.5);
 assert(strcmp(report.scenarios.conformal.guarantee, 'active'));

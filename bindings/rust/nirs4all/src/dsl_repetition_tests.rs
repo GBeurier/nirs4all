@@ -483,3 +483,37 @@ fn the_rows_without_a_sample_name_stay_in_one_part_of_each_fold() {
     data["dataset"]["groups"] = json!({"dtype": "<U2", "shape": [12], "values": groups});
     assert!(told(&fit(&data)).contains("the groups of the dataset decide"));
 }
+
+#[test]
+fn retraining_keeps_the_scores_by_sample() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut request = json!({"dataset": scanned(3), "repetition": "leaf",
+        "aggregate": {"column":"leaf", "method":"median"},
+        "pipeline":{"schema":"dag-ml.pipeline-dsl.v1", "dsl":[ridge()]}});
+    let run = crate::pipeline_workflow::run(&request, "", &library(), "by-leaf").unwrap();
+    request.as_object_mut().unwrap().remove("pipeline");
+    request["model"] = run.clone();
+    let again = crate::pipeline_workflow::retrain(request, &library(), "by-leaf").unwrap();
+    let rows = &again["results"]["predictions"];
+    check_scores_by_leaf(rows.as_array().unwrap(), 0);
+    assert_eq!(rows, &run["results"]["predictions"]);
+}
+
+#[test]
+fn audit_selects_measured_rows_by_metadata_and_name() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = scanned(3);
+    let ids = &data["dataset"]["sample_ids"];
+    let request =
+        json!({"datasets":[data], "selectors":[{"leaf":row(0), "sample":[ids[0],ids[1],ids[12]]}]});
+    let answer =
+        crate::pipeline_robustness::change_spectra(&request.to_string(), &library()).unwrap();
+    assert_eq!(
+        answer["datasets"][0]["sample_ids"],
+        json!([ids[0], ids[12]])
+    );
+}

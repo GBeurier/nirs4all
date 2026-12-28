@@ -14,7 +14,7 @@ recipe:
     schema: dag-ml.pipeline-dsl.v1
     dsl:
       - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}}
-  scenarios: [{kind: spectral_noise, severity: 0.15, seed: 37}]
+  scenarios: [{kind: spectral_noise, severity: 0.15, random_state: 37}]
   mode: clean_frozen
   slice_by: []
 expect:

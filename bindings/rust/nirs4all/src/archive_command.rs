@@ -835,12 +835,21 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         #[serde(deny_unknown_fields)]
         struct Request {
             recipe: Value,
-            seed: Option<u64>,
+            random_state: Option<u64>,
             sample: Option<usize>,
+            #[serde(default)]
+            start: usize,
+            stop: Option<usize>,
         }
         let input: Request =
             serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
-        let variants = crate::generate_variants(input.recipe, input.seed, input.sample)?;
+        let variants = crate::generate_variants(
+            input.recipe,
+            input.random_state,
+            input.sample,
+            input.start,
+            input.stop,
+        )?;
         return emit_json(values, &json!(variants));
     }
     if command == "expand_recipe" {
@@ -953,10 +962,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     if command == "results" {
         let input = read_json_transport(Path::new(required(values, "input")?))?;
         let input: Value = serde_json::from_str(&input)?;
-        let rows = match input.get("model") {
-            Some(run) => crate::read_run::read_run(run, &input["request"])?,
-            None => crate::results_read::read_results(&input["results"], &input["request"])?,
-        };
+        let rows = crate::read_run::results(input)?;
         return emit_json(values, &json!({"rows": rows}));
     }
     if let ("load_model", Some(path)) = (command, values.get("archive")) {

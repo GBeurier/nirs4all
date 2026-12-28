@@ -13,10 +13,10 @@ class GenerationTest(unittest.TestCase):
         choices = {"shape": [[2, 3], [4, 5]], "selection": ["one", "two"]}
         constraints = {"exclude": [[{"dimension": "shape", "label": "choice:1"},
                                     {"dimension": "selection", "label": "choice:1"}]]}
-        all_variants = generate(choices, constraints=constraints, seed=17)
+        all_variants = generate(choices, constraints=constraints, random_state=17)
         self.assertEqual(len(all_variants), 3)
-        sampled = generate(choices, strategy="random", count=2, constraints=constraints, seed=17)
-        self.assertEqual(sampled, generate(choices, strategy="random", count=2, constraints=constraints, seed=17))
+        sampled = generate(choices, strategy="random", count=2, constraints=constraints, random_state=17)
+        self.assertEqual(sampled, generate(choices, strategy="random", count=2, constraints=constraints, random_state=17))
         self.assertTrue(all(variant in all_variants for variant in sampled))
         self.assertEqual(len({variant["variant_id"] for variant in sampled}), 2)
         with self.assertRaises(RuntimeError):

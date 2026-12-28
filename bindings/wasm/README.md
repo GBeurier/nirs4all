@@ -182,15 +182,15 @@ const { attributions } = await explain(model, X.slice(0, 3));
 ```
 
 Both `calibrate` and `robustness` also accept a function or an object with a `predict` method.
-It runs in the caller, in Node.js or on a page. Core selects the partition before each call.
+It runs in the caller, in Node.js or on a page. Core selects the rows before each call, using the same selector as `rows`.
 For example, a fitted model can use the rows of one partition and check for training samples.
 
 ```js
 const data = { ...fresh, partition: 'test' };
 const estimate = (X, { sample_ids, groups, metadata, numbered_rows }) => X.map(([a, b, c]) => 2 * a - c);
-const options = { partition: 'test', training_ids: ['leaf1', 'leaf2'] };
+const options = { selector: { partition: 'test' }, training_ids: ['leaf1', 'leaf2'] };
 const made = await calibrate(estimate, data, options);
-const measured = await robustness(estimate, data, [{ kind: 'spectral_noise', severity: 0.05, seed: 7 }], options);
+const measured = await robustness(estimate, data, [{ kind: 'spectral_noise', severity: 0.05, random_state: 7 }], options);
 ```
 
 Return one number per row, a matrix with one column per target, or

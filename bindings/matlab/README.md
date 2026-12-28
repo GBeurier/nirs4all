@@ -175,6 +175,7 @@ For example, given spectra `X`, targets `y`, sample names `ids` and a recipe, se
 
 ```matlab
 data = nirs4all.dataset(X, y, 'sample_ids', ids);
+% Use the same selector in calibrate and robustness with the option 'selector'.
 selected = nirs4all.rows(data, struct('partition', 'train'), false);
 result = nirs4all.run(recipe, data, 'random_state', 7);
 disp(result.run_id);

@@ -90,11 +90,11 @@ class Predictions:
         """A copy makes its own reader."""
         return {name: value for name, value in self.__dict__.items() if name != "_reader"}
 
-    def _answers(self, name: str, **request: Any) -> list[Any]:
+    def _answers(self, name: str, **request: Any) -> Any:
         request = {"name": name, **request}
         if self._cli is None:
-            return list(json.loads(self._reader.read(json.dumps(request))))
-        return list(_invoke(self._cli, "results", {"results": self._results, "request": request})["rows"])
+            return json.loads(self._reader.read(json.dumps(request)))
+        return _invoke(self._cli, "results", {"results": self._results, "request": request})["rows"]
 
     def _ask(self, name: str, **request: Any) -> list[dict[str, Any]]:
         return [self._row(row) for row in self._answers(name, **request)]
@@ -107,7 +107,7 @@ class Predictions:
     def best(self, metric: str | None = None, **filters: str) -> dict[str, dict[str, Any] | None]:
         """`final`, the refitted model that cross-validation selected, and `cv`, the best
         model in cross-validation. The test scores take no part."""
-        return {scope: row and self._row(row) for scope, row in self._answers("best", metric=metric, filters=filters)[0].items()}
+        return {scope: row and self._row(row) for scope, row in self._answers("best", metric=metric, filters=filters).items()}
 
     def filter_predictions(self, *, load_arrays: bool = True, **filters: str) -> list[dict[str, Any]]:
         """Rows that have every given value.
@@ -158,7 +158,7 @@ class Predictions:
             partition=rank_partition,
             scope=score_scope,
             ascending=ascending,
-            group_by=[group_by] if isinstance(group_by, str) else list(group_by or ()),
+            group_by=group_by or (),
             stack_inputs=stack_inputs,
             aggregated=aggregated,
             aggregate=_by_sample(by_repetition, repetition_method, repetition_exclude_outliers),
@@ -212,16 +212,15 @@ class Predictions:
         them predict: `rank_score_common` is then the mean on these rows, as in `top`. Scores of folds rank before
         those of the declared validation rows, and a group with both ranks by its folds.
         """
-        by = [by] if isinstance(by, str) else list(by)
-        return self._answers("summary", by=by, metrics=[metrics] if isinstance(metrics, str) else list(metrics), partition=partition, scope=score_scope, filters=filters)
+        return self._answers("summary", by=by, metrics=metrics, partition=partition, scope=score_scope, filters=filters)
 
     def notes(self) -> dict[str, list[str]]:
         """`warnings`, and in `notices` what Core set and what limits the ranking of `best`."""
-        return dict(self._answers("notes")[0])
+        return dict(self._answers("notes"))
 
     def validate(self) -> dict[str, Any]:
         """See `RunResult.validate`."""
-        return dict(self._answers("validate")[0])
+        return dict(self._answers("validate"))
 
     @property
     def num_predictions(self) -> int:
@@ -309,7 +308,7 @@ class RunResult:
 
     @cached_property
     def _best(self) -> dict[str, Any]:
-        answer = self.predictions._answers("best", with_scope=True)[0]
+        answer = self.predictions._answers("best", with_scope=True)
         scope = answer.pop("scope")
         rows = {key: row and self.predictions._row(row) for key, row in answer.items()}
         return {**rows, "selected": rows[scope]}

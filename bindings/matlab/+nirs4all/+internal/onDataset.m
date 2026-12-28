@@ -1,4 +1,4 @@
-function answer = onDataset(command, model, data, partition, pairs, destination)
+function answer = onDataset(command, model, data, selector, pairs, destination)
 %ONDATASET Ask Core about the model of a run, or about its .n4a file, on a dataset with targets.
 stored = nirs4all.internal.isPath(model); known = '';
 if ~isempty(destination) && ~stored
@@ -6,7 +6,7 @@ if ~isempty(destination) && ~stored
 end
 flags = nirs4all.internal.ask('audit'); flags.destination = nirs4all.internal.fullPath(destination);
 if isa(model, 'function_handle')
-    answer = onFunction(model, nirs4all.internal.datasetText(data), partition, pairs);
+    answer = onFunction(model, nirs4all.internal.datasetText(data), selector, pairs);
     return
 elseif stored
     flags.archive = nirs4all.internal.fullPath(model);
@@ -19,20 +19,20 @@ else
     end
 end
 answer = nirs4all.internal.warn(nirs4all.internal.call(command, flags, nirs4all.internal.object('model', known, 'dataset', nirs4all.internal.datasetText(data), ...
-    'partition', nirs4all.internal.optional(partition, @jsonencode), pairs{:})));
+    'selector', nirs4all.internal.optional(selector, @nirs4all.internal.toJSON), pairs{:})));
 end
 
 % Keep the function in the caller. Core supplies the selected rows of each prediction.
-function answer = onFunction(model, data, partition, pairs)
+function answer = onFunction(model, data, selector, pairs)
 o = struct(pairs{:}); make = @nirs4all.internal.object; member = @nirs4all.internal.member;
-records = {data}; parts = {partition}; sources = ''; matched = false;
+records = {data}; parts = {selector}; sources = ''; random_state = ''; matched = false;
 if ~isfield(o, 'options')
     if ~isempty(o.training) || ~isempty(o.operands) || strcmp(o.mode, '"structural_refit"')
         error('nirs4all:Argument', 'structural_refit needs a model of a run');
     end
-    sources = o.sources; matched = strcmp(o.mode, '"matched_recalibration"');
+    sources = o.sources; random_state = o.random_state; matched = strcmp(o.mode, '"matched_recalibration"');
     if ~isempty(o.calibration)
-        records{2} = member(o.calibration, 'dataset'); chosen = member(o.calibration, 'partition');
+        records{2} = member(o.calibration, 'dataset'); chosen = member(o.calibration, 'selector');
         if isempty(chosen), parts{2} = ''; else, parts{2} = jsondecode(chosen); end
     end
 end
@@ -42,15 +42,15 @@ if isfield(o, 'options')
     answer = nirs4all.internal.call('calibrate', nirs4all.internal.ask('audit'), make('dataset', data, 'points', reference, pairs{:}));
 else
     cases = cellfun(@one, nirs4all.internal.parts(o.scenarios), 'UniformOutput', false);
-    answer = nirs4all.internal.call('robustness_report', flags, make('dataset', data, 'mode', o.mode, 'slice_by', o.slice_by, ...
+    answer = nirs4all.internal.call('robustness_report', flags, make('dataset', data, 'mode', o.mode, 'random_state', random_state, 'slice_by', o.slice_by, ...
         'training_ids', o.training_ids, 'calibration', o.calibration, 'calibrated', o.calibrated, 'reference', reference, 'scenarios', ['[' strjoin(cases, ',') ']']));
 end
 answer = nirs4all.internal.warn(answer);
 
     function text = one(scenario)
         count = 1 + (numel(records) == 2 && (isempty(scenario) || matched));
-        given = make('datasets', ['[' strjoin(records(1:count), ',') ']'], 'partitions', nirs4all.internal.list(parts(1:count)), ...
-            'scenario', scenario, 'sources', sources);
+        given = make('datasets', ['[' strjoin(records(1:count), ',') ']'], 'selectors', nirs4all.internal.list(parts(1:count)), ...
+            'scenario', scenario, 'sources', sources, 'random_state', random_state);
         result = nirs4all.internal.call('change_spectra', flags, given);
         rows = nirs4all.internal.cells(result.datasets);
         text = points(model, rows{1});

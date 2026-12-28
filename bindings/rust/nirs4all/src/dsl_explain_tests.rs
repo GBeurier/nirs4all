@@ -371,7 +371,7 @@ fn a_wrong_option_says_what_to_change() {
         (json!({"n_background": 0}), "n_background"),
         (json!({"group_width": 0}), "starts at 1"),
         (json!({"group_ranges": []}), "is empty"),
-        (json!({"seed": 1_u64 << 53}), "2^53"),
+        (json!({"random_state": 1_u64 << 53}), "2^53"),
         (
             json!({"method": "kernel", "n_permutations": 4}),
             "n_coalitions",
@@ -492,7 +492,7 @@ fn the_answer_names_the_model_and_ranks_the_columns() {
     let shares: Vec<f64> = read(&summary["shares"]);
     assert!((shares.iter().sum::<f64>() - 1.).abs() < 1e-12);
     assert_eq!(summary["base_value"], answer["expected_value"][0][0]);
-    let predicted = crate::pipeline_workflow::predict_pipeline(
+    let predicted = crate::pipeline_workflow::predict(
         &json!({"model":model,"dataset":data}),
         &library(),
         "predict",
