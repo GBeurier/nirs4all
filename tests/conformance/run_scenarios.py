@@ -454,6 +454,8 @@ def observe(plan: dict, work: Path) -> dict:
         host = _sklearn_host.SklearnHost() if plan["id"].startswith("host.sklearn.") else None
         workspace = work / f"{HOST}.workspace" if "workspace" in plan["operations"] else None
         recipe = plan["recipe"]
+        if "preview" in plan["operations"]:
+            observation["replay"] = nirs4all.chart("folds", dataset=json.loads(data_text), pipeline=recipe).description
         if plan["id"] == "native.stack.choice":
             from n4m.roles import Ridge
 

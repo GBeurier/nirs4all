@@ -200,6 +200,7 @@ def chart(
 
     Charts of a ``dataset``: ``spectra``, ``spectral_distribution``, ``folds``, ``targets`` and ``exclusion_chart``. With the ``result``
     of a run too, ``spectral_distribution`` shows each fold and ``exclusion_chart`` the rows that the run removed.
+    Give ``folds`` a ``pipeline`` and optionally ``random_state`` to see the run’s folds before fitting a model.
     ``augment_chart`` and ``augment_details_chart`` are steps of a recipe only. ``preprocessing_planes``,
     ``preprocessing_measures`` and ``dataset_distances`` show the answer of ``nirs4all.compare_preprocessings``.
 
@@ -224,17 +225,31 @@ def chart(
         >>> chart("score_heatmap", result, x="model", y="steps").figure()
     """
     from nirs4all_core._charts import chart as core_chart
+    from nirs4all_io import DataProvider, Dataset, MultimodalDataset
 
-    from nirs4all.api.core_run import in_text, item_of
+    from nirs4all.api.core_run import _as_written, _named_columns, _with_steps, in_text, item_of, methods_library
     from nirs4all.api.results import ExplainResult
     from nirs4all.data.dataset import SpectroDataset
 
     if isinstance(result, ExplainResult):
         result = result.explanation
 
-    if isinstance(dataset, SpectroDataset):
+    preview = options.get("pipeline") is not None
+    if preview:
+        from nirs4all.hosts import PythonHost
+
+        if isinstance(dataset, DataProvider):
+            dataset = dataset.materialize()
+        pipeline = _as_written(options["pipeline"], named=False)
+        if isinstance(dataset, MultimodalDataset):
+            pipeline = _with_steps(pipeline, lambda steps: _named_columns(steps, [dataset]))
+        options["pipeline"] = pipeline
+        options["host"] = PythonHost()
+        options.setdefault("methods_library_path", methods_library())
+    record = isinstance(dataset, Dataset) or isinstance(dataset, dict) and "dataset" in dataset
+    if isinstance(dataset, SpectroDataset) or preview and dataset is not None and not record:
         item = item_of(dataset)
-        dataset = {"dataset": in_text(item["dataset"]), "folds": item.get("folds")}
+        dataset = {**item, "dataset": in_text(item["dataset"])}
     description = core_chart(
         name, result, dataset, renderer=renderer, by_repetition=by_repetition,
         repetition_method=repetition_method, repetition_exclude_outliers=repetition_exclude_outliers, **options,
