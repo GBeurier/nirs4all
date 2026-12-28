@@ -184,7 +184,7 @@ function namedValues(info, params) {
   return Object.fromEntries(params.filter(([name, value]) => !byDefault(name, value)));
 }
 
-// The synchronous callback handles Methods objects only. Core owns the task,
+// The callback handles Methods and the JavaScript operators of this command. Core owns the task,
 // selected rows, projection and state lifetime. DAG owns every phase and fold.
 export function bindOperations(methods, native, options, inspectState) {
   const manifest = methods.manifest(),
@@ -205,6 +205,7 @@ export function bindOperations(methods, native, options, inspectState) {
     }
   };
   const ops = {
+    javascript: options.javascript,
     abi: () => methods.abiVersion().slice(0, 2).join('.'),
     version: () =>
       JSON.stringify({

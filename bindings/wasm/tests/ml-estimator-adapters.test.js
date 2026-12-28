@@ -240,3 +240,35 @@ test('scikitjs async controller awaits fit, prediction, and model restoration', 
   assert.deepEqual(await restored.predict(future), expected);
   await assert.rejects(restored.predict({ sample_ids: ['wrong'], X: [[1]] }), /feature count/);
 });
+
+const methods = await import('@nirs4all/methods').catch(() => null);
+test('page recipes reproduce the ml.js adapters on new samples after a saved model', { skip: !methods }, async () => {
+  const n4a = await import('nirs4all');
+  const ml = await load_ml_js(), labels = y.map((value) => Number(value > 11));
+  const forest = { nEstimators: 7, seed: 19, noOOB: true }, future = [[-1, 0], [13, 1]];
+  const cases = [
+    ['ml-random-forest#RandomForestRegression', 'RandomForestRegressor', y, forest],
+    ['ml-random-forest#RandomForestClassifier', 'RandomForestClassifier', labels, forest],
+    ['ml-cart#DecisionTreeRegression', 'DecisionTreeRegressor', y, { minNumSamples: 1 }],
+    ['ml-cart#DecisionTreeClassifier', 'DecisionTreeClassifier', labels, {}],
+    ['ml-knn', 'KNeighborsClassifier', labels, { k: 3 }],
+  ];
+  n4a.use_wasm({ methods });
+  try {
+    for (const [name, estimator_name, target, params] of cases) {
+      const expected = create_ml_js_estimator({ ml, estimator_name, params }).fit(X, target);
+      const step = { model: n4a.operator(name, params) };
+      if (name === 'ml-knn') step.allow_training_rows_in_artifact = true;
+      const task_type = target === y ? 'regression' : 'classification';
+      const run = await n4a.run([{ split: 'kfold', params: { n_splits: 3 } }, step], { X, y: target, task_type }, { random_state: 42 });
+      const saved = await n4a.load_model(structuredClone(await n4a.export(run)));
+      const found = await n4a.predict(saved, future);
+      assert.deepEqual(found.raw_values.flat(), expected.predict(future), name);
+      if (estimator_name === 'RandomForestClassifier') assert.deepEqual(found.y_proba, expected.predict_proba(future, [0, 1]));
+    }
+    const pca = create_ml_js_pca({ ml }).fit(X);
+    const tree = create_ml_js_estimator({ ml, estimator_name: 'DecisionTreeRegressor' }).fit(pca.transform(X), y);
+    const run = await n4a.run([n4a.operator('ml-pca#PCA'), { model: n4a.operator('ml-cart#DecisionTreeRegression') }], { X, y }, { random_state: 42 });
+    assert.deepEqual((await n4a.predict(await n4a.export(run), future)).y_pred, tree.predict(pca.transform(future)));
+  } finally { n4a.use_wasm(false); }
+});

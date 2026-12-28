@@ -21,6 +21,7 @@ export interface ControllerFunctions<State = any> {
   split?(x: Rows, y: Rows | null, params: any, info: RowInfo): Later<readonly { train: number[]; validation: number[] }[]>;
   keep?(state: State, x: Rows, y: Rows | null, info: RowInfo): Later<ArrayLike<boolean>>;
   metadata_only?: boolean;
+  retains_training_rows?: boolean;
   task?: 'regression' | 'classification' | readonly ('regression' | 'classification')[];
   multi_output?: boolean;
   weights?: boolean;

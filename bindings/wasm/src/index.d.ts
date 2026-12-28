@@ -183,7 +183,7 @@ export function prepare_r_runtime(lock: unknown, destination: string, bundle: st
 export function bind_training_runtimes(training_request: string, request: unknown): Promise<Answer>;
 export function restore_runtimes(workspace: string, request: unknown, destination: string): Promise<Answer>;
 /** Use Core and Methods compiled to WebAssembly also in Node.js, as a page does. */
-export function use_wasm(settings?: false | { methods?: unknown; on_training_augmentation?: (receipt: Answer) => void }): void;
+export function use_wasm(settings?: false | { methods?: unknown; operators?: Record<string, ControllerFunctions | Function>; on_training_augmentation?: (receipt: Answer) => void }): void;
 
 export interface Upstream {
   key: 'dag_ml' | 'dag_ml_data' | 'formats' | 'io' | 'datasets' | 'methods';

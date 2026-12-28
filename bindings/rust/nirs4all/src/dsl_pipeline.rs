@@ -1178,6 +1178,19 @@ fn splits_spectra(recipe: &DslTrainingRecipe, manifest: &N4mManifest) -> Result<
     }))
 }
 
+/// Only a search over a whole step can introduce another operator.
+pub(crate) fn operator_choices<'a>(
+    dsl: &'a Value,
+    space: Option<&'a mut Value>,
+) -> impl Iterator<Item = &'a mut Value> {
+    let steps = dag_ml_core::DslStepNames::of(dsl);
+    space
+        .and_then(Value::as_object_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(move |(name, choices)| steps.is_step(name).then_some(choices))
+}
+
 /// Name the language and write the step of each operator of a recipe, and give those of the
 /// hosts.
 fn read_operators(
@@ -1194,12 +1207,8 @@ fn read_operators(
         return Ok(hosted);
     };
     bind(dsl)?;
-    // The name of a step alone has operators as choices, and a parameter has values.
     let written = dsl.clone();
-    let steps = dag_ml_core::DslStepNames::of(&written);
-    let space = pipeline.pointer_mut("/tuning/space");
-    let space = space.and_then(Value::as_object_mut).into_iter().flatten();
-    for (_, choices) in space.filter(|(name, _)| steps.is_step(name)) {
+    for choices in operator_choices(&written, pipeline.pointer_mut("/tuning/space")) {
         bind(choices)?;
     }
     let roles = |reference: &str| {
