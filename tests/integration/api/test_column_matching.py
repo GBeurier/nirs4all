@@ -50,9 +50,9 @@ def table(form, x, y, bands, targets, folder):
 
 # Columns as read in each table and the places to read from the new table.
 CASES = [
-    ("csv", "bare", ["1", "0"], ["y1", "y0"], None, None, [0, 1]),
-    ("dataset", "default", ["1", "0"], ["y1", "y0"], None, None, [0, 1]),
-    ("integer", "list", ["1", "0"], ["1", "0"], None, None, [0, 1]),
+    ("csv", "bare", ["b", "a"], ["d", "c"], None, None, [0, 1]),
+    ("dataset", "default", ["b", "a"], ["d", "c"], None, None, [0, 1]),
+    ("integer", "list", ["2", "1"], ["2", "1"], None, None, [0, 1]),
     ("bare", "csv", None, None, ["1", "0"], ["y1", "y0"], [1, 0]),
     ("numpy", "integer", None, None, ["1", "0"], ["1", "0"], [1, 0]),
     ("default", "mapping", None, None, ["2", "1"], ["2", "1"], [0, 1]),
@@ -61,7 +61,7 @@ CASES = [
     ("frame", "dataset", ["1", "0"], ["y1", "y0"], ["0", "1"], ["y0", "y1"], [1, 0]),
     ("xlsx", "parquet", ["1", "2"], ["a", "b"], ["2", "1"], ["b", "a"], [1, 0]),
     ("parquet", "xlsx", ["a", "b"], ["low", "high"], ["b", "a"], ["high", "low"], [1, 0]),
-    ("frame", "numpy", ["1", "0"], ["y1", "y0"], None, None, [0, 1]),
+    ("frame", "numpy", ["0", "1"], ["y0", "y1"], None, None, [0, 1]),
 ]
 
 
@@ -101,6 +101,19 @@ def test_matching(tmp_path, old, new, bands, targets, more, labels, order):
     data.add_targets(pd.DataFrame(y[:, order], columns=labels))
     np.testing.assert_array_equal(data.x()[-len(x):], x)
     np.testing.assert_array_equal(data.y()[-len(y):], y)
+
+
+@pytest.mark.parametrize("new", ["bare", "default", "list", "numpy"])
+def test_columns_counted_in_another_order(tmp_path, new):
+    """`df[[1, 0]]` for the training and `df` for the test: the new columns have only their numbers, or nothing."""
+    bands, targets = pd.DataFrame(X[:, ::-1], columns=[1, 0]), pd.DataFrame(Y[:, ::-1], columns=["y1", "y0"])
+    held = table(new, X, Y, None, None, tmp_path)
+    for train, names in [((bands, Y), "1, 0"), ((X, targets), "y1, y0")]:
+        with pytest.raises(ValueError, match=f"first columns are named {names}"):
+            n.run([KFold(2), Ridge()], train, test_data=held, **QUIET)
+        run = n.run([KFold(2), Ridge()], train, **QUIET)
+        with pytest.raises(ValueError, match=f"first columns are named {names}"):
+            n.calibrate(run, held, coverages=.5)
 
 
 @pytest.mark.parametrize("labels", [["1", "2"], ["0", "other"], ["other", "names"], ["0"]])
@@ -161,7 +174,7 @@ def test_tuning_requires_numbers():
 @pytest.mark.parametrize("names,labels,order", [
     (["b", "a"], ["a", "b"], [1, 0]),
     (None, ["1", "0"], [1, 0]),
-    (["1", "0"], None, [0, 1]),
+    (["b", "a"], None, [0, 1]),
 ])
 def test_explain_and_predict_with_ids(names, labels, order):
     run = n.run([KFold(2), Ridge()], (pd.DataFrame(X, columns=names), I), **QUIET)
@@ -179,7 +192,7 @@ def test_explain_and_predict_with_ids(names, labels, order):
 @pytest.mark.parametrize("cuts,names,masks", [
     ({"low": [11], "high": [189]}, ["high", "low"], ["low", "high"]),
     ([[11], [189]], ["y1", "y0"], ["y0", "y1"]),
-    ({"y1": [189], "y0": [11]}, None, ["y0", "y1"]),
+    ({"high": [189], "low": [11]}, None, ["low", "high"]),
 ])
 def test_scoring_cuts_and_masks(cuts, names, masks):
     from nirs4all_core import scoring_targets
@@ -259,7 +272,8 @@ def test_reader_pairs(tmp_path, old_names, new_names, both, new_only):
     for (old, wanted), (new, given) in product(readers(X, Y, old_names), incoming):
         order = both if wanted else new_only
         if not given:
-            order = [0, 1] if width == 2 else None
+            # Columns without names have no order when the first ones are counted in another one.
+            order = [0, 1] if width == 2 and wanted != ["1", "0"] else None
         if order is None:
             with pytest.raises(ValueError):
                 n.training_columns(old, new)
@@ -272,7 +286,7 @@ def test_reader_pairs(tmp_path, old_names, new_names, both, new_only):
         cuts = dict(zip(wanted, points, strict=True)) if wanted else points
         values = pd.DataFrame(new["dataset"]["y"]["values"], columns=given)
         if order is None:
-            with pytest.raises(ValueError, match="target"):
+            with pytest.raises(ValueError, match="target|first columns"):
                 scoring_targets(values, cuts)
             continue
         measured = scoring_targets(values, cuts)["values"]
