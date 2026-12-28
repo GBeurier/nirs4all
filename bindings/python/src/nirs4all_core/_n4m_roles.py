@@ -8,8 +8,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from ._native import N4M_ROLE_PREFIX, N4M_TRAINED_PIPELINE_SCHEMA
-
 
 def _roles():
     try:

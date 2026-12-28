@@ -44,9 +44,8 @@ from ._n4a import (
     write_n4a_container,
     write_n4a_file,
 )
+from ._native import N4M_ROLE_PREFIX, N4M_TRAINED_PIPELINE_SCHEMA
 from ._n4m_roles import (
-    N4M_ROLE_PREFIX,
-    N4M_TRAINED_PIPELINE_SCHEMA,
     N4mRolePipeline,
     n4m_role_capabilities,
 )
