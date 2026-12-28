@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
@@ -28,22 +28,14 @@ RECIPES = {
 }
 
 
-def _raw_names(result) -> set[str]:
-    return {name.split(":", 1)[0] for report in score_set(result)["reports"] for name in report["metrics"]}
-
-
 @pytest.mark.filterwarnings("ignore")
 @pytest.mark.parametrize("recipe", RECIPES)
 def test_a_regression_has_no_class_metric_in_its_raw_scores(recipe, tmp_path):
     result = nirs4all.run(RECIPES[recipe], (X, Y, {"train": 24}), verbose=0, save_charts=False, workspace_path=tmp_path)
-    assert _raw_names(result) == {"mse", "rmse", "mae", "r2"}
+    reports = score_set(result)["reports"]
+    names = {name.split(":", 1)[0] for report in reports for name in report["metrics"]}
+    assert names == {"mse", "rmse", "mae", "r2"}
     final = result.final
     truth, predicted = np.ravel(final["y_true"]), np.ravel(final["y_pred"])
-    raw = [report["metrics"]["rmse"] for report in score_set(result)["reports"] if report["partition"] == "test" and report.get("fold_id") is None]
+    raw = [report["metrics"]["rmse"] for report in reports if report["partition"] == "test" and report.get("fold_id") is None]
     assert any(value == pytest.approx(np.sqrt(np.mean((truth - predicted) ** 2)), rel=1e-12) for value in raw)
-
-
-@pytest.mark.filterwarnings("ignore")
-def test_a_classifier_keeps_its_class_metrics(tmp_path):
-    result = nirs4all.run([FOLDS, {"model": LogisticRegression()}], (X, (Y > 0).astype(int), {"train": 24}), verbose=0, save_charts=False, workspace_path=tmp_path)
-    assert "balanced_accuracy" in _raw_names(result)

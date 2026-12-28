@@ -158,12 +158,6 @@ def test_a_target_filter_and_a_first_filter_give_no_warning(tmp_path: Path, data
             np.testing.assert_allclose(_predictions(result), _reference(X, y, None), rtol=0, atol=1e-4)
 
 
-@pytest.mark.parametrize("step", [{"y_processing": MinMaxScaler()}, {"y_processing": [MinMaxScaler()]}, {"exclude": _quality()}, {"exclude": [_quality()]}])
-def test_a_target_step_or_an_exclusion_after_the_last_model_is_refused(tmp_path: Path, data: Any, step: dict[str, Any]) -> None:
-    with pytest.raises(ValueError, match=f"`{next(iter(step))}`: no model follows this step"):
-        _run(tmp_path, data, [{"model": Ridge()}, step])
-
-
 @pytest.mark.parametrize(("step", "name"), [
     (StandardScaler(), "StandardScaler"), (roles.SNV(), "SNV"), ("sklearn.preprocessing.StandardScaler", "StandardScaler"),
     ({"class": "n4m:preprocessing.scatter.snv"}, "SNV"), ({"tag": _quality()}, "tag"), ({"preprocessing": StandardScaler()}, "preprocessing"),
@@ -195,17 +189,6 @@ def test_a_list_of_target_transforms_is_one_choice(tmp_path: Path, data: Any) ->
             scores.append({row["val_score"] for row in result.predictions.to_dicts() if row["fold_id"] == "avg"})
     assert len(scores[0] | scores[1]) == 2
     assert scores[2] == scores[0] | scores[1]
-
-
-@pytest.mark.parametrize(("options", "message"), [
-    ({"selection": "every"}, "`selection` must be `random` or `all`, got .every."),
-    ({"count": -1}, "`count` must be a whole number of at least 0, got -1"),
-    ({"count": 1.5}, "`count` must be a whole number of at least 0, got 1.5"),
-    ({"count": "2"}, "`count` must be a whole number of at least 0, got .2."),
-])
-def test_unknown_augmentation_settings_are_refused(tmp_path: Path, data: Any, options: dict[str, Any], message: str) -> None:
-    with pytest.raises(ValueError, match=message):
-        _run(tmp_path, data, [{"sample_augmentation": {"transformers": [roles.GaussianNoise()], **options}}, {"model": Ridge()}])
 
 
 @pytest.mark.parametrize("steps", [

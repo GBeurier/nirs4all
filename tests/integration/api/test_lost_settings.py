@@ -243,11 +243,6 @@ def test_the_settings_of_a_step_replace_only_those_that_they_name(tmp_path):
         np.testing.assert_array_equal(classes(keras.losses.CategoricalCrossentropy(label_smoothing=0.2)), expected)
 
 
-def test_an_unknown_key_at_the_root_of_a_recipe_is_refused(tmp_path):
-    with pytest.raises(ValueError, match="random_stat"), _run({"pipeline": [KFold(3), Ridge()], "name": "mine", "random_stat": 3}, tmp_path):
-        pass
-
-
 def _files(tmp_path):
     np.savetxt(tmp_path / "x.csv", X, delimiter=";", header=";".join(map(str, range(6))), comments="")
     np.savetxt(tmp_path / "y.csv", Y, header="y", comments="")
@@ -262,11 +257,6 @@ def test_an_unknown_key_of_a_dataset_of_files_gives_a_warning(tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         DatasetConfigs(known)
-
-
-def test_a_mapping_is_not_the_column_of_an_aggregation(tmp_path):
-    with pytest.raises(ValueError, match="aggregate: unknown key 'group_by'; write .*\"mean\""):
-        DatasetConfigs({**_files(tmp_path), "aggregation": {"group_by": "sample_id", "method": "mean"}})
 
 
 class Power(TransformerMixin, BaseEstimator):

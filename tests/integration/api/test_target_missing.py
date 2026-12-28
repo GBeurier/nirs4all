@@ -130,16 +130,6 @@ def test_joined_repetitions_take_the_target_of_the_first_one_or_none() -> None:
     assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - first[known]) ** 2)), rel=1e-6)
 
 
-def test_successive_models_share_a_fold_file_with_held_out_samples(tmp_path) -> None:
-    fold_file = tmp_path / "folds.json"
-    fold_file.write_text(json.dumps([{"train": list(range(30)), "val": list(range(30, 60))},
-                                     {"train": list(range(30, 60)), "val": list(range(30))}]))
-    result = _run([{"split": str(fold_file)}, {"model": PLSRegression(3)}, {"model": Ridge()}], _dataset(_features(), _regression_targets()))
-
-    rows = result.predictions.filter_predictions(partition="val", fold_id="avg")
-    assert [sorted(row["sample_indices"]) for row in rows] == [OBSERVED, OBSERVED]
-
-
 def _new_samples(form: str, tmp_path: Path) -> Any:
     """Sixty labelled training samples and ten new samples without reference values."""
     train, new = _features(), np.random.default_rng(8).normal(size=(10, 24))

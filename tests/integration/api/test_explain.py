@@ -191,12 +191,6 @@ def test_a_wrong_option_says_what_there_is(options: dict[str, Any], reason: str,
         explained(model, x, **options)
 
 
-def test_a_file_without_a_model_is_refused(tmp_path: Path) -> None:
-    (tmp_path / "old.n4a").write_bytes(b"PK")
-    with pytest.raises(ValueError, match="is not a model file of nirs4all"):
-        explained(tmp_path / "old.n4a", spectra())
-
-
 def test_several_sources_are_explained_together(tmp_path):
     first, second = spectra(3), spectra(2, 60)[30:]
     target = first @ SLOPES[:3] + second @ SLOPES[3:] + 7

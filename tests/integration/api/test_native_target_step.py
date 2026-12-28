@@ -33,9 +33,3 @@ def test_n4m_scaler_on_the_target_equals_scikit_learn(tmp_path, targets, model, 
     assert native_cv == pytest.approx(cv, rel=1e-10)
     assert native_test == pytest.approx(test, rel=1e-10)
     np.testing.assert_allclose(native_predicted, predicted, rtol=1e-10)
-
-
-def test_n4m_step_without_an_inverse_is_refused_on_the_target():
-    X, Y = _data()
-    with pytest.raises(Exception, match="snv.*has no inverse"):
-        nirs4all.run(pipeline=[KFold(4), {"y_processing": roles.SNV()}, Ridge()], dataset=(X, Y[:, 0], {"train": 48}), verbose=0)

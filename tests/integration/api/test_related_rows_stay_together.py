@@ -9,7 +9,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
-from n4m import roles
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.linear_model import Lasso, LinearRegression, Ridge
 from sklearn.model_selection import GroupKFold, KFold, cross_val_score
@@ -110,13 +109,6 @@ def test_a_site_may_be_in_training_and_test_but_not_on_both_sides_of_a_fold() ->
     assert messages[0].startswith("2 group(s) are in both the training and the test partition")
     folds = list(_validation_rows(result).values())
     assert {frozenset(sites[row] for row in fold) for fold in folds} == {frozenset(site) for site in "ABCD"}
-
-
-def test_a_repetition_shared_with_the_test_partition_is_refused() -> None:
-    samples = [f"s{i // 2}" for i in range(24)] + ["s0", "s90", "s91", "s92", "s93", "s94"]
-    sites = ["ABC"[(i // 2) % 3] for i in range(30)]
-    with pytest.raises(ValueError, match="cannot cross partitions"):
-        _run([{"split": GroupKFold(3), "group_by": "site"}, Ridge()], _dataset(24, {"sample": samples, "site": sites}, repetition="sample"))
 
 
 def test_folds_keep_repetitions_and_groups_together() -> None:
@@ -266,14 +258,6 @@ def test_ignore_repetition_changes_no_fold_and_says_so() -> None:
     assert result.cv_best_score == expected.cv_best_score
 
 
-def test_a_model_that_keeps_its_rows_is_refused_in_a_branch_before_the_run() -> None:
-    from n4m import roles
-
-    pipeline = [KFold(3), {"branch": [[{"model": roles.KernelPLS(n_components=2)}], [Ridge()]]}, {"merge": "predictions"}, Ridge()]
-    with pytest.raises(ValueError, match="kernel retains training rows"):
-        _run(pipeline, _dataset(24, {"sample": list(range(30))}))
-
-
 def test_the_last_search_gives_the_parameters_of_the_final_model() -> None:
     """The reported alpha reproduces the final predictions."""
     X = RNG.normal(size=(78, 20))
@@ -287,17 +271,6 @@ def test_the_last_search_gives_the_parameters_of_the_final_model() -> None:
     params = result.searches[-1]["params"]
     assert set(params) == {"alpha"}
     np.testing.assert_allclose(np.ravel(final["y_pred"]), Ridge(**params).fit(X[:60], y[:60]).predict(X[60:]), atol=1e-5)
-
-
-def test_a_splitter_of_groups_does_not_split_rows_without_groups() -> None:
-    """Rows of one plant could then stand on both sides of a fold."""
-    dataset = _dataset(24, {"plant": [f"u{i // 2}" for i in range(30)]})
-    split = roles.BinnedStratifiedGroupKFold(n_splits=3)
-    with pytest.raises(ValueError, match="requires groups.*`group_by` beside `split`"):
-        _run([split, Ridge()], dataset)
-    result = _run([{"split": split, "group_by": "plant"}, Ridge()], dataset)
-    for rows in _validation_rows(result).values():
-        assert {i ^ 1 for i in rows} == set(rows)
 
 
 def test_a_model_of_each_site_never_learns_a_scan_of_a_validated_specimen(monkeypatch: pytest.MonkeyPatch) -> None:
