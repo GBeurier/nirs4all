@@ -3,7 +3,6 @@ import unittest
 from pathlib import Path
 
 import nirs4all_core as n4core
-from nirs4all_core import _upstreams
 import yaml
 
 try:
@@ -129,7 +128,6 @@ class ReleaseMetadataTests(unittest.TestCase):
         )
         self.assertIn("bindings/python/tests/test_release_topology.py", makefile)
         self.assertIn("bindings/python/tests/test_cross_language_surface.py", makefile)
-        self.assertIn("bindings/python/tests/test_pipeline_contract.py", makefile)
         self.assertIn("bindings/python/tests/test_capability_matrix.py", makefile)
         self.assertIn("test:v1-surface", makefile)
         self.assertIn("command -v octave >/dev/null 2>&1", makefile)
@@ -395,12 +393,9 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertNotIn("nirs4all-methods>=1.0.5", extras["methods"])
 
     def test_python_imports_match_the_upstream_registry(self) -> None:
-        compat = _load_compat_upstreams()
-        self.assertEqual(set(compat), set(_upstreams.upstreams))
-        for key, upstream in _upstreams.upstreams.items():
+        for key, entry in _load_compat_upstreams().items():
             with self.subTest(upstream=key):
-                entry = compat[key]
-                self.assertEqual(entry.get("python_imports", []), list(upstream.candidates))
+                self.assertEqual(bool(entry["python_imports"]), "python" in entry["bindings"])
                 if entry.get("r_packages"):
                     self.assertIn("r", entry["bindings"])
                 if entry.get("wasm_packages"):

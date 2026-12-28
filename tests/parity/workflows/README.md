@@ -34,5 +34,6 @@ variables and `R_LIBS_USER` as in the workflow and run
 
 Run `"$PYTHON" tests/parity/workflows/onnx_linear.py` with onnxruntime-web in
 the npm client. Python exports Ridge and scaled Ridge. Node must write identical
-archive bytes. Both predict with the same axes within `3e-5` of scikit-learn
-and refuse a changed feature order or an incompatible input representation.
+archive bytes. Node and an independent CPU session of ONNX Runtime must
+predict within `3e-5` of scikit-learn. Node must refuse a changed feature
+order or an incompatible input representation.

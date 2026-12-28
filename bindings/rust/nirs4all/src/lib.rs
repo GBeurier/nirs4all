@@ -826,8 +826,9 @@ mod tests {
         const S: &str = "supported";
         const U: &str = "unsupported";
         match (profile_id, operation) {
-            (ONNX_LINEAR, "write" | "inspect") => [S, S, S, U],
-            (ONNX_LINEAR, "predict") => [S, S, U, U],
+            (ONNX_LINEAR, "write") => [S, S, S, U],
+            (ONNX_LINEAR, "inspect") => [U, S, S, U],
+            (ONNX_LINEAR, "predict") => [U, S, U, U],
             (ONNX_LINEAR, _) => [U, U, U, U],
             // Owner-neutral storage executes nothing: only inspect, read, write and update exist.
             (STORAGE, "inspect" | "read" | "write" | "update") => [S, S, S, S],
@@ -838,9 +839,8 @@ mod tests {
             }
             (CANONICAL, "predict" | "produce" | "inspect" | "retrain") => [S, S, S, S],
             (CANONICAL, "calibrate") => [U, U, S, U],
-            // Methods Package V2/V3 in the neutral Core V1 container: import, export and predict on
-            // Python, JavaScript/WASM and Rust; MATLAB/Octave declares no entrypoint here.
-            (METHODS_PACKAGE, "import" | "export" | "predict") => [S, S, S, U],
+            (METHODS_PACKAGE, "predict") => [S, S, S, U],
+            (METHODS_PACKAGE, "import" | "export") => [U, S, S, U],
             (METHODS_PACKAGE, _) => [U, U, U, U],
             // The envelope and Archive V2 profiles declare the canonical and storage actions unsupported.
             (_, "produce" | "inspect" | "calibrate" | "retrain" | "read" | "write" | "update") => {
@@ -1157,6 +1157,7 @@ mod tests {
         let yaml_pipeline = load_pipeline_definition_str(yaml).unwrap();
 
         assert_eq!(json_pipeline, yaml_pipeline);
+        assert_eq!(json_pipeline["random_state"], 42);
         assert_eq!(
             portable_class_names(&json_pipeline),
             vec![

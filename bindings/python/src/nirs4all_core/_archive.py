@@ -1,205 +1,14 @@
-"""Validated native Package V2/V3 access and callback-free Methods replay.
-
-The Python facade intentionally has no ZIP parser, root selection or entrypoint
-admission. The optional Rust extension reads the owner-neutral Core V1 container,
-validates the selected native scientific closure (owner, content type, profile,
-operation, links and fitted states) and delegates signed package/replay semantics
-to DAG-ML. Package schema versions 2 and 3 are the Package roots; the container,
-Methods ABI and wire versions are independent.
-
-Every reader and action accepts a path (``os.PathLike``), a retained open
-``N4aFile`` or a ``NativePackage`` returned by
-:func:`open_native_package`, plus keyword-only ``entrypoint`` and
-``memory_budget_bytes``. A ``NativePackage`` reuses its selected proof; an omitted
-budget inherits the retained handle's budget. The portable execution surface
-accepts numeric Methods inputs only; it has no Python callback or serialized
-host-model path.
-"""
-
-from __future__ import annotations
+"""Closed Methods matrix replay for the benchmarks."""
 
 import json
-import os
 from pathlib import Path
 from typing import Any
 
-
-class NativeArchiveUnavailableError(RuntimeError):
-    """The installed Python facade has no matching native archive bridge."""
-
-
-def _input(source: Any) -> Any:
-    """Forward a path as text; a retained ``N4aFile``/``NativePackage`` unchanged (Core types it)."""
-    if isinstance(source, (str, os.PathLike)):
-        return str(Path(source))
-    return source
-
-
-def _budget(value: int | None) -> int | None:
-    from ._n4a import _budget as validate
-
-    return validate(value)
-
-
-def _selection(entrypoint: str | None, memory_budget_bytes: int | None) -> dict[str, Any]:
-    """The keyword-only Core selection shared by every native reader and action.
-
-    Only supplied values are forwarded: an omitted ``entrypoint`` lets Core select the unique
-    matching one and an omitted budget inherits the retained handle's budget.
-    """
-    if entrypoint is not None and not isinstance(entrypoint, str):
-        raise TypeError("entrypoint must be a string or None")
-    selection: dict[str, Any] = {}
-    if entrypoint is not None:
-        selection["entrypoint"] = entrypoint
-    budget = _budget(memory_budget_bytes)
-    if budget is not None:
-        selection["memory_budget_bytes"] = budget
-    return selection
-
-
-def open_native_package(
-    path: Any,
-    *,
-    entrypoint: str | None = None,
-    operation: str = "predict-external",
-    memory_budget_bytes: int | None = None,
-) -> Any:
-    """Open one ephemeral ``NativePackage``: Core's selected, validated native closure.
-
-    Core selects the unique entrypoint declaring ``operation`` (or checks the explicit
-    ``entrypoint``), validates the selected closure once and retains the source and proof.
-    Pass the result to any native reader or action to reuse that proof. Calibration opens
-    with ``operation="calibrate-external"``; a predict proof is not a calibration admission.
-    The facade never looks up entrypoint ids or infers a root from artifact order.
-    """
-    if not isinstance(operation, str) or not operation:
-        raise TypeError("operation must be a non-empty string")
-    opener = _native_replay("open_native_package", "native package")
-    return opener(_input(path), operation=operation, **_selection(entrypoint, memory_budget_bytes))
-
-
-def read_archive_v2_payloads(
-    path: Any, *, entrypoint: str | None = None, memory_budget_bytes: int | None = None
-) -> dict[str, Any]:
-    """Read the selected, Core-validated closure of a native Package V2 container.
-
-    Returns ``{manifest, members, package, training_outcome, view}``: the neutral Core V1
-    manifest, the selected physical members only (no aliases or nested archive), the exact
-    package root bytes, the exact training outcome bytes and the native view. Core has
-    already validated the closure; the result must not be passed to a physical-manifest
-    validator.
-    """
-    read = _native_replay("read_archive_v2_payloads", "V2 payload inventory")
-    result = read(_input(path), **_selection(entrypoint, memory_budget_bytes))
-    keys = {"manifest", "members", "package", "training_outcome", "view"}
-    if not isinstance(result, dict) or set(result) != keys:
-        raise RuntimeError("native Package V2 inventory returned an invalid mapping")
-    if not (
-        isinstance(result["manifest"], dict)
-        and isinstance(result["members"], dict)
-        and isinstance(result["view"], dict)
-        and isinstance(result["package"], bytes)
-        and isinstance(result["training_outcome"], bytes)
-    ):
-        # A native bridge contract violation is a runtime failure, not bad user input.
-        raise RuntimeError("native Package V2 inventory returned invalid payloads")  # noqa: TRY004
-    if not all(isinstance(path, str) and isinstance(data, bytes)
-               for path, data in result["members"].items()):
-        raise RuntimeError("native Package V2 inventory returned invalid member bytes")
-    return result
-
-
-def write_native_predictor_package(
-    path: str | os.PathLike[str],
-    outcome: bytes,
-    package: bytes,
-    *,
-    container_id: str,
-    memory_budget_bytes: int | None = None,
-) -> tuple[str, str]:
-    """Write a NEW native Package V2 container; return ``(container_id, file_sha256)``.
-
-    ``outcome`` and ``package`` are the exact TrainingOutcome and PortablePredictorPackage V2
-    JSON bytes. Core builds the native scientific closure through DAG-ML and writes the
-    owner-neutral V1 container; it never replaces an existing destination (a caller that
-    overwrites stages a new path and replaces it itself).
-    """
-    return _write_native("write_native_predictor_package", path, (outcome, package), container_id, memory_budget_bytes)
-
-
-def write_native_refit_package(
-    path: str | os.PathLike[str],
-    package: bytes,
-    *,
-    container_id: str,
-    memory_budget_bytes: int | None = None,
-) -> tuple[str, str]:
-    """Write a NEW native Package V3 container; return ``(container_id, file_sha256)``.
-
-    ``package`` is the exact PortableRefitPackage V3 JSON bytes. The child is stored
-    standalone: no parent outcome, ``RefitOf`` link or score is invented. Core never replaces
-    an existing destination.
-    """
-    return _write_native("write_native_refit_package", path, (package,), container_id, memory_budget_bytes)
-
-
-def _write_native(
-    name: str,
-    path: str | os.PathLike[str],
-    payloads: tuple[bytes, ...],
-    container_id: str,
-    memory_budget_bytes: int | None,
-) -> tuple[str, str]:
-    if not isinstance(path, (str, os.PathLike)):
-        raise TypeError("a native package destination must be a path")
-    if not isinstance(container_id, str) or not container_id:
-        raise TypeError("container_id must be a non-empty string")
-    if not all(isinstance(payload, bytes) for payload in payloads):
-        raise TypeError("native package writers take exact JSON bytes")
-    write = _native_replay(name, "native package writing")
-    container, digest = write(_input(path), *payloads, container_id=container_id, **_selection(None, memory_budget_bytes))
-    return str(container), str(digest)
-
-
-def _contract_json(value: Any, label: str) -> str:
-    try:
-        return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    except (TypeError, ValueError) as error:
-        raise TypeError(f"{label} must be JSON-compatible") from error
-
-
-def _native_replay(name: str, version: str) -> Any:
-    try:
-        from . import _native
-    except ImportError as error:  # pragma: no cover - depends on wheel build
-        raise NativeArchiveUnavailableError(
-            f"Archive {version} replay requires the compiled part of nirs4all. "
-            "Reinstall nirs4all."
-        ) from error
-    replay = getattr(_native, name, None)
-    if not callable(replay):
-        raise NativeArchiveUnavailableError(
-            f"The installed compiled part of nirs4all does not expose Archive {version} replay. "
-            "Reinstall nirs4all."
-        )
-    return replay
-
-
-def _decode_replay_outcome(payload: Any, version: str) -> dict[str, Any]:
-    if not isinstance(payload, str):
-        raise RuntimeError(f"native Archive {version} replay returned a non-JSON payload")
-    try:
-        outcome = json.loads(payload)
-    except json.JSONDecodeError as error:
-        raise RuntimeError(f"native Archive {version} replay returned invalid JSON") from error
-    if not isinstance(outcome, dict):
-        raise RuntimeError(f"native Archive {version} replay returned a non-object outcome")
-    return outcome
+from ._n4a import N4aFile, _budget
 
 
 def predict_methods_archive_v2_matrix(
-    path: Any,
+    path: str | Path | N4aFile,
     sample_ids: list[str],
     x: list[list[float]],
     expected_target_names: list[str],
@@ -223,24 +32,25 @@ def predict_methods_archive_v2_matrix(
     result; it cannot select a fallback, fit/refit phase or callback.
     """
 
-    predict = _native_replay("predict_methods_archive_v2_matrix_json", "V2 matrix prediction")
-    payload = predict(
-        _input(path),
-        _contract_json(
-            {
-                "sample_ids": sample_ids,
-                "x": x,
-                "expected_target_names": expected_target_names,
-                "methods_library_path": str(Path(methods_library_path)),
-                "methods_library_sha256": methods_library_sha256,
-                "request_id": request_id,
-                "outcome_id": outcome_id,
-                "run_id": run_id,
-                "warnings": warnings,
-                "diagnostics": {} if diagnostics is None else diagnostics,
-            },
-            "Archive V2 matrix prediction request",
-        ),
-        **_selection(entrypoint, memory_budget_bytes),
+    from . import _native
+
+    request = {
+        "sample_ids": sample_ids,
+        "x": x,
+        "expected_target_names": expected_target_names,
+        "methods_library_path": str(Path(methods_library_path)),
+        "methods_library_sha256": methods_library_sha256,
+        "request_id": request_id,
+        "outcome_id": outcome_id,
+        "run_id": run_id,
+        "warnings": warnings,
+        "diagnostics": {} if diagnostics is None else diagnostics,
+    }
+    try:
+        text = json.dumps(request, allow_nan=False)
+    except (TypeError, ValueError) as error:
+        raise TypeError("Archive V2 matrix prediction request must be JSON-compatible") from error
+    payload = _native.predict_methods_archive_v2_matrix_json(
+        path, text, entrypoint=entrypoint, memory_budget_bytes=_budget(memory_budget_bytes)
     )
-    return _decode_replay_outcome(payload, "V2 matrix prediction")
+    return json.loads(payload)

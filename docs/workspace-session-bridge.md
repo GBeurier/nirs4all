@@ -15,30 +15,28 @@ exchanges native projects and does not convert an older SDK workspace.
 
 ## Python
 
-Use a native closed experiment as input to `save_workspace`, or open a
-project that Core has already created.
+Open the project where the run saved its results.
 
 ```python
-from nirs4all import import_workspace, open_workspace, save_workspace
+from nirs4all import import_workspace, open_workspace
 
-with save_workspace([experiment], "project", cli=core_cli) as project:
+with open_workspace("project") as project:
     run_id = project.runs()[0]["run_id"]
     rows = project.query_predictions(run_id)
     session = project.session(run_id, methods_library_path=methods_library)
     prediction = session.predict(X, sample_ids=sample_ids)
     project.export("project.n4w")
 
-with import_workspace("project.n4w", "restored", cli=core_cli) as restored:
+with import_workspace("project.n4w", "restored") as restored:
     assert restored.query_predictions(run_id) == rows
 
-with open_workspace("restored", cli=core_cli) as reopened:
+with open_workspace("restored") as reopened:
     print(reopened.runs())
     for record in reopened.records("example.study.v1", limit=20):
         assert reopened.record(record["profile"], record["record_id"]) == record
 ```
 
-`create_workspace(path)`, `open_workspace(path)`, `save_workspace(experiments, destination)` and
-`import_workspace(archive, destination)` accept optional `cli=`.
+`create_workspace(path)` and `open_workspace(path)` accept optional `cli=`.
 Set `N4M_LIBRARY_PATH` or pass `methods_library_path=` when creating a
 prediction session. Supply a complete numeric matrix in the retained
 model's feature order and explicit sample IDs in row order.

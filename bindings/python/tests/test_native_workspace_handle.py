@@ -8,11 +8,12 @@ import zipfile
 
 import numpy as np
 import pytest
-from nirs4all_core._conformal import calibrate_pipeline, predict_intervals
+from nirs4all_core._conformal import calibrate_pipeline
+from nirs4all_core._native_pipeline import command
 from nirs4all_core._fitted_model import load_model
 from nirs4all_core._native_workspace import native_workspace
 from nirs4all_core._results import save_experiment
-from nirs4all_core._workspace import import_workspace, open_workspace, save_workspace
+from nirs4all_core._workspace import create_workspace, import_workspace, open_workspace
 from test_native_pipeline import fixture, saved_run
 
 pytestmark = pytest.mark.skipif(
@@ -35,7 +36,9 @@ def test_closed_workspace_replays_without_sdk_or_refit(tmp_path, trained, monkey
     sample_ids = independent["sample_ids"][::-1]
     matrix = independent["sources"][0]["array"]["values"][::-1]
     original = load_model(trained.model_archive).predict(matrix, sample_ids=sample_ids)["outputs"][0]["predictions"][0]
-    with save_workspace([trained], tmp_path / "source", project_id="trial") as workspace:
+    root = tmp_path / "source"
+    native_workspace(root, "create", project_id="trial", experiments=[str(trained.path)])
+    with open_workspace(root) as workspace:
         run_id = workspace.runs()[0]["run_id"]
         assert run_id == "run:trial"
         assert workspace.query_predictions(run_id) == trained.predictions()
@@ -104,7 +107,7 @@ def test_fresh_open_returns_verified_snapshot_even_if_a_writer_commits_before_re
 
 def test_handles_pin_identity_and_revision_before_writing_an_archive(tmp_path):
     root, archive = tmp_path / "project", tmp_path / "copy.n4w"
-    with save_workspace([], root) as handle:
+    with create_workspace(root) as handle:
         native_workspace(root, "append_record", profile="note", record_id="one",
                          fingerprint="v1", payload_json='{"name":"first"}')
         with pytest.raises(RuntimeError, match="revision_conflict"):
@@ -122,7 +125,7 @@ def test_handles_pin_identity_and_revision_before_writing_an_archive(tmp_path):
 
 def test_a_snapshot_handle_keeps_its_state_until_a_run_is_removed(tmp_path, trained):
     root = tmp_path / "project"
-    save_workspace([trained], root).close()
+    native_workspace(root, "create", project_id="trial", experiments=[str(trained.path)])
     with open_workspace(root, snapshot=True) as handle:
         [run] = handle.runs()
         index = handle.index
@@ -155,19 +158,20 @@ def test_group_publication_rejects_duplicate_complementary_and_incomplete_runs(t
     destination = tmp_path / "work"
     for other in (results, trained):
         with pytest.raises(ValueError, match="Duplicate"):
-            save_workspace([trained, other], destination)
+            native_workspace(destination, "create", project_id="trial", experiments=[str(trained.path), str(other.path)])
         assert not destination.exists()
     with pytest.raises(RuntimeError):
-        save_workspace([trained, tmp_path / "absent"], destination)
+        native_workspace(destination, "create", project_id="trial", experiments=[str(trained.path), str(tmp_path / "absent")])
     assert not destination.exists()
-    with save_workspace([results], destination) as handle:
+    native_workspace(destination, "create", project_id="trial", experiments=[str(results.path)])
+    with open_workspace(destination) as handle:
         assert handle.query_predictions("run:trial") == trained.predictions()
         with pytest.raises(ValueError, match="model_not_retained"):
             handle.session("run:trial")
 
 
 def test_workspace_refuses_path_escape_and_extra_snapshot_members(tmp_path):
-    with save_workspace([], tmp_path / "project") as handle:
+    with create_workspace(tmp_path / "project") as handle:
         archive = handle.export(tmp_path / "bad.n4w")
     with zipfile.ZipFile(archive, "a") as out:
         out.writestr("../escaped", "refused")
@@ -179,7 +183,8 @@ def test_workspace_refuses_path_escape_and_extra_snapshot_members(tmp_path):
 
 def test_snapshot_rechecks_rehashed_scores_against_the_model(tmp_path, trained):
     root = tmp_path / "project"
-    with save_workspace([trained], root) as handle:
+    native_workspace(root, "create", project_id="trial", experiments=[str(trained.path)])
+    with open_workspace(root) as handle:
         [entry] = handle.runs()
     members = entry["members"]
 
@@ -216,7 +221,7 @@ def test_snapshot_rechecks_rehashed_scores_against_the_model(tmp_path, trained):
 ])
 def test_snapshot_rejects_foreign_catalog_structure(tmp_path, statement):
     root = tmp_path / "workspace"
-    with save_workspace([], root) as handle:
+    with create_workspace(root) as handle:
         with sqlite3.connect(root / "catalog.sqlite") as db:
             db.execute(statement)
         with pytest.raises(RuntimeError, match="unsupported_workspace_catalog"):
@@ -226,7 +231,8 @@ def test_snapshot_rejects_foreign_catalog_structure(tmp_path, statement):
 
 def test_records_are_pinned_and_preserve_host_json_and_links(tmp_path, trained):
     root = tmp_path / "original"
-    with save_workspace([trained], root) as handle:
+    native_workspace(root, "create", project_id="trial", experiments=[str(trained.path)])
+    with open_workspace(root) as handle:
         [run_entry] = handle.runs()
         assert handle.record("note", "first") is None
         assert handle.records("note") == []
@@ -254,21 +260,24 @@ def test_workspace_retains_the_calibration_with_the_model(tmp_path, trained):
                            small_sample_policy="unbounded", archive=archive)
     saved = save_experiment(trained.path / "results", tmp_path / "calibrated", run_id="run:trial",
                             winner_variant_id=trained.winner_variant_id, model_archive=archive)
-    with save_workspace([saved], tmp_path / "workspace") as handle:
+    root = tmp_path / "workspace"
+    native_workspace(root, "create", project_id="trial", experiments=[str(saved.path)])
+    with open_workspace(root) as handle:
         model = handle.experiment("run:trial").model_archive
-        prediction = predict_intervals(model, fixture("independent."))
+        options = {"archive": model, "methods_library": os.environ["N4M_LIBRARY_PATH"], "run_id": "run:predict"}
+        prediction = command("calibrate", options, {"dataset": fixture("independent.")})
         assert [block["coverage"] for block in prediction["results"]] == [0.8, 0.999]
         for block, status in zip(prediction["results"], ("finite", "unbounded"), strict=True):
             assert all(cell["status"] == status for row in block["cells"] for cell in row)
         with pytest.raises(RuntimeError, match="used to calibrate"):
-            predict_intervals(model, fixture("cal."))
+            command("calibrate", options, {"dataset": fixture("cal.")})
 
 
 @pytest.mark.parametrize("snapshot", [False, True])
 def test_writes_pass_the_revision_even_for_snapshot_handles(tmp_path, snapshot):
     root = tmp_path / "workspace"
     recipe = ["n4m:preprocessing.scatter.snv"]
-    with save_workspace([], root) as writer, save_workspace([], tmp_path / "other") as other:
+    with create_workspace(root) as writer, create_workspace(tmp_path / "other") as other:
         writer.save_recipe("one", recipe)
         other.save_recipe("three", recipe)
         with open_workspace(root, snapshot=snapshot) as stale:

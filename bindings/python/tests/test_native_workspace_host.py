@@ -8,7 +8,8 @@ import sys
 import dag_ml
 import pytest
 from nirs4all_core._native_workspace import native_workspace
-from nirs4all_core._results import open_workspace_experiment, save_experiment
+from nirs4all_core._results import save_experiment
+from nirs4all_core._workspace import open_workspace
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("NIRS4ALL_CORE_CLI"),
@@ -191,10 +192,11 @@ def test_host_refit_is_bound_to_the_experiment_and_never_executed(
     destination = tmp_path / "export"
     native_workspace(backup, "export_run", run_id=run_id, destination=str(destination))
     assert (destination / "host_state").read_bytes() == state
+    opened = open_workspace(backup)
     (backup / "objects" / refit["sha256"]).write_bytes(b"changed")
     catalog = native_workspace(backup, "list", read_only=True)
     exact = native_workspace(backup, "query", run_id=run_id, read_only=True)["result"]
-    experiment = open_workspace_experiment(backup, run_id, expected_revision=1)
+    experiment = opened.experiment(run_id)
     assert experiment.workspace_id == catalog["workspace_id"]
     assert experiment.workspace_revision == 1
     assert experiment.winner_variant_id == winner
@@ -203,8 +205,8 @@ def test_host_refit_is_bound_to_the_experiment_and_never_executed(
     assert experiment.compare() == [{**scores["reports"][0], "is_winner": True}]
     assert experiment.model_archive is None
     with pytest.raises(RuntimeError, match="revision_conflict"):
-        open_workspace_experiment(backup, run_id, expected_revision=0)
-    assert open_workspace_experiment(backup, run_id).view == exact
+        native_workspace(backup, "query", read_only=True, run_id=run_id, expected_revision=0)
+    assert opened.experiment(run_id).view == exact
     assert native_workspace(backup, "list", read_only=True) == catalog
     with pytest.raises(RuntimeError, match="object_integrity"):
         native_workspace(
@@ -321,7 +323,7 @@ def test_unmeasured_host_refit_requires_selected_lineage_before_commit(tmp_path)
     assert entry["host_refit"] == refit
     assert entry["model_retained"]
     assert entry["validation_level"] == "native_results_and_unmeasured_host_refit"
-    view = open_workspace_experiment(root, run_id, expected_revision=published["revision"])
+    view = open_workspace(root).experiment(run_id)
     assert view.winner_variant_id == winner and view.model_archive is None
     assert view.view["manifest"]["refit_lineage"] == lineage
     assert view.view["score_set"] == scores
@@ -446,7 +448,7 @@ def test_named_host_refits_bind_repeated_producer_to_exact_measured_outputs(tmp_
     assert plan["controllers"][producer]["controller_id"] == first["controller_id"]
     assert plan["controllers"][producer]["controller_version"] == first["controller_version"]
     native_workspace(root, "verify_installations", read_only=True, run_id=run_id, installations=[installation])
-    experiment = open_workspace_experiment(root, run_id, expected_revision=published["revision"])
+    experiment = open_workspace(root).experiment(run_id)
     assert experiment.view["score_set"] == scores
     assert experiment.predictions() == rows
     destination = tmp_path / "export-named"

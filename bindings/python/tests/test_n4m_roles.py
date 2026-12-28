@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from nirs4all_core import _execution, _n4m_roles, _pipeline
+from nirs4all_core import _n4m_roles
 
 ROOT = Path(__file__).resolve().parents[3] / "bindings/rust/nirs4all"
 FIXTURES = ROOT / "tests/parity/fixtures"
@@ -51,19 +51,6 @@ class N4mRoleRecipeTests(unittest.TestCase):
         import pandas as pd
 
         return pd.DataFrame(rows, columns=names or METHODS["feature_names"])
-
-    def test_tokens_resolve_through_the_methods_manifest(self) -> None:
-        recipe = PYTHON_TRAINED["regression"]["envelope"]["recipe"]
-
-        self.assertEqual(
-            _pipeline.portable_class_names(recipe),
-            ["n4m:filters.y_outlier", "n4m:preprocessing.scatter.snv", "n4m:filters.variance", "n4m:models.pls.cppls"],
-        )
-        self.assertEqual(_pipeline.load_pipeline_definition(recipe).pipeline, recipe["pipeline"])
-        # The portable plan is the native owner's admission; it refuses role tokens
-        # (fitted with N4mRolePipeline.fit_recipe) at the first non-object step.
-        with self.assertRaisesRegex(ValueError, r"\$\.pipeline\[1\]: object required"):
-            _execution.parse_execution_plan(recipe)
 
     def test_identified_draws_round_trip_as_numpy_arrays(self) -> None:
         import numpy as np

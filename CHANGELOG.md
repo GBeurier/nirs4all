@@ -2,6 +2,7 @@
 
 ## [0.11.0] - Unreleased
 
+- The Python capability table now lists the functions of `nirs4all`. Use `nirs4all.command` for portable runs and archive operations and `nirs4all.export_onnx_linear` to export a fitted estimator.
 - The Core CLI retrains classifiers with text labels and names the missing host when a saved recipe needs another language. The release check exchanges fresh files between Python, R, Octave and Node.
 - The export of a model from a workspace writes over an older file and makes a missing folder, like the export of a run.
 - Install and import `nirs4all` for all Python functions. The compiled wheel is internal and the `n4a` import is gone.

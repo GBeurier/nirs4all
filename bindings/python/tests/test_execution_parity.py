@@ -1,8 +1,9 @@
 import json
+import os
 import unittest
 from pathlib import Path
 
-from nirs4all_core import _execution, _pipeline
+from nirs4all_core._native_pipeline import command
 
 ROOT = Path(__file__).resolve().parents[3] / "bindings/rust/nirs4all"
 FIXTURE_DIR = ROOT / "tests" / "parity" / "fixtures"
@@ -35,12 +36,17 @@ class ExecutionParityTests(unittest.TestCase):
                 fixture = FIXTURE_DIR / f"{expected['name']}.json"
 
                 def run(path):
-                    if not position:
-                        return _execution.run_portable_pipeline(path, dataset)
-                    definition = _pipeline.load_pipeline_definition(path).as_dict()
-                    steps = definition["pipeline"]
-                    steps.insert(position, steps.pop(0))
-                    return _execution.run_portable_pipeline(definition, dataset)
+                    options = {"methods_library": os.environ["N4M_LIBRARY_PATH"]}
+                    request = {"schema_version": 1, "dataset": dataset}
+                    if position:
+                        import yaml
+
+                        request["definition"] = yaml.safe_load(path.read_text(encoding="utf-8"))
+                        steps = request["definition"]["pipeline"]
+                        steps.insert(position, steps.pop(0))
+                    else:
+                        options["definition_yaml"] = path
+                    return command("portable-pipeline-run", options, request)
 
                 actual = run(fixture)
                 self.assertEqual(run(fixture.with_suffix(".yaml")), actual)

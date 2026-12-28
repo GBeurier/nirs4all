@@ -1,4 +1,4 @@
-//! Native Archive V2/V3 access, `.n4a` byte and file handles, and recipe execution and replay
+//! Native Archive V2 prediction, `.n4a` byte and file handles, and recipe execution and replay
 //! for the Python facade.
 //!
 //! ZIP parsing, schema dispatch, inventory validation, and raw-integrity checks
@@ -19,26 +19,24 @@ use std::borrow::Cow;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Mutex, PoisonError, RwLock};
 
 use nirs4all::n4a::{
-    open_owned_n4a_bytes, parse_n4a_manifest, write_n4a_bytes, write_n4a_update, N4aError,
-    N4aMemberInput, N4aMemoryBudget, N4aWriteRequest, OwnedN4a,
+    open_owned_n4a_bytes, parse_n4a_manifest, write_n4a_bytes, N4aError, N4aMemberInput,
+    N4aMemoryBudget, N4aWriteRequest, OwnedN4a,
 };
 use nirs4all::n4a_file::{
     open_n4a_file as core_open_n4a_file, write_n4a_file as core_write_n4a_file, N4aFile,
     N4aMemberReader, N4aMemberSource, N4aStreamBase, N4aStreamInput, N4aStreamRequest,
 };
-use nirs4all::n4a_native_package::{
-    read_native_package_from_file, write_native_package_file, LoadedNativePackage,
-};
+use nirs4all::n4a_native_package::read_native_package_from_file;
 use nirs4all::n4a_owner_portable::{n4a_container_view, n4a_view_json};
 use nirs4all::predict_methods_archive_v2_matrix_json as core_predict_methods_archive_v2_matrix_json;
 use nirs4all::{
     parse_native_recipe_json, predict_n4a_model,
     produce_n4a_native_with_view as core_produce_n4a_native_with_view, read_n4a_training_view,
-    retrain_n4a_native as core_retrain_n4a_native, NativeActionRequest, NativeInput,
-    NativeProduceRequest, NativeRetrainRequest, NativeRuntime, NativeSchemaPolicy, RetrainMode,
+    NativeActionRequest, NativeInput, NativeProduceRequest, NativeRuntime, NativeSchemaPolicy,
+    RetrainMode,
 };
 use pyo3::{
     buffer::PyBuffer,
@@ -49,10 +47,6 @@ use pyo3::{
 
 fn archive_error(error: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(format!("Archive V2 validation refused: {error}"))
-}
-
-fn archive_v3_error(error: impl std::fmt::Display) -> PyErr {
-    PyValueError::new_err(format!("Archive V3 validation refused: {error}"))
 }
 
 fn n4a_error(action: &str, detail: impl std::fmt::Display) -> PyErr {
@@ -285,173 +279,6 @@ fn payload<'a>(item: &'a Bound<'_, PyAny>) -> PyResult<Payload<'a>> {
         .map_err(|_| PyTypeError::new_err("a member must be bytes or an os.PathLike"))
 }
 
-/// The immutable base of an update: either kind of container handle.
-enum BaseHandle<'a> {
-    File(N4aFile),
-    Owned(&'a OwnedN4a),
-}
-
-fn base_input<'a>(base: &'a Bound<'_, PyAny>) -> PyResult<BaseHandle<'a>> {
-    if let Ok(file) = base.cast::<N4aFileHandle>() {
-        return Ok(BaseHandle::File(file.get().file()?));
-    }
-    if let Ok(container) = base.cast::<N4aContainerHandle>() {
-        return Ok(BaseHandle::Owned(&container.get().inner));
-    }
-    Err(PyTypeError::new_err(
-        "base must be an N4aFile or an N4aContainer",
-    ))
-}
-
-/// The selected binding and its process-local native proof.
-#[pyclass(name = "NativePackage", frozen, from_py_object)]
-#[derive(Clone)]
-struct NativePackageHandle {
-    archive: Arc<LoadedNativePackage>,
-    budget: N4aMemoryBudget,
-}
-
-impl std::ops::Deref for NativePackageHandle {
-    type Target = LoadedNativePackage;
-    fn deref(&self) -> &Self::Target {
-        &self.archive
-    }
-}
-
-fn native_view<'py>(py: Python<'py>, archive: &LoadedNativePackage) -> PyResult<Bound<'py, PyAny>> {
-    py.import("json")?
-        .call_method1("loads", (archive.view().to_string(),))
-}
-
-fn native_payloads<'py>(
-    py: Python<'py>,
-    archive: &LoadedNativePackage,
-) -> PyResult<Bound<'py, PyDict>> {
-    let result = PyDict::new(py);
-    result.set_item(
-        "manifest",
-        py.import("json")?.call_method1(
-            "loads",
-            (serde_json::to_string(archive.manifest()).map_err(archive_error)?,),
-        )?,
-    )?;
-    let members = PyDict::new(py);
-    for (path, bytes) in archive.members() {
-        members.set_item(path, PyBytes::new(py, bytes))?;
-    }
-    result.set_item("members", members)?;
-    result.set_item(
-        "package",
-        PyBytes::new(py, &complete_json(archive.closure().root())?),
-    )?;
-    if let Some(evidence) = archive.closure().evidence() {
-        result.set_item(
-            "training_outcome",
-            PyBytes::new(py, &complete_json(evidence)?),
-        )?;
-    } else {
-        result.set_item("training_outcome", py.None())?;
-    }
-    result.set_item("view", native_view(py, archive)?)?;
-    Ok(result)
-}
-
-fn complete_json(proof: &dag_ml_core::ValidatedOwnerArtifact) -> PyResult<Cow<'_, [u8]>> {
-    let json = proof.complete_json();
-    json.map_err(|error| PyValueError::new_err(error.to_string()))
-}
-
-#[pymethods]
-impl NativePackageHandle {
-    fn view<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        native_view(py, &self.archive)
-    }
-    fn package_bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
-        Ok(PyBytes::new(py, &complete_json(self.closure().root())?))
-    }
-    fn training_outcome_bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
-        Ok(PyBytes::new(
-            py,
-            &self
-                .archive
-                .training_outcome_bytes()
-                .map_err(archive_error)?,
-        ))
-    }
-    fn payloads<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        native_payloads(py, &self.archive)
-    }
-}
-
-fn native_package_for_operation(
-    py: Python<'_>,
-    path: &Bound<'_, PyAny>,
-    entrypoint: Option<&str>,
-    operation: &str,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<NativePackageHandle> {
-    if let Ok(handle) = path.cast::<NativePackageHandle>() {
-        let retained = handle.get();
-        retained
-            .require_operation(operation)
-            .map_err(archive_error)?;
-        if entrypoint.is_some_and(|id| id != retained.entrypoint().id.as_str()) {
-            return Err(archive_error(
-                "explicit entrypoint differs from retained native admission",
-            ));
-        }
-        let budget = memory_budget_bytes
-            .map(N4aMemoryBudget::bytes)
-            .unwrap_or(retained.budget);
-        retained
-            .admit_memory_budget(budget)
-            .map_err(archive_error)?;
-        return Ok(NativePackageHandle {
-            archive: Arc::clone(&retained.archive),
-            budget,
-        });
-    }
-    let (file, budget) = native_file_input(py, path, memory_budget_bytes)?;
-    let entrypoint = entrypoint.map(str::to_owned);
-    let operation = operation.to_owned();
-    py.detach(move || {
-        let archive =
-            read_native_package_from_file(&file, entrypoint.as_deref(), &operation, budget)
-                .map_err(archive_error)?;
-        Ok(NativePackageHandle {
-            archive: Arc::new(archive),
-            budget,
-        })
-    })
-}
-
-fn native_package_input(
-    py: Python<'_>,
-    path: &Bound<'_, PyAny>,
-    entrypoint: Option<&str>,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<NativePackageHandle> {
-    native_package_for_operation(
-        py,
-        path,
-        entrypoint,
-        "predict-external",
-        memory_budget_bytes,
-    )
-}
-
-#[pyfunction]
-#[pyo3(signature = (path, *, entrypoint=None, operation="predict-external", memory_budget_bytes=None))]
-fn open_native_package(
-    py: Python<'_>,
-    path: &Bound<'_, PyAny>,
-    entrypoint: Option<&str>,
-    operation: &str,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<NativePackageHandle> {
-    native_package_for_operation(py, path, entrypoint, operation, memory_budget_bytes)
-}
-
 fn native_file_input(
     py: Python<'_>,
     path: &Bound<'_, PyAny>,
@@ -472,19 +299,6 @@ fn native_file_input(
     Ok((file, budget))
 }
 
-#[pyfunction]
-#[pyo3(signature = (path, *, entrypoint=None, memory_budget_bytes=None))]
-fn read_archive_v2_payloads<'py>(
-    py: Python<'py>,
-    path: &Bound<'_, PyAny>,
-    entrypoint: Option<&str>,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<Bound<'py, PyDict>> {
-    let archive = native_package_input(py, path, entrypoint, memory_budget_bytes)?;
-    archive.predictor_package().map_err(archive_error)?;
-    native_payloads(py, &archive)
-}
-
 /// Execute Core's closed X-only Archive V2 matrix prediction surface.
 ///
 /// Core owns request composition, target-order validation, libn4m SHA-256 and
@@ -498,61 +312,11 @@ fn predict_methods_archive_v2_matrix_json(
     entrypoint: Option<&str>,
     memory_budget_bytes: Option<u64>,
 ) -> PyResult<String> {
-    let archive = native_package_input(py, path, entrypoint, memory_budget_bytes)?;
-    let input_json = input_json.to_owned();
-    py.detach(move || core_predict_methods_archive_v2_matrix_json(&archive, &input_json))
-        .map_err(replay_error)
-}
-
-/// Write exact owner documents through Core V1, without replacing a destination.
-#[pyfunction]
-#[pyo3(signature = (path, outcome, package, *, container_id, memory_budget_bytes=None))]
-fn write_native_predictor_package(
-    py: Python<'_>,
-    path: PathBuf,
-    outcome: Vec<u8>,
-    package: Vec<u8>,
-    container_id: String,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<(String, String)> {
+    let (file, budget) = native_file_input(py, path, memory_budget_bytes)?;
     py.detach(move || {
-        let reference = write_native_package_file(
-            &path,
-            Some(&outcome),
-            &package,
-            &container_id,
-            memory_budget(memory_budget_bytes),
-        )
-        .map_err(archive_error)?;
-        Ok((
-            reference.archive_id().to_owned(),
-            reference.archive_sha256().to_owned(),
-        ))
-    })
-}
-
-#[pyfunction]
-#[pyo3(signature = (path, package, *, container_id, memory_budget_bytes=None))]
-fn write_native_refit_package(
-    py: Python<'_>,
-    path: PathBuf,
-    package: Vec<u8>,
-    container_id: String,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<(String, String)> {
-    py.detach(move || {
-        let reference = write_native_package_file(
-            &path,
-            None,
-            &package,
-            &container_id,
-            memory_budget(memory_budget_bytes),
-        )
-        .map_err(archive_v3_error)?;
-        Ok((
-            reference.archive_id().to_owned(),
-            reference.archive_sha256().to_owned(),
-        ))
+        let archive = read_native_package_from_file(&file, entrypoint, "predict-external", budget)
+            .map_err(archive_error)?;
+        core_predict_methods_archive_v2_matrix_json(&archive, input_json).map_err(replay_error)
     })
 }
 
@@ -611,71 +375,6 @@ fn produce_n4a_native_with_view<'py>(
             Ok((produced.container.into_archive_bytes(), view))
         })
         .map_err(|detail| n4a_error("production", detail))?;
-    Ok((
-        materialize(py, &archive, archive.len() as u64, budget)?,
-        view,
-    ))
-}
-
-/// Retrain a stored model on new IO record bytes. Recipe and source come from
-/// the validated owner package; the producer fits once and seals a new archive.
-#[pyfunction]
-#[pyo3(signature = (
-    archive_bytes,
-    *,
-    record,
-    methods_library_path,
-    methods_library_sha256,
-    run_id,
-    container_id,
-    embed_training_record = true,
-    memory_budget_bytes = None,
-    hosts = Vec::new(),
-    mode = "full",
-    new_model = None
-))]
-#[allow(clippy::too_many_arguments)]
-fn retrain_n4a_native_with_view<'py>(
-    py: Python<'py>,
-    archive_bytes: &Bound<'_, PyAny>,
-    record: &[u8],
-    methods_library_path: &str,
-    methods_library_sha256: &str,
-    run_id: &str,
-    container_id: &str,
-    embed_training_record: bool,
-    memory_budget_bytes: Option<u64>,
-    hosts: Vec<Bound<'_, PyAny>>,
-    mode: &str,
-    new_model: Option<&str>,
-) -> PyResult<(Bound<'py, PyBytes>, String)> {
-    let (archive_input, budget) = native_archive_input(archive_bytes, memory_budget_bytes)?;
-    let (archive, view) =
-        host::attempt(py, hosts, move || -> Result<(Box<[u8]>, String), String> {
-            let container = archive_input
-                .into_owned(budget)
-                .map_err(|e| e.to_string())?;
-            let produced = core_retrain_n4a_native(
-                &container,
-                NativeRetrainRequest {
-                    random_state: None,
-                    mode: RetrainMode::parse(mode, new_model, budget).map_err(|e| e.to_string())?,
-                    record,
-                    runtime: NativeRuntime {
-                        library: Path::new(methods_library_path),
-                        expected_sha256: methods_library_sha256,
-                    },
-                    run_id,
-                    container_id,
-                    embed_training_record,
-                    memory_budget: budget,
-                },
-            )
-            .map_err(|e| e.to_string())?;
-            let view = produced.view_json()?;
-            Ok((produced.container.into_archive_bytes(), view))
-        })?
-        .map_err(|detail| n4a_error("retraining", detail))?;
     Ok((
         materialize(py, &archive, archive.len() as u64, budget)?,
         view,
@@ -841,102 +540,6 @@ fn execute_archive_command<'py>(
     };
     let (_, made) = host::beside(py, states, || run().map(|()| String::new()))?;
     Ok(Some(made))
-}
-
-/// Immutable validated owner-neutral `.n4a` container held in memory.
-///
-/// Opening validates the physical layout, manifest and every raw size/SHA once.
-/// Member reads are then plain slices of the validated buffer: nothing is hashed,
-/// parsed or deserialized again, and host payloads are never interpreted. Every
-/// `bytes` result is a materialization admitted against the handle's budget.
-#[pyclass(frozen, name = "N4aContainer", module = "nirs4all_core._native")]
-struct N4aContainerHandle {
-    inner: OwnedN4a,
-}
-
-#[pymethods]
-impl N4aContainerHandle {
-    /// Owner-neutral readability report (`readability` + `executability`).
-    fn view<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let view = py.detach(|| n4a_container_view(&self.inner));
-        pythonize::pythonize(py, &view).map_err(|error| PyValueError::new_err(error.to_string()))
-    }
-
-    /// The exact manifest bytes stored in the container.
-    fn manifest_bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
-        materialize(
-            py,
-            self.inner.manifest_bytes(),
-            self.inner.archive_bytes().len() as u64,
-            self.inner.memory_budget(),
-        )
-    }
-
-    /// The exact bytes of one member, or `KeyError` when it is not in the inventory.
-    fn member<'py>(&self, py: Python<'py>, path: &str) -> PyResult<Bound<'py, PyBytes>> {
-        let view = self
-            .inner
-            .member(path)
-            .ok_or_else(|| PyKeyError::new_err(path.to_owned()))?;
-        materialize(
-            py,
-            view.bytes,
-            self.inner.archive_bytes().len() as u64,
-            self.inner.memory_budget(),
-        )
-    }
-
-    /// Embedded member bytes of one artifact by archive path (empty for a
-    /// reference artifact), or `KeyError` for an unknown artifact.
-    fn artifact_members<'py>(
-        &self,
-        py: Python<'py>,
-        artifact_id: &str,
-    ) -> PyResult<Bound<'py, PyDict>> {
-        let views = self
-            .inner
-            .artifact_members(artifact_id)
-            .ok_or_else(|| PyKeyError::new_err(artifact_id.to_owned()))?;
-        let budget = self.inner.memory_budget();
-        let resident = self.inner.archive_bytes().len() as u64;
-        let total = views.iter().try_fold(resident, |total, view| {
-            total
-                .checked_add(view.bytes.len() as u64)
-                .ok_or_else(|| core_error(N4aError::Memory("working set size overflow".into())))
-        })?;
-        budget.admit(total).map_err(core_error)?;
-        let members = PyDict::new(py);
-        for view in views {
-            members.set_item(view.path, materialize(py, view.bytes, resident, budget)?)?;
-        }
-        Ok(members)
-    }
-
-    /// The exact original container bytes.
-    fn archive_bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
-        materialize(
-            py,
-            self.inner.archive_bytes(),
-            self.inner.archive_bytes().len() as u64,
-            self.inner.memory_budget(),
-        )
-    }
-}
-
-/// Validate caller bytes once and return an immutable container handle.
-/// The handle owns one copy of `archive`, admitted against the budget.
-#[pyfunction]
-#[pyo3(signature = (archive, *, memory_budget_bytes = None))]
-fn open_n4a_container(
-    py: Python<'_>,
-    archive: &[u8],
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<N4aContainerHandle> {
-    let budget = memory_budget(memory_budget_bytes);
-    let inner = py
-        .detach(move || open_caller_bytes(archive, budget))
-        .map_err(core_error)?;
-    Ok(N4aContainerHandle { inner })
 }
 
 /// File-backed validated owner-neutral `.n4a` container.
@@ -1246,16 +849,12 @@ fn open_n4a_file(
     })
 }
 
-/// Write a new container from a manifest and member bytes, or from an immutable
-/// base plus replacements. Core derives member sizes/hashes and refuses
-/// duplicate or undeclared members; the result is always a new byte string.
 #[pyfunction]
-#[pyo3(signature = (manifest_json, members, *, base = None, memory_budget_bytes = None))]
+#[pyo3(signature = (manifest_json, members, *, memory_budget_bytes = None))]
 fn write_n4a_container<'py>(
     py: Python<'py>,
     manifest_json: &Bound<'py, PyAny>,
     members: Vec<(String, Bound<'py, PyBytes>)>,
-    base: Option<&Bound<'py, N4aContainerHandle>>,
     memory_budget_bytes: Option<u64>,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let budget = memory_budget(memory_budget_bytes);
@@ -1264,7 +863,6 @@ fn write_n4a_container<'py>(
         .iter()
         .map(|(path, bytes)| (path.as_str(), bytes.as_bytes()))
         .collect();
-    let base: Option<&OwnedN4a> = base.map(|handle| &handle.get().inner);
     let bytes = py
         .detach(|| {
             let manifest = parse_n4a_manifest(&manifest_bytes, budget)?;
@@ -1272,28 +870,22 @@ fn write_n4a_container<'py>(
                 .iter()
                 .map(|&(path, bytes)| N4aMemberInput { path, bytes })
                 .collect::<Vec<_>>();
-            let (_, bytes) = match base {
-                Some(base) => write_n4a_update(base, manifest, inputs, budget)?,
-                None => write_n4a_bytes(
-                    N4aWriteRequest {
-                        manifest,
-                        members: inputs,
-                    },
-                    budget,
-                )?,
-            };
+            let (_, bytes) = write_n4a_bytes(
+                N4aWriteRequest {
+                    manifest,
+                    members: inputs,
+                },
+                budget,
+            )?;
             Ok::<_, N4aError>(bytes)
         })
         .map_err(core_error)?;
-    let resident = (bytes.len() as u64)
-        .checked_add(base.map_or(0, |base| base.archive_bytes().len() as u64))
-        .ok_or_else(|| core_error(N4aError::Memory("working set size overflow".into())))?;
-    materialize(py, &bytes, resident, budget)
+    materialize(py, &bytes, bytes.len() as u64, budget)
 }
 
 /// Stream a new container straight to `destination`, from `(path, bytes |
 /// os.PathLike)` members, optionally updating an immutable `base` (an
-/// `N4aFile` or `N4aContainer`). A path member is read from disk twice (digest
+/// `N4aFile`). A path member is read from disk twice (digest
 /// pass, write pass) and never held in memory; a source that changes between
 /// the passes is refused. The destination is staged and published without
 /// replacing anything. Returns `container_sha256`, `manifest_sha256`,
@@ -1306,7 +898,7 @@ fn write_n4a_file<'py>(
     destination: PathBuf,
     manifest_json: &Bound<'py, PyAny>,
     members: Vec<(String, Bound<'py, PyAny>)>,
-    base: Option<&Bound<'py, PyAny>>,
+    base: Option<&Bound<'py, N4aFileHandle>>,
     memory_budget_bytes: Option<u64>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let budget = memory_budget(memory_budget_bytes);
@@ -1315,7 +907,7 @@ fn write_n4a_file<'py>(
         .iter()
         .map(|(path, item)| Ok((path.as_str(), payload(item)?)))
         .collect::<PyResult<Vec<(&str, Payload<'_>)>>>()?;
-    let base = base.map(base_input).transpose()?;
+    let base = base.map(|handle| handle.get().file()).transpose()?;
     let (container_sha256, manifest_sha256, byte_length, receipt_members) = py
         .detach(|| -> Result<_, N4aError> {
             let manifest = parse_n4a_manifest(&manifest_bytes, budget)?;
@@ -1335,16 +927,12 @@ fn write_n4a_file<'py>(
                     source: &**source,
                 })
                 .collect::<Vec<_>>();
-            let base = base.as_ref().map(|base| match base {
-                BaseHandle::File(file) => N4aStreamBase::File(file),
-                BaseHandle::Owned(container) => N4aStreamBase::Owned(container),
-            });
             let receipt = core_write_n4a_file(
                 &destination,
                 N4aStreamRequest {
                     manifest,
                     members,
-                    base,
+                    base: base.as_ref().map(N4aStreamBase::File),
                 },
                 budget,
             )?;
@@ -1389,21 +977,13 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     fitted::register(module)?;
     module.add_class::<experiment::Experiment>()?;
     module.add_function(wrap_pyfunction!(produce_n4a_native_with_view, module)?)?;
-    module.add_function(wrap_pyfunction!(retrain_n4a_native_with_view, module)?)?;
     module.add_function(wrap_pyfunction!(inspect_n4a_bytes, module)?)?;
-    module.add_class::<N4aContainerHandle>()?;
     module.add_class::<N4aFileHandle>()?;
-    module.add_class::<NativePackageHandle>()?;
-    module.add_function(wrap_pyfunction!(open_native_package, module)?)?;
     module.add_class::<N4aMemberStream>()?;
-    module.add_function(wrap_pyfunction!(open_n4a_container, module)?)?;
     module.add_function(wrap_pyfunction!(write_n4a_container, module)?)?;
     module.add_function(wrap_pyfunction!(open_n4a_file, module)?)?;
     module.add_function(wrap_pyfunction!(write_n4a_file, module)?)?;
     module.add_function(wrap_pyfunction!(predict_n4a_native_json, module)?)?;
-    module.add_function(wrap_pyfunction!(read_archive_v2_payloads, module)?)?;
-    module.add_function(wrap_pyfunction!(write_native_predictor_package, module)?)?;
-    module.add_function(wrap_pyfunction!(write_native_refit_package, module)?)?;
     module.add_function(wrap_pyfunction!(
         predict_methods_archive_v2_matrix_json,
         module

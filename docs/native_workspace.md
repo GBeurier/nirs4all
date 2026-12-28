@@ -87,7 +87,7 @@ writes them, with `open_experiment(files)`. See
 
 Run `nirs4all-core-archive workspace-capabilities` without any project,
 input file or Methods library. Python and R expose
-`native_workspace_capabilities()` and `nirs4all_command("workspace-capabilities")`.
+`nirs4all.command("workspace-capabilities")` and `nirs4all_command("workspace-capabilities")`.
 In JavaScript use `command('workspace-capabilities')`, and in Octave
 `nirs4all.command('workspace-capabilities')`.
 

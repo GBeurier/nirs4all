@@ -11,7 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from nirs4all_core._native_multimodal import run_multimodal
-from nirs4all_core._native_workspace import native_workspace, native_workspace_capabilities
+from nirs4all_core._native_workspace import native_workspace
+from nirs4all_core._native_pipeline import command
 from nirs4all_core._workspace import open_workspace
 from test_native_multimodal import ragged_fixture
 from test_native_pipeline import fixture, saved_run
@@ -29,7 +30,7 @@ def test_native_project_never_imports_or_reconstructs_an_sdk_store(tmp_path):
     marker.write_bytes(b"private host data")
     root = tmp_path / "project"
     target = tmp_path / "destination"
-    capabilities = native_workspace_capabilities()["operations"]
+    capabilities = command("workspace-capabilities")["operations"]
     for name, fields in [
         ("copy_sdk_v5", {"source": str(source), "project_id": "test"}),
         ("verify_sdk_v5", {"source": str(source)}),

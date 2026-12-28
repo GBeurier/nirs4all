@@ -66,14 +66,13 @@ impl Experiment {
         &self,
         py: Python<'py>,
         kind: &str,
-        arrays: bool,
         variant: Option<&str>,
         partition: Option<&str>,
         fold: Option<&str>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let rows = self
             .0
-            .projection(kind, variant, partition, fold, arrays)
+            .projection(kind, variant, partition, fold, true)
             .map_err(|error| {
                 if error.starts_with("unknown variant_id") {
                     PyKeyError::new_err(error)

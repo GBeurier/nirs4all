@@ -34,7 +34,6 @@ test-python:
 test-python-v1-surfaces:
 	PYTHONPATH=bindings/python/src $(PYTHON) -m unittest -v \
 		bindings/python/tests/test_release_topology.py \
-		bindings/python/tests/test_pipeline_contract.py \
 		bindings/python/tests/test_cross_language_surface.py \
 		bindings/python/tests/test_capability_matrix.py
 

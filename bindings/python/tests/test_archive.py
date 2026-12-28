@@ -12,12 +12,10 @@ import unittest
 from unittest.mock import patch
 
 from nirs4all_core import predict_methods_archive_v2_matrix
-from nirs4all_core._archive import write_native_predictor_package, write_native_refit_package
 
 
 # These paths are mock inputs; use the host OS representation in exact assertions.
 MODEL_PATH = str(Path("/tmp/model.n4a"))
-REFIT_PATH = str(Path("/tmp/refit.n4a"))
 METHODS_LIBRARY_PATH = str(Path("/opt/lib/libn4m.so"))
 
 
@@ -40,7 +38,8 @@ class ArchiveFacadeTests(unittest.TestCase):
     def test_v2_matrix_prediction_delegates_one_closed_native_contract(self) -> None:
         observed: list[object] = []
 
-        def predict(*args: object) -> str:
+        def predict(*args: object, **kwargs: object) -> str:
+            self.assertEqual(kwargs, {"entrypoint": None, "memory_budget_bytes": None})
             observed.extend(args)
             return '{"outcome_id":"outcome:matrix","schema_version":3}'
 
@@ -100,15 +99,3 @@ class ArchiveFacadeTests(unittest.TestCase):
                     run_id="run:matrix",
                 )
         self.assertFalse(called)
-
-    def test_native_package_writers_reject_non_bytes_before_native_call(self) -> None:
-        with self.assertRaises(TypeError, msg="non-byte payload must be refused"):
-            write_native_predictor_package(MODEL_PATH, "{}", b"{}", container_id="archive:v2")  # type: ignore[arg-type]
-        with self.assertRaises(TypeError, msg="empty container id must be refused"):
-            write_native_refit_package(REFIT_PATH, b"{}", container_id="")
-
-    def test_native_package_writers_reject_invalid_package_bytes(self) -> None:
-        with self.assertRaises(TypeError):
-            write_native_predictor_package(MODEL_PATH, b"{}", "{}", container_id="archive:v2")  # type: ignore[arg-type]
-        with self.assertRaises(TypeError):
-            write_native_refit_package(REFIT_PATH, "{}", container_id="archive:v3")  # type: ignore[arg-type]

@@ -73,8 +73,8 @@ STORAGE_OPERATIONS = ("inspect", *STORAGE_ONLY_OPERATIONS)
 # storage `write` of arbitrary members. Rust ships no ONNX runtime, so it claims no prediction.
 ONNX_LINEAR_CLAIMS = {
     "write": ("python", "javascript_wasm", "rust"),
-    "inspect": ("python", "javascript_wasm", "rust"),
-    "predict": ("python", "javascript_wasm"),
+    "inspect": ("javascript_wasm", "rust"),
+    "predict": ("javascript_wasm",),
 }
 ONNX_LINEAR_CONTENT = ("nirs4all.onnx-linear.v1", "nirs4all-core")
 

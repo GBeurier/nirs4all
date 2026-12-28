@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from ._run_result import RunResult
-    from ._workspace import Workspace
 
 
 @dataclass(frozen=True)
@@ -30,7 +29,6 @@ class Experiment:
     view: dict[str, Any]
     workspace_id: str | None = None
     workspace_revision: int | None = None
-    _arrays: bool = True
 
     @property
     def index(self) -> dict[str, Any]:
@@ -50,16 +48,16 @@ class Experiment:
 
     def compare(self, *, variant_id: str | None = None, partition: str | None = None) -> list[dict[str, Any]]:
         """Expose each native score report with its own fold and partition."""
-        return self._owner.projection("scores", self._arrays, variant_id, partition, None)
+        return self._owner.projection("scores", variant_id, partition, None)
 
     def predictions(self, *, variant_id: str | None = None, partition: str | None = None, fold_id: str | None = None) -> list[dict[str, Any]]:
         """Extract native prediction rows, including sample identity and shape."""
-        return self._owner.projection("predictions", self._arrays, variant_id, partition, fold_id)
+        return self._owner.projection("predictions", variant_id, partition, fold_id)
 
     def export(self, destination: str | Path, *, kind: str = "predictions", variant_id: str | None = None,
                partition: str | None = None, fold_id: str | None = None) -> Path:
         """Export a queried native JSON projection without changing its scores."""
-        payload = self._owner.projection(kind, self._arrays, variant_id, partition, fold_id)
+        payload = self._owner.projection(kind, variant_id, partition, fold_id)
         target = Path(destination)
         with target.open("x", encoding="utf-8") as output:
             json.dump(payload, output, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
@@ -88,38 +86,3 @@ def open_experiment(path: str | Path) -> Experiment:
 
     owner = _native.Experiment.open(path)
     return Experiment(Path(path), owner, owner.view)
-
-
-def open_workspace_experiment(
-    path: str | Path | Workspace,
-    run_id: str,
-    *,
-    expected_revision: int | None = None,
-    at_revision: int | None = None,
-    expected_workspace_id: str | None = None,
-    arrays: bool = True,
-    cli: str | Path | None = None,
-) -> Experiment:
-    """Read the exact view of a closed experiment in a live Core workspace.
-
-    The returned experiment holds the results at the receipt's workspace
-    revision. Its model archive is unavailable through this read surface.
-    Supply `expected_revision` to require a specific catalog revision, or
-    `at_revision` to read an earlier one after later writes. With `arrays`
-    false, the rows have their scores and array shapes, without the arrays.
-    """
-    from . import _native
-    from ._native_workspace import native_workspace
-
-    fields: dict[str, Any] = {} if arrays else {"arrays": False}
-    if expected_revision is not None:
-        fields["expected_revision"] = expected_revision
-    if at_revision is not None:
-        fields["at_revision"] = at_revision
-    if expected_workspace_id is not None:
-        fields["expected_workspace_id"] = expected_workspace_id
-    receipt = native_workspace(path, "query", run_id=run_id, read_only=True, cli=cli, **fields)
-    view = receipt["result"]
-    path = getattr(path, "path", path)
-    owner = _native.Experiment.from_workspace(path, run_id, view)
-    return Experiment(Path(path), owner, view, receipt["workspace_id"], receipt["revision"], arrays)

@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from nirs4all_core import _execution, _pipeline
+import nirs4all
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,23 +22,6 @@ FIXTURE_REL = "tests/parity/fixtures/portable_methods_pipeline.json"
 FIXTURE_PATH = CRATE / FIXTURE_REL
 OPEN_ARTIFACT = "custom-host-python-open.json"
 RERUN_ARTIFACT = "custom-host-python-rerun.json"
-
-
-def _prepend_env_path(name: str, value: Path) -> None:
-    existing = os.environ.get(name)
-    parts = [str(value)]
-    if existing:
-        parts.append(existing)
-    os.environ[name] = os.pathsep.join(parts)
-
-
-def _configure_methods_runtime_env() -> None:
-    methods_lib_dir = ROOT.parent / "nirs4all-methods" / "build/dev-release/cpp/src"
-    if not methods_lib_dir.exists():
-        return
-    os.environ["PLS4ALL_LIB_PATH"] = str(methods_lib_dir)
-    os.environ["N4M_LIB_PATH"] = str(methods_lib_dir)
-    _prepend_env_path("LD_LIBRARY_PATH", methods_lib_dir)
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -75,13 +58,12 @@ def _case(oracle: dict[str, Any]) -> dict[str, Any]:
 
 
 def build_evidence(artifacts_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
-    _configure_methods_runtime_env()
     oracle = _read_json(ORACLE_PATH)
     fixture = _read_json(FIXTURE_PATH)
     expected = _case(oracle)
-    definition = _pipeline.load_pipeline_definition(FIXTURE_PATH)
-    plan = _execution.parse_execution_plan(definition)
-    classes = _pipeline.portable_class_names(definition)
+    request = {"schema_version": 1, "definition": fixture}
+    plan = nirs4all.command("portable-pipeline-plan", record=request)
+    classes = [step.get("model", step)["class"] for step in fixture["pipeline"]]
     dataset = {
         "X": oracle["dataset"]["X"],
         "y": oracle["dataset"]["y"],
@@ -91,7 +73,7 @@ def build_evidence(artifacts_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]
     tolerances = oracle["metadata"]["tolerances"]
 
     fixture_path_match = expected["fixture"] == FIXTURE_REL
-    pipeline_name_match = definition.name == expected["name"] == fixture["name"]
+    pipeline_name_match = plan["name"] == expected["name"] == fixture["name"]
     open_evidence = {
         "schema_version": "n4a.e2e.python_open_pipeline.v1",
         "scenario_id": SCENARIO_ID,
@@ -103,7 +85,7 @@ def build_evidence(artifacts_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]
         "pipeline_name_match": pipeline_name_match,
         "case_name_match": expected["name"] == "portable_methods_pipeline",
         "fixture": str(FIXTURE_PATH.relative_to(ROOT)),
-        "pipeline_name": definition.name,
+        "pipeline_name": plan["name"],
         "pipeline_classes": classes,
         "plan_step_count": len(plan["preprocessing"]) + 2,
         "n_components_values": plan["nComponents"],
@@ -130,7 +112,7 @@ def build_evidence(artifacts_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]
         if open_evidence[check] is not True:
             raise AssertionError(f"custom host open evidence failed: {check}")
 
-    actual = _execution.run_portable_pipeline(FIXTURE_PATH, dataset)
+    actual = nirs4all.command("portable-pipeline-run", {"methods_library": os.environ["N4M_LIBRARY_PATH"]}, {**request, "dataset": dataset})
     selected_predictions = [float(value) for value in actual["selected"]["predictions"]]
     expected_predictions = [float(value) for value in expected["selected"]["predictions"]]
     selected_rmse = float(actual["selected"]["rmse"])

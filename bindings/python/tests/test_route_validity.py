@@ -14,7 +14,7 @@ import subprocess
 import sys
 from fractions import Fraction
 
-from nirs4all_core import _conformal, _execution, _native_multimodal, _native_pipeline
+from nirs4all_core import _conformal, _native_multimodal, _native_pipeline
 import numpy as np
 import pytest
 from sklearn.cross_decomposition import PLSRegression
@@ -767,7 +767,8 @@ def test_pls_archive_calibration_and_retraining(tmp_path, seed, preprocessing):
                                 small_sample_policy="unbounded", archive=tmp_path / "c.n4a")
     residuals, xt, yt = np.sort(np.abs(yc - refit(xc))), r.normal(size=(8, 9)).cumsum(1), r.normal(size=8) * 3
     test_ids = [f"t{i}" for i in range(8)]
-    prediction = _conformal.predict_intervals(tmp_path / "c.n4a", record(xt, yt, test_ids))
+    prediction = _native_pipeline.command("calibrate", {"archive": tmp_path / "c.n4a", "methods_library": os.environ["N4M_LIBRARY_PATH"], "run_id": "run:predict"},
+                                          {"dataset": record(xt, yt, test_ids)})
     for coverage, block in zip(coverages, prediction["results"], strict=True):
         cells = [row[0] for row in block["cells"]]
         rank = math.ceil(14 * Fraction(str(coverage)))
@@ -864,7 +865,9 @@ def test_portable_split_branches_and_sweep(splitter, before, after, branches):
     if branches:
         steps += [{"branch": {f"b{i}": [PORTABLE[s] for s in b] for i, b in enumerate(branches)}}, {"merge": "features"}]
     steps.append({"model": {"class": "sklearn.cross_decomposition.PLSRegression"}, "_range_": [1, 3, 1], "param": "n_components"})
-    result = _execution.run_portable_pipeline({"pipeline": steps}, {"X": x, "y": y, "sample_ids": ids})
+    result = _native_pipeline.command("portable-pipeline-run", {"methods_library": os.environ["N4M_LIBRARY_PATH"]}, {
+        "schema_version": 1, "definition": {"pipeline": steps}, "dataset": {"X": x.tolist(), "y": y.tolist(), "sample_ids": ids},
+    })
     fit = held = list(range(30))
     if splitter:  # the split sees earlier steps, never later ones
         distance = distances(chain(before, x)(x))

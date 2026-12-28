@@ -5,7 +5,7 @@ binding. Two invariants must hold for the aggregate to be truthful, and none
 of them is otherwise checked when Node, Octave, or a Rust toolchain are
 unavailable (those runtime gates simply skip):
 
-1. The upstream registry (keys and role strings) is identical across all four
+1. The upstream registry (keys and role strings) is identical across the Rust and WASM
    bindings and the machine-readable ``compat`` registry.
 2. WASM and Rust expose a facade or re-export for the upstream DAG-ML
    process-local loss/metric registry.
@@ -26,7 +26,6 @@ import unittest
 from pathlib import Path
 
 import nirs4all_core as n4core
-from nirs4all_core import _upstreams
 
 try:
     import tomllib
@@ -121,38 +120,15 @@ class VersionMetadataParityTests(unittest.TestCase):
 
 class UpstreamRegistryParityTests(unittest.TestCase):
     def test_upstream_keys_are_identical_and_ordered_across_bindings(self) -> None:
-        python = list(_upstreams.upstreams)
-        self.assertEqual(len(python), EXPECTED_UPSTREAM_COUNT)
-
-        wasm_keys, _ = _wasm_upstreams()
-        rust_keys, _ = _rust_upstreams()
-        compat_keys, _ = _compat_upstreams()
-
-        bindings = {
-            "wasm": wasm_keys,
-            "rust": rust_keys,
-            "compat": compat_keys,
-        }
-        for label, keys in bindings.items():
-            with self.subTest(binding=label):
-                self.assertEqual(keys, python)
+        keys, _ = _compat_upstreams()
+        self.assertEqual(len(keys), EXPECTED_UPSTREAM_COUNT)
+        self.assertEqual(_wasm_upstreams()[0], keys)
+        self.assertEqual(_rust_upstreams()[0], keys)
 
     def test_upstream_role_strings_match_across_bindings_and_compat(self) -> None:
-        python = {name: item.role for name, item in _upstreams.upstreams.items()}
-        self.assertEqual(len(python), EXPECTED_UPSTREAM_COUNT)
-
-        _, wasm_roles = _wasm_upstreams()
-        _, rust_roles = _rust_upstreams()
-        _, compat_roles = _compat_upstreams()
-
-        bindings = {
-            "wasm": wasm_roles,
-            "rust": rust_roles,
-            "compat": compat_roles,
-        }
-        for label, roles in bindings.items():
-            with self.subTest(binding=label):
-                self.assertEqual(roles, python)
+        _, roles = _compat_upstreams()
+        self.assertEqual(_wasm_upstreams()[1], roles)
+        self.assertEqual(_rust_upstreams()[1], roles)
 
 
 class LocalImplementationRegistryFacadeParityTests(unittest.TestCase):

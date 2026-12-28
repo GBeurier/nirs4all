@@ -20,7 +20,7 @@ import unittest
 from pathlib import Path
 
 import nirs4all_core as n4core
-from nirs4all_core import _native, _upstreams
+from nirs4all_core import _native
 
 try:
     import tomllib
@@ -50,51 +50,37 @@ EXPECTED_PROFILE_SURFACES = {
 }
 S, U = "supported", "unsupported"
 
-# Exact entrypoint symbols per surface (None = unsupported); a tuple lists several symbols.
+# Exact entrypoint per surface. None means unsupported.
 EXPECTED_SYMBOLS = {
     ("native-workflow", "compile"): (None, None, "validate_pipeline", None),
-    ("native-workflow", "fit"): ("run_pipeline", "run", "run", "run"),
-    ("native-workflow", "predict"): (
-        "NativePipeline.predict",
-        "predict",
-        "predict",
-        "predict",
-    ),
-    ("native-workflow", "import"): ("NativePipeline.load", "load_model", None, "load_model"),
-    ("native-workflow", "export"): ("NativePipeline.export", "export", None, "export"),
-    ("native-conformal", "fit"): ("calibrate_pipeline", "calibrate", "calibrate", "calibrate"),
-    ("native-conformal", "predict"): ("predict_intervals", "predict_calibrated", "calibrate", "predict_calibrated"),
+    ("native-workflow", "fit"): ("run", "run", "run", "run"),
+    ("native-workflow", "predict"): ("predict", "predict", "predict", "predict"),
+    ("native-workflow", "import"): ("load_model", "load_model", None, "load_model"),
+    ("native-workflow", "export"): ("export", "export", None, "export"),
+    ("native-conformal", "fit"): ("calibrate", "calibrate", "calibrate", "calibrate"),
+    ("native-conformal", "predict"): ("predict_calibrated", "predict_calibrated", "calibrate", "predict_calibrated"),
     ("native-conformal", "import"): ("apply_calibration", "apply_calibration", None, "apply_calibration"),
-    ("native-conformal", "export"): ("calibrate_pipeline", "calibrate", None, "calibrate"),
+    ("native-conformal", "export"): ("calibrate", "calibrate", None, "calibrate"),
     (NATIVE_PACKAGE, "predict"): ("predict_methods_archive_v2_matrix", "replay_methods_archive_v2", "predict_methods_archive_v2_matrix", None),
-    (NATIVE_PACKAGE, "import"): (("open_native_package", "read_archive_v2_payloads"), "read_portable_archive_v2", "read_native_package", None),
-    (NATIVE_PACKAGE, "export"): (
-        ("write_native_predictor_package", "write_native_refit_package"),
-        "export",
-        "write_native_package_file",
-        None,
-    ),
-    (CANONICAL, "predict"): ("predict_n4a_native", "predict_n4a_native", "predict_n4a_native", "command"),
-    (CANONICAL, "produce"): ("produce_n4a_native", "produce_n4a_native", "produce_n4a_native", "command"),
-    (CANONICAL, "inspect"): ("inspect_n4a_bytes", "inspect_n4a_bytes", "inspect_n4a_view_json", "inspect_n4a"),
+    (NATIVE_PACKAGE, "import"): (None, "read_portable_archive_v2", "read_native_package", None),
+    (NATIVE_PACKAGE, "export"): (None, "export", "write_native_package_file", None),
+    (CANONICAL, "predict"): ("command", "predict_n4a_native", "predict_n4a_native", "command"),
+    (CANONICAL, "produce"): ("command", "produce_n4a_native", "produce_n4a_native", "command"),
+    (CANONICAL, "inspect"): ("inspect_n4a", "inspect_n4a_bytes", "inspect_n4a_view_json", "inspect_n4a"),
     (CANONICAL, "calibrate"): (None, None, "calibrate_n4a_native", None),
-    (CANONICAL, "retrain"): ("retrain_n4a_native", "retrain_n4a_native", "retrain_n4a_native", "command"),
-    (STORAGE, "inspect"): ("open_n4a_container", "open_n4a_container", "n4a_container_view", "inspect_n4a"),
-    (STORAGE, "read"): ("N4aContainer.member", "open_n4a_container", "open_owned_n4a_bytes", "command"),
-    (STORAGE, "write"): ("write_n4a_container", "write_n4a_container", "write_n4a_bytes", "command"),
-    (STORAGE, "update"): ("write_n4a_container", "write_n4a_container", "write_n4a_update", "command"),
-    (ONNX_LINEAR, "write"): ("write_onnx_linear", "write_onnx_linear", "write", None),
-    (ONNX_LINEAR, "inspect"): ("inspect_onnx_linear", "inspect_onnx_linear", "inspect", None),
-    (ONNX_LINEAR, "predict"): ("predict_onnx_linear", "predict_onnx_linear", None, None),
+    (CANONICAL, "retrain"): ("command", "retrain_n4a_native", "retrain_n4a_native", "command"),
+    (STORAGE, "inspect"): ("command", "open_n4a_container", "n4a_container_view", "inspect_n4a"),
+    (STORAGE, "read"): ("command", "open_n4a_container", "open_owned_n4a_bytes", "command"),
+    (STORAGE, "write"): ("command", "write_n4a_container", "write_n4a_bytes", "command"),
+    (STORAGE, "update"): ("command", "write_n4a_container", "write_n4a_update", "command"),
+    (ONNX_LINEAR, "write"): ("export_onnx_linear", "write_onnx_linear", "write", None),
+    (ONNX_LINEAR, "inspect"): (None, "inspect_onnx_linear", "inspect", None),
+    (ONNX_LINEAR, "predict"): (None, "predict_onnx_linear", None, None),
 }
 # Per-surface runtime requirements, exact. JS/WASM runs in the browser: no native library path, no CLI.
-_LIBRARY_CLI = (
-    "Methods native library ({lib})",
-    "nirs4all-core-archive CLI (cli argument or NIRS4ALL_CORE_CLI)",
-)
 EXPECTED_REQUIREMENTS = {
     profile_id: {
-        "python": [_LIBRARY_CLI[0].format(lib="methods_library_path argument or N4M_LIBRARY_PATH"), _LIBRARY_CLI[1]],
+        "python": ["Methods native library (N4M_LIBRARY_PATH)", "nirs4all-core native extension (nirs4all_core._native)"],
         "javascript_wasm": [
             "The Core program (NIRS4ALL_CORE_CLI) and the Methods native library (N4M_LIBRARY_PATH) in Node.js; matching Core and Methods WASM builds in a browser",
         ],
@@ -111,7 +97,7 @@ EXPECTED_REQUIREMENTS = {
 EXPECTED_REQUIREMENTS[CANONICAL] = {
     "python": [
         "nirs4all-core native extension (nirs4all_core._native); no CLI",
-        "Methods native library path and SHA-256 (methods_library_path, methods_library_sha256) for produce, predict and retrain; inspect needs neither",
+        "Methods native library path and SHA-256 (methods_library, methods_library_sha256) for produce, predict and retrain; inspect needs neither",
     ],
     "javascript_wasm": [
         "Matching Core, DAG-ML, Methods and IO WASM builds with the Methods WASM manifest of the same cohort and the DAG-ML estimator controller; no native library path and no CLI",
@@ -128,7 +114,7 @@ EXPECTED_REQUIREMENTS[CANONICAL] = {
 EXPECTED_REQUIREMENTS[NATIVE_PACKAGE] = {
     "python": [
         "nirs4all-core native extension (nirs4all_core._native); no CLI",
-        "Methods native library path and SHA-256 (methods_library_path, methods_library_sha256) for predict; reading and writing need neither",
+        "Methods native library path and SHA-256 (methods_library_path, methods_library_sha256) for predict",
     ],
     "javascript_wasm": ["Matching Core and Methods WASM builds loaded in the browser; no native library path and no CLI"],
     "rust": ["Methods native library path and SHA-256 passed with the replay request for predict; read and write need neither; no CLI"],
@@ -146,7 +132,7 @@ EXPECTED_REQUIREMENTS[STORAGE] = {
 EXPECTED_REQUIREMENTS[ONNX_LINEAR] = {
     "python": [
         "nirs4all-core native extension (nirs4all_core._native); no CLI and no Methods library",
-        "NumPy and a caller-supplied onnxruntime module (ort argument) with CPUExecutionProvider for predict; write and inspect need neither",
+        "scikit-learn and skl2onnx for export",
     ],
     "javascript_wasm": [
         "The Core WASM bridge only, with no Methods, DAG-ML or IO WASM builds, no native library path and no CLI",
@@ -299,6 +285,13 @@ def _host_payloads() -> dict[str, dict]:
     return out
 
 
+def _exports(source: Path) -> list[str]:
+    for node in ast.parse(_read(source)).body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"Missing __all__ in {source}")
+
+
 def _defines(source: Path, symbol: str) -> bool:
     """True when ``source`` defines ``symbol`` (``Class.method`` for class members)."""
 
@@ -356,10 +349,10 @@ class RegistryOwnerTests(unittest.TestCase):
         domains = _load_capabilities()["upstream_domains"]
         self.assertEqual(domains["level"], "metadata")
         keys = set(domains["keys"])
-        self.assertTrue(keys <= set(_upstreams.upstreams))
+        upstreams = tomllib.loads(_read(ROOT / "compat/upstreams.toml"))["upstream"]
         # `methods` is the executed upstream, not a metadata-only domain.
         self.assertNotIn("methods", keys)
-        self.assertEqual(keys | {"methods"}, set(_upstreams.upstreams))
+        self.assertEqual(keys | {"methods"}, {item["key"] for item in upstreams})
 
     def test_registry_validation_rejects_inconsistent_profiles(self) -> None:
         caps = _load_capabilities()
@@ -393,9 +386,9 @@ class RegistryOwnerTests(unittest.TestCase):
             "canonical fit aliasing produce": lambda c: _claim(
                 c["execution_profile"][3]["operations"]["fit"]["rust"], "produce_n4a_native", "bindings/rust/nirs4all/src/n4a_owner_native.rs"),
             "canonical import aliasing inspect": lambda c: _claim(
-                c["execution_profile"][3]["operations"]["import"]["python"], "inspect_n4a_bytes", "bindings/python/src/nirs4all_core/_n4a.py"),
+                c["execution_profile"][3]["operations"]["import"]["python"], "inspect_n4a", "../nirs4all/nirs4all/__init__.py"),
             "one symbol under two canonical actions": lambda c: c["execution_profile"][3]["operations"]["retrain"]["python"].update(
-                entrypoints=[{"symbol": "produce_n4a_native", "source": "bindings/python/src/nirs4all_core/_n4a.py"}]),
+                entrypoints=c["execution_profile"][3]["operations"]["inspect"]["python"]["entrypoints"]),
             "canonical produce unsupported everywhere": lambda c: [
                 c["execution_profile"][3]["operations"]["produce"][surface].update(status="unsupported", reason="no")
                 or c["execution_profile"][3]["operations"]["produce"][surface].pop("entrypoints")
@@ -408,11 +401,11 @@ class RegistryOwnerTests(unittest.TestCase):
             "ONNX linear prediction claimed on Rust": lambda c: _claim(
                 c["execution_profile"][5]["operations"]["predict"]["rust"], "prepare", "bindings/rust/nirs4all/src/n4a_onnx_linear.rs"),
             "ONNX linear generic read": lambda c: _claim(
-                c["execution_profile"][5]["operations"]["read"]["python"], "open_n4a_container", "bindings/python/src/nirs4all_core/_n4a.py"),
+                c["execution_profile"][5]["operations"]["read"]["python"], "command", "../nirs4all/nirs4all/__init__.py"),
             "ONNX linear training": lambda c: _claim(
-                c["execution_profile"][5]["operations"]["fit"]["python"], "write_onnx_linear", "bindings/python/src/nirs4all_core/_onnx_linear.py"),
+                c["execution_profile"][5]["operations"]["fit"]["python"], "export_onnx_linear", "../nirs4all/nirs4all/__init__.py"),
             "ONNX linear inspect aliasing write": lambda c: c["execution_profile"][5]["operations"]["inspect"]["python"].update(
-                entrypoints=[{"symbol": "write_onnx_linear", "source": "bindings/python/src/nirs4all_core/_onnx_linear.py"}]),
+                entrypoints=[{"symbol": "export_onnx_linear", "source": "../nirs4all/nirs4all/__init__.py"}]),
             "ONNX linear content type drift": lambda c: c["execution_profile"][5]["content_types"][0].__setitem__(
                 "schema", "nirs4all.n4a.container.v1"),
             "ONNX linear content type on another profile": lambda c: c["execution_profile"][3]["content_types"].append(
@@ -602,18 +595,23 @@ class ExecutionProfileContentTests(unittest.TestCase):
                     if symbol is None:
                         self.assertNotIn("entrypoints", cell)
                         continue
-                    wanted = list(symbol) if isinstance(symbol, tuple) else [symbol]
-                    self.assertEqual([entry["symbol"] for entry in cell["entrypoints"]], wanted)
-                    host = {"javascript_wasm": "wasm", "matlab_octave": "matlab"}.get(surface, surface)
-                    for entry in cell["entrypoints"]:
-                        with self.subTest(profile=profile["id"], operation=operation, surface=surface, symbol=entry["symbol"]):
-                            source = ROOT / entry["source"]
+                    entry, = cell["entrypoints"]
+                    self.assertEqual(entry["symbol"], symbol)
+                    checked += 1
+                    with self.subTest(profile=profile["id"], operation=operation, surface=surface, symbol=symbol):
+                        source = ROOT / entry["source"]
+                        if surface == "python" and symbol != "predict_methods_archive_v2_matrix":
+                            self.assertEqual(entry["source"], "../nirs4all/nirs4all/__init__.py")
+                            if not source.is_file():
+                                self.skipTest("The Python SDK checkout is unavailable")
+                            self.assertIn(symbol, _exports(source))
+                        else:
+                            host = {"javascript_wasm": "wasm", "matlab_octave": "matlab"}.get(surface, surface)
                             self.assertTrue(entry["source"].startswith(f"bindings/{host}/"), entry["source"])
                             self.assertTrue(source.exists(), source)
-                            self.assertTrue(_defines(source, entry["symbol"]))
-                            checked += 1
-        # 81 supported entrypoints declared by the six-profile registry.
-        self.assertEqual(checked, 81)
+                            self.assertTrue(_defines(source, symbol))
+        # 75 supported entrypoints declared by the six-profile registry.
+        self.assertEqual(checked, 75)
 
     def test_r_is_externally_federated_and_never_a_core_runtime_surface(self) -> None:
         payload = _owner_payload()

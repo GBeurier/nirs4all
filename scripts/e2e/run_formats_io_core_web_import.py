@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any
 
@@ -73,9 +74,10 @@ def _dataset_from_fixture(fixture: dict[str, Any]) -> dict[str, Any]:
 
 
 def _run_python(dataset: dict[str, Any]) -> dict[str, Any]:
-    from nirs4all_core import _execution
+    import nirs4all
 
-    return _execution.run_portable_pipeline(PIPELINE, dataset)
+    return nirs4all.command("portable-pipeline-run", {"methods_library": os.environ["N4M_LIBRARY_PATH"]},
+                            {"schema_version": 1, "definition": PIPELINE, "dataset": dataset})
 
 
 def _case_evidence(fixture: dict[str, Any]) -> dict[str, Any]:

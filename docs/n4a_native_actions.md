@@ -200,10 +200,8 @@ runtime, labels and limits, and neither a source nor a recipe. The source
 container stays immutable and the result is a new model. No manifest entrypoint
 or feature is added; a manifest `retrain` operation still refuses. Native policy
 applies unchanged, so `native_target_index`, raw PLS/Ridge and classification
-recipes retrain natively. Python exposes `retrain_n4a_native(archive_bytes, *,
-record, methods_library_path, methods_library_sha256, run_id, container_id,
-embed_training_record=True, host=None, mode="full", new_model=None)`, which returns
-`{"archive_bytes", "view"}`.
+recipes retrain natively. Python calls `nirs4all.command("n4a-retrain", options)`
+for a file or `nirs4all.retrain` for a fitted model.
 
 **Transfer.** `NativeRetrainRequest.mode` is `RetrainMode::Full` or
 `RetrainMode::Transfer { new_model }`. The other hosts write it `mode: full|transfer`

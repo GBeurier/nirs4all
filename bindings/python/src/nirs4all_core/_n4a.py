@@ -10,7 +10,7 @@ or hash arithmetic, no numerics and no fallback to another archive path.
 Core imposes no content-size cap on a ``.n4a``. The only bound is the optional
 ``memory_budget_bytes`` of a call: the working memory the caller authorizes for
 Core's own allocations (never the payload that stays on disk). Native model
-inspection, prediction and retraining accept exact bytes or a real open
+inspection and prediction accept exact bytes or a real open
 ``N4aFile``. They materialize file bytes under the request budget, verify those
 bytes against the opening receipt and reuse validated metadata without reopening
 or reparsing. The original handle stays usable. For these calls, ``None``
@@ -21,40 +21,14 @@ as inheriting the handle's budget. It is not a claim about machine
 RAM. A refusal for the budget, for corruption or for a changed file is a
 ``ValueError``. Results typed ``bytes`` are materialized by Python on request,
 so their size is the caller's choice; file handles and streams avoid that.
-
-A failure raised by the native bridge is a typed refusal and propagates as the
-native ``ValueError``. A missing or mismatched extension is reported as
-``NativeArchiveUnavailableError``.
 """
 
 from __future__ import annotations
 
 import json
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import Any, BinaryIO, Protocol
-
-from ._archive import NativeArchiveUnavailableError
-
-_VIEW_KEYS = frozenset({"manifest", "receipt", "training"})
-_PREDICTION_KEYS = frozenset({"replay", "receipt", "sample_ids", "class_labels"})
-
-
-def _native(name: str) -> Any:
-    try:
-        from . import _native
-    except ImportError as error:  # pragma: no cover - depends on wheel build
-        raise NativeArchiveUnavailableError(
-            "n4a native actions require the compiled part of nirs4all. "
-            "Reinstall nirs4all."
-        ) from error
-    function = getattr(_native, name, None)
-    if not callable(function):
-        raise NativeArchiveUnavailableError(
-            "The installed compiled part of nirs4all does not expose the n4a "
-            f"native bridge function {name!r}. Reinstall nirs4all."
-        )
-    return function
 
 
 def _budget(value: int | None) -> int | None:
@@ -66,19 +40,6 @@ def _budget(value: int | None) -> int | None:
     if value < 0:
         raise ValueError("memory_budget_bytes must be a non-negative int or None")
     return value
-
-
-def _decode(payload: Any, action: str, keys: frozenset[str]) -> dict[str, Any]:
-    """Decode native JSON text only; the key set is a bridge-contract guard."""
-    if not isinstance(payload, str):
-        raise RuntimeError(f"native n4a {action} returned a non-JSON payload")
-    try:
-        decoded = json.loads(payload)
-    except json.JSONDecodeError as error:
-        raise RuntimeError(f"native n4a {action} returned invalid JSON") from error
-    if not isinstance(decoded, dict) or set(decoded) != keys:
-        raise RuntimeError(f"native n4a {action} returned an unexpected mapping")
-    return decoded
 
 
 def produce_n4a_native(
@@ -102,7 +63,9 @@ def produce_n4a_native(
     ``archive_bytes`` is materialized once from Core's sealed buffer and admitted
     against ``memory_budget_bytes``.
     """
-    archive, view = _native("produce_n4a_native_with_view")(
+    from . import _native
+
+    archive, view = _native.produce_n4a_native_with_view(
         record,
         source_id,
         recipe_json,
@@ -113,65 +76,7 @@ def produce_n4a_native(
         embed_training_record=embed_training_record,
         memory_budget_bytes=_budget(memory_budget_bytes),
     )
-    if not isinstance(archive, bytes):
-        raise RuntimeError("native n4a production returned non-bytes archive content")
-    return {"archive_bytes": archive, "view": _decode(view, "production", _VIEW_KEYS)}
-
-
-def retrain_n4a_native(
-    archive_bytes: bytes | N4aFile,
-    *,
-    record: bytes,
-    methods_library_path: str,
-    methods_library_sha256: str,
-    run_id: str,
-    container_id: str,
-    embed_training_record: bool = True,
-    memory_budget_bytes: int | None = None,
-    host: Any = None,
-    mode: str = "full",
-    new_model: Any = None,
-) -> dict[str, Any]:
-    """Fit a stored model on new data and return ``{"archive_bytes", "view"}``.
-
-    Core reads the recipe and source id from the validated archive, so neither
-    is an argument. ``record`` is the exact IO record bytes. The result is a new
-    archive from one fit; ``archive_bytes`` stays unchanged. ``host`` runs the
-    operators that Methods does not have: see ``run_pipeline``.
-
-    ``mode="transfer"`` keeps the fitted transformers and selectors of the
-    selected pipeline, and its steps on the target. The filters and augmenters
-    learn from the new rows, and the model, or ``new_model``, is fitted once on
-    all of them, without folds and scores. ``new_model`` is a step in the
-    language of the stored recipe, such as ``{"model": ...}``.
-
-    ``archive_bytes`` accepts bytes or a real open Core ``N4aFile``. File reads
-    verify the materialized bytes and reuse validated metadata; the handle stays
-    open. ``None`` inherits its opening budget; an explicit request overrides it
-    for the whole call. Closed or changed files raise ``ValueError``; other
-    archive argument types raise ``TypeError``.
-    """
-    from ._native_pipeline import _hosts
-
-    hosts = _hosts(host)
-    if new_model is not None:
-        new_model = json.dumps(hosts[0].recipe(new_model) if hosts else new_model)
-    archive, view = _native("retrain_n4a_native_with_view")(
-        archive_bytes,
-        record=record,
-        methods_library_path=methods_library_path,
-        methods_library_sha256=methods_library_sha256,
-        run_id=run_id,
-        container_id=container_id,
-        embed_training_record=embed_training_record,
-        memory_budget_bytes=_budget(memory_budget_bytes),
-        hosts=hosts,
-        mode=mode,
-        new_model=new_model,
-    )
-    if not isinstance(archive, bytes):
-        raise RuntimeError("native n4a retraining returned non-bytes archive content")
-    return {"archive_bytes": archive, "view": _decode(view, "retraining", _VIEW_KEYS)}
+    return {"archive_bytes": archive, "view": json.loads(view)}
 
 
 def inspect_n4a_bytes(
@@ -189,10 +94,12 @@ def inspect_n4a_bytes(
     it for the whole call. Closed or changed files raise ``ValueError``; other
     archive argument types raise ``TypeError``.
     """
-    view = _native("inspect_n4a_bytes")(
+    from . import _native
+
+    view = _native.inspect_n4a_bytes(
         archive_bytes, memory_budget_bytes=_budget(memory_budget_bytes)
     )
-    return _decode(view, "inspection", _VIEW_KEYS)
+    return json.loads(view)
 
 
 def predict_n4a_native(
@@ -231,9 +138,10 @@ def predict_n4a_native(
     for the whole call. Closed or changed files raise ``ValueError``; other
     archive argument types raise ``TypeError``.
     """
+    from . import _native
     from ._native_pipeline import _hosts
 
-    result = _native("predict_n4a_native_json")(
+    result = _native.predict_n4a_native_json(
         archive_bytes,
         record=record,
         entrypoint=entrypoint,
@@ -247,38 +155,7 @@ def predict_n4a_native(
         memory_budget_bytes=_budget(memory_budget_bytes),
         hosts=_hosts(host),
     )
-    prediction = _decode(result, "prediction", _PREDICTION_KEYS)
-    sample_ids = prediction["sample_ids"]
-    if not isinstance(sample_ids, list) or not all(isinstance(i, str) for i in sample_ids):
-        raise RuntimeError("native n4a prediction returned invalid sample_ids")
-    return prediction
-
-
-class N4aContainer(Protocol):
-    """Immutable validated owner-neutral ``.n4a`` container held in memory.
-
-    Opening validates the layout, manifest and every raw size and SHA-256 once;
-    reads below are plain slices of that validated buffer. Host payloads are
-    returned as ``bytes`` and are never deserialized by Core: whether a member
-    can be executed is a separate decision of its owner, not of this handle.
-    Each ``bytes`` result is a copy admitted against the budget the handle was
-    opened with.
-    """
-
-    def view(self) -> dict[str, Any]:
-        """Readability report; ``executability`` is always ``"not_evaluated"``."""
-
-    def manifest_bytes(self) -> bytes:
-        """The exact manifest bytes stored in the container."""
-
-    def member(self, path: str) -> bytes:
-        """The exact bytes of one inventory member (``KeyError`` if absent)."""
-
-    def artifact_members(self, artifact_id: str) -> Mapping[str, bytes]:
-        """Embedded member bytes of one artifact by archive path (``KeyError`` if unknown)."""
-
-    def archive_bytes(self) -> bytes:
-        """The exact original container bytes."""
+    return json.loads(result)
 
 
 class N4aMemberStream(Protocol):
@@ -391,23 +268,6 @@ class N4aFile(Protocol):
     def __exit__(self, *exc: object) -> None: ...
 
 
-def open_n4a_container(
-    archive: bytes, *, memory_budget_bytes: int | None = None
-) -> N4aContainer:
-    """Validate ``archive`` once and return an immutable in-memory container handle.
-
-    This is the owner-neutral storage route: it does not require the closed
-    native-model shape that :func:`inspect_n4a_bytes` demands, and it loads no
-    Methods runtime. Any container the Core reader refuses raises ``ValueError``
-    with its stable refusal prefix. The handle keeps one copy of ``archive``
-    (admitted against ``memory_budget_bytes``); for archives that should stay on
-    disk use :func:`open_n4a_file`.
-    """
-    return _native("open_n4a_container")(  # type: ignore[no-any-return]
-        archive, memory_budget_bytes=_budget(memory_budget_bytes)
-    )
-
-
 def open_n4a_file(
     path: str | os.PathLike[str], *, memory_budget_bytes: int | None = None
 ) -> N4aFile:
@@ -420,7 +280,9 @@ def open_n4a_file(
     chunk (4096 bytes) is refused. Any container the Core reader refuses raises
     ``ValueError``; a non-file or missing path raises ``ValueError`` too.
     """
-    return _native("open_n4a_file")(  # type: ignore[no-any-return]
+    from . import _native
+
+    return _native.open_n4a_file(  # type: ignore[no-any-return]
         path, memory_budget_bytes=_budget(memory_budget_bytes)
     )
 
@@ -429,25 +291,20 @@ def write_n4a_container(
     manifest_json: str | bytes,
     members: Sequence[tuple[str, bytes]],
     *,
-    base: N4aContainer | None = None,
     memory_budget_bytes: int | None = None,
 ) -> bytes:
-    """Write a new container and return its bytes; ``base`` is never modified.
+    """Write the manifest and all its members to a new container.
 
-    ``manifest_json`` is passed to Core as exact JSON text. Core derives every
-    member size and SHA-256 itself, so placeholders are accepted. Without
-    ``base`` the members must cover the manifest exactly; with ``base`` they are
-    replacements, declared members that are not replaced keep their bytes from
-    ``base`` and omitting a member from the manifest deletes it. Duplicate paths
-    and members absent from the manifest are refused by Core, never collapsed.
+    Core derives member sizes and hashes. Duplicate paths, missing members and
+    members absent from the manifest are refused.
     The result is materialized as ``bytes`` (admitted against the budget); use
     :func:`write_n4a_file` to write straight to disk.
     """
-    pairs = [(path, payload) for path, payload in members]
-    return _native("write_n4a_container")(  # type: ignore[no-any-return]
+    from . import _native
+
+    return _native.write_n4a_container(  # type: ignore[no-any-return]
         manifest_json,
-        pairs,
-        base=base,
+        members,
         memory_budget_bytes=_budget(memory_budget_bytes),
     )
 
@@ -457,7 +314,7 @@ def write_n4a_file(
     manifest_json: str | bytes,
     members: Sequence[tuple[str, bytes | os.PathLike[str]]],
     *,
-    base: N4aContainer | N4aFile | None = None,
+    base: N4aFile | None = None,
     memory_budget_bytes: int | None = None,
 ) -> dict[str, Any]:
     """Write a new container straight to ``destination`` and return its receipt.
@@ -466,22 +323,20 @@ def write_n4a_file(
     a path member is read from disk by Core, twice (digest pass, write pass),
     and never held in memory. A source that changes between the passes is
     refused. A ``str`` member is rejected as ambiguous. Semantics otherwise
-    match :func:`write_n4a_container`: exact manifest text, placeholders
-    accepted, duplicates and undeclared members refused, and with ``base`` (an
-    :class:`N4aFile` or :class:`N4aContainer`, never modified) the members are
-    replacements. ``destination`` is staged and published without replacing
-    anything; an existing destination is refused. The result is Core's final
+    match :func:`write_n4a_container`. With ``base``, the members are replacements
+    and the original file stays unchanged. Core stages the output and refuses
+    an existing destination. The result is Core's final
     receipt, computed while writing and never re-read: ``container_sha256``,
     ``manifest_sha256``, ``byte_length`` and ``members``, a list of
     ``{"path", "byte_length", "sha256"}`` (raw SHA-256 hex) for every stored
     member, including those copied from ``base``.
     """
-    pairs = [(path, payload) for path, payload in members]
-    receipt = _native("write_n4a_file")(
+    from . import _native
+
+    return _native.write_n4a_file(  # type: ignore[no-any-return]
         destination,
         manifest_json,
-        pairs,
+        members,
         base=base,
         memory_budget_bytes=_budget(memory_budget_bytes),
     )
-    return receipt  # type: ignore[no-any-return]

@@ -13,7 +13,7 @@ from typing import Any, Self
 
 from ._native_workspace import native_workspace
 from ._native_pipeline import _cells, _rows
-from ._results import Experiment, open_experiment, open_workspace_experiment
+from ._results import Experiment, open_experiment
 from ._run_result import Predictions, _model_row
 from .host import installed_host
 
@@ -187,7 +187,12 @@ class Workspace:
             raise
 
     def _view(self, run_id: str) -> Experiment:
-        return open_workspace_experiment(self, run_id)
+        from . import _native
+
+        receipt = self._read("query", run_id=run_id)
+        view = receipt["result"]
+        owner = _native.Experiment.from_workspace(self.path, run_id, view)
+        return Experiment(self.path, owner, view, receipt["workspace_id"], receipt["revision"])
 
     def experiment(self, run_id: str) -> Experiment:
         """Open a closed result, retaining a portable model until handle close."""
@@ -270,20 +275,6 @@ class WorkspaceSession:
         for text in answer["metadata"]["warnings"]:
             warnings.warn(text, stacklevel=2)
         return dict(answer)
-
-
-def save_workspace(
-    experiments: list[Experiment | str | Path],
-    destination: str | Path,
-    *,
-    project_id: str = "workspace",
-    cli: str | Path | None = None,
-) -> Workspace:
-    """Publish a group of distinct experiments to an absent destination."""
-    target = _new_path(destination)
-    paths = [str(value.path if isinstance(value, Experiment) else value) for value in experiments]
-    native_workspace(target, "create", project_id=project_id, experiments=paths, cli=cli)
-    return open_workspace(target, cli=cli)
 
 
 def create_workspace(path: str | Path, *, project_id: str = "workspace", cli: str | Path | None = None) -> Workspace:
