@@ -17,6 +17,3 @@ expect:
     metadata: [id]
     warnings: ["and are read as metadata, not as spectra: 'id'", "are features beside the wavelengths: 'temperature'"]
   cross_host: {numeric_atol: 0.0}
-hosts:
-  browser:
-    pending: {refused: "a web page has no files", gap: "A page has no files"}

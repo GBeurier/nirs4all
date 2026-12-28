@@ -8,7 +8,7 @@
 // holds nirs4all and @nirs4all/methods. The program of Core and the library of Methods come from their
 // usual environment variables; the route `browser` uses neither.
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const host = process.env.NIRS4ALL_JS_ROUTE === 'browser' ? 'browser' : 'node';
@@ -16,7 +16,10 @@ if (!process.env.NODE_CLIENT) throw new Error('NODE_CLIENT must name the folder 
 const modules = join(resolve(process.env.NODE_CLIENT), 'node_modules');
 const n4a = await import(pathToFileURL(join(modules, 'nirs4all', 'src', 'index.js')).href);
 const version = JSON.parse(readFileSync(join(modules, 'nirs4all', 'package.json'), 'utf8')).version;
-if (host === 'browser') n4a.use_wasm({ methods: await import(pathToFileURL(join(modules, '@nirs4all', 'methods', 'dist', 'index.js')).href) });
+if (host === 'browser') {
+  const methods = join(modules, '@nirs4all', 'methods', 'dist', 'index.js');
+  n4a.use_wasm({ methods: existsSync(methods) ? await import(pathToFileURL(methods).href) : undefined });
+}
 
 // The numbers of a recipe keep their text: 4.0 stays 4.0.
 const exact = (text) => JSON.parse(text, (_, value, context) => (typeof value === 'number' ? JSON.rawJSON(context.source) : value));
@@ -25,6 +28,14 @@ const read = (path) => readFileSync(path, 'utf8');
 const json = (path) => JSON.parse(read(path));
 const owner = (answer) => exact(n4a.native_json(answer));
 const library = () => ({ methods_library: process.env.N4M_LIBRARY_PATH });
+
+// A configuration and its neighbours reach a page as the files selected by the user.
+function fromFiles(path, options) {
+  if (host === 'node') return n4a.dataset(path, null, options);
+  const folder = dirname(path);
+  const files = readdirSync(folder).map(name => ({ name, bytes: readFileSync(join(folder, name)) }));
+  return n4a.dataset(basename(path), null, { ...options, files });
+}
 
 /** A file of an earlier release: each operation answers or refuses. */
 async function savedFile(plan, work) {
@@ -199,7 +210,7 @@ async function observe(plan, recipe, work) {
         targets = entry.targets ? { amount: Float64Array.from(targets.amount) } : y.map(row => Float64Array.from(row));
       }
       let data;
-      try { data = entry.files ? await n4a.dataset(plan.query) : await n4a.dataset(table, targets, options); }
+      try { data = entry.files ? await fromFiles(plan.query) : await n4a.dataset(table, targets, options); }
       catch (error) { fit[name] = { refusal: error.message }; continue; }
       if (entry.metadata) data = await n4a.add_metadata(data, entry.metadata);
       if (entry.declare) data = await n4a.declare(data, entry.declare);
@@ -209,7 +220,7 @@ async function observe(plan, recipe, work) {
       }
       fit[name] = exact(data.record);
       if (asks('run')) {
-        const rows = entry.train_file ? await n4a.dataset(plan.data) : await n4a.dataset(train.x, train.y), quiet = { save_artifacts: false, save_charts: false };
+        const rows = entry.train_file ? await fromFiles(plan.data) : await n4a.dataset(train.x, train.y), quiet = { save_artifacts: false, save_charts: false };
         const run = await n4a.run(pipeline, rows, { ...quiet, test_data: data });
         const search = await n4a.run(pipeline.slice(1), rows, { ...quiet, tuning: { ...tuning, score_data: data } });
         const cal = await n4a.calibrate(run, data, { coverages: .5 });
@@ -223,7 +234,8 @@ async function observe(plan, recipe, work) {
   if (route === 'dataset') { // A file of a user: the recipe holds the options.
     const warnings = [], say = console.warn;
     console.warn = (message) => warnings.push(message);
-    try { return { fit: { dataset: exact((await n4a.dataset(plan.data, undefined, plan.recipe)).record), warnings } }; } finally { console.warn = say; }
+    const input = host === 'node' ? plan.data : new File([readFileSync(plan.data)], basename(plan.data));
+    try { return { fit: { dataset: exact((await n4a.dataset(input, undefined, plan.recipe)).record), warnings } }; } finally { console.warn = say; }
   }
   if (route === 'native-robustness') {
     let calls = 0;
@@ -272,7 +284,8 @@ async function observe(plan, recipe, work) {
   let model, data;
   if (route === 'native-multimodal') model = await n4a.run_multimodal(read(plan.data), recipe.pipeline, recipe.source_policies);
   else if (route === 'native' || route === 'native-stack') {
-    data = await n4a.dataset(plan.dataset_files ?? read(plan.data), undefined, { operands, folds: plan.folds && json(plan.folds).folds });
+    const options = { operands, folds: plan.folds && json(plan.folds).folds };
+    data = plan.dataset_files ? await fromFiles(plan.dataset_files, options) : await n4a.dataset(read(plan.data), undefined, options);
     model = await n4a.run(plan.recipe_file ?? recipe, data, host === 'browser' && !asks('workspace') ? {} : { save_charts: false, ...asks('workspace') ? { workspace_path: folder } : { save_artifacts: false } });
   } else throw new Error(`unknown route ${route}`);
   const answer = { fit: owner(model), ...plan.dataset_files && { dataset: exact(data.record) } };

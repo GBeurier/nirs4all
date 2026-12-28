@@ -28,6 +28,29 @@ use crate::{charts, conformal, robustness_page};
 use crate::{dataset_read, procedure_charts, procedure_page, read_run};
 use crate::{pipeline_robustness, pipeline_uncertainty, portable_execution};
 
+/// The files of a page cross as byte arrays, beside the usual dataset request.
+#[wasm_bindgen]
+pub fn dataset_files(
+    request: &str,
+    names: Vec<String>,
+    bytes: Vec<Uint8Array>,
+) -> Result<String, JsError> {
+    let mut files = std::collections::HashMap::new();
+    for (name, data) in names.into_iter().zip(bytes) {
+        if files
+            .insert(std::path::PathBuf::from(&name), data.to_vec())
+            .is_some()
+        {
+            return Err(JsError::new(&format!("Two files have the name `{name}`")));
+        }
+    }
+    let (mut answer, warnings) =
+        dataset_read::read_with_files(serde_json::from_str(request)?, files)
+            .map_err(|error| JsError::new(&error))?;
+    answer["warnings"] = json!(warnings);
+    Ok(answer.to_string())
+}
+
 /// `[answer, archive]`: the JSON answer of `command`, and the `.n4a` file that it makes. A
 /// command that needs Methods has its `host`. `source` is the source of the samples, or the format
 /// of a chart. With `follow`, the host also receives each finished

@@ -18,15 +18,20 @@ export interface DatasetOptions {
   independent_unit_ids?: string;
   /** One name for all rows, one for each, or the numbers of the rows of each partition, from 0. */
   partition?: string | readonly string[] | Record<string, Numbers>;
-  /** The column of the target, when `X` is the path of one table. */
+  /** The column of the target when `X` is one table. */
   target?: string; wavelengths?: Numbers | readonly Numbers[]; unit?: string | readonly (string | null)[]; feature_names?: Names | readonly Names[]; target_names?: readonly string[];
   task_type?: 'regression' | 'classification'; folds?: readonly Fold[]; aggregate?: unknown; operands?: unknown; name?: string;
+  /** On a page, the files named in a dataset configuration. */
+  files?: readonly DatasetFile[];
 }
 export interface Dataset { readonly record: string; toJSON(): Answer }
-/** Files that IO reads (not on a page): a table, a file of an instrument, a folder, several files, or a configuration. */
-export type Files = string | readonly string[] | Record<string, unknown>;
+/** A file selected on a page or the same bytes with their file name. */
+export type DatasetFile = File | { name: string; bytes: Uint8Array };
+/** A file or list of files on a page, paths on Node.js, or a configuration on either. */
+export type Files = string | readonly string[] | DatasetFile | readonly DatasetFile[] | Record<string, unknown>;
 /** A dataset, its record, its files, a matrix, or the arguments of `dataset` in one object. */
 export type Data = Dataset | string | Matrix | { X: Matrix | Record<string, Matrix> | Files; y?: Targets } & DatasetOptions | Answer;
+/** On a page use dataset(file), dataset(files) or dataset({ train_x: 'Xcal.csv', train_y: 'Ycal.csv' }, null, { files }). */
 export function dataset(X: Data | Record<string, Matrix> | Files, y?: Targets | null, options?: DatasetOptions): Promise<Dataset>;
 
 /** A recipe: its steps, an object that holds them, JSON text, or the path of a JSON or YAML file. */

@@ -30,6 +30,3 @@ expect:
   cross_host:
     fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
     numeric_atol: 0.0
-hosts:
-  browser:
-    pending: {refused: "a web page has no files", gap: "The WebAssembly engine of Core takes arrays; the browser package of IO reads the bytes of such files"}

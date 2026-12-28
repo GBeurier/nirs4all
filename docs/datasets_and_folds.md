@@ -70,7 +70,7 @@ const data = await dataset(wheat, undefined, { groups: 'plot' });
 
 Without other roles, the path is enough: `dataset('wheat.csv', undefined, { target: 'protein' })`.
 
-A page in a browser has no files: it gives `dataset` its arrays, and the same rules apply.
+A [web page](browser-native-pipeline.md#read-files) can give `dataset` selected files or named bytes in place of paths.
 
 A `.npz` or `.mat` file with several arrays needs the name of the one to read: `key` for `.npz`, `variable`
 for `.mat`. An array holds numbers or texts, as the names of classes.

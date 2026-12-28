@@ -1,6 +1,7 @@
 // The values of a user as JSON. IO makes the record of a dataset, nirs4all.dataset.v1, from them or from files.
 import { answered, exactJson, isAnswer, list, object, optional, textOf, tokens } from './json.js';
-import { ask, call, isPath, needsNode, onPage, warned } from './core.js';
+import { load_archive_v2_native } from './archive-v2.js';
+import { ask, call, isPath, onPage, warned } from './core.js';
 
 /** The options of a function. An unknown name is refused, so that no misspelled one is lost. */
 export function check_options(given, known) {
@@ -99,6 +100,9 @@ function sourcesOf(X, { wavelengths, unit, feature_names }) {
 export class Dataset {
   constructor(text, beside, view, matrices, operands, edit) {
     for (const [name, value] of Object.entries({ beside, view, matrices, operands, edit })) Object.defineProperty(this, name, { value });
+    // A run can use the record as written. For questions and edits, IO aligns its matrices once.
+    let opened;
+    Object.defineProperty(this, 'editable', { get: () => view ? this : (opened ??= readDataset({ input: text, editable: 'true' })) });
     Object.defineProperty(this, 'record', { get() {
       if (edit?.error) throw new Error(edit.error);
       if (text === undefined) {
@@ -115,8 +119,8 @@ export class Dataset {
 }
 
 const NAMES = ['sample_ids', 'metadata', 'groups', 'repetition', 'independent_unit_ids', 'partition', 'wavelengths', 'unit', 'feature_names', 'target_names',
-  'task_type', 'folds', 'aggregate', 'operands', 'target', 'name'];
-const HELD = ['sample_ids', 'metadata', 'groups', 'independent_unit_ids', 'partition', 'target', 'wavelengths', 'unit', 'feature_names', 'target_names'];
+  'task_type', 'folds', 'aggregate', 'operands', 'target', 'name', 'files'];
+const HELD = ['sample_ids', 'metadata', 'groups', 'independent_unit_ids', 'partition', 'target', 'files', 'wavelengths', 'unit', 'feature_names', 'target_names'];
 const BESIDE = ['folds', 'operands', 'aggregate', 'repetition', 'row_numbers'];
 // The arguments of `dataset` in one object.
 const inOneObject = (value) => Boolean(value) && !(value instanceof Dataset) && !isList(value) && value.X !== undefined;
@@ -128,6 +132,8 @@ function recordText(X) {
   if (typeof X?.toJSON === 'function') X = X.toJSON();
   return isRecord(X) ? (isAnswer(X) ? textOf(X) : exactJson(X, true)) : undefined;
 }
+
+const isFile = value => typeof value?.name === 'string' && (value.bytes instanceof Uint8Array || typeof value.arrayBuffer === 'function');
 
 // What IO reads: one path or several, or a configuration, as an object or as its JSON text. `undefined` for arrays.
 function files(X) {
@@ -150,32 +156,44 @@ export async function dataset(X, y, options) {
     }
     const beside = { ...X.beside };
     for (const key of BESIDE) if (o[key] !== undefined) beside[key] = optional(o[key]);
-    return new Dataset(held ?? X.record, beside);
+    return new Dataset(held ?? X.record, beside, undefined, undefined, beside.operands);
   }
+  const direct = isFile(X) || Array.isArray(X) && isFile(X[0]);
+  const supplied = direct ? [X].flat().concat(o.files ?? []) : o.files;
   const tables = [];
-  if (X && !isTable(X) && typeof X === 'object') {
+  if (!direct && X && !isTable(X) && typeof X === 'object') {
     X = { ...X };
     for (const [key, table] of Object.entries(X)) {
       if (!/^(?:(?:train|val|test)_(?:x|y|groups?|m|(sample)?meta(?:data)?)|metadata)$/.test(key) || !table || typeof table !== 'object') continue;
       if (isList(table) && (typeof table[0] === 'string' || table[0]?.input !== undefined)) continue;
       if (!isTable(table) && !Object.values(table).every(isList)) continue;
-      if (onPage()) throw new TypeError('A page cannot read a dataset configuration. Use { X, y } or run it on Node.js');
       X[key] = `<${key}>`;
       tables.push({ name: X[key], ...targetRows(table, key) });
     }
   }
-  const input = files(X), { matrices, ...sources } = input ? { wavelengths: o.wavelengths, unit: o.unit, feature_names: o.feature_names } : sourcesOf(X, o);
-  if (input) needsNode('the files of a dataset');
+  const input = direct ? exactJson(Array.isArray(X) ? X.map(file => file.name) : X.name) : files(X);
+  const { matrices, ...sources } = input ? { wavelengths: o.wavelengths, unit: o.unit, feature_names: o.feature_names } : sourcesOf(X, o);
+  if (supplied && (!onPage() || !input)) throw new TypeError('Give files with a dataset configuration on a page');
   const rows = {
     name: o.name ?? (input ? undefined : 'dataset'), ...sources, sample_ids: o.sample_ids, ...targets(y, o),
     metadata: o.metadata && columns(o.metadata), groups: isList(o.groups) ? cells(o.groups) : o.groups, repetition, independent_unit_ids: o.independent_unit_ids,
     partitions: typeof o.partition === 'string' ? [o.partition] : o.partition, folds, aggregate,
   };
-  return readDataset({ input, tables: tables.length ? optional(tables) : undefined, target: optional(o.target), rows: exactJson(rows, true), editable: 'true' }, matrices, optional(operands));
+  return readDataset({ input, tables: tables.length ? optional(tables) : undefined, target: optional(o.target), rows: exactJson(rows, true), editable: 'true' }, matrices, optional(operands), { supplied });
 }
 
-async function readDataset(request, matrices, operands, view) {
-  const { text } = await ask('dataset', { ...request, matrices: optional(matrices), operands });
+async function readDataset(request, matrices, operands, { view, supplied } = {}) {
+  const fields = { ...request, matrices: optional(matrices), operands };
+  let text;
+  if (supplied) {
+    const bytes = await Promise.all(supplied.map(async file => {
+      if (!isFile(file)) throw new TypeError('Give a File or { name, bytes } with a Uint8Array');
+      return file.bytes instanceof Uint8Array ? file.bytes : new Uint8Array(await file.arrayBuffer());
+    }));
+    text = (await load_archive_v2_native()).dataset_files(object(fields), supplied.map(file => file.name), bytes);
+  } else {
+    ({ text } = await ask('dataset', fields));
+  }
   const answer = tokens(text), beside = BESIDE.filter((name) => answer[name] !== undefined).map((name) => [name, exactJson(answer[name])]);
   warned(answer);
   const order = answer.order?.map((row) => Number(row.rawJSON));
@@ -187,7 +205,7 @@ async function readDataset(request, matrices, operands, view) {
 export async function asDataset(value) {
   if (value instanceof Dataset) {
     if (!value.edit) return value;
-    return readDataset({ rows: await query(value, 'dataset_declared') }, value.matrices, value.operands, value.view);
+    return readDataset({ rows: await query(value, 'dataset_declared') }, value.matrices, value.operands, { view: value.view });
   }
   if (inOneObject(value)) {
     const { X, y, ...rest } = value;
@@ -230,9 +248,8 @@ export function predictedRows(y_pred, sample_ids, y_true, { unit_ids, origin_ids
   });
 }
 
-// Only the view crosses the boundary for a question or an edit.
 async function query(data, name, options = {}) {
-  const { answer } = await call(name, { view: optional(data.view), options: optional(options) });
+  const { answer } = await call(name, { view: optional((await data.editable).view), options: optional(options) });
   return answer;
 }
 
@@ -245,6 +262,7 @@ async function change(data, name, options, more, operands = data.operands) {
     const { matrices, ...sources } = more;
     options = { ...options, ...sources, shapes: matrices.map((m) => [m.length, m[0]?.length ?? 0]) };
   }
+  data = await data.editable;
   const result = await call(name, { view: optional(data.view), options: optional(options), record: 'true' });
   for (const warning of [result.warning, result.earlier]) if (warning) console.warn(warning);
   const old = blocks(data);
@@ -277,8 +295,8 @@ export async function x_rows(data, sample_ids) {
   return spectra(data, await query(data, 'dataset_places', { sample: sample_ids }));
 }
 
-function spectra(data, position) {
-  const sources = blocks(data);
+async function spectra(data, position) {
+  const sources = blocks(await data.editable);
   return position.map((i) => {
     const row = [];
     for (const source of sources) for (const v of source[i]) row.push(v?.rawJSON === undefined ? v : Number(v.rawJSON));
@@ -306,7 +324,7 @@ export const augment_samples = (data, X, augmentation, selector, count = 1) =>
 export async function signal_type(data, src = 0, redetect = false) {
   const info = await query(data, 'dataset_signal_info', { src, redetect });
   if (!info.detect) return info.signal;
-  const source = blocks(data)[src], values = new DataView(new ArrayBuffer(info.position.length * info.cols * 8));
+  const source = blocks(await data.editable)[src], values = new DataView(new ArrayBuffer(info.position.length * info.cols * 8));
   let offset = 0;
   for (const i of info.position) for (const cell of source[i]) {
     values.setFloat64(offset, cell === null ? NaN : Number(cell?.rawJSON ?? cell), true);

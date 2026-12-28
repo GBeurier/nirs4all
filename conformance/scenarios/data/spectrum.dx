@@ -1,0 +1,12 @@
+##TITLE=IO vendor spectroscopy integration
+##JCAMP-DX=5.00
+##DATA TYPE=INFRARED SPECTRUM
+##XUNITS=nm
+##YUNITS=Absorbance
+##FIRSTX=1000
+##LASTX=1020
+##DELTAX=10
+##NPOINTS=3
+##XYDATA=(X++(Y..Y))
+1000 0.125 0.25 0.75
+##END=
