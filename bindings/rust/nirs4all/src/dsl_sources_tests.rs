@@ -446,11 +446,14 @@ fn an_explanation_reads_each_source() {
         return;
     }
     let (joined, apart) = (data(), two());
-    let explained = |data: &Value, options: Value| {
+    let explain = |data: &Value, options: Value| {
         let model = fit(json!([{"class": SCALE}, ridge()]), data).unwrap();
         let request = json!({"model": model, "dataset": data, "options": options});
-        crate::pipeline_workflow::explain(&request, &library(), "explain").unwrap()
+        crate::pipeline_workflow::explain(&request, &library(), "explain")
     };
+    let explained = |data: &Value, options: Value| explain(data, options).unwrap();
+    let refused = explain(&apart, json!({"visualizations": ["spectral"]})).unwrap_err();
+    assert!(refused.contains("reads one source"), "{refused}");
     let flat = |answer: &Value| {
         let rows: Vec<Vec<Vec<f64>>> =
             serde_json::from_value(answer["attributions"].clone()).unwrap();

@@ -3,7 +3,7 @@
 The same analysis must give the same result in Python, R, Octave, JavaScript and Rust.
 This folder holds the tests that prove it, once for all five SDKs.
 
-- **`scenarios/`**: 316 scenarios. Each one names a dataset, a recipe, the
+- **`scenarios/`**: 317 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
 - **`functions/target_tables.json`** holds three shared cases for Python, R, Octave
   and JavaScript. They cover calibration, a warning for unnamed columns and

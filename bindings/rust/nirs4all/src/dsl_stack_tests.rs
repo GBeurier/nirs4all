@@ -1329,3 +1329,64 @@ fn a_stack_in_a_branch_gives_the_values_of_the_hand_version() {
     let expected = [1.031378658, 0.261884455, 0.454138824, 0.99938087];
     assert_rows(&new_rows(&record, &data), &expected);
 }
+
+#[test]
+fn a_choice_of_stacks_keeps_the_models_in_order() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let path = "../../../conformance/scenarios/native.stack.choice.yaml";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+    let scenario: Value = serde_yaml::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let steps = &scenario["recipe"]["dsl"];
+    let choices = &steps[1]["_or_"];
+    let (light, strong) = (&choices[0][1], &choices[1][1]);
+    let shared = json!([steps[0], {"merge":"predictions"}, {"_or_":[[light],[strong]]}]);
+    let data = spectra();
+    let scores = |steps: &Value| {
+        let record = run(steps.clone(), &data).unwrap();
+        let variants = &record["training_outcome"]["effective_plan"]["variants"];
+        assert_eq!(variants.as_array().unwrap().len(), 2);
+        let rows = record["results"]["predictions"].as_array().unwrap().iter();
+        let avg = rows.filter(|r| r["fold_id"] == "avg" && r["partition"] == "val");
+        avg.map(|r| (r["model_name"].clone(), r["val_score"].as_f64().unwrap()))
+            .collect::<Vec<_>>()
+    };
+    let expected = scores(steps);
+    assert_eq!(expected[2].0, "light");
+    assert_eq!(expected[5].0, "strong");
+    assert_eq!(scores(&shared), expected);
+
+    // Without an explicit branch, a stack reads all earlier models.
+    let short = json!([pls(2), ridge(5.), steps[1]]);
+    let plain = json!([{"branch":[[pls(2)],[ridge(5.)]]}, {"merge":"predictions"},
+        {"model":{"_or_":[light["model"],strong["model"]]}}]);
+    assert_eq!(
+        held_out(&run(short, &data).unwrap()),
+        held_out(&run(plain, &data).unwrap())
+    );
+}
+
+#[test]
+fn picking_two_models_keeps_each_prediction_merge() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let branch = stack(ridge(1.))[0].clone();
+    let merge = json!({"merge":"predictions"});
+    let residual =
+        json!({"residual":{"base":ridge(2.)["model"],"learner":ridge(0.4)["model"],"gate":false}});
+    let before = vec![branch.clone(), merge.clone()];
+    let choices = [residual, ridge(1.)].map(|step| vec![branch.clone(), merge.clone(), step]);
+    let (mut steps, choices) =
+        crate::generation::choice_steps(before, choices.into(), Value::eq, |step| {
+            serde_json::to_value(&step["merge"])
+        })
+        .unwrap();
+    steps.push(json!({"_or_":choices,"pick":2}));
+    let error = run(json!(steps), &spectra()).unwrap_err();
+    assert!(
+        error.contains("a stack cannot read a residual model"),
+        "{error}"
+    );
+}

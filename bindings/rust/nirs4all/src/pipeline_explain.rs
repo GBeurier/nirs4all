@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 
 use super::dsl_sources::{Columns, NewRows};
 use super::{read_rows, FittedPipeline};
+use crate::charts::explanation;
 use crate::methods::host::{host_session, HostAction, HostCall, HostRows, HostTask};
 use crate::methods::{n4m_controller_id, N4mRole};
 
@@ -422,15 +423,27 @@ use std::convert::{identity as native, identity as refusal};
 /// them, and `options`. The answer is a `nirs4all.explanation.v1` record.
 pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
     let mut options = record.get("options").cloned().unwrap_or(json!({}));
-    let package = match options["engine"].as_str() {
-        Some("shap" | "lime") => true,
-        Some("n4m") | None => false,
-        Some(name) => {
+    let given = &record["options"];
+    let engine = given["engine"].as_str().unwrap_or("n4m");
+    let package = engine != "n4m";
+    let method = given["method"].as_str().unwrap_or("auto");
+    let names = options
+        .as_object_mut()
+        .and_then(|fields| fields.remove("visualizations"));
+    let names: Vec<String> = serde_json::from_value(names.unwrap_or(json!([])))
+        .map_err(|error| format!("`visualizations`: {error}"))?;
+    let layouts = explanation::explanation_figures(engine, method, &names, &mut options)?;
+    let mut figures = Vec::new();
+    for name in names {
+        if matches!(name.as_str(), "force" | "summary") {
             return Err(format!(
-                "There is no engine `{name}` to explain; use `n4m`, `shap` or `lime`."
-            ))
+                "The `{name}` figure needs the Python package `shap`."
+            ));
         }
-    };
+        let own = crate::charts::ChartOptions::deserialize(&layouts[&name])
+            .map_err(|error| format!("`{name}`: {error}"))?;
+        figures.push((name, own));
+    }
     if package {
         for key in [
             "baseline",
@@ -481,6 +494,9 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
         if rows.columns.starts.len() > 1 {
             return Err(format!("engine='{engine}' reads one source, and this data has several. Use the default engine."));
         }
+    }
+    if !figures.is_empty() && rows.columns.starts.len() > 1 {
+        return Err("`visualizations` reads one source, and this data has several. Leave it out to have the values of every source.".into());
     }
     let graph = &package.effective_plan.graph_plan.graph;
     let named = pipeline.reads_labels();
@@ -796,7 +812,7 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
         && method == Method::Kernel
         && enumerates(options.n_coalitions.unwrap_or(0), groups.len());
     let exact = complete || matches!(method, Method::Linear | Method::Exact | Method::Occlusion);
-    let additive = !matches!(method, Method::Lime | Method::Occlusion);
+    let additive = explanation::additive(kind);
     let mut settings = BTreeMap::from([
         (
             "baseline",
@@ -862,7 +878,7 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
         "summary": summary,
         "warnings": warnings,
     });
-    if options.include_rows {
+    if options.include_rows || !figures.is_empty() {
         record["input_rows"] = explained.iter().map(|&i| json!(x[i])).collect();
         if grouped.is_some() {
             // A figure draws one measured value for each explained group.
@@ -879,6 +895,16 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
             };
             record["group_values"] =
                 json!(explained.iter().map(row).collect::<Result<Vec<_>, _>>()?);
+        }
+        for (name, own) in figures {
+            let mut chart = explanation::chart(&name, &record, &own)?;
+            chart.chart.clone_from(&name);
+            record["visualizations"][name] = json!(chart);
+        }
+        if !options.include_rows {
+            let fields = record.as_object_mut().unwrap();
+            fields.remove("input_rows");
+            fields.remove("group_values");
         }
     }
     Ok(record)

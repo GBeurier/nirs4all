@@ -33,11 +33,27 @@ impl RecipeExpansion {
     }
 }
 
+type Steps<'py> = Vec<Bound<'py, PyAny>>;
+
 #[pyfunction]
-fn reads_predictions(merge: &Bound<'_, PyAny>) -> PyResult<bool> {
-    Ok(dag_ml_core::reads_predictions(&pythonize::depythonize(
-        merge,
-    )?))
+fn choice_steps<'py>(
+    before: Steps<'py>,
+    choices: Vec<Steps<'py>>,
+) -> PyResult<(Steps<'py>, Vec<Steps<'py>>)> {
+    generation::choice_steps(
+        before,
+        choices,
+        |a, b| a.is(b),
+        |step| {
+            if step.cast::<pyo3::types::PyMapping>().is_ok() {
+                Ok(pythonize::depythonize(
+                    &step.call_method1("get", ("merge",))?,
+                )?)
+            } else {
+                Ok(serde_json::Value::Null)
+            }
+        },
+    )
 }
 
 #[pyfunction]
@@ -83,7 +99,7 @@ fn template_arguments<'py>(
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(template_arguments, module)?)?;
     module.add_class::<RecipeExpansion>()?;
-    module.add_function(wrap_pyfunction!(reads_predictions, module)?)?;
+    module.add_function(wrap_pyfunction!(choice_steps, module)?)?;
     module.add_function(wrap_pyfunction!(stack_merge, module)?)?;
     module.add_function(wrap_pyfunction!(capability_manifest, module)?)?;
     module.add_function(wrap_pyfunction!(recipe_keywords_json, module)?)

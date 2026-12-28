@@ -384,6 +384,7 @@ def main() -> None:
            others={"without_the_first_stack": Stack([one, two, four], Ridge(0.1))})
     three = [make_pipeline(Snv(), pls(1)), make_pipeline(Snv(), pls(3)), make_pipeline(Msc(), pls(2))]
     ends = [three[1], three[2]]
+    plain_anchor(out / "anchors" / "native.stack.choice.json", spectra, query, [Stack(ends, Ridge(alpha)) for alpha in (0.1, 1000.0)])
     one_level = Stack(ends, Ridge(0.5), [AsIs()])
     anchor(out / "anchors" / "native.merge.all.json", spectra, query, Stack(ends, Ridge(0.5), [Snv(), Msc()]), one_level,
            {"predictions_only": Stack(ends, Ridge(0.5)), "features_before_the_branch": one_level})

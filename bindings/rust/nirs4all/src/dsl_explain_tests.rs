@@ -518,3 +518,78 @@ fn a_package_uses_the_same_row_checks() {
         assert!(refusal.contains("each row once"), "{refusal}");
     }
 }
+
+#[test]
+fn explanation_figures_are_checked_before_opening_the_model() {
+    for (options, reason) in [
+        (
+            json!({"method":"occlusion","visualizations":["waterfall"]}),
+            "do not add up",
+        ),
+        (
+            json!({"engine":"lime","visualizations":["force"]}),
+            "do not add up",
+        ),
+        (
+            json!({"method":"lime","visualizations":["spectral","force"]}),
+            "do not add up",
+        ),
+        (json!({"visualizations":["pie"]}), "spectral"),
+        (json!({"engine":"captum"}), "no engine `captum`"),
+        (
+            json!({"visualizations":["beeswarm"], "bin_aggregation":"median"}),
+            "bin_aggregation is 'median'. Use one of sum, mean, sum_abs, mean_abs",
+        ),
+        (json!({"visualizations":["summary"]}), "Python package"),
+        (json!({"visualizations":["force"]}), "Python package"),
+        (
+            json!({"visualizations":["waterfall"],"bin_size":{"waterfall":20},"bin_stride":{"waterfall":10}}),
+            "disjoint",
+        ),
+        (
+            json!({"visualizations":["waterfall"],"bin_aggregation":{"waterfall":"mean"}}),
+            "disjoint",
+        ),
+    ] {
+        let error = explain(&Value::Null, &Value::Null, options).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn explanation_figures_share_layout_except_for_waterfall_bins() {
+    let data = data();
+    let model = run(json!([step(RIDGE_STEP)]), &data).unwrap();
+    let mut options = json!({
+        "method":"linear", "visualizations":["spectral","waterfall"], "bin_size":2,
+        "bin_stride":1, "bin_aggregation":"mean", "max_display":{"waterfall":2}
+    });
+    let answer = explain(&model, &data, options.clone()).unwrap();
+    let figures = &answer["visualizations"];
+    assert_eq!(
+        figures["spectral"]["panels"][1]["series"][0]["height"]
+            .as_array()
+            .unwrap()
+            .len(),
+        6
+    );
+    let heights = &figures["waterfall"]["panels"][0]["series"][0]["height"];
+    assert_eq!(heights.as_array().unwrap().len(), 2);
+    assert!(answer.get("input_rows").is_none());
+    options["bin_size"] = json!({"waterfall":2, "spectral":2});
+    options["bin_stride"] = json!({"waterfall":2, "spectral":1});
+    options["bin_aggregation"] = json!({"waterfall":"sum", "spectral":"mean"});
+    options["include_rows"] = json!(true);
+    let explicit = explain(&model, &data, options.clone()).unwrap();
+    assert_eq!(explicit["visualizations"], *figures);
+    options
+        .as_object_mut()
+        .unwrap()
+        .retain(|key, _| key.starts_with("bin_") || key == "max_display");
+    let request = json!({"chart":"waterfall","options":options,"result":explicit});
+    let description = crate::charts::chart_json(&request.to_string(), "description").unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&description).unwrap(),
+        figures["waterfall"]
+    );
+}

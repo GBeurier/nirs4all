@@ -248,6 +248,20 @@ fn on_rows(
     Ok(answer)
 }
 
+#[pyfunction]
+fn explanation_figures<'py>(
+    py: Python<'py>,
+    engine: &str,
+    method: &str,
+    names: Vec<String>,
+    layout: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let mut options = pythonize::depythonize(layout)?;
+    let layouts = nirs4all::charts::explanation_figures(engine, method, &names, &mut options)
+        .map_err(pyo3::exceptions::PyValueError::new_err)?;
+    Ok(pythonize::pythonize(py, &layouts)?)
+}
+
 /// Explain the predictions of a stored pipeline, whose operators can belong to `hosts`.
 /// `states` are as for `run_pipeline_json`.
 #[pyfunction]
@@ -403,6 +417,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     let unsupported = module.py().get_type::<crate::host::UnsupportedRecipe>();
     module.add("UnsupportedRecipe", unsupported)?;
     module.add_function(wrap_pyfunction!(predict_pipeline_json, module)?)?;
+    module.add_function(wrap_pyfunction!(explanation_figures, module)?)?;
     module.add_function(wrap_pyfunction!(explain_pipeline_json, module)?)?;
     module.add_function(wrap_pyfunction!(transform_pipeline_json, module)?)?;
     module.add_function(wrap_pyfunction!(dataset_signal_json, module)?)?;

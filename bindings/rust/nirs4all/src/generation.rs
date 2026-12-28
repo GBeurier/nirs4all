@@ -282,6 +282,34 @@ pub fn recipe_warnings(template: &str) -> Result<Vec<String>, String> {
     Ok(unmatched_constraint_members(&strict(template)?))
 }
 
+/// Keep the steps a host operator left unchanged before the generator. A prediction
+/// merge goes with its model because `pick` can put several choices in sequence.
+pub fn choice_steps<T, E>(
+    mut before: Vec<T>,
+    mut choices: Vec<Vec<T>>,
+    same: impl Fn(&T, &T) -> bool,
+    merge: impl Fn(&T) -> Result<Value, E>,
+) -> Result<(Vec<T>, Vec<Vec<T>>), E> {
+    let mut shared = 0;
+    for (i, step) in before.iter().enumerate() {
+        if choices
+            .iter()
+            .any(|one| one.get(i).is_none_or(|other| !same(step, other)))
+        {
+            break;
+        }
+        shared += 1;
+    }
+    if shared > 0 && dag_ml_core::reads_predictions(&merge(&before[shared - 1])?) {
+        shared -= 1;
+    }
+    before.truncate(shared);
+    for one in &mut choices {
+        one.drain(..shared);
+    }
+    Ok((before, choices))
+}
+
 /// The words of the recipe language, as DAG-ML publishes them.
 pub fn recipe_keywords_json() -> Result<String, String> {
     serde_json::to_string(&dag_ml_core::recipe_keywords()).map_err(|error| error.to_string())

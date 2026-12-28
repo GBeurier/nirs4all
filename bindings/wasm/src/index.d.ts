@@ -90,11 +90,17 @@ export interface RepetitionOptions {
 }
 export function results(object: Model | Session | Workspace | Experiment, what?: ResultKind, options?: RepetitionOptions & { aggregated?: boolean; [option: string]: unknown }): Promise<any>;
 export function model(object: ModelSource | Workspace | Experiment, row?: string | Answer): Promise<Model>;
+type ExplanationChart = 'spectral' | 'waterfall' | 'beeswarm';
+type Layout<T> = T | Partial<Record<ExplanationChart, T>>;
 export interface ExplainOptions {
   method?: string; n_background?: number; background_indices?: Numbers; sample_indices?: Numbers; output?: number | string;
   feature_names?: readonly string[]; group_width?: number; group_ranges?: readonly (readonly [number, number])[];
   baseline?: string; n_permutations?: number; n_coalitions?: number; lime_kernel_width?: number; lime_ridge?: number;
   random_state?: number; engine?: string; include_rows?: boolean; sample_ids?: Names;
+  /** Return descriptions in visualizations. A waterfall ignores shared stride and aggregation settings. */
+  visualizations?: readonly ExplanationChart[];
+  bin_size?: Layout<number>; bin_stride?: Layout<number>; max_display?: Layout<number>;
+  bin_aggregation?: Layout<'sum' | 'mean' | 'sum_abs' | 'mean_abs'>;
 }
 export function explain(model: ModelSource, data: Data, options?: ExplainOptions): Promise<Answer>;
 declare function export_model(object: ModelSource): Promise<Uint8Array>;

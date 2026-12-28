@@ -17,7 +17,8 @@ mod diagram;
 #[path = "charts/draw.rs"]
 mod draw;
 #[path = "charts/explanation.rs"]
-mod explanation;
+pub(crate) mod explanation;
+pub use explanation::explanation_figures;
 #[path = "charts/numbers.rs"]
 mod numbers;
 #[path = "charts/predictions.rs"]
@@ -292,7 +293,11 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
         "candlestick" => scores::candlestick(&result()?, options),
         "branch_summary" => scores::branches(&result()?, options),
         "pipeline_diagram" => diagram::pipeline(&read(run)?, run, options),
-        name @ ("spectral" | "beeswarm" | "waterfall") => explanation::chart(name, run, options),
+        name @ ("spectral" | "beeswarm" | "waterfall") => {
+            explanation::check(name, run["additive"] != false)?;
+            explanation::check_bins(name, options)?;
+            explanation::chart(name, run, options)
+        }
         "spectra" => {
             let table = data::read(record, None)?;
             data::spectra(&[table], options.partition.as_deref(), false)
@@ -347,10 +352,16 @@ pub fn chart_json(input: &str, format: &str) -> Result<Vec<u8>> {
 /// The file type and its content. With `auto`, use the renderer's format, PNG by default.
 pub fn chart_output(input: &str, format: &str) -> Result<(String, Vec<u8>)> {
     let json = |error: serde_json::Error| error.to_string();
-    let input: Value = serde_json::from_str(input).map_err(json)?;
+    let mut input: Value = serde_json::from_str(input).map_err(json)?;
     let chart = if input["schema"] == CHART_SCHEMA {
         serde_json::from_value(input).map_err(json)?
     } else {
+        if let Some(name @ ("spectral" | "beeswarm" | "waterfall")) = input["chart"].as_str() {
+            let name = name.to_owned();
+            if let Some(options) = input.get_mut("options") {
+                explanation::layout(&name, options, false);
+            }
+        }
         let mut request: ChartRequest = serde_json::from_value(input).map_err(json)?;
         if let Some(name) = request.dataset.as_str() {
             if std::path::Path::new(name).exists() {

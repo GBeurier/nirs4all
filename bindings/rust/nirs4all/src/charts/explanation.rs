@@ -3,6 +3,102 @@ use std::ops::Range;
 
 use super::*;
 
+const FIGURES: [&str; 5] = ["spectral", "summary", "waterfall", "force", "beeswarm"];
+const LAYOUT: [&str; 4] = ["bin_size", "bin_stride", "bin_aggregation", "max_display"];
+
+/// In explain, a shared stride or reduction only applies to figures that allow overlapping bins.
+/// A setting addressed to a waterfall, including one in a direct chart request, is explicit.
+pub(super) fn layout(name: &str, options: &mut Value, shared: bool) {
+    let Some(fields) = options.as_object_mut() else {
+        return;
+    };
+    for key in LAYOUT {
+        let Some(value) = fields.get_mut(key) else {
+            continue;
+        };
+        if let Some(map) = value.as_object_mut() {
+            if let Some(one) = map.remove(name) {
+                *value = one;
+                continue;
+            }
+        } else if !shared || name != "waterfall" || !matches!(key, "bin_stride" | "bin_aggregation")
+        {
+            continue;
+        }
+        fields.remove(key);
+    }
+}
+
+pub(crate) fn additive(method: &str) -> bool {
+    !matches!(method, "lime" | "occlusion")
+}
+
+pub(super) fn check(name: &str, additive: bool) -> Result<()> {
+    if !additive && matches!(name, "waterfall" | "force") {
+        return Err("These values do not add up to the prediction, so they have no `waterfall` and no `force` figure.".into());
+    }
+    Ok(())
+}
+
+/// Resolve the requested figures before the model is opened, including those a host draws.
+pub fn explanation_figures(
+    engine: &str,
+    method: &str,
+    names: &[String],
+    options: &mut Value,
+) -> Result<BTreeMap<String, Value>> {
+    if let Some(name) = names.iter().find(|name| !FIGURES.contains(&name.as_str())) {
+        return Err(format!(
+            "There is no figure `{name}`; the figures are {}.",
+            FIGURES.join(", ")
+        ));
+    }
+    if !matches!(engine, "n4m" | "shap" | "lime") {
+        return Err(format!(
+            "There is no engine `{engine}` to explain; use `n4m`, `shap` or `lime`."
+        ));
+    }
+    let additive = additive(if engine == "lime" { engine } else { method });
+    let fields = options
+        .as_object_mut()
+        .ok_or("explanation options are an object")?;
+    let settings = LAYOUT
+        .into_iter()
+        .filter_map(|key| fields.remove(key).map(|value| (key.to_owned(), value)));
+    let settings = Value::Object(settings.collect());
+    let mut figures = BTreeMap::new();
+    for name in names {
+        check(name, additive)?;
+        let mut own = settings.clone();
+        layout(name, &mut own, true);
+        if !matches!(name.as_str(), "force" | "summary") {
+            let read =
+                ChartOptions::deserialize(&own).map_err(|error| format!("`{name}`: {error}"))?;
+            check_bins(name, &read)?;
+        }
+        figures.insert(name.clone(), own);
+    }
+    Ok(figures)
+}
+
+pub(super) fn check_bins(name: &str, options: &ChartOptions) -> Result<()> {
+    let aggregation = options.bin_aggregation.as_deref().unwrap_or("sum");
+    if name == "waterfall"
+        && (options
+            .bin_stride
+            .is_some_and(|s| s != options.bin_size.unwrap_or(20.0))
+            || aggregation != "sum")
+    {
+        return Err("The bins of a waterfall are disjoint and summed. Give bin_stride equal to bin_size and use bin_aggregation 'sum'.".into());
+    }
+    if !matches!(aggregation, "sum" | "mean" | "sum_abs" | "mean_abs") {
+        return Err(format!(
+            "bin_aggregation is '{aggregation}'. Use one of sum, mean, sum_abs, mean_abs"
+        ));
+    }
+    Ok(())
+}
+
 struct Bins {
     parts: Vec<Range<usize>>,
     aggregation: String,
@@ -10,7 +106,7 @@ struct Bins {
 }
 
 impl Bins {
-    fn new(options: &ChartOptions, count: usize, columns: usize, waterfall: bool) -> Result<Self> {
+    fn new(options: &ChartOptions, count: usize, columns: usize, waterfall: bool) -> Self {
         let groups = |n: f64| {
             (n * count as f64 / columns as f64)
                 .round_ties_even()
@@ -20,18 +116,10 @@ impl Bins {
         let size = groups(width).min(count);
         let aggregation = options.bin_aggregation.as_deref().unwrap_or("sum");
         let stride = if waterfall {
-            if options.bin_stride.is_some_and(|s| s != width) || aggregation != "sum" {
-                return Err("The bins of a waterfall are disjoint and summed. Give bin_stride equal to bin_size and use bin_aggregation 'sum'.".into());
-            }
             size
         } else {
             groups(options.bin_stride.unwrap_or(10.0))
         };
-        if !matches!(aggregation, "sum" | "mean" | "sum_abs" | "mean_abs") {
-            return Err(format!(
-                "bin_aggregation is '{aggregation}'. Use one of sum, mean, sum_abs, mean_abs"
-            ));
-        }
         let mut parts = Vec::new();
         for start in (0..count).step_by(stride) {
             let end = (start + size).min(count);
@@ -40,11 +128,11 @@ impl Bins {
                 break;
             }
         }
-        Ok(Self {
+        Self {
             parts,
             aggregation: aggregation.into(),
             layout: format!("bins of {size}, one every {stride}, {aggregation}"),
-        })
+        }
     }
 
     fn reduce(&self, values: &[f64]) -> Result<f64> {
@@ -72,19 +160,14 @@ fn mean(values: &[f64]) -> Result<f64> {
         .mean)
 }
 
-pub(super) fn chart(name: &str, record: &Value, options: &ChartOptions) -> Result<Chart> {
+pub(crate) fn chart(name: &str, record: &Value, options: &ChartOptions) -> Result<Chart> {
     let groups = items(&record["groups"]);
     let columns = items(&record["feature_names"]).len();
     if groups.is_empty() || columns == 0 {
         return Err(format!("`{name}` needs the result of explain"));
     }
     let waterfall = name == "waterfall";
-    if waterfall && record["additive"] == false {
-        return Err(
-            "These values do not add up to the prediction, so they have no waterfall.".into(),
-        );
-    }
-    let bins = Bins::new(options, groups.len(), columns, waterfall)?;
+    let bins = Bins::new(options, groups.len(), columns, waterfall);
     let input = record
         .get("group_values")
         .or_else(|| record.get("input_rows"))
