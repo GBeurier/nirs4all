@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+- `robustness` calls fitted estimators on calibration rows before evaluation rows, including each matched recalibration.
 - `run(..., save_artifacts=False)` writes no charts. Use `plots_visible=True` to see them in a window.
 - A first run can read recipe files and text without loading a second copy of the Methods library.
 - A stack keeps a source merge when a source name contains `prediction`. DAG-ML checks empty selectors and extra residual options when reading the recipe.

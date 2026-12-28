@@ -188,7 +188,7 @@ def test_a_result_of_core_is_fitted_again(data):
 def test_refusals_name_what_to_give(data):
     X, y = data
     model = Ridge().fit(X, y)
-    with pytest.raises(ValueError, match="give the result of nirs4all_core.run_pipeline"):
+    with pytest.raises(ValueError, match="structural_refit needs a model trained by run"):
         nirs4all.robustness(model, (X, y), mode="structural_refit", training=(X, y))
     with pytest.raises(ValueError, match="calibration needs `data`"):
         nirs4all.robustness(model, (X, y), calibration={"coverages": 0.8})

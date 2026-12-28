@@ -542,6 +542,7 @@ nirs4all.robustness_rows(report).to_csv("report.csv", index=False)
 | 1.10 | 1.11 |
 | --- | --- |
 | `prediction.robustness(y_true=y, X=X, predictor_bundle="model.n4a", metadata=...)` | `robustness("model.n4a", {"X": X, "y": y, "metadata": ...})` |
+| A predictor whose answer depends on earlier calls | With calibration data, `robustness` predicts the calibration rows first. A predictor returning its call count gives 2 on the reference rows and 4 on the first change with `matched_recalibration`, or 3 with `clean_frozen`. |
 | `robustness(prediction, y_true=y, predictor=model, X=X)` | `robustness(model, (X, y))` |
 | `RobustnessScenarioSpec(kind="spectral_scale", severity=0.03)` | `{"kind": "spectral_scale", "severity": 0.03}` |
 | `seed=7` | `random_state=7` for all scenarios or `"random_state": 7` in one scenario |

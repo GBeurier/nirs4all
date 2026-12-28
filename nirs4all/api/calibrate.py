@@ -10,7 +10,7 @@ from typing import Any, cast
 
 import nirs4all_core as core
 import numpy as np
-from nirs4all_core.host import calibrate_points, prediction_rows
+from nirs4all_core._conformal import _apply
 
 from nirs4all.hosts import PythonHost
 from nirs4all._workspace.records import read_record, save_record
@@ -73,23 +73,15 @@ def calibrate(
         "coverages": coverages, "unit": unit, "group_by": group_by, "multi_target_policy": multi_target_policy, "small_sample_policy": small_sample_policy,
         "training_ids": training_ids, "training_unit_ids": training_unit_ids, "repetition": repetition,
     }
-    with model_source(model, load=archive is None) as source:
-        if source is not None:
-            return _calibrated(core.calibrate_pipeline, source, dataset, selector=chosen, host=PythonHost(), archive=archive, **options)
-    if archive is not None:
-        raise ValueError("archive needs a .n4a file as model")
-    [rows] = prediction_rows([dataset], [chosen])
-    return _calibrated(calibrate_points, dataset, points(model, rows), **options)
-
-
-def _calibrated(function: Any, *args: Any, **options: Any) -> dict[str, Any]:
-    """Call Core, and show its warnings at the line that called :func:`calibrate`."""
-    with warnings.catch_warnings(record=True) as caught:
+    with model_source(model, load=archive is None) as source, warnings.catch_warnings(record=True) as caught:
+        if source is None and archive is not None:
+            raise ValueError("archive needs a .n4a file as model")
+        predictor = source if source is not None else lambda rows: points(model, rows)
         warnings.simplefilter("always")
-        calibration = cast(dict[str, Any], function(*args, **options))
+        calibration = core.calibrate_pipeline(predictor, dataset, selector=chosen, host=PythonHost(), archive=archive, **options)
     for entry in caught:
-        warnings.warn(entry.message, UserWarning, stacklevel=3)
-    return calibration
+        warnings.warn(entry.message, UserWarning, stacklevel=2)
+    return cast(dict[str, Any], calibration)
 
 
 def predict_calibrated(
@@ -112,48 +104,22 @@ def predict_calibrated(
     result = prediction if isinstance(prediction, PredictResult) else PredictResult(y_pred=np.asarray(prediction))
     if result.y_pred.dtype.kind not in "iuf":
         raise ValueError(f"prediction intervals need predictions that are numbers, not {result.y_pred.dtype}")
-    applied = _apply(calibration, result, sample_ids, unit_ids=unit_ids, groups=groups)
-    if applied["classes"]:
-        raise ValueError("this calibration gives sets of classes: use nirs4all.apply_calibration")
-    columns = {"unit_ids": None if unit_ids is None else np.asarray(unit_ids).tolist(), "groups": {name: np.asarray(cells).tolist() for name, cells in (groups or {}).items()}}
-    stored = _file_calibration(calibration) if isinstance(calibration, (str, Path)) else dict(calibration)
-    return PredictResult(
-        y_pred=result.y_pred, sample_ids=applied["sample_ids"], model_name=result.model_name, intervals=_intervals(applied, np.shape(result.y_pred)),
-        metadata={**result.metadata, "row_identity": applied["row_identity"], "calibration": stored, "calibration_columns": columns,
-                  "conformal_guarantee_status": guarantee_status(stored)})
-
-
-def _file_calibration(path: str | Path) -> dict[str, Any]:
-    with core.open_n4a_file(path) as file:
-        return cast(dict[str, Any], json.loads(file.member("conformal/calibration.json")))
-
-
-def guarantee_status(calibration: Mapping[str, Any]) -> dict[str, Any]:
-    """What the intervals of a calibration still promise."""
-    return {"status": calibration["guarantee"], "coverages": calibration["options"]["coverages"], "training_overlap": calibration["training_overlap"]}
-
-
-def _apply(calibration: Any, prediction: PredictResult, sample_ids: Any, **columns: Any) -> dict[str, Any]:
-    given = None if sample_ids is None else row_names(sample_ids, len(prediction))
-    ids = prediction.sample_ids or given
-    if ids is None:
-        raise ValueError("predict_calibrated needs sample_ids, the names of the new samples")
-    return cast(dict[str, Any], core.apply_calibration(calibration, prediction.y_pred, ids, given_ids=given, row_identity=prediction.metadata.get("row_identity"), **columns))
-
-
-def _intervals(applied: Mapping[str, Any], shape: tuple[int, ...]) -> dict[float, PredictionInterval]:
-    """The limits of all targets at each coverage. A calibration for each target alone has one result for each."""
+    given = None if sample_ids is None else row_names(sample_ids, len(result))
+    applied = _apply(calibration, result.y_pred, result.sample_ids, view="intervals", given_ids=given,
+                     row_identity=result.metadata.get("row_identity"), unit_ids=unit_ids, groups=groups)
+    shape = result.y_pred.shape
+    applied_width = int(np.prod(shape[1:]))
     limits: dict[float, tuple[np.ndarray, np.ndarray]] = {}
-    for result in applied["results"]:
-        empty = np.empty((shape[0], int(np.prod(shape[1:]))))
-        lower, upper = limits.setdefault(result["coverage"], (empty, empty.copy()))
-        for row, cells in enumerate(result["cells"]):
-            for column, cell in zip(result["columns"], cells, strict=True):
-                # A limit that is absent, or beyond the largest number, is infinite.
-                limit = {side: cell.get(side) for side in ("lower", "upper")}
-                lower[row, column] = -np.inf if limit["lower"] is None else limit["lower"]
-                upper[row, column] = np.inf if limit["upper"] is None else limit["upper"]
-    return {coverage: PredictionInterval(coverage, lower.reshape(shape), upper.reshape(shape)) for coverage, (lower, upper) in limits.items()}
+    for band in applied.pop("intervals"):
+        coverage = band["coverage"]
+        if coverage not in limits:
+            limits[coverage] = (np.empty((len(result), applied_width)), np.empty((len(result), applied_width)))
+        lower, upper = limits[coverage]
+        lower[:, band["target"]] = band["lower"]
+        upper[:, band["target"]] = band["upper"]
+    intervals = {c: PredictionInterval(c, lo.reshape(shape), hi.reshape(shape)) for c, (lo, hi) in limits.items()}
+    return PredictResult(y_pred=result.y_pred, sample_ids=applied.pop("sample_ids"), model_name=result.model_name, intervals=intervals,
+                         metadata={**result.metadata, "calibration": json.loads(applied.pop("calibration_json")), **applied})
 
 
 def conformal_metrics(prediction: PredictResult, y_true: Any, *, sample_ids: Any = None, unit_ids: Any = None, groups: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -173,13 +139,11 @@ def conformal_metrics(prediction: PredictResult, y_true: Any, *, sample_ids: Any
     calibration = prediction.metadata.get("calibration")
     if calibration is None or prediction.sample_ids is None:
         raise ValueError("this prediction has no calibration or no sample_ids: use the result of nirs4all.predict_calibrated")
-    columns = dict(prediction.metadata["calibration_columns"])
-    if unit_ids is not None:
-        columns["unit_ids"] = unit_ids
-    if groups is not None:
-        columns["groups"] = groups
-    applied = _apply(calibration, prediction, sample_ids, y_true=y_true, **columns)
-    return [{name: value for name, value in result.items() if name != "cells"} for result in applied["results"]]
+    given = None if sample_ids is None else row_names(sample_ids, len(prediction))
+    applied = _apply(calibration, prediction.y_pred, prediction.sample_ids, view="metrics", given_ids=given, y_true=y_true,
+                     row_identity=prediction.metadata.get("row_identity"), calibration_columns=prediction.metadata["calibration_columns"],
+                     unit_ids=unit_ids, groups=groups)
+    return cast(list[dict[str, Any]], applied["results"])
 
 
 def save_workspace_calibrated_result(

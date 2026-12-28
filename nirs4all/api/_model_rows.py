@@ -85,8 +85,8 @@ def points(model: Any, rows: dict[str, Any]) -> dict[str, Any]:
     ids = rows["sample_ids"]
     answer = core.SklearnHost.call_rows(model, "predict", [X], rows)
     if isinstance(answer, PredictResult):
-        if answer.sample_ids is not None and answer.sample_ids != ids:
-            raise ValueError("the predictor gives other sample_ids than the rows, or another order than the rows")
+        if answer.sample_ids is not None:
+            ids = answer.sample_ids
         y, scores, classes = answer.y_pred, answer.y_proba, answer.class_names
     else:
         y, classes = np.asarray(answer), getattr(model, "classes_", None)
