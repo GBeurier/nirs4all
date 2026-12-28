@@ -229,10 +229,10 @@ print.nirs4all_dataset <- function(x, ...) {
     do.call(rbind, lapply(src$array$values, .nirs4all_cells, what = "X")))
 }
 
-.nirs4all_edit <- function(data, change, options, X = NULL, wavelengths = NULL, unit = NULL) {
+.nirs4all_edit <- function(data, change, options, X = NULL, wavelengths = NULL, unit = NULL, feature_names = NULL) {
   matrices <- .nirs4all_matrices(data)
   if (!is.null(X)) {
-    more <- .nirs4all_sources(X, wavelengths, unit)
+    more <- .nirs4all_sources(X, wavelengths, unit, feature_names)
     options$sources <- .nirs4all_decode(more$described)
     options$shapes <- lapply(more$matrices, dim)
   }
@@ -264,6 +264,7 @@ print.nirs4all_dataset <- function(x, ...) {
 #' @param sample_ids Sample ids of the marked or added rows. For `nirs4all_x_rows`, the ids to read in the given order, including any copies.
 #' @param X Spectra to append, one matrix or a list of matrices.
 #' @param indexes Named list with partition and sample ids in `sample`.
+#' @param feature_names Names of the columns of one source, in place of wavelengths.
 #' @param wavelengths,unit Positions of the columns of `X` and their unit, as for [nirs4all_dataset()].
 #' @param augmentation Name of the copies.
 #' @param count Number of copies per selected row.
@@ -375,15 +376,19 @@ nirs4all_update_metadata <- function(data, column, values, selector = list(), in
 
 #' @rdname nirs4all_rows
 #' @export
-nirs4all_add_targets <- function(data, values) .nirs4all_edit(data, "add_targets", list(columns = .nirs4all_decode(.nirs4all_targets(values, NULL)$targets)))
+nirs4all_add_targets <- function(data, values) {
+  known <- .nirs4all_targets(values, NULL)
+  .nirs4all_edit(data, "add_targets", list(columns = .nirs4all_decode(known$targets),
+                                          target_names = if (!is.null(known$names)) .nirs4all_decode(known$names)))
+}
 
 #' @rdname nirs4all_rows
 #' @export
-nirs4all_add_samples <- function(data, X, indexes = list(), wavelengths = NULL, unit = "nm") {
+nirs4all_add_samples <- function(data, X, indexes = list(), wavelengths = NULL, unit = "nm", feature_names = NULL) {
   sample_ids <- indexes$sample
   partition <- if (is.null(indexes$partition)) "train" else indexes$partition
   .nirs4all_edit(data, "add_samples", list(partition = partition, sample = if (!is.null(sample_ids)) as.list(as.character(sample_ids))), X,
-    wavelengths, unit)
+    wavelengths, unit, feature_names)
 }
 
 #' @rdname nirs4all_rows

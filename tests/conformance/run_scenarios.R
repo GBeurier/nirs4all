@@ -175,6 +175,24 @@ observe <- function(plan, work) {
     key <- nirs4all_save_workspace_calibrated_result(folder, saved, metadata = plan$recipe$metadata)
     return(list(fit = owner(nirs4all_load_workspace_calibrated_result(folder, key)), replay = raw("null")))
   }
+  if (identical(plan$route, "dataset-records")) {
+    recipe <- plan$recipe
+    matrix_of <- function(rows) do.call(rbind, lapply(rows, unlist))
+    records <- lapply(recipe$cases, function(case) {
+      options <- lapply(case$options, unlist)
+      if (!is.null(case$options$metadata)) options$metadata <- lapply(case$options$metadata, unlist)
+      data <- do.call(nirs4all_dataset, c(list(matrix_of(recipe$x), matrix_of(recipe$y)), options))
+      if (!is.null(case$metadata)) data <- nirs4all_add_metadata(data, lapply(case$metadata, unlist))
+      if (!is.null(case$declare)) data <- nirs4all_declare(data, case$declare)
+      if (isTRUE(case$append)) {
+        more <- recipe$append
+        data <- nirs4all_add_samples(data, matrix_of(more$x), list(partition = "test"), feature_names = unlist(more$feature_names))
+        data <- nirs4all_add_targets(data, data.frame(b = unlist(more$b), a = unlist(more$a)))
+      }
+      raw(nirs4all:::.nirs4all_dataset_text(data))
+    })
+    return(list(fit = to_json(records, json_verbatim = TRUE), replay = raw("null")))
+  }
   if (identical(plan$route, "dataset")) return(user_table(plan))
   if (identical(plan$route, "columns"))
     return(list(fit = owner(nirs4all_pipeline_columns(as.character(to_json(plan$recipe$pipeline)), plan$recipe$columns)), replay = raw("null")))
