@@ -60,6 +60,25 @@ impl ExperimentResults {
         })
     }
 
+    /// The rows to export from a stored experiment.
+    pub fn projection(
+        &self,
+        kind: &str,
+        variant: Option<&str>,
+        partition: Option<&str>,
+        fold: Option<&str>,
+        arrays: bool,
+    ) -> Result<Vec<Value>, String> {
+        match kind {
+            "predictions" => self.rows(variant, partition, fold, arrays),
+            "scores" if fold.is_some() => {
+                Err("score export filters use variant_id and partition".into())
+            }
+            "scores" => self.scores(variant, partition),
+            _ => Err("kind must be 'predictions' or 'scores'".into()),
+        }
+    }
+
     /// Show which of the stored reports describe the selected variant.
     pub fn scores(
         &self,

@@ -18,9 +18,10 @@ moved = nirs4all.import_workspace(fullfile(place, 'packed.n4a'), fullfile(place,
 refused(@() nirs4all.workspace(space, 'remove_run', 'run_id', run.run_id, 'read_only', true), '');
 [~, text] = nirs4all.workspace(space, 'list'); state = jsondecode(text);
 nirs4all.workspace(space, 'remove_run', 'run_id', run.run_id, 'expected_revision', state.revision);
-nirs4all.workspace(space, 'save_recipe', 'recipe_id', 'a', 'pipeline', struct('pipeline', {ridge(1 / 3)}));
+refused(@() nirs4all.results(space), 'revision');
+nirs4all.workspace(folder, 'save_recipe', 'recipe_id', 'a', 'pipeline', struct('pipeline', {ridge(1 / 3)}));
 refused(@() nirs4all.workspace(space, 'remove_recipe', 'recipe_id', 'a', 'expected_revision', state.revision), 'revision');
-[~, text] = nirs4all.workspace(space, 'read_recipe', 'recipe_id', 'a'); assert(~isempty(strfind(text, '0.3333333333333333'))); %#ok<STREMP>
+[~, text] = nirs4all.workspace(folder, 'read_recipe', 'recipe_id', 'a'); assert(~isempty(strfind(text, '0.3333333333333333'))); %#ok<STREMP>
 nirs4all.set_active_workspace(''); refused(@() nirs4all.open_workspace(fullfile(place, 'nowhere')), '');
 
 % It keeps calibrations and reports.
@@ -28,6 +29,8 @@ kept = nirs4all.create_workspace(fullfile(place, 'records'), 'records'); run = n
 fresh = struct('X', cos(X(1:20, :) * 3), 'y', cos(X(1:20, :) * 3) * [2; -1; 0.5; 0; 0] + X(1:20, 1) / 10, 'sample_ids', {arrayfun(@(i) sprintf('n%d', i), 1:20, 'UniformOutput', false)});
 calibration = nirs4all.calibrate(run, fresh, 'coverages', [0.5 0.8]);
 key = nirs4all.save_workspace_calibrated_result(kept, calibration, 'name', 'first', 'metadata', struct('site', 'north'));
+refused(@() nirs4all.load_workspace_calibrated_result(kept, key), 'revision');
+kept = kept.path;
 assert(isequaln(rmfield(nirs4all.load_workspace_calibrated_result(kept, key), 'native_json'), rmfield(calibration, 'native_json')));
 report = nirs4all.robustness(run, fresh, {struct('kind', 'spectral_offset', 'severity', 1)});
 assert(strcmp(nirs4all.save_workspace_robustness_report(kept, report, 'robustness_id', 'offset'), 'offset'));

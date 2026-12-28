@@ -2,7 +2,7 @@
 import { ask, call, fullPath, isPath, needsNode, onPage, warned } from './core.js';
 import { asDataset, dataset, datasetText, members, newRows, check_options } from './dataset.js';
 import { answered, exactJson, isAnswer, list, object, optional, textOf, tokens } from './json.js';
-import { isRecipe, recipeText } from './recipe.js';
+import { recipeText } from './recipe.js';
 
 /** What `run`, `retrain`, `run_multimodal` and `load_model` give. `kind` is `run`, `runs` for several
  * recipes or datasets, `fit` for the model of a transfer, or `multimodal`. */
@@ -34,7 +34,7 @@ export class Session {
   /** Train the recipe. An option given here goes before the one of the session. */
   async run(dataset, options) {
     if (this.pipeline === undefined) throw new TypeError('This session has no recipe: give one to session');
-    return this.model = await run(this.pipeline, dataset, { ...this.options, ...options });
+    return run(this.pipeline, dataset, { session: this, ...options });
   }
 }
 export const session = (pipeline, options) => new Session(pipeline, options);
@@ -50,20 +50,20 @@ export function native_json(object) {
 }
 
 /** The model that a user gives: a result, a session, or the path or the bytes of a `.n4a` file. */
-export async function asModel(value, select = true) {
+export async function asModel(value) {
   if (value instanceof Session) {
     if (!value.model) throw new TypeError('This session has no model yet: call session.run(dataset)');
     value = value.model;
   }
   if (isPath(value) || value instanceof Uint8Array) value = await load_model(value);
   if (!(value instanceof Model)) throw new TypeError('The model is the result of run, a session, or a .n4a file');
-  return select && value.kind === 'runs' ? model(value) : value;
+  return value;
 }
 
 /** The members of a request that name a model, and its file when it is a model of one fit. */
 export async function source(value) {
-  const from = await asModel(value);
-  return { kind: from.kind, model: from.text, archive: from.archive };
+  const { kind, text, archive } = await asModel(value);
+  return { kind, model: text, archive };
 }
 
 const RUN = ['name', 'session', 'random_state', 'refit', 'selection', 'tuning', 'n_jobs', 'checkpoint', 'save_artifacts', 'workspace_path', 'save_charts',
@@ -79,32 +79,29 @@ export async function run(pipeline, dataset, options) {
   if (progress_callback) follow.trials = (checkpoint) => progress_callback({ checkpoint });
   for (const [name, one] of Object.entries({ progress: o.progress, progress_callback })) if (one !== undefined && typeof one !== 'function') throw new TypeError(`${name} is a function`);
   if (tuning.storage !== undefined) tuning.storage = await fullPath(tuning.storage);
-  const recipes = !o.tuning && Array.isArray(pipeline) && pipeline.length && pipeline.every(isRecipe) ? pipeline : [pipeline];
   const datasets = Array.isArray(dataset) && dataset.length && !isNumeric(dataset[0]) ? dataset : [dataset];
-  const texts = await Promise.all(recipes.map(recipeText));
-  const beside = { prediction_names: o.prediction_names && list(o.prediction_names), name: optional(o.name), random_state: optional(o.random_state), refit: o.refit === undefined ? undefined : exactJson(o.refit ?? false), selection: optional(o.selection),
-    tuning: o.tuning && exactJson(tuning) };
   const workspace = save_artifacts ? await fullPath(o.workspace_path ?? await get_active_workspace()) : undefined;
-  const extra = {
-    charts: String(Boolean(save_charts && save_artifacts)), score_data: score_data && await datasetText(score_data),
+  const items = await Promise.all(datasets.map((one) => members(one)));
+  const request = {
+    datasets: `[${items.map(object)}]`, pipeline: await recipeText(pipeline), prediction_names: o.prediction_names && list(o.prediction_names),
+    name: optional(o.name), random_state: optional(o.random_state), refit: o.refit === null ? 'false' : optional(o.refit),
+    selection: optional(o.selection), tuning: o.tuning && exactJson(tuning), score_data: score_data && await datasetText(score_data),
     calibration_data: calibration_data && await datasetText(calibration_data), test_data: o.test_data && await datasetText(o.test_data),
+    save_charts: optional(save_charts), workspace: optional(workspace), n_jobs: optional(n_jobs),
+    checkpoint: optional(await fullPath(checkpoint)), results_path: optional(await fullPath(results_path)),
   };
-  const items = await Promise.all(datasets.map(async (one) => ({ ...await members(one), ...extra })));
-  const computing = { n_jobs: optional(n_jobs), checkpoint: optional(await fullPath(checkpoint)), workspace: optional(workspace), results_path: optional(await fullPath(results_path)) };
-  let request;
-  if (texts.length === 1 && items.length === 1) request = { ...items[0], pipeline: texts[0], ...beside, ...computing };
-  else request = { datasets: `[${items.map(object)}]`, pipelines: `[${texts}]`, ...beside, ...computing };
   const { text } = await ask('run', request, { flags: { source_id: o.source_id }, follow });
-  const made = new Model('datasets' in request ? 'runs' : 'run', { text });
+  const answer = tokens(text);
+  const made = new Model(answer.runs ? 'runs' : 'run', { text });
   if (o.session) o.session.model = made;
-  if (save_charts && save_artifacts) made.charts = await draw(text, workspace);
+  made.charts = await draw(answer, workspace);
   return made;
 }
 const isNumeric = (row) => Array.isArray(row) || ArrayBuffer.isView(row);
 
 // The chart steps of a run, in charts/ of its workspace.
-async function draw(text, workspace) {
-  const answer = tokens(text), pictures = [];
+async function draw(answer, workspace) {
+  const pictures = [];
   for (const { charts = [], results: { manifest } = {} } of answer.runs ?? [answer]) {
     if (!charts.length) continue;
     const { mkdir } = await import('node:fs/promises'), folder = await fullPath(`${workspace}/charts/${manifest.run_id.replaceAll(':', '-')}`);
@@ -130,38 +127,29 @@ export async function run_multimodal(data, pipeline, source_policies) {
 
 const rowsOf = async (data, options) => {
   const { sample_ids } = check_options(options, ['sample_ids']);
-  return newRows(sample_ids ? { X: data, sample_ids } : data);
+  return newRows(data, sample_ids);
 };
 
 /** Predict new rows. `raw_values` holds the numbers and `y_pred` gives the class labels when available. */
 export async function predict(model, data, options) {
-  const { text, archive } = await asModel(model, false);
+  const { text, archive } = await asModel(model);
   return warned(await call('predict', { model: text, ...await rowsOf(data, options) }, { archive }));
 }
 
 /** The rows after the fitted steps of a model, as each model of the recipe reads them. `step` names one of
  * `results(run, 'steps')`, by its name or its node, for the rows after this step. */
 export async function transform(model, data, step, options) {
-  const { kind, model: text, archive } = await source(model);
-  if (kind === 'multimodal') throw new TypeError('A model of run_multimodal does not give its steps');
+  const { text, archive } = await asModel(model);
   return warned(await call('transform', { model: text, ...await rowsOf(data, options), step: optional(step) }, { archive })).tables;
 }
 
 /** Fit a model again on new rows. `mode: 'transfer'` keeps its fitted steps and fits its last model, or
  * `new_model`, a step of the recipe language. `random_state` is the seed of a full training. */
 export async function retrain(source, data, options) {
-  const { mode = 'full', new_model, random_state } = check_options(options, ['mode', 'new_model', 'random_state']), { kind, text, archive } = await asModel(source);
+  const { mode = 'full', new_model, random_state } = check_options(options, ['mode', 'new_model', 'random_state']), { text, archive } = await asModel(source);
   const request = { mode: optional(mode), model: text, ...await members(data), new_model: new_model === undefined ? undefined : await recipeText(new_model), random_state: optional(random_state) };
-  let made;
-  if (kind === 'multimodal') {
-    made = new Model(kind, await ask('native-multimodal-retrain', request));
-  } else if (kind === 'run' && mode === 'full') {
-    made = new Model(kind, await ask('retrain', request));
-  } else {
-    const answer = await ask('retrain', request, { archive, makes: true });
-    warned(JSON.parse(answer.text));
-    made = new Model('fit', { archive: answer.made });
-  }
+  const answer = await ask('retrain', request, { archive, makes: true });
+  const made = await modelAnswer(answer, answer.made);
   if (source instanceof Session) source.model = made;
   return made;
 }
@@ -185,7 +173,8 @@ export async function results(object, what = 'top', options = {}) {
 }
 
 async function stored(space) {
-  return (await ask('workspace-results', undefined, { flags: { workspace: space.path } })).text;
+  const { workspace } = await import('./workspace.js');
+  return textOf(await workspace(space, 'query', { read_only: true }));
 }
 
 // Several targets or classes give one list for each row, and a target that nobody knows is null.
@@ -233,7 +222,7 @@ export async function model(object, row = {}) {
 /** The values that say how much each column counts in the predictions of a run: SHAP by default. */
 export async function explain(model, data, options) {
   const { kind, model: text } = await source(model), { sample_ids, ...how } = options ?? {};
-  if (kind !== 'run') throw new TypeError('Only the model of a run has an explanation');
+  if (kind !== 'run' && kind !== 'runs') throw new TypeError('Only the model of a run has an explanation');
   return warned(await call('explain', { model: text, ...await rowsOf(data, sample_ids && { sample_ids }), options: exactJson(how, true) }));
 }
 
@@ -248,26 +237,26 @@ export async function export_model(object, path) {
   needsNode('a path');
   const destination = await fullPath(path);
   if (kind === 'fit') { await (await import('node:fs/promises')).writeFile(destination, archive); return destination; }
-  return (await call(kind === 'multimodal' ? 'native-multimodal-export' : 'export', text, { flags: { destination } })).path ?? destination;
+  return (await call('export', text, { flags: { destination } })).path ?? destination;
 }
 
 /** Read a model from the path or the bytes of its `.n4a` file, or from its `.json` record. */
 export async function load_model(path) {
   if (typeof path === 'string') {
-    let text = path;
-    if (isPath(path)) {
-      needsNode('a path');
-      path = await fullPath(path);
-      text = /\.json$/i.test(path) ? await (await import('node:fs/promises')).readFile(path, 'utf8') : undefined;
-    }
-    if (text !== undefined) {
-      const kind = JSON.parse(text).target_models ? 'multimodal' : 'run';
-      return new Model(kind, await ask(kind === 'run' ? 'load_model' : 'native-multimodal-load', text));
-    }
+    if (!isPath(path)) return modelAnswer(await ask('load_model', path));
+    needsNode('a path');
+    path = await fullPath(path);
   }
-  const { kind } = await call('model-file', undefined, { archive: path });
-  if (kind === 'run') return new Model('run', await ask('load_model', undefined, { archive: path }));
-  return new Model('fit', { archive: typeof path === 'string' ? new Uint8Array(await (await import('node:fs/promises')).readFile(path)) : path.slice() });
+  return modelAnswer(await ask('load_model', undefined, { archive: path }), path);
+}
+
+async function modelAnswer(answer, archive) {
+  const record = tokens(answer.text);
+  if (record.kind === 'fit' || answer.made) {
+    const bytes = typeof archive === 'string' ? await (await import('node:fs/promises')).readFile(archive) : archive;
+    return new Model('fit', { archive: new Uint8Array(bytes) });
+  }
+  return new Model(record.target_models ? 'multimodal' : 'run', answer);
 }
 
 /** A session with the model of a `.n4a` file. */
@@ -300,8 +289,8 @@ export async function scoring_targets(prediction, values, validity_mask) {
 /** For each source, the columns of `data`, from 0, that hold the bands of a training, in its order. `trained`
  * is a model or the dataset of a training. A missing band is refused. */
 export async function training_columns(object, data) {
-  const isModel = object instanceof Model || object instanceof Session || object instanceof Uint8Array || isPath(object) && /\.n4a$/i.test(object);
-  const from = isModel ? { model: (await source(object)).model } : { trained: await datasetText(object) };
+  const isModel = object instanceof Model || object instanceof Session || object instanceof Uint8Array;
+  const from = isModel ? { model: (await source(object)).model } : { trained: isPath(object) ? optional(await fullPath(object)) : await datasetText(object) };
   return warned(await call('training_columns', { given: await datasetText(data), ...from })).columns;
 }
 

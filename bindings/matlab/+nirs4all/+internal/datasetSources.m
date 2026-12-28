@@ -1,17 +1,20 @@
 % The matrices, and what the user says of their columns.
-function [described, matrices] = datasetSources(X, o)
+function [described, matrices] = datasetSources(X)
 if isa(X, 'containers.Map'), names = X.keys(); sources = X.values();
 elseif isstruct(X) && isscalar(X), names = fieldnames(X).'; sources = struct2cell(X).';
 else, names = {''}; sources = {X}; end
-if ~isempty(o.wavelengths) && ~isempty(o.feature_names), error('nirs4all:Argument', 'wavelengths and feature_names both describe the columns: give one of them'); end
-if numel(sources) > 1 && ~(isempty(o.wavelengths) && isempty(o.feature_names)), error('nirs4all:Argument', 'wavelengths and feature_names describe one source'); end
-matrices = cellfun(@(source) nirs4all.internal.matrix(source, 'X'), sources, 'UniformOutput', false);
-described = cell(size(names));
+matrices = cell(size(names)); described = cell(size(names));
 for i = 1:numel(names)
-    source = struct();
+    source = struct(); block = sources{i};
     if ~isempty(names{i}), source.name = names{i}; end
-    if ~isempty(o.wavelengths), source.headers = num2cell(double(o.wavelengths)); source.unit = o.unit; end
-    if ~isempty(o.feature_names), source.headers = jsondecode(nirs4all.internal.nameList(o.feature_names, 'feature_names')); end
+    if isa(block, 'table')
+        source.columns = block.Properties.VariableNames;
+        for key = source.columns
+            if ~isnumeric(block.(key{1})), error('nirs4all:Argument', 'X needs numbers in column %s', key{1}); end
+        end
+        block = block{:,:};
+    end
+    matrices{i} = nirs4all.internal.matrix(block, 'X');
     described{i} = source;
 end
 end

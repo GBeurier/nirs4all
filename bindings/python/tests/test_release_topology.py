@@ -374,9 +374,9 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertTrue(tsconfig["compilerOptions"]["strict"])
         consumer = (ROOT / "bindings/wasm/tests/types/consumer.ts").read_text()
         self.assertIn("from 'nirs4all'", consumer)
-        self.assertIn("produceN4aNative", consumer)
-        self.assertIn("predictN4aNative", consumer)
-        self.assertIn("retrainN4aNative", consumer)
+        self.assertIn("produce_n4a_native", consumer)
+        self.assertIn("predict_n4a_native", consumer)
+        self.assertIn("retrain_n4a_native", consumer)
         self.assertNotIn("runPortablePipeline", consumer)
         self.assertNotIn("predictPortablePipeline", consumer)
 

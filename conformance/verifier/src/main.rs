@@ -1061,6 +1061,11 @@ fn check_conformal(fit: &Value, anchor: &Value, scenario: &Value, scenario_path:
 /// the data file: one score for each unit, the rank of each group, then the cells or the
 /// class sets of the new rows and the share of new units that are covered.
 fn check_conformal_rows(observation: &Value, recipe: &Value, data: &Value, spec: &Value, checks: &mut Checks) {
+    if let Some(want) = spec.get("metrics") {
+        let found = &observation["replay"];
+        push(checks, "conformal_rows.metrics", close(found, want, 0.0), format!("expected {want}, got {found}"));
+        return;
+    }
     let classes = strings(&recipe["classes"]);
     let policies = strings(&recipe["group_by"]);
     let units = |rows: &Value| strings(if recipe["unit"].is_string() { &rows["unit_ids"] } else { &rows["sample_ids"] });
@@ -1461,6 +1466,39 @@ fn check_columns(fit: &Value, spec: &Value, checks: &mut Checks) {
 /// Judge an executed run.
 fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks: &mut Checks) {
     let expect = &scenario["expect"];
+    if let Some(batch) = expect.get("batch") {
+        let runs = observation["fit"]["runs"].as_array().map_or(&[][..], Vec::as_slice);
+        let facts = |run: &Value| run["results"]["manifest"]["run"]["pipeline"].clone();
+        let names = Value::Array(runs.iter().map(facts).collect());
+        push(checks, "batch.pipelines", names == batch["pipelines"], names.to_string());
+        let replay = &observation["replay"];
+        if let Some(count) = batch.get("models") {
+            let keys = replay["keys"].as_array().map_or(&[][..], Vec::as_slice);
+            let all = runs.iter().all(|run| keys.contains(&run["results"]["manifest"]["run_id"]));
+            push(checks, "batch.models", json!(keys.len()) == *count && all, format!("{keys:?}"));
+            push(checks, "batch.validation_only", replay["test_missing"] == true && close(&replay["cv"], &batch["cv_score"], 1e-12), replay["cv"].to_string());
+        }
+        if let Some(step) = batch["diagram"].as_str() {
+            push(checks, "batch.diagram", replay["diagram"].to_string().contains(step), step);
+        }
+        for (index, run) in runs.iter().enumerate() {
+            if let Some(count) = batch.get("trials") {
+                let searches = &run["results"]["manifest"]["run"]["searches"];
+                let trials = searches[0]["trials"].as_array().map_or(&[][..], Vec::as_slice);
+                let one = searches.as_array().is_some_and(|items| items.len() == 1);
+                let scored = trials.iter().all(|trial| trial["score"].is_number());
+                push(checks, &format!("batch.{index}.trials"), one && scored && json!(trials.len()) == *count, format!("{} trials", trials.len()));
+            }
+            if batch["refit"] == false {
+                let status = &run["training_outcome"]["refit"]["status"];
+                push(checks, &format!("batch.{index}.refit"), status == "skipped", status.to_string());
+            }
+            if batch["charts"] == false {
+                push(checks, &format!("batch.{index}.charts"), run["charts"].is_null(), "no chart requested");
+            }
+        }
+        return;
+    }
     if let Some(names) = expect.get("prediction_names") {
         let runs = observation["fit"]["runs"].as_array().cloned().unwrap_or_default();
         push(checks, "batch.count", json!(runs.len()) == scenario["recipe"]["datasets"], format!("{}", runs.len()));
@@ -1468,6 +1506,22 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
             let blocks = run["blocks"].as_array().into_iter().flatten();
             let found: Vec<_> = blocks.map(|block| &block["prediction_names"]).collect();
             push(checks, &format!("batch.{index}.names"), !found.is_empty() && found.iter().all(|given| *given == names), format!("{found:?}"));
+        }
+        return;
+    }
+    if scenario["route"] == "dataset-records" {
+        for (name, case) in scenario["recipe"]["cases"].as_object().unwrap() {
+            let record = &observation["fit"][name];
+            if let Some(scores) = expect.get("scores") {
+                let found = &observation["replay"][name];
+                push(checks, &format!("dataset.{name}.scores"), close(found, scores, expect["cross_host"]["numeric_atol"].as_f64().unwrap()), found.to_string());
+            }
+            if let Some(reason) = case.get("refusal") {
+                push(checks, &format!("dataset.{name}.refusal"), record["refusal"] == *reason, record["refusal"].to_string());
+            } else {
+                let schema = format!("nirs4all.dataset.v{}", case["version"].as_u64().unwrap_or(1));
+                push(checks, &format!("dataset.{name}"), record["schema"] == schema, record["schema"].to_string());
+            }
         }
         return;
     }
@@ -1546,6 +1600,17 @@ fn projection(scenario: &Value, observation: &Value) -> Map<String, Value> {
     let mut out = Map::new();
     let fields = scenario["expect"]["cross_host"]["fields"].as_array().cloned().unwrap_or_default();
     match scenario["route"].as_str() {
+        Some("native") if scenario["expect"].get("batch").is_some() => {
+            for (index, run) in observation["fit"]["runs"].as_array().into_iter().flatten().enumerate() {
+                let facts = &run["results"]["manifest"]["run"];
+                let trials = facts["searches"][0]["trials"].as_array().into_iter().flatten();
+                let scores: Vec<_> = trials.map(|trial| [&trial["params"], &trial["score"]]).collect();
+                out.insert(format!("run.{index}"), json!({
+                    "dataset": facts["dataset"], "pipeline": facts["pipeline"], "trials": scores,
+                    "oof_averages": training_outcome(run)["oof_averages"],
+                }));
+            }
+        }
         Some("portable") => {
             let fit = &observation["fit"];
             out.insert("variants".into(), fit["variants"].clone());
@@ -1565,7 +1630,7 @@ fn projection(scenario: &Value, observation: &Value) -> Map<String, Value> {
                 out.insert(field.into(), data[field].clone());
             }
         }
-        Some("fold-cv") | Some("host") | Some("conformal-rows") | Some("native-robustness") => {
+        Some("dataset-records") | Some("fold-cv") | Some("host") | Some("conformal-rows") | Some("native-robustness") => {
             out.insert("fit".into(), observation["fit"].clone());
             out.insert("replay".into(), observation["replay"].clone());
         }

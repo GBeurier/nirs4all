@@ -1035,7 +1035,8 @@ pub(crate) fn check_json_keys(input: &str) -> Result<(), String> {
         })
 }
 
-pub(crate) fn decode_definition(input: &str) -> Result<Value, String> {
+/// The source of a recipe, before a run resolves its operators.
+pub fn decode_definition(input: &str) -> Result<Value, String> {
     match serde_json::from_str(input) {
         Ok(value) => {
             check_json_keys(input)?;

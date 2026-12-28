@@ -57,34 +57,25 @@ impl Experiment {
     fn summary<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         Ok(pythonize(py, &self.0.summary())?)
     }
-    fn compare<'py>(
+    fn projection<'py>(
         &self,
         py: Python<'py>,
-        variant: Option<&str>,
-        partition: Option<&str>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        Ok(pythonize(
-            py,
-            &self
-                .0
-                .scores(variant, partition)
-                .map_err(PyKeyError::new_err)?,
-        )?)
-    }
-    fn predictions<'py>(
-        &self,
-        py: Python<'py>,
+        kind: &str,
         arrays: bool,
         variant: Option<&str>,
         partition: Option<&str>,
         fold: Option<&str>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        Ok(pythonize(
-            py,
-            &self
-                .0
-                .rows(variant, partition, fold, arrays)
-                .map_err(PyKeyError::new_err)?,
-        )?)
+        let rows = self
+            .0
+            .projection(kind, variant, partition, fold, arrays)
+            .map_err(|error| {
+                if error.starts_with("unknown variant_id") {
+                    PyKeyError::new_err(error)
+                } else {
+                    PyValueError::new_err(error)
+                }
+            })?;
+        Ok(pythonize(py, &rows)?)
     }
 }

@@ -585,7 +585,8 @@ fn predictor_package(
 /// every source.
 ///
 /// `pipelines` and `datasets` in place of `pipeline` and `dataset` run each recipe on each
-/// dataset, see [`crate::runs`].
+/// dataset, see [`crate::runs`]. With `datasets`, `pipeline` can be a recipe or a list of
+/// recipes. It gives the record of one run when there is only one pair.
 ///
 /// `n_jobs` is the number of workers of the cross-validation, and `checkpoint` the file that
 /// keeps its finished folds: a run that stopped goes on from there. `workspace` is the folder
@@ -596,6 +597,15 @@ pub fn run(
     library: &Path,
     run_id: &str,
 ) -> Result<Value, RunError> {
+    if record.get("retrain_of").is_some() {
+        let mut request = record.clone();
+        let model = request
+            .as_object_mut()
+            .unwrap()
+            .remove("retrain_of")
+            .unwrap();
+        return rerun(request, model, source_id, library, run_id);
+    }
     with_options(record, || run_record(record, source_id, library, run_id))
 }
 
@@ -605,7 +615,7 @@ fn run_record(
     library: &Path,
     run_id: &str,
 ) -> Result<Value, RunError> {
-    if record.get("pipelines").is_some() {
+    if record.get("pipelines").is_some() || record.get("datasets").is_some() {
         return crate::runs::run_pairs(record, source_id, library, run_id);
     }
     let dsl = record.get("stack").is_none() && !is_native(&record["pipeline"]);
@@ -720,23 +730,20 @@ pub fn retrain(mut request: Value, library: &Path, run_id: &str) -> Result<Value
     if !matches!(mode, RetrainMode::Full) {
         return Err("retrain fits every step again; a transfer needs a .n4a file".into());
     }
-    let config = &model["config"];
     let multimodal = model["schema"] == "nirs4all.native-multimodal.v1";
     for name in fields.keys() {
         match name.as_str() {
             "dataset" => (),
             "operands" | "random_state" | "folds" | "repetition" | "aggregate" | "row_numbers"
-                if !multimodal =>
-            {
-                ()
-            }
-            _ => return Err(format!("retrain does not take `{name}`").into()),
+                if !multimodal => {}
+            _ => return Err(format!("retrain does not take `{name}`")),
         }
     }
     if multimodal {
         #[cfg(not(target_arch = "wasm32"))]
         {
             crate::multimodal_workflow::validate_multimodal(&model)?;
+            let config = &model["config"];
             request["pipeline"] = config["pipeline"].clone();
             request["source_policies"] = config["source_policies"].clone();
             return crate::multimodal_workflow::run_multimodal(&request, library, run_id);
@@ -744,22 +751,38 @@ pub fn retrain(mut request: Value, library: &Path, run_id: &str) -> Result<Value
         #[cfg(target_arch = "wasm32")]
         return Err("a page does not run native-multimodal-retrain".into());
     }
+    rerun(request, model, "", library, run_id).map_err(String::from)
+}
+
+fn rerun(
+    mut request: Value,
+    model: Value,
+    source_id: &str,
+    library: &Path,
+    run_id: &str,
+) -> Result<Value, RunError> {
     validate_pipeline(&model)?;
+    let config = &model["config"];
     let key = if config.get("stack").is_some() {
         "stack"
     } else {
         "pipeline"
     };
     request[key] = config[key].clone();
-    let source = config["source_id"]
-        .as_str()
-        .ok_or("Invalid native source ID")?
-        .to_owned();
-    let lists_steps = key == "pipeline" && !is_native(&config[key]);
-    if lists_steps || crate::read_run::inner_output(&model).is_some() {
+    let source = if source_id.is_empty() {
+        config["source_id"]
+            .as_str()
+            .ok_or("Invalid native source ID")?
+    } else {
+        source_id
+    };
+    let source = source.to_owned();
+    if key == "pipeline" && !is_native(&config[key])
+        || crate::read_run::inner_output(&model).is_some()
+    {
         request["retrain_of"] = model;
     }
-    crate::pipeline_workflow::run(&request, &source, library, run_id).map_err(String::from)
+    with_options(&request, || run_record(&request, &source, library, run_id))
 }
 
 /// Execute an IO dataset and a catalog recipe, preserving the typed
@@ -1028,6 +1051,9 @@ pub fn predict_pipeline_matrix(
     library: &Path,
     run_id: &str,
 ) -> Result<Value, String> {
+    if record.get("mask").is_some() {
+        return pipeline_explain::predict_masks(record, x, library, run_id);
+    }
     let rows = read_rows(record, "predict", &[], Some(x))?;
     answer_rows(record, rows, library, run_id)
 }
@@ -1040,6 +1066,14 @@ fn runtime_for_series(record: &Value, library: &Path) -> Result<(), String> {
         crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+pub(crate) fn invalid_rows(record: &Value, message: &str) -> String {
+    if record.get("dataset").is_some() && record.get("sample_ids").is_some() {
+        "give the names of the rows in `data` or in `sample_ids`, not in both".into()
+    } else {
+        message.into()
+    }
 }
 
 /// The rows that a request of `command` gives to its model, beside its `optional` keys.
@@ -1059,9 +1093,9 @@ fn read_rows(
         known[..2].iter().any(|name| !fields.contains_key(*name))
             || !fields.keys().all(|name| is_known(name))
     }) {
-        return Err(format!(
+        return Err(invalid_rows(record, &format!(
             "{command} requires model and dataset, or model and x, and then accepts sample_ids and metadata"
-        ));
+        )));
     }
     let config = &record["model"]["config"];
     let template = &record["model"]["package"]["template"];

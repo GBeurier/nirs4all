@@ -21,7 +21,7 @@ use serde_json::{json, Map};
 
 use super::dsl_aggregation::Aggregate;
 use super::dsl_columns::{self, ColumnRules, RecipeColumns};
-use super::dsl_cut_target::{Cut, CUT_POINTS};
+use super::dsl_cut_target::{Cut, CUT_POINTS, CUT_TARGETS};
 use super::dsl_metadata_filter::{excluded_rows, REASON};
 use super::dsl_repetitions::{applied_step, one_row_per_sample};
 use super::dsl_roles::place_operators;
@@ -1329,6 +1329,7 @@ fn fit_dsl_fields(
     let mut dsl = Value::Null;
     let (mut repetitions, mut unplaced) = (None, UnplacedRows::default());
     let (mut excluded, mut cut_points) = (BTreeMap::new(), None);
+    let mut cut_names = Value::Null;
     let mut drawn_rows = None;
     let mut unread_groups = BTreeMap::new();
     // DAG-ML gives the order, and each rule reads the dataset that the one before leaves.
@@ -1488,7 +1489,10 @@ fn fit_dsl_fields(
                 };
                 let once = input.aggregate.is_none();
                 let (points, told) = cut.points(record, &unplaced.training, once)?;
-                nirs4all_io_core::training_record::cut_targets(record, &points)?;
+                nirs4all_io_core::training_record::cut_targets(record, &points, &[])?;
+                if points.len() > 1 {
+                    cut_names = record["dataset"]["target_names"].clone();
+                }
                 cut_points = Some(points);
                 notices.extend(told);
                 applied_steps.push(step.clone());
@@ -1743,6 +1747,9 @@ fn fit_dsl_fields(
     }
     if let Some(points) = cut_points {
         metadata.insert(CUT_POINTS.into(), json!(points));
+        if cut_names.is_array() {
+            metadata.insert(CUT_TARGETS.into(), cut_names);
+        }
     }
     if !excluded.is_empty() {
         metadata.insert(EXCLUDED_ROWS.into(), json!(excluded));
@@ -2101,4 +2108,4 @@ fn check_terminal_role(request: &TrainingRequest, chosen: RecipeTask) -> Result<
 
 #[cfg(test)]
 #[path = "dsl_pipeline_tests.rs"]
-mod tests;
+pub(crate) mod tests;

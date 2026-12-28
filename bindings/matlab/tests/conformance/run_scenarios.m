@@ -172,15 +172,77 @@ list = {}; keys = {'unit_ids', 'unit_ids'; 'origin_ids', 'origin_ids'; 'groups',
 for i = 1:size(keys, 1), if isfield(part, keys{i, 1}), list = [list {keys{i, 2}, part.(keys{i, 1})}]; end, end %#ok<AGROW>
 end
 
-% Classes are lists of one name in the file, and a column of names in Octave.
 function values = truth(part)
-values = part.truth; if iscell(values), values = cellfun(@(row) row{1}, values(:), 'UniformOutput', false); end
+values = part.truth;
+if iscell(values), values = reshape([values{:}], [], numel(values)).'; end
+end
+
+function values = count_calls(X, info)
+global nirs4all_calls nirs4all_reverse;
+nirs4all_calls = nirs4all_calls + 1;
+values = repmat(nirs4all_calls, size(X, 1), 1);
+if nirs4all_reverse, values = struct('values', values, 'sample_ids', {info.sample_ids(end:-1:1)}); end
 end
 
 function [fit, replay, retrain, dataset] = observe(plan, plan_text, work)
 replay = 'null'; retrain = 'null'; dataset = ''; recipe = member(plan_text, 'recipe');
 if strcmp(plan.route, 'archive'), fit = saved_file(plan, work); return; end
 if any(strcmp(plan.route, {'host', 'fold-cv'})), [fit, replay] = user_run(plan, recipe, work); return; end
+if strcmp(plan.route, 'dataset-records')
+    records = {}; scores = {};
+    for key = fieldnames(plan.recipe.cases).'
+        entry = plan.recipe.cases.(key{1}); args = {};
+        if isfield(entry, 'options'), args = [fieldnames(entry.options) struct2cell(entry.options)].'; end
+        X = plan.recipe.x; y = plan.recipe.y;
+        if isfield(entry, 'targets'), y = entry.targets; end
+        if isfield(entry, 'typed'), X = int32(X); end
+        if isfield(entry, 'integer64')
+            ids = entry.options.sample_ids;
+            numbers = zeros(1, numel(ids), 'int64');
+            for i = 1:numel(ids)
+                for digit = ids{i}, numbers(i) = 10 * numbers(i) + int64(digit - '0'); end
+            end
+            args{2} = numbers;
+        end
+        if isfield(entry, 'columns')
+            if exist('array2table', 'file')
+                X = array2table(X, 'VariableNames', arrayfun(@num2str, entry.columns, 'UniformOutput', false));
+            else
+                args = {'wavelengths', entry.columns};
+            end
+        end
+        try
+            table = nirs4all.dataset(X, y, args{:});
+        catch err
+            records = [records {key{1}, object('refusal', jsonencode(err.message))}];
+            continue
+        end
+        if isfield(entry, 'metadata'), table = nirs4all.add_metadata(table, entry.metadata); end
+        if isfield(entry, 'declare'), table = nirs4all.declare(table, entry.declare); end
+        if isfield(entry, 'append')
+            more = plan.recipe.append;
+            table = nirs4all.add_samples(table, more.x, struct('partition','test'), 'feature_names', more.feature_names);
+            table = nirs4all.add_targets(table, struct('b',more.b,'a',more.a));
+        end
+        records = [records {key{1}, nirs4all.internal.datasetText(table)}];
+        if asks(plan, 'run')
+            rows = nirs4all.dataset(plan.recipe.train.x, plan.recipe.train.y);
+            quiet = {'save_artifacts',false,'save_charts',false};
+            run = nirs4all.run(member(recipe,'pipeline'),rows,'test_data',table,quiet{:});
+            tuning = plan.recipe.tuning; tuning.score_data = table;
+            tuning.space = containers.Map({'model.alpha'}, {{tuning.space.model_alpha}});
+            search = nirs4all.run(plan.recipe.pipeline(2),rows,'tuning',tuning,quiet{:});
+            best = nirs4all.results(run,'best');
+            cal = nirs4all.calibrate(run,table,'coverages',.5);
+            groups = fieldnames(cal.calibrators);
+            report = nirs4all.robustness(run,table);
+            values = [best.final.test_score, search.run.searches.trials.score, cal.calibrators.(groups{1}).radii.value, report.reference.metrics.metrics.rmse];
+            scores = [scores {key{1},jsonencode(values)}];
+        end
+    end
+    if asks(plan, 'run'), replay = object(scores{:}); end
+    fit = object(records{:}); return
+end
 if strcmp(plan.route, 'columns'), fit = owner(nirs4all.pipeline_columns(member(recipe, 'pipeline'), jsondecode(member(recipe, 'columns')))); return; end
 data = read(plan.data);
 if strcmp(plan.route, 'workspace-record')
@@ -199,10 +261,16 @@ if strcmp(plan.route, 'dataset') % A file of a user: the recipe holds the option
     fit = object('dataset', table.record, 'warnings', nirs4all.internal.list(strtrim(strsplit(said, 'warning: ')(2:end)))); return
 end
 if strcmp(plan.route, 'native-robustness')
-    model = nirs4all.run(member(recipe, 'pipeline'), data, 'save_artifacts', false, 'save_charts', false);
+    if asks(plan, 'callback')
+        global nirs4all_calls nirs4all_reverse;
+        nirs4all_calls = 0; nirs4all_reverse = asks(plan, 'reversed'); model = @count_calls;
+    else
+        model = nirs4all.run(member(recipe, 'pipeline'), data, 'save_artifacts', false, 'save_charts', false);
+    end
+    seed = 0; if given(plan.recipe, 'random_state'), seed = plan.recipe.random_state; end
     held = []; if given(plan, 'calibration'), held = struct('data', read(plan.calibration), 'coverages', plan.recipe.coverages); end
     fit = owner(nirs4all.robustness(model, read(plan.query_record), member(recipe, 'scenarios'), ...
-        'mode', plan.recipe.mode, 'slice_by', plan.recipe.slice_by, 'calibration', held)); return
+        'mode', plan.recipe.mode, 'slice_by', plan.recipe.slice_by, 'calibration', held, 'random_state', seed)); return
 end
 if strcmp(plan.route, 'conformal-rows')
     source = json(plan.data); o = jsondecode(recipe); options = named(source.calibration);
@@ -213,6 +281,14 @@ if strcmp(plan.route, 'conformal-rows')
     if isfield(o, 'training_ids'), options = [options {'training_ids', cells(o.training_ids)}]; end
     if isfield(o, 'training_unit_ids'), options = [options {'training_unit_ids', cells(o.training_unit_ids)}]; end
     calibration = nirs4all.calibrate_predictions(truth(source.calibration), source.calibration.predictions, source.calibration.sample_ids, options{:});
+    if asks(plan, 'conformal_metrics')
+        q = source.query; options = named(q);
+        found = nirs4all.predict_calibrated(calibration, q.predictions, 'sample_ids', q.sample_ids, options{:});
+        metrics = nirs4all.conformal_metrics(found, truth(q));
+        open = arrayfun(@(band) sum(band.lower == -Inf & band.upper == Inf), found.intervals);
+        fit = owner(calibration); replay = object('unit_coverage', nirs4all.internal.list(cellfun(@(m) m.unit_coverage, metrics)), ...
+            'unbounded', jsonencode(sum(open))); return
+    end
     options = named(source.query); if isfield(source.query, 'truth'), options = [options {'y_true', truth(source.query)}]; end
     fit = owner(calibration); replay = owner(nirs4all.apply_calibration(calibration, source.query.predictions, source.query.sample_ids, options{:}));
     return
@@ -239,10 +315,27 @@ if strcmp(plan.route, 'native-conformal')
     end
     fit = object(fit{:}); return
 end
+if asks(plan, 'stale')
+    opened = nirs4all.create_workspace(fullfile(work, 'octave.workspace'));
+    nirs4all.workspace(opened.path, 'save_recipe', 'recipe_id', 'a', 'pipeline', recipe);
+    nirs4all.workspace(opened, 'remove_recipe', 'recipe_id', 'a');
+end
 if given(plan.recipe, 'datasets')
     items = repmat({nirs4all.dataset(data)}, 1, plan.recipe.datasets);
     options = option_pairs(member(recipe, 'run'));
-    fit = owner(nirs4all.run(member(recipe, 'pipeline'), items, 'save_artifacts', false, options{:})); return
+    runs = nirs4all.run(member(recipe, 'pipeline'), items, 'save_artifacts', false, options{:});
+    if asks(plan, 'models')
+        best = nirs4all.results(runs, 'best'); models = nirs4all.results(runs, 'models');
+        keys = cellfun(@(row) row.model_key, models, 'UniformOutput', false);
+        diagram = nirs4all.chart('pipeline_diagram', 'result', runs, 'dataset', plan.recipe.chart_dataset);
+        replay = object('keys', jsonencode(keys), 'test_missing', jsonencode(isempty(best.final.test_score)), ...
+                        'cv', jsonencode(best.cv.rank_score), 'diagram', owner(diagram));
+    end
+    if asks(plan, 'winner')
+        saved = nirs4all.export(runs, fullfile(work, 'octave.winner.json'));
+        fit = object('runs', ['[' owner(nirs4all.load_model(saved)) ']']);
+    else, fit = owner(runs); end
+    return
 end
 if strcmp(plan.route, 'native-multimodal')
     model = nirs4all.run_multimodal(data, member(recipe, 'pipeline'), jsondecode(member(recipe, 'source_policies'))); more = {};
@@ -259,6 +352,17 @@ else
     error('unknown route %s', plan.route);
 end
 fit = owner(model);
+if asks(plan, 'second_names'), nirs4all.transform(model, data, '', 'sample_ids', {'extra'}); end
+if asks(plan, 'replacement'), nirs4all.retrain(model, data, 'new_model', plan.recipe.dsl(1)); end
+if asks(plan, 'experiment')
+    saved = nirs4all.save_experiment(model, fullfile(work, 'octave.experiment'));
+    model = nirs4all.load_model(saved.path);
+end
+if asks(plan, 'renamed')
+    path = fullfile(work, 'octave.model.json');
+    movefile(nirs4all.export(model, fullfile(work, 'octave.model.n4a')), path);
+    model = nirs4all.load_model(path);
+end
 if asks(plan, 'extra_field')
     request = object('model', fit, 'dataset', data.record, 'extra', 'true');
     nirs4all.command('retrain', struct('methods_library', methods_library(), 'run_id', 'run:again'), request);

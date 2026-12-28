@@ -29,11 +29,6 @@ export async function recipeText(recipe) {
 }
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const isStep = (value) => isObject(value) && ('class' in value || 'method_id' in value || typeof value.methodId === 'string');
-
-/** Whether an item of a list is a recipe, and not a step. */
-export const isRecipe = (value) => !isStep(value) && (typeof value === 'string' || Array.isArray(value)
-  || isObject(value) && ['pipeline', 'steps', 'schema', 'dsl', 'candidates', 'bases'].some((name) => name in value));
 
 const expand = async (recipe, whole, options) => {
   const { random_state, sample, start = 0, stop, changes = false } = check_options(options, ['random_state', 'sample', 'start', 'stop', ...(whole ? ['changes'] : [])]);

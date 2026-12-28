@@ -1,6 +1,4 @@
 //! Recipe execution, Methods procedures and operator descriptions.
-use std::collections::BTreeMap;
-
 use dag_ml_core::{DagMlError as CoreDagMlError, SampleId};
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedBytes;
@@ -34,30 +32,6 @@ fn serialize_json<T: Serialize>(value: &T) -> PyResult<String> {
     serde_json::to_string(value).map_err(py_serde_error)
 }
 
-#[pyfunction]
-pub fn methods_pls_role_pipeline_contract_json(params_json: &str) -> PyResult<String> {
-    dag_ml_core::canonical::parse_typed_json(params_json)
-        .map_err(|e| py_core_error(dag_ml_core::DagMlError::RuntimeValidation(e.to_string())))?;
-    let params: BTreeMap<String, Value> =
-        serde_json::from_str(params_json).map_err(|e| py_core_error(e.into()))?;
-    let contract =
-        nirs4all::methods::methods_pls_role_pipeline_contract(&params).map_err(py_core_error)?;
-    serde_json::to_string(&contract).map_err(|e| py_core_error(e.into()))
-}
-
-#[pyfunction]
-pub fn inspect_methods_role_pipeline_params_json(
-    payload_bytes: Vec<u8>,
-    methods_library_path: &str,
-) -> PyResult<String> {
-    let runtime =
-        runtime_from_source(std::path::Path::new(methods_library_path)).map_err(py_core_error)?;
-    let inspected =
-        nirs4all::methods::inspect_methods_role_pipeline_params(&payload_bytes, &runtime)
-            .map_err(py_core_error)?;
-    serde_json::to_string(&inspected).map_err(|e| py_core_error(e.into()))
-}
-
 /// Write each matrix of the caller where the request names it.
 fn fill_matrices(
     py: Python<'_>,
@@ -65,12 +39,12 @@ fn fill_matrices(
     matrices: &[pyo3::buffer::PyBuffer<f64>],
 ) -> PyResult<()> {
     let invalid = pyo3::exceptions::PyValueError::new_err::<&str>;
-    let datasets = request
-        .get_mut("datasets")
-        .and_then(serde_json::Value::as_array_mut)
-        .into_iter()
-        .flatten();
-    let records = datasets.filter_map(serde_json::Value::as_object_mut);
+    if let Some(items) = request.get_mut("datasets").and_then(Value::as_array_mut) {
+        for item in items {
+            fill_matrices(py, item, matrices)?;
+        }
+    }
+    let records = request.as_object_mut().into_iter();
     let records = records.flat_map(|item| item.iter_mut());
     let records = records.filter(|(name, _)| {
         ["dataset", "score_data", "calibration_data", "test_data"].contains(&name.as_str())
@@ -106,6 +80,21 @@ fn fill_matrices(
         source["array"]["values"] = (0..rows).map(row).collect();
     }
     Ok(())
+}
+
+/// Reading a recipe for a run must leave the choice of the Methods library to the run.
+#[pyfunction]
+fn recipe_source<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>> {
+    let source = nirs4all::portable_execution::decode_definition(text)
+        .map_err(pyo3::exceptions::PyValueError::new_err)?;
+    Ok(pythonize::pythonize(py, &source)?)
+}
+
+/// A list of steps or of recipes. Only the keys of Python objects are needed.
+#[pyfunction]
+fn is_recipe_list(items: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let items: Vec<Value> = pythonize::depythonize(items)?;
+    Ok(nirs4all::runs::is_recipe_list(&items))
 }
 
 /// Execute the public IO-backed workflow without a CLI. `hosts` run the operators that
@@ -331,13 +320,6 @@ fn generated_sample_ids_json(node_id: &str, parents: &str, mixing: &str) -> PyRe
     )
 }
 
-#[pyfunction]
-fn n4m_host_controller_specs_json(manifest_json: &str) -> PyResult<String> {
-    let specs =
-        nirs4all::methods::n4m_host_controller_specs(manifest_json).map_err(py_core_error)?;
-    serde_json::to_string(&specs).map_err(py_serde_error)
-}
-
 /// `n4m:<method_id>` references of the X-only generic procedures of an n4m
 /// method manifest, for a controller manifest's `terminal_procedures`.
 #[pyfunction]
@@ -406,6 +388,8 @@ fn py_core_error(error: CoreDagMlError) -> PyErr {
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(run_numerical_procedure_json, module)?)?;
+    module.add_function(wrap_pyfunction!(recipe_source, module)?)?;
+    module.add_function(wrap_pyfunction!(is_recipe_list, module)?)?;
     module.add_function(wrap_pyfunction!(run_pipeline_json, module)?)?;
     module.add_function(wrap_pyfunction!(dataset_operands, module)?)?;
     module.add_class::<ResultsReader>()?;
@@ -416,15 +400,6 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(transform_pipeline_json, module)?)?;
     module.add_function(wrap_pyfunction!(run_procedure_json, module)?)?;
     module.add_function(wrap_pyfunction!(generated_sample_ids_json, module)?)?;
-    module.add_function(wrap_pyfunction!(
-        methods_pls_role_pipeline_contract_json,
-        module
-    )?)?;
-    module.add_function(wrap_pyfunction!(
-        inspect_methods_role_pipeline_params_json,
-        module
-    )?)?;
-    module.add_function(wrap_pyfunction!(n4m_host_controller_specs_json, module)?)?;
     module.add_function(wrap_pyfunction!(n4m_terminal_procedure_refs_json, module)?)?;
     module.add_function(wrap_pyfunction!(
         n4m_terminal_procedure_role_refs_json,

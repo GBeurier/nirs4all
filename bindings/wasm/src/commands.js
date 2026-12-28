@@ -22,11 +22,10 @@ export async function chart(name, { result, dataset, file, format, ...rest } = {
   if (onPage() && (rest.renderer !== undefined || format && name.renderer))
     throw new TypeError("A page cannot start a chart renderer: use Node.js, or pass the description to your function in the page");
   if (typeof rest.renderer === 'function') throw new TypeError("Name an exported renderer, as javascript:./draw.js#bars, in Node.js");
-  const isName = typeof dataset === 'string' && isPath(dataset) && (onPage() || !(await import('node:fs')).existsSync(dataset));
   const request = typeof name !== 'string' ? textOf(rest.renderer === undefined ? name : { ...name, renderer: rest.renderer }) : {
-    chart: optional(name), options: exactJson(isName ? { ...rest, dataset } : rest, true),
+    chart: optional(name), options: exactJson(rest, true),
     result: result && (isPath(result) || !(result instanceof Model) && result.kind === undefined ? (await asModel(result)).text : native_json(result)),
-    dataset: dataset === undefined || isName ? undefined : await datasetText(dataset),
+    dataset: dataset === undefined || isPath(dataset) ? optional(dataset) : await datasetText(dataset),
   };
   if (format) return (await ask('chart', request, { flags: { format } })).text;
   if (!file) return call('chart', request);

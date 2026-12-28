@@ -22,7 +22,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering",
 ]
-dependencies = ["PyYAML>=6"]
+dependencies = []
 
 [project.optional-dependencies]
 onnx = ["numpy>=1.24", "onnxruntime>=1.23.2,<1.24"]

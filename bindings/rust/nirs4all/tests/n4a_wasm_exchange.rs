@@ -337,7 +337,7 @@ fn wasm_case<'a>(result: &'a Value, name: &str) -> &'a Value {
 
 fn wasm_rows(result: &Value, name: &str) -> (Rows, Value) {
     let case = wasm_case(result, name);
-    let ids: Vec<String> = serde_json::from_value(case["sampleIds"].clone()).unwrap();
+    let ids: Vec<String> = serde_json::from_value(case["sample_ids"].clone()).unwrap();
     (rows_of(&case["replay"], ids), case["receipt"].clone())
 }
 
@@ -366,7 +366,7 @@ fn assert_engines_agree(
         q,
         &fixture.dir,
         &format!("predict-{label}"),
-        json!({"command":"predict","archive":path(fixture,archive),"sourceId":SOURCE,"cases":prediction_cases(fixture, true)}),
+        json!({"command":"predict","archive":path(fixture,archive),"source_id":SOURCE,"cases":prediction_cases(fixture, true)}),
     );
     // The predict plan has no target accessor.
     for member in result["planMembers"].as_array().unwrap() {
@@ -504,11 +504,11 @@ fn wasm_produced(q: &Qualification, fixture: &Fixture) -> &'static (Value, Owned
             &fixture.dir,
             "produce",
             json!({"command":"produce","record":path(fixture,"train.json"),"recipe":path(fixture,"recipe.json"),
-                "sourceId":SOURCE,"runId":RUN_ID,"containerId":CONTAINER_ID,"archiveOut":path(fixture,"wasm.n4a")}),
+                "source_id":SOURCE,"run_id":RUN_ID,"container_id":CONTAINER_ID,"archiveOut":path(fixture,"wasm.n4a")}),
         );
         let container = open(std::fs::read(fixture.dir.join("wasm.n4a")).unwrap());
         assert_eq!(result["containerSha256"], result["inspectedContainerSha256"]);
-        assert_eq!(result["sourceId"], SOURCE);
+        assert_eq!(result["source_id"], SOURCE);
         (result, container)
     })
 }
@@ -625,7 +625,7 @@ fn mixed_partition_record_trains_on_train_rows_and_replays_heldout() {
         &fixture.dir,
         "produce-mixed",
         json!({"command":"produce","record":path(fixture,"mixed.json"),"recipe":path(fixture,"recipe.json"),
-            "sourceId":SOURCE,"runId":RUN_ID,"containerId":CONTAINER_ID,"archiveOut":path(fixture,"mixed-wasm.n4a")}),
+            "source_id":SOURCE,"run_id":RUN_ID,"container_id":CONTAINER_ID,"archiveOut":path(fixture,"mixed-wasm.n4a")}),
     );
     let wasm_container = open(std::fs::read(fixture.dir.join("mixed-wasm.n4a")).unwrap());
     assert_eq!(
@@ -664,7 +664,7 @@ fn mixed_partition_record_trains_on_train_rows_and_replays_heldout() {
             &q,
             &fixture.dir,
             &format!("predict-mixed-{label}"),
-            json!({"command":"predict","archive":path(fixture,archive),"sourceId":SOURCE,"cases":cases.clone()}),
+            json!({"command":"predict","archive":path(fixture,archive),"source_id":SOURCE,"cases":cases.clone()}),
         );
         let mut replays = Vec::new();
         for (name, record) in [("stored_test", None), ("external_test", Some(&bytes[..]))] {
@@ -759,7 +759,7 @@ fn stored_recipe_retrain_works_in_both_directions() {
             &fixture.dir,
             &format!("retrain-wasm-{label}"),
             json!({"command":"retrain","archive":path(fixture,"native.n4a"),"record":path(fixture,record_name),
-                "runId":RUN_ID,"containerId":format!("{CONTAINER_ID}:{label}"),"archiveOut":path(fixture,&out)}),
+                "run_id":RUN_ID,"container_id":format!("{CONTAINER_ID}:{label}"),"archiveOut":path(fixture,&out)}),
         );
         let outcome = &retrained["outcome"];
         assert!(
@@ -863,7 +863,7 @@ fn a_transfer_works_in_both_directions() {
         &fixture.dir,
         "transfer-wasm",
         json!({"command":"retrain","mode":"transfer","archive":path(fixture,"native.n4a"),
-            "record":path(fixture,"train.json"),"runId":RUN_ID,"containerId":CONTAINER_ID,
+            "record":path(fixture,"train.json"),"run_id":RUN_ID,"container_id":CONTAINER_ID,
             "archiveOut":path(fixture,"wasm-transfer.n4a")}),
     );
     assert!(transferred["outcome"].is_null());
@@ -894,7 +894,7 @@ fn a_transfer_works_in_both_directions() {
             &q,
             &fixture.dir,
             &format!("{name}-predict"),
-            json!({"command":"predict","archive":path(fixture,&file),"sourceId":SOURCE,
+            json!({"command":"predict","archive":path(fixture,&file),"source_id":SOURCE,
                 "cases":prediction_cases(fixture,false)}),
         );
         assert_close(
@@ -916,7 +916,7 @@ fn unsupported_profiles_refuse_explicitly() {
         &fixture.dir,
         "boundaries",
         json!({"command":"boundaries","archive":path(fixture,"native.n4a"),"trainRecord":path(fixture,"train.json"),
-            "recipe":path(fixture,"recipe.json"),"externalRecord":path(fixture,"natural.json"),"sourceId":SOURCE}),
+            "recipe":path(fixture,"recipe.json"),"externalRecord":path(fixture,"natural.json"),"source_id":SOURCE}),
     );
     // Since 0.11.0 JavaScript trains on one target of several, as the native hosts do.
     let indexed = &result["nativeTargetIndex"];

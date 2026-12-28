@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -33,7 +34,7 @@ def training_columns(data: Any, trained: NativePipeline | Any) -> list[np.ndarra
         read = {"raw_source_schema": campaign["metadata"].get("raw_source_schema")}
         training: dict[str, Any] = {"model": {"config": trained._record["config"], "package": {"template": {"campaign": {"metadata": read}}}}}
     else:
-        training = {"trained": _sources(trained)}
+        training = {"trained": str(Path(trained).resolve()) if isinstance(trained, (str, Path)) and not str(trained).lstrip().startswith("{") else _sources(trained)}
     try:
         answer = _invoke(None, "training_columns", {"given": _sources(data), **training})
     except RuntimeError as refusal:

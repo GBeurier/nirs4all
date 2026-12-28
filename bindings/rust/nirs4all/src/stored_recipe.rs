@@ -7,7 +7,7 @@ use crate::methods_contracts::{
     NativePipelineStep, METHODS_ESTIMATOR_FIT_INPUTS_PARAM, READ_SOURCES,
 };
 use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
-use crate::pipeline_workflow::dsl_cut_target::CUT_POINTS;
+use crate::pipeline_workflow::dsl_cut_target::{cut_as_learned, CUT_POINTS};
 use crate::pipeline_workflow::dsl_pipeline::LEARNED_TASK;
 use crate::pipeline_workflow::dsl_rows::{unplaced_rows, EXCLUDED_ROWS};
 use crate::pipeline_workflow::dsl_task::write_task;
@@ -16,7 +16,7 @@ use dag_ml_core::{
     BundleDataRequirement, CampaignSpec, DataBinding, DslTrainingRecipe, GraphSpec,
     TrainingDataIdentity, TrainingTask, DSL_TRAINING_RECIPE_METADATA_KEY,
 };
-use nirs4all_io_core::training_record::{cut_targets, is_task_undeclared};
+use nirs4all_io_core::training_record::is_task_undeclared;
 
 /// The DSL recipe in an archive.
 pub(crate) const RECIPE_MEMBER: &str = "recipe.json";
@@ -141,11 +141,7 @@ impl StoredRecipe {
             };
             write_task(&mut record, task, &mut Vec::new()).map_err(refused)?;
         }
-        if let Some(points) = cut {
-            let points: Vec<_> =
-                serde_json::from_value(points.clone()).map_err(FacetRefusal::from)?;
-            cut_targets(&mut record, &points).map_err(refused)?;
-        }
+        cut_as_learned(&mut record, &campaign.metadata).map_err(refused)?;
         Ok(Cow::Owned(record))
     }
 

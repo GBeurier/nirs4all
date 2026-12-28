@@ -46,13 +46,17 @@ class NativeMultimodal:
         self,
         data: Any,
         *,
+        sample_ids: Any = None,
         methods_library_path: str | Path | None = None,
         cli: str | Path | None = None,
     ) -> dict[str, Any]:
+        request = {"model": self._record, "dataset": dataset(data).to_dict()}
+        if sample_ids is not None:
+            request["sample_ids"] = list(sample_ids)
         return _invoke(
             cli or self._cli,
             "predict",
-            {"model": self._record, "dataset": dataset(data).to_dict()},
+            request,
             methods_library=_library(
                 methods_library_path or self._methods_library_path
             ),
@@ -63,7 +67,7 @@ class NativeMultimodal:
         path = Path(path)
         _invoke(
             self._cli,
-            "native-multimodal-export",
+            "export",
             self._record,
             destination=path.resolve(),
         )
@@ -89,7 +93,7 @@ class NativeMultimodal:
             request["random_state"] = random_state
         record = _invoke(
             cli,
-            "native-multimodal-retrain",
+            "retrain",
             request,
             methods_library=library,
             run_id=run_id or "run:multimodal:" + uuid4().hex,

@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ._native_pipeline import _hosts, _invoke
 
+if TYPE_CHECKING:
+    from ._workspace import Workspace
+
 
 def native_workspace(
-    path: str | Path,
+    path: str | Path | Workspace,
     operation: str,
     *,
     read_only: bool = False,
@@ -34,12 +37,18 @@ def native_workspace(
     This records the host's declaration. It does not certify execution.
     The historical reference survives removal of the experiment.
     """
+    from ._workspace import Workspace
+
     if "name" in fields:
         raise ValueError("The operation name is reserved")
     request: dict[str, Any] = {
         "schema": "nirs4all.native-workspace.v1",
         "read_only": read_only,
     }
+    if isinstance(path, Workspace):
+        request.update(path._pin())
+        cli = cli or path._cli
+        path = path.path
     for key in ("expected_revision", "at_revision", "expected_workspace_id"):
         if key in fields:
             request[key] = fields.pop(key)

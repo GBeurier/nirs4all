@@ -4,7 +4,6 @@ function path = export(object, path)
 %   multimodal model has a .json file. PATH is the file: a name without a suffix gets .n4a.
 model = nirs4all.internal.asModel(object);
 if strcmp(model.kind, 'fit'), nirs4all.internal.writeBytes(path, model.archive); return; end
-command = 'export'; if strcmp(model.kind, 'multimodal'), command = 'native-multimodal-export'; end
-made = nirs4all.internal.call(command, struct('destination', nirs4all.internal.fullPath(path)), model.native_json);
+made = nirs4all.internal.call('export', struct('destination', nirs4all.internal.fullPath(path)), model.native_json);
 if isfield(made, 'path'), path = made.path; end
 end

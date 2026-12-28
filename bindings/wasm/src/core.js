@@ -56,7 +56,9 @@ export async function ask(command, request, { archive, matrix, makes, output, fl
     if (follow.task || follow.trials) given.stop = join(folder, 'stop');
     await execute([command, ...Object.entries(given).filter(([, value]) => value !== undefined && value !== '')
       .flatMap(([name, value]) => [`--${name.replaceAll('_', '-')}`, String(value)])], follow, given.stop);
-    return { text: output ? undefined : await readFile(answer, 'utf8'), made: makes && new Uint8Array(await readFile(given.destination)) };
+    const text = output ? undefined : await readFile(answer, 'utf8');
+    const written = makes && (command !== 'retrain' || JSON.parse(text).path);
+    return { text, made: written && new Uint8Array(await readFile(given.destination)) };
   } finally { await rm(folder, { recursive: true, force: true }); }
 }
 

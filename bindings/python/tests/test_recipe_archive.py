@@ -153,8 +153,8 @@ def test_the_archive_names_the_library_and_other_programs_read_it(tmp_path):
 class Library(SklearnHost):
     """The host of another version of scikit-learn."""
 
-    def _describe(self, name):
-        found = super()._describe(name)
+    def _describe(self, name, made=None):
+        found = super()._describe(name, made)
         return found and {**found, "library": "scikit-learn 99.0.0"}
 
 

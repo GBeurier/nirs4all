@@ -60,21 +60,21 @@ class Workspace:
         self.revision: int = receipt["revision"]
         self._catalog = receipt["result"]
         self._cli = cli
-        self._revision_field = "at_revision" if snapshot else "expected_revision"
+        self._snapshot = snapshot
         self._exports: tempfile.TemporaryDirectory[str] | None = None
         self.closed = False
 
-    def _pin(self, *, write: bool = False) -> dict[str, Any]:
+    def _pin(self) -> dict[str, Any]:
         if self.closed:
             raise RuntimeError("workspace is closed")
-        return {"expected_revision" if write else self._revision_field: self.revision, "expected_workspace_id": self.workspace_id}
+        return {"opened_revision": self.revision, "expected_workspace_id": self.workspace_id, "snapshot": self._snapshot}
 
     def _read(self, operation: str, **fields: Any) -> dict[str, Any]:
-        return native_workspace(self.path, operation, read_only=True, cli=self._cli, **self._pin(), **fields)
+        return native_workspace(self, operation, read_only=True, **fields)
 
     def _write(self, operation: str, **fields: Any) -> Any:
         """Change the catalog, then pin the new revision."""
-        receipt = native_workspace(self.path, operation, cli=self._cli, **self._pin(write=True), **fields)
+        receipt = native_workspace(self, operation, **fields)
         view = native_workspace(self.path, "list", read_only=True, cli=self._cli,
                                 expected_workspace_id=self.workspace_id, expected_revision=receipt["revision"])
         self.revision, self._catalog = view["revision"], view["result"]
@@ -116,11 +116,6 @@ class Workspace:
         """The scored rows of these runs, or of every finished run, to rank and filter together."""
         return Predictions(self._read("query", run_id=list(run_ids) or None)["result"], self._cli)
 
-    def import_run(self, experiment: Experiment | str | Path) -> None:
-        """Add a saved run: the folder that `RunResult.save` writes."""
-        source = experiment.path if isinstance(experiment, Experiment) else experiment
-        self._write("import_experiment", artifact=str(Path(source).absolute()))
-
     def export_model(self, run_id: str, destination: str | Path) -> Path:
         """Write the model of a run to a new `.n4a` file."""
         target = _new_path(destination).absolute()
@@ -129,7 +124,7 @@ class Workspace:
 
     def remove_run(self, run_id: str) -> None:
         """Remove a run, finished or failed. `backup` then makes a copy without its files."""
-        self._write("remove_run", run_id=run_id, workspace_id=self.workspace_id)
+        self._write("remove_run", run_id=run_id)
 
     def merge(self, source: Workspace | str | Path) -> dict[str, Any]:
         """Copy what another workspace has and this one does not. The answer counts the
@@ -139,10 +134,8 @@ class Workspace:
 
     def backup(self, destination: str | Path) -> Path:
         """Copy this revision to a new folder, without the files that nothing uses."""
-        pin = self._pin(write=True)
         target = _new_path(destination).absolute()
-        native_workspace(self.path, "backup", destination=str(target), read_only=True, cli=self._cli,
-                         **pin)
+        self._read("backup", destination=str(target))
         return target
 
     def save_recipe(
@@ -192,7 +185,7 @@ class Workspace:
             raise
 
     def _view(self, run_id: str) -> Experiment:
-        return open_workspace_experiment(self.path, run_id, cli=self._cli, **self._pin())
+        return open_workspace_experiment(self, run_id)
 
     def experiment(self, run_id: str) -> Experiment:
         """Open a closed result, retaining a portable model until handle close."""
@@ -225,10 +218,8 @@ class Workspace:
 
     def export(self, destination: str | Path) -> Path:
         """Pack the complete revision, including opaque records and states."""
-        pin = self._pin(write=True)
         target = _new_path(destination)
-        native_workspace(self.path, "pack", destination=str(target), read_only=True, cli=self._cli,
-                         **pin)
+        self._read("pack", destination=str(target))
         return target
 
 

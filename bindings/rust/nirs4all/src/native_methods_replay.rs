@@ -666,6 +666,20 @@ pub fn configure_methods_runtime_for_source(
     })
 }
 
+/// A question about a method comes before a run or after it. It selects the library of
+/// `N4M_LIBRARY_PATH` as the run does, because one process has one image of the library.
+pub(crate) fn select_methods_library() -> Result<(), String> {
+    let selected = CONFIGURED_METHODS_LIBRARY
+        .get()
+        .is_some_and(|lock| lock.lock().is_ok_and(|library| library.is_some()));
+    match std::env::var_os("N4M_LIBRARY_PATH") {
+        Some(path) if !selected => configure_methods_runtime_for_source(Path::new(&path))
+            .map(|_| ())
+            .map_err(|error| error.to_string()),
+        _ => Ok(()),
+    }
+}
+
 /// Configure the existing process-attested snapshot against an explicit digest.
 /// Native owner actions call this only after static admission has succeeded.
 /// Keeping the original error typed lets that action distinguish an unavailable

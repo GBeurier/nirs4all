@@ -146,15 +146,13 @@ def test_regression_refuses_nonfinite_values(invalid):
         n4a.regression_diagnostics([1, 2], [1, invalid])
 
 
-def test_strided_targets_and_fold_arrays():
+def test_strided_targets():
     import numpy as np
 
     truth = np.arange(16).reshape(4, 4)[:, ::2]
     predictions = truth + [1, 2]
     report = n4a.regression_diagnostics(truth, predictions, metric="rmse")
     assert report == {"rmse": 1.5}
-    folds = [{"truth": truth, "predicted": predictions, "score": np.float32(0.5), "sample_ids": np.arange(4)}]
-    assert n4a.validation_diagnostics(folds, task="regression", metric="mae") == (math.sqrt(2.5), 0.5)
 
 
 def test_one_column_of_probabilities():

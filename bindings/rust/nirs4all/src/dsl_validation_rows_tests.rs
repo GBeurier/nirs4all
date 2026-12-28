@@ -679,3 +679,30 @@ fn names_given_after_a_matrix_prediction_are_names() {
         .unwrap_err()
         .contains("sample_ids must match"));
 }
+
+#[test]
+fn calibrated_intervals_keep_the_prediction_columns() {
+    use crate::conformal_rows::conformal_request;
+    let request = json!({
+        "rows": {"sample_ids": ["c", "d"], "predictions": [[1.], [2.]], "truth": [[2.], [3.]],
+            "groups": {"site": ["north", "south"]}},
+        "options": {"coverages": [0.5, 0.9], "small_sample_policy": "unbounded"}
+    });
+    let calibration = conformal_request(&request.to_string()).unwrap();
+    let mut request = json!({"view": "intervals", "calibration": calibration, "given_ids": ["a", "b"],
+        "rows": {"predictions": [[2.], [4.]], "groups": {"site": ["south", "north"]}}});
+    let found = conformal_request(&request.to_string()).unwrap();
+    assert_eq!(found["sample_ids"], json!(["a", "b"]));
+    assert_eq!(found["intervals"][0]["lower"], json!([1., 3.]));
+    assert_eq!(found["intervals"][1]["lower"][0], "-Infinity");
+    assert_eq!(found["intervals"][1]["upper"][1], "Infinity");
+    request["view"] = json!("metrics");
+    request["rows"]["sample_ids"] = request["given_ids"].take();
+    request["rows"]["truth"] = json!([[2.], [10.]]);
+    request["rows"].as_object_mut().unwrap().remove("groups");
+    request["calibration_columns"] = found["calibration_columns"].clone();
+    let metrics = conformal_request(&request.to_string()).unwrap();
+    assert_eq!(metrics["results"][0]["unit_coverage"], 0.5);
+    assert_eq!(metrics["results"][1]["unit_coverage"], 1.0);
+    assert!(metrics["results"][0].get("cells").is_none());
+}

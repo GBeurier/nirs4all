@@ -2,6 +2,22 @@
 
 ## [0.11.0] - Unreleased
 
+- Saved models with learned class boundaries accept measurements written as numbers in text.
+- Workspace operations check the opened revision. Results keep same-named models from different runs. A pipeline diagram of several recipes shows the winner on the requested dataset.
+- Model loading reads the file contents or a saved experiment folder. A list uses the run selected by its scores. Prediction and transformation refuse a second set of sample names.
+- With a host predictor, robustness calls the model on calibration rows first and again for each matched recalibration. Calibration and robustness refuse predictions that return sample IDs in a different order.
+- Calibration requires one observed class per row. Calibrated predictions keep their units, groups and calibration for scoring. Octave now returns infinite bounds when a group has too few samples under `unbounded`.
+- Each recipe gets the full tuning budget on each dataset. An empty `refit` list skips the final fit. Runs save charts only with artifacts.
+
+- JavaScript and Octave preserve mixed target columns and logical values. Named matrices accept bands for each source. JavaScript matrix blocks can supply `columns`.
+- JavaScript rejects target rows of different lengths. JavaScript and Octave keep the column names of added targets.
+- Robustness and calibration apply the fitted target cuts of a run or its archive. Robustness includes classes seen only during evaluation when it computes specificity.
+- Python SHAP and LIME use the same batches of masks and row labels as the built-in explainers. The Octave host starts with `nirs4all.serve_host()`.
+- Python and JavaScript read execution profiles from Core. JavaScript initializes WebAssembly at import so `capability_manifest()` stays synchronous.
+
+- Python reads and writes fitted Methods pipelines through Core. Core now chooses the Optuna phases, seeds and active parameters.
+- Removed unused Python helpers for fold diagnostics, recipe warnings, workspace imports and Methods contracts. Use `diagnostics` for fold reports.
+
 - Calibration and robustness use dataset selectors. Use `random_state` for draws. Full retraining keeps folds, repetitions and scores by sample. Core returns the same results and explanation options to all four SDKs.
 
 - SHAP and LIME use the same background draw, row checks, feature order and output names as Methods. Predictions and explanations name the fitted model.
@@ -42,6 +58,9 @@ Robustness reports include `sample_ids`, `point_predictions` and `intervals` for
 | `calibrate`, `CalibratedWorkflow`, `export_calibrated` | `calibrate_pipeline` with `archive` | `conformal-calibrate` → `conformal-pipeline` |
 | `load_calibrated`, `predict_calibrated`, `conformal_metrics` | `predict_intervals` on the file with labelled rows, or `apply_calibration` | `conformal-load`, `conformal-predict`, `conformal-metrics` → `conformal-pipeline` or `conformal-predictions` |
 | `robustness` | `pipeline_robustness` or `robustness_report` | `robustness` → `robustness-pipeline` or `robustness-predictions` |
+
+- Python reads and writes fitted Methods pipelines through Core. Core now chooses the Optuna phases, seeds and active parameters.
+- Removed unused Python helpers for fold diagnostics, recipe warnings, workspace imports and Methods contracts. Use `diagnostics` for fold reports.
 
 - Calibration and robustness now select rows before prediction, including for transferred models. Octave and JavaScript also accept a function, and JavaScript accepts an object with `predict`.
 - Use `n4a-inspect` and `n4a-read` in place of `inspect` and `read-member`, and `results-read` for run directories. Replay verified packages with the loaded replay functions. In Python, use `open_native_package(path).view()` for the package view and `predict_methods_archive_v2_matrix(experiment.model_archive, ...)` for matrix predictions.

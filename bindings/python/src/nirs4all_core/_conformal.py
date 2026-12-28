@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import warnings
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -48,10 +49,8 @@ def calibrate_predictions(y_true: Any, y_pred: Any, sample_ids: Any, *, coverage
     invalidate the guarantee when they are calibration rows too. ``row_identity`` is as in ``apply_calibration``. With ``model``, a ``.n4a``,
     the calibration is written with it to ``archive``.
     """
-    options = {"coverages": [coverages] if isinstance(coverages, (int, float)) else _column(coverages),
-               "multi_target_policy": multi_target_policy, "small_sample_policy": small_sample_policy,
-               "unit": unit, "group_by": [group_by] if isinstance(group_by, str) else list(group_by), "classes": _column(classes),
-               "training_ids": _column(training_ids), "training_unit_ids": _column(training_unit_ids)}
+    options = _options(coverages, unit, group_by, multi_target_policy, small_sample_policy, training_unit_ids, training_ids)
+    options["classes"] = _column(classes)
     rows = _rows(y_pred, sample_ids, y_true, unit_ids=unit_ids, groups=groups,
                  origin_ids=origin_ids, augmented=augmented, row_identity=row_identity)
     calibration = _invoke(cli, "calibrate_predictions", {"rows": rows, "options": options},
@@ -70,8 +69,15 @@ def apply_calibration(calibration: dict[str, Any] | str | Path, y_pred: Any, sam
     member of this name in the answer that has the predictions: it tells rows without names from the calibration rows.
     ``given_ids`` are names supplied after the prediction.
     """
-    rows = _rows(y_pred, sample_ids, y_true, unit_ids=unit_ids, groups=groups, origin_ids=origin_ids, row_identity=row_identity)
-    request = {"rows": rows, "given_ids": _column(given_ids)}
+    return _apply(calibration, y_pred, sample_ids, y_true=y_true, unit_ids=unit_ids, groups=groups,
+                  origin_ids=origin_ids, row_identity=row_identity, given_ids=given_ids, cli=cli)
+
+
+def _apply(calibration: Any, y_pred: Any, sample_ids: Any, *, view: str = "cells", y_true: Any = None,
+           unit_ids: Any = None, groups: Any = None, origin_ids: Any = None, row_identity: Any = None,
+           given_ids: Any = None, calibration_columns: Any = None, cli: Any = None) -> dict[str, Any]:
+    rows = _rows(y_pred, [] if sample_ids is None else sample_ids, y_true, unit_ids=unit_ids, groups=groups, origin_ids=origin_ids, row_identity=row_identity)
+    request = {"view": view, "rows": rows, "given_ids": _column(given_ids), "calibration_columns": calibration_columns}
     if isinstance(calibration, (str, Path)):
         return _invoke(cli, "apply_calibration", request, archive=calibration)
     return _invoke(cli, "apply_calibration", {**request, "calibration": calibration})
@@ -82,15 +88,25 @@ def _on_dataset(model: Any, data: Any, selector: dict[str, Any] | None, host: An
     """The answer of a command that reads rows with a model, whose warnings are shown."""
     pipeline = model.pipeline if isinstance(model, RunResult) else model
     request |= {"dataset": dataset(data).to_dict(), "selector": selector}
+    source = None
     if isinstance(pipeline, NativePipeline):
         if archive is not None:
             raise ValueError("export the model to a .n4a file, and give this file with `archive`")
-        request["model"], source = pipeline._record, None
+        request["model"] = pipeline._record
         host, cli, library = host or pipeline._hosts, cli or pipeline._cli, library or pipeline._methods_library_path
+    elif callable(pipeline):
+        request["callback"] = 0
     else:
         source = Path(pipeline).resolve()
-    answer = _invoke(cli, command, request, hosts=_hosts(host), archive=source, destination=archive,
-                     methods_library=_library(library), run_id=f"run:{command}:" + uuid4().hex)
+    answers = []
+    run_id = f"run:{command}:" + uuid4().hex
+    while True:
+        answer = _invoke(cli, command, request, hosts=_hosts(host), archive=source, destination=archive,
+                         methods_library=_library(library), run_id=run_id)
+        if "predict" not in answer:
+            break
+        answers.extend(pipeline(batch) for batch in answer["predict"])
+        request["callback"] = answer.get("next", answers)
     for message in answer.get("warnings") or []:
         warnings.warn(message, UserWarning, stacklevel=3)
     return answer
@@ -104,7 +120,7 @@ def _options(coverages: Any = (0.9,), unit: str | None = None, group_by: Any = (
             "training_unit_ids": _column(training_unit_ids), "training_ids": _column(training_ids)}
 
 
-def calibrate_pipeline(model: NativePipeline | RunResult | str | Path, data: Any, *, coverages: Any = (0.9,),
+def calibrate_pipeline(model: NativePipeline | RunResult | str | Path | Callable[[dict[str, Any]], dict[str, Any]], data: Any, *, coverages: Any = (0.9,),
                        multi_target_policy: str = "marginal", small_sample_policy: str = "error",
                        unit: str | None = None, group_by: Any = (), selector: dict[str, Any] | None = None,
                        training_ids: Any = None, training_unit_ids: Any = None, archive: str | Path | None = None,

@@ -111,7 +111,7 @@ impl HostProgram {
         let arguments: &[&str] = match language.as_str() {
             "python" => &["-m", "nirs4all_core.host"],
             "r" => &["-e", "nirs4all::nirs4all_host()"],
-            "octave" => &["--no-gui", "--quiet", "--eval", "nirs4all.serveHost()"],
+            "octave" => &["--no-gui", "--quiet", "--eval", "nirs4all.serve_host()"],
             "javascript" => &["-e", node],
             _ => &[],
         };

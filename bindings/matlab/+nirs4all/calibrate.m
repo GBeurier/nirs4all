@@ -11,10 +11,7 @@ function calibration = calibrate(model, data, varargin)
 %   training_ids (names of training samples), training_unit_ids, selector (as in nirs4all.rows), and archive, a new .n4a file with the model and its
 %   calibration, when MODEL is a file.
 %   nirs4all.predict_calibrated and nirs4all.apply_calibration use the result.
-o = nirs4all.internal.options(struct('coverages', 0.9, 'unit', '', 'group_by', {{}}, 'multi_target_policy', 'marginal', 'small_sample_policy', ...
-    'error', 'training_ids', [], 'training_unit_ids', [], 'selector', '', 'archive', ''), varargin);
-text = nirs4all.internal.calibrationOptions('coverages', o.coverages, 'unit', o.unit, 'group_by', o.group_by, 'multi_target_policy', ...
-    o.multi_target_policy, 'small_sample_policy', o.small_sample_policy, 'training_ids', o.training_ids, 'training_unit_ids', o.training_unit_ids);
+[text, o] = nirs4all.internal.calibrationOptions(struct('selector', '', 'archive', ''), varargin);
 if isempty(o.archive) && ~isa(model, 'function_handle'), model = nirs4all.internal.asModel(model); end
 data = nirs4all.internal.asDataset(data);
 calibration = nirs4all.internal.onDataset('calibrate', model, data, o.selector, {'options', text, 'repetition', data.beside.repetition}, o.archive);

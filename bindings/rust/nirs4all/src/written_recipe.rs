@@ -30,6 +30,15 @@ pub(crate) fn is_native(recipe: &Value) -> bool {
         .any(|name| recipe.get(name).is_some())
 }
 
+/// A file in JSON or YAML.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn document(path: &std::path::Path) -> Result<Value, String> {
+    let named = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
+    let written = std::fs::read_to_string(path).map_err(|error| named(&error))?;
+    let read = crate::portable_execution::decode_definition(&written);
+    read.map_err(|error| named(&error))
+}
+
 /// The fields of a run on one dataset, without the numbers of the dataset, with the recipe that
 /// DAG-ML reads.
 pub(crate) fn place(written: WrittenRecipe, fields: &mut Map<String, Value>) -> Result<(), String> {
@@ -60,7 +69,15 @@ fn is_default(name: &str, value: &Value) -> bool {
 pub(crate) fn read(recipe: &Value, request: &Value) -> Result<WrittenRecipe, String> {
     let given = RECIPE_OPTIONS.iter().filter_map(|name| {
         let value = request.get(name).filter(|value| says_something(value))?;
-        Some((*name, value.clone()))
+        let empty = *name == "refit" && value.as_array().is_some_and(Vec::is_empty);
+        Some((
+            *name,
+            if empty {
+                Value::Bool(false)
+            } else {
+                value.clone()
+            },
+        ))
     });
     let given = given.collect::<Vec<_>>();
     if is_native(recipe) {

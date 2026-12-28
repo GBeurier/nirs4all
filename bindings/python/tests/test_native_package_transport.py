@@ -53,10 +53,6 @@ class NativePackageTransportTests(unittest.TestCase):
                 _native.open_native_package(retained, entrypoint="other-entry")
             with self.assertRaises(ValueError):
                 _native.read_portable_predictor_package_v2(retained, memory_budget_bytes=0)
-            refused = Path(directory) / "refused-calibration.n4a"
-            with self.assertRaises(ValueError):
-                _native.write_calibrated_native_package(refused, retained, outcome, package, container_id="refused:binding")
-            self.assertFalse(refused.exists())
             # The process-local proof owns its already-verified selected bytes.
             # Altering the original file must not cause a second closure read
             # when the caller explicitly reuses this native admission.

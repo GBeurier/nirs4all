@@ -185,7 +185,7 @@ pub struct ChartOptions {
 /// A chart name with its options and its source: `result` is the answer of a pipeline run, of an
 /// opened experiment or of [`compare_preprocessings`], `dataset` is a public dataset record.
 /// A list of answers in `result` shows the models of several runs. A chart of one run, such as
-/// `pipeline_diagram`, shows the first of them, or the first on the `dataset` of the options.
+/// `pipeline_diagram`, shows the winner on the requested dataset.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChartRequest {
@@ -201,18 +201,34 @@ pub struct ChartRequest {
 /// Describe one chart. Bins, means and quantiles need a configured Methods runtime.
 pub fn describe(request: &ChartRequest) -> Result<Chart> {
     let options = &request.options;
-    let runs = match &request.result {
-        Value::Array(runs) => runs.as_slice(),
-        run => std::slice::from_ref(run),
-    };
+    let result = &request.result;
+    let runs = result["runs"]
+        .as_array()
+        .or_else(|| result.as_array())
+        .map_or_else(|| std::slice::from_ref(result), Vec::as_slice);
     let asked = |run: &&Value| {
         let dataset = &run["results"]["predictions"][0]["dataset"];
         dataset
             .as_str()
             .is_some_and(|name| options.names_dataset(name))
     };
-    let run = runs.iter().find(asked).or(runs.first());
-    let run = run.unwrap_or(&Value::Null);
+    let selected;
+    let run = if runs.len() > 1
+        && matches!(
+            request.chart.as_str(),
+            "pipeline_diagram" | "folds" | "targets" | "spectral_distribution" | "exclusion_chart"
+        ) {
+        let eligible = runs
+            .iter()
+            .filter(|run| options.dataset.is_none() || asked(run));
+        selected = crate::read_run::final_model(
+            &serde_json::json!({"runs":eligible.collect::<Vec<_>>()}),
+            None,
+        )?;
+        &selected
+    } else {
+        runs.first().unwrap_or(&Value::Null)
+    };
     let read = |run: &Value| predictions::read(run)?.level(options.by_sample.as_ref());
     let result = || {
         let mut others = runs.iter().enumerate();
@@ -280,7 +296,21 @@ pub fn chart_output(input: &str, format: &str) -> Result<(String, Vec<u8>)> {
     let chart = if input["schema"] == CHART_SCHEMA {
         serde_json::from_value(input).map_err(json)?
     } else {
-        describe(&serde_json::from_value(input).map_err(json)?)?
+        let mut request: ChartRequest = serde_json::from_value(input).map_err(json)?;
+        if let Some(name) = request.dataset.as_str() {
+            if std::path::Path::new(name).exists() {
+                let (mut item, warnings) =
+                    crate::dataset_read::read_dataset(serde_json::json!({"input":name}))?;
+                for warning in warnings {
+                    eprintln!("{warning}");
+                }
+                request.dataset = item["dataset"].take();
+            } else {
+                request.options.dataset = Some(name.into());
+                request.dataset = Value::Null;
+            }
+        }
+        describe(&request)?
     };
     if format == "description" {
         return Ok((format.into(), serde_json::to_vec(&chart).map_err(json)?));

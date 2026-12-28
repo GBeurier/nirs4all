@@ -79,11 +79,10 @@ and export it. Calibration and robustness use that same model.
 
 ## Execution profiles
 
-Custom app hosts read the supported profiles from `execution_profiles()` in Python and
-Rust. `capability_manifest()`, or `capability_manifest()` in JavaScript, also has them, next
-to the runtime surface list. Host copies are
-generated from `compat/capabilities.toml` by
-`scripts/generate_capability_profiles.py` (`--check` is the drift gate).
+Python and Rust expose `execution_profiles()`. In both languages and JavaScript,
+`capability_manifest()` returns Core's profiles and the runtime surface list.
+Core generates the Rust registry from `compat/capabilities.toml` with
+`scripts/generate_capability_profiles.py`. Use `--check` to check for drift.
 
 | Profile | Scope |
 | --- | --- |

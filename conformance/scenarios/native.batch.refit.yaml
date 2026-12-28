@@ -1,0 +1,21 @@
+schema: nirs4all.test-scenario.v0
+id: native.batch.refit
+title: An empty refit list disables the final model
+families: [T05]
+origin:
+  kind: new
+  ref: run with refit set to an empty list
+route: native
+data: data/native_dense_14x3.no_folds.json
+operations: [fit]
+recipe:
+  datasets: 2
+  run: {refit: []}
+  pipeline:
+    name: ridge
+    pipeline: [{model: {class: "n4m:models.regularized.ridge"}}]
+expect:
+  outcome: run
+  batch:
+    pipelines: [ridge, ridge]
+    refit: false

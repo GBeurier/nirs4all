@@ -142,27 +142,92 @@ async function observe(plan, recipe, work) {
     return { fit: await portable(given, exact(read(plan.data))) };
   }
   if (route === 'columns') return { fit: owner(await n4a.pipeline_columns(recipe.pipeline, JSON.parse(encode(recipe.columns)))) };
+  if (route === 'dataset-records') {
+    const fit = {}, replay = {}, { x, y, cases, append, train, pipeline, tuning } = plan.recipe;
+    for (const [name, entry] of Object.entries(cases)) {
+      const options = entry.options ?? {};
+      if (entry.integer64) options.sample_ids = BigInt64Array.from(options.sample_ids, BigInt);
+      if (entry.object_rows_refusal) {
+        const objects = x.map(row => Object.fromEntries(entry.columns.map((key, i) => [key, row[i]])));
+        const reason = await n4a.dataset(objects, y).then(() => null, error => error.message);
+        if (reason !== entry.object_rows_refusal) throw new Error(`Unexpected result for rows of objects: ${reason}`);
+      }
+      let table = x, targets = entry.targets ?? y;
+      if (entry.columns) table = { data: Float64Array.from(x.flat()), rows: x.length, cols: entry.columns.length, columns: entry.columns };
+      if (entry.typed) {
+        table = x.map(row => Int32Array.from(row));
+        targets = entry.targets ? { amount: Float64Array.from(targets.amount) } : Float64Array.from(y.flat());
+      }
+      let data;
+      try { data = await n4a.dataset(table, targets, options); }
+      catch (error) { fit[name] = { refusal: error.message }; continue; }
+      if (entry.metadata) data = await n4a.add_metadata(data, entry.metadata);
+      if (entry.declare) data = await n4a.declare(data, entry.declare);
+      if (entry.append) {
+        data = await n4a.add_samples(data, append.x, { partition: 'test' }, { feature_names: append.feature_names });
+        data = await n4a.add_targets(data, { b: append.b, a: append.a });
+      }
+      fit[name] = exact(data.record);
+      if (asks('run')) {
+        const rows = await n4a.dataset(train.x, train.y), quiet = { save_artifacts: false, save_charts: false };
+        const run = await n4a.run(pipeline, rows, { ...quiet, test_data: data });
+        const search = await n4a.run(pipeline.slice(1), rows, { ...quiet, tuning: { ...tuning, score_data: data } });
+        const cal = await n4a.calibrate(run, data, { coverages: .5 });
+        const report = await n4a.robustness(run, data);
+        replay[name] = [(await n4a.results(run, 'best')).final.test_score, search.run.searches[0].trials[0].score,
+          cal.calibrators[0]['[]'].radii[0].value, report.reference.metrics[0].metrics.rmse];
+      }
+    }
+    return { fit, replay: asks('run') ? replay : null };
+  }
   if (route === 'dataset') { // A file of a user: the recipe holds the options.
     const warnings = [], say = console.warn;
     console.warn = (message) => warnings.push(message);
     try { return { fit: { dataset: exact((await n4a.dataset(plan.data, undefined, plan.recipe)).record), warnings } }; } finally { console.warn = say; }
   }
   if (route === 'native-robustness') {
-    const model = await n4a.run(recipe.pipeline, read(plan.data), { save_artifacts: false, save_charts: false });
+    let calls = 0;
+    const model = asks('callback') ? (x, { sample_ids }) => {
+      const values = Array(x.length).fill(++calls);
+      return asks('reversed') ? { values, sample_ids: sample_ids.reverse() } : values;
+    } : await n4a.run(recipe.pipeline, read(plan.data), { save_artifacts: false, save_charts: false });
     const calibration = plan.calibration ? { data: read(plan.calibration), coverages: recipe.coverages } : undefined;
     return { fit: owner(await n4a.robustness(model, read(plan.query_record), encode(recipe.scenarios),
-      { mode: recipe.mode, slice_by: recipe.slice_by, calibration })) };
+      { mode: recipe.mode, slice_by: recipe.slice_by, calibration, random_state: recipe.random_state })) };
   }
   if (route === 'conformal-rows') {
     const { calibration: rows, query } = json(plan.data), names = ({ unit_ids: unit_ids, origin_ids: origin_ids, groups }) => ({ unit_ids, origin_ids, groups });
     const calibration = await n4a.calibrate_predictions(rows.truth, rows.predictions, rows.sample_ids, { ...names(rows), augmented: rows.augmented, ...JSON.parse(encode(recipe)) });
+    if (asks('conformal_metrics')) {
+      const { unit_ids, groups, sample_ids } = query;
+      const found = await n4a.predict_calibrated(calibration, query.predictions, { sample_ids, unit_ids, groups });
+      const metrics = await n4a.conformal_metrics(found, query.truth);
+      const open = found.intervals.flatMap(({ lower, upper }) => lower.filter((v, i) => v === -Infinity && upper[i] === Infinity));
+      return { fit: owner(calibration), replay: { unit_coverage: metrics.map(m => m.unit_coverage), unbounded: open.length } };
+    }
     return { fit: owner(calibration), replay: owner(await n4a.apply_calibration(calibration, query.predictions, query.sample_ids, { ...names(query), y_true: query.truth })) };
   }
   if (route === 'native-conformal') return conformal(plan, recipe, work, asks);
   const operands = plan.operands && json(plan.operands), folder = join(work, `${host}.workspace`);
-  if (plan.recipe.datasets) {
+  if (asks('stale')) {
+    const opened = await n4a.create_workspace(folder);
+    await n4a.workspace(folder, 'save_recipe', { recipe_id: 'a', pipeline: recipe });
+    await n4a.workspace(opened, 'remove_recipe', { recipe_id: 'a' });
+  }
+  if (plan.recipe?.datasets) {
     const items = Array(plan.recipe.datasets).fill(await n4a.dataset(read(plan.data)));
-    return { fit: owner(await n4a.run(recipe.pipeline, items, { save_artifacts: false, ...plan.recipe.run })) };
+    const runs = await n4a.run(recipe.pipeline, items, { save_artifacts: false, ...plan.recipe.run });
+    if (asks('models')) {
+      const best = await n4a.results(runs, 'best'), models = await n4a.results(runs, 'models');
+      const diagram = await n4a.chart('pipeline_diagram', { result: runs, dataset: recipe.chart_dataset });
+      return { fit: owner(runs), replay: { keys: models.map(row => row.model_key), test_missing: best.final.test_score == null,
+        cv: best.cv.rank_score, diagram } };
+    }
+    if (asks('winner')) {
+      const saved = host === 'browser' ? await n4a.model(runs) : await n4a.load_model(await n4a.export(runs, join(work, 'node.winner.json')));
+      return { fit: { runs: [owner(saved)] } };
+    }
+    return { fit: owner(runs) };
   }
   let model, data;
   if (route === 'native-multimodal') model = await n4a.run_multimodal(read(plan.data), recipe.pipeline, recipe.source_policies);
@@ -171,6 +236,14 @@ async function observe(plan, recipe, work) {
     model = await n4a.run(plan.recipe_file ?? recipe, data, host === 'browser' && !asks('workspace') ? {} : { save_charts: false, ...asks('workspace') ? { workspace_path: folder } : { save_artifacts: false } });
   } else throw new Error(`unknown route ${route}`);
   const answer = { fit: owner(model), ...plan.dataset_files && { dataset: exact(data.record) } };
+  if (asks('second_names')) await n4a.transform(model, data, undefined, { sample_ids: ['extra'] });
+  if (asks('replacement')) await n4a.retrain(model, data, { new_model: recipe.dsl[0] });
+  if (asks('experiment')) model = await n4a.load_model((await n4a.save_experiment(model, join(work, host + '.experiment'))).path);
+  if (asks('renamed')) {
+    const bytes = await n4a.export(model), file = join(work, host + '.model.json');
+    writeFileSync(file, bytes);
+    model = await n4a.load_model(host === 'browser' ? bytes : file);
+  }
   if (asks('extra_field')) await n4a.command('retrain', {}, { model: owner(model), dataset: exact(data.record), extra: true });
   if (asks('changed_model')) {
     const saved = await n4a.save_experiment(model, join(work, `${host}.experiment`));

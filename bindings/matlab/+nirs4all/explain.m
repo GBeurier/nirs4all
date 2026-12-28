@@ -8,11 +8,11 @@ function explained = explain(model, data, varargin)
 %   n_coalitions, lime_kernel_width, lime_ridge, include_rows and sample_ids.
 %   EXPLAINED has attributions, base_values, and the method and the rows that Core used.
 model = nirs4all.internal.asModel(model);
-if ~strcmp(model.kind, 'run'), error('nirs4all:Argument', 'Only the model of a run has an explanation'); end
+if ~any(strcmp(model.kind, {'run', 'runs'})), error('nirs4all:Argument', 'Only the model of a run has an explanation'); end
 o = nirs4all.internal.options(struct('method', 'auto', 'n_background', 100, 'background_indices', [], 'sample_indices', [], ...
     'output', [], 'feature_names', [], 'group_width', [], 'group_ranges', [], 'baseline', 'background', 'n_permutations', [], ...
     'n_coalitions', [], 'lime_kernel_width', [], 'lime_ridge', [], 'random_state', [], 'engine', 'n4m', 'include_rows', false, 'sample_ids', []), varargin);
-if ~isempty(o.sample_ids), data = struct('X', data, 'sample_ids', {o.sample_ids}); end
+rows = nirs4all.internal.newRows(data, o.sample_ids);
 o = rmfield(o, 'sample_ids'); pairs = {};
 for name = fieldnames(o).'
     value = o.(name{1}); if isempty(value), continue; end
@@ -21,6 +21,5 @@ for name = fieldnames(o).'
     else, value = nirs4all.internal.toJSON(value); end
     pairs = [pairs {name{1}, value}]; %#ok<AGROW>
 end
-rows = nirs4all.internal.newRows(data);
 explained = nirs4all.internal.warn(nirs4all.internal.call('explain', nirs4all.internal.ask('explain'), nirs4all.internal.object('model', model.native_json, rows{:}, 'options', nirs4all.internal.object(pairs{:}))));
 end

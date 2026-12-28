@@ -45,7 +45,10 @@ test('a run stays in its workspace, and another folder can have it', { skip }, a
 test('a workspace keeps calibrations and reports', { skip }, async () => {
   const kept = await n4a.create_workspace(join(place, 'records'), 'records');
   const calibration = await n4a.calibrate(run, unseen, { coverages: [0.5, 0.8] });
+  const stale = await n4a.open_workspace(kept.path);
   const id = await n4a.save_workspace_calibrated_result(kept, calibration, { name: 'first', metadata: { site: 'north' } });
+  await assert.rejects(n4a.load_workspace_calibrated_result(stale, id), /revision/);
+  await assert.rejects(n4a.save_workspace_calibrated_result(stale, calibration), /revision/);
   assert.deepEqual(await n4a.load_workspace_calibrated_result(kept, id), calibration);
   const report = await n4a.robustness(run, unseen, { kind: 'spectral_offset', severity: 1 });
   assert.equal(await n4a.save_workspace_robustness_report(kept, report, { robustness_id: 'offset' }), 'offset');
@@ -57,6 +60,8 @@ test('any prediction has intervals or class sets', { skip }, async () => {
   // 1.7 is the 17th of the 20 errors.
   const truth = X.slice(0, 20).map(([value]) => value);
   const calibration = await n4a.calibrate_predictions(truth, truth.map((value, i) => value + (i + 1) / 10), unseen.sample_ids, { coverages: 0.8 });
+  const large = await n4a.calibrate_predictions([1e308, 1e308], [0, 0], ['a', 'b'], { coverages: 0.5, training_ids: [] });
+  assert.equal(large.calibrators[0]['[]'].scores[0], 1e308);
   const found = await n4a.predict_calibrated(calibration, [10, 20], { sample_ids: ['a', 'b'] });
   found.intervals[0].upper.forEach((value, i) => assert.ok(Math.abs(value - [11.7, 21.7][i]) < 1e-9));
   assert.match(JSON.stringify(await n4a.conformal_metrics(found, [10, 30])), /0\.5/);

@@ -142,15 +142,127 @@ def generate():
     return pools
 
 
+# Fixed inputs to sklearn.metrics. The first nine distributions of PLS logistic are
+# out of fold, followed by three test predictions. Fold 1 lacks the middle class.
+PROBABILITIES = {
+    2: [
+        [0.9996747162662042, 0.0003252837337959125],
+        [0.9995916725493287, 0.00040832745067122906],
+        [0.9994874389533034, 0.0005125610466965861],
+        [0.0024732898873086008, 0.9975267101126913],
+        [0.002018711507460658, 0.9979812884925394],
+        [0.0016475443805006593, 0.9983524556194994],
+        [0.9979759453957722, 0.0020240546042278626],
+        [0.00038443002889603943, 0.999615569971104],
+        [0.00031230857214584835, 0.9996876914278541],
+        [0.9969811591025592, 0.0030188408974406783],
+        [0.0004777701391180792, 0.999522229860882],
+        [0.9954217786024541, 0.004578221397545881],
+    ],
+    3: [
+        [0.9954976172610936, 0.004502382643799746, 9.510656081095429e-11],
+        [0.9947725431428093, 0.0052274567262875354, 1.3090331267649147e-10],
+        [0.9939314132282319, 0.0060685865916158006, 1.801523198569189e-10],
+        [0.6361461176250731, 0.0, 0.3638538823749269],
+        [0.001410230643189365, 0.0, 0.9985897693568107],
+        [0.5861798337048352, 0.0, 0.4138201662951648],
+        [0.9923756524882544, 0.007624346461097817, 1.0506476353975502e-09],
+        [4.520592494941062e-10, 0.004612235880188548, 0.9953877636677523],
+        [3.3046474388623125e-10, 0.003942356065034942, 0.9960576436045002],
+        [0.9869407952408209, 0.013059195958851496, 8.80032758435722e-09],
+        [0.007123094322689258, 0.9825616207434479, 0.01031528493386296],
+        [0.9826641630978352, 0.01733582113096185, 1.577120287265995e-08],
+    ],
+}
+
+
+def recipes():
+    """Nine training rows in three folds. The last three are the independent test."""
+    from sklearn.linear_model import Ridge
+    from sklearn.preprocessing import StandardScaler
+
+    train, test = np.arange(9), np.arange(9, 12)
+    folds = {f"fold{i}": rows for i, rows in enumerate(np.split(train, 3))}
+    for size in (2, 3):
+        y = np.array([0, 0, 0, 1, 1, 1, 0, 1, 1, 0, 0, 0])
+        if size == 3:
+            y[[4, 7, 8]] = 2
+        measured = 10 + 2 * y + np.arange(12) * .01
+        x = measured + np.arange(12) * .02
+        x[10] = 12.2
+        labels = {"text": ["ash", "fir", "oak"], "integer": [2, 10, 19], "digits": ["01", "02", "10"]}
+        if size == 2:
+            labels["boolean"] = [False, True]
+
+        for model in ("pls_lda", "pls_logistic"):
+            axis = list(range(size))
+            decision = y.copy()
+            if size == 3:
+                decision[3] = 0
+                decision[5] = 2 if model == "pls_lda" else 0
+            decision[10] = 1
+            proba = np.array(PROBABILITIES[size]) if model == "pls_logistic" else None
+            expected = {}
+            for key, rows in {**folds, "avg": train, "final": test}.items():
+                prob = None if proba is None else proba[rows].tolist()
+                entry = classification(axis, y[rows].tolist(), decision[rows].tolist(), prob)
+                expected[key] = entry["expected"]
+            for kind in [*labels, "learned", "fixed", "selected", "both"]:
+                values = np.array(labels[kind])[y] if kind in labels else measured
+                if kind in ("selected", "both"):
+                    values = np.column_stack((size - 1 - y, y))
+                yield dict(name=f"{kind}-{size}-{model}", model=model, kind=kind, x=x[:, None].tolist(),
+                           targets=values.reshape(12, -1).T.tolist(), classes=labels.get(kind, axis)[:size],
+                           truth=y.tolist(), expected=expected)
+
+            if size == 2 and model == "pls_logistic":
+                common = dict(model=model, x=x[:, None].tolist(), classes=axis, truth=y.tolist(), expected=expected)
+                yield dict(common, name="text-measurement", kind="measured", targets=[measured.astype(str).tolist()])
+                yield dict(common, name="two-cuts", kind="cuts", targets=[(200 - measured).tolist(), measured.tolist()])
+                known = test[1:]
+                final = classification(axis, y[known].tolist(), decision[known].tolist(), proba[known].tolist())
+                masked = y.tolist()
+                masked[9] = None
+                yield dict(common, name="masked-class", kind="masked", targets=[masked], expected=dict(expected, final=final["expected"]))
+
+    x = np.arange(12, dtype=float).reshape(-1, 1)
+    for width in (1, 2):
+        for kind in ("plain", "scale", "log", "missing"):
+            y = np.array([[i + 1 + i % 3, 1 + (i * 3) % 7] for i in range(12)], float)[:, :width]
+            predicted = np.empty_like(y)
+            for rows in [*folds.values(), test]:
+                fit = np.setdiff1d(train, rows)
+                scale = StandardScaler().fit(y[fit])
+                targets = scale.transform(y[fit]) if kind == "scale" else y[fit]
+                if kind == "log":
+                    targets = np.log(targets)
+                p = Ridge(alpha=.3).fit(x[fit], targets).predict(x[rows]).reshape(-1, width)
+                if kind == "log":
+                    p = np.exp(p)
+                predicted[rows] = scale.inverse_transform(p) if kind == "scale" else p
+            truth = y.tolist()
+            if kind == "missing":
+                truth[9][0] = None
+            expected = {}
+            for key, rows in {**folds, "avg": train, "final": test}.items():
+                entry = regression([truth[i] for i in rows], predicted[rows].tolist())
+                expected[key] = entry["expected"]
+                if key == "final":
+                    columns = entry.get("columns", [entry["expected"]])
+            yield dict(name=f"{kind}-{width}-ridge", model="ridge", kind=kind, x=x.tolist(),
+                       targets=list(zip(*truth)), truth=truth, expected=expected, columns=columns)
+
+
 if __name__ == "__main__":
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
         warnings.simplefilter("ignore", RuntimeWarning)
         pools = generate()
+        runs = list(recipes())
     header = dict(sklearn=sklearn.__version__, seed=SEED, rules=rules,
                   orders=list(itertools.permutations(range(3))))
     text = json.dumps(header, indent=2)[:-2]
-    for key, rows in (("cases", cases), ("pools", pools)):
+    for key, rows in (("cases", cases), ("pools", pools), ("recipes", runs)):
         lines = [json.dumps(row, separators=(",", ":"), allow_nan=False) for row in rows]
         text += ',\n  "' + key + '": [\n    ' + ",\n    ".join(lines) + "\n  ]"
     Path(__file__).with_suffix(".json").write_text(text + "\n}\n", encoding="utf-8")

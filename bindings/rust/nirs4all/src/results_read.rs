@@ -611,11 +611,11 @@ fn incomparable(rows: &[Found<'_>]) -> Option<String> {
     None
 }
 
-/// One answer for each model name: `cv_entry`, its best row in cross-validation, and
+/// One answer for each model name in each run: `cv_entry`, its best row in cross-validation, and
 /// `final_entry`, its final model when the run made one, with their scores.
 fn models(views: &[NativeResultsView]) -> Result<Vec<Value>, String> {
     let last = best(views, Filters::default(), None)?["final"].take();
-    let ranking = json!({"n": 1, "group_by": ["model_name"], "arrays": true});
+    let ranking = json!({"n": 1, "group_by": ["run_id", "model_name"], "arrays": true});
     let ranking = Ranking::deserialize(ranking).map_err(|e| e.to_string())?;
     let mut rows = top(views, &ranking)?;
     if rows.is_empty() && !last.is_null() {
@@ -626,11 +626,35 @@ fn models(views: &[NativeResultsView]) -> Result<Vec<Value>, String> {
     let ranking = Ranking::deserialize(ranking).map_err(|e| e.to_string())?;
     let mut finals = top(views, &ranking)?;
     finals.push(last);
-    let shown = rows.into_iter().map(|row| {
+    // When several runs have both the same names, the run alone is ambiguous too.
+    let mut counts = BTreeMap::new();
+    for row in &rows {
+        *counts.entry(row["model_name"].as_str()).or_insert(0) += 1;
+    }
+    let mut repeated = BTreeMap::new();
+    for row in &rows {
+        if counts[&row["model_name"].as_str()] > 1 {
+            *repeated.entry(row["run_id"].as_str()).or_insert(0) += 1;
+        }
+    }
+    let shown = rows.iter().map(|row| {
         let same = |last: &&Value| names.iter().all(|name| row[*name] == last[*name]);
         let refitted = finals.iter().find(same).unwrap_or(&Value::Null);
+        let name = row["model_name"].as_str();
+        let id = row["run_id"].as_str();
+        let key = if counts[&name] == 1 {
+            row["model_name"].clone()
+        } else if repeated[&id] == 1 {
+            row["run_id"].clone()
+        } else {
+            json!(format!(
+                "{}/{}",
+                id.unwrap_or_default(),
+                name.unwrap_or_default()
+            ))
+        };
         json!({
-            "model_name": row["model_name"], "metric": row["metric"],
+            "model_key": key, "model_name": row["model_name"], "metric": row["metric"],
             "cv_score": row["val_score"], "final_score": refitted["test_score"],
             "final_entry": refitted, "cv_entry": row,
         })

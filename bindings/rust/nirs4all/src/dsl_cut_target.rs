@@ -11,6 +11,22 @@ use serde_json::json;
 
 /// The points of the cut, in the metadata of the campaign.
 pub(crate) const CUT_POINTS: &str = "cut_points";
+/// The targets that have their own points in [`CUT_POINTS`], in the order of the lists.
+pub(crate) const CUT_TARGETS: &str = "cut_targets";
+
+/// Cut the measured target of `record` as the model of this campaign learned it.
+pub(crate) fn cut_as_learned(
+    record: &mut Value,
+    metadata: &BTreeMap<String, Value>,
+) -> Result<(), String> {
+    let Some(points) = metadata.get(CUT_POINTS) else {
+        return Ok(());
+    };
+    let points: Vec<Vec<f64>> = Deserialize::deserialize(points).map_err(|e| e.to_string())?;
+    let learned = metadata.get(CUT_TARGETS).map(Vec::<String>::deserialize);
+    let learned = learned.transpose().map_err(|e| e.to_string())?;
+    nirs4all_io_core::training_record::cut_targets(record, &points, &learned.unwrap_or_default())
+}
 const RANGES: &str = "n4m:preprocessing.resampling.range_discretizer";
 const BINS: &str = "n4m:preprocessing.resampling.kbins_discretizer";
 /// Capability of a transformer of a host that answers the number of an interval.
@@ -191,7 +207,7 @@ pub fn scoring_targets(request: &Value) -> Result<Value, String> {
         .filter(|flags| !flags.is_null());
     let valid = leave_out(&mut values, flags, 2)?;
     let mut record = json!({"dataset": {"y": {"values": values}}});
-    nirs4all_io_core::training_record::cut_targets(&mut record, &points)?;
+    nirs4all_io_core::training_record::cut_targets(&mut record, &points, &[])?;
     let task = match points.iter().any(|points| points.len() > 1) {
         true => "multiclass_classification",
         false => "binary_classification",

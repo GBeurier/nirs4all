@@ -217,3 +217,9 @@ fn chart_renderer_runs_only_for_a_picture() {
         );
     });
 }
+
+#[test]
+fn octave_calls_the_installed_function() {
+    let host = HostProgram::new("octave", "octave-cli");
+    assert_eq!(host.arguments.last().unwrap(), "nirs4all.serve_host()");
+}

@@ -83,6 +83,15 @@ fn host_fit(results: &Value, declared: &Value) -> Result<Value> {
     Ok(json!({"folds": folds, "average": block(cv), "rmse": cv["val_score"]}))
 }
 
+/// The command of an operation. The ones of a recipe have the names of the public functions.
+fn named(family: &str, operation: &str) -> String {
+    match (family, operation) {
+        ("pipeline", "load") => "load_model".into(),
+        ("pipeline", operation) => operation.into(),
+        _ => format!("{family}-{operation}"),
+    }
+}
+
 impl Scenario<'_> {
     fn runs(&self, operation: &str) -> bool {
         let operations = self.plan["operations"].as_array();
@@ -121,8 +130,8 @@ impl Scenario<'_> {
         if self.runs("export") {
             let path = self.file("model.json");
             let flags = json!({"destination": path});
-            command(&format!("{family}-export"), &model, &flags)?;
-            model = command(&format!("{family}-load"), &read(&path)?, &json!({}))?;
+            command(&named(family, "export"), &model, &flags)?;
+            model = command(&named(family, "load"), &read(&path)?, &json!({}))?;
         }
         if self.runs("retrain") {
             let mut input = json!({"model": model, "dataset": self.input("retrain_data")?});
@@ -136,7 +145,7 @@ impl Scenario<'_> {
             if let Some(options) = self.plan["recipe"]["retrain"].as_object() {
                 input.as_object_mut().unwrap().extend(options.clone());
             }
-            retrain = command(&format!("{family}-retrain"), &input, &flags)?;
+            retrain = command(&named(family, "retrain"), &input, &flags)?;
         }
         if self.runs("predict") {
             query["model"] = model;
@@ -154,6 +163,17 @@ impl Scenario<'_> {
     }
 
     fn native(&self, recipe: &str) -> Result<Observed> {
+        if self.runs("stale") {
+            let root = self.file("workspace");
+            let opened = nirs4all::create_workspace(&root, "shared")?;
+            let save = json!({"name":"save_recipe","recipe_id":"a","pipeline":self.recipe()?});
+            ask_workspace(&root, &save)?;
+            let request = json!({"schema":"nirs4all.native-workspace.v1",
+                "opened_revision":opened["revision"],"expected_workspace_id":opened["workspace_id"],
+                "operation":{"name":"remove_recipe","recipe_id":"a"}});
+            nirs4all::native_workspace::execute(&root, &request.to_string(), None)?;
+            return Ok([Value::Null, Value::Null, Value::Null]);
+        }
         let mut request = json!({"dataset": self.dataset()?, (recipe): self.recipe()?});
         if !self.plan["operands"].is_null() {
             request["operands"] = self.input("operands")?;
@@ -163,9 +183,30 @@ impl Scenario<'_> {
         }
         if let Some(count) = request[recipe]["datasets"].as_u64() {
             let mut batch = request[recipe]["run"].take();
-            batch["pipelines"] = json!([request[recipe]["pipeline"]]);
+            batch["pipeline"] = request[recipe]["pipeline"].take();
             batch["datasets"] = vec![json!({"dataset": request["dataset"]}); count as usize].into();
             let fit = run(&batch, "", self.library, RUN)?;
+            if self.runs("models") {
+                let read = |name| nirs4all::read_run::read_run(&fit, &json!({"name":name}));
+                let best = read("best")?[0].take();
+                let keys: Vec<_> = read("models")?
+                    .into_iter()
+                    .map(|mut row| row["model_key"].take())
+                    .collect();
+                let diagram = command(
+                    "chart",
+                    &json!({"chart":"pipeline_diagram","result":fit,"dataset":self.plan["recipe"]["chart_dataset"]}),
+                    &json!({}),
+                )?;
+                let summary = json!({"keys":keys,"test_missing":best["final"]["test_score"].is_null(),
+                    "cv":best["cv"]["rank_score"],"diagram":diagram});
+                return Ok([fit, summary, Value::Null]);
+            }
+            if self.runs("winner") {
+                let file = self.file("winner.json");
+                command("export", &fit, &json!({"destination":file}))?;
+                return Ok([json!({"runs":[read(&file)?]}), Value::Null, Value::Null]);
+            }
             return Ok([fit, Value::Null, Value::Null]);
         }
         let shared = self.runs("workspace");
@@ -174,6 +215,36 @@ impl Scenario<'_> {
             request["workspace"] = json!(own);
         }
         let fit = run(&request, "", self.library, RUN)?;
+        let flags = json!({"methods-library":self.library, "run-id":RUN});
+        if self.runs("second_names") {
+            command(
+                "transform",
+                &json!({"model":fit, "dataset":request["dataset"], "sample_ids":["extra"]}),
+                &flags,
+            )?;
+        }
+        if self.runs("replacement") {
+            command(
+                "retrain",
+                &json!({"model":fit,"dataset":request["dataset"],"new_model":request[recipe]["dsl"][0]}),
+                &flags,
+            )?;
+        }
+        if self.runs("renamed") || self.runs("experiment") {
+            let path = if self.runs("experiment") {
+                let folder = self.file("experiment");
+                nirs4all::results::save_run(&fit, &folder)?;
+                folder
+            } else {
+                let path = self.file("model.n4a");
+                command("export", &fit, &json!({"destination":path}))?;
+                let renamed = self.file("model.json");
+                std::fs::rename(path, &renamed)?;
+                renamed
+            };
+            let loaded = command("load_model", &Value::Null, &json!({"archive":path}))?;
+            return self.replay(loaded, "pipeline", self.input("query")?, predict);
+        }
         if self.runs("extra_field") {
             let input = json!({"model": fit, "dataset": request["dataset"], "extra": true});
             command(
@@ -394,14 +465,14 @@ impl Scenario<'_> {
         family: &str,
         predict: fn(&Value, &Path, &str) -> std::result::Result<Value, String>,
     ) -> Result<Value> {
-        let mut model = command(&format!("{family}-load"), &read(file)?, &json!({}))?;
+        let mut model = command(&named(family, "load"), &read(file)?, &json!({}))?;
         if name == "open" {
             return Ok(model);
         }
         if name == "retrain" {
             let input = json!({"model": model, "dataset": self.input("data")?});
             let flags = json!({"methods-library": self.library, "run-id": RUN});
-            model = command(&format!("{family}-retrain"), &input, &flags)?;
+            model = command(&named(family, "retrain"), &input, &flags)?;
         }
         let query = self.input("query")?;
         let request = match family {
@@ -508,6 +579,47 @@ impl Scenario<'_> {
             conformal::conformal_request(&json!({"rows": rows, key: value}).to_string())
         };
         let fit = call("options", &data["calibration"], &self.plan["recipe"])?;
+        if self.runs("conformal_metrics") {
+            let query = &data["query"];
+            let mut rows = json!({"predictions": query["predictions"], "groups": query["groups"], "unit_ids": query["unit_ids"]});
+            let prediction = conformal::conformal_request(
+                &json!({"view": "intervals", "calibration": fit,
+                "rows": rows, "given_ids": query["sample_ids"]})
+                .to_string(),
+            )?;
+            rows = json!({"predictions": query["predictions"], "truth": query["truth"], "sample_ids": prediction["sample_ids"]});
+            let saved: Value =
+                serde_json::from_str(prediction["calibration_json"].as_str().unwrap()).unwrap();
+            let metrics = conformal::conformal_request(
+                &json!({"view": "metrics", "calibration": saved,
+                "rows": rows, "calibration_columns": prediction["calibration_columns"]})
+                .to_string(),
+            )?;
+            let coverage: Vec<_> = metrics["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| &m["unit_coverage"])
+                .collect();
+            let open = prediction["intervals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|band| {
+                    band["lower"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .zip(band["upper"].as_array().unwrap())
+                })
+                .filter(|(lo, hi)| *lo == "-Infinity" && *hi == "Infinity")
+                .count();
+            return Ok([
+                fit,
+                json!({"unit_coverage": coverage, "unbounded": open}),
+                Value::Null,
+            ]);
+        }
         let replay = call("calibration", &data["query"], &fit)?;
         Ok([fit, replay, Value::Null])
     }
@@ -538,26 +650,154 @@ impl Scenario<'_> {
             "native-conformal" => self.conformal(),
             "native-robustness" => {
                 let mut recipe = self.recipe()?;
-                let pipeline = recipe.as_object_mut().unwrap().remove("pipeline");
-                let run = json!({"dataset": self.dataset()?, "pipeline": pipeline});
-                recipe["model"] = nirs4all::run(&run, "", self.library, RUN)?;
+                if self.runs("callback") {
+                    recipe["callback"] = json!(0);
+                } else {
+                    let pipeline = recipe.as_object_mut().unwrap().remove("pipeline");
+                    let run = json!({"dataset": self.dataset()?, "pipeline": pipeline});
+                    recipe["model"] = nirs4all::run(&run, "", self.library, RUN)?;
+                }
                 recipe["dataset"] = self.input("query_record")?;
                 if !self.plan["calibration"].is_null() {
                     let coverages = recipe.as_object_mut().unwrap().remove("coverages");
                     recipe["calibration"] = json!({"dataset": self.input("calibration")?, "options": {"coverages":coverages}});
                 }
-                let report = nirs4all::pipeline_robustness::robustness(
-                    &recipe.to_string(),
-                    None,
-                    self.library,
-                    RUN,
-                    Default::default(),
-                )?;
-                Ok([report, Value::Null, Value::Null])
+                let mut answers = Vec::new();
+                loop {
+                    let report = nirs4all::pipeline_robustness::robustness(
+                        &recipe.to_string(),
+                        None,
+                        self.library,
+                        RUN,
+                        Default::default(),
+                    )?;
+                    let Some(batches) = report["predict"].as_array() else {
+                        return Ok([report, Value::Null, Value::Null]);
+                    };
+                    for rows in batches {
+                        let count = rows["x"].as_array().unwrap().len();
+                        let values = vec![[answers.len() + 1]; count];
+                        let mut ids = rows["sample_ids"].clone();
+                        if self.runs("reversed") {
+                            ids.as_array_mut().unwrap().reverse();
+                        }
+                        answers.push(json!({"sample_ids": ids, "values": values}));
+                    }
+                    recipe["callback"] = report
+                        .get("next")
+                        .cloned()
+                        .unwrap_or_else(|| json!(answers));
+                }
             }
             "conformal-rows" => self.conformal_rows(),
             "portable" => self.portable(),
             "archive" => self.saved_file(),
+            "dataset-records" => {
+                use nirs4all::io::core::{
+                    dataset_item::{dataset_item, declared_rows},
+                    dataset_view::DatasetView,
+                };
+                let recipe = &self.plan["recipe"];
+                let mut records = json!({});
+                let mut replay = Value::Null;
+                for (name, case) in recipe["cases"].as_object().unwrap() {
+                    let mut rows = case["options"].as_object().cloned().unwrap_or_default();
+                    rows.entry("name").or_insert(json!("dataset"));
+                    if let Some(parts) = rows.remove("partition") {
+                        rows.insert("partitions".into(), parts);
+                    }
+                    if case["integer64"] == true {
+                        for id in rows["sample_ids"].as_array_mut().unwrap() {
+                            *id = json!(id.as_str().unwrap().parse::<i64>()?);
+                        }
+                    }
+                    if let Some(columns) = case.get("columns") {
+                        rows.insert("sources".into(), json!([{"columns": columns}]));
+                    }
+                    let mut x = recipe["x"].as_array().unwrap().clone();
+                    let mut y = recipe["y"].as_array().unwrap().clone();
+                    if case["append"] == true {
+                        let more = &recipe["append"];
+                        let n = x.len();
+                        for (i, pair) in more["x"].as_array().unwrap().iter().enumerate() {
+                            x.push(json!([pair[1], pair[0]]));
+                            y.push(json!([more["a"][i], more["b"][i]]));
+                        }
+                        let parts: Value = (0..x.len())
+                            .map(|i| json!(if i < n { "train" } else { "test" }))
+                            .collect();
+                        rows.insert("partitions".into(), parts);
+                    }
+                    if let Some(columns) = case["targets"].as_object() {
+                        rows.insert("targets".into(), columns.values().cloned().collect());
+                        rows.insert("target_names".into(), columns.keys().cloned().collect());
+                    } else {
+                        let columns = (0..y[0].as_array().unwrap().len())
+                            .map(|i| y.iter().map(|row| row[i].clone()).collect::<Value>())
+                            .collect::<Value>();
+                        rows.insert("targets".into(), json!(columns));
+                    }
+                    let mut read = match declared_rows(rows, serde_json::from_value(json!([x]))?) {
+                        Ok(read) => read,
+                        Err(reason) => {
+                            records[name] = json!({"refusal": reason});
+                            continue;
+                        }
+                    };
+                    let (mut view, _) = DatasetView::new(read.rows)?;
+                    if let Some(columns) = case.get("metadata") {
+                        view.change("add_metadata", json!({"columns":columns}))?;
+                    }
+                    if let Some(fields) = case.get("declare") {
+                        view.change("declare", fields.clone())?;
+                    }
+                    read.rows = view.declared().clone();
+                    records[name] = dataset_item(read)?.item["dataset"].take();
+                    if self.runs("run") {
+                        let data = &records[name];
+                        let train = arrays(&recipe["train"])?["dataset"].take();
+                        let steps = &recipe["pipeline"];
+                        let model = run(
+                            &json!({"dataset":train, "pipeline":steps, "test_data":data}),
+                            "",
+                            self.library,
+                            RUN,
+                        )?;
+                        let search = run(
+                            &json!({"dataset":train, "pipeline":[steps[1]], "tuning":recipe["tuning"], "score_data":data}),
+                            "",
+                            self.library,
+                            RUN,
+                        )?;
+                        let query =
+                            json!({"model":model, "dataset":data, "options":{"coverages":[0.5]}});
+                        let cal = nirs4all::pipeline_uncertainty::calibrate(
+                            &query.to_string(),
+                            None,
+                            None,
+                            self.library,
+                            RUN,
+                            Default::default(),
+                        )?;
+                        let query = json!({"model":model, "dataset":data, "scenarios":[]});
+                        let report = nirs4all::pipeline_robustness::robustness(
+                            &query.to_string(),
+                            None,
+                            self.library,
+                            RUN,
+                            Default::default(),
+                        )?;
+                        let best = nirs4all::results(&model["results"], &json!({"name":"best"}))?;
+                        replay[name] = json!([
+                            best[0]["final"]["test_score"],
+                            search["training_outcome"]["variant_records"][0]["score"],
+                            cal["calibrators"][0]["[]"]["radii"][0]["value"],
+                            report["reference"]["metrics"][0]["metrics"]["rmse"]
+                        ]);
+                    }
+                }
+                Ok([records, replay, Value::Null])
+            }
             "dataset" => self.user_table(),
             "columns" => {
                 let answer = pipeline_columns(&self.plan["recipe"], "", self.library)?;
