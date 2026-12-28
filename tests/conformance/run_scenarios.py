@@ -61,7 +61,7 @@ def host_run(plan: dict, work: Path) -> dict:
         dataset.add_targets(data["y"][-2:])
         np.testing.assert_array_equal(dataset.x(), x)
         np.testing.assert_array_equal(dataset.y().ravel(), data["y"])
-        np.testing.assert_array_equal(dataset.wavelengths_nm(), bands)
+        np.testing.assert_array_equal(dataset.bands("nm"), bands)
         dataset.add_metadata(pd.DataFrame(data["metadata"]))
         dataset.set_repetition(view["column"])
         selected = dataset.rows({view["column"]: view["value"]})
