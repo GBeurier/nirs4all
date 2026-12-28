@@ -234,12 +234,48 @@ def test_packages_use_the_same_background_and_bands_as_methods(line, engine):
     model, x = line
     data = SpectroDataset("new")
     data.add_samples(x, {"partition": "test"}, wavelengths=[str(1100 + i) for i in range(5)], unit="nm")
-    options = dict(sample_indices=[7, 2], background_indices=[1, 4, 10, 6, 8, 16], n_background=4)
+    options = dict(sample_indices=[7, 2], background_indices=[1, 4, 10, 6, 8, 16], n_background=4, random_state=91)
     native = explained(model, data, **options).to_explanation_v1()
     result = explained(model, data, engine=engine, **options)
     record = result.to_explanation_v1()
     for key in ("background", "rows", "axis", "groups", "output", "prediction"):
         assert record[key] == native[key]
-    center = x[native["background"]["sample_indices"]].mean(axis=0)
-    expected = SLOPES * (x[[7, 2]] - center)
-    np.testing.assert_allclose(result.values, expected, atol=0.02 if engine == "lime" else 1e-7)
+    background = x[native["background"]["sample_indices"]]
+    rows = x[[7, 2]]
+    slopes = SLOPES
+    if engine == "lime":
+        # LIME fits a ridge on standardized columns. Ask it for the slopes of the known line.
+        from lime.lime_tabular import LimeTabularExplainer
+
+        lime = LimeTabularExplainer(background, mode="regression", discretize_continuous=False, feature_selection="none",
+                                    random_state=options["random_state"])
+        fits = [lime.explain_instance(row, lambda x: x @ SLOPES + 7) for row in rows]
+        slopes = np.array([[weight for _, weight in sorted(fit.as_map()[1])] for fit in fits]) / background.std(axis=0)
+    np.testing.assert_allclose(result.values, slopes * (rows - background.mean(axis=0)), atol=1e-7)
+
+
+class GroupLine(LinearRegression):
+    """Multiply the first column by the group of the sample."""
+    calls = 0
+
+    def predict(self, X, groups=None):
+        GroupLine.calls += 1
+        if GroupLine.calls > 12:
+            raise AssertionError("Expected batches of masks")
+        return X[:, 0] * (1 if groups is None else np.asarray(groups, dtype=float))
+
+
+@pytest.mark.parametrize("engine, method", [("shap", "exact"), ("lime", "auto")])
+def test_masks_keep_the_group_in_one_batch(engine: str, method: str, tmp_path: Path) -> None:
+    pytest.importorskip(engine)
+    x = spectra(2, 18)
+    groups = np.arange(18) // 2 + 1
+    y = x[:, 0] * groups
+    GroupLine.calls = 0
+    run = fitted([GroupLine()], x[:12], y[:12], tmp_path)
+    GroupLine.calls = 0
+    data = x[12:], y[12:], {"groups": groups[12:]}
+    result = explained(run, data, engine=engine, method=method, sample_indices=[0, 2], random_state=5)
+    assert GroupLine.calls == 3
+    expected = (x[[12, 14], 0] - x[12:, 0].mean()) * groups[[12, 14]]
+    np.testing.assert_allclose(result.values[:, 0], expected, rtol=0.01 if engine == "lime" else 1e-10)

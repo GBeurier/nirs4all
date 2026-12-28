@@ -890,6 +890,12 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | Classes predicted by a network | 0, 1, 2 | your labels | Remove your own conversion |
 | `val_x` in the data, without a splitter | ignored | chooses the model | The test rows chose before. They now only measure |
 | `nirs4all.calibrate` on whole-number targets | half width 24.7 | 1.13 | Ranks again. Calibrate again |
+| A classifier with a fitted cut at 11 in `y_processing`, tested on 10 and 12 | `robustness` measured errors on the supplied arrays | accuracy 1 for predictions 0 and 1 | The run and its archive both cut the measurements before scoring |
+| The same classifier in `calibrate` | regression intervals on supplied arrays | class sets from the probabilities | The score for 10 uses the probability of class 0 |
+| A classifier trained only on 1, predicting four ones for 0, 1, 1, 1 | no classification score in `robustness` | specificity 0 in the pooled validation and robustness reports | The one negative was missed |
+| Pooled log loss for the same four rows | the model has no probability column for 0 | 9.01091 | The pool gives class 0 probability zero, then clips it as scikit-learn does |
+| SHAP for a model that multiplies the first band by the group, with band value 1 and background mean 13/6 | the model received no group | −8.17 for group 7 | Each mask uses the group of the sample. Without the group the effect is −1.17 |
+| LIME for the same sample | the model received no group | the local fit gives about 7 | Without the group it gives about 1 |
 | `explain` with a sampled method, without `seed` | seed 0 | seed 91 | One default seed in every language. Write `random_state=0` for the old one |
 | `explain` with `group_ranges` | your ranges first, then one group for each stretch of other columns | the order of the columns, and one group for each other column | Read `result.feature_names`, or `source` in the `groups` of the record |
 | `explain` for classes such as 10, 20, 40 | class number | probability | A class number is not a quantity. Explain again |
