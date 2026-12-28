@@ -3,8 +3,8 @@
 ## [0.11.0] - Unreleased
 
 - `explain` checks figures before computing predictions. R, Octave and JavaScript can request chart descriptions with shared or per-figure settings.
-- A calibration of named classes warns when new probabilities have no names. Measurements without names follow the order of the predictions beside them.
-- `compare_preprocessings` computes `cka` on the kept components, and a pair of datasets keeps the order of the raw spectra.
+- A calibration of named classes warns when new probabilities have no names. Measurements without names follow the order of the predictions beside them, also when these show numbers.
+- `compare_preprocessings` computes `cka` and the explained variance on the kept components, and a pair of datasets keeps the order of the raw spectra.
 - `chart` draws `spectral`, `beeswarm` and `waterfall` from explanations with input rows. Dataset charts keep the exact training and validation rows, including a single declared split.
 - `procedure-charts-run` names unnamed matrix rows and joins paired samples by ID when `params.paired` is true.
 - The Python capability table now lists the functions of `nirs4all`. Use `nirs4all.command` for portable runs and archive operations and `nirs4all.export_onnx_linear` to export a fitted estimator.

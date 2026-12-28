@@ -640,6 +640,15 @@ fn a_preprocessing_is_compared_with_the_raw_spectra_and_between_datasets() {
         assert!((centre / expected - 1.0).abs() < 1e-4, "{centres:?}");
     }
 
+    // Added columns add no component: the two kept ones hold 25 + 16 of the 55 parts.
+    let sign = |row: usize, column: usize| 1.0 - 2.0 * ((row >> column) % 2) as f64;
+    let row_of = |row, count| (0..count).map(move |j| (5 - j) as f64 * sign(row, j));
+    let table = |count| -> Vec<Vec<f64>> { (0..32).map(|i| row_of(i, count).collect()).collect() };
+    let wider = json!({"raw": [["A", table(2)]], "components": 5, "neighbors": 3,
+        "preprocessed": [["more columns", [["A", table(5)]]]]});
+    let explained = run(&wider).unwrap().measures[0].explained_preprocessed;
+    assert!((explained - 41.0 / 55.0).abs() < 1e-9, "{explained}");
+
     // The datasets of a preprocessing can come in another order.
     let mut turned = sets.clone();
     let datasets = turned["preprocessed"][0][1].as_array_mut().unwrap();

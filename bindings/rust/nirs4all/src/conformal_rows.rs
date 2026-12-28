@@ -413,7 +413,9 @@ impl ConformalOptions {
             let wanted = if beside.is_empty() { targets } else { beside };
             let (names, counted) = (&rows.truth_names, rows.counted_truth);
             let columns = target_columns(wanted, width, names, width, counted, warnings)?;
-            match beside.is_empty() {
+            // Without names on both sides, numbers shown by the measurements alone pair them.
+            let own = beside.is_empty() && (counted || !names.is_empty());
+            match own {
                 true => columns,
                 false => order.iter().map(|&i| columns[i]).collect(),
             }

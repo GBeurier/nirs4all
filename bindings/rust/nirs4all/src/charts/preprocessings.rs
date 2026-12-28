@@ -142,10 +142,10 @@ pub fn compare_preprocessings(sets: &PreprocessingSets) -> Result<PreprocessingC
             }
             let (before, after) = (width(raw)?, width(rows)?);
             let components = sets.components.min(raw.len()).min(before).min(after);
-            let spectra = transfer(raw, rows, sets, false)?;
+            let spectra = transfer(raw, rows, sets, components, false)?;
             // The three measures of the shape read the kept components alone.
             let kept = |rows| principal_scores(rows, components);
-            let shape = transfer(&kept(raw)?, &kept(rows)?, sets, true)?;
+            let shape = transfer(&kept(raw)?, &kept(rows)?, sets, components, true)?;
             let same_width = before == after;
             measures.push(PreprocessingMeasures {
                 dataset: dataset.clone(),
@@ -190,7 +190,7 @@ pub fn compare_preprocessings(sets: &PreprocessingSets) -> Result<PreprocessingC
         let start = pairs.len();
         for (at, (dataset, rows)) in datasets.iter().enumerate() {
             for (other, others) in &datasets[at + 1..] {
-                let found = transfer(rows, others, sets, false)?;
+                let found = transfer(rows, others, sets, sets.components, false)?;
                 let row = DatasetDistances {
                     datasets: [dataset.clone(), other.clone()],
                     preprocessing: preprocessing.cloned(),
@@ -292,7 +292,13 @@ fn width(rows: &Rows) -> Result<usize> {
 
 /// A preprocessing can change the number of columns, and Methods reads one number. Columns of zeros
 /// change no distance between samples, so they change none of the measures that are read then.
-fn transfer(a: &Rows, b: &Rows, sets: &PreprocessingSets, paired: bool) -> Result<MethodResult> {
+fn transfer(
+    a: &Rows,
+    b: &Rows,
+    sets: &PreprocessingSets,
+    components: usize,
+    paired: bool,
+) -> Result<MethodResult> {
     let cols = width(a)?.max(width(b)?);
     let padded = |rows: &Rows| -> Vec<f64> {
         let zeros = |row: &Vec<f64>| std::iter::repeat_n(0.0, cols - row.len());
@@ -305,7 +311,7 @@ fn transfer(a: &Rows, b: &Rows, sets: &PreprocessingSets, paired: bool) -> Resul
         let name = "utilities.transfer_metrics";
         let ctx = Context::new()?;
         let mut params = Params::new(&ctx, name)?;
-        params.set_int("n_components", sets.components as i64)?;
+        params.set_int("n_components", components as i64)?;
         params.set_int("seed", 0)?;
         params.set_bool("paired", paired)?;
         params.set_bool("compute_trust", paired)?;

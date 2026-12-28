@@ -37,10 +37,11 @@ type Steps<'py> = Vec<Bound<'py, PyAny>>;
 
 #[pyfunction]
 fn choice_steps<'py>(
+    py: Python<'py>,
     before: Steps<'py>,
     choices: Vec<Steps<'py>>,
-) -> PyResult<(Steps<'py>, Vec<Steps<'py>>)> {
-    generation::choice_steps(
+) -> PyResult<(Steps<'py>, Steps<'py>)> {
+    let (before, choices) = generation::choice_steps::<_, PyErr>(
         before,
         choices,
         |a, b| a.is(b),
@@ -53,7 +54,14 @@ fn choice_steps<'py>(
                 Ok(serde_json::Value::Null)
             }
         },
-    )
+    )?;
+    // One step stays a step: the mean of the branches cannot stand in a list.
+    let written = |mut steps: Steps<'py>| match steps.len() {
+        1 => Ok(steps.remove(0)),
+        _ => Ok(pyo3::types::PyList::new(py, steps)?.into_any()),
+    };
+    let choices = choices.into_iter().map(written);
+    Ok((before, choices.collect::<PyResult<_>>()?))
 }
 
 #[pyfunction]

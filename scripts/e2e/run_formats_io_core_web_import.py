@@ -104,7 +104,9 @@ def _case_evidence(fixture: dict[str, Any]) -> dict[str, Any]:
         ),
         default=0.0,
     )
+    names = [[(variant["variant_id"], variant["ordinal"]) for variant in result["variants"]] for result in (actual, python_result)]
     checks = {
+        "same_variants": names[0] == names[1],
         "pipeline_imported": actual["name"] == PIPELINE["name"],
         "finite_predictions": _finite(js_selected["predictions"]),
         "prediction_delta_within_tolerance": prediction_delta <= TOLERANCE,
