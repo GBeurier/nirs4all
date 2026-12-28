@@ -1630,3 +1630,78 @@ fn scoring_requires_the_same_target_columns_across_runs() {
         assert_eq!(chosen[0]["cv"]["model_name"], "a");
     }
 }
+
+#[test]
+fn ranking_by_repetition_joins_the_scans() {
+    let mut run = run_with_errors("ridge", 0, &[1., 6., 2., 4., 9., 5.]);
+    run["predictions"].as_array_mut().unwrap().truncate(1);
+    run["predictions"][0]["y_proba"] = json!([]);
+    run["predictions"][0]["weights"] = json!([]);
+    let leaves = json!(["a", "a", "a", "b", "b", "b"]);
+    run["manifest"]["run"]["samples"] = json!({"metadata":{"leaf": leaves}, "repetition":leaves});
+    // The scans of each leaf have a different mean and median.
+    for by in [json!(true), json!("leaf")] {
+        for (method, expected) in [("mean", [3., 6.]), ("median", [2., 5.])] {
+            let request = json!({"name":"top", "by_repetition":by, "repetition_method":method, "arrays":true});
+            let rows = ask(&run, request).unwrap();
+            assert_eq!(numbers(&rows[0]["y_pred"]), expected);
+            assert_eq!(rows[0]["rank_score"], rmse(&rows[0]));
+        }
+    }
+    let best = ask(&run, json!({"name":"best","by_repetition":true})).unwrap();
+    assert_eq!(numbers(&best[0]["cv"]["y_pred"]), [3., 6.]);
+    let query = ask(&run, json!({"name":"query","by_repetition":"leaf"})).unwrap();
+    assert_eq!(query[1]["fold_id"], "avg_agg");
+    let chart = json!({"chart":"observed_predicted","result":run,
+        "options":{"by_repetition":"leaf","repetition_method":"median","scope":"average"}});
+    let chart = crate::charts::describe(&serde_json::from_value(chart).unwrap()).unwrap();
+    assert!(chart.title.ends_with(", scans joined by leaf"));
+    let points = &chart.panels[0].series[0];
+    assert_eq!(points.names, ["a", "b"]);
+    assert_eq!(serde_json::to_value(points).unwrap()["y"], json!([2., 5.]));
+
+    // Two of the three scans vote for class 1 on a and for class 0 on b.
+    run["manifest"]["run"]["metric"] = json!("accuracy");
+    let row = &mut run["predictions"][0];
+    row["task_type"] = json!("classification");
+    row["metric"] = json!("accuracy");
+    row["scores"]["val"] = json!({"accuracy":0.5});
+    row["y_pred"] = json!([0., 1., 1., 0., 1., 0.]);
+    let request =
+        json!({"name":"top","by_repetition":true,"repetition_method":"vote","arrays":true});
+    let votes = ask(&run, request).unwrap();
+    assert_eq!(numbers(&votes[0]["y_pred"]), [1., 0.]);
+    assert_eq!(votes[0]["rank_score"], 0.5);
+}
+
+#[test]
+fn repetition_options_need_a_column_or_true() {
+    for mut options in [
+        json!({"repetition_method":"median"}),
+        json!({"by_repetition":false, "repetition_exclude_outliers":false}),
+    ] {
+        let chart = json!({"chart":"observed_predicted","options":options});
+        let error = crate::charts::describe(&serde_json::from_value(chart).unwrap()).unwrap_err();
+        assert!(error.contains("`by_repetition`"), "{error}");
+        for name in ["top", "query", "best", "compare"] {
+            options["name"] = json!(name);
+            if name == "compare" {
+                options["rows"] = json!([]);
+            }
+            assert_eq!(ask(&json!({}), options.clone()).unwrap_err(), error);
+        }
+    }
+    for name in ["top", "query", "best", "compare"] {
+        let mut request = json!({"name":name,"aggregate":{}});
+        if name == "compare" {
+            request["rows"] = json!([]);
+        }
+        let error = ask(&json!({}), request).unwrap_err();
+        assert!(
+            error.contains("unknown field `aggregate`"),
+            "{name}: {error}"
+        );
+    }
+    let chart = json!({"chart":"observed_predicted","options":{"by_sample":{}}});
+    assert!(crate::charts::ChartRequest::deserialize(chart).is_err());
+}

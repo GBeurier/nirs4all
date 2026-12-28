@@ -1,8 +1,10 @@
 function drawn = chart(name, varargin)
 %CHART A chart of a result or of a dataset, drawn by Core.
-%   NAME is the name of a chart, as 'top_k', or a description that this function returned.
+%   NAME is the name of a chart, as 'top_models', or a description that this function returned.
 %   Options: result (a result of nirs4all.run or an experiment), dataset, file (a .svg or .png file; without it
 %   DRAWN is the description), renderer (a host name or a named function handle) and the options of the chart.
+%   Join scans with by_repetition (true or a metadata column name), repetition_method and
+%   repetition_exclude_outliers as in nirs4all.results. In a heatmap, aggregate combines scores in each cell.
 if mod(numel(varargin), 2), error('nirs4all:Argument', 'Give the options in pairs: a name and a value'); end
 o = struct('result', [], 'dataset', [], 'file', ''); rest = struct();
 for i = 1:2:numel(varargin)

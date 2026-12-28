@@ -15,7 +15,8 @@ pub(super) struct Comparison {
     partition: String,
     /// One prediction for each sample before the score. A run that scores its samples or its
     /// groups does it always.
-    aggregate: Option<BySample>,
+    #[serde(flatten)]
+    repetition: Repetition,
 }
 
 /// The mean and the spread of the scores of each group of rows, the best mean first.
@@ -153,6 +154,7 @@ fn spread(scores: &[f64]) -> Value {
 
 impl Comparison {
     pub(super) fn read(&self, views: &[NativeResultsView]) -> Result<Vec<Value>, String> {
+        let by = self.repetition.requested()?;
         if self.rows.len() < 2 {
             return Err("`rows` of a comparison names two rows or more".into());
         }
@@ -166,7 +168,7 @@ impl Comparison {
         let mut lines = Vec::new();
         for (place, first) in rows.iter().enumerate() {
             for second in &rows[place + 1..] {
-                lines.push(self.pair(*first, *second, metric)?);
+                lines.push(self.pair(*first, *second, metric, by)?);
             }
         }
         Ok(lines)
@@ -225,6 +227,7 @@ impl Comparison {
         first: Found<'_>,
         second: Found<'_>,
         (metric, ascending): (&str, bool),
+        by: Option<&Repetition>,
     ) -> Result<Value, String> {
         if first.1.dataset != second.1.dataset {
             return Err(format!(
@@ -244,7 +247,7 @@ impl Comparison {
         let (left, right) = (cut(first.1, &common), cut(second.1, &common));
         let units = units(first.0, &left);
         let scores = [(first.0, left), (second.0, right)].map(|(view, row)| {
-            let score = score(view, row, self.aggregate.as_ref(), metric)?;
+            let score = score(view, row, by, metric)?;
             score.ok_or_else(|| format!("a row has no `{metric}` on the common samples"))
         });
         let [left, right] = scores;
@@ -279,52 +282,47 @@ impl Comparison {
     }
 }
 
-/// DAG-ML scores the row again, one prediction for each sample with `aggregate`.
+/// DAG-ML scores the row again, one prediction for each sample with `by_repetition`.
 pub(super) fn score(
     view: &NativeResultsView,
     mut row: NativePredictionRow,
-    aggregate: Option<&BySample>,
+    by: Option<&Repetition>,
     metric: &str,
 ) -> Result<Option<f64>, String> {
-    // A run that scores independent units does it here too.
-    let units = &view.manifest["independent_units"];
-    let method = &units["policy"]["method"];
-    let method = match row.independent_units.take() {
-        Some(_) => RowReduction::deserialize(method).map_err(|error| error.to_string())?,
-        None => RowReduction::default(),
+    let independent = row.independent_units.take();
+    let units = if let Some(by) = by {
+        by.units(view, std::slice::from_ref(&row))?
+    } else {
+        // A run that scores independent units does it here too.
+        let units = &view.manifest["independent_units"];
+        let method = &units["policy"]["method"];
+        let method = match independent {
+            Some(_) => RowReduction::deserialize(method).map_err(|error| error.to_string())?,
+            None => RowReduction::default(),
+        };
+        let ids = row.sample_ids.iter().flatten();
+        let unit = |id: &String| {
+            units["unit_by_sample"][id]
+                .as_str()
+                .unwrap_or(id)
+                .to_string()
+        };
+        AggregationUnits {
+            by: "sample".into(),
+            unit_by_sample: ids.map(|id| (id.clone(), unit(id))).collect(),
+            method,
+            exclude_outliers: false,
+        }
     };
-    let ids = row.sample_ids.iter().flatten();
-    let unit = |id: &String| {
-        units["unit_by_sample"][id]
-            .as_str()
-            .unwrap_or(id)
-            .to_string()
-    };
-    let units = AggregationUnits {
-        by: "sample".into(),
-        unit_by_sample: ids.map(|id| (id.clone(), unit(id))).collect(),
-        method,
-        exclude_outliers: false,
-    };
-    // The samples of the run are many, and only a column of them needs them here.
-    let manifest = view.manifest.as_object().into_iter().flatten();
-    let manifest = manifest.filter(|(name, _)| *name != "run" || aggregate.is_some());
+    // Only the class axes are needed to score the joined predictions.
     let mut one = NativeResultsView {
-        manifest: manifest
-            .map(|(name, value)| (name.clone(), value.clone()))
-            .collect(),
+        manifest: json!({"classification_axes": view.manifest["classification_axes"]}),
         score_set: Value::Null,
         predictions: vec![row],
     };
-    let scored = match aggregate {
-        Some(by) => by.view(&one)?,
-        None => {
-            one.aggregate(&units).map_err(|error| error.to_string())?;
-            one.add_further_scores();
-            one
-        }
-    };
-    let made = scored.predictions.iter().rev();
+    one.aggregate(&units).map_err(|error| error.to_string())?;
+    one.add_further_scores();
+    let made = one.predictions.iter().rev();
     let mut made = made.filter(|row| row.aggregation.is_some());
     let made = made.next().ok_or("the row has no score")?;
     Ok(made.scores[&made.partition][metric].as_f64())

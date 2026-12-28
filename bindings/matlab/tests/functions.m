@@ -21,7 +21,15 @@ scans = nirs4all.dataset(reshape(1:32, 16, 2), y, 'metadata', struct('leaf', {le
 first = nirs4all.run({struct('model', 'n4m:models.regularized.ridge')}, scans, 'random_state', 7, quiet{:});
 again = nirs4all.retrain(first, scans, 'random_state', 7);
 a = nirs4all.results(first, 'query'); b = nirs4all.results(again, 'query');
-assert(numel(a) == numel(b) && any(cellfun(@(row) ~isempty(regexp(row.fold_id, '_agg$', 'once')), a)));
+rank = {'top', 'partition', 'train', 'scope', 'refit'};
+stored = nirs4all.results(first, rank{:}, 'aggregated', true);
+assert(numel(stored{1}.y_pred) == 8);
+for by = {true, 'leaf'}
+    joined = nirs4all.results(first, rank{:}, 'by_repetition', by{1});
+    close(joined{1}.rank_score, stored{1}.rank_score);
+    close(joined{1}.y_pred, stored{1}.y_pred);
+end
+assert(numel(a) == numel(b));
 for k = 1:numel(a)
     for key = {'partition', 'fold_id', 'scores', 'y_pred'}, assert(isequaln(a{k}.(key{1}), b{k}.(key{1}))); end
 end

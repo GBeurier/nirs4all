@@ -65,13 +65,6 @@ def _shaped(row: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
-def _by_sample(column: bool | str | None, method: str | None = None, exclude_outliers: bool | None = None) -> dict[str, Any] | None:
-    """The request for one prediction for the rows of each sample."""
-    if not column:
-        return None
-    return {"column": None if column is True else column, "method": method, "exclude_outliers": exclude_outliers}
-
-
 class Predictions:
     """The scored rows of one or several runs, or of a stored experiment.
 
@@ -171,7 +164,9 @@ class Predictions:
             group_by=group_by or (),
             stack_inputs=stack_inputs,
             aggregated=aggregated,
-            aggregate=_by_sample(by_repetition, repetition_method, repetition_exclude_outliers),
+            by_repetition=by_repetition,
+            repetition_method=repetition_method,
+            repetition_exclude_outliers=repetition_exclude_outliers,
             arrays=load_arrays,
             filters=filters,
         )
@@ -207,8 +202,10 @@ class Predictions:
         their `difference` (first minus second), which one is `better`, `n_rows`, and
         `n_units`, the number of independent samples. `by_repetition` is that of `top`.
         """
-        aggregate = _by_sample(by_repetition, repetition_method, repetition_exclude_outliers)
-        return self._answers("compare", rows=[dict(row) for row in rows], metric=metric, partition=partition, aggregate=aggregate)
+        return self._answers(
+            "compare", rows=[dict(row) for row in rows], metric=metric, partition=partition,
+            by_repetition=by_repetition, repetition_method=repetition_method, repetition_exclude_outliers=repetition_exclude_outliers,
+        )
 
     def score_summary(
         self, by: str | Sequence[str] = "branch_name", metrics: Sequence[str] = (), *, partition: str = "val", score_scope: str = "folds", **filters: str

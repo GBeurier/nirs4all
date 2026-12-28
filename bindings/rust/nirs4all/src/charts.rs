@@ -179,7 +179,8 @@ pub struct ChartOptions {
     /// Bars of the histogram: 20 by default.
     pub bins: Option<usize>,
     /// Shows one prediction for the rows of each sample.
-    pub by_sample: Option<crate::results_read::BySample>,
+    #[serde(flatten)]
+    pub repetition: crate::results_read::Repetition,
 }
 
 /// A chart name with its options and its source: `result` is the answer of a pipeline run, of an
@@ -229,7 +230,8 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
     } else {
         runs.first().unwrap_or(&Value::Null)
     };
-    let read = |run: &Value| predictions::read(run)?.level(options.by_sample.as_ref());
+    let by = options.repetition.requested()?;
+    let read = |run: &Value| predictions::read(run)?.level(by);
     let result = || {
         let mut others = runs.iter().enumerate();
         let first = others.next().map_or(&Value::Null, |(_, run)| run);
@@ -279,6 +281,13 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
         )),
         name => Err(format!("unknown chart `{name}`")),
     }?;
+    if let Some(by) = by {
+        chart.title.push_str(", scans joined");
+        if let Some(column) = by.by_repetition.as_str() {
+            chart.title.push_str(" by ");
+            chart.title.push_str(column);
+        }
+    }
     chart.chart.clone_from(&request.chart);
     chart.renderer.clone_from(&options.renderer);
     Ok(chart)
