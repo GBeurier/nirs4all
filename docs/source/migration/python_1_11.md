@@ -50,7 +50,7 @@ The dataset operations take their dataset as the receiver. For example, `data.ro
 | `seed=7` in `explain`, `generate`, `expand_recipe`, `generate_variants` or `robustness` | `random_state=7`, as in `run` and `retrain`. Keep `_seed_`, `finetune_params.seed` and `tuning.seed` inside recipes. |
 
 A pandas DataFrame passed as `X` gives the same bands during training and replay. Numeric column labels are wavelengths in nm.
-Other labels are feature names. Give `sample_ids` to name rows. The DataFrame index is ignored.
+Other labels are feature names. The default pandas column index counts positions. A CSV header or an explicit column label such as `"0"` names a band or a target. Give `sample_ids` to name rows. The DataFrame index is ignored.
 To replace the column labels, pass either `wavelengths` or `feature_names`. Giving both raises an error.
 For sample IDs at or above 2⁵³, use integers or text so that no digits are lost.
 
@@ -334,7 +334,7 @@ another order.
 | `ExplainResult(shap_values=..., feature_names=...)`, `explanation.shap_values` | `nirs4all.explain` makes the object. Its numbers are `explanation.values` |
 | The files `summary.html` and `provenance.json` of `explain(..., output_dir=...)` | `explanation_v1.json` has the method, its settings and the groups of columns. `shap_values.csv` and `input_features.csv` stay |
 | `prediction.metadata["archive_path"]`, `["engine"]`, `["execution_profile"]`, `["archive_fingerprint"]` and the description of the predictor | `prediction.model_name`. Keep the path yourself: `prediction.metadata["archive"] = "model.n4a"` |
-| `prediction.metadata["target_domain"]` | `prediction.metadata["cut_points"]`: the points that cut each target into classes. `prediction.scoring_targets(y)` is the same call |
+| `prediction.metadata["target_domain"]` | `prediction.metadata["cut_points"]`: the points that cut each target into classes, keyed by target name for several learned cuts. `prediction.scoring_targets(y)` matches DataFrame columns by name |
 | `methods_library_path=` of `run`, `predict` and `load_session` | The variable `N4M_LIBRARY_PATH`, set before Python starts: one library for the training and the predictions |
 | `run(..., source_id=..., native_profile=..., embed_training_record=True)` | `nirs4all_core.produce_n4a_native(record, source_id, recipe_json, embed_training_record=True, ...)`. Remove `native_profile`: the recipe decides |
 | `session.status` | `session.is_trained` |
@@ -878,6 +878,8 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | A search with one value of `Ridge.alpha` and the two bands reversed in the `score_data` DataFrame | 1e308 | 0.795 | The search now reads the bands by name. The old trial returned its failure value |
 | Targets read as text, for example with a cell `<LOD` | 11.8 | 32.2 | The model learned the rank of the text. The cell is now a missing target, with a warning |
 | A test file with the same bands in another order | 4.33 | 1.14 | Bands were matched by position, not by name |
+| `Ridge(alpha=0.1)` with CSV band headers `0;1` in training and `1;0` in test | 50.558 | 0.01016 | The header names the bands, even when it counts from zero |
+| The same Ridge with CSV target headers `0;1` in training and `1;0` in test, with 100 between targets | 100 | 0.01016 | Each prediction is scored against the target with the same name |
 | `dataset.x_rows([2])` with metadata `sample_id` from 11 down to 0 and first band from 0.25 to 11.25 | 2.25 | 9.25 | Sample 2 is the tenth row. Declared folds use the same ids |
 | `dataset.x({"y": "A"})` with six A and six B in metadata | 12 rows | 6 rows | The option for raw targets belongs to `dataset.y()` |
 | `add_targets` with columns `b, a` and values 100.25, 0.25 after a table with columns `a, b` | 100.25 for a | 0.25 for a | Named targets follow the first table, including in separate test and search data |
