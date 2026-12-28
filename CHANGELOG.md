@@ -2,6 +2,9 @@
 
 ## [0.11.0] - Unreleased
 
+- Robustness and calibration apply the fitted target cuts of a run or its archive. Robustness includes classes seen only during evaluation when it computes specificity.
+- Python SHAP and LIME use the same batches of masks and row labels as the built-in explainers. The Octave host starts with `nirs4all.serve_host()`.
+
 - Calibration and robustness use dataset selectors. Use `random_state` for draws. Full retraining keeps folds, repetitions and scores by sample. Core returns the same results and explanation options to all four SDKs.
 
 - SHAP and LIME use the same background draw, row checks, feature order and output names as Methods. Predictions and explanations name the fitted model.

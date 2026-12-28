@@ -2101,4 +2101,4 @@ fn check_terminal_role(request: &TrainingRequest, chosen: RecipeTask) -> Result<
 
 #[cfg(test)]
 #[path = "dsl_pipeline_tests.rs"]
-mod tests;
+pub(crate) mod tests;

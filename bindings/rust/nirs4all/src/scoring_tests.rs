@@ -409,3 +409,313 @@ fn run_scores(folds: &[Value], pool: &Value, i: usize) {
         &format!("run {i} pooled"),
     );
 }
+
+#[test]
+fn a_class_seen_only_in_validation() {
+    if !available() {
+        return;
+    }
+    let truth = json!([0, 1, 1, 1]);
+    let points = Points {
+        classes: vec![json!(1)],
+        values: vec![vec![1.]; 4],
+        ..Default::default()
+    };
+    let (_, scores) = read(truth.clone(), points, Value::Null);
+    let pooled = diagnostics(&json!({"task":"classification","metric":"specificity",
+        "folds":[{"truth":truth,"class_labels":[1],"predicted":[1,1,1,1]}]}))
+    .unwrap();
+    assert_eq!(
+        json!([scores[0]["metrics"]["specificity"], pooled["pooled"]]),
+        json!([0., 0.])
+    );
+}
+
+/// The fixture starts with the user's targets, before any transformation or class encoding.
+fn recipe(case: &Value) -> (Value, Value) {
+    let mut raw = json!({"targets":case["targets"],"partitions":{"train":9,"test":[9,10,11]}});
+    if case["targets"].as_array().unwrap().len() == 2 {
+        raw["target_names"] = json!(["first", "second"]);
+    }
+    let kind = case["kind"].as_str().unwrap();
+    let mut steps = Vec::new();
+    let model = if case["model"] == "ridge" {
+        if matches!(kind, "log" | "scale") {
+            let step = if kind == "scale" {
+                "n4m:preprocessing.scaling.standard_scale"
+            } else {
+                "toy:lib.Log"
+            };
+            steps.push(json!({"y_processing":step}));
+        }
+        json!({"class":"n4m:models.regularized.ridge","params":{"alpha":0.3,"scale_x":false}})
+    } else {
+        let n = case["classes"].as_array().unwrap().len();
+        match kind {
+            "fixed" => steps.push(
+                json!({"y_processing":{"class":"n4m:preprocessing.resampling.range_discretizer",
+                "params":{"edges":&[11.,13.][..n-1]}}}),
+            ),
+            "learned" => steps.push(
+                json!({"y_processing":{"class":"n4m:preprocessing.resampling.kbins_discretizer",
+                "params":{"n_bins":n,"strategy":"uniform"}}}),
+            ),
+            _ => raw["task_type"] = json!("classification"),
+        }
+        let mut params = json!({"n_components":1});
+        if kind == "selected" {
+            params["fit_inputs"] = json!({"labels":{"target":"second"}});
+        }
+        let model = case["model"].as_str().unwrap();
+        json!({"class":format!("n4m:models.classification.{model}"),"params":params})
+    };
+    steps.push(json!({"model":model}));
+    let (mut item, _) =
+        crate::dataset_read::read_dataset(json!({"rows":raw,"matrices":[case["x"]]})).unwrap();
+    let mut data = item["dataset"].take();
+    data["fold_ids"] = json!(vec![Value::Null; 12]);
+    for i in 0..9 {
+        data["fold_ids"][i] = json!(format!("f{}", i / 3));
+    }
+    (data, json!({"schema":"dag-ml.pipeline-dsl.v1","dsl":steps}))
+}
+
+fn check_run(case: &Value, run: &Value) {
+    let name = case["name"].as_str().unwrap();
+    let rows = run["results"]["predictions"].as_array().unwrap();
+    for (fold, expected) in case["expected"].as_object().unwrap() {
+        let part = if fold == "final" { "test" } else { "val" };
+        let row = rows
+            .iter()
+            .find(|r| r["fold_id"] == *fold && r["partition"] == part)
+            .unwrap();
+        let mut wanted = expected.clone();
+        let metrics = &row["scores"][part];
+        let keys: &[&str] = if case["model"] == "ridge" {
+            &["rmse", "mse", "mae", "r2"]
+        } else {
+            &["accuracy", "balanced_accuracy", "f1"]
+        };
+        wanted
+            .as_object_mut()
+            .unwrap()
+            .retain(|k, _| keys.contains(&k.as_str()));
+        check(metrics, &wanted, &format!("{name} run {fold}"));
+        let matrix = |key: &str, n: usize| {
+            row[key]
+                .as_array()
+                .unwrap()
+                .chunks(n)
+                .map(|r| json!(r))
+                .collect::<Value>()
+        };
+        let indices = row["sample_indices"].as_array().unwrap();
+        let truth: Value = indices
+            .iter()
+            .map(|i| case["truth"][i.as_u64().unwrap() as usize].clone())
+            .collect();
+        let input = match case["classes"].as_array() {
+            Some(axis) => {
+                let mut input = json!({"task":"classification","truth":truth,"predicted":row["y_pred"],
+                    "class_labels":(0..axis.len()).collect::<Vec<_>>()});
+                if case["model"] == "pls_logistic" {
+                    input["predicted"] = matrix("y_proba", axis.len());
+                    input["prediction_kind"] = json!("probabilities");
+                }
+                input
+            }
+            None => {
+                json!({"task":"regression","truth":truth,"predicted":matrix("y_pred",case["columns"].as_array().unwrap().len())})
+            }
+        };
+        let report = diagnostics(&input);
+        if case["kind"] == "missing" && fold == "final" {
+            assert!(report.unwrap_err().contains("real numeric"));
+        } else {
+            check(
+                &report.unwrap(),
+                expected,
+                &format!("{name} diagnostics {fold}"),
+            );
+        }
+    }
+}
+
+fn check_calibration(case: &Value, calibration: Value, prediction: &Value) {
+    use crate::conformal_rows::ConformalRows;
+    if case["classes"].is_array() {
+        // Class 0 is first on rows 9 and 11 and last on row 10.
+        let scores = &calibration["calibrators"][0]["[]"]["scores"];
+        assert_eq!(scores[0], 0.);
+        assert_eq!(scores[2], 0.);
+        let other = 1. - prediction["y_proba"][1][0].as_f64().unwrap();
+        assert!((scores[1].as_f64().unwrap() - other).abs() < 1e-11);
+    }
+    let read = PredictionCalibration::from_value(calibration).unwrap();
+    let mut rows = ConformalRows {
+        sample_ids: vec!["a".into(), "b".into()],
+        ..Default::default()
+    };
+    if let Some(axis) = case["classes"].as_array() {
+        // At 50% the second of three scores is zero. Only the largest probabilities enter.
+        rows.predictions = vec![vec![0.2, 0.8], vec![0.5, 0.5]];
+        let mut sets = vec![vec![false, true], vec![true, true]];
+        if axis.len() == 3 {
+            rows.predictions = vec![vec![0.1, 0.7, 0.2], vec![0.4, 0.4, 0.2]];
+            sets = vec![vec![false, true, false], vec![true, true, false]];
+        }
+        let applied = read.apply(&rows).unwrap();
+        assert_eq!(applied["results"][0]["sets"], json!(sets));
+    } else {
+        let width = case["columns"].as_array().unwrap().len();
+        rows.predictions = vec![vec![1.; width], vec![3.; width]];
+        let applied = read.apply(&rows).unwrap();
+        for col in 0..width {
+            let mut errors = [9, 10, 11].map(|i| {
+                let p = &prediction["y_pred"][i - 9];
+                let p = p.get(col).unwrap_or(p).as_f64().unwrap();
+                (case["truth"][i][col].as_f64().unwrap() - p).abs()
+            });
+            errors.sort_by(f64::total_cmp);
+            for (i, p) in [1., 3.].iter().enumerate() {
+                check(
+                    &applied["results"][col]["cells"][i][0],
+                    &json!({"lower":p-errors[1],"upper":p+errors[1]}),
+                    "calibrated interval",
+                );
+            }
+        }
+    }
+}
+
+fn check_operations(case: &Value, library: &Path) {
+    use crate::n4a_owner_native::{predict_rows, recipe_archive};
+    use crate::pipeline_uncertainty::calibrate;
+    let (data, pipeline) = recipe(case);
+    let name = case["name"].as_str().unwrap();
+    let request = json!({"dataset":data,"pipeline":pipeline});
+    let run = crate::pipeline_workflow::run(&request, "spectra", library, "scores");
+    if case["kind"] == "both" {
+        let error = run.unwrap_err().to_string();
+        assert!(error.contains("one target"), "{name} run: {error}");
+        return;
+    }
+    let run = run.unwrap();
+    check_run(case, &run);
+    let test = selected(&data, Some(&json!({"partition":"test"}))).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model.n4a");
+    let destination = dir.path().join("calibrated.n4a");
+    let archive = recipe_archive(&run, Default::default()).unwrap();
+    crate::results::publish_archive(&archive, &path).unwrap();
+    let pred = predict_rows(&archive, &json!({"dataset":test}), library, "p").unwrap();
+    let expected = &case["expected"]["final"];
+    let mut decisions = expected.clone();
+    if case["classes"].is_array() {
+        let target = case["targets"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .as_array()
+            .unwrap();
+        let measured = &target[9..];
+        let scoring =
+            crate::scoring_targets(&json!({"prediction":pred,"values":measured})).unwrap();
+        let truth = scoring["scoring"]
+            .get("values")
+            .cloned()
+            .unwrap_or_else(|| json!(measured));
+        let mut array = json!({"task":"classification","class_labels":case["classes"],"truth":truth,"predicted":pred["y_pred"]});
+        for key in ["roc_auc", "log_loss"] {
+            decisions.as_object_mut().unwrap().remove(key);
+        }
+        check(
+            &diagnostics(&array).unwrap(),
+            &decisions,
+            &format!("{name} exported labels"),
+        );
+        if case["model"] == "pls_logistic" {
+            array["predicted"] = pred["y_proba"].clone();
+            array["prediction_kind"] = json!("probabilities");
+            check(
+                &diagnostics(&array).unwrap(),
+                expected,
+                &format!("{name} exported probabilities"),
+            );
+        }
+    } else {
+        for (col, want) in case["columns"].as_array().unwrap().iter().enumerate() {
+            let (truth, points): (Vec<_>, Vec<_>) = (0..3)
+                .filter_map(|i| {
+                    let p = &pred["y_pred"][i];
+                    Some((case["truth"][i + 9][col].as_f64()?, p.get(col).unwrap_or(p)))
+                })
+                .unzip();
+            let array = json!({"task":"regression","truth":truth,"predicted":points});
+            check(
+                &diagnostics(&array).unwrap(),
+                want,
+                &format!("{name} exported column {col}"),
+            );
+        }
+    }
+    for file in [None, Some(path.as_path())] {
+        let mut request = json!({"dataset":test,"scenarios":[]});
+        if file.is_none() {
+            request["model"] = run.clone();
+        }
+        let report = robustness(
+            &request.to_string(),
+            file,
+            library,
+            "robust",
+            Default::default(),
+        )
+        .unwrap();
+        let scores = report["reference"]["metrics"].as_array().unwrap();
+        assert_eq!(scores.len(), case["columns"].as_array().map_or(1, Vec::len));
+        for (col, score) in scores.iter().enumerate() {
+            check(
+                &score["metrics"],
+                case["columns"].get(col).unwrap_or(&decisions),
+                &format!("{name} robustness {file:?}"),
+            );
+        }
+        request.as_object_mut().unwrap().remove("scenarios");
+        request["options"] = json!({"coverages":[0.5]});
+        let calibration = calibrate(
+            &request.to_string(),
+            file,
+            file.map(|_| destination.as_path()),
+            library,
+            "cal",
+            Default::default(),
+        );
+        let refusal = match (case["model"].as_str(), case["kind"].as_str()) {
+            (Some("pls_lda"), _) => Some("no class probabilities"),
+            (_, Some("missing")) => Some("not a number"),
+            _ => None,
+        };
+        if let Some(reason) = refusal {
+            let error = calibration.unwrap_err();
+            assert!(error.contains(reason), "{name} calibration: {error}");
+        } else {
+            check_calibration(case, calibration.unwrap(), &pred);
+        }
+    }
+}
+
+#[test]
+fn operations_match_sklearn() {
+    if !available() {
+        return;
+    }
+    let lib = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+    use crate::methods::host::with_hosts;
+    use crate::pipeline_workflow::dsl_pipeline::tests::host::toy;
+    for case in fixture()["recipes"].as_array().unwrap() {
+        eprintln!("Checking {}", case["name"]);
+        with_hosts(vec![toy("toy")], || check_operations(case, Path::new(&lib)));
+    }
+}

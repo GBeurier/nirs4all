@@ -1028,6 +1028,9 @@ pub fn predict_pipeline_matrix(
     library: &Path,
     run_id: &str,
 ) -> Result<Value, String> {
+    if record.get("mask").is_some() {
+        return pipeline_explain::predict_masks(record, x, library, run_id);
+    }
     let rows = read_rows(record, "predict", &[], Some(x))?;
     answer_rows(record, rows, library, run_id)
 }

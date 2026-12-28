@@ -149,41 +149,42 @@ struct Predicted {
 
 struct Model<'a> {
     pipeline: FittedPipeline,
-    rows: &'a NewRows,
     run_id: &'a str,
 }
 
-impl Model<'_> {
-    fn masked_metadata(&self, row: Option<usize>, count: usize) -> Value {
-        match (row, self.rows.metadata.as_object()) {
-            (Some(at), Some(columns)) => {
-                let repeated = |(name, cells): (&String, &Value)| {
-                    (name.clone(), Value::Array(vec![cells[at].clone(); count]))
-                };
-                Value::Object(columns.iter().map(repeated).collect())
-            }
-            _ => Value::Null,
-        }
-    }
+/// The labels shared by all the masks of one row, also for a package of the host.
+#[derive(serde::Serialize, Deserialize)]
+struct Mask {
+    sample_id: Option<String>,
+    numbered_rows: bool,
+    unit: Option<String>,
+    group: Option<String>,
+    metadata: BTreeMap<String, Value>,
+}
 
-    fn masked(&mut self, x: NumericMatrix, row: Option<usize>) -> Result<Predicted, String> {
+impl Model<'_> {
+    fn masked(&mut self, x: NumericMatrix, row: &Mask) -> Result<Predicted, String> {
         let count = x.rows;
-        let original = self.rows;
-        let at = row.filter(|_| self.pipeline.reads_labels());
-        let repeat =
-            |column: &Option<Vec<String>>| Some(vec![column.as_ref()?[at?].clone(); count]);
-        let metadata = self.masked_metadata(row, count);
+        let repeat = |value: &String| vec![value.clone(); count];
+        let metadata = row
+            .metadata
+            .iter()
+            .map(|(name, cell)| (name.clone(), Value::Array(vec![cell.clone(); count])));
         let masks = NewRows {
             sample_ids: (0..count).map(|row| format!("explain:{row}")).collect(),
-            numbered_rows: at.is_none() || original.numbered_rows,
-            units: repeat(&original.units),
-            groups: repeat(&original.groups),
+            numbered_rows: row.numbered_rows,
+            units: row.unit.as_ref().map(repeat),
+            groups: row.group.as_ref().map(repeat),
             x,
-            metadata,
+            metadata: if row.metadata.is_empty() {
+                Value::Null
+            } else {
+                Value::Object(metadata.collect())
+            },
             warnings: Vec::new(),
             columns: Columns::default(),
         };
-        self.predict(masks, at.map(|i| original.sample_ids[i].as_str()))
+        self.predict(masks, row.sample_id.as_deref())
     }
 
     fn predict(&mut self, rows: NewRows, masked: Option<&str>) -> Result<Predicted, String> {
@@ -289,7 +290,7 @@ fn rounded(value: f64) -> f64 {
 /// refusal in `refused`: the errors of Methods have a kind of their own.
 fn answers<'a, 'm>(
     model: &'a mut Model<'m>,
-    row: Option<usize>,
+    row: Mask,
     range: &'a mut Range,
     refused: &'a mut Option<String>,
 ) -> impl FnMut(&Matrix) -> Result<Matrix, n4m::Error> + use<'a, 'm> {
@@ -300,7 +301,7 @@ fn answers<'a, 'm>(
             rows: batch.rows,
             cols: batch.cols,
         };
-        let predicted = model.masked(rows, row);
+        let predicted = model.masked(rows, &row);
         predicted
             .map(|predicted| {
                 widen(range, &predicted.values);
@@ -482,16 +483,13 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
         }
     }
     let graph = &package.effective_plan.graph_plan.graph;
-    let by_row = pipeline.reads_labels()
+    let named = pipeline.reads_labels();
+    let by_row = named
         || graph
             .nodes
             .iter()
             .any(|node| node.metadata.contains_key("dsl_branch_view_plan"));
-    let mut model = Model {
-        pipeline,
-        run_id,
-        rows: &rows,
-    };
+    let mut model = Model { pipeline, run_id };
     let columns = rows.x.cols;
     if columns == 0 {
         return Err("give at least one row to explain, and as many columns in every row".into());
@@ -542,7 +540,22 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
     };
     let background_x = spectra(&background);
     let parts = explained.chunks(if by_row { 1 } else { explained.len() });
-    let row_of = |part: &[usize]| by_row.then(|| part[0]);
+    let row_of = |part: &[usize]| {
+        let at = part[0];
+        let value = |column: &Option<Vec<String>>| Some(column.as_ref()?[at].clone());
+        let metadata = rows.metadata.as_object().filter(|_| by_row);
+        Mask {
+            numbered_rows: !named || rows.numbered_rows,
+            sample_id: named.then(|| rows.sample_ids[at].clone()),
+            unit: value(&rows.units).filter(|_| named),
+            group: value(&rows.groups).filter(|_| named),
+            metadata: metadata
+                .into_iter()
+                .flatten()
+                .map(|(name, cells)| (name.clone(), cells[at].clone()))
+                .collect(),
+        }
+    };
 
     let not_affine = crate::methods::not_affine(model.pipeline.package());
     let mut not_affine = not_affine.map_err(|error| error.to_string())?;
@@ -645,11 +658,14 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
     for (part, positions) in parts.enumerate() {
         let own = spectra(positions);
         let answer = if let Some(name) = external {
-            let named = model.pipeline.reads_labels();
-            let id = named.then(|| rows.sample_ids[positions[0]].as_str());
-            let metadata = model.masked_metadata(row_of(positions), 1);
-            let (answer, version) =
-                explain_package(name, &options, own, &background_x, &shown, id, metadata)?;
+            let (answer, version) = explain_package(
+                name,
+                &options,
+                own,
+                &background_x,
+                outputs,
+                row_of(positions),
+            )?;
             engine = Some(json!({"name":format!("python-{name}"),"version":version}));
             answer
         } else if let Some(form) = affine.get(part) {
@@ -922,30 +938,34 @@ fn kind(method: ShapMethod) -> &'static str {
     }
 }
 
+/// A batch requested by a host explainer.
+pub(super) fn predict_masks(
+    record: &Value,
+    x: NumericMatrix,
+    library: &Path,
+    run_id: &str,
+) -> Result<Value, String> {
+    let row = Mask::deserialize(&record["mask"]).map_err(|e| e.to_string())?;
+    let pipeline = FittedPipeline::open(&record["model"], library, run_id)?;
+    let predicted = Model { pipeline, run_id }.masked(x, &row)?;
+    Ok(json!({"values": predicted.values.data}))
+}
+
 /// The host computes only the effects and the base values, for all outputs.
 fn explain_package(
     name: &str,
     options: &Options,
     x: Matrix,
     background: &Matrix,
-    shown: &Predicted,
-    id: Option<&str>,
-    metadata: Value,
+    outputs: usize,
+    row: Mask,
 ) -> Result<(Attributed, Value), String> {
     let host = host_session()
         .and_then(|session| session.host("explain:package"))
         .ok_or_else(|| format!("engine='{name}' needs the Python SDK"))?;
     let kind = kind(options.method.sampled().unwrap_or_default());
-    let outputs = shown.values.cols;
-    let prediction = if shown.space == "class_probability" {
-        "y_proba"
-    } else {
-        "raw_values"
-    };
     let params = BTreeMap::from([
-        ("metadata".into(), metadata),
-        ("sample_id".into(), json!(id)),
-        ("prediction".into(), json!(prediction)),
+        ("mask".into(), json!(row)),
         ("outputs".into(), json!(outputs)),
         ("n_permutations".into(), json!(options.permutations())),
         ("seed".into(), json!(options.random_state)),
@@ -1007,7 +1027,7 @@ fn sampled(
     x: &Matrix,
     background: &Matrix,
     grouping: Option<(&[i64], usize)>,
-    row: Option<usize>,
+    row: Mask,
     method: Method,
     options: &Options,
     outputs: usize,
