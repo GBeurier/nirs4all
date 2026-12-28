@@ -46,13 +46,14 @@ def run_on_core(
     options: Mapping[str, Any] | None = None,
     *,
     name: str = "",
+    prediction_names: list[str] | None = None,
     random_state: int | None = None,
     refit: Any = None,
     charts: bool = True,
     visible: bool = False,
     workspace: Path | None = None,
     pictures: Path | None = None,
-) -> RunResult:
+) -> RunResult | list[NativePipeline]:
     """Run each recipe on each dataset, and save the runs in `workspace` when one is given.
 
     Args:
@@ -61,6 +62,7 @@ def run_on_core(
         options: The other options of `nirs4all.run`: `tuning`, `selection`, and `results_path`, a folder that gets one
             folder with the scores, the predictions and the model of each run.
         name: The name of the recipes.
+        prediction_names: Names of the outputs of an unscored model.
         random_state: The seed of the runs.
         refit: `True`, `False`, or what the final models are, as `{"top_k": 3}`. None: what the recipe says, or `True`.
         charts: Whether the chart steps draw.
@@ -73,7 +75,7 @@ def run_on_core(
     """
     options = dict(options or {})
     tuning, results_path = options.pop("tuning", None), options.pop("results_path", None)
-    beside = {"name": name, "random_state": random_state, "refit": refit, "selection": options.pop("selection", None)}
+    beside = {"prediction_names": prediction_names, "name": name, "random_state": random_state, "refit": refit, "selection": options.pop("selection", None)}
     computing = {key: options.pop(key, None) for key in ("n_jobs", "checkpoint", "progress")}
     if asked := [option for option, value in options.items() if value is not None]:
         files = " Call `nirs4all.core.logging.configure_logging(log_file=\"run.log\")` before the runs." if asked[0].startswith("log_") else ""
@@ -102,6 +104,8 @@ def run_on_core(
         if "could not convert string to float" in str(error) and (words := _words(datasets)):
             raise ValueError(f"{error}\n{words}") from error
         raise
+    if prediction_names is not None:
+        return runs
     result = RunResult(runs)
     for warning in result.warnings:
         warnings.warn(warning, UserWarning, stacklevel=3)

@@ -180,9 +180,9 @@ def save_workspace_calibrated_result(
     workspace_path: str | Path, calibration: Mapping[str, Any], *, name: str = "", conformal_id: str | None = None, metadata: Mapping[str, Any] | None = None,
 ) -> str:
     """Save a calibration in a workspace, and return its identifier. ``metadata`` can hold what you want to keep with it."""
-    return save_record(workspace_path, PROFILE, calibration, record_id=conformal_id, name=name, metadata=metadata)
+    return save_record(workspace_path, "conformal", calibration, record_id=conformal_id, name=name, metadata=metadata)
 
 
 def load_workspace_calibrated_result(workspace_path: str | Path, conformal_id: str) -> dict[str, Any]:
     """Read a calibration of a workspace by its identifier."""
-    return read_record(workspace_path, PROFILE, conformal_id)
+    return read_record(workspace_path, "conformal", conformal_id)

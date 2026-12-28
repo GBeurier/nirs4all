@@ -243,6 +243,12 @@ def observe(plan: dict, work: Path) -> dict:
         return {"status": "ok", "message": "", "fit": fit, "replay": None}
     if route == "archive":
         return saved_file(plan, work)
+    if route == "workspace-record":
+        folder = work / f"{HOST}.workspace"
+        saved = json.loads(Path(plan["data"]).read_text())
+        key = nirs4all.save_workspace_calibrated_result(folder, saved, **plan["recipe"])
+        found = nirs4all.load_workspace_calibrated_result(folder, key)
+        return {"status": "ok", "message": "", "fit": found, "replay": None}
     if route == "fold-cv":
         return fold_cv(plan, work)
     if route == "host":
@@ -304,7 +310,7 @@ def observe(plan: dict, work: Path) -> dict:
         if "export" in plan["operations"]:
             model = nirs4all_core.NativeMultimodal.load(model.export(work / f"{HOST}.model.json"))
         if "retrain" in plan["operations"]:
-            observation["retrain"] = model.retrain(json.loads(Path(plan["retrain_data"]).read_text())).to_dict()
+            observation["retrain"] = model.retrain(json.loads(Path(plan["retrain_data"]).read_text()), **options.get("retrain", {})).to_dict()
         if "predict" in plan["operations"]:
             observation["replay"] = model.predict(json.loads(Path(plan["query_record"]).read_text()))
         return observation
@@ -312,8 +318,22 @@ def observe(plan: dict, work: Path) -> dict:
         folds = json.loads(Path(plan["folds"]).read_text())["folds"] if plan.get("folds") else None
         host = nirs4all_core.SklearnHost() if plan["id"].startswith("host.sklearn.") else None
         recipe = nirs4all_core.load_pipeline_definition(Path(plan["recipe_file"])).source if plan.get("recipe_file") else plan["recipe"]
+        if "datasets" in recipe:
+            data = nirs4all_core.dataset(json.loads(data_text)).multimodal
+            result = nirs4all.run(recipe["pipeline"], [data] * recipe["datasets"], save_artifacts=False, **recipe["run"])
+            return {**observation, "fit": {"runs": [run.to_dict() for run in result]}}
         workspace = work / f"{HOST}.workspace" if "workspace" in plan["operations"] else None
         model = nirs4all_core.run_pipeline(data_text, recipe, operands=operands, folds=folds, host=host, workspace=workspace)
+        if "extra_field" in plan["operations"]:
+            from nirs4all_core._native_pipeline import _invoke, _library
+
+            request = {"model": model.to_dict(), "dataset": json.loads(data_text), "extra": True}
+            _invoke(None, "pipeline-retrain", request, methods_library=_library(None), run_id="run:again")
+        if "changed_model" in plan["operations"]:
+            directory = work / f"{HOST}.experiment"
+            nirs4all_core.RunResult(model).save(directory)
+            (directory / "model.n4a").write_bytes(b"changed")
+            nirs4all_core.open_experiment(directory)
         if workspace is not None:
             nirs4all_core.native_workspace(workspace, "save_recipe", recipe_id="shared", pipeline=plan["recipe"])
             return {**observation, "fit": model.outcome, "replay": {folder.stem: read_workspace(folder) for folder in work.glob("*.workspace")}}
@@ -329,6 +349,8 @@ def observe(plan: dict, work: Path) -> dict:
     if "retrain" in plan["operations"]:
         retrain_data = json.loads(Path(plan["retrain_data"]).read_text())
         options = {"operands": operands} if operands is not None else {}
+        if plan.get("folds"):
+            options["folds"] = folds
         observation["retrain"] = model.retrain(retrain_data, **options).outcome
     if "predict" in plan["operations"] and plan.get("query_record"):
         observation["replay"] = model.predict(dataset=Path(plan["query_record"]).read_text())
