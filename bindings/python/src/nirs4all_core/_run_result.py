@@ -509,14 +509,8 @@ class RunResult:
         A model whose predictions another one reads, as a base model of a stack, keeps the complete recipe and answers alone.
         A row of one fold of several is refused: a run keeps no model of a fold.
         """
-        owner = self._runs.get(str(row.get("run_id")))
-        runs = [] if owner is None else [owner._record]  # Core reads the run of the row, so the others stay here.
-        try:
-            record = _invoke(self.predictions._cli, "model", {"model": {"runs": runs}, "row": _model_row(row)})
-        except RuntimeError as refusal:
-            raise ValueError(str(refusal)) from None
-        assert owner is not None
-        return NativePipeline(record, owner._cli, owner._methods_library_path, owner._hosts)
+        owner = self._runs.get(str(row.get("run_id"))) or self.pipeline
+        return owner.model_of(row)
 
     def export(self, path: str | Path, source: Mapping[str, Any] | None = None) -> Path:
         """Write the model of `source`, a row of this result, else the best one: see `NativePipeline.export`."""
