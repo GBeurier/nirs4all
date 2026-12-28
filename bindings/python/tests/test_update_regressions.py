@@ -35,7 +35,7 @@ class InstalledNativeTest(unittest.TestCase):
             core.calibrate_pipeline(archive, fixture("cal."), coverages=[0.8], archive=calibrated)
             query = fixture("fresh.")
             prediction = core.predict_intervals(calibrated, query)
-            report = core.pipeline_robustness(calibrated, query, [{"kind": "spectral_noise", "severity": 0.01, "seed": 1}])
+            report = core.pipeline_robustness(calibrated, query, [{"kind": "spectral_noise", "severity": 0.01, "random_state": 1}])
             self.assertEqual(report["reference"]["sample_ids"], prediction["sample_ids"])
             self.assertEqual(report["reference"]["point_predictions"], prediction["predictions"])
             self.assertEqual(report["reference"]["intervals"][0]["cells"], prediction["results"][0]["cells"])

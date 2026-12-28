@@ -33,12 +33,12 @@ _COMPARISON = "\x00nirs4all-value"
 _PAGE = 256
 
 
-def expand_recipe(recipe: Any, seed: int | None = None, sample: int | None = None, start: int = 0, stop: int | None = None, changes: bool = False) -> dict[str, Any]:
+def expand_recipe(recipe: Any, random_state: int | None = None, sample: int | None = None, start: int = 0, stop: int | None = None, changes: bool = False) -> dict[str, Any]:
     """Expand a page of a recipe with the choices of each variant."""
     from ._native import RecipeExpansion
 
     projection = _Projection()
-    request = {"template": projection.encode(recipe), "recipe": True, "changes": changes, "seed": seed, "sample": sample}
+    request = {"template": projection.encode(recipe), "recipe": True, "changes": changes, "random_state": random_state, "sample": sample}
     expansion = RecipeExpansion(_json(request))
     page = json.loads(expansion.page_json(start, expansion.total_count if stop is None else stop))
     for variant in page["variants"]:
@@ -48,9 +48,9 @@ def expand_recipe(recipe: Any, seed: int | None = None, sample: int | None = Non
     return page
 
 
-def generate_variants(recipe: Any, seed: int | None = None, sample: int | None = None) -> list[Any]:
+def generate_variants(recipe: Any, random_state: int | None = None, sample: int | None = None, start: int = 0, stop: int | None = None) -> list[Any]:
     """Expand generators of a value, preserving Python objects."""
-    return list(expand_spec_iter(recipe, seed, sample))
+    return [value for value, _ in _Projection().variants(recipe, random_state, sample=sample, start=start, stop=stop)]
 
 
 def expand_spec(node: Any, seed: int | None = None) -> list[Any]:
@@ -98,7 +98,7 @@ def describe_variants(node: Any, seed: int | None = None, *, sample_size: int | 
     from ._native import RecipeExpansion
 
     projection = _Projection()
-    request = {"template": projection.shown(projection.encode(node)), "recipe": True, "changes": True, "seed": seed, "sample": sample_size}
+    request = {"template": projection.shown(projection.encode(node)), "recipe": True, "changes": True, "random_state": seed, "sample": sample_size}
     expansion = RecipeExpansion(_json(request))
     page = json.loads(expansion.page_json(0, expansion.total_count))
     for text in expansion.warnings:
@@ -250,19 +250,20 @@ class _Projection:
         return {str(one(int(key[len(_KEY):]))) if key.startswith(_KEY) else key: self.shown(item) for key, item in value.items()}
 
     def variants(
-        self, node: Any, seed: int | None, *, recipe: bool = False, sample: int | None = None,
+        self, node: Any, seed: int | None, *, recipe: bool = False, sample: int | None = None, start: int = 0, stop: int | None = None,
     ) -> Iterator[tuple[Any, list[dict[str, Any]]]]:
         from ._native import RecipeExpansion
 
         if seed is not None and type(seed) is not int:
             raise ValueError("seed must be an integer or None")
         request = {"template": self.encode(node), "constraint_key": _COMPARISON, "recipe": recipe,
-                   "seed": seed, "sample": sample}
+                   "random_state": seed, "sample": sample}
         expansion = RecipeExpansion(_json(request))
         for text in expansion.warnings:
             warnings.warn(text, UserWarning, stacklevel=2)
-        for start in range(0, expansion.total_count, _PAGE):
-            page = json.loads(expansion.page_json(start, start + _PAGE))
+        end = expansion.total_count if stop is None else min(stop, expansion.total_count)
+        for place in range(start, end, _PAGE):
+            page = json.loads(expansion.page_json(place, min(place + _PAGE, end)))
             for variant in page["variants"]:
                 value, choices = variant["value"], variant["choices"]
                 yield (self.restore(value), self.restore(choices)) if self.objects else (value, choices)

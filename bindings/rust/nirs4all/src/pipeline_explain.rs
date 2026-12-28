@@ -99,7 +99,7 @@ struct Options {
     n_coalitions: Option<i64>,
     lime_kernel_width: f64,
     lime_ridge: f64,
-    seed: u64,
+    random_state: u64,
     group_width: Option<usize>,
     /// Ranges of columns, the end excluded. Each column outside is a group of its own.
     group_ranges: Option<Vec<(usize, usize)>>,
@@ -122,7 +122,7 @@ impl Default for Options {
             n_coalitions: None,
             lime_kernel_width: ShapOptions::default().lime_kernel_width,
             lime_ridge: ShapOptions::default().lime_ridge,
-            seed: dag_ml_core::DEFAULT_ROOT_SEED,
+            random_state: dag_ml_core::DEFAULT_ROOT_SEED,
             group_width: None,
             group_ranges: None,
             output: None,
@@ -520,12 +520,17 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
         return Err("`n_coalitions` is the budget of `kernel` and `lime`; `permutation` has `n_permutations`".into());
     }
     // JavaScript and R have no exact number above.
-    if options.seed >= 1 << 53 {
-        return Err("`seed` is a whole number below 2^53".into());
+    if options.random_state >= 1 << 53 {
+        return Err("`random_state` is a whole number below 2^53".into());
     }
     let context = Context::new().map_err(native)?;
-    let background = background_rows(&context, &population, options.n_background, options.seed)
-        .map_err(native)?;
+    let background = background_rows(
+        &context,
+        &population,
+        options.n_background,
+        options.random_state,
+    )
+    .map_err(native)?;
     if background.len() == 1 && !matches!(options.baseline, Baseline::Interpolate) {
         warnings
             .push("the background is 1 row, so each value is a difference with this row".into());
@@ -787,7 +792,7 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
         ),
         ("n_background", json!(background.len())),
         ("background_selection", json!("seeded_without_replacement")),
-        ("seed", json!(options.seed)),
+        ("seed", json!(options.random_state)),
     ]);
     match method {
         Method::Permutation => settings.insert("n_permutations", json!(options.permutations())),
@@ -943,7 +948,7 @@ fn explain_package(
         ("prediction".into(), json!(prediction)),
         ("outputs".into(), json!(outputs)),
         ("n_permutations".into(), json!(options.permutations())),
-        ("seed".into(), json!(options.seed)),
+        ("seed".into(), json!(options.random_state)),
     ]);
     let rows = x.rows;
     let width = (x.cols + 1) * outputs;
@@ -1023,7 +1028,7 @@ fn sampled(
         n_coalitions: options.n_coalitions.unwrap_or(0),
         lime_kernel_width: options.lime_kernel_width,
         lime_ridge: options.lime_ridge,
-        seed: options.seed,
+        seed: options.random_state,
         ..ShapOptions::default()
     };
     let coded = |table: &Matrix| Matrix {

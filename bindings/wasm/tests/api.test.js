@@ -15,6 +15,8 @@ test('public calls and fields follow the Core table', () => {
   assert.deepEqual(Object.keys(sdk.session()).sort(), api.session.fields.toSorted());
   const types = readFileSync(new URL('../src/index.d.ts', import.meta.url), 'utf8');
   for (const [name, keys] of [['DatasetOptions', api.dataset.javascript_options], ['RunOptions', api.run.javascript_options],
+    ['ExplainOptions', api.explain.arguments.slice(2).map(arg => arg.split(':')[0])],
+    ['ExpandOptions', api.expand_recipe.arguments.slice(1).map(arg => arg.split(':')[0])],
     ['Prediction', api.predict.javascript_fields]]) {
     const body = types.split('interface ' + name + ' ')[1].split('}')[0].replace(/\/\*[\s\S]*?\*\//g, '');
     assert.deepEqual([...body.matchAll(/(?:^|[;{])\s*(\w+)\??:/g)].map(match => match[1]), keys, name);
@@ -28,6 +30,27 @@ test('controller modules use the same spelling', async () => {
     const module = await import('nirs4all/' + entry);
     for (const name of Object.keys(module)) {
       if (/^[a-z]/.test(name)) assert.equal(name, name.toLowerCase(), entry);
+    }
+  }
+});
+
+test('packed arguments and their defaults follow the Core table', () => {
+  const audit = readFileSync(new URL('../src/audit.js', import.meta.url), 'utf8');
+  const auditKeys = [...audit.match(/const AUDIT = \[([^\]]+)\]/)[1].matchAll(/'(\w+)'/g)].map(match => match[1]);
+  assert.deepEqual(auditKeys.toSorted(), api.robustness_report.arguments.slice(3).map(arg => arg.split(':')[0]).sort());
+  for (const [name, first] of [['generate', 1], ['retrain', 2], ['calibrate', 2], ['calibrate_predictions', 3], ['robustness', 3]]) {
+    const source = sdk[name].toString();
+    const arguments_ = api[name].arguments.slice(first);
+    const keys = arguments_.map(arg => arg.split(':')[0]);
+    const options = source.match(/check_options\(options, \[([^\]]+)\]/)[1];
+    const actual = [...options.matchAll(/'(\w+)'/g)].map(match => match[1]);
+    if (options.includes('...AUDIT')) actual.push(...auditKeys);
+    assert.deepEqual(actual.sort(), keys.sort(), name);
+    for (const arg of arguments_) {
+      const [key, value] = arg.split(/:\w+=/);
+      if (value === 'null') continue;
+      const defaults = ['generate', 'retrain'].includes(name) ? source : audit;
+      assert.ok(defaults.includes(key + ' = ' + value.replaceAll('"', "'")), name + '.' + key);
     }
   }
 });

@@ -435,7 +435,7 @@ fn list_variants(values: &Values) -> Result<Value> {
     };
     let steps = written_steps(Path::new(required(values, "input")?))?;
     let request = json!({"template": steps, "recipe": true, "changes": true,
-        "seed": number("seed")?, "stop": number("count")?});
+        "random_state": number("seed")?, "stop": number("count")?});
     let mut page: Value = serde_json::from_str(&expand_recipe_json(&request.to_string())?)?;
     let variants = page["variants"].as_array_mut().into_iter().flatten();
     let variants = variants.map(|one| {

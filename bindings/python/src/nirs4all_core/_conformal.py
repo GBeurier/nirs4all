@@ -77,11 +77,11 @@ def apply_calibration(calibration: dict[str, Any] | str | Path, y_pred: Any, sam
     return _invoke(cli, "apply_calibration", {**request, "calibration": calibration})
 
 
-def _on_dataset(model: Any, data: Any, partition: str | dict[str, Any] | None, host: Any, cli: Any, library: Any,
+def _on_dataset(model: Any, data: Any, selector: dict[str, Any] | None, host: Any, cli: Any, library: Any,
                 archive: Any = None, command: str = "calibrate", **request: Any) -> dict[str, Any]:
     """The answer of a command that reads rows with a model, whose warnings are shown."""
     pipeline = model.pipeline if isinstance(model, RunResult) else model
-    request |= {"dataset": dataset(data).to_dict(), "partition": partition}
+    request |= {"dataset": dataset(data).to_dict(), "selector": selector}
     if isinstance(pipeline, NativePipeline):
         if archive is not None:
             raise ValueError("export the model to a .n4a file, and give this file with `archive`")
@@ -106,7 +106,7 @@ def _options(coverages: Any = (0.9,), unit: str | None = None, group_by: Any = (
 
 def calibrate_pipeline(model: NativePipeline | RunResult | str | Path, data: Any, *, coverages: Any = (0.9,),
                        multi_target_policy: str = "marginal", small_sample_policy: str = "error",
-                       unit: str | None = None, group_by: Any = (), partition: str | dict[str, Any] | None = None,
+                       unit: str | None = None, group_by: Any = (), selector: dict[str, Any] | None = None,
                        training_ids: Any = None, training_unit_ids: Any = None, archive: str | Path | None = None,
                        repetition: str | None = None,
                        host: Any = None, methods_library_path: str | Path | None = None,
@@ -114,22 +114,21 @@ def calibrate_pipeline(model: NativePipeline | RunResult | str | Path, data: Any
     """Calibrate the model of a recipe run on a labelled dataset that it never saw.
 
     ``unit`` and ``group_by`` name metadata columns, with the meaning of
-    ``calibrate_predictions``. ``partition`` keeps the rows of one partition, such as
-    ``"test"``, or of ``{"partition": names, "samples": names}``, with the names of rows or of samples. The samples that fitted or selected the model invalidate the guarantee when
+    ``calibrate_predictions``. Use ``selector`` as in ``rows``. The samples that fitted or selected the model invalidate the guarantee when
     they are calibration rows too. When ``model`` is a ``.n4a`` file, ``archive`` names the
     new file that holds the model and its calibration.
 
     Rows without names have numbers, which Core compares with those of the training rows when ``data``
-    is the whole dataset of the run: choose its rows with ``partition``. ``training_ids`` are more
+    is the whole dataset of the run: choose its rows with ``selector``. ``training_ids`` are more
     samples that the model has seen.
     ``repetition`` is the metadata column that names the sample of repeated scans, the default ``unit``.
     """
     options = _options(coverages, unit, group_by, multi_target_policy, small_sample_policy, training_unit_ids, training_ids)
-    return _on_dataset(model, data, partition, host, cli, methods_library_path, archive, options=options, repetition=repetition)
+    return _on_dataset(model, data, selector, host, cli, methods_library_path, archive, options=options, repetition=repetition)
 
 
 def predict_intervals(model: NativePipeline | RunResult | str | Path, data: Any, calibration: dict[str, Any] | None = None, *,
-                      partition: str | None = None, host: Any = None, methods_library_path: str | Path | None = None,
+                      selector: dict[str, Any] | None = None, host: Any = None, methods_library_path: str | Path | None = None,
                       cli: str | Path | None = None) -> dict[str, Any]:
     """Intervals or class sets of a dataset, and their coverage when it has targets.
 
@@ -137,4 +136,4 @@ def predict_intervals(model: NativePipeline | RunResult | str | Path, data: Any,
     calibration does not need it.
     """
     request = {} if calibration is None else {"calibration": calibration}
-    return _on_dataset(model, data, partition, host, cli, methods_library_path, **request)
+    return _on_dataset(model, data, selector, host, cli, methods_library_path, **request)

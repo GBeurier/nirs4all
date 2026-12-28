@@ -154,6 +154,15 @@ fn release_freed_memory() {
     }
 }
 
+/// Merge the inputs of a Python dataset with the domains that IO read.
+#[pyfunction]
+fn dataset_operands(current: &str, given: &str) -> PyResult<String> {
+    let mut item = serde_json::json!({"operands": parse_strict_value(current, "operands")?});
+    nirs4all::dataset_read::add_operands(&mut item, parse_strict_value(given, "operands")?)
+        .map_err(pyo3::exceptions::PyValueError::new_err)?;
+    serialize_json(&item["operands"])
+}
+
 /// The results of one or several runs. It answers the requests of `results`.
 #[pyclass(frozen)]
 struct ResultsReader(nirs4all::results::ResultsReader);
@@ -169,7 +178,7 @@ impl ResultsReader {
 
     fn read(&self, request: &str) -> PyResult<String> {
         let request = parse_strict_json(request, "results request")?;
-        let rows = self.0.read(&request);
+        let rows = nirs4all::read_run::answer(request, |request| self.0.read(request));
         serialize_json(&rows.map_err(pyo3::exceptions::PyValueError::new_err)?)
     }
 }
@@ -398,6 +407,7 @@ fn py_core_error(error: CoreDagMlError) -> PyErr {
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(run_numerical_procedure_json, module)?)?;
     module.add_function(wrap_pyfunction!(run_pipeline_json, module)?)?;
+    module.add_function(wrap_pyfunction!(dataset_operands, module)?)?;
     module.add_class::<ResultsReader>()?;
     let unsupported = module.py().get_type::<crate::host::UnsupportedRecipe>();
     module.add("UnsupportedRecipe", unsupported)?;

@@ -62,7 +62,7 @@
   {
    "kind": "spectral_noise",
    "severity": 0.1,
-   "seed": 4
+   "random_state": 4
   }
  ],
  "new_model": {

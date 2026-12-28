@@ -140,11 +140,11 @@ def installed_host() -> Any:
     return SklearnHost()
 
 
-def prediction_rows(datasets: list[Any], partitions: list[Any], scenario: Any = None, sources: Any = None) -> list[Any]:
+def prediction_rows(datasets: list[Any], selectors: list[Any], scenario: Any = None, sources: Any = None, random_state: int = 0) -> list[Any]:
     """The selected rows of each dataset for a host predictor, optionally after a change of spectra."""
     from .._native_pipeline import _invoke, _library, _record
 
-    request = {"datasets": [_record(data) for data in datasets], "partitions": partitions, "scenario": scenario, "sources": sources}
+    request = {"datasets": [_record(data) for data in datasets], "selectors": selectors, "random_state": random_state, "scenario": scenario, "sources": sources}
     answer = _invoke(None, "change_spectra", request, methods_library=_library(None))
     return answer["datasets"]
 

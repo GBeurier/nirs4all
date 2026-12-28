@@ -14,6 +14,18 @@ place = tempname(); mkdir(place); cleanup = onCleanup(@() rmdir(place, 's')); %#
 previous = warning('off', 'all'); restore = onCleanup(@() warning(previous)); %#ok<NASGU>
 quiet = {'save_artifacts', false, 'save_charts', false};
 
+% A full retraining keeps the predictions and scores by sample.
+y = repelem((0:7).', 2);
+leaf = arrayfun(@num2str, y, 'UniformOutput', false);
+scans = nirs4all.dataset(reshape(1:32, 16, 2), y, 'metadata', struct('leaf', {leaf}), 'repetition', 'leaf', 'aggregate', 'leaf');
+first = nirs4all.run({struct('model', 'n4m:models.regularized.ridge')}, scans, 'random_state', 7, quiet{:});
+again = nirs4all.retrain(first, scans, 'random_state', 7);
+a = nirs4all.results(first, 'query'); b = nirs4all.results(again, 'query');
+assert(numel(a) == numel(b) && any(cellfun(@(row) ~isempty(regexp(row.fold_id, '_agg$', 'once')), a)));
+for k = 1:numel(a)
+    for key = {'partition', 'fold_id', 'scores', 'y_pred'}, assert(isequaln(a{k}.(key{1}), b{k}.(key{1}))); end
+end
+
 % The results of several recipes: failures, parameters, notices.
 runs = nirs4all.run(recipes, nirs4all.dataset(text('train')), quiet{:});
 assert(runs.failed.pipeline == 1 && runs.failed.dataset == 0 && strcmp(runs.failed.error, wanted.failed.error));

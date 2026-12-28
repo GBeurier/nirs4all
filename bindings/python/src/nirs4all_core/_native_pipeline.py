@@ -138,10 +138,10 @@ def run_command(args: Sequence[str]) -> int:
 
 
 def generate(choices: dict[str, list[Any]], *, strategy: str = "cartesian", constraints: dict[str, Any] | None = None,
-             count: int | None = None, seed: int = 0, max_variants: int = 10000, cli: str | Path | None = None) -> list[dict[str, Any]]:
+             count: int | None = None, random_state: int = 0, max_variants: int = 10000, cli: str | Path | None = None) -> list[dict[str, Any]]:
     """Enumerate or sample native variants, preserving array-valued choices."""
     record = {"choices": choices, "strategy": strategy, "constraints": constraints or {}, "count": count,
-              "seed": seed, "max_variants": max_variants}
+              "random_state": random_state, "max_variants": max_variants}
     return _invoke(cli, "generate", record)["variants"]
 
 
@@ -220,7 +220,7 @@ class NativePipeline:
         """The classes of the final model, in the order of its probabilities: names or numbers. Empty for a regression,
         and one list for each target when there are several."""
         request = {"model": self._record, "request": {"name": "classes"}}
-        return list(_invoke(self._cli, "results", request)["rows"][0]["classes"])
+        return list(_invoke(self._cli, "results", request)["rows"])
 
     @property
     def refits(self) -> list[NativePipeline]:
@@ -314,7 +314,7 @@ class NativePipeline:
         ``interpolate``),
         ``n_background``, ``background_indices``, ``sample_indices``, ``group_width`` or
         ``group_ranges``, ``n_permutations``, ``n_coalitions``, ``lime_kernel_width``,
-        ``lime_ridge``, ``seed``, ``output`` and ``feature_names``.
+        ``lime_ridge``, ``random_state``, ``output`` and ``feature_names``.
         """
         record = self._rows(_cells(x), dataset, sample_ids, metadata) | {"options": options}
         return self._ask("explain", record, methods_library_path, cli)
@@ -521,6 +521,8 @@ def run_pipeline(
     folds: Sequence[Mapping[str, Any]] | None = None,
     search_checkpoint: str | Path | Mapping[str, Any] | None = None,
     aggregate: Mapping[str, Any] | None = None,
+    repetition: Any = None,
+    row_numbers: Sequence[int] | None = None,
     score_data: Any = None,
     calibration_data: Any = None,
     test_data: Any = None,
@@ -626,7 +628,11 @@ def run_pipeline(
         given = isinstance(search_checkpoint, Mapping)
         request["search_checkpoint"] = dict(search_checkpoint) if given else str(Path(search_checkpoint).resolve())
     if aggregate is not None:
-        request["aggregate"] = dict(aggregate)
+        request["aggregate"] = aggregate
+    if repetition is not None:
+        request["repetition"] = repetition
+    if row_numbers is not None:
+        request["row_numbers"] = row_numbers
     more = {"score_data": score_data, "calibration_data": calibration_data, "test_data": test_data}
     request |= {name: _record(rows) for name, rows in more.items() if rows is not None}
     if random_state is not None:

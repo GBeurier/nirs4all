@@ -39,9 +39,11 @@ function result = run(pipeline, dataset, varargin)
 %         struct('model', nirs4all.operator('n4m:models.pls.pls_regression', 'n_components', 3))};
 %     result = nirs4all.run(recipe, struct('X', X, 'y', y));
 %     found = nirs4all.predict(result, X(1:3, :)); found.y_pred
-o = nirs4all.internal.options(struct('name', '', 'random_state', [], 'refit', 'of the recipe', 'selection', [], 'tuning', [], 'n_jobs', [], ...
+defaults = struct('name', '', 'session', [], 'random_state', [], 'refit', 'of the recipe', 'selection', [], 'tuning', [], 'n_jobs', [], ...
     'checkpoint', '', 'save_artifacts', true, 'workspace_path', '', 'save_charts', true, 'results_path', '', ...
-    'test_data', [], 'source_id', '', 'prediction_names', [], 'progress', []), varargin);
+    'test_data', [], 'source_id', '', 'prediction_names', [], 'progress', []);
+o = nirs4all.internal.options(defaults, varargin);
+if ~isempty(o.session), o = nirs4all.internal.options(defaults, [o.session.options varargin]); end
 follow = struct(); if ~isempty(o.progress), follow.task = o.progress; end
 extra = struct('score_data', '', 'calibration_data', '');
 if isfield(o.tuning, 'progress_callback')
@@ -82,6 +84,7 @@ flags = nirs4all.internal.ask('pipeline'); flags.source_id = o.source_id;
 [answer, text] = nirs4all.internal.call('run', flags, request, '', follow);
 answers = {text}; if ~single, answers = nirs4all.internal.parts(nirs4all.internal.member(text, 'runs')); end
 kinds = {'runs', 'run'}; result = nirs4all.internal.Model(kinds{single + 1}, answer);
+if ~isempty(o.session), o.session.model = result; end
 if o.save_charts && o.save_artifacts
     drawn = cellfun(@(one) nirs4all.internal.draw(one, workspace), answers, 'UniformOutput', false); result.charts = [drawn{:}];
 end

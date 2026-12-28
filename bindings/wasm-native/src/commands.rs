@@ -24,7 +24,7 @@ use crate::pipeline_workflow::{
     explain, pipeline_columns, retrain, run as run_recipe, trained_on, transform, validate_pipeline,
 };
 use crate::runs::{watch, RunError, RunWatcher};
-use crate::{charts, conformal, results_read, robustness_page};
+use crate::{charts, conformal, robustness_page};
 use crate::{dataset_read, procedure_charts, procedure_page, read_run};
 use crate::{pipeline_robustness, pipeline_uncertainty, portable_execution};
 
@@ -186,10 +186,7 @@ fn execute(
             n4a_container_view(&archive.ok_or("inspect_n4a reads the bytes of a file")?)
         }
         "trained_on" => json!({"trained_on": trained_on(&input)?}),
-        "results" => json!({"rows": match input.get("model") {
-            Some(run) => read_run::read_run(run, &input["request"])?,
-            None => results_read::read_results(&input["results"], &input["request"])?,
-        }}),
+        "results" => json!({"rows": read_run::results(input)?}),
         "training_columns" => training_columns(&input)?,
         "prediction-names" => nirs4all_io_core::dataset_rows::prediction_names(&input)?,
         "explanation-summary" => crate::pipeline_workflow::explanation_summary(&input)?,

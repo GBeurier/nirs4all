@@ -66,13 +66,13 @@ export async function source(value) {
   return { kind: from.kind, model: from.text, archive: from.archive };
 }
 
-const RUN = ['name', 'random_state', 'refit', 'selection', 'tuning', 'n_jobs', 'checkpoint', 'save_artifacts', 'workspace_path', 'save_charts',
+const RUN = ['name', 'session', 'random_state', 'refit', 'selection', 'tuning', 'n_jobs', 'checkpoint', 'save_artifacts', 'workspace_path', 'save_charts',
   'results_path', 'test_data', 'source_id', 'prediction_names', 'progress'];
 
 /** Train a recipe on a dataset: cross-validation, choice, and the final model. Lists of recipes or of
  * datasets give every pair, ranked together. */
 export async function run(pipeline, dataset, options) {
-  const o = check_options(options, RUN), { n_jobs, checkpoint, results_path, save_artifacts = !onPage(), save_charts = true } = o;
+  const o = check_options({ ...options?.session?.options, ...options }, RUN), { n_jobs, checkpoint, results_path, save_artifacts = !onPage(), save_charts = true } = o;
   for (const [name, value] of Object.entries({ n_jobs, checkpoint, results_path, workspace_path: o.workspace_path, save_artifacts: save_artifacts || undefined, storage: o.tuning?.storage }))
     if (value !== undefined) needsNode(name);
   const { score_data, calibration_data, progress_callback, ...tuning } = o.tuning ?? {}, follow = { task: o.progress };
@@ -96,6 +96,7 @@ export async function run(pipeline, dataset, options) {
   else request = { datasets: `[${items.map(object)}]`, pipelines: `[${texts}]`, ...beside, ...computing };
   const { text } = await ask('run', request, { flags: { source_id: o.source_id }, follow });
   const made = new Model('datasets' in request ? 'runs' : 'run', { text });
+  if (o.session) o.session.model = made;
   if (save_charts && save_artifacts) made.charts = await draw(text, workspace);
   return made;
 }
@@ -150,8 +151,7 @@ export async function transform(model, data, step, options) {
  * `new_model`, a step of the recipe language. `random_state` is the seed of a full training. */
 export async function retrain(source, data, options) {
   const { mode = 'full', new_model, random_state } = check_options(options, ['mode', 'new_model', 'random_state']), { kind, text, archive } = await asModel(source);
-  const { record, beside: { operands, folds } } = await asDataset(data);
-  const request = { mode: optional(mode), model: text, dataset: record, operands, folds, new_model: new_model === undefined ? undefined : await recipeText(new_model), random_state: optional(random_state) };
+  const request = { mode: optional(mode), model: text, ...await members(data), new_model: new_model === undefined ? undefined : await recipeText(new_model), random_state: optional(random_state) };
   let made;
   if (kind === 'multimodal') {
     made = new Model(kind, await ask('native-multimodal-retrain', request));
@@ -166,16 +166,11 @@ export async function retrain(source, data, options) {
   return made;
 }
 
-const READS = ['top', 'best', 'query', 'report', 'models', 'classes', 'notes', 'validate', 'compare', 'summary', 'steps'];
-
 /** Read the scored rows of a run, of an experiment or of a workspace: `top`, `best`, `query`, `report`,
  * `models`, `compare`, `summary`, `classes`, `steps`, `notes` or `validate`. The options are those of the
  * command results, as `n`, `metric`, `group_by` and `filters`. */
 export async function results(object, what = 'top', options = {}) {
-  if (!READS.includes(what)) throw new TypeError(`results reads ${READS.join(', ')}`);
   const request = { ...options, name: what };
-  for (const name of ['group_by', 'by', 'metrics']) if (typeof request[name] === 'string') request[name] = [request[name]];
-  if (what === 'top' || what === 'query') request.arrays ??= true;
   const read = object instanceof Session ? object.model : object;
   let members_;
   if (read instanceof Model && read.text !== undefined) members_ = { model: read.text };
@@ -183,9 +178,8 @@ export async function results(object, what = 'top', options = {}) {
   else if (read?.kind === 'experiment') members_ = { results: `[${textOf(read)}]` };
   else throw new TypeError('results reads the result of run, an experiment or a workspace');
   const { rows } = await call('results', { ...members_, request: exactJson(request, true) });
-  if (what === 'best') return Object.fromEntries(Object.entries(rows[0]).map(([part, row]) => [part, scored(row)]));
-  if (what === 'classes') return rows[0].classes;
-  if (what === 'notes' || what === 'validate') return rows[0];
+  if (what === 'best') return Object.fromEntries(Object.entries(rows).map(([part, row]) => [part, scored(row)]));
+  if (!Array.isArray(rows) || what === 'classes') return rows;
   if (what === 'models') return rows.map((row) => ({ ...row, cv_entry: scored(row.cv_entry), final_entry: scored(row.final_entry) }));
   return what === 'steps' ? rows : rows.map(scored);
 }

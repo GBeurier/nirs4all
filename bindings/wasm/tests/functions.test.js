@@ -47,7 +47,7 @@ test('several recipes give one table, with the failures and the notices', { skip
   const [first, second] = wanted.top.map(({ variant_id }) => ({ variant_id }));
   assert.ok('difference' in (await n4a.results(runs, 'compare', { rows: [first, second] }))[0]);
   assert.ok((await n4a.results(runs, 'summary', { by: 'model_name', metrics: 'rmse' }))[0].count > 1);
-  await assert.rejects(n4a.results(runs, 'worst'), /results reads top/);
+  await assert.rejects(n4a.results(runs, 'worst'), /unknown variant .worst./);
 });
 
 test('each model predicts, also from its record and from its file', { skip }, async () => {
@@ -178,4 +178,17 @@ test('diagnostics accepts typed arrays and label strings', { skip }, async () =>
     task: 'classification', truth: ['a', 'b'], predicted: Float64Array.of(.5, .5), prediction_kind: 'probabilities',
   });
   assert.equal(typeof scores.roc_auc, 'number');
+});
+
+test('full retraining keeps the predictions and scores by sample', { skip }, async () => {
+  const y = Array.from({ length: 16 }, (_, i) => Math.floor(i / 2));
+  const data = await n4a.dataset(y.map((_, i) => [i, i + 1]), y, {
+    metadata: { leaf: y.map(String) }, repetition: 'leaf', aggregate: 'leaf',
+  });
+  const run = await n4a.run([{ model: 'n4m:models.regularized.ridge' }], data, { ...quiet, random_state: 7 });
+  const again = await n4a.retrain(run, data, { random_state: 7 });
+  const read = async (result) => (await n4a.results(result, 'query')).map(({ partition, fold_id, scores, y_pred }) => [partition, fold_id, scores, y_pred]);
+  const first = await read(run);
+  assert.ok(first.some(([, fold]) => fold.endsWith('_agg')));
+  assert.deepEqual(await read(again), first);
 });

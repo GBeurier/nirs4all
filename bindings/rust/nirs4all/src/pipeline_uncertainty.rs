@@ -31,7 +31,7 @@ pub(crate) struct ModelCalibration {
     pub dataset: Value,
     /// Every row of the dataset without it.
     #[serde(default)]
-    pub partition: Option<Part>,
+    pub selector: Option<Value>,
     /// The metadata columns are `unit` and `group_by`; the model gives `classes`.
     pub options: Option<ConformalOptions>,
     pub calibration: Option<Value>,
@@ -40,88 +40,26 @@ pub(crate) struct ModelCalibration {
     pub repetition: Value,
 }
 
-/// The rows of a dataset that a request reads: the name of a partition, or an object with
-/// `partition`, one or several, and `samples`, the names of rows or of samples with several rows.
-#[derive(Deserialize)]
-#[serde(try_from = "Value")]
-pub(crate) struct Part {
-    partitions: Option<BTreeSet<String>>,
-    samples: Option<BTreeSet<String>>,
-}
-
-impl TryFrom<Value> for Part {
-    type Error = String;
-
-    fn try_from(value: Value) -> Result<Self, String> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Fields {
-            partition: Option<Value>,
-            samples: Option<BTreeSet<String>>,
-        }
-        let value = match value {
-            Value::String(_) => json!({ "partition": value }),
-            value => value,
-        };
-        let fields = serde_json::from_value::<Fields>(value);
-        let fields = fields.map_err(|error| format!("the rows to read: {error}"))?;
-        let several = |value| match value {
-            Value::String(name) => Ok(BTreeSet::from([name])),
-            value => serde_json::from_value(value).map_err(text),
-        };
-        let partitions = fields.partition.map(several).transpose()?;
-        Ok(Self {
-            partitions: partitions.filter(|names| !names.contains("all")),
-            samples: fields.samples,
-        })
-    }
-}
-
-impl Part {
-    fn has(&self, labelled: &Labelled, row: usize, name: &str) -> bool {
-        let part = labelled.raw["partitions"]["values"][row].as_str();
-        let part = part.unwrap_or_default();
-        let origin = labelled.origins[row].as_str();
-        // The name of a row is this row alone, whatever the samples of the others are named.
-        let is_sample = !labelled.place.contains_key(origin);
-        self.partitions
-            .as_ref()
-            .is_none_or(|names| names.contains(part))
-            && self
-                .samples
-                .as_ref()
-                .is_none_or(|names| names.contains(name) || is_sample && names.contains(origin))
-    }
-
-    fn empty(&self, record: &Value) -> String {
-        let known = names(&record["dataset"]["partitions"]["values"]);
-        let list = |names: BTreeSet<String>| Vec::from_iter(names).join(", ");
-        let known = list(known.into_iter().collect());
-        match (&self.partitions, &self.samples) {
-            (Some(asked), None) => {
-                let asked = list(asked.clone());
-                format!(
-                    "the dataset has no row in the partition {asked}. Its partitions are: {known}"
-                )
-            }
-            _ => "the dataset has none of these rows".into(),
-        }
-    }
-}
-
 /// Only these rows reach the model. The full record stays beside them for training units.
-pub(crate) fn selected(record: &Value, part: Option<&Part>) -> Result<Value, String> {
+pub(crate) fn selected(record: &Value, selector: Option<&Value>) -> Result<Value, String> {
     let mut rows = io::normalize_dataset(record)?;
-    if let Some(part) = part {
-        let labelled = Labelled::of(&rows)?;
-        let ids = names(&labelled.raw["sample_ids"]);
-        let keep = ids
-            .iter()
-            .enumerate()
-            .map(|(at, name)| part.has(&labelled, at, name))
-            .collect::<Vec<_>>();
+    if let Some(selector) = selector {
+        let keep = nirs4all_io_core::dataset_view::measured_mask(&rows, selector)?;
         if !keep.contains(&true) {
-            return Err(part.empty(&rows));
+            if let Some(part) = selector
+                .as_object()
+                .filter(|s| s.len() == 1)
+                .and_then(|s| s.get("partition")?.as_str())
+            {
+                let mut known = names(&rows["dataset"]["partitions"]["values"]);
+                known.sort();
+                known.dedup();
+                return Err(format!(
+                    "the dataset has no row in the partition {part}. Its partitions are: {}",
+                    known.join(", ")
+                ));
+            }
+            return Err(format!("the dataset has no rows matching {selector}"));
         }
         nirs4all_io_core::training_record::keep_rows(&mut rows, &keep);
     }
@@ -216,7 +154,7 @@ impl ModelCalibration {
             .clone()
             .ok_or("a calibration needs `options`")?;
         let (mut points, record) =
-            Points::of(pipeline, &self.dataset, self.partition.as_ref(), run_id)?;
+            Points::of(pipeline, &self.dataset, self.selector.as_ref(), run_id)?;
         points.row_identity.dataset = RowIdentity::dataset_of(&self.dataset);
         unit_of_scans(&mut options, &record, &self.repetition);
         let rows = points.rows(&record, None, &mut options, &[])?.rows;
@@ -241,7 +179,7 @@ impl ModelCalibration {
     ) -> Result<Value, String> {
         let mut options = calibration.options.clone();
         let (mut points, record) =
-            Points::of(pipeline, &self.dataset, self.partition.as_ref(), run_id)?;
+            Points::of(pipeline, &self.dataset, self.selector.as_ref(), run_id)?;
         points.row_identity.dataset = RowIdentity::dataset_of(&self.dataset);
         let rows = points.rows(&record, None, &mut options, &[])?.rows;
         let mut answer = calibration.apply(&rows)?;
@@ -274,7 +212,7 @@ pub fn calibrate(
         points.row_identity = RowIdentity::of_dataset(&record);
         unit_of_scans(&mut options, &record, &request.repetition);
         let rows = points
-            .rows(&record, request.partition.as_ref(), &mut options, &[])?
+            .rows(&record, request.selector.as_ref(), &mut options, &[])?
             .rows;
         if let Some(known) = points.named_training(options.training_ids.as_ref()) {
             know_units(&mut options, &record, &known);
@@ -425,7 +363,7 @@ impl Points {
     pub(crate) fn of(
         pipeline: &mut Model,
         dataset: &Value,
-        part: Option<&Part>,
+        part: Option<&Value>,
         run_id: &str,
     ) -> Result<(Self, Value), String> {
         let selected = selected(dataset, part)?;
@@ -520,11 +458,11 @@ impl Points {
     }
 
     /// These predictions with the truth, unit and groups of their rows, and the metadata
-    /// columns `others`. `partition` keeps its rows alone.
+    /// columns `others`. `selector` keeps its rows alone.
     pub(crate) fn rows(
         &self,
         record: &Value,
-        partition: Option<&Part>,
+        selector: Option<&Value>,
         options: &mut ConformalOptions,
         others: &[String],
     ) -> Result<Observed, String> {
@@ -560,13 +498,16 @@ impl Points {
         let (mut at, mut rows) = (Vec::new(), ConformalRows::default());
         rows.warnings.clone_from(&self.warnings);
         rows.row_identity.clone_from(&self.row_identity);
+        let keep = selector
+            .map(|s| nirs4all_io_core::dataset_view::measured_mask(record, s))
+            .transpose()?;
         let mut seen = Vec::new();
         let mut copies = 0;
         for (place, (name, values)) in self.sample_ids.iter().zip(&self.values).enumerate() {
             let row = labelled.place.get(name.as_str()).copied();
             let row =
                 row.ok_or_else(|| format!("the prediction names an unknown sample {name}"))?;
-            if partition.is_none_or(|part| part.has(&labelled, row, name)) {
+            if keep.as_ref().is_none_or(|mask| mask[row]) {
                 if !record["copy_of"][row].is_null() {
                     copies += 1;
                     continue;
@@ -586,10 +527,7 @@ impl Points {
             }
             rows.warnings.push(warning);
         } else if at.is_empty() {
-            return Err(partition.map_or_else(
-                || "the dataset has none of these rows".into(),
-                |part| part.empty(record),
-            ));
+            return Err("the dataset has none of these rows".into());
         }
         rows.origin_ids = Some(at.iter().map(|at| labelled.origins[*at].clone()).collect());
         rows.truth = labelled.truth(&at, &self.targets(record))?;

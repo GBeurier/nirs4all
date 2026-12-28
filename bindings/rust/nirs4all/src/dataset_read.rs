@@ -45,7 +45,7 @@ pub fn read_dataset(mut request: Value) -> Result<(Value, Vec<String>), String> 
 }
 
 /// Put the operands of the user beside the rows of the partitions that a transfer reads.
-fn add_operands(item: &mut Value, given: Value) -> Result<(), String> {
+pub fn add_operands(item: &mut Value, given: Value) -> Result<(), String> {
     let Value::Object(given) = given else {
         return Err("`operands` is an object with the inputs of the steps by name".into());
     };

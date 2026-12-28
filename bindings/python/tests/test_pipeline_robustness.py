@@ -86,7 +86,7 @@ def test_noise_is_relative_seeded_and_new_for_each_row(cohorts):
     data = record("n", x, np.zeros(100))
 
     def noise(seed, *more):
-        changed = core.change_spectra([data, *more], {"kind": "spectral_noise", "severity": 0.1, "seed": seed})
+        changed = core.change_spectra([data, *more], {"kind": "spectral_noise", "severity": 0.1, "random_state": seed})
         return [np.array(each["dataset"]["sources"][0]["array"]["values"]) - x for each in changed]
     [first], [again], [other], (both, second) = noise(1), noise(1), noise(2), noise(1, data)
     np.testing.assert_array_equal(first, again)
@@ -100,7 +100,7 @@ def test_noise_is_relative_seeded_and_new_for_each_row(cohorts):
     ({"kind": "spectral_scale", "severity": -1.0}, "must be more than 0"),
     ({"kind": "spectral_scale", "severity": -1.5}, "must be more than 0"),
     ({"kind": "spectral_noise", "severity": -0.1}, "sigma"),
-    ({"kind": "spectral_noise", "severity": 0.1, "seed": -1}, "expected u32"),
+    ({"kind": "spectral_noise", "severity": 0.1, "random_state": -1}, "expected u32"),
     ({"kind": "spectral_noise", "severity": True}, "expected f64"),
     ({"kind": "spectral_noise", "severity": "0.1"}, "expected f64"),
     ({"kind": "spectral_noise"}, "finite severity")])
@@ -124,7 +124,7 @@ def test_an_operator_of_methods_is_a_scenario(cohorts):
 @pytest.mark.parametrize("mode", ["clean_frozen", "matched_recalibration"])
 def test_predictions_of_an_outside_model_have_the_same_report(cohorts, mode):
     (x, y), cal, new = cohorts["train"], cohorts["calibration"], cohorts["new"]
-    scenarios = [{"kind": "spectral_noise", "severity": 0.2, "seed": 3}, {"kind": "spectral_shift", "severity": 0.5}]
+    scenarios = [{"kind": "spectral_noise", "severity": 0.2, "random_state": 3}, {"kind": "spectral_shift", "severity": 0.5}]
     calibration = {"dataset": record("c", *cal), "coverages": [0.5, 0.8]}
     result = core.run_pipeline(record("t", x, y), [{"model": Ridge(alpha=1.0)}], host=core.SklearnHost())
     expected = core.pipeline_robustness(result, record("n", *new), scenarios, mode=mode, calibration=calibration)

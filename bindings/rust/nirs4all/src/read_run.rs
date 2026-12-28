@@ -74,6 +74,44 @@ pub(crate) fn model_name(run: &Value) -> String {
         .unwrap_or_default()
 }
 
+/// The public results command reads a live model or stored results.
+pub fn results(mut input: Value) -> Result<Value, String> {
+    let request = input
+        .get_mut("request")
+        .map(Value::take)
+        .unwrap_or_else(|| json!({}));
+    answer(request, |request| match input.get("model") {
+        Some(run) => read_run(run, request),
+        None => read_results(&input["results"], request),
+    })
+}
+
+/// The command and an in-process reader give the same answer.
+pub fn answer(
+    mut request: Value,
+    read: impl FnOnce(&Value) -> Result<Vec<Value>, String>,
+) -> Result<Value, String> {
+    request
+        .as_object_mut()
+        .ok_or("give the results options as an object")?
+        .entry("name")
+        .or_insert(json!("top"));
+    if matches!(request["name"].as_str(), Some("top" | "query")) && request["arrays"].is_null() {
+        request["arrays"] = json!(true);
+    }
+    for key in ["group_by", "by", "metrics"] {
+        if request[key].is_string() {
+            request[key] = Value::Array(vec![request[key].take()]);
+        }
+    }
+    let mut rows = read(&request)?;
+    Ok(match request["name"].as_str() {
+        Some("classes") => rows[0]["classes"].take(),
+        Some("best" | "notes" | "validate") => rows.remove(0),
+        _ => Value::Array(rows),
+    })
+}
+
 /// The answer of [`read_results`] for `answer`, one run or several. `notes` also has the recipes
 /// that failed beside the others, in `failed`, and says it first in `warnings`. `classes` are
 /// those of the final model, and `steps` its steps before the models.

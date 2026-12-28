@@ -11,10 +11,8 @@ fn run(record: Value) -> Value {
 /// The names of the classes, or their numbers.
 #[test]
 fn a_run_gives_the_classes_of_its_final_model() {
-    let read = |answer: &Value| {
-        let rows = read_run(answer, &json!({"name": "classes"})).unwrap();
-        rows[0]["classes"].clone()
-    };
+    let read =
+        |answer: &Value| results(json!({"model":answer, "request":{"name":"classes"}})).unwrap();
     let model = |labels: Value, values: Value| {
         json!({"package": {"output_bindings": [{"class_labels": labels}],
             "template": {"campaign": {"metadata": {"class_values": values}}}}})
@@ -159,4 +157,18 @@ fn explicit_row_needs_no_ranking_between_different_targets() {
         searches,
         [json!({"params":{"alpha":1},"run_id":"run:first"})]
     );
+}
+
+#[test]
+fn results_options_and_shape_depend_on_the_question() {
+    let request = json!({"by":"rmse", "metrics":"r2", "group_by":"model_name"});
+    let rows = answer(request, |q| {
+        assert_eq!(*q, json!({"name":"top", "arrays":true, "by":["rmse"], "metrics":["r2"], "group_by":["model_name"]}));
+        Ok(vec![json!({"rank":1})])
+    }).unwrap();
+    assert_eq!(rows, json!([{"rank":1}]));
+    for name in ["best", "notes", "validate"] {
+        let row = answer(json!({"name":name}), |_| Ok(vec![json!({"one":true})])).unwrap();
+        assert_eq!(row, json!({"one":true}));
+    }
 }
