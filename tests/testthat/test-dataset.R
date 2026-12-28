@@ -222,5 +222,12 @@ test_that("R column numbers follow bands, measurements and masks", {
     expect_equal(cut$values, matrix(c(NA, 0, 0, NA), 2))
     cut <- nirs4all_scoring_targets(prediction, original, table(mask[, 2:1]))
     expect_equal(cut$values, matrix(c(0, NA, NA, 0), 2))
+    expect_error(nirs4all_scoring_targets(prediction, reversed, table(mask)), "`validity_mask`: the first columns are named y1, y0")
+    learned <- structure(list(), native_json = '{"cut_points":[[11],[189]],"cut_targets":["y1","y0"]}')
+    expect_equal(nirs4all_scoring_targets(learned, reversed)$values, matrix(c(1, 1, 0, 0), 2))
+    expect_error(nirs4all_scoring_targets(learned, original), "the first columns are named y1, y0")
+    trained <- nirs4all_dataset(reversed, reversed)
+    expect_error(nirs4all_training_columns(trained, original), "the source `spectra`: the first columns are named 1, 0")
+    expect_error(nirs4all_add_samples(trained, original, list(partition = "test")), "the first columns are named 1, 0")
   }
 })
