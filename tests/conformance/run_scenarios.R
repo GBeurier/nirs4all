@@ -125,7 +125,7 @@ user_run <- function(plan, work) {
     stopifnot(all(nirs4all_x(dataset) == X), all(nirs4all_y(dataset) == y), all(nirs4all_bands(dataset, "nm") == unlist(view$bands)))
     dataset <- nirs4all_add_metadata(dataset, lapply(data$metadata, unlist))
     dataset <- nirs4all_declare(dataset, list(repetition = view$column))
-    selected <- do.call(nirs4all_rows, c(list(dataset), setNames(list(view$value), view$column)))
+    selected <- nirs4all_rows(dataset, setNames(list(view$value), view$column))
     stopifnot(identical(selected$sample, unlist(view$samples)))
   }
   result <- do.call(quietly, c(list(pipeline, dataset), recipe$run))
