@@ -2010,10 +2010,10 @@ fn fit_dsl_fields(
     }
     if let Some(units) = &units {
         results.aggregate(units).map_err(|e| e.to_string())?;
-        let repetition = input.repetition.as_ref();
-        if let Some(repetition) = repetition.filter(|column| **column != units.by) {
-            results.manifest["run"][REPETITION] = json!(repetition);
-        }
+    }
+    let own = |column: &&String| (units.as_ref()).is_none_or(|units| units.by != **column);
+    if let Some(repetition) = input.repetition.as_ref().filter(own) {
+        results.manifest["run"][REPETITION] = json!(repetition);
     }
     let mut config = read;
     config["pipeline"] = json!(input.pipeline);

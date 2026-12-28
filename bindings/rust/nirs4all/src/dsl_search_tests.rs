@@ -245,6 +245,45 @@ fn a_grid_tunes_the_named_branches_and_the_last_model_together() {
     }
 }
 
+/// A step that is written once runs on each view, and each view takes the value of the trial.
+#[test]
+fn a_searched_value_reaches_each_copy_of_a_named_step() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let smooth = |window| {
+        json!({"name": "smooth", "class": SAVGOL,
+            "params": {"window_length": window, "polyorder": 1, "deriv": 0}})
+    };
+    let ridge = json!({"model": {"class": RIDGE, "params": {"alpha": 0.5}}});
+    let views =
+        json!({"feature_augmentation": [{"class": SNV}, {"class": SCALE}], "action": "add"});
+    let recipe = |window| json!([views, smooth(window), ridge]);
+    let search =
+        json!({"sampler": "grid", "metric": "rmse", "space": {"smooth.window_length": [3, 5]}});
+    let data = data();
+    let record = tuned(&recipe(3), &search, &data, &json!({})).unwrap();
+    assert_eq!(trials(&record).len(), 2);
+    let mut scores = Vec::new();
+    for trial in trials(&record) {
+        let window = trial["params"]["smooth.window_length"].clone();
+        let plain = run(recipe(window.as_i64().unwrap()), &data).unwrap();
+        let score = trial["score"].as_f64().unwrap();
+        assert!((score - fold_mean(&plain, &data, rmse)).abs() < 1e-12);
+        scores.push((score, plain));
+    }
+    assert!((scores[0].0 - scores[1].0).abs() > 1e-6);
+    // The final fit has the value of the winner in each copy too.
+    let (_, best) = scores.iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+    assert_eq!(oof(&record), oof(best));
+    let twice = json!([smooth(3), smooth(5), ridge]);
+    let error = tuned(&twice, &search, &data, &json!({})).unwrap_err();
+    assert!(
+        error.contains("two steps have the name in `smooth.window_length`"),
+        "{error}"
+    );
+}
+
 /// The search has the graph of the recipe, not the request itself: steps whose
 /// rows depend on the fold must see the rows of the plain run.
 #[test]

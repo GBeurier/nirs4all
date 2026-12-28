@@ -271,7 +271,15 @@ impl Repetition {
             ))
         })?;
         let declared = declared.map(|by| (by.method, by.exclude_outliers));
-        let (method, exclude_outliers) = declared.unwrap_or_default();
+        // The scans of a class vote, also when the run stored no joined rows.
+        let votes =
+            run[REPETITION].is_string() && rows.iter().any(|row| row.task_type == "classification");
+        let usual = if votes {
+            RowReduction::Vote
+        } else {
+            RowReduction::Mean
+        };
+        let (method, exclude_outliers) = declared.unwrap_or((usual, false));
         let mut unit_by_sample = BTreeMap::new();
         for row in rows {
             if !row.arrays_present {

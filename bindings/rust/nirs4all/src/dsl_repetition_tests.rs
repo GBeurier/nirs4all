@@ -263,6 +263,17 @@ fn the_declared_repetitions_stay_beside_another_aggregate() {
             assert_eq!(top[0]["aggregation"]["by"], column);
         }
     }
+    // Without stored scores by sample, the declared column still joins the scans.
+    record.as_object_mut().unwrap().remove("aggregate");
+    let top = json!({"name": "top", "by_repetition": true});
+    let run = |record: &Value| {
+        crate::pipeline_workflow::run(record, "", &library(), "no-aggregate").unwrap()
+    };
+    assert!(crate::results(&run(&record)["results"], &top).is_err());
+    record["repetition"] = json!("leaf");
+    let top = crate::results(&run(&record)["results"], &top).unwrap();
+    assert_eq!(top[0]["aggregation"]["by"], "leaf");
+    assert_eq!(top[0]["aggregation"]["method"], "mean");
 }
 
 /// The scans stay rows, and `aggregate` gives the scores of the samples beside theirs.
