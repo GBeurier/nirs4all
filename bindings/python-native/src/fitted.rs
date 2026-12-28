@@ -80,7 +80,7 @@ fn predict_model_json(
     .map_err(refused)
 }
 
-/// `rows` after the fitted steps of the model of an archive.
+/// `rows` after the fitted steps of the model of an archive, as `transform_pipeline_json`.
 #[pyfunction]
 #[pyo3(signature = (archive, rows, library, run_id, hosts = Vec::new()))]
 fn transform_model_json(

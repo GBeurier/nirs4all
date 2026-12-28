@@ -52,7 +52,7 @@ use nirs4all_io_core::public_dataset::{unnamed_rows, NUMBERED};
 pub use pipeline_explain::explain;
 pub(crate) use pipeline_explain::explanation_summary;
 pub use pipeline_result::*;
-pub use pipeline_steps::{transform, STEP_ROWS_SCHEMA};
+pub use pipeline_steps::{transform, transform_pipeline_matrix, STEP_ROWS_SCHEMA};
 #[cfg(not(target_arch = "wasm32"))]
 pub use stack_recipe::export_stack_affine;
 pub use stack_recipe::{run_stack, StackKind, StackRecipe};

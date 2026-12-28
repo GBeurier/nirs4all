@@ -194,6 +194,28 @@ fn predict_pipeline_json(
     })
 }
 
+/// New rows after the fitted steps of a stored pipeline. The arguments are those of
+/// `predict_pipeline_json`, and the request has an optional `step`.
+#[pyfunction]
+#[pyo3(signature = (request, library, run_id, hosts=Vec::new(), matrices=Vec::new(), states=Vec::new()))]
+fn transform_pipeline_json(
+    py: Python<'_>,
+    request: &str,
+    library: &str,
+    run_id: &str,
+    hosts: Vec<Bound<'_, PyAny>>,
+    matrices: Vec<pyo3::buffer::PyBuffer<f64>>,
+    states: Vec<PyBackedBytes>,
+) -> PyResult<String> {
+    use nirs4all::pipeline_workflow::{transform, transform_pipeline_matrix};
+    on_rows(py, request, hosts, matrices, states, |record, x| {
+        Ok(match x {
+            Some(x) => transform_pipeline_matrix(record, x, library.as_ref(), run_id)?,
+            None => transform(record, library.as_ref(), run_id)?,
+        })
+    })
+}
+
 /// The answer of `ask` for a request whose `x` can be one of `matrices`.
 fn on_rows(
     py: Python<'_>,
@@ -375,6 +397,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("UnsupportedRecipe", unsupported)?;
     module.add_function(wrap_pyfunction!(predict_pipeline_json, module)?)?;
     module.add_function(wrap_pyfunction!(explain_pipeline_json, module)?)?;
+    module.add_function(wrap_pyfunction!(transform_pipeline_json, module)?)?;
     module.add_function(wrap_pyfunction!(run_procedure_json, module)?)?;
     module.add_function(wrap_pyfunction!(generated_sample_ids_json, module)?)?;
     module.add_function(wrap_pyfunction!(n4m_terminal_procedure_refs_json, module)?)?;
