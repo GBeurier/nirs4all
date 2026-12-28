@@ -82,7 +82,9 @@ def transform(model: NativePipeline | FittedModel, data: Any, step: str | None, 
 def _given(data: Any, sample_ids: Any = None) -> dict[str, Any]:
     """New rows as a model of Core takes them."""
     if sample_ids is not None:
-        if isinstance(data, (np.ndarray, pd.DataFrame, list, tuple)):
+        if isinstance(data, tuple) and len(data) == 2:
+            data = {"X": data[0], "y": data[1]}
+        elif isinstance(data, (np.ndarray, pd.DataFrame, list, tuple)):
             data = {"X": data}
         if isinstance(data, Mapping) and "X" in data and data.get("sample_ids") is None:
             data, sample_ids = {**data, "sample_ids": sample_ids}, None

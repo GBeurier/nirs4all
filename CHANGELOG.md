@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+- RESULT-CHANGES File headers, explicit DataFrame labels and a Series name count, including digits. A default pandas RangeIndex and plain arrays give no names. When both tables have names, IO looks up each training name and reports missing ones. When only new rows have names, IO matches a complete set of numbers from 0 in any order (also `y`, or `y0`, `y1`, … for targets). Otherwise it reads by position and requires the same width, as it does for unnamed new rows.
 - `change_spectra` accepts datasets created with `nirs4all.dataset`.
 - A row of workspace or experiment results selects its own refitted model. `robustness` accepts an experiment folder and `explain` accepts DataFrame sample IDs just as `predict` does.
 - `calibrate`, `robustness` and tuning read the same `X` and `y` mappings as `run`, including `independent_unit_ids`. DataFrames keep explicit integer labels when columns move.
