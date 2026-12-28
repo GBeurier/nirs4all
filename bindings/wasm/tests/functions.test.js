@@ -88,6 +88,10 @@ test('new rows after the only step, and the columns of another instrument', { sk
   }
   const cut = await n4a.scoring_targets({ cut_points: [[10, 20]] }, Float64Array.of(5, 10, NaN, 30), [true, true, true, false]);
   assert.deepEqual(cut, { values: [0, 1, null, null], validity_mask: [true, true, false, false], task_type: 'multiclass_classification' });
+  const named = { cut_points: [[11], [189]], cut_targets: ['low', 'high'] };
+  const mask = { low: [true, false], high: [false, true] };
+  const measured = await n4a.scoring_targets(named, { high: [190, 188], low: [10, 12] }, mask);
+  assert.deepEqual(measured.values, [[null, 0], [0, null]]);
   assert.equal(await n4a.scoring_targets(await n4a.predict(best, X, { sample_ids }), X.map(() => 1)), null);
   for (const trained of [best, file, text('train')]) assert.deepEqual(await n4a.training_columns(trained, text('wide')), wanted.columns_from_zero);
 });

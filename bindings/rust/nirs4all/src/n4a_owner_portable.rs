@@ -601,10 +601,14 @@ impl StoredTraining {
             .config(&self.fit.plan().campaign, &self.source_id)
     }
 
-    /// `record` with the bands of the training in each source, and what the user has to know.
-    pub(crate) fn with_training_bands(&self, record: &Value) -> ActionResult<(Value, Vec<String>)> {
-        let signed = self.metadata("raw_source_schema");
-        with_training_bands(&self.config(), signed.unwrap_or(&Value::Null), record).map_err(|e| {
+    /// The new record in training order, and what the user has to know.
+    pub(crate) fn retraining_rows(&self, record: &Value) -> ActionResult<(Value, Vec<String>)> {
+        crate::pipeline_workflow::dsl_sources::retraining_rows(
+            &self.config(),
+            &self.fit.plan().campaign.metadata,
+            record,
+        )
+        .map_err(|e| {
             NativeActionError::Schema(format!(
                 "the new data does not match the fitted estimator: {e}"
             ))
@@ -613,39 +617,10 @@ impl StoredTraining {
 
     /// The fitted steps take the variables of their training, in the same order.
     pub(crate) fn check_same_bands(&self, normalized: &Value) -> ActionResult<()> {
-        // Methods computes in float64, so the type of the numbers does not matter here.
-        let bands = |schema: &Value| {
-            let mut schema = schema.clone();
-            schema["dtype"] = Value::Null;
-            io::canonical_content_bytes(&schema).map_err(NativeActionError::Schema)
-        };
-        let compare = |record: &Value, source_id: &str, anchor: &Value| {
-            let current =
-                io::public_source_schema(record, source_id).map_err(NativeActionError::Schema)?;
-            if bands(&current)? == bands(anchor)? {
-                return Ok(());
-            }
-            Err(NativeActionError::Schema(format!(
-                "the new data does not match the fitted estimator: the bands of `{source_id}` differ from the training data"
-            )))
-        };
-        let config = self.config();
-        if let Some(sources) = config["sources"].as_array() {
-            let read = as_read(&config, &Value::Null, normalized);
-            let read = read.map_err(NativeActionError::Record)?;
-            return sources.iter().try_for_each(|anchor| {
-                compare(
-                    &read.record,
-                    anchor["name"].as_str().unwrap_or_default(),
-                    anchor,
-                )
-            });
-        }
-        let anchor = self
-            .metadata("raw_source_schema")
-            .ok_or_else(|| mismatch("the model does not name its bands"))?;
-        let read = tables(normalized, &config).map_err(NativeActionError::Record)?;
-        compare(&read, &self.source_id, anchor)
+        let schema = self.metadata("raw_source_schema").unwrap_or(&Value::Null);
+        as_read(&self.config(), schema, normalized)
+            .map(|_| ())
+            .map_err(NativeActionError::Schema)
     }
 
     /// Every fitted step before the model.
@@ -2177,6 +2152,9 @@ pub(crate) fn canonical_export_training_request(
     let unnamed = io::unnamed_rows(dataset_record);
     let metadata = &mut request.campaign.metadata;
     metadata.insert(io::NUMBERED.into(), serde_json::json!(unnamed));
+    if dataset_record["dataset"][io::UNNAMED_TARGETS] == true {
+        metadata.insert(io::UNNAMED_TARGETS.into(), true.into());
+    }
     request.campaign.metadata.insert(
         TRAINING_RELATIONS_METADATA.into(),
         serde_json::to_value(audit).map_err(|e| e.to_string())?,

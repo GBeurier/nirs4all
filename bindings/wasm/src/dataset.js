@@ -56,7 +56,7 @@ export const columns = (metadata) => Object.fromEntries(Object.entries(metadata)
 }));
 
 /** Preserve the cells of each column, including typed arrays. */
-function targets(y, { task_type, target_names }) {
+export function targets(y, { task_type, target_names }) {
   if (y === undefined || y === null) return { task_type };
   const named = !isTable(y), rows = isBlock(y) ? matrix(y, 'y') : y;
   if (!named && rows.some((row) => isList(row) !== isList(rows[0]) || isList(row) && row.length !== rows[0].length)) {
@@ -68,11 +68,16 @@ function targets(y, { task_type, target_names }) {
   return {
     targets: isBlock(y) ? lists : lists.map((column) => Array.from(column, cell)),
     target_dtype: arrays.every((array) => array instanceof Float32Array) ? 'float32' : undefined,
-    target_names: target_names ?? (named ? Object.keys(y) : undefined), task_type,
+    target_names: target_names ?? (named ? Object.keys(y) : y.columns?.map(String)), task_type,
   };
 }
 
 function sourcesOf(X, { wavelengths, unit, feature_names }) {
+  if (!isTable(X) && Object.values(X).every(column => isList(column) && !isList(column[0]))) {
+    const names = Object.keys(X), values = Object.values(X);
+    X = Array.from(values[0], (_, i) => values.map(column => column[i]));
+    X.columns = names;
+  }
   const entries = isTable(X) ? [[undefined, X]] : Object.entries(X);
   return {
     matrices: entries.map(([, source]) => matrix(source)),

@@ -2,6 +2,7 @@
 
 ## [0.11.0] - Unreleased
 
+- RESULT-CHANGES Headers and supplied labels name bands and targets, including digits. Plain arrays and default column numbers leave them unnamed. When both tables have names, IO looks up each training name and reports missing ones. When only new rows have names, IO matches a complete set of numbers from 0 in any order (also `y`, or `y0`, `y1`, … for targets). Otherwise it reads by position and requires the same width, as it does for unnamed new rows.
 - Octave keeps missing cells when adding or updating text metadata.
 - Saved experiments and workspaces keep every refitted pipeline. Selecting a result row returns its own model or tells you how to refit it. Robustness also opens experiment folders.
 - Direct scoring applies each learned cut to its named measurement, including reordered columns and a single target from a saved model.

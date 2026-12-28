@@ -76,7 +76,7 @@ export function session(pipeline?: Recipe, options?: RunOptions): Session;
 /** Which rows were predicted, when their names alone do not say it. Give it back as it is. */
 export interface RowIdentity { dataset: unknown; numbered_rows: string[] }
 export interface Prediction extends Answer {
-  y_pred: any[]; raw_values: number[] | number[][]; sample_ids: string[]; target_names: string[]; y_proba?: number[][] | number[][][]; class_names?: (string | number)[] | (string | number)[][]; cut_points?: number[][];
+  y_pred: any[]; raw_values: number[] | number[][]; sample_ids: string[]; target_names: string[]; y_proba?: number[][] | number[][][]; class_names?: (string | number)[] | (string | number)[][]; cut_points?: number[][]; cut_targets?: string[];
   row_identity?: RowIdentity; unnamed_matrix?: boolean;
 }
 export function predict(model: ModelSource, data: Data, options?: { sample_ids?: Names }): Promise<Prediction>;
@@ -102,7 +102,7 @@ export function inspect_n4a(path: string | Uint8Array): Promise<Answer>;
 export function trained_on(object: ModelSource, data: Data): Promise<boolean>;
 export function training_columns(object: ModelSource | Data, data: Data): Promise<number[][]>;
 export interface ScoringTargets { values: any[]; validity_mask: any[]; task_type: 'binary_classification' | 'multiclass_classification' }
-export function scoring_targets(prediction: Prediction, values: ArrayLike<any>, validity_mask?: ArrayLike<any>): Promise<ScoringTargets | null>;
+export function scoring_targets(prediction: Prediction, values: ArrayLike<any> | Record<string, ArrayLike<number>>, validity_mask?: ArrayLike<any> | Record<string, ArrayLike<boolean>>): Promise<ScoringTargets | null>;
 export function native_json(object: Model | Answer): string;
 
 export interface CalibrationOptions {

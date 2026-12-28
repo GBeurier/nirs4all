@@ -88,6 +88,10 @@ try, nirs4all.run({snv, pls(50)}, text('train'), quiet{:}); failed = ''; catch f
 assert(~isempty(strfind(failed, short_))); %#ok<STREMP>
 cut = nirs4all.scoring_targets(struct('native_json', '{"cut_points":[[10,20]]}'), [5; 10; NaN; 30], [true; true; true; false]);
 assert(isequaln(cut.values, [0; 1; NaN; NaN]) && isequal(cut.validity_mask, [true; true; false; false]) && strcmp(cut.task_type, 'multiclass_classification'));
+named = struct('native_json', '{"cut_points":[[11],[189]],"cut_targets":["low","high"]}');
+mask = struct('low', [true; false], 'high', [false; true]);
+cut = nirs4all.scoring_targets(named, struct('high', [190; 188], 'low', [10; 12]), mask);
+assert(isequaln(cut.values, [NaN 0; 0 NaN]));
 assert(isempty(nirs4all.scoring_targets(struct('native_json', '{}'), 1)));
 for trained = {best, file, text('train')}
     columns = nirs4all.training_columns(trained{1}, text('wide')); columns = cells(columns);
