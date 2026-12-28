@@ -110,7 +110,24 @@ user_run <- function(plan, work) {
     metadata = if (!is.null(data$metadata)) lapply(data$metadata, unlist), aggregate = data$aggregate,
     partition = if (is.null(data$train_rows)) "train" else rep(c("train", "test"), c(data$train_rows, length(data$y) - data$train_rows)))
   splits <- any(vapply(pipeline, function(step) "split" %in% names(step), logical(1)))
-  dataset <- rows(data, if (!splits) folds)
+  view <- recipe$dataset_view
+  if (is.null(view)) {
+    dataset <- rows(data, if (!splits) folds)
+  } else {
+    X <- matrix_of(data)
+    colnames(X) <- as.character(unlist(view$bands))
+    last <- (nrow(X) - 1L):nrow(X)
+    y <- unlist(data$y)
+    ids <- unlist(data$sample_ids)
+    dataset <- nirs4all_dataset(X[-last, ], y[-last], ids[-last], wavelengths = unlist(view$bands))
+    dataset <- nirs4all_add_samples(dataset, X[last, ncol(X):1L], list(sample = ids[last]))
+    dataset <- nirs4all_add_targets(dataset, y[last])
+    stopifnot(all(nirs4all_x(dataset) == X), all(nirs4all_y(dataset) == y), all(nirs4all_bands(dataset, "nm") == unlist(view$bands)))
+    dataset <- nirs4all_add_metadata(dataset, lapply(data$metadata, unlist))
+    dataset <- nirs4all_declare(dataset, list(repetition = view$column))
+    selected <- do.call(nirs4all_rows, c(list(dataset), setNames(list(view$value), view$column)))
+    stopifnot(identical(selected$sample, unlist(view$samples)))
+  }
   result <- do.call(quietly, c(list(pipeline, dataset), recipe$run))
   fit <- cross_validation(result, folds)
   replay <- raw("null")
@@ -152,6 +169,12 @@ stored <- function(folder) {
 observe <- function(plan, work) {
   if (identical(plan$route, "archive")) return(saved_file(plan, work))
   if (plan$route %in% c("host", "fold-cv")) return(user_run(plan, work))
+  if (identical(plan$route, "workspace-record")) {
+    folder <- file_in(work, "workspace")
+    saved <- nirs4all_command("recipe-read", list(input = plan$data))
+    key <- nirs4all_save_workspace_calibrated_result(folder, saved, metadata = plan$recipe$metadata)
+    return(list(fit = owner(nirs4all_load_workspace_calibrated_result(folder, key)), replay = raw("null")))
+  }
   if (identical(plan$route, "dataset")) return(user_table(plan))
   if (identical(plan$route, "columns"))
     return(list(fit = owner(nirs4all_pipeline_columns(as.character(to_json(plan$recipe$pipeline)), plan$recipe$columns)), replay = raw("null")))
@@ -163,6 +186,14 @@ observe <- function(plan, work) {
     recipe <- plan$recipe
     if (!is.null(plan$recipe_file)) recipe <- nirs4all_command("recipe-read", list(input = plan$recipe_file))
     return(list(fit = portable(recipe, json_of(plan$data)), replay = none))
+  }
+  if (identical(plan$route, "native-robustness")) {
+    recipe <- plan$recipe
+    model <- quietly(as.character(to_json(recipe$pipeline)), data_text, save_artifacts = FALSE)
+    held <- if (!is.null(plan$calibration)) list(data = read_text(plan$calibration), coverages = unlist(recipe$coverages))
+    report <- nirs4all_robustness(model, read_text(plan$query_record), recipe$scenarios, mode = recipe$mode,
+                                  slice_by = unlist(recipe$slice_by), calibration = held)
+    return(list(fit = owner(report), replay = none))
   }
   if (identical(plan$route, "conformal-rows")) {
     data <- json_of(plan$data)
@@ -180,23 +211,21 @@ observe <- function(plan, work) {
     applied <- do.call(nirs4all_apply_calibration, c(list(calibration), columns(data$query)))
     return(list(fit = owner(calibration), replay = owner(applied)))
   }
-  named_rows <- function() list(x = query$x, sample_ids = query$sample_ids)
   if (identical(plan$route, "native-conformal")) {
     options <- plan$recipe
-    archive <- file_in(work, "n4a")
+    model <- quietly(as.character(to_json(options$pipeline)), nirs4all_dataset(data_text), save_artifacts = FALSE)
+    archive <- nirs4all_export(model, file_in(work, "n4a"))
     calibrated <- file_in(work, "calibrated.n4a")
-    nirs4all_command("workflow-run", list(preprocessing = options$preprocessing, source_id = "spectra", components = to_json(options$components),
-      methods_library = methods, archive = archive, run_id = "run:workflow", results_directory = file_in(work, "results")), data_text)
-    receipt <- nirs4all_command("conformal-calibrate", list(archive = archive, destination = calibrated, source_id = "spectra", methods_library = methods,
-      run_id = "run:calibrate", coverages = to_json(options$coverages), small_sample_policy = to_json(options$small_sample_policy)), read_text(plan$calibration))
+    receipt <- nirs4all_calibrate(archive, read_text(plan$calibration), coverages = unlist(options$coverages),
+                                  small_sample_policy = options$small_sample_policy, archive = calibrated)
     parts <- c(calibration = owner(receipt))
     if ("predict" %in% plan$operations) {
-      loaded <- nirs4all_command("conformal-load", list(archive = calibrated))
-      prediction <- nirs4all_command("conformal-predict", list(archive = calibrated, methods_library = methods, run_id = "run:predict"), named_rows())
+      prediction <- nirs4all_command("calibrate", list(archive = calibrated, methods_library = methods, run_id = "run:predict"),
+                                    record = list(dataset = json_of(plan$query_record)))
       parts["prediction"] <- owner(prediction)
       if ("metrics" %in% plan$operations) {
-        metrics <- function(ids) nirs4all_command("conformal-metrics", record = list(calibration_json = nirs4all_native_json(loaded),
-          prediction_json = nirs4all_native_json(prediction), truth = list(sample_ids = as.list(ids), values = lapply(query$y, list))))
+        metrics <- function(ids) nirs4all_apply_calibration(calibrated, unlist(prediction$predictions), unlist(prediction$sample_ids),
+                                                           y_true = unlist(query$y), given_ids = ids)
         ids <- unlist(query$sample_ids)
         parts["metrics"] <- owner(metrics(ids))
         parts["reversed_truth_refusal"] <- to_json(tryCatch({metrics(rev(ids)); "accepted"}, error = conditionMessage))
@@ -205,14 +234,9 @@ observe <- function(plan, work) {
     fit <- paste0("{", paste0(vapply(names(parts), to_json, ""), ":", parts, collapse = ","), "}")
     return(list(fit = raw(fit), replay = none))
   }
-  if (identical(plan$route, "native-tune")) {
-    options <- plan$recipe
-    archive <- file_in(work, "n4a")
-    model <- nirs4all_command("tuning-run", list(trials = options$trials, seed = options$seed, sampler = "random", metric = options$metric,
-      source_id = "spectra", methods_library = methods, archive = archive, run_id = "run:tuning"), data_text)
-    replay <- if ("predict" %in% plan$operations) owner(nirs4all_command("workflow-predict",
-      list(archive = archive, methods_library = methods, run_id = "run:predict"), named_rows())) else none
-    return(list(fit = owner(model), replay = replay))
+  if (!is.null(plan$recipe$datasets)) {
+    items <- rep(list(nirs4all_dataset(data_text)), plan$recipe$datasets)
+    return(list(fit = owner(do.call(quietly, c(list(to_json(plan$recipe$pipeline), items), plan$recipe$run))), replay = none))
   }
   several <- identical(plan$route, "native-multimodal")
   shared <- "workspace" %in% plan$operations
@@ -223,6 +247,15 @@ observe <- function(plan, work) {
             nirs4all_dataset(data_text, folds = folds, operands = operands),
             save_artifacts = shared, workspace_path = if (shared) file_in(work, "workspace"))
   fit <- owner(model)
+  if ("extra_field" %in% plan$operations) {
+    request <- paste0('{"model":', nirs4all_native_json(model), ',"dataset":', data_text, ',"extra":true}')
+    nirs4all_command("retrain", list(methods_library = Sys.getenv("N4M_LIBRARY_PATH"), run_id = "run:again"), request)
+  }
+  if ("changed_model" %in% plan$operations) {
+    saved <- nirs4all_save_experiment(model, file_in(work, "experiment"))
+    writeLines("changed", saved$model)
+    nirs4all_open_experiment(saved$path)
+  }
   if (shared) {
     nirs4all_workspace(file_in(work, "workspace"), "save_recipe", recipe_id = "shared", pipeline = plan$recipe)
     folders <- Sys.glob(file.path(work, "*.workspace"))
@@ -232,7 +265,7 @@ observe <- function(plan, work) {
   if ("export" %in% plan$operations)
     model <- nirs4all_load_model(nirs4all_export(model, file_in(work, "model.json")))
   retrain <- if ("retrain" %in% plan$operations)
-    owner(nirs4all_retrain(model, nirs4all_dataset(read_text(plan$retrain_data), operands = operands))) else none
+    owner(do.call(nirs4all_retrain, c(list(model, nirs4all_dataset(read_text(plan$retrain_data), operands = operands, folds = folds)), plan$recipe$retrain))) else none
   replay <- if ("predict" %in% plan$operations) owner(nirs4all_predict(model, if (!is.null(plan$query_record)) read_text(plan$query_record) else
     list(X = matrix_of(query), sample_ids = unlist(query$sample_ids), metadata = query$metadata))) else none
   list(fit = fit, replay = replay, retrain = retrain)

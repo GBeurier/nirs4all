@@ -20,7 +20,9 @@ nirs4all_dataset(
   operands = NULL,
   target = NULL,
   name = NULL,
-  independent_unit_ids = NULL
+  independent_unit_ids = NULL,
+  feature_names = NULL,
+  target_names = NULL
 )
 }
 \arguments{
@@ -65,6 +67,10 @@ predictions of the rows with the same value in this column. Without \code{repeti
 
 \item{independent_unit_ids}{The metadata column of a unit larger than the sample, as the plot. The rows of one unit count
 once in the scores.}
+
+\item{feature_names}{Names of the columns of one source, in place of wavelengths.}
+
+\item{target_names}{Names of the columns of the target.}
 }
 \value{
 An object that every function of this package reads as a dataset. With files, the other arguments replace
@@ -73,6 +79,7 @@ what the files say.
 \description{
 You rarely need this function: \code{\link[=nirs4all_run]{nirs4all_run()}} and \code{\link[=nirs4all_predict]{nirs4all_predict()}} read a file, a folder, a
 configuration, or \code{list(X = X, y = y)} with the arguments below.
+Use \code{\link[=nirs4all_rows]{nirs4all_rows()}} to inspect or edit an array or file dataset before training.
 }
 \examples{
 \dontrun{

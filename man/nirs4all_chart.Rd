@@ -4,7 +4,14 @@
 \alias{nirs4all_chart}
 \title{Draw a chart}
 \usage{
-nirs4all_chart(name, result = NULL, dataset = NULL, file = NULL, ...)
+nirs4all_chart(
+  name,
+  result = NULL,
+  dataset = NULL,
+  file = NULL,
+  ...,
+  renderer = NULL
+)
 }
 \arguments{
 \item{name}{The chart: \code{observed_predicted}, \code{residuals}, \code{top_models}, \code{confusion_matrix}, \code{score_heatmap}, \code{score_distribution}, \code{candlestick},
@@ -17,6 +24,8 @@ nirs4all_chart(name, result = NULL, dataset = NULL, file = NULL, ...)
 \item{file}{The picture to write: \code{.png}, \code{.svg} or another format of Core.}
 
 \item{...}{The options of the chart.}
+
+\item{renderer}{A host operator name or a function of one description returning a ggplot or a list with \code{format} and \code{content}.}
 }
 \value{
 The path of the picture, or without \code{file} the description of the chart: its numbers, for your own drawing.

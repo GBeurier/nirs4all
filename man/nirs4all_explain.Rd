@@ -4,17 +4,58 @@
 \alias{nirs4all_explain}
 \title{How much each column moves the predictions}
 \usage{
-nirs4all_explain(model, data, method = NULL, ...)
+nirs4all_explain(
+  model,
+  data,
+  method = "auto",
+  n_background = 100,
+  background_indices = NULL,
+  sample_indices = NULL,
+  output = NULL,
+  feature_names = NULL,
+  group_width = NULL,
+  group_ranges = NULL,
+  baseline = "background",
+  n_permutations = NULL,
+  n_coalitions = NULL,
+  lime_kernel_width = NULL,
+  lime_ridge = NULL,
+  random_state = NULL,
+  engine = "n4m",
+  include_rows = FALSE,
+  sample_ids = NULL
+)
 }
 \arguments{
 \item{model}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, a session, or the path of a \code{.n4a} file.}
 
 \item{data}{The rows to explain, as in \code{\link[=nirs4all_predict]{nirs4all_predict()}}.}
 
-\item{method}{\code{"auto"}, \code{"linear"} (exact, when every step is affine) or \code{"permutation"} (sampled, for any model).}
+\item{method}{\code{"auto"}, \code{"linear"} (affine steps), \code{"permutation"}, \code{"kernel"}, \code{"exact"}, \code{"lime"} or \code{"occlusion"}.}
 
-\item{...}{The other options of Core, as \code{n_samples} (rows of the background), \code{background_indices} and \code{sample_indices} (from 0),
-\code{feature_names} and \code{group_ranges}.}
+\item{n_background}{Number of background rows.}
+
+\item{background_indices, sample_indices}{Background and explained rows, from zero.}
+
+\item{output}{Target or class name or index, from zero.}
+
+\item{feature_names}{Column names.}
+
+\item{group_width, group_ranges}{Width or ranges of column groups, from zero with the end excluded.}
+
+\item{baseline}{One of \code{"background"}, \code{"mean"} or \code{"interpolate"}.}
+
+\item{n_permutations, n_coalitions}{Numbers of permutations and coalitions to draw.}
+
+\item{lime_kernel_width, lime_ridge}{Width and penalty of the local regression.}
+
+\item{random_state}{Seed of the draws.}
+
+\item{engine}{The explainer library, by default \code{"n4m"}.}
+
+\item{include_rows}{Keep the input rows.}
+
+\item{sample_ids}{Names of the rows of a matrix.}
 }
 \value{
 \code{attributions}, with one row for each explained sample, \code{base_values}, and the method and the rows that Core used.

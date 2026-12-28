@@ -4,7 +4,7 @@
 \alias{nirs4all_transform}
 \title{New rows after the fitted steps of a model}
 \usage{
-nirs4all_transform(model, data, step = NULL)
+nirs4all_transform(model, data, step = NULL, sample_ids = NULL)
 }
 \arguments{
 \item{model}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, a session, or the path of a \code{.n4a} file.}

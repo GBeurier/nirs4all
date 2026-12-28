@@ -44,6 +44,8 @@ nirs4all_predict("model.n4a", X[1:3, ])$y_pred
 Python, JavaScript, Octave and the command line read `model.n4a` too. A run stays in memory.
 `nirs4all_set_active_workspace("workspace")`, or `workspace_path = "workspace"` in a call, keeps the runs in this folder.
 
+In a chart step or `nirs4all_chart()`, `renderer` takes a name such as `"r:mypackage::draw"` or a function of one chart description that returns a ggplot or `list(format = "svg", content = text)`.
+
 ## Read data and choose the folds
 
 `nirs4all_dataset()` takes a matrix, a file, a folder or a configuration. The folds have names that every language knows:
@@ -76,6 +78,11 @@ found <- nirs4all_run(list(folds, list(model = nirs4all_operator("n4m:models.reg
   tuning = list(n_trials = 10, seed = 3, space = list(model.alpha = list(type = "float", low = 0.01, high = 10, log = TRUE))))
 found$run$searches[[1]]$params
 ```
+
+A trial scores each fold and takes the mean. To continue a search, use the same
+`storage` file and set `resume = TRUE` in `tuning`. In the report from
+`nirs4all_robustness`, the reference and each scenario include `sample_ids`,
+`point_predictions` and `intervals`.
 
 ## Models of R packages, and your functions
 
@@ -130,3 +137,17 @@ Version 0.12 works with the series 0.11 of Core and 1.11 of Methods. A new serie
 
 `CeCILL-2.1 OR AGPL-3.0-or-later`, as you choose, with an optional commercial license
 (<nirs4all-admin@cirad.fr>). See [LICENSING.md](LICENSING.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Shared names
+
+Core lists the functions, arguments and defaults in `conformance/api.yaml`. Use snake_case for options and result fields.
+A selector holds all conditions. A metadata column can therefore have the same name as an option.
+For example, given spectra `X`, targets `y`, sample names `ids` and a recipe, select only original training rows as follows.
+
+```r
+data <- nirs4all_dataset(X, y, sample_ids = ids)
+# Use the same selector in nirs4all_calibrate and nirs4all_robustness with selector = list(...).
+selected <- nirs4all_rows(data, list(partition = "train"), FALSE)
+result <- nirs4all_run(recipe, data, random_state = 7)
+scores <- nirs4all_diagnostics(list(task = "regression", truth = y, predicted = predicted))
+```

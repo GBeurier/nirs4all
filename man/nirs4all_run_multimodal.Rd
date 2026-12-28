@@ -4,10 +4,10 @@
 \alias{nirs4all_run_multimodal}
 \title{Train on several sources with a policy for each of them}
 \usage{
-nirs4all_run_multimodal(dataset, pipeline, source_policies)
+nirs4all_run_multimodal(data, pipeline, source_policies)
 }
 \arguments{
-\item{dataset}{A dataset with several sources, as in \code{\link[=nirs4all_run]{nirs4all_run()}}.}
+\item{data}{A dataset with several sources, as in \code{\link[=nirs4all_run]{nirs4all_run()}}.}
 
 \item{pipeline}{The recipe: a list with \code{steps} and \code{candidates}, or its JSON text.}
 

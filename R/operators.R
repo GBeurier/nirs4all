@@ -35,6 +35,9 @@ nirs4all_operator <- function(name, ...) {
 #'
 #' Core calls these functions for each fold, and for the final model. They see the rows of their
 #' own fit only. The fitted model goes in the model file as R bytes: open only a file that you trust.
+#' A fit can also ask for `axis`, a list with `unit` and `values`, or `NULL` without a known axis.
+#' In `fit`, `transform`, `predict` and `predict_proba`, name `sample_ids`, `groups` or `metadata`
+#' to receive the names of the rows, their groups or a list of columns for that call.
 #' @param fit A function of `X`, a numeric matrix, and `y`, that returns the fitted model: a numeric
 #'   vector, a matrix with one column for each target, or a factor. When it has them, it also
 #'   receives `weights`, the weights of the rows or `NULL`, and `seed`. R's random numbers start
@@ -202,13 +205,17 @@ nirs4all_torch <- function(hidden = 32, epochs = 100, learning_rate = 0.001, mod
   })
 
 .nirs4all_plsr <- function(name) list(
-  task = "regression", defaults = list(ncomp = 2), reserved = c("formula", "data"),
+  task = "regression", defaults = list(ncomp = 2),
+  forwards = c("pls::mvr", "pls::oscorespls.fit", "pls::cppls.fit"),
+  # The validation arguments of mvrCv, which pls does not export.
+  extra = c("segments", "segment.type", "length.seg", "jackknife", "trace"),
+  reserved = c("formula", "data", "X", "Y", "stripped"),
   make = function(given) nirs4all_controller(
     fit = function(X, y) do.call(getExportedValue("pls", name), c(list(y ~ X, data = list(X = X, y = y)), given)),
     predict = function(model, X) matrix(stats::predict(model, newdata = list(X = X), ncomp = given$ncomp), nrow(X)),
     multi_output = TRUE))
 
-.nirs4all_lm <- list(task = "regression", reserved = c("formula", "data", "weights"), make = function(given)
+.nirs4all_lm <- list(forwards = "stats::lm.fit", task = "regression", reserved = c("formula", "data", "weights"), make = function(given)
   nirs4all_controller(
     fit = function(X, y, weights = NULL) {
       data <- .nirs4all_frame(X)
@@ -237,7 +244,7 @@ nirs4all_torch <- function(hidden = 32, epochs = 100, learning_rate = 0.001, mod
   })
 
 .nirs4all_glmnet <- list(
-  defaults = list(alpha = 1), reserved = c("x", "y", "weights", "family"), make = function(given) {
+  forwards = "glmnet::relax.glmnet", defaults = list(alpha = 1), reserved = c("x", "y", "weights", "family", "fit"), make = function(given) {
     lambda <- .nirs4all_one_number(given$lambda, "lambda")
     # glmnet reaches a lambda with a path of larger ones.
     given$lambda <- lambda * exp(seq(log(1000), 0, length.out = 32L))
@@ -264,7 +271,7 @@ nirs4all_torch <- function(hidden = 32, epochs = 100, learning_rate = 0.001, mod
 .nirs4all_xgboost_rows <- function(found, rows) if (is.matrix(found)) unname(found) else matrix(found, rows, byrow = TRUE)
 
 .nirs4all_xgboost <- list(
-  defaults = list(nrounds = 100), reserved = c("params", "data", "objective", "num_class", "evals", "watchlist"), open = TRUE,
+  forwards = "xgboost::xgb.params", defaults = list(nrounds = 100), reserved = c("params", "data", "objective", "num_class", "evals", "watchlist"),
   make = function(given) {
     values <- function(model, X) {
       booster <- xgboost::xgb.load.raw(model$booster)
@@ -328,7 +335,10 @@ nirs4all_torch <- function(hidden = 32, epochs = 100, learning_rate = 0.001, mod
   if (is.null(given$.key)) stop("`mlr3::lrn` needs `.key`, the name of a learner, as \"regr.rpart\"")
   # These packages add their learners to the list of mlr3.
   for (package in c("mlr3learners", "mlr3extralearners")) requireNamespace(package, quietly = TRUE)
-  .nirs4all_learner(do.call(mlr3::lrn, given))
+  learner <- do.call(mlr3::lrn, given)
+  made <- .nirs4all_learner(learner)
+  made$learner_params <- unique(c(names(formals(learner$initialize)), learner$param_set$ids(), names(learner)))
+  made
 })
 
 .nirs4all_parsnip <- function(spec) {
@@ -352,7 +362,9 @@ nirs4all_torch <- function(hidden = 32, epochs = 100, learning_rate = 0.001, mod
   own <- names(given) %in% setdiff(names(formals(build)), "engine")
   spec <- do.call(build, c(list(mode = if (classifies) "classification" else "regression"), given[own]))
   engine <- if (is.null(given$engine)) spec$engine else given$engine
-  .nirs4all_parsnip(do.call(parsnip::set_engine, c(list(spec, engine), given[!own & names(given) != "engine"])))
+  made <- .nirs4all_parsnip(do.call(parsnip::set_engine, c(list(spec, engine), given[!own & names(given) != "engine"])))
+  made$engine <- engine
+  made
 })
 
 .nirs4all_libraries <- function() list(
@@ -377,12 +389,12 @@ nirs4all_torch <- function(hidden = 32, epochs = 100, learning_rate = 0.001, mod
   # The text of a function is not in the model file: only its code is.
   bare <- function(f) if (is.function(f) && !is.primitive(f)) utils::removeSource(f) else f
   value <- if (inherits(value, "nirs4all_controller")) structure(lapply(value, bare), class = "nirs4all_controller") else bare(value)
-  list(class = paste0("r:", .nirs4all_saved[[kind]]), params = list(object = gsub("\n", "", jsonlite::base64_enc(memCompress(serialize(value, NULL), "xz")), fixed = TRUE)))
+  list(class = paste0("r:nirs4all::saved_", kind), params = list(object = gsub("\n", "", jsonlite::base64_enc(memCompress(serialize(value, NULL), "xz")), fixed = TRUE)))
 }
 
-.nirs4all_open_object <- function(text) {
+.nirs4all_open_object <- function(text, renderer = FALSE) {
   value <- unserialize(memDecompress(jsonlite::base64_dec(text), "xz"))
-  if (inherits(value, "nirs4all_controller")) return(value)
+  if (renderer || inherits(value, "nirs4all_controller")) return(value)
   if (inherits(value, "model_spec")) return(.nirs4all_parsnip(value))
   if (inherits(value, "Learner")) return(.nirs4all_learner(value))
   nirs4all_controller(transform = value)

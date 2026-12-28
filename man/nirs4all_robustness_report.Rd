@@ -10,7 +10,7 @@ nirs4all_robustness_report(
   reference,
   scenarios,
   mode = "clean_frozen",
-  partition = NULL,
+  selector = NULL,
   slice_by = NULL,
   calibration = NULL,
   training_ids = NULL
@@ -26,7 +26,7 @@ same fields for the rows of a calibration. Classes add \code{classes}, and \code
 
 \item{scenarios}{The same for each change, with the change in \code{scenario}.}
 
-\item{mode, partition, slice_by, calibration, training_ids, sources}{See \code{\link[=nirs4all_robustness]{nirs4all_robustness()}}.}
+\item{mode, selector, slice_by, calibration, training_ids, sources}{See \code{\link[=nirs4all_robustness]{nirs4all_robustness()}}.}
 
 \item{datasets}{A list of datasets.}
 

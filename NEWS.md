@@ -1,5 +1,25 @@
 # nirs4all 0.12.0
 
+- Calibration and robustness take a selector. Use `random_state` for draws. Datasets take feature and target names and accept metadata as a data frame or a named list.
+- Dataset calls take a selector list, declarations take a settings list and diagnostics takes one request, as in the other SDKs.
+
+Added spectra and copies follow the original source and column names. Giving a dataset a new name keeps its folds and other settings.
+Wrapped models check forwarded arguments before fitting. For example, use `ncomp` for `pls::plsr` and `pls::pcr`.
+Use `nirs4all_rows()` to select samples and inspect their origins. Edit targets, metadata, tags, folds and declarations before passing the dataset to `nirs4all_run()`.
+Predictions include `raw_values` beside the labels. Runs accept `prediction_names` for each dataset.
+Full retraining keeps folds, repetitions and scores by sample and refuses a replacement model. Workspace results keep large integers even with metadata named `result`.
+`nirs4all_diagnostics()` scores arrays and validation folds through Core.
+
+Corrected the options in the help for `nirs4all_explain()` and the retraining modes in the guide.
+Use fitted `lm`, `ranger` and `plsr` models or a function in `nirs4all_calibrate()` and `nirs4all_robustness()`. Give `training_ids` to check for training samples.
+
+A chart step or `nirs4all_chart()` can give `renderer` a function of the chart description or the name of a host operator.
+
+An R controller can ask for the spectral axis at fit time and for sample names, groups and metadata
+at fit and prediction time. A transformation that asks for a seed alone no longer receives the target.
+
+`best_params` in a result row returns NaN and infinities as numbers.
+
 The package is now a thin form of nirs4all Core for R: the same functions as in Python, JavaScript and Octave,
 and the controllers of the R packages. The engine that was written in R is gone, with its functions and its files.
 

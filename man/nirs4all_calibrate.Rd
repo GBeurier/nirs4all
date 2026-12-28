@@ -12,13 +12,18 @@ nirs4all_calibrate(
   group_by = NULL,
   multi_target_policy = "marginal",
   small_sample_policy = "error",
+  training_ids = NULL,
   training_unit_ids = NULL,
-  partition = NULL,
+  selector = NULL,
   archive = NULL
 )
 }
 \arguments{
-\item{model}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, a session, or the path of a \code{.n4a} file.}
+\item{model}{A result of \code{\link[=nirs4all_run]{nirs4all_run()}}, session, transfer, \code{.n4a} file, fitted \code{lm}, \code{ranger} or \code{plsr}, or a function
+of a matrix. A function can also name \code{sample_ids}, \code{numbered_rows}, \code{groups} and \code{metadata}. Return a vector,
+a matrix of targets, or \code{list(values = probabilities, classes = names)} with a column per class.
+Fit a \code{ranger} classifier with \code{probability = TRUE}. Core selects the rows before prediction.
+Unnamed rows have numbers within this dataset. Scans of one sample give one calibration score.}
 
 \item{data}{The rows to calibrate with, and their target.}
 
@@ -34,9 +39,11 @@ sample together.}
 
 \item{small_sample_policy}{\code{"error"}, or \code{"unbounded"} for infinite intervals when there are too few units.}
 
+\item{training_ids}{Names of the samples that trained a model fitted outside a recipe.}
+
 \item{training_unit_ids}{The units of the training, when the model does not know them.}
 
-\item{partition}{The partition of \code{data} to calibrate with.}
+\item{selector}{Conditions on partition, sample or metadata as in \code{\link[=nirs4all_rows]{nirs4all_rows()}}.}
 
 \item{archive}{A new \code{.n4a} file for the model and its calibration, when \code{model} is a \code{.n4a} file.}
 }

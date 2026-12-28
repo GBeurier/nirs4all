@@ -4,12 +4,12 @@
 \alias{nirs4all_pipeline_columns}
 \title{The number of columns after each step of a recipe}
 \usage{
-nirs4all_pipeline_columns(recipe, dataset, source_id = NULL)
+nirs4all_pipeline_columns(recipe, data, source_id = NULL)
 }
 \arguments{
 \item{recipe}{A recipe, as in \code{\link[=nirs4all_run]{nirs4all_run()}}.}
 
-\item{dataset}{A dataset, a number of columns, or the number of each source, as \code{c(nir = 200, raman = 900)}.}
+\item{data}{A dataset, a number of columns, or the number of each source, as \code{c(nir = 200, raman = 900)}.}
 
 \item{source_id}{The one source to read of a dataset with several.}
 }

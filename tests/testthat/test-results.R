@@ -38,6 +38,7 @@ test_that("the results of several recipes have their failures, parameters and no
 
 test_that("each final model predicts, and its record and its archive predict the same", {
   expect_warning(same(values(nirs4all_predict(best, X, ids)), wanted$predict$best), bands)
+  same(values(nirs4all_predict(runs, text("new"))), wanted$predict$best)
   second <- nirs4all_model(runs, rows[[2L]])
   same(values(nirs4all_predict(second, text("new"))), wanted$predict$second)
   fold <- nirs4all_results(runs, "query", filters = list(partition = "val", fold_id = "fold0"))[[1L]]
@@ -228,4 +229,16 @@ test_that("new rows go through the fitted steps", {
   table <- suppressWarnings(nirs4all_transform(run, example$new))[[1L]]
   expect_equal(unname(table$values), sweep(example$new, 2L, colMeans(example$X)), tolerance = 1e-12)
   expect_length(nirs4all_results(run, "steps"), 1L)
+})
+
+test_that("full retraining keeps the predictions and scores by sample", {
+  y <- rep(0:7, each = 2)
+  data <- nirs4all_dataset(matrix(1:32, 16), y, metadata = list(leaf = as.character(y)),
+                           repetition = "leaf", aggregate = "leaf")
+  run <- nirs4all_run(list(list(model = "n4m:models.regularized.ridge")), data, random_state = 7, save_artifacts = FALSE)
+  again <- nirs4all_retrain(run, data, random_state = 7)
+  rows <- function(result) lapply(nirs4all_results(result, "query"), function(row) row[c("partition", "fold_id", "scores", "y_pred")])
+  first <- rows(run)
+  expect_true(any(endsWith(vapply(first, `[[`, "", "fold_id"), "_agg")))
+  expect_identical(rows(again), first)
 })

@@ -20,7 +20,9 @@ nirs4all_run(
   checkpoint = NULL,
   results_path = NULL,
   progress = NULL,
-  source_id = NULL
+  source_id = NULL,
+  prediction_names = NULL,
+  test_data = NULL
 )
 }
 \arguments{
@@ -66,6 +68,10 @@ the place of folds, and \code{calibration_data} those that calibrate their inter
 and \code{folds_done} of \code{folds_total}. An error of this function stops the run.}
 
 \item{source_id}{The name of the one source to read. By default a recipe reads every source.}
+
+\item{prediction_names}{Names of the unscored outputs of one fixed model, for each dataset.}
+
+\item{test_data}{A separate dataset of test rows.}
 }
 \value{
 The result: \code{\link[=nirs4all_results]{nirs4all_results()}} reads its scores, \code{\link[=nirs4all_predict]{nirs4all_predict()}} predicts with its model and

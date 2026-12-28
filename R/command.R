@@ -124,7 +124,7 @@
 #'
 #' The other functions of this package call the program of Core for you. This one gives you its
 #' other commands, such as `workspace-merge` or `n4a-predict`. `nirs4all_command("help")` lists them.
-#' @param command The name of the command.
+#' @param name The name of the command.
 #' @param options A named list of its options: `list(run_id = "a")` is `--run-id a`.
 #' @param record What the command reads in `--input`: a list, or JSON text.
 #' @return The answer of the command as a list, or as text when it is no JSON.
@@ -136,7 +136,7 @@
 #' nirs4all_command("recipe-check", list(input = recipe))
 #' }
 #' @export
-nirs4all_command <- function(command, options = list(), record = NULL) .nirs4all_call(command, options, record)
+nirs4all_command <- function(name, options = list(), record = NULL) .nirs4all_call(name, options, record)
 
 # JSON ----------------------------------------------------------------------------------------
 
