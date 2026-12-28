@@ -454,6 +454,15 @@ def observe(plan: dict, work: Path) -> dict:
         host = _sklearn_host.SklearnHost() if plan["id"].startswith("host.sklearn.") else None
         workspace = work / f"{HOST}.workspace" if "workspace" in plan["operations"] else None
         recipe = plan["recipe"]
+        if plan["id"] == "native.stack.choice":
+            from n4m.roles import Ridge
+
+            from nirs4all.hosts import PythonHost
+            from nirs4all.operators.models import MetaModel
+
+            branch, choice = recipe["dsl"]
+            stacks = [MetaModel(Ridge(**model["model"]["params"]), name=model["name"]) for _, model in choice["_or_"]]
+            recipe["dsl"] = PythonHost().recipe([branch, {"merge": "predictions"}, {"model": {"_or_": stacks}}])
         if "stale" in plan["operations"]:
             root = work / f"{HOST}.workspace"
             opened = nirs4all.create_workspace(root)

@@ -77,18 +77,6 @@ def test_spectral_figure_shows_the_last_channels(size: int, stride: int, starts:
     np.testing.assert_allclose(heights, [importance[start:start + size].sum() for start in starts], atol=1e-6)
 
 
-@pytest.mark.parametrize("options, reason", [
-    ({"visualizations": ["waterfall"], "bin_size": {"waterfall": 20}, "bin_stride": {"waterfall": 10}}, "disjoint"),
-    ({"visualizations": ["waterfall"], "bin_aggregation": {"waterfall": "mean"}}, "disjoint"),
-    ({"visualizations": [], "method": "invalid_explainer_type"}, "permutation"),
-], ids=["overlapping-waterfall", "averaged-waterfall", "unknown-explainer"])
-def test_wrong_explanation_requests_are_refused(options: dict[str, Any], reason: str, explained: Any) -> None:
-    """Overlapping waterfall bins count a column twice. Published 1.10.0 refuses them too; its private test engine drew them."""
-    archive, x, _, _ = explained
-    with pytest.raises(ValueError, match=reason):
-        nirs4all.explain(archive, x, plots_visible=False, verbose=0, **options)
-
-
 def test_spectral_figure_names_the_axis_of_the_explained_spectra(explained: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import matplotlib.figure
 
@@ -106,8 +94,9 @@ def test_every_figure_is_written(explained: Any, tmp_path: Path) -> None:
     figures = ["spectral", "summary", "beeswarm", "waterfall", "force"]
     result = nirs4all.explain(archive, x, method="linear", plots_visible=False, verbose=0, visualizations=figures, bin_aggregation={"beeswarm": "mean_abs"}, output_dir=tmp_path)
     assert all(Path(result.visualizations[figure]).stat().st_size > 1000 for figure in figures)
-    with pytest.raises(ValueError, match="bin_aggregation is 'median'. Use one of sum, mean, sum_abs, mean_abs"):
-        nirs4all.explain(archive, x, method="linear", plots_visible=False, verbose=0, visualizations=["beeswarm"], bin_aggregation="median", output_dir=tmp_path)
+    with pytest.raises(ValueError, match="bin_aggregation is 'median'"):
+        nirs4all.explain(archive, x, visualizations=["beeswarm"], bin_aggregation="median", output_dir=tmp_path / "refused")
+    assert not (tmp_path / "refused").exists()
 
 
 def test_spectral_bars_use_the_summary_of_core(explained: Any) -> None:

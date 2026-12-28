@@ -159,17 +159,6 @@ def test_a_recipe_of_the_workspace_runs_as_it_was_written(tmp_path):
         _score({"schema": "other", "dsl": steps}, tmp_path)
 
 
-@pytest.mark.parametrize("merge", [[], [{"merge": "predictions"}]], ids=["short", "merge"])
-def test_a_choice_of_stacks_is_the_choice_of_their_last_models(tmp_path, merge):
-    """A `MetaModel` stands for a merge and a model, also inside a generator."""
-    models = [KFold(3), {"branch": [[PLSRegression(2)], [Ridge(5)]]}]
-    plain = _score([*models, {"merge": "predictions"}, {"model": {"_or_": [Ridge(0.1), Ridge(1e3)]}}], tmp_path)
-    if not merge:
-        models = [KFold(3), PLSRegression(2), Ridge(5)]
-    choice = {"model": {"_or_": [MetaModel(Ridge(0.1)), MetaModel(Ridge(1e3))]}}
-    assert _score([*models, *merge, choice], tmp_path) == pytest.approx(plain, rel=1e-12)
-
-
 @pytest.mark.parametrize("nothing", [[], [None]], ids=["empty", "none"])
 def test_a_branch_without_steps_reads_the_features_as_they_are(tmp_path, nothing):
     recipe = [KFold(3), {"branch": {"scaled": [StandardScaler()], "raw": nothing}}, Ridge(5)]

@@ -18,7 +18,6 @@ from .core_model import _given, core_model
 from .results import ExplainResult
 from .run import Data
 
-FIGURES = ("spectral", "summary", "waterfall", "force", "beeswarm")
 _ONE_SOURCE = "{} reads one source, and this data has several. Leave it out: the default engine and `output_dir` give the values of every source."
 
 
@@ -48,7 +47,10 @@ def explain(
     plots_visible: bool = True,
     visualizations: Sequence[str] | None = None,
     output_dir: str | Path | None = None,
-    **layout: Any,
+    bin_size: float | Mapping[str, float] | None = None,
+    bin_stride: float | Mapping[str, float] | None = None,
+    bin_aggregation: str | Mapping[str, str] | None = None,
+    max_display: int | Mapping[str, int] | None = None,
 ) -> ExplainResult:
     """Explain the predictions of a model that ``nirs4all.run`` fitted.
 
@@ -101,8 +103,9 @@ def explain(
         visualizations: Figures to draw, among ``"spectral"``, ``"summary"``, ``"waterfall"``,
             ``"force"`` and ``"beeswarm"``. Only ``summary`` and ``force`` need the package ``shap``.
         output_dir: Folder of the figures, the values in CSV and the record in JSON.
-        **layout: ``bin_size``, ``bin_stride``, ``bin_aggregation`` and ``max_display`` for the figures,
-            as one value or as a dictionary by figure. A bin counts columns of the data.
+        bin_size, bin_stride, bin_aggregation, max_display: Layout of the figures, as one value or as a
+            dictionary by figure. A bin counts columns of the data. A waterfall uses disjoint sums and
+            ignores a shared stride or aggregation.
 
     Returns:
         An ``ExplainResult``. ``to_explanation_v1()`` gives the complete record.
@@ -122,6 +125,8 @@ def explain(
         - :func:`nirs4all.predict`: Make predictions
         - :class:`nirs4all.ExplainResult`: Result class
     """
+    from nirs4all_core._native import explanation_figures
+
     options = dict(n_background=n_background, background_indices=background_indices, sample_indices=sample_indices,
                    output=output, feature_names=feature_names, group_width=group_width, group_ranges=group_ranges,
                    n_permutations=n_permutations, n_coalitions=n_coalitions, lime_kernel_width=lime_kernel_width,
@@ -129,17 +134,9 @@ def explain(
     options = {key: value for key, value in options.items() if value is not None}
     if baseline != "background":
         options["baseline"] = baseline
-    for key in list(layout):
-        if key not in ("bin_size", "bin_stride", "bin_aggregation", "max_display"):
-            options[key] = layout.pop(key)
     figures, folder = visualizations or (), output_dir
-    if unknown := [figure for figure in figures if figure not in FIGURES]:
-        raise ValueError(f"There is no figure `{unknown[0]}`; the figures are {', '.join(FIGURES)}.")
-    if engine not in ("n4m", "shap", "lime"):
-        raise ValueError(f"There is no engine `{engine}` to explain; use `n4m`, `shap` or `lime`.")
-    kind = "lime" if engine == "lime" else method
-    if kind in ("lime", "occlusion") and {"waterfall", "force"} & set(figures):
-        raise ValueError(f"The values of {kind} do not add up to the prediction, so they have no `waterfall` and no `force` figure.")
+    layout = dict(bin_size=bin_size, bin_stride=bin_stride, bin_aggregation=bin_aggregation, max_display=max_display)
+    layouts = explanation_figures(engine, method, [*figures, "summary"], {key: value for key, value in layout.items() if value is not None})
     fitted = core_model(model)
     if not isinstance(fitted, NativePipeline):
         raise ValueError("`explain` reads a model that `nirs4all.run` fitted: its result, `result.best`, or the `.n4a` file of `result.export` of nirs4all 1.11 or later.")
@@ -180,19 +177,14 @@ def explain(
         made = record["engine"]
         output = record["output"]["label"] or index
         print(f"{name}: {result.n_samples} rows explained by {record['kind']} of {made['name']} {made['version']}, output {output}")
-        print(result.get_feature_importance(top_n=_of_figure(layout.get("max_display", 20), "summary", 20)))
+        print(result.get_feature_importance(top_n=layouts["summary"].get("max_display", 20)))
     if figures or folder is not None:
         target = Path(folder) if folder is not None else Path("workspace") / "explanations" / uuid4().hex
         explained = None if inputs is None else np.asarray(inputs, dtype=float)
         _write(result, explained, target)
         if figures:
-            _draw(result, record, target, figures, layout, plots_visible)
+            _draw(result, record, target, figures, layouts, plots_visible)
     return result
-
-
-def _of_figure(value: Any, figure: str, default: Any) -> Any:
-    """A layout option has one value, or one for each figure."""
-    return value.get(figure, default) if isinstance(value, Mapping) else value
 
 
 def _write(result: ExplainResult, x: np.ndarray | None, folder: Path) -> None:
@@ -208,14 +200,13 @@ def _write(result: ExplainResult, x: np.ndarray | None, folder: Path) -> None:
     result.visualizations["explanation_v1"] = folder / "explanation_v1.json"
 
 
-def _draw(result: ExplainResult, record: dict[str, Any], folder: Path, figures: Sequence[str], layout: Mapping[str, Any], visible: bool) -> None:
+def _draw(result: ExplainResult, record: dict[str, Any], folder: Path, figures: Sequence[str], layouts: Mapping[str, Any], visible: bool) -> None:
     from nirs4all.visualization.core_charts import chart
     from nirs4all.visualization.display import close_figures, show_figures
 
     for figure in figures:
         path = folder / ("force.html" if figure == "force" else f"{figure}.png")
-        options = {key: _of_figure(value, figure, None) for key, value in layout.items()
-                   if figure != "waterfall" or key not in ("bin_stride", "bin_aggregation") or isinstance(value, Mapping)}
+        options = layouts[figure]
         if figure in ("force", "summary"):
             import matplotlib.pyplot as plt
 

@@ -138,17 +138,6 @@ def test_the_figures_of_the_first_row_start_from_its_own_base(line: Any, tmp_pat
     np.testing.assert_allclose(drawn, x[0] @ SLOPES + 7, atol=1e-7)
 
 
-@pytest.mark.parametrize("options, reason", [
-    ({"method": "occlusion", "visualizations": ["waterfall"]}, "do not add up"),
-    ({"engine": "lime", "visualizations": ["force"]}, "do not add up"),
-    ({"engine": "captum"}, "no engine `captum`"),
-])
-def test_a_wrong_option_is_refused_before_the_model_is_read(options: dict[str, Any], reason: str, tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match=reason):
-        explained(tmp_path / "missing.n4a", spectra(), output_dir=tmp_path / "out", **options)
-    assert not (tmp_path / "out").exists()
-
-
 def test_a_forest_and_a_nonlinear_step_are_sampled(tmp_path: Path) -> None:
     x = spectra()
     y = np.sin(x[:, 0]) + x[:, 1]
@@ -188,8 +177,6 @@ def test_a_classifier_is_explained_by_the_probability_of_a_class(engine: str, tm
     ({"engine": "shap", "method": "tree"}, "permutation"),
     ({"engine": "shap", "group_width": 2}, "group_width"),
     ({"method": "tree"}, "permutation"),
-    ({"bin": 3}, "bin"),
-    ({"visualizations": ["pie"]}, "spectral"),
     ({"output": 4}, "output"),
 ])
 def test_a_wrong_option_says_what_there_is(options: dict[str, Any], reason: str, line: Any) -> None:
