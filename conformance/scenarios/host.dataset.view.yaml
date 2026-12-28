@@ -11,7 +11,7 @@ folds: data/leaves.folds.json
 query: data/leaves.query.json
 operations: [fit, export, predict]
 recipe:
-  dataset_view: {column: leaf, value: oak, samples: [scan-03, scan-06, scan-01]}
+  dataset_view: {bands: [1000, 1010, 1020, 1030, 1040], column: leaf, value: oak, samples: [scan-03, scan-06, scan-01]}
   pipeline:
     - {split: kfold, n_splits: 3}
     - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 0.5, scale_x: false}}}

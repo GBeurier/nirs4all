@@ -504,7 +504,7 @@ export function add_metadata(data: Dataset, metadata: Metadata): Promise<Dataset
 export function add_metadata_column(data: Dataset, column: string, values: Metadata[string]): Promise<Dataset>;
 export function update_metadata(data: Dataset, column: string, values: Metadata[string], selector?: Selector, include_augmented?: boolean): Promise<Dataset>;
 export function add_targets(data: Dataset, values: Targets): Promise<Dataset>;
-export function add_samples(data: Dataset, X: Matrix | Record<string, Matrix>, indexes?: { partition?: string | readonly string[]; sample?: Names }): Promise<Dataset>;
+export function add_samples(data: Dataset, X: Matrix | Record<string, Matrix>, indexes?: { partition?: string | readonly string[]; sample?: Names }, bands?: Pick<DatasetOptions, 'wavelengths' | 'unit' | 'feature_names'>): Promise<Dataset>;
 export function augment_samples(data: Dataset, X: Matrix | Record<string, Matrix>, augmentation: string, selector?: Selector, count?: number | Numbers): Promise<Dataset>;
 export function signal_type(data: Dataset, src?: number, redetect?: boolean): Promise<string>;
 

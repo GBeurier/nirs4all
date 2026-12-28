@@ -48,7 +48,7 @@ test('names stay text or whole numbers', { skip }, async () => {
   const X = [[1, 2], [3, 4]];
   assert.deepEqual((await recordOf(X, undefined, { sample_ids: [9007199254740993n, 2] })).dataset.sample_ids, ['9007199254740993', '2']);
   await refused([X, [1, 2, 3]], /same number of rows/);
-  await refused([X, [1, 2], { sample_ids: ['a'] }], /1 for 2 rows/);
+  await refused([X, [1, 2], { sample_ids: ['a'] }], /2 samples need one sample id each, got 1/);
   await refused([X, [1, 2], { sample_ids: [1.5, 2] }], /whole numbers/);
   await refused([X, [1, 2], { groups: ['a'] }], /groups/);
   await refused([X, [1, 2], { colour: 1 }], /colour/);
@@ -104,4 +104,18 @@ test('positions index the original blocks and edits keep their precision', { ski
   assert.deepEqual(await n4a.x(marked, { checked: true }), position.map((i) => block[i]));
   assert.deepEqual(await n4a.x_rows(marked, ['s1', 's0']), [block[1], block[0]]);
   assert.deepEqual(marked.toJSON().dataset.sources[0].array.values, block);
+});
+
+test('renaming keeps the folds, source order and integer sample names', { skip }, async () => {
+  const sample_ids = [9007199254740993n, 2];
+  const folds = [{ fold_id: 'pair', train_sample_ids: [String(sample_ids[0])], validation_sample_ids: ['2'] }];
+  const first = await n4a.dataset({ A: [[1], [2]], B: [[11], [12]] }, [1, 2], { sample_ids, folds });
+  const named = await n4a.dataset(first, undefined, { name: 'new' });
+  assert.equal(named.toJSON().dataset.name, 'new');
+  assert.deepEqual(JSON.parse(named.beside.folds), folds);
+  assert.deepEqual((await n4a.dataset_summary(named)).folds, folds);
+  assert.deepEqual(await n4a.x_rows(named, sample_ids), [[1, 11], [2, 12]]);
+  const more = await n4a.add_samples(named, { B: [[13]], A: [[3]] });
+  const copy = await n4a.augment_samples(more, { B: [[14]], A: [[4]] }, 'noise', { sample: sample_ids[0] });
+  assert.deepEqual((await n4a.x(copy)).slice(-2), [[3, 13], [4, 14]]);
 });

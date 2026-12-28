@@ -85,7 +85,10 @@
       "arguments": [
         "data:Data",
         "X:Matrix",
-        "indexes:Record=null"
+        "indexes:Record=null",
+        "wavelengths:List=null",
+        "unit:Text=\"nm\"",
+        "feature_names:List=null"
       ],
       "result": "Dataset",
       "fields": [],
@@ -93,9 +96,10 @@
       "refuses": "Invalid selector, missing column or incompatible row counts.",
       "method": "SpectroDataset",
       "python": "data X indexes=None headers=None header_unit=None",
-      "r": "data X indexes=list()",
-      "javascript": "data, X, indexes = {}",
+      "r": "data X indexes=list() wavelengths=NULL unit=\"nm\"",
+      "javascript": "data, X, indexes = {}, bands = {}",
       "command": "add_samples",
+      "octave": "data X indexes varargin",
       "octave_defaults": "3:indexes=struct()"
     },
     "add_targets": {

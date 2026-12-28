@@ -31,7 +31,7 @@ assert(isnan(source.array.values(1, 2)) && source.array.values(2, 2) == 4 && ise
 assert(strcmp(record.dataset.task_type, 'classification'));
 data = nirs4all.dataset([1 2; 3 4], [NaN; 2]); record = jsondecode(data.record);
 assert(isempty(record.dataset.task_type) && isequal(record.dataset.target_mask.values(:).', [false true]) && isequal(record.dataset.sample_ids(:).', {'s0', 's1'}));
-refused(@() nirs4all.dataset([1 2; 3 4], [1; 2; 3]), 'same number of rows'); refused(@() nirs4all.dataset([1 2; 3 4], [], 'sample_ids', {'a'}), '1 for 2 rows');
+refused(@() nirs4all.dataset([1 2; 3 4], [1; 2; 3]), 'same number of rows'); refused(@() nirs4all.dataset([1 2; 3 4], [], 'sample_ids', {'a'}), '2 samples need one sample id each, got 1');
 refused(@() nirs4all.dataset([1 2; 3 4], [1; 2], 'groups', {'a'}), 'groups');
 refused(@() nirs4all.dataset([1 2; 3 4], [1; 2], 'colour', 1), 'colour');
 record = read(nirs4all.dataset([1e17 2^60], 2^62)); assert(isequal(record.dataset.sources(1).array.values(:).', [1e17 2^60]) && record.dataset.y.values == 2^62);
@@ -52,6 +52,16 @@ assert(isequal(record.dataset.partitions.values(:).', {'test', 'train', 'train'}
 folds = struct('fold_id', 'mine', 'train_sample_ids', {{'s0', 's1'}}, 'validation_sample_ids', {{'s2'}}); data = nirs4all.dataset(X, [1 2 3], 'folds', folds);
 found = jsondecode(data.beside.folds); assert(strcmp(found.fold_id, 'mine') && isequal(cellstr(found.validation_sample_ids), {'s2'}));
 refused(@() nirs4all.dataset(data.record, [1 2 3]), 'already holds');
+
+named = nirs4all.dataset(data, [], 'name', 'new');
+info = nirs4all.dataset_summary(named);
+assert(strcmp(info.name, 'new') && strcmp(info.folds.fold_id, 'mine'));
+ids = bitshift(uint64(1), 53) + uint64([1 2]);
+pair = nirs4all.dataset(struct('A', [1;2], 'B', [11;12]), [], 'sample_ids', ids);
+assert(isequal(nirs4all.x_rows(pair, ids), [1 11; 2 12]));
+more = nirs4all.add_samples(pair, struct('B', 13, 'A', 3));
+copy = nirs4all.augment_samples(more, struct('B', 14, 'A', 4), 'noise', struct('sample', ids(1)));
+assert(isequal(nirs4all.x(copy), [1 11; 2 12; 3 13; 4 14]));
 
 % Positions index the original Octave matrix, including a selection of one row.
 block = [1/3 1e17; pi 1e-300];
