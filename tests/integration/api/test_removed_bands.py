@@ -163,3 +163,18 @@ def test_each_source_has_its_bands(tmp_path):
                 np.testing.assert_allclose(predict(model, *files), expected, atol=1e-3)
             with pytest.raises(ValueError, match=r"`source_1` lacks 1 band\(s\) of the training data: 2100"):
                 predict(model, (NEW,), (second_new, "2100"))
+
+
+def test_frame_bands_follow_the_model_through_test_and_replay(tmp_path):
+    query = NEW.iloc[:, ::-1].copy()
+    query.index = [f"row-{i}" for i in range(len(query))]
+    pipeline = [StandardScaler(), KFold(3), {"model": LinearRegression()}]
+    with nirs4all.run(pipeline, (TRAIN, TRAIN_Y), test_data=(query, NEW_Y), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        prediction = nirs4all.predict(result, query)
+        np.testing.assert_allclose(np.ravel(prediction.y_pred), NEW_Y, atol=1e-3)
+        assert prediction.sample_ids != query.index.tolist()
+        [forward] = nirs4all.transform(result, NEW)
+        [reverse] = nirs4all.transform(result, query)
+        np.testing.assert_allclose(reverse.values, forward.values)
+        explained = nirs4all.explain(result, query, n_background=8, verbose=0)
+        np.testing.assert_allclose(explained.values, (NEW - NEW.mean()).to_numpy() * COEFFICIENTS, atol=0.05)

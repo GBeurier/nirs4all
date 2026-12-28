@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A first run can read recipe files and text without loading a second copy of the Methods library.
 - A stack keeps a source merge when a source name contains `prediction`. DAG-ML checks empty selectors and extra residual options when reading the recipe.
 
+- Pass a pandas DataFrame as `X` for training, prediction, transformation or explanation. Its columns give the bands and its index is ignored. Give either `feature_names` or `wavelengths`.
 - Python now uses the same YAML reader as the other bindings for dataset configurations. It preserves names such as `001` and refuses repeated keys.
 
 - Datasets keep independent units, renamed datasets and named target columns in runs. A search selects rows from the complete dataset record.

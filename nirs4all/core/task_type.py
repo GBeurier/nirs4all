@@ -23,14 +23,4 @@ class TaskType(StrEnum):
         return self is TaskType.REGRESSION
 
 
-# The names that a user can give.
-TASK_NAMES: dict[str, str] = {
-    "regression": "regression",
-    "reg": "regression",
-    "binary": "binary_classification",
-    "binary_classification": "binary_classification",
-    "multiclass": "multiclass_classification",
-    "multiclass_classification": "multiclass_classification",
-    "classification": "_any_classification",
-    "clf": "_any_classification",
-}
+IO_TASKS = {"regression": TaskType.REGRESSION, "binary": TaskType.BINARY_CLASSIFICATION, "multiclass": TaskType.MULTICLASS_CLASSIFICATION}

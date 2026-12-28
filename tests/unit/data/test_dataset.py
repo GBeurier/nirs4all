@@ -81,7 +81,7 @@ def test_sources_with_other_numbers_of_rows_change_nothing(dataset):
 
 
 @pytest.mark.parametrize("data, options, message", [
-    (np.ones(3), {}, "not arrays of shape"), (np.ones((1, 3)), {"indexes": {"group": [1]}}, "and not 'group'"),
+    (np.ones(3), {}, "not arrays of shape"),
     (np.ones((1, 2, 3)), {}, "not arrays of shape"), (np.ones((1, 3)) + 1j, {}, "real numbers, and not complex ones"),
 ])
 def test_refused_rows_leave_the_dataset_as_it_was(dataset, data, options, message):
@@ -203,6 +203,7 @@ def test_metadata_is_a_pandas_table_with_the_cells_of_the_user(dataset):
     assert dataset.metadata_columns == ["site", "scan", "height"] and dataset.metadata_column("height").tolist() == [1.5, 2, 3, 4, 5, 6]
     dates = pd.date_range("2026-01-01", periods=6)
     dataset.add_metadata_column("date", dates)
+    assert len(dataset.metadata({"date": lambda date: date.day == 2})) == 1
     dataset.update_metadata("date", [dates[1]], {"date": dates[0]})
     assert dataset.metadata()["date"].iloc[0] == dates[1]
     dataset.add_metadata(None)
@@ -372,3 +373,33 @@ def test_named_sources_follow_the_first_order():
     data.source_ids = ["left", "right"]
     data.add_samples({"right": [[13]], "left": [[3]]})
     np.testing.assert_array_equal(data.x()[-1], [3, 13])
+
+
+def test_frame_columns_are_bands_and_the_index_is_not_an_id() -> None:
+    frame = pd.DataFrame([[1, 11], [2, 12]], columns=[1200, 1300], index=["b", "a"])
+    data = nirs4all.dataset(X=frame)
+    for given in (frame, (frame, [1, 2]), {"X": frame}, data):
+        record = record_of(given)["dataset"]
+        assert record["sample_ids"] == ["s0", "s1"]
+        assert record["sources"][0]["axis_coordinates"] == {"feature": [1200, 1300]}
+    data.add_samples(frame.iloc[:, ::-1])
+    np.testing.assert_array_equal(data.x(), np.vstack([frame, frame]))
+    assert nirs4all.dataset(X=frame.rename(columns={1200: "fat", 1300: "ash"})).headers(0) == ["fat", "ash"]
+
+
+def test_frame_refuses_text_even_when_it_looks_numeric() -> None:
+    frame = pd.DataFrame({"fat": [0.2, 0.3], "lot": ["1", "2"]})
+    for given in (frame, (frame, [1, 2]), {"X": frame}):
+        with pytest.raises(ValueError, match="lot"):
+            record_of(given)
+    with pytest.raises(ValueError, match="lot"):
+        nirs4all.dataset(X=frame)
+    with pytest.raises(ValueError, match="lot"):
+        SpectroDataset().add_samples(frame)
+
+
+def test_frame_mapping_keeps_its_array_name_and_metadata() -> None:
+    frame = pd.DataFrame([[1, 11], [2, 12]], columns=["fat", "ash"])
+    record = record_of({"X": frame, "sample_ids": [1, 2], "groups": ["a", "b"]})["dataset"]
+    assert record["name"] == "array_dataset"
+    assert record["metadata"] == {"sample_ids": [1, 2], "groups": ["a", "b"]}

@@ -11,9 +11,10 @@ from typing import Any, Protocol, runtime_checkable
 
 import nirs4all_io as nio
 import numpy as np
+import pandas as pd
 
 from .config import DatasetConfigs
-from .dataset import Rows, SpectroDataset, matrices_of, view
+from .dataset import Rows, SpectroDataset, matrices_of, sources_of, target_names_of, target_table, view
 
 
 @runtime_checkable
@@ -33,7 +34,7 @@ def rows_of(data: Any) -> Rows:
     if isinstance(data, SpectroDataset):
         return data.declared()
     data = nio.as_matrix(data)
-    if isinstance(data, (np.ndarray, tuple)):
+    if isinstance(data, (np.ndarray, pd.DataFrame, tuple)):
         return _of_arrays(data)
     return _configs(data).rows_at(0)
 
@@ -41,7 +42,7 @@ def rows_of(data: Any) -> Rows:
 def read_dataset(data: Any) -> SpectroDataset:
     """The dataset that `data` names, as in `rows_of`, for reading its rows."""
     data = nio.as_matrix(data)
-    if isinstance(data, (np.ndarray, tuple)):
+    if isinstance(data, (np.ndarray, pd.DataFrame, tuple)):
         dataset: SpectroDataset = view(*rows_of(data))
     else:
         dataset = data if isinstance(data, SpectroDataset) else _configs(data).get_dataset_at(0)
@@ -60,21 +61,23 @@ def _configs(data: Any) -> DatasetConfigs:
 
 def array_rows(
     x: Any, y: Any = None, partitions: Mapping[str, Any] | None = None, *, groups: Any = None, metadata: Mapping[Any, Any] | None = None, sample_ids: Any = None,
-    name: str | None = None,
+    name: str | None = None, target_names: Any = None,
 ) -> Rows:
     """Rows from arrays. `x` can be a list with one matrix for each source. Without partitions, all the rows train."""
+    x = nio.as_matrix(x)
     matrices = matrices_of(x)
     count = len(matrices[0])
     columns = {} if metadata is None else nio.metadata_columns(metadata)
-    if groups is not None:
-        if np.shape(groups) != (count,):
-            raise ValueError(f"'groups' must hold one label for each of the {count} rows of X, got shape {np.shape(groups)}")
-        columns |= nio.metadata_columns({"groups": groups})
-    targets = None if y is None else nio.target_cells(y)
+    if groups is not None and not isinstance(groups, str):
+        columns.update(nio.metadata_columns({"groups": groups}))
+        groups = "groups"
+    targets = None if y is None else target_table(y)
     declared: Rows = nio.load_rows(name=name, matrices=matrices, rows={
+        "sources": sources_of(x if isinstance(x, (list, tuple)) else [x]),
         "partitions": {part: _positions(part, rows, count) for part, rows in (partitions or {}).items()}, "targets": [] if targets is None else nio.target_columns(targets),
         "target_dtype": None if targets is None else targets.dtype.name,
-        "metadata": columns, "groups": None if groups is None else "groups", "sample_ids": None if sample_ids is None else [str(one) for one in sample_ids],
+        "target_names": (target_names_of(y) or []) if target_names is None else list(map(str, target_names)),
+        "metadata": columns, "groups": groups, "sample_ids": None if sample_ids is None else nio.metadata_cells(list(sample_ids)),
     })
     return declared
 
@@ -91,16 +94,16 @@ def _positions(name: str, rows: Any, count: int) -> int | list[int]:
     return list(chosen.tolist())
 
 
-def _of_arrays(data: np.ndarray | tuple[Any, ...]) -> Rows:
+def _of_arrays(data: np.ndarray | pd.DataFrame | tuple[Any, ...]) -> Rows:
     """An array gives test rows. A tuple gives training rows, unless its third element names the rows of each partition.
 
     In a tuple, `X` can be a list with one array for each source. The key `groups` of the third element holds one label for each row, which
     becomes the metadata column `groups`.
     """
-    if isinstance(data, np.ndarray):
+    if isinstance(data, (np.ndarray, pd.DataFrame)):
         return array_rows(data, partitions={"test": slice(None)})
     x, y, parts = (*data, None, None)[:3]
-    if not isinstance(x, (np.ndarray, list)):
+    if not isinstance(x, (np.ndarray, pd.DataFrame, list)):
         raise TypeError("X must be an array, or a list with one array per source")
     if len(data) > 3 or not isinstance(parts, (dict, type(None))):
         raise TypeError("A dataset tuple is (X, y), (X, y, {'groups': labels}) or (X, y, {'train': rows, 'test': rows}); use {'train_x', 'train_y', 'test_x', 'test_y'} for separate arrays")
