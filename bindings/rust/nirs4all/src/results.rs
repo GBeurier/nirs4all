@@ -432,15 +432,20 @@ pub fn write_training_results(
     read_native_results(directory).map_err(|error| error.to_string())
 }
 
-/// Write an archive, in a new folder when its own is missing. It takes the place of an older
-/// file at once, or not at all.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn publish_archive(archive: &crate::n4a::OwnedN4a, path: &Path) -> Result<(), String> {
+    publish_model(archive.archive_bytes(), path)
+}
+
+/// Write a model file, in a new folder when its own is missing. It takes the place of an older
+/// file at once, or not at all.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn publish_model(bytes: &[u8], path: &Path) -> Result<(), String> {
     let parent = path.parent().filter(|path| !path.as_os_str().is_empty());
     let parent = parent.unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
     let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
-    std::io::Write::write_all(file.as_file_mut(), archive.archive_bytes())
+    std::io::Write::write_all(file.as_file_mut(), bytes)
         .and_then(|()| file.as_file_mut().sync_all())
         .map_err(|error| error.to_string())?;
     file.persist(path)

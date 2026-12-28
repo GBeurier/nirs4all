@@ -1338,23 +1338,19 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             let model = entry["members"].get(experiment::MODEL).ok_or_else(|| {
                 format!("model_not_retained: the run `{run_id}` was saved without a model. Run the recipe with `refit: true`")
             })?;
+            fs::create_dir_all(parent_directory(&destination))?;
+            outside_workspace(root, &destination)?;
+            let bytes = read_object(root, model)?;
             if let Some(row) = row {
-                outside_workspace(root, &destination)?;
                 let budget = crate::n4a::N4aMemoryBudget::host_allocator();
-                let bytes = read_object(root, model)?;
                 let file = crate::n4a::open_n4a_bytes(&bytes, budget)?;
                 let run = crate::n4a_owner_native::recipe_record(&file)?;
                 let selected = crate::read_run::final_model(&run, Some(&row))?;
                 let archive = crate::n4a_owner_native::recipe_archive(&selected, budget)?;
-                let hash = &archive.receipt().container_sha256;
-                let parent = parent_directory(&destination);
-                let mut stage = tempfile::NamedTempFile::new_in(parent)?;
-                stage.write_all(archive.archive_bytes())?;
-                publish_file(stage, &destination, hash, false)?;
-                crate::durability::sync_directory(parent)?;
-                json!({"sha256":hash})
+                crate::results::publish_archive(&archive, &destination)?;
+                json!({"sha256":archive.receipt().container_sha256})
             } else {
-                export_object(root, model, &destination)?;
+                crate::results::publish_model(&bytes, &destination)?;
                 model.clone()
             }
         }

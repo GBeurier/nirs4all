@@ -1064,7 +1064,11 @@ fn a_workspace_row_exports_its_own_refit() {
     let rows = crate::results(&view, &json!({"name":"top"})).unwrap();
     assert_eq!(rows.len(), 3);
     for (i, row) in rows.iter().enumerate() {
-        let path = folder.path().join(format!("{i}.n4a"));
+        let path = folder.path().join("models").join(format!("{i}.n4a"));
+        if i == 1 {
+            // An export takes the place of an older file.
+            std::fs::write(&path, "older").unwrap();
+        }
         let answer =
             call(json!({"name":"export_model","run_id":"dsl-test","row":row,"destination":path}));
         if i == 2 {
@@ -1073,10 +1077,18 @@ fn a_workspace_row_exports_its_own_refit() {
             continue;
         }
         answer.unwrap();
-        let bytes = std::fs::read(path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
         let archive = crate::n4a::open_owned_n4a_bytes(bytes.into(), Default::default()).unwrap();
         let direct = run(steps(row["params"]["alpha"].clone()), &data).unwrap();
         series::close(&replayed(&archive, &data).unwrap().0, &in_the_run(&direct));
+        if i == 0 {
+            // Without a row the winner is written, here in the place of its own file.
+            call(json!({"name":"export_model","run_id":"dsl-test","destination":path})).unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            let archive =
+                crate::n4a::open_owned_n4a_bytes(bytes.into(), Default::default()).unwrap();
+            series::close(&replayed(&archive, &data).unwrap().0, &in_the_run(&direct));
+        }
     }
 }
 

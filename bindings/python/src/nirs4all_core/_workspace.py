@@ -118,8 +118,8 @@ class Workspace:
         return Predictions(views, self._cli, {view["manifest"]["run_id"]: self for view in views})
 
     def export_model(self, run_id: str | Mapping[str, Any], destination: str | Path) -> Path:
-        """Write the model of a run or a result row to a new `.n4a` file."""
-        target = _new_path(destination).absolute()
+        """Write the model of a run or a result row to a `.n4a` file, in the place of an older one."""
+        target = Path(destination).absolute()
         row = _model_row(run_id) if isinstance(run_id, Mapping) else None
         self._read("export_model", run_id=row["run_id"] if row else run_id, row=row, destination=str(target))
         return target
