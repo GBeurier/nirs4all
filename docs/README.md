@@ -55,6 +55,10 @@ data <- nirs4all_dataset(X, y, sample_ids = sprintf("scan%02d", 1:36), metadata 
 folds <- list(split = "kfold", params = list(n_splits = 3))
 result <- nirs4all_run(list(folds, list(model = nirs4all_operator("stats::lm"))), data)
 nirs4all_predict(result, X[1:2, 4:1])
+
+# Rank and draw one prediction per plant.
+nirs4all_results(result, "top", by_repetition = TRUE)
+nirs4all_chart("observed_predicted", result, by_repetition = "plant", scope = "average")
 ```
 
 Files are datasets too: `nirs4all_dataset("spectra.jdx", target = "protein")`, a folder with files such as `Xtrain.csv` and

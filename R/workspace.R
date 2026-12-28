@@ -178,7 +178,8 @@ nirs4all_open_experiment <- function(path) {
 #' @param dataset A dataset, for a chart of the data; or the name of the one to show.
 #' @param file The picture to write: `.png`, `.svg` or another format of Core.
 #' @param renderer A host operator name or a function of one description returning a ggplot or a list with `format` and `content`.
-#' @param ... The options of the chart.
+#' @param ... Join scans with `by_repetition`, `repetition_method` and `repetition_exclude_outliers` as in
+#'   [nirs4all_results()]. In a heatmap, `aggregate` combines scores in each cell.
 #' @return The path of the picture, or without `file` the description of the chart: its numbers, for your own drawing.
 #' @examples
 #' \dontrun{

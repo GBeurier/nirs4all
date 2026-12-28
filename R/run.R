@@ -181,18 +181,20 @@ print.nirs4all_session <- function(x, ...) {
 #'   * `"best"`: `final`, the final model that cross-validation chose, and `cv`, the best model in cross-validation. The test
 #'     scores take no part.
 #'   * `"top"`: the best rows, by the validation score. Its options are `n`, `metric`, `partition`, `scope` (`"cv"`, `"folds"` or
-#'     `"refit"`), `ascending`, `group_by`, `aggregated`, `aggregate`, `filters` and `arrays`.
+#'     `"refit"`), `ascending`, `group_by`, `aggregated`, `filters` and `arrays`.
 #'   * `"query"`: the rows that have each value of `filters`, as `list(partition = "test")`.
 #'   * `"report"`: one row for each model. With `naming = "ml"`, the scores have the names of machine learning.
 #'   * `"models"`: for each model name in a run, its row in cross-validation and the one of its final model.
 #'   * `"compare"`: for each pair of `rows`, their scores on the samples that both predict, their `difference` and which one is `better`.
 #'     `rows` is a list of filters that each name one row, as `list(list(branch_name = "snv"), list(branch_name = "msc"))`. The other
-#'     options are `metric`, `partition` and `aggregate`.
+#'     options are `metric` and `partition`.
 #'   * `"summary"`: the mean, the spread and the number of the scores of each group of rows, the best mean first. `by` names the
 #'     fields that make a group, by default `"branch_name"`. The other options are `metrics`, `partition`, `scope` and `filters`.
 #'   * `"classes"`: the classes of the final model, in the order of its probabilities. `"steps"`: its steps before the models.
 #'   * `"notes"`: the `warnings`, and in `notices` what Core set for you. `"validate"`: scores that are no numbers.
-#' @param ... The options of this reading.
+#' @param ... For `top`, `best`, `query` and `compare`, set `by_repetition` to `TRUE` for the declared repetitions or
+#'   to a metadata column name. With a join, `repetition_method` (`"mean"`, `"median"` or `"vote"`) and
+#'   `repetition_exclude_outliers` override the run's settings. In `top`, `aggregated` ranks stored sample scores.
 #' @return One record for `best`, `notes` and `validate`, labels for `classes`, and a list of rows otherwise.
 #'   A row has the names of its model and dataset, its `scores`, and `sample_ids`, `y_true` and `y_pred`.
 #'   In the row of the weighted mean of the folds, `weights` has the weight of each fold.
