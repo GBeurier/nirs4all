@@ -53,64 +53,16 @@ for DAG-ML Packages V2 and V3 in a Core container.
 
 ## Python
 
-- Distribution name: `nirs4all-core`.
-- Import name: `nirs4all_core`.
-- Additive import facade (LOCK-GOV, see [naming](NAMING.md)): `n4a` is the
-  full brand-aligned aggregate facade (`import n4a`) over `nirs4all_core`.
-  `nirs4all_core.__all__` advertises the complete aggregate contract, including
-  execution helpers that delegate to upstream projects.
-- `open_native_package(source).view()` gives the selected package version, its
-  entry point and its archive identity. Keep the handle to reuse the verified package.
-- `read_portable_predictor_package_v2(source)` accepts a path, an `N4aFile` or
-  a `NativePackage`, validates the selected native closure of the Core V1
-  container in Rust and returns exact DAG-ML Package V2 bytes. It is not a Python ZIP parser, package
-  decoder, artifact executor, or prediction API.
-- `inspect_methods_archive_v2_predictors(...)` content-attests libn4m, derives
-  `NativePredictorDescriptorV1` from each complete N4MM member through the
-  Core Methods inspection contract, and returns typed descriptor data only.
-  Historical V2 packages without an embedded descriptor stay readable; an
-  embedded descriptor must exactly match the native inspection.
-- `replay_methods_archive_v2(...)` validates
-  the archive in Rust. DAG-ML validates requests and envelopes. Core supplies
-  a fresh Methods runtime for the native payload. This profile accepts only
-  numeric Methods inputs and excludes callbacks, joblib sidecars and
-  supplemental Python controllers.
-- Archive V2 accepts raw PLS N4MM format 1 and the exact embedded format 2
-  `SNV(ddof=0) -> Savitzky-Golay(mode=interp) -> PLS` profile. Format 2
-  requires the typed ABI 2.5 pipeline descriptor; Python preprocessing is not
-  a fallback for a missing or contradictory descriptor.
-- `predict_methods_archive_v2_matrix(...)` is the closed X-only product path.
-  Core derives the replay contracts, requires one finalized output binding and
-  one external data requirement, validates sample/target order, and loads only
-  a private snapshot of the caller's SHA-256-attested libn4m after ABI 2.5
-  preflight. It exposes no fit/refit, callback or fallback control.
-- Native Methods references carry `abi_major` plus `abi_min_minor`. Core 0.3.26
-  refuses an archive requiring a newer minor before N4MM import; an absent
-  minor is accepted only for immutable historical V2/V3 archives and means the
-  capability floor of the old payload family (ABI 2.0 for PLS N4MM, ABI 2.2
-  for N4MOPT). New writers always emit the capability-derived minimum (`3` for
-  imported-linear N4MM and `5` for embedded SNV -> Savitzky-Golay N4MM v2),
-  never the host runtime minor.
-- Historical note (Core 0.3.26): the descriptor consumer was first qualified
-  against then-unpublished local candidates DAG-ML
-  `dafb8b6fb98f9d380d30559a3f4b868c91e5b5c4` and Methods
-  `48ad1e5a50844f68c2b99e93b02ad6a3b491c07b`. Current releases compile against
-  the published registry cohort listed in the root README.
-- Use `predict_intervals` on a calibrated recipe archive.
-- Framework idioms: sklearn-style estimators, `fit`/`predict`/`transform`,
-  NumPy arrays, pandas data frames, and clear optional extras.
-- Future external operator adapters should look like normal sklearn-compatible
-  transformers or estimators when they participate in Python execution.
-- Do not shadow the full Python `nirs4all` package until the core replacement
-  migration is intentional. The `n4a` / `nirs4all_core` facades are additive and
-  intentionally do **not** define a top-level `nirs4all` Python module.
-- Check package names and imports against `compat/upstreams.toml` and the binding manifests.
+Install and import `nirs4all` in Python. Its dependencies include the compiled wheel `nirs4all-core`.
 
-Owner-neutral storage (`n4a-container@1`): `open_n4a_container` returns an
-immutable `N4aContainer` (validated once; `view`, `manifest_bytes`, `member`,
-`artifact_members`, `archive_bytes`) and `write_n4a_container(manifest_json,
-members, base=None)` writes or updates a container from opaque `bytes`. Python
-never deserializes a stored host payload; a refusal is a `ValueError`.
+Use `nirs4all.run(pipeline, dataset)` with arrays, data frames or a dataset.
+A scikit-learn estimator can be a step of the pipeline. Use `nirs4all.predict` with
+the result or its exported model. Only load models from a trusted source.
+
+Use `nirs4all.inspect_n4a(path)` to read the inventory without loading the model.
+To extract a member into a new directory, call
+`nirs4all.command("n4a-read", {"archive": path, "directory": "parts", "member": name})`.
+The answer lists the original path and the file written for each member.
 
 ## Rust
 

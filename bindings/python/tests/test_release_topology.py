@@ -2,9 +2,8 @@ import json
 import unittest
 from pathlib import Path
 
-import n4a
-import nirs4all_core
 import nirs4all_core as n4core
+from nirs4all_core import _upstreams
 import yaml
 
 try:
@@ -108,7 +107,7 @@ class ReleaseMetadataTests(unittest.TestCase):
         maturin = pyproject["tool"]["maturin"]
         self.assertEqual(maturin["module-name"], "nirs4all_core._native")
         self.assertEqual(maturin["python-source"], "src")
-        self.assertEqual(maturin["python-packages"], ["nirs4all_core", "n4a"])
+        self.assertEqual(maturin["python-packages"], ["nirs4all_core"])
         self.assertEqual(
             set(maturin["exclude"]),
             {"**/__pycache__", "**/__pycache__/**", "**/*.pyc", "**/*.pyo"},
@@ -129,9 +128,9 @@ class ReleaseMetadataTests(unittest.TestCase):
             ],
         )
         self.assertIn("bindings/python/tests/test_release_topology.py", makefile)
-        self.assertIn("bindings/python/tests/test_facade.py", makefile)
+        self.assertIn("bindings/python/tests/test_cross_language_surface.py", makefile)
         self.assertIn("bindings/python/tests/test_pipeline_contract.py", makefile)
-        self.assertIn("bindings/python/tests/test_upstreams.py", makefile)
+        self.assertIn("bindings/python/tests/test_capability_matrix.py", makefile)
         self.assertIn("test:v1-surface", makefile)
         self.assertIn("command -v octave >/dev/null 2>&1", makefile)
         self.assertIn(
@@ -193,8 +192,6 @@ class ReleaseMetadataTests(unittest.TestCase):
 
         self.assertEqual(pyproject["project"]["version"], expected_python)
         self.assertEqual(n4core.__version__, expected_python)
-        self.assertEqual(n4a.__version__, expected_python)
-        self.assertEqual(nirs4all_core.__version__, expected_python)
 
         self.assertEqual(wasm_package["version"], rust_version)
         self.assertEqual(wasm_lock["version"], rust_version)
@@ -399,8 +396,8 @@ class ReleaseMetadataTests(unittest.TestCase):
 
     def test_python_imports_match_the_upstream_registry(self) -> None:
         compat = _load_compat_upstreams()
-        self.assertEqual(set(compat), set(n4core.upstreams))
-        for key, upstream in n4core.upstreams.items():
+        self.assertEqual(set(compat), set(_upstreams.upstreams))
+        for key, upstream in _upstreams.upstreams.items():
             with self.subTest(upstream=key):
                 entry = compat[key]
                 self.assertEqual(entry.get("python_imports", []), list(upstream.candidates))

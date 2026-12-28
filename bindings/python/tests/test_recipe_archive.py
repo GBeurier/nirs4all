@@ -10,17 +10,13 @@ import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
-from nirs4all_core import (
-    NativePipeline,
-    RunResult,
-    SklearnHost,
-    inspect_n4a_bytes,
-    native_workspace,
-    open_workspace,
-    predict_n4a_native,
-    retrain_n4a_native,
-    run_pipeline,
-)
+from nirs4all_core import inspect_n4a_bytes, predict_n4a_native
+from nirs4all_core._n4a import retrain_n4a_native
+from nirs4all_core._native_pipeline import NativePipeline, run_pipeline
+from nirs4all_core._native_workspace import native_workspace
+from nirs4all_core._run_result import RunResult
+from nirs4all_core._sklearn_host import SklearnHost
+from nirs4all_core._workspace import open_workspace
 from sklearn.decomposition import PCA
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.linear_model import Ridge
@@ -37,7 +33,8 @@ SNV = {"class": "n4m:preprocessing.scatter.snv"}
 LATER = """
 import json, sys, warnings
 import numpy as np
-from nirs4all_core import NativePipeline, SklearnHost
+from nirs4all_core._native_pipeline import NativePipeline
+from nirs4all_core._sklearn_host import SklearnHost
 warnings.filterwarnings("error", message=".*was fitted with")
 path, rows, record = sys.argv[1:]
 model = NativePipeline.load(path, host=SklearnHost())
@@ -174,7 +171,8 @@ class Own(StandardScaler):
 """
 TRAIN = """
 import json, sys
-from nirs4all_core import SklearnHost, run_pipeline
+from nirs4all_core._native_pipeline import run_pipeline
+from nirs4all_core._sklearn_host import SklearnHost
 from own_steps import Own
 from sklearn.linear_model import Ridge
 record = json.loads(open(sys.argv[1]).read())
@@ -182,7 +180,8 @@ run_pipeline(record, [Own(), Ridge()], host=SklearnHost()).export(sys.argv[2])
 """
 READ = """
 import json, sys, warnings
-from nirs4all_core import NativePipeline, SklearnHost
+from nirs4all_core._native_pipeline import NativePipeline
+from nirs4all_core._sklearn_host import SklearnHost
 with warnings.catch_warnings(record=True) as found:
     warnings.simplefilter("always")
     NativePipeline.load(sys.argv[2], host=SklearnHost()).predict(json.loads(open(sys.argv[1]).read())["x"])

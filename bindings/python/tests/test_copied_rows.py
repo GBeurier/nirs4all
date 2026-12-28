@@ -6,7 +6,9 @@ import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
-from nirs4all_core import NativePipeline, SklearnHost, dataset, run_pipeline
+from nirs4all_core._dataset import dataset
+from nirs4all_core._native_pipeline import NativePipeline, run_pipeline
+from nirs4all_core._sklearn_host import SklearnHost
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline

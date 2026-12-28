@@ -5,7 +5,7 @@ import pytest
 
 pytest.importorskip("nirs4all_core._native")
 
-from nirs4all_core import chart, compare_preprocessings, draw_chart
+from nirs4all_core._charts import chart, compare_preprocessings, draw_chart
 
 
 def _dataset():

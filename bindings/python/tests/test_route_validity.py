@@ -14,7 +14,7 @@ import subprocess
 import sys
 from fractions import Fraction
 
-import nirs4all_core as core
+from nirs4all_core import _conformal, _execution, _native_multimodal, _native_pipeline
 import numpy as np
 import pytest
 from sklearn.cross_decomposition import PLSRegression
@@ -211,7 +211,7 @@ def linear_case(seed):
 
 def run_linear(case):
     y = case["y"]
-    model = core.run_pipeline(
+    model = _native_pipeline.run_pipeline(
         record(case["x"], y[:, 0] if y.shape[1] == 1 else y, case["ids"], folds=case["folds"],
                parts=case["parts"], names=[f"t{j}" for j in range(y.shape[1])]),
         case["recipe"])
@@ -384,7 +384,7 @@ def test_undeclared_folds_do_not_depend_on_the_sample_names(splitter, rmse_by_ro
                                    "params": {"test_size": 0.25, "seed": 3}})
     names = [f"s{i:02d}" for i in range(24)]
     for ids in (names, [names[i] for i in r.permutation(24)]):
-        outcome = core.run_pipeline(record(x, y, ids), recipe).outcome
+        outcome = _native_pipeline.run_pipeline(record(x, y, ids), recipe).outcome
         assert close(cv_rmse(outcome), [rmse_by_row], 1e-10)
         if splitter is None:
             assert [set(held) for _, held in fold_sides(outcome)] == [set(ids[0::2]), set(ids[1::2])]
@@ -410,7 +410,7 @@ def test_default_folds_and_scores_equal_scikit_learn_on_the_rows_as_given():
     for fit, held in folds:
         oof[held] = Ridge(alpha=0.5).fit(x[fit], y[fit]).predict(x[held])
     for ids in ([f"s{i}" for i in range(30)], [f"s{i}" for i in r.permutation(30)], [f"s{i:02d}" for i in range(30)]):
-        outcome = core.run_pipeline(record(x, y, ids), recipe).outcome
+        outcome = _native_pipeline.run_pipeline(record(x, y, ids), recipe).outcome
         assert fold_sides(outcome) == [({ids[i] for i in fit}, {ids[i] for i in held}) for fit, held in folds]
         assert close(cv_rmse(outcome), [rmse(y, oof)], 1e-10)
 
@@ -431,10 +431,10 @@ def test_binary64_and_thread_count(monkeypatch):
     for threads in ("1", "8"):
         for name in ("OMP_NUM_THREADS", "RAYON_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
             monkeypatch.setenv(name, threads)
-        seen.append(core.run_pipeline(record(x, y, ids), recipe).outcome)
+        seen.append(_native_pipeline.run_pipeline(record(x, y, ids), recipe).outcome)
     assert seen[0]["score_set"] == seen[1]["score_set"] and seen[0]["outputs"] == seen[1]["outputs"]
     policy = [{"source_id": "spectra", "encoder": "identity", "missing_policy": "reject"}]
-    seen.append(core.run_multimodal(record(x, y, ids), recipe, policy).outcomes[0])
+    seen.append(_native_multimodal.run_multimodal(record(x, y, ids), recipe, policy).outcomes[0])
     for outcome in seen:
         assert np.abs(oof_array(outcome, ids) - expected).max() < 1e-5 * y.std()
 
@@ -467,9 +467,9 @@ def test_declared_folds_follow_every_relation(relation):
     names = [f"f{(i // 2) % 3}" for i in range(24)]
     data = dict(groups=groups, **{relation: units})
     with pytest.raises(RuntimeError, match="unit cannot cross partitions or folds"):
-        core.run_pipeline(record(x, y, ids, folds=names, **data), RECIPE)
+        _native_pipeline.run_pipeline(record(x, y, ids, folds=names, **data), RECIPE)
     names[2] = names[3] = names[0]
-    outcome = core.run_pipeline(record(x, y, ids, folds=names, **data), RECIPE).outcome
+    outcome = _native_pipeline.run_pipeline(record(x, y, ids, folds=names, **data), RECIPE).outcome
     assert shared_units(outcome, ids, units) == shared_units(outcome, ids, groups) == 0
     oof, _ = cross_validate(x, y, names, lambda rows: ridge(x[rows], y[rows], 0.01))
     assert close(oof_array(outcome, ids), oof)
@@ -493,7 +493,7 @@ def test_native_holdout_split_and_documented_refit_rows():
     case = linear_case(9)
     x, y, ids = case["x"], case["y"][:, 0], case["ids"]
     splitter = {"method_id": "splitters.kennard_stone", "role": "splitter", "params": {"test_size": 0.25}}
-    model = core.run_pipeline(record(x, y, ids), {
+    model = _native_pipeline.run_pipeline(record(x, y, ids), {
         "steps": [splitter, SCALE, ridge_step()], "candidates": [{"alpha": 0.1}, {"alpha": 10.0}]})
     ((fit_ids, held_ids),) = fold_sides(model.outcome)
     held = [i for i, s in enumerate(ids) if s in held_ids]
@@ -529,7 +529,7 @@ def test_sample_filter_removes_fit_rows_only():
     x, y, ids, folds = small_case(1)
     y[[4, 14]] += [40, -60]  # in two different folds
     step = {"method_id": "filters.y_outlier", "role": "sample_filter", "params": {"method": "iqr", "threshold": 1.5}}
-    model = core.run_pipeline(record(x, y, ids, folds=folds),
+    model = _native_pipeline.run_pipeline(record(x, y, ids, folds=folds),
                               {"steps": [step, ridge_step()], "candidates": [{"alpha": 0.1}]})
 
     def fit(rows):
@@ -549,7 +549,7 @@ def test_augmentation_adds_training_rows_only():
     step = {"method_id": "augmentation.spectral.unsharp_mask", "role": "augmenter",
             "params": {"amount_lo": 0.4, "amount_hi": 0.4, "sigma": 1.0, "kernel_width": 11},
             "augmentation_policy": {"sample_scope": "train_only", "feature_scope": "none"}}
-    model = core.run_pipeline(record(x, y, ids, folds=folds),
+    model = _native_pipeline.run_pipeline(record(x, y, ids, folds=folds),
                               {"steps": [step, ridge_step()], "candidates": [{"alpha": 0.1}]})
     kernel = np.exp(-0.5 * np.arange(-5, 6) ** 2)
     kernel /= kernel.sum()
@@ -581,7 +581,7 @@ def test_sample_weights_follow_identities(scale):
     w[[2, 9]] = 0
     step = {"method_id": "models.regularized.weighted_pls", "role": "regressor",
             "params": {"scale_x": scale, "scale_y": False}, "fit_inputs": {"sample_weight": {"metadata": "w"}}}
-    model = core.run_pipeline(
+    model = _native_pipeline.run_pipeline(
         record(x, y, ids, folds=folds), {"steps": [step], "candidates": [{"n_components": 1}, {"n_components": 2}]},
         operands={"metadata": {"w": dict(reversed(list(zip(ids, w.tolist()))))}})
     results = [cross_validate(x, y, folds, lambda rows, c=c: weighted_pls(x[rows], y[rows], w[rows], c, scale))
@@ -599,7 +599,7 @@ def test_missing_targets_are_neither_fitted_nor_scored(target):
     hidden = np.where(mask, y, 777.0)
     step = ridge_step()
     step["fit_inputs"] = {"y": {"target": f"t{target}"}}
-    model = core.run_pipeline(record(x, hidden, ids, folds=folds, mask=mask, names=["t0", "t1"]),
+    model = _native_pipeline.run_pipeline(record(x, hidden, ids, folds=folds, mask=mask, names=["t0", "t1"]),
                               {"steps": [SCALE, step], "candidates": [{"alpha": 0.1}, {"alpha": 20.0}]})
     seen = mask[:, target]
 
@@ -629,7 +629,7 @@ def test_classification_metrics_labels_and_selection(seed):
         folds = ["f2" if c == 2 else f"f{i % 2}" for i, c in enumerate(y)]
     step = {"method_id": "models.classification.pls_da", "role": "classifier", "params": {}}
     components = [1, 2, 4]
-    model = core.run_pipeline(record(x, y, ids, folds=folds, task="classification"),
+    model = _native_pipeline.run_pipeline(record(x, y, ids, folds=folds, task="classification"),
                               {"steps": [step], "candidates": [{"n_components": c} for c in components]})
 
     def fit(rows, c):
@@ -663,7 +663,7 @@ def test_stack_meta_model_sees_only_nested_oof(related):
     if related == "units":  # every declared group is alone; a block has the smallest label in it
         groups = [min(ids[j] for j in range(n) if pair[j] == g) for g in pair]
         with pytest.raises(RuntimeError, match="has conflicting observed targets"):
-            core.run_pipeline(record(x, y, ids, **declared), RECIPE)
+            _native_pipeline.run_pipeline(record(x, y, ids, **declared), RECIPE)
         y = y[2 * pair]  # a unit is one measured thing, with one value
     parts = ["test" if g in (1, 6) else "train" for g in pair]
     folds = [f"f{g % 3}" if part == "train" else None for g, part in zip(pair, parts)]
@@ -671,7 +671,7 @@ def test_stack_meta_model_sees_only_nested_oof(related):
     stack = {"method_id": "models.ensembles.moment_stack", "bases": [ridge_step(alpha=a) for a in alphas],
              "inner_folds": 2, "ridge_lambda": penalty}
     data = record(x, y, ids, folds=folds, parts=parts, **declared)
-    model = core.run_pipeline(data, stack=stack)
+    model = _native_pipeline.run_pipeline(data, stack=stack)
 
     def bases(rows):
         fitted = [ridge(x[rows], y[rows], a) for a in alphas]
@@ -702,7 +702,7 @@ def test_stack_meta_model_sees_only_nested_oof(related):
     outside = [i for i in range(n) if parts[i] == "test"]
     x2, y2 = x.copy(), y.copy()
     x2[outside], y2[outside] = r.normal(size=(len(outside), x.shape[1])) * 50, -999
-    other = core.run_pipeline(record(x2, y2, ids, folds=folds, parts=parts, **declared), stack=stack)
+    other = _native_pipeline.run_pipeline(record(x2, y2, ids, folds=folds, parts=parts, **declared), stack=stack)
     assert outside_test(other.outcome) == outside_test(outcome)
     for block in outcome["outputs"][0]["predictions"]:
         if block["partition"] == "test":
@@ -738,7 +738,7 @@ def test_pls_archive_calibration_and_retraining(tmp_path, seed, preprocessing):
                 for n in components]
 
     recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}
-    model = core.run_pipeline(record(x, y, ids), recipe)
+    model = _native_pipeline.run_pipeline(record(x, y, ids), recipe)
     outcome = model.outcome
     expected = scores(x, y)
     best = components[int(np.argmin(expected))]
@@ -751,7 +751,7 @@ def test_pls_archive_calibration_and_retraining(tmp_path, seed, preprocessing):
     assert close(flat_replay(model, x, ids), refit(x), 1e-8)
 
     archive = model.export(tmp_path / "model.n4a")
-    code = ("import json,sys,nirs4all_core as c;q=json.load(sys.stdin);"
+    code = ("import json,sys,nirs4all_core._fitted_model as c;q=json.load(sys.stdin);"
             "print(json.dumps(c.load_model(sys.argv[1]).predict(q['x'],sample_ids=q['ids'])['outputs'][0]['predictions'][0]['values']))")
     fresh = subprocess.run([sys.executable, "-c", code, str(archive)], check=True, text=True,
                            input=json.dumps({"x": x.tolist(), "ids": ids}), capture_output=True).stdout
@@ -761,13 +761,13 @@ def test_pls_archive_calibration_and_retraining(tmp_path, seed, preprocessing):
     xc, yc = r.normal(size=(13, 9)).cumsum(1), r.normal(size=13)
     coverages, cohort = [0.5, 0.8, 0.95], [f"c{i}" for i in r.permutation(13)]
     with pytest.raises(RuntimeError):  # rank 14 of 13 has no finite radius
-        core.calibrate_pipeline(model, record(xc, yc, cohort), coverages=coverages)
+        _conformal.calibrate_pipeline(model, record(xc, yc, cohort), coverages=coverages)
     with pytest.warns(UserWarning, match="intervals are infinite"):
-        core.calibrate_pipeline(archive, record(xc, yc, cohort), coverages=coverages,
+        _conformal.calibrate_pipeline(archive, record(xc, yc, cohort), coverages=coverages,
                                 small_sample_policy="unbounded", archive=tmp_path / "c.n4a")
     residuals, xt, yt = np.sort(np.abs(yc - refit(xc))), r.normal(size=(8, 9)).cumsum(1), r.normal(size=8) * 3
     test_ids = [f"t{i}" for i in range(8)]
-    prediction = core.predict_intervals(tmp_path / "c.n4a", record(xt, yt, test_ids))
+    prediction = _conformal.predict_intervals(tmp_path / "c.n4a", record(xt, yt, test_ids))
     for coverage, block in zip(coverages, prediction["results"], strict=True):
         cells = [row[0] for row in block["cells"]]
         rank = math.ceil(14 * Fraction(str(coverage)))
@@ -798,7 +798,7 @@ def test_tuning_scores_winner_and_resume(tmp_path, metric, sampler):
 
     def run(count, checkpoint=None):
         recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps, "tuning": dict(options, n_trials=count)}
-        return core.run_pipeline(data, recipe, search_checkpoint=checkpoint)
+        return _native_pipeline.run_pipeline(data, recipe, search_checkpoint=checkpoint)
 
     def history(model):
         return [(trial["params"], trial["score"]) for trial in model.outcome["variant_records"]]
@@ -864,7 +864,7 @@ def test_portable_split_branches_and_sweep(splitter, before, after, branches):
     if branches:
         steps += [{"branch": {f"b{i}": [PORTABLE[s] for s in b] for i, b in enumerate(branches)}}, {"merge": "features"}]
     steps.append({"model": {"class": "sklearn.cross_decomposition.PLSRegression"}, "_range_": [1, 3, 1], "param": "n_components"})
-    result = core.run_portable_pipeline({"pipeline": steps}, {"X": x, "y": y, "sample_ids": ids})
+    result = _execution.run_portable_pipeline({"pipeline": steps}, {"X": x, "y": y, "sample_ids": ids})
     fit = held = list(range(30))
     if splitter:  # the split sees earlier steps, never later ones
         distance = distances(chain(before, x)(x))
@@ -921,7 +921,7 @@ def test_multimodal_alignment_masks_and_targets(seed):
     policies = [{"source_id": "spectra", "encoder": "identity", "missing_policy": "reject"},
                 {"source_id": "kinetics", "encoder": "ragged_summary", "missing_policy": "zero_with_indicator"}]
     alphas = [0.01, 1.0, 100.0]
-    model = core.run_multimodal(data, {"steps": [SCALE, ridge_step()], "candidates": [{"alpha": a} for a in alphas]}, policies)
+    model = _native_multimodal.run_multimodal(data, {"steps": [SCALE, ridge_step()], "candidates": [{"alpha": a} for a in alphas]}, policies)
     query = copy.deepcopy(data)
     query["fold_ids"] = [None] * n
     query["dataset"].update(y=None, target_mask=None)

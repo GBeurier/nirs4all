@@ -25,10 +25,7 @@ Before release:
 5. Run equivalent-pipeline checks against full Python `nirs4all`.
 6. Verify external operator capability levels: metadata-only operators must not
    be marketed as executable, and executable operators must have parity fixtures.
-7. Verify the Python release topology manifest: the current distribution is
-   `nirs4all-core`, `nirs4all_core` is the canonical import, `n4a` is the only
-   additive Python facade, and execution exports are delegated to upstream
-   projects.
+7. Check that the Python wheel contains only the compiled binding and its distribution metadata. Python users install and import `nirs4all`.
 8. Publish artifacts and record provenance in the release notes.
 
 The upstream registry in `compat/upstreams.toml` lists packages, imports and roles.

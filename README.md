@@ -33,16 +33,13 @@ upstream packages rather than duplicating parsers, IO, orchestration, or kernels
 
 | Target | External name | Import/module name |
 | --- | --- | --- |
-| Python | `nirs4all-core` | `nirs4all_core` |
+| Python | `nirs4all` | `nirs4all` |
 | Rust | `nirs4all` | `nirs4all` |
 | JavaScript/WASM | `nirs4all` | `nirs4all` |
 | R (external product) | `nirs4all` | `library(nirs4all)` from `nirs4all-r` |
 | MATLAB/Octave | `nirs4all` | `+nirs4all` namespace |
 
-The Python distribution is `nirs4all-core`; it cannot use the bare `nirs4all`
-name because the full Python `nirs4all` library owns it. Other language
-bindings use `nirs4all`. The canonical Python import root is
-`nirs4all_core`.
+Install and import `nirs4all` in Python. Its dependencies include the compiled wheel `nirs4all-core`.
 
 The Rust crate, npm package, and MATLAB/Octave namespace named `nirs4all`
 remain core-owned release identities. The R product has its own lifecycle in
@@ -55,10 +52,6 @@ That shared non-Python name is a packaging identity, not a claim that every
 upstream domain has a runtime binding in every language. The full six-domain
 aggregate is recorded as metadata and exposed through re-export/load hooks where
 the host ecosystem has a real upstream package.
-
-The Python aggregate also exposes the **additive, non-shadowing** brand facade
-`n4a` (`import n4a`; see [`docs/NAMING.md`](docs/NAMING.md)). It re-exports
-`nirs4all_core` verbatim and adds no behavior.
 
 ## Public surface
 

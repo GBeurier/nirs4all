@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-from nirs4all_core import native_workspace
+from nirs4all_core._native_workspace import native_workspace
 
 CLI = os.environ.get("NIRS4ALL_CORE_CLI")
 UV = shutil.which("uv")

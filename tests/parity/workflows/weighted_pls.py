@@ -112,7 +112,7 @@ def verify_influence(model, data, train_ids):
 def run(root, env):
     import nirs4all
     import numpy as np
-    from nirs4all_core import NativePipeline, run_pipeline
+    from nirs4all_core._native_pipeline import NativePipeline, run_pipeline
 
     case = json.loads(FIXTURE.read_bytes())
     data, recipe, operands, query = (

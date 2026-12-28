@@ -66,7 +66,7 @@ def _assert_golden(case: unittest.TestCase, label: str, section: dict, archive: 
             section[key],
             f"expected.json {label}.{key} is pending: record the real CLI output first",
         )
-    handle = core.open_n4a_container(archive)
+    handle = _n4a.open_n4a_container(archive)
     readability = handle.view()["readability"]
     case.assertEqual(_sha(archive), section["container_sha256"], label)
     case.assertEqual(readability["container_sha256"], section["container_sha256"], label)
@@ -95,7 +95,7 @@ class N4aExchangeTests(unittest.TestCase):
         archive = self.written()
         self.assertIsInstance(archive, bytes)
         self.assertEqual(archive, core.write_n4a_container(self.manifest.decode("utf-8"), self.files))
-        handle = core.open_n4a_container(archive)
+        handle = _n4a.open_n4a_container(archive)
         self.assertEqual(handle.archive_bytes(), archive)
         self.assert_golden("container", self.expected["container"], archive)
         for path, original in self.files:
@@ -123,7 +123,7 @@ class N4aExchangeTests(unittest.TestCase):
             core.inspect_n4a_bytes(self.written())
 
     def test_handle_is_immutable_and_not_constructible(self) -> None:
-        handle = core.open_n4a_container(self.written())
+        handle = _n4a.open_n4a_container(self.written())
         with self.assertRaises(TypeError):
             type(handle)()
         with self.assertRaises(AttributeError):
@@ -131,12 +131,12 @@ class N4aExchangeTests(unittest.TestCase):
 
     def test_update_creates_a_new_container_and_never_touches_the_base(self) -> None:
         archive = self.written()
-        base = core.open_n4a_container(archive)
+        base = _n4a.open_n4a_container(archive)
         updated = core.write_n4a_container(self.update_manifest, self.replacement, base=base)
         self.assertEqual(base.archive_bytes(), archive)
         self.assertNotEqual(updated, archive)
         self.assert_golden("update.container", self.expected["update"]["container"], updated)
-        after = core.open_n4a_container(updated)
+        after = _n4a.open_n4a_container(updated)
         self.assertEqual(after.member("host/model.bin"), self.replacement[0][1])
         originals = dict(self.files)
         for path in ("host/recipe.json", "host/data.csv", "host/scores.json", "host/results.json"):
@@ -147,7 +147,7 @@ class N4aExchangeTests(unittest.TestCase):
             after.artifact_members("foreign-model")
 
     def test_refusals_are_typed_and_never_collapsed(self) -> None:
-        base = core.open_n4a_container(self.written())
+        base = _n4a.open_n4a_container(self.written())
         extra = [("host/undeclared.bin", b"\x01")]
         with self.assertRaises(ValueError):
             core.write_n4a_container(self.update_manifest, self.replacement + extra, base=base)
@@ -168,9 +168,9 @@ class N4aExchangeTests(unittest.TestCase):
         offset = bytes(archive).index(b"HOST-OPAQUE-MODEL")
         archive[offset] ^= 0xFF
         with self.assertRaisesRegex(ValueError, "n4a (integrity|physical) refusal"):
-            core.open_n4a_container(bytes(archive))
+            _n4a.open_n4a_container(bytes(archive))
         with self.assertRaises(ValueError):
-            core.open_n4a_container(b"not a container")
+            _n4a.open_n4a_container(b"not a container")
 
     def test_python_layer_never_imports_a_deserializer(self) -> None:
         source = Path(_n4a.__file__).read_text(encoding="utf-8").lower()
@@ -224,7 +224,7 @@ class FacadeContractTests(unittest.TestCase):
             lookup.return_value.assert_not_called()
 
     def test_new_names_are_exported_once_from_the_facade(self) -> None:
-        for name in ("N4aFile", "N4aMemberStream", "open_n4a_file", "write_n4a_file"):
+        for name in ("open_n4a_file", "write_n4a_file"):
             with self.subTest(name=name):
                 self.assertIn(name, core.__all__)
                 self.assertIs(getattr(core, name), getattr(_n4a, name))
@@ -272,7 +272,7 @@ class N4aFileTests(unittest.TestCase):
                 source_id="spectra", partition="predict", request_id="request:refused",
                 run_id="run:refused", **runtime, **kwargs,
             ),
-            "retrain": lambda: core.retrain_n4a_native(
+            "retrain": lambda: _n4a.retrain_n4a_native(
                 archive, record=b"unreached", run_id="run:refused",
                 container_id="container:refused", **runtime, **kwargs,
             ),
@@ -284,7 +284,7 @@ class N4aFileTests(unittest.TestCase):
         for name, call in self.native_calls(closed).items():
             with self.subTest(action=name, source="closed"), self.assertRaisesRegex(ValueError, "closed"):
                 call()
-        for wrong in (object(), str(self.path), core.open_n4a_container(self.path.read_bytes())):
+        for wrong in (object(), str(self.path), _n4a.open_n4a_container(self.path.read_bytes())):
             for name, call in self.native_calls(wrong).items():
                 with self.subTest(action=name, source=type(wrong)), self.assertRaises(TypeError):
                     call()
@@ -327,7 +327,7 @@ class N4aFileTests(unittest.TestCase):
         expected = core.write_n4a_container(self.manifest, self.files)
         written = self.path.read_bytes()
         self.assertEqual(written, expected)
-        readability = core.open_n4a_container(expected).view()["readability"]
+        readability = _n4a.open_n4a_container(expected).view()["readability"]
         self.assertEqual(
             self.receipt,
             {
@@ -362,7 +362,7 @@ class N4aFileTests(unittest.TestCase):
     def test_update_from_a_file_base_or_a_byte_base_never_touches_the_base(self) -> None:
         before = self.path.read_bytes()
         reference = core.write_n4a_container(
-            self.update_manifest, self.replacement, base=core.open_n4a_container(before)
+            self.update_manifest, self.replacement, base=_n4a.open_n4a_container(before)
         )
         _assert_golden(self, "update.container", self.expected["update"]["container"], reference)
         from_file = self.dir / "from-file.n4a"
@@ -370,7 +370,7 @@ class N4aFileTests(unittest.TestCase):
             core.write_n4a_file(from_file, self.update_manifest, self.replacement_paths, base=base_file)
         from_bytes = self.dir / "from-bytes.n4a"
         core.write_n4a_file(
-            from_bytes, self.update_manifest, self.replacement, base=core.open_n4a_container(before)
+            from_bytes, self.update_manifest, self.replacement, base=_n4a.open_n4a_container(before)
         )
         self.assertEqual(from_file.read_bytes(), reference)
         self.assertEqual(from_bytes.read_bytes(), reference)
@@ -382,7 +382,7 @@ class N4aFileTests(unittest.TestCase):
             core.write_n4a_file(self.path, self.manifest, self.files)
         self.assertEqual(self.path.read_bytes(), before)
         listing = sorted(os.listdir(self.dir))
-        base = core.open_n4a_container(before)
+        base = _n4a.open_n4a_container(before)
         refused = self.dir / "refused.n4a"
         bad_cases = {
             "undeclared": (self.update_manifest, self.replacement + [("host/undeclared.bin", b"\x01")], base),
@@ -404,7 +404,7 @@ class N4aFileTests(unittest.TestCase):
 
     def test_file_handle_agrees_with_the_in_memory_handle(self) -> None:
         archive = self.path.read_bytes()
-        memory = core.open_n4a_container(archive)
+        memory = _n4a.open_n4a_container(archive)
         handle = self.open()
         self.assertEqual(handle.manifest_bytes(), memory.manifest_bytes())
         view = handle.view()
@@ -600,7 +600,7 @@ class N4aFileTests(unittest.TestCase):
         archive = self.path.read_bytes()
         budget = 1 << 30
         self.assertEqual(core.write_n4a_container(self.manifest, self.files, memory_budget_bytes=budget), archive)
-        handle = core.open_n4a_container(archive, memory_budget_bytes=budget)
+        handle = _n4a.open_n4a_container(archive, memory_budget_bytes=budget)
         self.assertEqual(handle.archive_bytes(), archive)
         self.assertEqual(handle.member(self.MODEL), self.originals[self.MODEL])
         updated = core.write_n4a_container(
@@ -616,11 +616,11 @@ class N4aFileTests(unittest.TestCase):
         budget = 65_536
         self.assertLess(len(archive), budget)
         self.assertGreater(len(archive) + len(big), budget)
-        handle = core.open_n4a_container(archive, memory_budget_bytes=budget)
+        handle = _n4a.open_n4a_container(archive, memory_budget_bytes=budget)
         for copy in (handle.archive_bytes, lambda: handle.member("host/data.csv"), lambda: handle.artifact_members("dataset")):
             with self.subTest(copy=copy), self.assertRaisesRegex(ValueError, "authorized"):
                 copy()
-        self.assertEqual(core.open_n4a_container(archive).archive_bytes(), archive)
+        self.assertEqual(_n4a.open_n4a_container(archive).archive_bytes(), archive)
 
 
 @unittest.skipUnless(NATIVE and os.environ.get("N4M_LIBRARY_PATH"), "needs nirs4all_core._native and N4M_LIBRARY_PATH")
@@ -654,7 +654,7 @@ class N4aNativeFileTests(unittest.TestCase):
         self.handle = core.open_n4a_file(self.path)
         self.addCleanup(self.handle.close)
 
-    def prediction(self, archive: bytes | core.N4aFile) -> dict:
+    def prediction(self, archive: bytes | _n4a.N4aFile) -> dict:
         return core.predict_n4a_native(
             archive, record=self.prediction_record, entrypoint="predict-external",
             source_id="spectra", partition="predict", request_id="request:file-parity",
@@ -677,7 +677,7 @@ class N4aNativeFileTests(unittest.TestCase):
         self.assert_handle_usable()
 
     def test_real_native_file_retrain_seals_one_fit_and_preserves_source(self) -> None:
-        produced = core.retrain_n4a_native(
+        produced = _n4a.retrain_n4a_native(
             self.handle, record=self.training_record, run_id="run:file-retrain",
             container_id="container:file-retrain", **self.runtime,
         )

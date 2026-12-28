@@ -8,7 +8,7 @@ to DAG-ML. Package schema versions 2 and 3 are the Package roots; the container,
 Methods ABI and wire versions are independent.
 
 Every reader and action accepts a path (``os.PathLike``), a retained open
-:class:`~nirs4all_core.N4aFile` or a ``NativePackage`` returned by
+``N4aFile`` or a ``NativePackage`` returned by
 :func:`open_native_package`, plus keyword-only ``entrypoint`` and
 ``memory_budget_bytes``. A ``NativePackage`` reuses its selected proof; an omitted
 budget inherits the retained handle's budget. The portable execution surface
@@ -163,13 +163,6 @@ def _write_native(
 
 
 def _contract_json(value: Any, label: str) -> str:
-    if isinstance(value, bytes):
-        try:
-            return value.decode("utf-8")
-        except UnicodeDecodeError as error:
-            raise ValueError(f"{label} bytes must be UTF-8 JSON") from error
-    if isinstance(value, str):
-        return value
     try:
         return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
     except (TypeError, ValueError) as error:
@@ -181,14 +174,14 @@ def _native_replay(name: str, version: str) -> Any:
         from . import _native
     except ImportError as error:  # pragma: no cover - depends on wheel build
         raise NativeArchiveUnavailableError(
-            f"Archive {version} replay requires the nirs4all-core native wheel; "
-            "install a matching nirs4all-core distribution."
+            f"Archive {version} replay requires the compiled part of nirs4all. "
+            "Reinstall nirs4all."
         ) from error
     replay = getattr(_native, name, None)
     if not callable(replay):
         raise NativeArchiveUnavailableError(
-            f"The installed nirs4all-core native wheel does not expose Archive {version} replay; "
-            "install a matching nirs4all-core distribution."
+            f"The installed compiled part of nirs4all does not expose Archive {version} replay. "
+            "Reinstall nirs4all."
         )
     return replay
 
@@ -203,101 +196,6 @@ def _decode_replay_outcome(payload: Any, version: str) -> dict[str, Any]:
     if not isinstance(outcome, dict):
         raise RuntimeError(f"native Archive {version} replay returned a non-object outcome")
     return outcome
-
-
-def read_portable_predictor_package_v2(
-    path: Any, *, entrypoint: str | None = None, memory_budget_bytes: int | None = None
-) -> bytes:
-    """Read exact Package V2 root bytes from a Rust-validated native Package V2 container.
-
-    This function neither opens ZIP members in Python nor decodes the package.
-    Archive integrity and version dispatch remain owned by ``nirs4all-core``;
-    DAG-ML owns the returned package's semantic validation and execution.
-    """
-
-    try:
-        from . import _native
-    except ImportError as error:  # pragma: no cover - depends on wheel build
-        raise NativeArchiveUnavailableError(
-            "Archive V2 access requires the nirs4all-core native wheel; "
-            "install a matching nirs4all-core distribution."
-        ) from error
-
-    return bytes(_native.read_portable_predictor_package_v2(_input(path), **_selection(entrypoint, memory_budget_bytes)))
-
-
-def inspect_methods_archive_v2_predictors(
-    path: Any,
-    *,
-    methods_library_path: str | Path,
-    methods_library_sha256: str,
-    entrypoint: str | None = None,
-    memory_budget_bytes: int | None = None,
-) -> list[dict[str, Any]]:
-    """Return native predictor descriptors derived from Archive V2 bytes.
-
-    Rust validates the archive and attests the selected libn4m before DAG-ML
-    derives each descriptor through Methods' complete N4MM inspection API.
-    Historical Archive V2 packages without an embedded descriptor remain
-    supported; Python never reconstructs or trusts descriptor metadata.
-    """
-
-    inspect = _native_replay("inspect_methods_archive_v2_predictors_json", "V2 inspection")
-    payload = inspect(
-        _input(path),
-        str(Path(methods_library_path)),
-        methods_library_sha256,
-        **_selection(entrypoint, memory_budget_bytes),
-    )
-    if not isinstance(payload, str):
-        raise RuntimeError("native Archive V2 inspection returned a non-JSON payload")
-    try:
-        descriptors = json.loads(payload)
-    except json.JSONDecodeError as error:
-        raise RuntimeError("native Archive V2 inspection returned invalid JSON") from error
-    if not isinstance(descriptors, list) or not all(
-        isinstance(descriptor, dict) for descriptor in descriptors
-    ):
-        raise RuntimeError("native Archive V2 inspection returned an invalid descriptor list")
-    return descriptors
-
-
-def replay_methods_archive_v2(
-    path: Any,
-    request: Any,
-    data_envelopes: Any,
-    methods_inputs: Any,
-    *,
-    methods_library_path: str | Path,
-    outcome_id: str,
-    run_id: str,
-    warnings: Any = (),
-    diagnostics: Any = None,
-    entrypoint: str | None = None,
-    memory_budget_bytes: int | None = None,
-) -> dict[str, Any]:
-    """Replay a portable Methods Archive V2 without Python model callbacks.
-
-    Rust Core validates and opens the archive before DAG-ML parses the signed
-    replay contracts or configures a fresh N4MM runtime. ``methods_inputs`` is
-    an exact requirement-keyed map of numeric matrices; callbacks, estimator
-    handles, pickle, and joblib sidecars are not accepted by this API.
-    """
-
-    replay = _native_replay("replay_methods_archive_v2_json", "V2")
-    payload = replay(
-        _input(path),
-        _contract_json(request, "replay request"),
-        _contract_json(data_envelopes, "data envelopes"),
-        _contract_json(methods_inputs, "Methods inputs"),
-        str(Path(methods_library_path)),
-        outcome_id,
-        run_id,
-        _contract_json(warnings, "warnings"),
-        _contract_json({} if diagnostics is None else diagnostics, "diagnostics"),
-        **_selection(entrypoint, memory_budget_bytes),
-    )
-    return _decode_replay_outcome(payload, "V2")
 
 
 def predict_methods_archive_v2_matrix(

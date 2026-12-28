@@ -5,22 +5,11 @@ from __future__ import annotations
 import os
 import warnings
 from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ._native_pipeline import _invoke, _library
 from ._pipeline import PipelineDefinition, load_pipeline_definition
-
-
-@dataclass(frozen=True)
-class PortableDataset:
-    """Dense matrix dataset accepted by the portable runner."""
-
-    X: Any
-    y: Any
-    rows: int | None = None
-    cols: int | None = None
 
 
 def _owner_call(operation: str, request: dict[str, Any], **flags: Any) -> dict[str, Any]:
@@ -77,23 +66,9 @@ def _json_value(value: Any) -> Any:
     return value
 
 
-def _dataset_value(dataset: PortableDataset | Mapping[str, Any]) -> dict[str, Any]:
-    if isinstance(dataset, PortableDataset):
-        raw = {"X": dataset.X, "y": dataset.y}
-        if dataset.rows is not None:
-            raw["rows"] = dataset.rows
-        if dataset.cols is not None:
-            raw["cols"] = dataset.cols
-    elif isinstance(dataset, Mapping):
-        raw = dict(dataset)
-    else:
-        raise TypeError("Portable execution requires a PortableDataset or mapping.")
-    return _json_value(raw)
-
-
 def run_portable_pipeline(
     source: str | Path | dict[str, Any] | list[Any] | PipelineDefinition,
-    dataset: PortableDataset | Mapping[str, Any],
+    dataset: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Delegate splitting, training, scoring and selection to the native owner.
 
@@ -110,6 +85,6 @@ def run_portable_pipeline(
         raise ImportError("Portable execution requires a Methods library; set N4M_LIBRARY_PATH.") from exc
     return _owner_call(
         "portable-pipeline-run",
-        {"schema_version": 1, "definition": document, "dataset": _dataset_value(dataset)},
+        {"schema_version": 1, "definition": document, "dataset": _json_value(dataset)},
         methods_library=library,
     )

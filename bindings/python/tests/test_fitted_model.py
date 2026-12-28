@@ -7,7 +7,10 @@ import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
-from nirs4all_core import FittedModel, NativePipeline, RunResult, SklearnHost, load_model, retrain_model, run_pipelines
+from nirs4all_core._fitted_model import FittedModel, load_model, retrain_model
+from nirs4all_core._native_pipeline import NativePipeline, run_pipelines
+from nirs4all_core._run_result import RunResult
+from nirs4all_core._sklearn_host import SklearnHost
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 from test_sklearn_host import RECORD, X, Y, predicted

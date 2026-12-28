@@ -1,9 +1,12 @@
 """Errors and intervals of a model on spectra that changed."""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 from ._conformal import _column, _on_dataset, _options
 from ._dataset import dataset
@@ -78,13 +81,11 @@ def robustness_report(data: Any, reference: dict[str, Any], scenarios: Any, *, m
     return _warned(_invoke(cli, "robustness_report", request, methods_library=_library(methods_library_path)))
 
 
-def robustness_rows(report: Any, *, cli: str | Path | None = None) -> list[dict[str, Any]]:
-    """One row for each scenario, slice, target and coverage of a robustness report.
+def robustness_rows(report: Mapping[str, Any]) -> pd.DataFrame:
+    """One row for each scenario, slice, target and coverage of a robustness report."""
+    import pandas as pd
 
-    ``run_command(["robustness_rows", "--input", "report.json", "--format", "html"])`` gives the
-    same rows as a page.
-    """
-    return _invoke(cli, "robustness_rows", report, format="json")["rows"]
+    return pd.DataFrame(_invoke(None, "robustness_rows", report, format="json")["rows"])
 
 
 def _points(case: dict[str, Any]) -> dict[str, Any]:

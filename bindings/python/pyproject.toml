@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "nirs4all-core"
 version = "0.11.0"
-description = "Portable nirs4all aggregate binding over formats, IO, methods, dag-ml, and dag-ml-data (datasets optional)"
+description = "This wheel is the compiled part of nirs4all. Install and import nirs4all."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "CECILL-2.1 OR AGPL-3.0-or-later"
@@ -55,14 +55,11 @@ Documentation = "https://nirs4all-core.readthedocs.io/en/latest/"
 Repository = "https://github.com/GBeurier/nirs4all-core"
 Issues = "https://github.com/GBeurier/nirs4all-core/issues"
 
-# The wheel ships the canonical aggregate package (`nirs4all_core`) plus the
-# additive, non-shadowing brand facade (`n4a`). The full Python `nirs4all`
-# library remains a separate distribution until its production cutover.
 [tool.maturin]
 manifest-path = "../python-native/Cargo.toml"
 module-name = "nirs4all_core._native"
 python-source = "src"
-python-packages = ["nirs4all_core", "n4a"]
+python-packages = ["nirs4all_core"]
 exclude = ["**/__pycache__", "**/__pycache__/**", "**/*.pyc", "**/*.pyo"]
 features = ["pyo3/extension-module"]
 

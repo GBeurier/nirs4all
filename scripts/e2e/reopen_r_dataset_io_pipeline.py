@@ -158,7 +158,7 @@ def _compare_result(actual: dict[str, Any], expected: dict[str, Any], tolerance:
 
 def build_ledger(in_dir: Path, *, workspace_root: Path, tolerance: float) -> dict[str, Any]:
     _prepend_workspace_paths(workspace_root)
-    import nirs4all_core as n4a
+    from nirs4all_core import _execution
 
     workspace_path = in_dir / "workspace.n4a.json"
     pipeline_path = in_dir / "pipeline.n4a.json"
@@ -184,7 +184,7 @@ def build_ledger(in_dir: Path, *, workspace_root: Path, tolerance: float) -> dic
     dataset_hash_match = dataset_hash == expected_dataset_hash == prepared_dataset_hash
     _require(dataset_hash_match, "dataset hash mismatch across R workspace and reshaped dataset")
 
-    actual = n4a.run_portable_pipeline(str(pipeline_path), dataset)
+    actual = _execution.run_portable_pipeline(str(pipeline_path), dataset)
     expected = dict(workspace["result"])
     deltas = _compare_result(actual, expected, tolerance)
 

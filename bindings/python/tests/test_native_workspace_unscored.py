@@ -10,13 +10,11 @@ from pathlib import Path
 
 import dag_ml
 import pytest
-from nirs4all_core import (
-    RunResult,
-    native_workspace,
-    open_workspace,
-    run_pipeline,
-    save_experiment,
-)
+from nirs4all_core._native_pipeline import run_pipeline
+from nirs4all_core._native_workspace import native_workspace
+from nirs4all_core._results import save_experiment
+from nirs4all_core._run_result import RunResult
+from nirs4all_core._workspace import open_workspace
 from test_run_result import data
 
 pytestmark = pytest.mark.skipif(

@@ -69,7 +69,7 @@ def prepare(root):
 
 
 def fit_python(root):
-    from nirs4all_core import NativeMultimodal, run_multimodal
+    from nirs4all_core._native_multimodal import NativeMultimodal, run_multimodal
 
     for case in read(root, "scope-cases"):
         model = run_multimodal(

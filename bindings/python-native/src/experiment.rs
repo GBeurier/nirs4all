@@ -22,19 +22,24 @@ impl Experiment {
     fn save(
         source: PathBuf,
         path: PathBuf,
-        run: &str,
-        winner: &str,
-        model: Option<PathBuf>,
+        run_id: &str,
+        winner_variant_id: &str,
+        model_archive: Option<PathBuf>,
     ) -> PyResult<Self> {
-        save_experiment_results(source, path, model.as_deref(), Some((run, winner)))
-            .map(Self)
-            .map_err(|e| {
-                if e == "experiment destination already exists" {
-                    PyFileExistsError::new_err(e)
-                } else {
-                    PyValueError::new_err(e)
-                }
-            })
+        save_experiment_results(
+            source,
+            path,
+            model_archive.as_deref(),
+            Some((run_id, winner_variant_id)),
+        )
+        .map(Self)
+        .map_err(|e| {
+            if e == "experiment destination already exists" {
+                PyFileExistsError::new_err(e)
+            } else {
+                PyValueError::new_err(e)
+            }
+        })
     }
     #[staticmethod]
     fn from_workspace(path: PathBuf, run: String, view: &Bound<'_, PyAny>) -> PyResult<Self> {

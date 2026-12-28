@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
-from nirs4all_core import native_workspace
+from nirs4all_core._native_workspace import native_workspace
 
 
 def test_training_installations(tmp_path: Path) -> None:

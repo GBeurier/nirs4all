@@ -8,16 +8,11 @@ import zipfile
 
 import numpy as np
 import pytest
-from nirs4all_core import (
-    calibrate_pipeline,
-    import_workspace,
-    load_model,
-    native_workspace,
-    open_workspace,
-    predict_intervals,
-    save_experiment,
-    save_workspace,
-)
+from nirs4all_core._conformal import calibrate_pipeline, predict_intervals
+from nirs4all_core._fitted_model import load_model
+from nirs4all_core._native_workspace import native_workspace
+from nirs4all_core._results import save_experiment
+from nirs4all_core._workspace import import_workspace, open_workspace, save_workspace
 from test_native_pipeline import fixture, saved_run
 
 pytestmark = pytest.mark.skipif(

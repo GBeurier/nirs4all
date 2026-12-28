@@ -12,7 +12,7 @@ from base64 import b64decode, b64encode
 from pathlib import Path
 
 import numpy as np
-from nirs4all_core import NativePipeline, run_pipeline
+from nirs4all_core._native_pipeline import NativePipeline, run_pipeline
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -56,7 +56,7 @@ def pls_recipe():
 
 def saved_run(path, run_id, data=None):
     """The signed training rows of a recipe, for the native results reader."""
-    from nirs4all_core import RunResult
+    from nirs4all_core._run_result import RunResult
 
     model = run_pipeline(data or fixture(), pls_recipe(), run_id=run_id)
     archive = model.export(path / "model.n4a")
@@ -159,7 +159,7 @@ class NativePipelineTest(unittest.TestCase):
                 loaded.predict(x, sample_ids=data["origin_ids"])["outputs"],
                 replay["outputs"],
             )
-            code = "import json,sys; from nirs4all_core import NativePipeline; m=NativePipeline.load(sys.argv[1]); print(json.dumps(m.predict(json.loads(sys.argv[2]),sample_ids=json.loads(sys.argv[3]))['outputs'][0]['predictions'][0]['values']))"
+            code = "import json,sys; from nirs4all_core._native_pipeline import NativePipeline; m=NativePipeline.load(sys.argv[1]); print(json.dumps(m.predict(json.loads(sys.argv[2]),sample_ids=json.loads(sys.argv[3]))['outputs'][0]['predictions'][0]['values']))"
             cold = subprocess.run(
                 [
                     sys.executable,

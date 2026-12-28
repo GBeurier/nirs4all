@@ -645,7 +645,7 @@ rust = { status = "unsupported", reason = "this profile packs an existing graph 
 matlab_octave = { status = "unsupported", reason = "no MATLAB/Octave entrypoint is claimed for ONNX linear regression archives" }
 
 [execution_profile.operations.predict]
-python = { status = "supported", entrypoints = [{ symbol = "predict_onnx_linear", source = "bindings/python/src/nirs4all_core/onnx_linear.py" }] }
+python = { status = "supported", entrypoints = [{ symbol = "predict_onnx_linear", source = "bindings/python/src/nirs4all_core/_onnx_linear.py" }] }
 javascript_wasm = { status = "supported", entrypoints = [{ symbol = "predict_onnx_linear", source = "bindings/wasm/src/onnx-linear.js" }] }
 rust = { status = "unsupported", reason = "the caller owns execution of a prepared plan; Rust bundles no ONNX runtime and claims no prediction entrypoint" }
 matlab_octave = { status = "unsupported", reason = "no MATLAB/Octave entrypoint is claimed for ONNX linear regression archives" }
@@ -669,7 +669,7 @@ rust = { status = "unsupported", reason = "this profile packs an existing graph 
 matlab_octave = { status = "unsupported", reason = "no MATLAB/Octave entrypoint is claimed for ONNX linear regression archives" }
 
 [execution_profile.operations.inspect]
-python = { status = "supported", entrypoints = [{ symbol = "inspect_onnx_linear", source = "bindings/python/src/nirs4all_core/onnx_linear.py" }] }
+python = { status = "supported", entrypoints = [{ symbol = "inspect_onnx_linear", source = "bindings/python/src/nirs4all_core/_onnx_linear.py" }] }
 javascript_wasm = { status = "supported", entrypoints = [{ symbol = "inspect_onnx_linear", source = "bindings/wasm/src/onnx-linear.js" }] }
 rust = { status = "supported", entrypoints = [{ symbol = "inspect", source = "bindings/rust/nirs4all/src/n4a_onnx_linear.rs" }] }
 matlab_octave = { status = "unsupported", reason = "no MATLAB/Octave entrypoint is claimed for ONNX linear regression archives" }
@@ -693,7 +693,7 @@ rust = { status = "unsupported", reason = "reading members of an arbitrary conta
 matlab_octave = { status = "unsupported", reason = "no MATLAB/Octave entrypoint is claimed for ONNX linear regression archives" }
 
 [execution_profile.operations.write]
-python = { status = "supported", entrypoints = [{ symbol = "write_onnx_linear", source = "bindings/python/src/nirs4all_core/onnx_linear.py" }] }
+python = { status = "supported", entrypoints = [{ symbol = "write_onnx_linear", source = "bindings/python/src/nirs4all_core/_onnx_linear.py" }] }
 javascript_wasm = { status = "supported", entrypoints = [{ symbol = "write_onnx_linear", source = "bindings/wasm/src/onnx-linear.js" }] }
 rust = { status = "supported", entrypoints = [{ symbol = "write", source = "bindings/rust/nirs4all/src/n4a_onnx_linear.rs" }] }
 matlab_octave = { status = "unsupported", reason = "no MATLAB/Octave entrypoint is claimed for ONNX linear regression archives" }

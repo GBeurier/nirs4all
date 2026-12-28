@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from ._run_result import RunResult
     from ._workspace import Workspace
 
 
@@ -65,19 +66,20 @@ class Experiment:
         return target
 
 
-def save_experiment(
-    native_results_dir: str | Path,
-    destination: str | Path,
-    *,
-    run_id: str,
-    winner_variant_id: str,
-    model_archive: str | Path | None = None,
-) -> Experiment:
-    """Copy a native result and optional verified Core Archive V2 atomically."""
+def save_experiment(object: RunResult | str | Path, destination: str | Path, model_archive: str | Path | None = None, **identity: str) -> Experiment:
+    """Save a run or an existing native results folder as an experiment."""
     from . import _native
+    from ._native_pipeline import command
+    from ._run_result import RunResult
 
-    owner = _native.Experiment.save(native_results_dir, destination, run_id, winner_variant_id, model_archive)
-    return Experiment(Path(destination), owner, owner.view)
+    if isinstance(object, RunResult):
+        object.save(destination)
+    elif identity:
+        owner = _native.Experiment.save(object, destination, model_archive=model_archive, **identity)
+        return Experiment(Path(destination), owner, owner.view)
+    else:
+        command("save_experiment", {"input": object, "destination": destination, "archive": model_archive})
+    return open_experiment(destination)
 
 
 def open_experiment(path: str | Path) -> Experiment:

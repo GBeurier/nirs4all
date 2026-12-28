@@ -8,7 +8,7 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
-from nirs4all_core import native_workspace
+from nirs4all_core._native_workspace import native_workspace
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("NIRS4ALL_CORE_CLI"), reason="native CLI required"

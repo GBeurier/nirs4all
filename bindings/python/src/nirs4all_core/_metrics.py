@@ -3,29 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Literal
-
-
-def _matrix(values: Any, name: str, *, labels: bool = False) -> Any:
-    import numpy as np
-
-    # A heterogeneous Python sequence has no common, lossless NumPy dtype.
-    # Preserve its original identities until the label domain is checked.
-    objects = labels and isinstance(values, (tuple, list))
-    data = np.asanyarray(values, dtype=object if objects else None)
-    if data.ndim == 1:
-        data = data[:, None]
-    if data.ndim != 2 or not all(data.shape):
-        raise ValueError(f"{name} must be a non-empty vector or matrix")
-    return data
-
-
-def _real(data: Any) -> Any:
-    import numpy as np
-
-    if data.dtype.kind not in "biuf":
-        raise ValueError("Expected real numeric values")
-    return data.astype(np.float64, copy=False)
+from typing import Any
 
 
 def _array(values: Any) -> Any:
@@ -52,56 +30,9 @@ def _array(values: Any) -> Any:
     return values
 
 
-def _scores(**request: Any) -> dict[str, Any]:
+def diagnostics(request: Mapping[str, Any]) -> dict[str, Any]:
+    """Score observations and predictions or the supplied folds."""
     from ._native_pipeline import _invoke, _library
     from ._run_result import _numbers
 
-    result = _invoke(None, "diagnostics", request, methods_library=_library(None))
-    return _numbers(result)
-
-
-def regression_diagnostics(y_true: Any, y_pred: Any, *, metric: str | None = None) -> dict[str, float]:
-    """Evaluate scalar targets with Methods and reduce uniformly with DAG-ML.
-
-    Both operands must use the same observed samples in row order. A vector
-    and a one-column matrix describe the same single target. Each column has
-    its own scale, residual dispersion and ranks. No missing row is imputed.
-    Request one canonical scalar by name, or the complete report.
-    """
-    return _scores(task="regression", truth=_array(_real(_matrix(y_true, "y_true"))),
-                   predicted=_array(_real(_matrix(y_pred, "y_pred"))), metric=metric)
-
-
-def classification_diagnostics(
-    y_true: Any,
-    y_pred: Any,
-    *,
-    prediction_kind: Literal["labels", "probabilities", "binary_scores"] = "labels",
-    class_labels: Any = None,
-    multiclass: bool = False,
-    decisions_only: bool = False,
-) -> dict[str, float]:
-    """Evaluate aligned labels, class probabilities or a binary decision score.
-
-    Equal-shape hard-label matrices hold one target per column. Each score is
-    the mean of the target scores, as for a run and for regression. Scoring all
-    cells together would reward the difference of prevalence between targets.
-    Score columns require one observed target.
-    Supply the class order in ``class_labels`` when it differs from sorted observed labels or a class is unobserved.
-    A single score column addresses the second of two classes. Raw scores
-    supply AUC only. Probability decisions use DAG-ML's first maximum rule.
-    Use ``decisions_only`` for a report without rank or log-loss calculations.
-    Use ``multiclass`` to keep macro specificity on two-class test folds.
-    """
-    truth = _matrix(y_true, "y_true", labels=True)
-    predicted = _matrix(y_pred, "y_pred", labels=prediction_kind == "labels")
-    if class_labels is not None:
-        class_labels = _matrix(class_labels, "class_labels", labels=True).squeeze(axis=1)
-    return _scores(task="classification", truth=_array(truth), predicted=_array(predicted),
-                   prediction_kind=prediction_kind, class_labels=_array(class_labels),
-                   multiclass=multiclass, decisions_only=decisions_only)
-
-
-def diagnostics(request: Mapping[str, Any]) -> dict[str, Any]:
-    """Score observations and predictions or the supplied folds."""
-    return _scores(**{name: _array(value) for name, value in request.items()})
+    return _numbers(_invoke(None, "diagnostics", {name: _array(value) for name, value in request.items()}, methods_library=_library(None)))

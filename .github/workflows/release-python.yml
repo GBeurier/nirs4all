@@ -8,7 +8,7 @@
 #
 # PyPI name is `nirs4all-core` (NOT `nirs4all`): the `nirs4all` PyPI project is
 # the FULL Python library, so the aggregate ships under its own distribution
-# name. The canonical import is `nirs4all_core`; `n4a` is the short facade.
+# name. Python users install and import `nirs4all`.
 #
 # Publishing uses GitHub OIDC Trusted Publishing (id-token: write) through the
 # `pypi` GitHub environment — NO API token. The maintainer must create a NEW
@@ -103,13 +103,8 @@ jobs:
           CIBW_ARCHS_WINDOWS: "AMD64"
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
           CIBW_TEST_COMMAND: >-
-            python -c "import n4a, nirs4all_core;
-            assert n4a.__aggregate_import__ == 'nirs4all_core';
-            assert n4a.__all__ == nirs4all_core.__all__;
-            assert hasattr(nirs4all_core, 'predict_methods_archive_v2_matrix');
-            assert hasattr(n4a, 'predict_methods_archive_v2_matrix');
-            assert hasattr(nirs4all_core, 'read_portable_predictor_package_v2');
-            assert hasattr(nirs4all_core, 'write_native_predictor_package')"
+            python -c "from nirs4all_core import _native, predict_methods_archive_v2_matrix;
+            assert callable(predict_methods_archive_v2_matrix)"
         run: |
           python -m pip install --upgrade pip cibuildwheel
           cibuildwheel --output-dir dist bindings/python

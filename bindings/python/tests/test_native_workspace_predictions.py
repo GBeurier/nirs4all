@@ -4,7 +4,10 @@ import json
 import os
 
 import pytest
-from nirs4all_core import SklearnHost, native_workspace, open_workspace, run_pipeline
+from nirs4all_core._native_pipeline import run_pipeline
+from nirs4all_core._native_workspace import native_workspace
+from nirs4all_core._sklearn_host import SklearnHost
+from nirs4all_core._workspace import open_workspace
 from nirs4all_core._results import save_experiment
 from test_native_pipeline import saved_run
 from test_run_result import data

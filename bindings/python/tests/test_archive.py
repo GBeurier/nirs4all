@@ -11,15 +11,8 @@ import types
 import unittest
 from unittest.mock import patch
 
-from nirs4all_core import (
-    NativeArchiveUnavailableError,
-    inspect_methods_archive_v2_predictors,
-    predict_methods_archive_v2_matrix,
-    read_portable_predictor_package_v2,
-    replay_methods_archive_v2,
-    write_native_predictor_package,
-    write_native_refit_package,
-)
+from nirs4all_core import predict_methods_archive_v2_matrix
+from nirs4all_core._archive import write_native_predictor_package, write_native_refit_package
 
 
 # These paths are mock inputs; use the host OS representation in exact assertions.
@@ -44,100 +37,6 @@ def _mock_native_bridge(module: object) -> Iterator[None]:
 
 
 class ArchiveFacadeTests(unittest.TestCase):
-    def test_v2_native_predictor_inspection_returns_only_native_descriptor_json(self) -> None:
-        observed: list[str] = []
-        descriptor = {
-            "descriptor_type": "dagml.native_predictor_descriptor.v1",
-            "schema_version": 1,
-            "artifact_sha256": "a" * 64,
-            "owner_controller": "controller:methods.pls",
-            "format": "N4MM",
-            "format_version": 2,
-            "writer_abi": {"major": 2, "minor": 5, "patch": 0},
-            "storage_algorithm": 0,
-            "capabilities": 3,
-            "dimensions": {
-                "training_samples": 4,
-                "n_features": 2,
-                "n_targets": 1,
-                "n_components": 1,
-            },
-            "pipeline": {
-                "pipeline_type": "n4m.snv_savgol_smooth.v1",
-                "schema_version": 1,
-                "operator_count": 2,
-                "raw_n_features": 2,
-                "model_n_features": 2,
-                "fingerprint_algorithm": "fnv1a64.v1",
-                "native_fingerprint": "0123456789abcdef",
-                "savgol_window": 11,
-                "savgol_poly_degree": 2,
-            },
-            "descriptor_fingerprint": "b" * 64,
-        }
-
-        def inspect(path: str, library: str, sha256: str) -> str:
-            observed.extend([path, library, sha256])
-            return json.dumps([descriptor])
-
-        module = types.SimpleNamespace(
-            inspect_methods_archive_v2_predictors_json=inspect
-        )
-        with _mock_native_bridge(module):
-            result = inspect_methods_archive_v2_predictors(
-                MODEL_PATH,
-                methods_library_path=METHODS_LIBRARY_PATH,
-                methods_library_sha256="c" * 64,
-            )
-
-        self.assertEqual(result, [descriptor])
-        self.assertEqual(
-            observed,
-            [MODEL_PATH, METHODS_LIBRARY_PATH, "c" * 64],
-        )
-
-    def test_missing_native_bridge_fails_closed(self) -> None:
-        with _mock_native_bridge(None):
-            with self.assertRaises(NativeArchiveUnavailableError):
-                read_portable_predictor_package_v2(MODEL_PATH)
-
-    def test_v2_replay_forwards_strict_json_without_callbacks(self) -> None:
-        observed: list[object] = []
-
-        def replay(*args: object) -> str:
-            observed.extend(args)
-            return '{"outcome_id":"outcome:predict","schema_version":2}'
-
-        module = types.SimpleNamespace(replay_methods_archive_v2_json=replay)
-        with _mock_native_bridge(module):
-            outcome = replay_methods_archive_v2(
-                MODEL_PATH,
-                {"schema_version": 1, "request_id": "request:predict"},
-                {"node.input": {"schema_version": 2}},
-                {
-                    "node.input": {
-                        "sample_ids": ["sample:1"],
-                        "x": [[1.0]],
-                        "target_names": ["y"],
-                    }
-                },
-                methods_library_path=METHODS_LIBRARY_PATH,
-                outcome_id="outcome:predict",
-                run_id="run:predict",
-                warnings=["portable"],
-                diagnostics={"source": "test"},
-            )
-
-        self.assertEqual(outcome["outcome_id"], "outcome:predict")
-        self.assertEqual(observed[0], MODEL_PATH)
-        self.assertEqual(
-            observed[1],
-            '{"request_id":"request:predict","schema_version":1}',
-        )
-        self.assertEqual(observed[4:7], [METHODS_LIBRARY_PATH, "outcome:predict", "run:predict"])
-        self.assertEqual(observed[7], '["portable"]')
-        self.assertEqual(observed[8], '{"source":"test"}')
-
     def test_v2_matrix_prediction_delegates_one_closed_native_contract(self) -> None:
         observed: list[object] = []
 
@@ -199,42 +98,6 @@ class ArchiveFacadeTests(unittest.TestCase):
                     request_id="request:matrix",
                     outcome_id="outcome:matrix",
                     run_id="run:matrix",
-                )
-        self.assertFalse(called)
-
-    def test_replay_missing_native_entry_point_fails_closed(self) -> None:
-        module = types.SimpleNamespace(read_portable_predictor_package_v2=lambda _: b"{}")
-        with _mock_native_bridge(module):
-            with self.assertRaises(NativeArchiveUnavailableError):
-                replay_methods_archive_v2(
-                    MODEL_PATH,
-                    {},
-                    {},
-                    {},
-                    methods_library_path=METHODS_LIBRARY_PATH,
-                    outcome_id="outcome:predict",
-                    run_id="run:predict",
-                )
-
-    def test_replay_refuses_non_finite_host_json_before_native_call(self) -> None:
-        called = False
-
-        def replay(*_: object) -> str:
-            nonlocal called
-            called = True
-            return "{}"
-
-        module = types.SimpleNamespace(replay_methods_archive_v2_json=replay)
-        with _mock_native_bridge(module):
-            with self.assertRaises(TypeError):
-                replay_methods_archive_v2(
-                    MODEL_PATH,
-                    {},
-                    {},
-                    {"node.input": {"x": [[float("nan")]]}},
-                    methods_library_path=METHODS_LIBRARY_PATH,
-                    outcome_id="outcome:predict",
-                    run_id="run:predict",
                 )
         self.assertFalse(called)
 

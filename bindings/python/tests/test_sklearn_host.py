@@ -14,7 +14,13 @@ import pytest
 
 pytest.importorskip("sklearn")
 roles = pytest.importorskip("n4m.roles")
-from nirs4all_core import NativePipeline, RunResult, SklearnHost, calibrate_pipeline, dataset, open_workspace, run_pipeline, run_pipelines, write_recipe
+from nirs4all_core._conformal import calibrate_pipeline
+from nirs4all_core._dataset import dataset
+from nirs4all_core._native_pipeline import NativePipeline, run_pipeline, run_pipelines
+from nirs4all_core._recipe import write_recipe
+from nirs4all_core._run_result import RunResult
+from nirs4all_core._sklearn_host import SklearnHost
+from nirs4all_core._workspace import open_workspace
 from scipy.sparse import csr_matrix
 from sklearn import config_context
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, clone
@@ -308,7 +314,7 @@ def test_a_splitter_that_reads_no_feature_can_follow_the_scaler():
 
 
 def test_a_class_of_n4m_is_written_by_its_name():
-    from nirs4all_core.methods import UnsupportedRecipe
+    from nirs4all_core._native import UnsupportedRecipe
 
     def refuse(operator):
         raise AssertionError(operator)

@@ -5,10 +5,6 @@ binding installs through that language's native registry and delegates work to
 upstream packages only where matching runtime bindings exist. Install only the
 upstream extras you need; the Python wheel includes its native archive bridge.
 
-The canonical source repository is `GBeurier/nirs4all-core`. Registry names are
-ecosystem-specific: Python installs as `nirs4all-core`, while Rust, npm, R, and
-the MATLAB/Octave namespace use `nirs4all`.
-
 :::{note}
 `nirs4all-datasets` is **external and optional everywhere**. It is never bundled
 into the default aggregate; opt in explicitly per binding (see each section
@@ -17,35 +13,15 @@ below).
 
 ## Python
 
-Distribution name `nirs4all-core`, imported as `nirs4all_core`.
+With Python 3.11 or newer, install the package and its compiled dependencies together.
 
 ```bash
-pip install nirs4all-core
+python -m pip install nirs4all
 ```
 
-The base install needs no other Python package and includes the compiled Rust
-archive bridge. Host-language upstream packages
-are optional extras, so you choose what to bring in:
-
-```bash
-# Individual upstreams
-pip install "nirs4all-core[methods]"   # nirs4all-methods + pls4all + scikit-learn
-pip install "nirs4all-core[formats]"   # nirs4all-formats
-pip install "nirs4all-core[io]"        # nirs4all-io
-pip install "nirs4all-core[dag-ml]"    # dag-ml
-pip install "nirs4all-core[dag-ml-data]"
-
-# Bundled aggregate = methods + formats + io + dag-ml + dag-ml-data
-pip install "nirs4all-core[all]"
-
-# Datasets is excluded from [all]; opt in explicitly
-pip install "nirs4all-core[datasets]"
-
-# Everything, including the optional datasets catalog
-pip install "nirs4all-core[everything]"
+```python
+import nirs4all
 ```
-
-Requires Python 3.11 or newer.
 
 ## Rust
 

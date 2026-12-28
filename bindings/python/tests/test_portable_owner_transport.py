@@ -5,8 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import nirs4all_core as n4core
-from nirs4all_core import _execution
+from nirs4all_core import _execution, _pipeline
 
 
 class PortableOwnerTransportTests(unittest.TestCase):
@@ -16,10 +15,10 @@ class PortableOwnerTransportTests(unittest.TestCase):
             "target": {"name": "response"},
             "search": {"seed": 17},
         }
-        definition = n4core.load_pipeline_definition(recipe)
+        definition = _pipeline.load_pipeline_definition(recipe)
         response = {"owner_refusal_or_plan": "transport witness"}
         with patch.object(_execution, "_invoke", return_value=response) as invoke:
-            self.assertIs(n4core.parse_execution_plan(definition), response)
+            self.assertIs(_execution.parse_execution_plan(definition), response)
         invoke.assert_called_once_with(None, "portable-pipeline-plan", {"schema_version": 1, "definition": recipe})
 
     def test_run_forwards_all_dataset_facts_and_preserves_the_owner_winner(self):
@@ -38,7 +37,7 @@ class PortableOwnerTransportTests(unittest.TestCase):
         response = {"variants": [{"rmse": 0}, {"rmse": 7}], "selected": {"rmse": 7}}
         with patch.object(_execution, "_invoke", side_effect=[{}, response]) as invoke:
             with patch.object(_execution, "_library", return_value="/shared/libn4m.so"):
-                actual = n4core.run_portable_pipeline(recipe, dataset)
+                actual = _execution.run_portable_pipeline(recipe, dataset)
         self.assertIs(actual, response)
         self.assertEqual(dataset["y"], [[5], [6]])
         self.assertEqual(invoke.call_args.args, (None, "portable-pipeline-run", {
@@ -50,10 +49,10 @@ class PortableOwnerTransportTests(unittest.TestCase):
         record = {"schema": "nirs4all.dataset.v1", "dataset": {"sources": [], "sample_ids": ["declared:1"]}}
         with patch.object(_execution, "_invoke", side_effect=[{}, {}]) as invoke:
             with patch.object(_execution, "_library", return_value="/shared/libn4m.so"):
-                n4core.run_portable_pipeline([{"model": {"class": "n4m.PLS"}}], record)
+                _execution.run_portable_pipeline([{"model": {"class": "n4m.PLS"}}], record)
         self.assertEqual(invoke.call_args.args[2]["dataset"], record)
 
-    def test_public_array_dataclass_omits_unset_shape_without_inventing_ids(self):
+    def test_array_mapping_omits_unset_shape_without_inventing_ids(self):
         class Array:
             def __init__(self, values):
                 self.values = values
@@ -61,10 +60,10 @@ class PortableOwnerTransportTests(unittest.TestCase):
             def tolist(self):
                 return self.values
 
-        data = n4core.PortableDataset(Array([[1, 2]]), Array([[3]]))
+        data = {"X": Array([[1, 2]]), "y": Array([[3]])}
         with patch.object(_execution, "_invoke", side_effect=[{}, {}]) as invoke:
             with patch.object(_execution, "_library", return_value="/shared/libn4m.so"):
-                n4core.run_portable_pipeline([{"model": {"class": "n4m.PLS"}}], data)
+                _execution.run_portable_pipeline([{"model": {"class": "n4m.PLS"}}], data)
         self.assertEqual(invoke.call_args.args[2]["dataset"], {"X": [[1, 2]], "y": [[3]]})
 
     def test_native_refusal_preserves_the_path_and_never_triggers_another_route(self):
@@ -72,7 +71,7 @@ class PortableOwnerTransportTests(unittest.TestCase):
         with patch.object(_execution, "_invoke", side_effect=RuntimeError(message)) as invoke:
             with patch.object(_execution, "_library") as library:
                 with self.assertRaisesRegex(ValueError, r"params\.unsupported_control"):
-                    n4core.run_portable_pipeline([{"class": "n4m.SNV"}], {})
+                    _execution.run_portable_pipeline([{"class": "n4m.SNV"}], {})
                 library.assert_not_called()
         self.assertEqual(invoke.call_count, 1)
 
@@ -102,7 +101,7 @@ class PortableOwnerAdmissionTests(unittest.TestCase):
             {"model": {"class": "n4m.PLS"}},
         ]}
         with self.assertRaisesRegex(ValueError, r"params\.unsupported_control"):
-            n4core.run_portable_pipeline(recipe, {"X": MustNotSerialize(), "y": [1]})
+            _execution.run_portable_pipeline(recipe, {"X": MustNotSerialize(), "y": [1]})
 
 
 if __name__ == "__main__":

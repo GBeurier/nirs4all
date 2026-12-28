@@ -41,7 +41,7 @@ def expected_observations():
 
 def run():
     import nirs4all
-    import nirs4all_core as core
+    from nirs4all_core import _n4a, _onnx_linear
     import numpy as np
     import onnxruntime as ort
     from sklearn.linear_model import Ridge
@@ -79,8 +79,8 @@ def run():
             model.fit(x[:18], y[:18])
             expected = model.predict(probe)
             archive = nirs4all.export_onnx_linear(model, **axes)
-            info = core.inspect_onnx_linear(archive)
-            members = core.open_n4a_container(archive).artifact_members("model")
+            info = _onnx_linear.inspect_onnx_linear(archive)
+            members = _n4a.open_n4a_container(archive).artifact_members("model")
             (graph,) = (
                 value
                 for value in members.values()
@@ -98,19 +98,19 @@ def run():
             assert js["info"] == info
             node_archive = (root / "node.n4a").read_bytes()
             assert node_archive == archive
-            assert core.inspect_onnx_linear(node_archive) == info
+            assert _onnx_linear.inspect_onnx_linear(node_archive) == info
             options = {
                 "feature_names": FEATURE_NAMES,
                 "sample_ids": SAMPLE_IDS,
                 "input_representation": REPRESENTATION,
                 "ort": ort,
             }
-            predicted = core.predict_onnx_linear(node_archive, probe, **options)
+            predicted = _onnx_linear.predict_onnx_linear(node_archive, probe, **options)
             assert predicted["values"].dtype == np.float32
             assert predicted["values"].shape == expected.shape
             assert predicted["runtime"]["version"] == ort.__version__
             with TestCase().assertRaisesRegex(ValueError, "invalid_feature_order"):
-                core.predict_onnx_linear(
+                _onnx_linear.predict_onnx_linear(
                     node_archive,
                     probe,
                     **(options | {"feature_names": FEATURE_NAMES[::-1]}),
@@ -122,7 +122,7 @@ def run():
                 with TestCase().assertRaisesRegex(
                     ValueError, "input_representation_mismatch"
                 ):
-                    core.predict_onnx_linear(
+                    _onnx_linear.predict_onnx_linear(
                         node_archive,
                         probe,
                         **(options | {"input_representation": "already_scaled"}),

@@ -62,15 +62,15 @@ def _stable_hash(payload: Any) -> str:
 def _load_python(pipeline_path: Path) -> dict[str, Any]:
     _ensure_python_paths()
 
-    import nirs4all_core as n4a
+    from nirs4all_core import _pipeline
 
-    definition = n4a.load_pipeline_definition(pipeline_path)
+    definition = _pipeline.load_pipeline_definition(pipeline_path)
     return {
         "surface": "bindings/python",
         "status": "passed",
         "name": definition.name,
         "random_state": definition.random_state,
-        "classes": n4a.portable_class_names(definition),
+        "classes": _pipeline.portable_class_names(definition),
         "pipeline": definition.as_dict(),
     }
 
@@ -219,9 +219,9 @@ def _execution_evidence(surface: str, actual: dict[str, Any], extra: dict[str, A
 def _run_python_execution(pipeline_path: Path, dataset: dict[str, Any]) -> dict[str, Any]:
     _ensure_python_paths()
 
-    import nirs4all_core as n4a
+    from nirs4all_core import _execution
 
-    actual = n4a.run_portable_pipeline(pipeline_path, dataset)
+    actual = _execution.run_portable_pipeline(pipeline_path, dataset)
     return _execution_evidence("bindings/python", actual)
 
 

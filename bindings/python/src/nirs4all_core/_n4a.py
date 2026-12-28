@@ -35,7 +35,6 @@ from collections.abc import Mapping, Sequence
 from typing import Any, BinaryIO, Protocol
 
 from ._archive import NativeArchiveUnavailableError
-from ._native_pipeline import _hosts
 
 _VIEW_KEYS = frozenset({"manifest", "receipt", "training"})
 _PREDICTION_KEYS = frozenset({"replay", "receipt", "sample_ids", "class_labels"})
@@ -46,15 +45,14 @@ def _native(name: str) -> Any:
         from . import _native
     except ImportError as error:  # pragma: no cover - depends on wheel build
         raise NativeArchiveUnavailableError(
-            "n4a native actions require the nirs4all-core native wheel; "
-            "install a matching nirs4all-core distribution."
+            "n4a native actions require the compiled part of nirs4all. "
+            "Reinstall nirs4all."
         ) from error
     function = getattr(_native, name, None)
     if not callable(function):
         raise NativeArchiveUnavailableError(
-            "The installed nirs4all-core native wheel does not expose the n4a "
-            f"native bridge function {name!r}; install a matching nirs4all-core "
-            "distribution."
+            "The installed compiled part of nirs4all does not expose the n4a "
+            f"native bridge function {name!r}. Reinstall nirs4all."
         )
     return function
 
@@ -153,6 +151,8 @@ def retrain_n4a_native(
     for the whole call. Closed or changed files raise ``ValueError``; other
     archive argument types raise ``TypeError``.
     """
+    from ._native_pipeline import _hosts
+
     hosts = _hosts(host)
     if new_model is not None:
         new_model = json.dumps(hosts[0].recipe(new_model) if hosts else new_model)
@@ -231,6 +231,8 @@ def predict_n4a_native(
     for the whole call. Closed or changed files raise ``ValueError``; other
     archive argument types raise ``TypeError``.
     """
+    from ._native_pipeline import _hosts
+
     result = _native("predict_n4a_native_json")(
         archive_bytes,
         record=record,
@@ -483,18 +485,3 @@ def write_n4a_file(
         memory_budget_bytes=_budget(memory_budget_bytes),
     )
     return receipt  # type: ignore[no-any-return]
-
-
-__all__ = [
-    "N4aContainer",
-    "N4aFile",
-    "N4aMemberStream",
-    "inspect_n4a_bytes",
-    "open_n4a_container",
-    "open_n4a_file",
-    "predict_n4a_native",
-    "produce_n4a_native",
-    "retrain_n4a_native",
-    "write_n4a_container",
-    "write_n4a_file",
-]

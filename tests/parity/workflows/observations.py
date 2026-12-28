@@ -12,7 +12,7 @@ SCOPE = ("run_id", "outcome_fingerprint", "selected_variant_id", "selection_outp
 
 
 def import_targets(root, targets):
-    from nirs4all_core import native_workspace
+    from nirs4all_core._native_workspace import native_workspace
 
     project = root / "training"
     view = native_workspace(project, "create", project_id="observations")
@@ -134,7 +134,7 @@ def cases(target, dataset, header):
 
 
 def python_query(backup, fields):
-    from nirs4all_core import native_workspace
+    from nirs4all_core._native_workspace import native_workspace
 
     try:
         return native_workspace(backup, "query_observations", read_only=True, **fields)

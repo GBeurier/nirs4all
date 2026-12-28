@@ -11,6 +11,11 @@ if TYPE_CHECKING:
     from ._workspace import Workspace
 
 
+def workspace(path: str | Path | Workspace, operation: str, *, read_only: bool = False, **fields: Any) -> Any:
+    """Run one operation on a workspace and return its result."""
+    return native_workspace(path, operation, read_only=read_only, **fields)["result"]
+
+
 def native_workspace(
     path: str | Path | Workspace,
     operation: str,

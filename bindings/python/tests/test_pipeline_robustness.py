@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-import nirs4all_core as core
+from nirs4all_core import _conformal, _native_pipeline, _robustness, _sklearn_host
 import numpy as np
 import pytest
 
@@ -44,14 +44,14 @@ def check(metrics, truth, points):
         np.testing.assert_allclose(target["metrics"][name], value, rtol=1e-9, atol=1e-9, err_msg=name)
 
 
-@pytest.mark.parametrize("step, host", [(NATIVE, None), (Ridge(alpha=1.0), core.SklearnHost())])
+@pytest.mark.parametrize("step, host", [(NATIVE, None), (Ridge(alpha=1.0), _sklearn_host.SklearnHost())])
 @pytest.mark.parametrize("mode", ["clean_frozen", "matched_recalibration", "structural_refit"])
 def test_each_mode_against_numpy_and_sklearn(cohorts, step, host, mode):
     (x, y), (cal_x, cal_y), (new_x, new_y) = cohorts["train"], cohorts["calibration"], cohorts["new"]
     site = np.where(np.arange(24) < 10, "north", "south")
-    result = core.run_pipeline(record("t", x, y), [{"model": step}], host=host)
+    result = _native_pipeline.run_pipeline(record("t", x, y), [{"model": step}], host=host)
     training = {"training": record("t", x, y)} if mode == "structural_refit" else {}
-    report = core.pipeline_robustness(
+    report = _robustness.pipeline_robustness(
         result, record("n", new_x, new_y, site=site), [{"kind": kind, "severity": 0.4} for kind in KINDS],
         mode=mode, slice_by="site", calibration={"dataset": record("c", cal_x, cal_y), "coverages": 0.8}, **training)
     clean = model(x, y)
@@ -86,7 +86,7 @@ def test_noise_is_relative_seeded_and_new_for_each_row():
     data = record("n", x, np.zeros(100))
 
     def noise(seed, *more):
-        changed = core.change_spectra([data, *more], {"kind": "spectral_noise", "severity": 0.1, "random_state": seed})
+        changed = _robustness.change_spectra([data, *more], {"kind": "spectral_noise", "severity": 0.1, "random_state": seed})
         return [np.array(each["dataset"]["sources"][0]["array"]["values"]) - x for each in changed]
     [first], [again], [other], (both, second) = noise(1), noise(1), noise(2), noise(1, data)
     np.testing.assert_array_equal(first, again)
@@ -106,7 +106,7 @@ def test_noise_is_relative_seeded_and_new_for_each_row():
     ({"kind": "spectral_noise"}, "finite severity")])
 def test_a_scenario_that_is_no_change_of_spectra_is_refused(scenario, message):
     with pytest.raises(RuntimeError, match=message):
-        core.change_spectra([record("n", np.ones((2, 5)), np.zeros(2))], scenario)
+        _robustness.change_spectra([record("n", np.ones((2, 5)), np.zeros(2))], scenario)
 
 
 @pytest.mark.parametrize("mode", ["clean_frozen", "matched_recalibration"])
@@ -114,8 +114,8 @@ def test_predictions_of_an_outside_model_have_the_same_report(cohorts, mode):
     (x, y), cal, new = cohorts["train"], cohorts["calibration"], cohorts["new"]
     scenarios = [{"kind": "spectral_noise", "severity": 0.2, "random_state": 3}, {"kind": "spectral_shift", "severity": 0.5}]
     calibration = {"dataset": record("c", *cal), "coverages": [0.5, 0.8]}
-    result = core.run_pipeline(record("t", x, y), [{"model": Ridge(alpha=1.0)}], host=core.SklearnHost())
-    expected = core.pipeline_robustness(result, record("n", *new), scenarios, mode=mode, calibration=calibration)
+    result = _native_pipeline.run_pipeline(record("t", x, y), [{"model": Ridge(alpha=1.0)}], host=_sklearn_host.SklearnHost())
+    expected = _robustness.pipeline_robustness(result, record("n", *new), scenarios, mode=mode, calibration=calibration)
 
     def points(data):
         values = model(x, y).predict(np.array(data["dataset"]["sources"][0]["array"]["values"]))
@@ -123,9 +123,9 @@ def test_predictions_of_an_outside_model_have_the_same_report(cohorts, mode):
 
     def case(scenario=None):
         datasets = [record("n", *new), record("c", *cal)]
-        rows, labelled = core.change_spectra(datasets, scenario) if scenario else datasets
+        rows, labelled = _robustness.change_spectra(datasets, scenario) if scenario else datasets
         return {"scenario": scenario, "points": points(rows), "calibration": points(labelled)}
-    found = core.robustness_report(record("n", *new), case(), [case(scenario) for scenario in scenarios],
+    found = _robustness.robustness_report(record("n", *new), case(), [case(scenario) for scenario in scenarios],
                                    mode=mode, calibration=calibration, training_ids=[f"t{i}" for i in range(40)])
     for one, two in zip([expected["reference"], *expected["scenarios"]], [found["reference"], *found["scenarios"]]):
         np.testing.assert_allclose(one["metrics"][0]["metrics"]["rmse"], two["metrics"][0]["metrics"]["rmse"], rtol=1e-9)
@@ -133,7 +133,7 @@ def test_predictions_of_an_outside_model_have_the_same_report(cohorts, mode):
             assert left["n_covered_units"] == right["n_covered_units"]
             np.testing.assert_allclose(left["row_metrics"]["mean_width"], right["row_metrics"]["mean_width"], rtol=1e-9)
     # Nobody knows which samples trained the model: the report says it, and does not count zero.
-    unknown = core.robustness_report(record("n", *new), case(), [], calibration=calibration)["reference"]
+    unknown = _robustness.robustness_report(record("n", *new), case(), [], calibration=calibration)["reference"]
     assert unknown["trained_samples"] is None and unknown["conformal"]["training_overlap"] == "not checked"
 
 
@@ -145,8 +145,8 @@ def test_row_numbers_of_an_outside_model_belong_to_their_dataset(cohorts):
     case = {"points": points, "calibration": points}
     calibration = {"dataset": held, "coverages": 0.8}
     with pytest.raises(ValueError, match="24 samples or units were used to calibrate"):
-        core.robustness_report(held, case, [], calibration=calibration)
-    report = core.robustness_report(other, case, [], calibration=calibration)
+        _robustness.robustness_report(held, case, [], calibration=calibration)
+    report = _robustness.robustness_report(other, case, [], calibration=calibration)
     assert report["reference"]["conformal"]["guarantee"] == "active"
 
 
@@ -155,8 +155,8 @@ def test_a_classifier_has_the_metrics_of_its_classes(cohorts, classifier):
     from sklearn.metrics import accuracy_score, balanced_accuracy_score
     (x, y), (new_x, new_y) = cohorts["train"], cohorts["new"]
     y, new_y = (np.where(values > 0, "ripe", "green") for values in (y, new_y))
-    result = core.run_pipeline(record("t", x, y), [{"model": classifier}], host=core.SklearnHost())
-    report = core.pipeline_robustness(result, record("n", new_x, new_y), [{"kind": "spectral_offset", "severity": 1.0}])
+    result = _native_pipeline.run_pipeline(record("t", x, y), [{"model": classifier}], host=_sklearn_host.SklearnHost())
+    report = _robustness.pipeline_robustness(result, record("n", new_x, new_y), [{"kind": "spectral_offset", "severity": 1.0}])
     fitted = type(classifier)().fit(x, y)
     for case, points in ((report["reference"], new_x), (report["scenarios"][0], new_x + 1.0)):
         found = case["metrics"][0]["metrics"]
@@ -164,22 +164,22 @@ def test_a_classifier_has_the_metrics_of_its_classes(cohorts, classifier):
         assert found["balanced_accuracy"] == pytest.approx(balanced_accuracy_score(new_y, fitted.predict(points)))
     if isinstance(classifier, RidgeClassifier):
         with pytest.raises(RuntimeError, match="gives no class probabilities"):
-            core.calibrate_pipeline(result, record("n", new_x, new_y))
+            _conformal.calibrate_pipeline(result, record("n", new_x, new_y))
 
 
 def test_what_a_mode_needs_is_named(cohorts):
     x, y = cohorts["train"]
-    result = core.run_pipeline(record("t", x, y), [{"model": NATIVE}])
+    result = _native_pipeline.run_pipeline(record("t", x, y), [{"model": NATIVE}])
     data, shift = record("n", *cohorts["new"]), [{"kind": "spectral_shift", "severity": 1.0}]
     for options, message in (
             ({"mode": "matched_recalibration"}, "matched_recalibration needs `calibration`"),
             ({"mode": "structural_refit"}, "`training` is the dataset that structural_refit fits again"),
             ({"slice_by": "site"}, "no metadata column site")):
         with pytest.raises(RuntimeError, match=message):
-            core.pipeline_robustness(result, data, shift, **options)
+            _robustness.pipeline_robustness(result, data, shift, **options)
     with pytest.raises(RuntimeError, match="two scenarios are named spectral_shift:1"):
-        core.pipeline_robustness(result, data, shift * 2)
-    seen = core.pipeline_robustness(result, record("t", x, y), shift)
+        _robustness.pipeline_robustness(result, data, shift * 2)
+    seen = _robustness.pipeline_robustness(result, record("t", x, y), shift)
     assert seen["reference"]["trained_samples"] == 40
 
 
@@ -191,7 +191,7 @@ def test_class_metrics_skip_only_the_missing_pair(cohorts):
     data["dataset"]["target_mask"] = {"dtype": "bool", "shape": [len(y)], "values": mask.tolist()}
     data["dataset"]["y"]["values"][3] = ""
     points = {"sample_ids": data["dataset"]["sample_ids"], "values": np.column_stack((y > 0, y <= 0)).astype(float), "classes": ["01", "02"]}
-    report = core.robustness_report(data, {"points": points}, [])
+    report = _robustness.robustness_report(data, {"points": points}, [])
     [result] = report["reference"]["metrics"]
     assert result["n_samples"] == len(y) - 1
     assert result["metrics"]["accuracy"] == 1

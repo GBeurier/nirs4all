@@ -20,6 +20,7 @@ import unittest
 from pathlib import Path
 
 import nirs4all_core as n4core
+from nirs4all_core import _native, _upstreams
 
 try:
     import tomllib
@@ -292,7 +293,7 @@ def _profile(payload: dict, profile_id: str) -> dict:
 
 
 def _host_payloads() -> dict[str, dict]:
-    out = {"python": n4core.execution_profiles()}
+    out = {"python": _native.capability_manifest()["execution_profiles"]}
     rust = _read(ROOT / GENERATOR.RUST_TARGET)
     out["rust"] = json.loads(re.search(r'r######"\n(.*)"######;', rust, re.DOTALL).group(1))
     return out
@@ -355,10 +356,10 @@ class RegistryOwnerTests(unittest.TestCase):
         domains = _load_capabilities()["upstream_domains"]
         self.assertEqual(domains["level"], "metadata")
         keys = set(domains["keys"])
-        self.assertTrue(keys <= set(n4core.upstreams))
+        self.assertTrue(keys <= set(_upstreams.upstreams))
         # `methods` is the executed upstream, not a metadata-only domain.
         self.assertNotIn("methods", keys)
-        self.assertEqual(keys | {"methods"}, set(n4core.upstreams))
+        self.assertEqual(keys | {"methods"}, set(_upstreams.upstreams))
 
     def test_registry_validation_rejects_inconsistent_profiles(self) -> None:
         caps = _load_capabilities()
@@ -409,9 +410,9 @@ class RegistryOwnerTests(unittest.TestCase):
             "ONNX linear generic read": lambda c: _claim(
                 c["execution_profile"][5]["operations"]["read"]["python"], "open_n4a_container", "bindings/python/src/nirs4all_core/_n4a.py"),
             "ONNX linear training": lambda c: _claim(
-                c["execution_profile"][5]["operations"]["fit"]["python"], "write_onnx_linear", "bindings/python/src/nirs4all_core/onnx_linear.py"),
+                c["execution_profile"][5]["operations"]["fit"]["python"], "write_onnx_linear", "bindings/python/src/nirs4all_core/_onnx_linear.py"),
             "ONNX linear inspect aliasing write": lambda c: c["execution_profile"][5]["operations"]["inspect"]["python"].update(
-                entrypoints=[{"symbol": "write_onnx_linear", "source": "bindings/python/src/nirs4all_core/onnx_linear.py"}]),
+                entrypoints=[{"symbol": "write_onnx_linear", "source": "bindings/python/src/nirs4all_core/_onnx_linear.py"}]),
             "ONNX linear content type drift": lambda c: c["execution_profile"][5]["content_types"][0].__setitem__(
                 "schema", "nirs4all.n4a.container.v1"),
             "ONNX linear content type on another profile": lambda c: c["execution_profile"][3]["content_types"].append(
@@ -616,7 +617,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
 
     def test_r_is_externally_federated_and_never_a_core_runtime_surface(self) -> None:
         payload = _owner_payload()
-        self.assertNotIn("r", n4core.runtime_surfaces())
+        self.assertNotIn("r", _native.capability_manifest()["runtime_surfaces"])
         self.assertNotIn("r", payload["runtime_surfaces"])
         record, = payload["external_federation"]
         self.assertEqual(
@@ -735,23 +736,18 @@ class HostDataAndApiTests(unittest.TestCase):
 
     def test_python_api_and_manifest_expose_only_native_profiles(self) -> None:
         owner = _owner_payload()
-        self.assertEqual(n4core.execution_profiles(), owner)
-        manifest = n4core.capability_manifest()
+        manifest = _native.capability_manifest()
         self.assertEqual(set(manifest), EXPECTED_MANIFEST_KEYS)
         self.assertEqual(manifest["schema"], "nirs4all-core.capabilities.v1")
         self.assertEqual(manifest["aggregate"], "nirs4all-core")
         self.assertEqual(tuple(manifest["runtime_surfaces"]), EXPECTED_SURFACES)
-        self.assertEqual(tuple(n4core.runtime_surfaces()), EXPECTED_SURFACES)
         self.assertEqual(manifest["execution_profiles"], owner)
         json.dumps(manifest)
 
     def test_removed_capability_apis_are_absent_everywhere_in_python(self) -> None:
-        import n4a
-
         for name in REMOVED_PUBLIC_NAMES:
             with self.subTest(name=name):
                 self.assertFalse(hasattr(n4core, name))
-                self.assertFalse(hasattr(n4a, name))
                 self.assertNotIn(name, n4core.__all__)
         self.assertEqual(
             [name for name in n4core.__all__ if "contract" in name or "controller_cap" in name], [],
@@ -789,16 +785,15 @@ class HostDataAndApiTests(unittest.TestCase):
 
     def test_python_returns_independent_deep_copies(self) -> None:
         owner = _owner_payload()
-        first = n4core.execution_profiles()
+        first = _native.capability_manifest()["execution_profiles"]
         first["profiles"][0]["operations"]["fit"]["python"]["status"] = "unsupported"
         first["profiles"][1]["content_types"][0]["schema"] = "mutated"
         first["external_federation"].clear()
-        manifest = n4core.capability_manifest()
+        manifest = _native.capability_manifest()
         manifest["execution_profiles"]["profiles"].clear()
         manifest["runtime_surfaces"].append("r")
-        self.assertEqual(n4core.execution_profiles(), owner)
-        self.assertEqual(n4core.capability_manifest()["execution_profiles"], owner)
-        self.assertEqual(tuple(n4core.capability_manifest()["runtime_surfaces"]), EXPECTED_SURFACES)
+        self.assertEqual(_native.capability_manifest()["execution_profiles"], owner)
+        self.assertEqual(tuple(_native.capability_manifest()["runtime_surfaces"]), EXPECTED_SURFACES)
 
     def test_other_host_sources_no_longer_publish_the_removed_capability_apis(self) -> None:
         wasm_exports = set(re.findall(r"^export (?:async )?(?:const|function|class) (\w+)", _read(ROOT / "bindings/wasm/src/index.js"), re.MULTILINE))

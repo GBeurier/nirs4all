@@ -20,7 +20,9 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 
-from nirs4all_core import SklearnHost, open_workspace, run_pipeline, run_pipelines
+from nirs4all_core._native_pipeline import run_pipeline, run_pipelines
+from nirs4all_core._sklearn_host import SklearnHost
+from nirs4all_core._workspace import open_workspace
 
 pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
 
@@ -103,7 +105,8 @@ def test_the_operators_of_a_script_reach_the_workers(tmp_path):
     script.write_text(f"""
 import json, sys
 from pathlib import Path
-from nirs4all_core import SklearnHost, run_pipeline
+from nirs4all_core._native_pipeline import run_pipeline
+from nirs4all_core._sklearn_host import SklearnHost
 from sklearn.linear_model import Ridge
 print("started")
 class Mine(Ridge):

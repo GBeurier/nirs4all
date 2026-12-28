@@ -6,7 +6,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from nirs4all_core import generate
+from nirs4all_core._native_pipeline import generate
 
 
 @unittest.skipUnless(importlib.util.find_spec('nirs4all_core._native'), 'installed native extension required')

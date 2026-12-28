@@ -14,7 +14,7 @@ from pathlib import Path
 
 import nirs4all
 import numpy as np
-from nirs4all_core import native_workspace
+from nirs4all_core._native_workspace import native_workspace
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
@@ -97,7 +97,7 @@ def retirement(root):
     """Read one freshly packed closed-group retirement from all installed hosts."""
     from native_snapshot import extract_snapshot
     from nirs4all.workspace.store import WorkspaceStore
-    from nirs4all_core import open_workspace
+    from nirs4all_core._workspace import open_workspace
 
     project = root / "group-project"
     native_workspace(project, "create", project_id="group-retirement")

@@ -3,90 +3,22 @@
 To train a model on a table and use it in another language, start with
 [A first model in R, JavaScript, Octave, Rust or the command line](#a-first-model-in-r-javascript-octave-rust-or-the-command-line).
 
-The first sections walk through the Python binding, which exposes the verified public
-surface of `nirs4all-core`. The aggregate delegates all real work to the upstream
-engines, so its API is mostly about **reaching the upstream domains** and
-**parsing/running the portable pipeline subset**.
+## Python
 
-## Import
-
-The Python distribution is `nirs4all-core` but the import package is
-`nirs4all_core`:
+Install `nirs4all` with `python -m pip install nirs4all`. Give the recipe first and the data second.
 
 ```python
-import nirs4all_core as n4core
+import nirs4all
+
+recipe = [
+    {"split": {"class": "n4m:splitters.kennard_stone", "params": {"test_size": 0.25}}},
+    {"class": "n4m:preprocessing.scatter.snv"},
+    {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 3}}},
+]
+result = nirs4all.run(recipe, (X, y))
+result.export("model.n4a")
+prediction = nirs4all.predict("model.n4a", X_new)
 ```
-
-## Inspect which upstreams are available
-
-`nirs4all-core` does not vendor the engines — it imports them lazily when an
-upstream is installed. Check what is reachable in your environment:
-
-```python
-import nirs4all_core as n4core
-
-print(n4core.available_upstreams())
-
-# A serializable status table with the resolved candidate and role per upstream
-for entry in n4core.upstream_status():
-    print(entry["key"], entry["available"], entry["role"])
-```
-
-The six registered upstreams are `dag_ml`, `dag_ml_data`, `formats`, `io`,
-`datasets`, and `methods`.
-
-## Reach an upstream domain
-
-The top-level lazy proxies resolve the underlying upstream module on first
-attribute access. Install the matching extra (for example
-`pip install "nirs4all-core[methods]"`) before using one:
-
-```python
-import nirs4all_core as n4core
-
-# Lazily resolves nirs4all-methods (or its known candidates) on first use.
-methods = n4core.methods.module()
-
-# Or raise a clear error if an upstream is missing:
-formats = n4core.require_upstream("formats")
-```
-
-If an upstream is not installed, `require_upstream` raises an `ImportError` that
-lists the import candidates it tried — `nirs4all-core` never falls back to a fake
-local implementation.
-
-## Parse a portable pipeline definition
-
-`nirs4all-core` accepts the same JSON/YAML pipeline-definition envelope as the
-full Python `nirs4all`, restricted to the portable operator subset
-(including Kennard–Stone, SPXY, SNV, Savitzky–Golay and PLS).
-
-```python
-import nirs4all_core as n4core
-
-definition = n4core.load_pipeline_definition(
-    {
-        "name": "snv-pls",
-        "pipeline": [
-            {"class": "n4m.KennardStone", "params": {"test_size": 0.25}},
-            {"class": "n4m.SNV"},
-            {
-                "model": {
-                    "class": "sklearn.cross_decomposition.PLSRegression",
-                    "params": {"n_components": 4},
-                },
-                "name": "PLS-4",
-            },
-        ],
-    }
-)
-
-print(definition.name)        # "snv-pls"
-print(definition.as_dict())   # canonical descriptor
-```
-
-The loader also accepts a direct list of steps, a mapping with `pipeline` or
-`steps`, a JSON/YAML file path, or JSON/YAML text.
 
 ## Choose where to split
 
@@ -96,49 +28,13 @@ Move SNV before the splitter to use normalized spectra. A scaler after
 the splitter changes the model inputs but leaves the split unchanged.
 
 For regression, replace the splitter with
-`{"class": "n4m.SPXY", "params": {"test_size": 0.25}}` to include
+`{"split": {"class": "n4m:splitters.spxy", "params": {"test_size": 0.25}}}` to include
 distances between calibration targets. Both designs accept a prefix
 of X-only preprocessing steps. The model learns its own transforms
 from the selected training rows. Temporary transforms for choosing
 the split are discarded. Place filters, selectors, training augmentation
 and branches after the split. Supply only calibration rows and reserve
 any independent test set for later evaluation.
-
-## Run the portable subset
-
-Executing the portable pipeline runs it through `nirs4all-methods` and is parity
-gated against the full Python `nirs4all` oracle. With the `methods` extra and a
-local `libn4m` available, pass a dense `PortableDataset` (its `X` / `y`
-matrices):
-
-```python
-import numpy as np
-import nirs4all_core as n4core
-
-dataset = n4core.PortableDataset(
-    X=np.asarray(X),  # shape (n_samples, n_wavelengths)
-    y=np.asarray(y),  # shape (n_samples,)
-)
-
-result = n4core.run_portable_pipeline(definition, dataset)
-print(result["evaluation"])  # scope=selection_validation, independent_test=False
-```
-
-For a holdout, `result["splitter"]` records the canonical `type` and
-`params.test_size`. Its optional `distance_prefix_length` counts the preprocessing
-steps before the splitter. An absent count means raw X. The separate `split`
-keeps the original `kind`, `trainIndices` and `testIndices` in owner order.
-Training without a holdout omits `splitter`.
-
-The reported RMSE is the score used to select a component count. It is not an
-independent test estimate after selection. With no splitter, the runner fits
-and scores the same rows and reports `scope="training"`. Use the full-library
-DAG-ML validation/test paths when an independent evaluation is required.
-
-See [PARITY.md](PARITY.md) for the exact fixtures and the strict
-execution-parity gates, and [BINDINGS.md](BINDINGS.md) for the equivalent entry
-points in Rust, MATLAB/Octave, and JavaScript/WASM. The R equivalent is in
-`nirs4all-r`.
 
 ## A first model in R, JavaScript, Octave, Rust or the command line
 
@@ -337,27 +233,30 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 ```
 
-### Python
+### Python with a native data record
 
-`predict_n4a_native` reads the same file and the same record:
+For the file produced by the command line, pass the same options to `nirs4all.command`.
 
 ```python
+import hashlib
 import os
 from pathlib import Path
-import nirs4all_core as core
+import nirs4all
 
-prediction = core.predict_n4a_native(
-    Path("model.n4a").read_bytes(), record=Path("new.json").read_bytes(),
-    entrypoint="predict-external", source_id="spectra", partition="predict",
-    request_id="request:1", run_id="run:2",
-    methods_library_path=os.environ["N4M_LIBRARY_PATH"],
-    methods_library_sha256=os.environ["N4M_EXPECTED_LIBRARY_SHA256"])
-print(prediction["replay"]["outputs"][0]["predictions"][0])
+archive = Path("model.n4a")
+prediction = nirs4all.command("n4a-predict", {
+    "archive": archive, "expected_archive_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+    "entrypoint": "predict-external", "input": "new.json", "source_id": "spectra", "partition": "predict",
+    "request_id": "request:1", "run_id": "run:2",
+    "methods_library": os.environ["N4M_LIBRARY_PATH"],
+    "methods_library_sha256": os.environ["N4M_EXPECTED_LIBRARY_SHA256"],
+})
+print(prediction["values"])
 ```
 
 ### Which predict function opens which file
 
-Rust, Python and the command line write the standard `.n4a` file here. `run` in R, JavaScript and
+Rust and the command line write the standard `.n4a` file here. `run` in R, JavaScript and
 Octave writes a file that holds a run, as `nirs4all.run` in Python. Every language opens it:
 `nirs4all_predict` in R, `predict` in JavaScript and Octave, and `nirs4all.load_model` in Python.
 

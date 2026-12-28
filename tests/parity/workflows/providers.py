@@ -11,7 +11,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def python_client():
-    import nirs4all_core as core
+    from nirs4all_core import _native_workspace
     from nirs4all_core._native_pipeline import _invoke
 
     # Exercise the embedded wheel and retain the same locks as the CLI clients.
@@ -87,8 +87,8 @@ def python_client():
         HERE.parents[2]
         / "bindings/rust/nirs4all/tests/fixtures/methods/multi_output_target_claims/explain"
     )
-    core.native_workspace("history", "create", project_id="restore")
-    published = core.native_workspace(
+    _native_workspace.native_workspace("history", "create", project_id="restore")
+    published = _native_workspace.native_workspace(
         "history",
         "import_training",
         outcome=str(pair / "outcome.json"),
@@ -108,7 +108,7 @@ def python_client():
         inventories=list(inventories.values()),
     )
     run_id = published["result"]["run_id"]
-    plan = core.native_workspace(
+    plan = _native_workspace.native_workspace(
         "history", "plan_installations", read_only=True, run_id=run_id
     )
     targets = plan["result"]["targets"]
@@ -153,7 +153,7 @@ def python_client():
     restored = _invoke(None, "restore_runtimes", request, workspace="history", destination="restored")
     prepared = restored["prepared"]
     assert not any(p["reused"] for p in prepared)
-    verified = core.native_workspace(
+    verified = _native_workspace.native_workspace(
         "history",
         "verify_installations",
         read_only=True,

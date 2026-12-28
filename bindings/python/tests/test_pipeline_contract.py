@@ -3,7 +3,7 @@ import unittest
 import warnings
 from pathlib import Path
 
-import nirs4all_core as n4core
+from nirs4all_core import _execution, _pipeline
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -17,13 +17,13 @@ class PipelineContractTests(unittest.TestCase):
         for case in cases["invalid"]:
             with self.subTest(case=case["name"]):
                 with self.assertRaises((ValueError, TypeError)):
-                    n4core.parse_execution_plan(case)
+                    _execution.parse_execution_plan(case)
                 with self.assertRaises((ValueError, TypeError)):
-                    n4core.run_portable_pipeline(case, {})
+                    _execution.run_portable_pipeline(case, {})
         for case in cases["valid"]:
             with self.subTest(case=case["name"]):
                 recipe = {key: value for key, value in case.items() if key != "components"}
-                self.assertEqual(n4core.parse_execution_plan(recipe)["nComponents"], case["components"])
+                self.assertEqual(_execution.parse_execution_plan(recipe)["nComponents"], case["components"])
         for copy in (
             ROOT / "bindings/rust/nirs4all/tests/parity/fixtures/execution_contract_cases.json",
         ):
@@ -35,20 +35,20 @@ class PipelineContractTests(unittest.TestCase):
         self.assertGreaterEqual(len(fixture_names), 4)
         for name in fixture_names:
             with self.subTest(name=name):
-                json_pipeline = n4core.load_pipeline_definition(FIXTURE_DIR / f"{name}.json")
-                yaml_pipeline = n4core.load_pipeline_definition(FIXTURE_DIR / f"{name}.yaml")
+                json_pipeline = _pipeline.load_pipeline_definition(FIXTURE_DIR / f"{name}.json")
+                yaml_pipeline = _pipeline.load_pipeline_definition(FIXTURE_DIR / f"{name}.yaml")
 
                 self.assertEqual(json_pipeline.as_dict(), yaml_pipeline.as_dict())
-                self.assertGreater(len(n4core.portable_class_names(json_pipeline)), 0)
+                self.assertGreater(len(_pipeline.portable_class_names(json_pipeline)), 0)
 
     def test_json_and_yaml_fixtures_normalize_to_same_pipeline(self) -> None:
-        json_pipeline = n4core.load_pipeline_definition(FIXTURE_DIR / "portable_methods_pipeline.json")
-        yaml_pipeline = n4core.load_pipeline_definition(FIXTURE_DIR / "portable_methods_pipeline.yaml")
+        json_pipeline = _pipeline.load_pipeline_definition(FIXTURE_DIR / "portable_methods_pipeline.json")
+        yaml_pipeline = _pipeline.load_pipeline_definition(FIXTURE_DIR / "portable_methods_pipeline.yaml")
 
         self.assertEqual(json_pipeline.as_dict(), yaml_pipeline.as_dict())
         self.assertEqual(json_pipeline.random_state, 42)
         self.assertEqual(
-            n4core.portable_class_names(json_pipeline),
+            _pipeline.portable_class_names(json_pipeline),
             [
                 "nirs4all.operators.splitters.KennardStoneSplitter",
                 "nirs4all.operators.transforms.StandardNormalVariate",
@@ -58,10 +58,10 @@ class PipelineContractTests(unittest.TestCase):
         )
 
     def test_steps_alias_and_direct_list_match_nirs4all_loader_surface(self) -> None:
-        definition = n4core.load_pipeline_definition(FIXTURE_DIR / "portable_methods_pipeline.json")
+        definition = _pipeline.load_pipeline_definition(FIXTURE_DIR / "portable_methods_pipeline.json")
 
-        from_steps = n4core.load_pipeline_definition({"steps": definition.pipeline})
-        from_list = n4core.load_pipeline_definition(definition.pipeline)
+        from_steps = _pipeline.load_pipeline_definition({"steps": definition.pipeline})
+        from_list = _pipeline.load_pipeline_definition(definition.pipeline)
 
         self.assertEqual(from_steps.pipeline, definition.pipeline)
         self.assertEqual(from_list.pipeline, definition.pipeline)
@@ -72,20 +72,20 @@ class PipelineContractTests(unittest.TestCase):
         steps = [{"_comment": "note"}, {"class": "n4m.SNV"}, {"model": {"class": "n4m.PLS", "params": {"n_components": 2}}}]
         for source in ({"pipeline": steps}, {"steps": steps}, steps, json.dumps({"pipeline": steps})):
             with self.subTest(source=source):
-                definition = n4core.load_pipeline_definition(source)
+                definition = _pipeline.load_pipeline_definition(source)
                 with warnings.catch_warnings():
                     warnings.simplefilter("error")
-                    original = n4core.parse_execution_plan(definition)
+                    original = _execution.parse_execution_plan(definition)
                 definition.pipeline[1]["model"]["params"]["n_components"] = 4
                 with self.assertWarnsRegex(UserWarning, "original document runs") as caught:
-                    self.assertEqual(n4core.parse_execution_plan(definition), original)
+                    self.assertEqual(_execution.parse_execution_plan(definition), original)
                 self.assertEqual(Path(caught.filename).name, Path(__file__).name)
-                edited = n4core.parse_execution_plan({"pipeline": definition.pipeline})
+                edited = _execution.parse_execution_plan({"pipeline": definition.pipeline})
                 self.assertNotEqual(edited["nComponents"], original["nComponents"])
 
     def test_unsupported_operator_is_rejected(self) -> None:
         with self.assertRaisesRegex(ValueError, "sklearn.ensemble.RandomForestRegressor"):
-            n4core.parse_execution_plan(
+            _execution.parse_execution_plan(
                 {
                     "pipeline": [
                         {"class": "sklearn.ensemble.RandomForestRegressor"},

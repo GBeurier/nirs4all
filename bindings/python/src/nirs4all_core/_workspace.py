@@ -314,10 +314,8 @@ def open_workspace(path: str | Path, *, cli: str | Path | None = None, snapshot:
     return Workspace(root, receipt, cli, snapshot)
 
 
-def import_workspace(
-    archive_path: str | Path, destination: str | Path, *, cli: str | Path | None = None
-) -> Workspace:
-    """Verify a native .n4w snapshot and publish a new project atomically."""
-    target = _new_path(destination)
-    native_workspace(target, "unpack", archive=str(archive_path), cli=cli)
-    return open_workspace(target, cli=cli)
+def import_workspace(archive: str | Path, path: str | Path) -> Workspace:
+    """Verify a .n4w snapshot and restore it in a new folder."""
+    target = _new_path(path)
+    native_workspace(target, "unpack", archive=str(archive))
+    return open_workspace(target)
