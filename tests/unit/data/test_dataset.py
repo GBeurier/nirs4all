@@ -344,6 +344,8 @@ def test_extra_target_is_refused_before_raw_selection():
     data.add_targets(np.arange(13))
     with pytest.raises(ValueError, match="13 rows for 12"):
         data.declared()
+    with pytest.raises(ValueError, match="13 rows for 12"):
+        data.y()
 
 
 def test_explicit_names_survive_loading_and_editing_metadata():

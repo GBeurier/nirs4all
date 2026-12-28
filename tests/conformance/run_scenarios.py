@@ -255,6 +255,23 @@ def read_file(plan: dict) -> dict:
 
 def observe(plan: dict, work: Path) -> dict:
     route = plan["route"]
+    if route == "dataset-records":
+        import pandas as pd
+
+        recipe = plan["recipe"]
+        records = {}
+        for name, case in recipe["cases"].items():
+            data = nirs4all.dataset(np.array(recipe["x"]), np.array(recipe["y"]), **case.get("options", {}))
+            if "metadata" in case:
+                data.add_metadata(pd.DataFrame(case["metadata"]))
+            if "declare" in case:
+                data.declare(case["declare"])
+            if case.get("append"):
+                more = recipe["append"]
+                data.add_samples(np.array(more["x"]), {"partition": "test"}, feature_names=more["feature_names"])
+                data.add_targets(pd.DataFrame({"b": more["b"], "a": more["a"]}))
+            records[name] = record_of(data)
+        return {"status": "ok", "message": "", "fit": records, "replay": None}
     if route == "dataset":
         return read_file(plan)
     if route == "columns":
