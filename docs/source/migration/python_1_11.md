@@ -50,7 +50,7 @@ The dataset operations take their dataset as the receiver. For example, `data.ro
 | `seed=7` in `explain`, `generate`, `expand_recipe`, `generate_variants` or `robustness` | `random_state=7`, as in `run` and `retrain`. Keep `_seed_`, `finetune_params.seed` and `tuning.seed` inside recipes. |
 
 A pandas DataFrame passed as `X` gives the same bands during training and replay. Numeric column labels are wavelengths in nm.
-Other labels are feature names. The default pandas column index counts positions. A CSV header or an explicit column label such as `"0"` names a band or a target. Give `sample_ids` to name rows. The DataFrame index is ignored.
+Other labels are feature names. Whole numbers from 0 or 1, such as the default pandas column index, count the columns: they are names and no wavelengths, unless you give `header_unit`. A CSV header or an explicit column label such as `"0"` names a band or a target. Give `sample_ids` to name rows. The DataFrame index is ignored.
 To replace the column labels, pass either `wavelengths` or `feature_names`. Giving both raises an error.
 For sample IDs at or above 2⁵³, use integers or text so that no digits are lost.
 

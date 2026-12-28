@@ -250,6 +250,23 @@ def test_mapping_with_independent_units(operation):
     assert read(rows) == read(n.dataset(**rows))
 
 
+@pytest.mark.parametrize("form", ["array", "frame", "mapping", "csv", "reversed"])
+def test_counted_columns_are_no_wavelengths(tmp_path, form):
+    """A step that reads wavelengths refuses columns that nobody gave a unit, in each form."""
+    x = pd.DataFrame(np.c_[X, X[:, :1] ** 2])
+    if form == "reversed":
+        x = x.iloc[:, ::-1]
+    if form == "csv":
+        x.to_csv(tmp_path / "x.csv", index=False, sep=";")
+        pd.DataFrame({"y": Y}).to_csv(tmp_path / "y.csv", index=False, sep=";")
+        data = {"train_x": str(tmp_path / "x.csv"), "train_y": str(tmp_path / "y.csv")}
+    else:
+        data = {"X": x, "y": Y} if form == "mapping" else (x.to_numpy() if form == "array" else x, Y)
+    resampler = {"class": "n4m:preprocessing.resampling.resampler", "params": {"target_wavelengths": [0.5, 1.5]}}
+    with pytest.raises(ValueError, match="give `header_unit`"):
+        n.run([resampler, KFold(2), Ridge()], data, **OPTIONS)
+
+
 def test_default_columns_beside_named_targets():
     train = pd.DataFrame({"first": Y, "second": Y + 100})
     held = pd.DataFrame(np.c_[Y + 2, Y + 102])
