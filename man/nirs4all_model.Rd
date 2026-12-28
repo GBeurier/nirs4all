@@ -7,7 +7,7 @@
 nirs4all_model(object, row = NULL)
 }
 \arguments{
-\item{object}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, a session, an experiment or a workspace.}
+\item{object}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, a session, an experiment, a workspace or the path or raw bytes of a \code{.n4a} file.}
 
 \item{row}{A row of \code{\link[=nirs4all_results]{nirs4all_results()}}, or a run id. By default the best model; a workspace needs it.}
 }
