@@ -312,7 +312,20 @@ def observe(plan: dict, work: Path) -> dict:
         return observation
     if route == "native-robustness":
         options = dict(plan["recipe"])
-        model = nirs4all_core.run_pipeline(data_text, options.pop("pipeline"))
+        if "callback" in plan["operations"]:
+            class Counter:
+                calls = 0
+
+                def predict(self, X, sample_ids):
+                    self.calls += 1
+                    values = np.full(len(X), self.calls, dtype=float)
+                    if "reversed" in plan["operations"]:
+                        return nirs4all.PredictResult(values, sample_ids=sample_ids[::-1])
+                    return values
+
+            model = Counter()
+        else:
+            model = nirs4all_core.run_pipeline(data_text, options.pop("pipeline"))
         if plan.get("calibration"):
             options["calibration"] = {"data": json.loads(Path(plan["calibration"]).read_text()), "coverages": options.pop("coverages")}
         observation["fit"] = nirs4all.robustness(model, json.loads(Path(plan["query_record"]).read_text()), **options)
@@ -321,7 +334,15 @@ def observe(plan: dict, work: Path) -> dict:
         data = json.loads(data_text)
         calibration = nirs4all_core.calibrate_predictions(**conformal_columns(data["calibration"]), **plan["recipe"])
         observation["fit"] = calibration
-        observation["replay"] = nirs4all.apply_calibration(calibration, **conformal_columns(data["query"]))
+        query = conformal_columns(data["query"])
+        if "conformal_metrics" in plan["operations"]:
+            truth = query.pop("y_true")
+            found = nirs4all.predict_calibrated(calibration, query.pop("y_pred"), **query)
+            metrics = nirs4all.conformal_metrics(found, truth)
+            count = sum(np.sum(np.isneginf(band.lower) & np.isposinf(band.upper)) for band in found.intervals.values())
+            observation["replay"] = {"unit_coverage": [m["unit_coverage"] for m in metrics], "unbounded": int(count)}
+        else:
+            observation["replay"] = nirs4all.apply_calibration(calibration, **query)
         return observation
     if route == "native-conformal":
         options = plan["recipe"]

@@ -8,7 +8,6 @@ from typing import Any, cast
 
 import nirs4all_core as core
 import pandas as pd
-from nirs4all_core.host import prediction_rows
 
 from nirs4all.hosts import PythonHost
 from nirs4all._workspace.records import read_record, save_record
@@ -69,26 +68,12 @@ def robustness(
     """
     options = _calibration(calibration)
     rows, chosen, _ = rows_of_a_run(data, selector)
-    datasets, selectors = [rows], [chosen]
-    if options is not None and "dataset" in options:
-        datasets.append(options["dataset"])
-        selectors.append(options["selector"])
     with model_source(model) as source:
-        if source is not None:
-            again = None if training is None else rows_of_a_run(training)[0]
-            return cast(dict[str, Any], core.pipeline_robustness(
-                source, rows, scenarios, selector=chosen, host=PythonHost(), sources=sources, operands=operands, random_state=random_state, mode=mode, slice_by=slice_by, training=again, training_ids=training_ids, calibration=options))
-    if training is not None or operands is not None or mode == "structural_refit":
-        raise ValueError("structural_refit fits a recipe again: give the result of nirs4all_core.run_pipeline, not a model without its recipe")
-
-    def case(scenario: Mapping[str, Any] | None) -> dict[str, Any]:
-        count = 1 if scenario and mode == "clean_frozen" else len(datasets)
-        given = prediction_rows(datasets[:count], selectors[:count], scenario, sources, random_state)
-        change = None if scenario is None else {"random_state": random_state, **scenario}
-        return {"scenario": change, "points": points(model, given[0]), "calibration": points(model, given[1]) if count == 2 else None}
-
-    return cast(dict[str, Any], core.robustness_report(rows, case(None), [case(scenario) for scenario in scenarios],
-                                                      mode=mode, slice_by=slice_by, training_ids=training_ids, calibration=options))
+        predictor = source if source is not None else lambda batch: points(model, batch)
+        again = None if training is None else rows_of_a_run(training)[0]
+        return cast(dict[str, Any], core.pipeline_robustness(
+            predictor, rows, scenarios, selector=chosen, host=PythonHost(), sources=sources, operands=operands,
+            random_state=random_state, mode=mode, slice_by=slice_by, training=again, training_ids=training_ids, calibration=options))
 
 
 def _calibration(calibration: Mapping[str, Any] | None) -> dict[str, Any] | None:
