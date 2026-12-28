@@ -1,12 +1,13 @@
 # nirs4all 0.12.0
 
+- Calibration and robustness take a selector. Use `random_state` for draws. Datasets take feature and target names and accept metadata as a data frame or a named list.
 - Dataset calls take a selector list, declarations take a settings list and diagnostics takes one request, as in the other SDKs.
 
 Added spectra and copies follow the original source and column names. Giving a dataset a new name keeps its folds and other settings.
 Wrapped models check forwarded arguments before fitting. For example, use `ncomp` for `pls::plsr` and `pls::pcr`.
 Use `nirs4all_rows()` to select samples and inspect their origins. Edit targets, metadata, tags, folds and declarations before passing the dataset to `nirs4all_run()`.
 Predictions include `raw_values` beside the labels. Runs accept `prediction_names` for each dataset.
-Full retraining uses supplied folds and refuses a replacement model. Workspace results keep large integers even with metadata named `result`.
+Full retraining keeps folds, repetitions and scores by sample and refuses a replacement model. Workspace results keep large integers even with metadata named `result`.
 `nirs4all_diagnostics()` scores arrays and validation folds through Core.
 
 Corrected the options in the help for `nirs4all_explain()` and the retraining modes in the guide.

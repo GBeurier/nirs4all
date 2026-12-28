@@ -230,3 +230,15 @@ test_that("new rows go through the fitted steps", {
   expect_equal(unname(table$values), sweep(example$new, 2L, colMeans(example$X)), tolerance = 1e-12)
   expect_length(nirs4all_results(run, "steps"), 1L)
 })
+
+test_that("full retraining keeps the predictions and scores by sample", {
+  y <- rep(0:7, each = 2)
+  data <- nirs4all_dataset(matrix(1:32, 16), y, metadata = list(leaf = as.character(y)),
+                           repetition = "leaf", aggregate = "leaf")
+  run <- nirs4all_run(list(list(model = "n4m:models.regularized.ridge")), data, random_state = 7, save_artifacts = FALSE)
+  again <- nirs4all_retrain(run, data, random_state = 7)
+  rows <- function(result) lapply(nirs4all_results(result, "query"), function(row) row[c("partition", "fold_id", "scores", "y_pred")])
+  first <- rows(run)
+  expect_true(any(endsWith(vapply(first, `[[`, "", "fold_id"), "_agg")))
+  expect_identical(rows(again), first)
+})

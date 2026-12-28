@@ -13,12 +13,12 @@ test_that("a function sees the selected scans and their names, groups and metada
     expect_equal(groups[1], "b")
     x
   }
-  made <- suppressWarnings(nirs4all_calibrate(model, data, 0.6, partition = "test", training_ids = "row2"))
+  made <- suppressWarnings(nirs4all_calibrate(model, data, 0.6, selector = list(leaf = letters[2:5]), training_ids = "row2"))
   expect_equal(made$guarantee, "invalidated")
   expect_length(made$calibrators, 2)
   expect_length(made$unit_ids, 4)
   offset <- list(kind = "spectral_offset", severity = 1)
-  report <- nirs4all_robustness(model, data, list(offset), partition = "test", training_ids = "row2")
+  report <- nirs4all_robustness(model, data, list(offset), selector = list(partition = "test"), training_ids = "row2")
   expect_equal(report$reference$trained_samples, 1)
   expect_equal(report$scenarios[[1]]$metrics[[2]]$metrics$rmse, 1)
 })
@@ -75,7 +75,7 @@ test_that("a function recalibrates on the changed rows of a separate partition",
   X <- cbind(0:9, 1:10)
   data <- function(name) nirs4all_dataset(X, X[, 1] + 0.25, paste0(name, 0:9), partition = list(train = 1:2, test = 3:10))
   report <- nirs4all_robustness(function(x) x[, 1], data("new"), list(list(kind = "spectral_offset", severity = 1)),
-    mode = "matched_recalibration", training_ids = "held0", calibration = list(data = data("held"), partition = "test", coverages = 0.8))
+    mode = "matched_recalibration", training_ids = "held0", calibration = list(data = data("held"), selector = list(partition = "test"), coverages = 0.8))
   expect_equal(report$reference$conformal$results[[1]]$row_metrics$mean_width, 0.5)
   expect_equal(report$scenarios[[1]]$conformal$results[[1]]$row_metrics$mean_width, 1.5)
   expect_equal(report$scenarios[[1]]$conformal$guarantee, "active")

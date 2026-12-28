@@ -199,21 +199,20 @@ nirs4all_transform <- function(model, data, step = NULL, sample_ids = NULL) {
 
 #' Train a model again on new data
 #' @param source The result of [nirs4all_run()], a session, or the path of a `.n4a` file.
-#' @param data The new data, with its target.
+#' @param data The new data, with its target. Full training uses its folds, repetition and aggregate settings.
 #' @param mode `"full"` trains the whole recipe with its folds. `"transfer"` keeps the fitted steps before the model and
 #'   fits the last model once on all the rows, without scores.
 #' @param new_model Another model for a transfer, as a step.
 #' @param random_state The seed of a full training. By default the one of the recipe.
 #' @return A result as the one of [nirs4all_run()], or after a transfer a model that predicts and that [nirs4all_export()] writes.
 #' @export
-nirs4all_retrain <- function(source, data, mode = c("full", "transfer"), new_model = NULL, random_state = NULL) {
-  mode <- match.arg(mode)
+nirs4all_retrain <- function(source, data, mode = "full", new_model = NULL, random_state = NULL) {
   model <- .nirs4all_as_model(source)
   seed <- .nirs4all_maybe(random_state, .nirs4all_json)
   data <- .nirs4all_dataset_members(data)
-  record <- .nirs4all_object(mode = .nirs4all_quote(mode), dataset = data$dataset, model = model$native_json,
+  record <- do.call(.nirs4all_object, c(data, list(mode = .nirs4all_quote(mode), model = model$native_json,
     new_model = if (!is.null(new_model)) .nirs4all_json(.nirs4all_write(new_model, "model")),
-    random_state = seed, folds = data$folds, operands = data$operands)
+    random_state = seed)))
   if (inherits(model, "nirs4all_multimodal")) {
     made <- .nirs4all_multimodal_of(.nirs4all_call("native-multimodal-retrain", .nirs4all_ask("retrain"), record))
   } else if (mode == "full" && inherits(model, "nirs4all_run")) {
@@ -236,15 +235,29 @@ nirs4all_retrain <- function(source, data, mode = c("full", "transfer"), new_mod
 #' @param model The result of [nirs4all_run()], a session, or the path of a `.n4a` file.
 #' @param data The rows to explain, as in [nirs4all_predict()].
 #' @param method `"auto"`, `"linear"` (affine steps), `"permutation"`, `"kernel"`, `"exact"`, `"lime"` or `"occlusion"`.
-#' @param ... Core options include `n_background` (background rows), `background_indices` and `sample_indices` (from 0),
-#'   `feature_names`, `group_width` and `group_ranges`.
+#' @param n_background Number of background rows.
+#' @param background_indices,sample_indices Background and explained rows, from zero.
+#' @param output Target or class name or index, from zero.
+#' @param feature_names Column names.
+#' @param group_width,group_ranges Width or ranges of column groups, from zero with the end excluded.
+#' @param baseline One of `"background"`, `"mean"` or `"interpolate"`.
+#' @param n_permutations,n_coalitions Numbers of permutations and coalitions to draw.
+#' @param lime_kernel_width,lime_ridge Width and penalty of the local regression.
+#' @param random_state Seed of the draws.
+#' @param engine The explainer library, by default `"n4m"`.
+#' @param include_rows Keep the input rows.
+#' @param sample_ids Names of the rows of a matrix.
 #' @return `attributions`, with one row for each explained sample, `base_values`, and the method and the rows that Core used.
 #' @export
-nirs4all_explain <- function(model, data, method = NULL, ...) {
+nirs4all_explain <- function(model, data, method = "auto", n_background = 100, background_indices = NULL, sample_indices = NULL,
+                             output = NULL, feature_names = NULL, group_width = NULL, group_ranges = NULL, baseline = "background",
+                             n_permutations = NULL, n_coalitions = NULL, lime_kernel_width = NULL, lime_ridge = NULL,
+                             random_state = NULL, engine = "n4m", include_rows = FALSE, sample_ids = NULL) {
+  if (!is.null(sample_ids)) data <- list(X = data, sample_ids = sample_ids)
   model <- .nirs4all_as_model(model)
   if (!inherits(model, "nirs4all_run")) stop("only the model of a run has an explanation", call. = FALSE)
-  options <- list(...)
-  options$method <- method
+  keys <- setdiff(names(formals()), c("model", "data", "sample_ids"))
+  options <- Filter(Negate(is.null), mget(keys, inherits = FALSE))
   for (name in intersect(c("sample_indices", "background_indices", "feature_names", "group_ranges"), names(options)))
     options[[name]] <- as.list(options[[name]])
   .nirs4all_warn(.nirs4all_call("explain", .nirs4all_ask("explain"), do.call(.nirs4all_object, c(

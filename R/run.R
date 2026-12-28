@@ -25,6 +25,7 @@
 #'   the place of folds, and `calibration_data` those that calibrate their intervals: no model learns from them.
 #' @param n_jobs How many folds train at the same time, and -1 for one per processor. The scores do not depend on it.
 #' @param checkpoint A file that keeps each finished fold. The same call with the same file goes on after a stop.
+#' @param test_data A separate dataset of test rows.
 #' @param prediction_names Names of the unscored outputs of one fixed model, for each dataset.
 #' @param source_id The name of the one source to read. By default a recipe reads every source.
 #' @param progress A function that receives each finished task as a list: its step in `node_id`, `phase`, `variant_id`, `fold_id`,
@@ -49,7 +50,7 @@
 #' @export
 nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_artifacts = TRUE, workspace_path = NULL,
                          save_charts = TRUE, random_state = NULL, refit = TRUE, selection = NULL, tuning = NULL,
-                         n_jobs = NULL, checkpoint = NULL, results_path = NULL, progress = NULL, source_id = NULL, prediction_names = NULL) {
+                         n_jobs = NULL, checkpoint = NULL, results_path = NULL, progress = NULL, source_id = NULL, prediction_names = NULL, test_data = NULL) {
   if (!is.null(session)) for (option in setdiff(names(session$options), names(match.call()))) assign(option, session$options[[option]])
   callback <- tuning[["progress_callback"]]
   for (given in list(progress, callback)) if (!is.null(given) && !is.function(given)) stop("`progress` and `progress_callback` are functions", call. = FALSE)
@@ -66,6 +67,7 @@ nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_arti
                  name = .nirs4all_quote(name), random_state = .nirs4all_maybe(random_state, write), refit = if (!missing(refit)) if (is.null(refit)) "false" else write(refit),
                  selection = .nirs4all_maybe(selection, write), tuning = .nirs4all_maybe(tuning, write))
   items <- lapply(datasets, .nirs4all_dataset_members)
+  if (!is.null(test_data)) apart$test_data <- .nirs4all_dataset_text(test_data)
   workspace <- if (save_artifacts) if (is.null(workspace_path)) nirs4all_get_active_workspace() else .nirs4all_full_path(workspace_path)
   path <- function(value) .nirs4all_maybe(.nirs4all_full_path(value), .nirs4all_quote)
   charts <- if (save_charts && !is.null(workspace)) "true" else "false"
@@ -205,7 +207,8 @@ print.nirs4all_session <- function(x, ...) {
 #'   * `"classes"`: the classes of the final model, in the order of its probabilities. `"steps"`: its steps before the models.
 #'   * `"notes"`: the `warnings`, and in `notices` what Core set for you. `"validate"`: scores that are no numbers.
 #' @param ... The options of this reading.
-#' @return A list of rows. A row has the names of its model and dataset, its `scores`, and `sample_ids`, `y_true` and `y_pred`.
+#' @return One record for `best`, `notes` and `validate`, labels for `classes`, and a list of rows otherwise.
+#'   A row has the names of its model and dataset, its `scores`, and `sample_ids`, `y_true` and `y_pred`.
 #'   In the row of the weighted mean of the folds, `weights` has the weight of each fold.
 #'   `as.data.frame(result)` is the report as a table.
 #' @examples
@@ -217,14 +220,10 @@ print.nirs4all_session <- function(x, ...) {
 #' nirs4all_results(result, "top", n = 3, group_by = "dataset")
 #' }
 #' @export
-nirs4all_results <- function(object, what = c("top", "best", "query", "report", "models", "compare", "summary",
-                                             "classes", "steps", "notes", "validate"), ...) {
-  what <- match.arg(what)
+nirs4all_results <- function(object, what = "top", ...) {
   if (inherits(object, "nirs4all_session")) object <- object$model
   request <- c(list(name = what), list(...))
-  for (name in intersect(c("group_by", "by", "metrics", "rows"), names(request))) request[[name]] <- as.list(request[[name]])
   request <- request[!vapply(request, is.null, logical(1))]
-  if (what %in% c("top", "query") && is.null(request$arrays)) request$arrays <- TRUE
   read <- list(request = .nirs4all_json(request))
   if (inherits(object, c("nirs4all_run", "nirs4all_runs"))) read$model <- object$native_json else
     if (inherits(object, "nirs4all_experiment")) read$results <- .nirs4all_list(nirs4all_native_json(object)) else
@@ -232,11 +231,11 @@ nirs4all_results <- function(object, what = c("top", "best", "query", "report", 
     stop("object must be the result of nirs4all_run(), an experiment or a workspace", call. = FALSE)
   rows <- .nirs4all_call("results", record = do.call(.nirs4all_object, read))$rows
   switch(what,
-    best = lapply(rows[[1L]], .nirs4all_result_row),
-    notes = list(warnings = as.character(unlist(rows[[1L]]$warnings)), notices = as.character(unlist(rows[[1L]]$notices)),
-                 failed = rows[[1L]]$failed),
-    validate = rows[[1L]],
-    classes = unlist(rows[[1L]]$classes),
+    best = lapply(rows, .nirs4all_result_row),
+    notes = list(warnings = as.character(unlist(rows$warnings)), notices = as.character(unlist(rows$notices)),
+                 failed = rows$failed),
+    validate = rows,
+    classes = if (any(vapply(rows, is.list, logical(1)))) lapply(rows, unlist) else unlist(rows),
     models = lapply(rows, function(entry) {
       for (part in c("cv_entry", "final_entry")) entry[part] <- list(.nirs4all_result_row(entry[[part]]))
       entry

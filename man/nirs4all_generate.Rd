@@ -9,7 +9,7 @@ nirs4all_generate(
   strategy = "cartesian",
   constraints = NULL,
   count = NULL,
-  seed = 0,
+  random_state = 0,
   max_variants = 10000
 )
 }
@@ -22,7 +22,7 @@ nirs4all_generate(
 
 \item{count}{Number of draws.}
 
-\item{seed}{Seed of the draws.}
+\item{random_state}{Seed of the draws.}
 
 \item{max_variants}{Maximum number of variants.}
 }

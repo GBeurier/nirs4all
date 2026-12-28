@@ -7,7 +7,7 @@
 nirs4all_retrain(
   source,
   data,
-  mode = c("full", "transfer"),
+  mode = "full",
   new_model = NULL,
   random_state = NULL
 )
@@ -15,7 +15,7 @@ nirs4all_retrain(
 \arguments{
 \item{source}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, a session, or the path of a \code{.n4a} file.}
 
-\item{data}{The new data, with its target.}
+\item{data}{The new data, with its target. Full training uses its folds, repetition and aggregate settings.}
 
 \item{mode}{\code{"full"} trains the whole recipe with its folds. \code{"transfer"} keeps the fitted steps before the model and
 fits the last model once on all the rows, without scores.}

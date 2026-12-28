@@ -14,9 +14,10 @@ nirs4all_robustness(
   calibration = NULL,
   training = NULL,
   training_ids = NULL,
-  partition = NULL,
+  selector = NULL,
   sources = NULL,
-  operands = NULL
+  operands = NULL,
+  random_state = 0
 )
 
 nirs4all_robustness_rows(report)
@@ -25,12 +26,12 @@ nirs4all_robustness_rows(report)
 \item{model}{A result of \code{\link[=nirs4all_run]{nirs4all_run()}}, session, transfer, \code{.n4a} file, fitted \code{lm}, \code{ranger} or \code{plsr}, or a function
 of a matrix. A function can also name \code{sample_ids}, \code{numbered_rows}, \code{groups} and \code{metadata}. Return a vector,
 a matrix of targets, or \code{list(values = probabilities, classes = names)} with a column per class.
-Fit a \code{ranger} classifier with \code{probability = TRUE}. Core selects the partition before prediction.
+Fit a \code{ranger} classifier with \code{probability = TRUE}. Core selects the rows before prediction.
 Unnamed rows have numbers within this dataset. Scans of one sample give one calibration score.}
 
 \item{data}{Labelled rows that did not train the model.}
 
-\item{scenarios}{A list of changes, as \code{list(kind = "spectral_noise", severity = 0.1, seed = 1)}. The kinds are \code{spectral_noise},
+\item{scenarios}{A list of changes, as \code{list(kind = "spectral_noise", severity = 0.1, random_state = 1)}. The kinds are \code{spectral_noise},
 \code{spectral_offset}, \code{spectral_slope}, \code{spectral_scale} and \code{spectral_shift}. \code{list(operator = list(class = "n4m:augmentation...", params = ...))}
 names any other augmentation of Methods.}
 
@@ -45,11 +46,13 @@ spectra. \code{"structural_refit"} trains the recipe again on \code{training} af
 
 \item{training_ids}{The samples of the training, when the model does not know them.}
 
-\item{partition}{The partition of \code{data} to measure.}
+\item{selector}{Conditions on partition, sample or metadata as in \code{\link[=nirs4all_rows]{nirs4all_rows()}}.}
 
 \item{sources}{The names of the sources to change. By default all of them.}
 
 \item{operands}{Inputs of the steps, for a structural refit.}
+
+\item{random_state}{Seed for changes that do not specify their own.}
 
 \item{report}{A report.}
 }

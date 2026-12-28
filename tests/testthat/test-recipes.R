@@ -150,7 +150,7 @@ test_that("generators give the variants", {
   recipe <- list(pipeline = list(list(model = nirs4all_operator("n4m:models.regularized.ridge", alpha = list(`_or_` = list(0.1, 1, 10))))))
   variants <- nirs4all_generate_variants(recipe)
   expect_length(variants, 3L)
-  expect_length(nirs4all_generate_variants(recipe, seed = 1L, sample = 2L), 2L)
+  expect_length(nirs4all_generate_variants(recipe, random_state = 1L, sample = 2L), 2L)
   changed <- nirs4all_expand_recipe(recipe, changes = TRUE)
   expect_match(vapply(changed$variants[-1L], function(variant) paste(unlist(variant$changes), collapse = " "), ""), "alpha")
   expect_true("finetune_params" %in% nirs4all_get_keyword_registry()$name)

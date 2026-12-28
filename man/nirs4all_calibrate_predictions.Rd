@@ -14,13 +14,14 @@ nirs4all_calibrate_predictions(
   small_sample_policy = "error",
   unit = NULL,
   unit_ids = NULL,
-  group_by = names(groups),
+  group_by = NULL,
   groups = NULL,
   classes = NULL,
   origin_ids = NULL,
   augmented = NULL,
   training_ids = NULL,
   training_unit_ids = NULL,
+  row_identity = NULL,
   model = NULL,
   archive = NULL
 )
@@ -54,11 +55,11 @@ nirs4all_apply_calibration(
 
 \item{training_ids, training_unit_ids}{The samples and the units of the training, to check the guarantee.}
 
+\item{row_identity}{The \code{row_identity} of the result of \code{\link[=nirs4all_predict]{nirs4all_predict()}}. It tells rows without names from the calibration rows.}
+
 \item{model, archive}{The \code{.n4a} file of the model, and a new one that also holds the calibration.}
 
 \item{calibration}{What a function of this page or \code{\link[=nirs4all_calibrate]{nirs4all_calibrate()}} returned, or the \code{.n4a} file that holds it.}
-
-\item{row_identity}{The \code{row_identity} of the result of \code{\link[=nirs4all_predict]{nirs4all_predict()}}. It tells rows without names from the calibration rows.}
 
 \item{given_ids}{Names supplied after the prediction.}
 }
