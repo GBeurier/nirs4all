@@ -25,7 +25,7 @@ def _assert_refit_rows(result, data):
     final = result.final
     indices = np.asarray(final["sample_indices"])
     assert (final["partition"], final["fold_id"]) == ("test", "final")
-    np.testing.assert_array_equal(np.sort(indices), data.index_column("sample", {"partition": "test"}))
+    np.testing.assert_array_equal(np.sort(indices), np.flatnonzero(np.asarray(data.index_column("partition")) == "test"))
     assert len(set(final["sample_ids"])) == len(indices)
     np.testing.assert_array_equal(np.asarray(final["y_true"]).ravel(), data.y({}).ravel()[indices])
     assert np.isfinite(final["y_pred"]).all()

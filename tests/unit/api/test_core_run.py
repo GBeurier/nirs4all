@@ -229,10 +229,10 @@ def test_the_charts_of_the_rows_go_to_the_workspace(tmp_path):
     assert sorted(file.name for file in folder.iterdir()) == ["01_chart_2d.png", "02_fold_lot.png", "03_y_chart.png"]
 
 
-def test_the_charts_need_no_saved_model_and_the_log_names_the_best_one(tmp_path, capfd):
+def test_without_artifacts_the_log_names_the_best_model_and_no_chart_is_written(tmp_path, capfd):
     steps = ["chart_2d", KFold(3), {"model": {"_or_": [Ridge(alpha=1000.0), Ridge(alpha=0.1)]}}]
     result = nirs4all.run(steps, dataset(), workspace_path=tmp_path, save_artifacts=False, verbose=1)
-    assert [path.name for path in tmp_path.rglob("*") if path.is_file()] == ["01_chart_2d.png"]
+    assert not (tmp_path / "charts").exists()
     written = capfd.readouterr()
     assert f"The best model in validation is Ridge: rmse = {result.cv_best_score:.4g}" in written.out + written.err
 
@@ -577,6 +577,30 @@ def test_complex_numbers_are_refused_and_not_cut_to_their_real_part():
                  lambda: nirs4all.predict(result, X + 1j)):
         with pytest.raises(ValueError, match="real numbers, and not complex ones"):
             call()
+
+
+@pytest.mark.parametrize("asked", ["", "nirs4all_core.n4m_role_capabilities()", "nirs4all_core.load_pipeline_definition(sys.argv[1])"])
+def test_a_search_can_open_two_recipes_before_the_first_fit(tmp_path, asked):
+    """Looking up a Methods class before the run used to load a different copy of the library."""
+    import subprocess
+    import sys
+
+    recipe = {"pipeline": [{"model": {"class": "n4m:models.regularized.ridge"}}]}
+    file = tmp_path / "ridge.json"
+    file.write_text(json.dumps(recipe))
+    script = f"""
+import sys
+import numpy as np
+import nirs4all
+import nirs4all_core
+{asked}
+
+x = np.arange(60, dtype=float).reshape(20, 3)
+search = {{"n_trials": 2, "seed": 3, "space": {{"model.alpha": [0.125, 8.0]}}}}
+result = nirs4all.run(sys.argv[1:], (x, np.sin(x[:, 0])), save_artifacts=False, tuning=search)
+assert [len(one["trials"]) for one in result.searches] == [2, 2]
+"""
+    subprocess.run([sys.executable, "-c", script, str(file), json.dumps(recipe)], check=True)
 
 
 def test_tuning_runs_each_dataset_and_recipe():

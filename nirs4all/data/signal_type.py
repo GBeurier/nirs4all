@@ -55,5 +55,5 @@ def detect_signal_type(
         return SignalType.UNKNOWN, 0.0, "Empty data"
     role = roles.SignalTypeDetector(wavelength_unit=wavelength_unit, include_reason=True, confidence_threshold=confidence_threshold)
     result = procedure_outputs(role, np.atleast_2d(spectra), axis=wavelengths)
-    types = (SignalType.UNKNOWN, SignalType.ABSORBANCE, SignalType.REFLECTANCE, SignalType.REFLECTANCE_PERCENT, SignalType.TRANSMITTANCE, SignalType.TRANSMITTANCE_PERCENT)
-    return types[int(result["signal_type"])], float(result["confidence"]), result["reason"][0]
+    types = nio.DatasetView().ask("signal_types", {})
+    return SignalType(types[int(result["signal_type"])]), float(result["confidence"]), result["reason"][0]

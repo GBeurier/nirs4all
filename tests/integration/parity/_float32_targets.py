@@ -56,11 +56,10 @@ def float32_target_copy(path: str | Path, tmp_path: Path) -> str:
 def assert_float64_targets(result: Any, path: str | Path, **dataset_kwargs: Any) -> None:
     """Every recorded base-sample ``y_true`` equals the unrounded float64 source target."""
     source = DatasetConfigs(str(path), **dataset_kwargs).get_dataset_at(0)
-    ids = [int(sample) for sample in source.index_column("sample", {})]
-    y = np.asarray(source.y({})).reshape(len(ids), -1)
+    y = np.asarray(source.y({})).reshape(len(source.index_column("sample", {})), -1)
     assert y.dtype == np.float64
     assert not np.array_equal(y, y.astype(np.float32)), "the source targets must not be float32-representable"
-    by_id = dict(zip(ids, y, strict=True))
+    by_id = dict(enumerate(y))  # `sample_indices` are the places of the rows.
     checked = 0
     for row in result.predictions.filter_predictions():
         samples = [int(sample) for sample in row["sample_indices"]]

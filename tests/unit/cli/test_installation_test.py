@@ -24,7 +24,7 @@ def test_integration_passes_only_with_predictions(monkeypatch, capsys, rows, pas
 @pytest.mark.parametrize("failure", [None, "missing", "incompatible", "broken"])
 def test_installation_checks_active_wheel_requirements_and_bindings(monkeypatch, failure):
     """Check that the wheel's active requirements control the outcome."""
-    requirements = ["nirs4all-core>=0.9,<0.10", "PyYAML>=6", 'torch>=2.1; extra == "torch"']
+    requirements = ["nirs4all-core>=0.9,<0.10", "scikit-learn>=1.5", 'torch>=2.1; extra == "torch"']
     monkeypatch.setattr(installation_test, "logger", MagicMock())
     imports = []
 
@@ -33,8 +33,8 @@ def test_installation_checks_active_wheel_requirements_and_bindings(monkeypatch,
             if failure == "missing":
                 raise PackageNotFoundError(name)
             return "0.10.0" if failure == "incompatible" else "0.9.0"
-        if name == "PyYAML":
-            return "6.0.2"
+        if name == "scikit-learn":
+            return "1.7.2"
         raise PackageNotFoundError(name)
 
     def load(name):
@@ -45,4 +45,4 @@ def test_installation_checks_active_wheel_requirements_and_bindings(monkeypatch,
     monkeypatch.setattr(installation_test, "metadata", SimpleNamespace(version=version, requires=lambda name: requirements, PackageNotFoundError=PackageNotFoundError))
     monkeypatch.setattr(installation_test, "importlib", SimpleNamespace(import_module=load))
     assert installation_test.test_installation() is (failure is None)
-    assert imports == (["yaml"] if failure == "missing" else ["nirs4all_core", "yaml"])
+    assert imports == (["sklearn"] if failure == "missing" else ["nirs4all_core", "sklearn"])

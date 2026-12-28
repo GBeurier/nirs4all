@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+- Search data keep DataFrame band names. NumPy masks and missing pandas values now reach the model as missing cells.
+- `workspace()` checks the revision of an opened workspace. `result.models` keeps models with the same name under their run IDs, adding the model name if the run ID also repeats.
+- `load_model` opens JSON records, renamed archives and saved experiment folders. `transform` refuses a second set of sample names, as `predict` does.
+- `robustness` calls fitted estimators on calibration rows before evaluation rows, including each matched recalibration.
+- `run(..., save_artifacts=False)` writes no charts. Use `plots_visible=True` to see them in a window.
+- A first run can read recipe files and text without loading a second copy of the Methods library.
+- A stack keeps a source merge when a source name contains `prediction`. DAG-ML checks empty selectors and extra residual options when reading the recipe.
+
+- Pass a pandas DataFrame as `X` for training, prediction, transformation or explanation. Its columns give the bands and its index is ignored. Give either `feature_names` or `wavelengths`.
+- Python now uses the same YAML reader as the other bindings for dataset configurations. It preserves names such as `001` and refuses repeated keys.
+
+- Datasets keep independent units, renamed datasets and named target columns in runs. A search selects rows from the complete dataset record.
+- The Python packages SHAP and LIME predict masks in batches with the group, unit and metadata of the explained sample.
+
 - Full retraining keeps folds, repetitions and scores by sample. Use `random_state` for draws. Datasets accept operands and named metadata columns. Pass `layout` and `columns` by keyword in `x` and `metadata`.
 - A search runs each recipe on each dataset. Prediction refuses a row from another run and a request that would silently skip a dataset.
 - Import charts, workspace functions and dataset construction from `nirs4all`. See the migration table for the renamed arguments and dataset methods.

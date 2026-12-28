@@ -42,6 +42,12 @@ def test_a_run_its_file_and_a_transfer_give_the_same_rows(result, tmp_path):
         nirs4all.transform(result, new, "msc")
 
 
+def test_transform_does_not_replace_the_names_of_a_dataset(result):
+    _, _, new = _data()
+    with pytest.raises(ValueError, match="not in both"):
+        nirs4all.transform(result, {"X": new, "sample_ids": list("abc")}, sample_ids=list("xyz"))
+
+
 def test_the_estimator_of_scikit_learn_has_its_steps(result):
     X, _, new = _data()
     model = NIRSPipeline.from_result(result)

@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from nirs4all_core.methods import UnsupportedRecipe
-from nirs4all_io import dataset_item, parent_of_rows
+from nirs4all_io import dataset_item, metadata_columns
 
 from nirs4all.data.inputs import array_rows, read_dataset
 
@@ -42,9 +42,9 @@ class Tuning:
         self._beside = {part: given.pop(part) for part in ("score_data", "calibration_data") if part in given}
         self.options = given
 
-    def rows_beside(self, item: Mapping[str, Any]) -> dict[str, Any]:
-        """The records of `score_data` and `calibration_data`, for a run on the dataset `item`."""
-        return {part: _record(f"tuning.{part}", rows, item["dataset"]["dataset"]) for part, rows in self._beside.items()}
+    def rows_beside(self) -> dict[str, Any]:
+        """The records of `score_data` and `calibration_data`."""
+        return {part: _record(f"tuning.{part}", rows) for part, rows in self._beside.items()}
 
     @property
     def follow(self) -> Callable[[dict[str, Any]], None] | None:
@@ -70,40 +70,36 @@ def searched_steps(steps: list[Any]) -> list[Any]:
     return [{"name": step[0], "step": step[1]} if isinstance(step, tuple) and len(step) == 2 and isinstance(step[0], str) else step for step in steps]
 
 
-def _record(place: str, data: Any, trained: Mapping[str, Any]) -> dict[str, Any]:
+def _record(place: str, data: Any) -> dict[str, Any]:
     """The rows of an option as a record, from arrays or from some rows of a dataset. The models decide the task.
     IO joins the measured targets to those of the training rows and Core checks their identity."""
     if isinstance(data, (tuple, list)):
         data = dict(zip(ROWS, data, strict=False)) if 2 <= len(data) <= len(ROWS) else {}
     if not (isinstance(data, Mapping) and ("X" in data or "selector" in data)):
         raise ValueError(f"`{place}` takes arrays, as `(X, y)` or a mapping with `X` and `y`, or `{{'dataset': ..., 'selector': ...}}`.")
-    sources, origin = None, {}
     if "dataset" in data:
         _known(data, SELECTION, place)
         dataset, selector = read_dataset(data["dataset"]), dict(data["selector"])
-        sources = dataset.declared()[0]["sources"]
         request = {key: data[key] for key in ("sample_id_column", "group_column") if data.get(key) is not None}
         if data.get("sample_ids") is not None:
             request["sample_ids"] = list(map(str, data["sample_ids"]))
         if (columns := data.get("metadata_columns")) is not None:
             request["metadata_columns"] = [columns] if isinstance(columns, str) else list(columns)
-        selected = dataset._view.ask("measured_rows", {"selector": dataset._selector(selector), **request})
-        parent = parent_of_rows(record_of(dataset), selected.get("original_ids", selected["sample_ids"]))
-        origin = {"parent": parent, "numbered_rows": selected["numbered_rows"]}
-        data = {
-            "X": dataset.x(selector, concat_source=False, include_augmented=False),
-            "y": dataset.y({**selector, "y": "raw"}, include_augmented=False),
-            **{name: selected[name] for name in ("sample_ids", "groups", "metadata") if name in selected},
-            **{name: data[name] for name in ("groups", "metadata") if data.get(name) is not None},
-        }
+        if data.get("groups") is not None:
+            request["groups"] = metadata_columns({"groups": data["groups"]})["groups"]
+        if (metadata := data.get("metadata")) is not None:
+            request["metadata"] = metadata_columns(pd.DataFrame(metadata, dtype=object))
+        return dataset._view.ask("selected_record", {"record": record_of(dataset), "selector": dataset._selector(selector), **request})
     _known(data, set(ROWS), place)
     if data.get("X") is None or data.get("y") is None:
         raise UnsupportedRecipe(f"`{place}` needs its features `X` and its target `y`: Core computes the scores itself.")
     given = {name: data.get(name) for name in ("sample_ids", "groups", "metadata")}
     if isinstance(given["metadata"], (list, tuple)):  # One mapping for each row.
         given["metadata"] = pd.DataFrame(given["metadata"], dtype=object)
-    several = isinstance(data["X"], list) and np.ndim(data["X"][0]) == 2
-    rows, matrices = array_rows(data["X"] if several else np.asarray(data["X"], dtype=float), data["y"], name="dataset", **given)
-    if sources is not None:  # The trained model checks the bands of new rows.
-        rows["sources"] = [{**source, "shape": matrix.shape} for source, matrix in zip(sources, matrices, strict=True)]
-    return {**dataset_item(rows, matrices)["dataset"], **origin}
+    x = data["X"]
+    if isinstance(x, pd.DataFrame):
+        x = x.astype(float)
+    elif isinstance(x, (list, tuple)) and x and np.ndim(x[0]) == 1:
+        x = np.asarray(x, dtype=float)
+    rows, matrices = array_rows(x, data["y"], name="dataset", **given)
+    return dataset_item(rows, matrices)["dataset"]

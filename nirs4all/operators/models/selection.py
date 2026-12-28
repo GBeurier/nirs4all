@@ -29,8 +29,6 @@ class ExplicitModelSelector(SourceModelSelector):
     """
 
     def __init__(self, model_names: Sequence[str], strict: bool = True) -> None:
-        if not model_names:
-            raise ValueError("model_names names one model or more")
         self.model_names = list(model_names)
         self.strict = strict
 
@@ -46,8 +44,6 @@ class TopKByMetricSelector(SourceModelSelector):
     """
 
     def __init__(self, k: int, metric: str = "val_score", ascending: bool | None = None, per_class: bool = False) -> None:
-        if k < 1:
-            raise ValueError(f"k is at least 1, not {k}")
         self.k = k
         self.metric = metric
         self.ascending = ascending
@@ -62,6 +58,4 @@ class DiversitySelector(SourceModelSelector):
     """
 
     def __init__(self, max_per_class: int = 1) -> None:
-        if max_per_class < 1:
-            raise ValueError(f"max_per_class is at least 1, not {max_per_class}")
         self.max_per_class = max_per_class

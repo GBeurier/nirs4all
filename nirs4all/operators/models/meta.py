@@ -103,19 +103,15 @@ class MetaModel(BaseEstimator):
         Returns:
             The steps before, the merge and the model.
         """
+        from nirs4all_core._native import stack_merge
+
         config = self.stacking_config or StackingConfig()
-        closes = before[-1] if before and isinstance(before[-1], Mapping) else {}
-        if "branch" in closes and config.branch_scope == BranchScope.CURRENT_ONLY:
-            raise ValueError("this MetaModel follows a branch and reads only its own branch; write it at the end of each branch, or give branch_scope=BranchScope.ALL_BRANCHES")
-        closes, before = (dict(closes), before[:-1]) if "prediction" in str(closes.get("merge", "")) else ({"merge": "predictions"}, before)
-        entry = self._source_entry(config)
-        if closes["merge"] in ("predictions", {"predictions": "all"}):
-            closes["merge"] = {"predictions": [entry]}
-        elif entry != {"select": {"previous": {}}}:
-            raise ValueError("this merge already chooses the models; leave source_models, selector, use_proba and allow_meta_sources out of the MetaModel")
-        if config.test_aggregation is not None:
-            read = closes["merge"] if isinstance(closes["merge"], Mapping) else {"predictions": "all"}
-            closes["merge"] = {**read, "test_aggregation": config.test_aggregation.value}
+        last = before[-1] if before and isinstance(before[-1], Mapping) else {}
+        reuse, merge = stack_merge(last.get("merge"), "branch" in last, config.branch_scope == BranchScope.ALL_BRANCHES,
+                                   self._source_entry(config), config.test_aggregation)
+        closes = {**last, "merge": merge} if reuse else {"merge": merge}
+        if reuse:
+            before = before[:-1]
         model = Ridge() if self.model is None else self.model
         return [*before, closes, {"name": self.name or f"MetaModel_{type(model).__name__}", **step, "model": model}]
 

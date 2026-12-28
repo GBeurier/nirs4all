@@ -16,6 +16,8 @@ from nirs4all.api.run import RunOptions
 from nirs4all.data.dataset import SpectroDataset
 
 ROOT = Path(os.environ.get("NIRS4ALL_CONFORMANCE", Path(__file__).resolve().parents[3] / "nirs4all-core/conformance"))
+if not (ROOT / "api.yaml").is_file():
+    pytest.skip(f"no table of the functions in {ROOT}; NIRS4ALL_CONFORMANCE names nirs4all-core/conformance", allow_module_level=True)
 API = json.loads((ROOT / "api.yaml").read_text())["functions"]
 LOCAL = {
     "ExplainResult", "NativeMultimodal", "PredictResult", "PredictionInterval", "Predictions", "RunResult", "Session",

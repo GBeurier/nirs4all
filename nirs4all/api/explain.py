@@ -142,8 +142,6 @@ def explain(
     kind = "lime" if engine == "lime" else method
     if kind in ("lime", "occlusion") and {"waterfall", "force"} & set(figures):
         raise ValueError(f"The values of {kind} do not add up to the prediction, so they have no `waterfall` and no `force` figure.")
-    if isinstance(model, (str, Path)) and not Path(model).exists():
-        raise FileNotFoundError(f"There is no model file `{model}`.")
     fitted = core_model(model)
     if not isinstance(fitted, NativePipeline):
         raise ValueError("`explain` reads a model that `nirs4all.run` fitted: its result, `result.best`, or the `.n4a` file of `result.export` of nirs4all 1.11 or later.")

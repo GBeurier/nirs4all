@@ -49,6 +49,11 @@ The dataset operations take their dataset as the receiver. For example, `data.ro
 | `partition="test"` in calibration or robustness | `selector={"partition": "test"}`. As in `rows`, use `{"sample": ["a", "b"]}` for names or `{"site": "north"}` for metadata. |
 | `seed=7` in `explain`, `generate`, `expand_recipe`, `generate_variants` or `robustness` | `random_state=7`, as in `run` and `retrain`. Keep `_seed_`, `finetune_params.seed` and `tuning.seed` inside recipes. |
 
+A pandas DataFrame passed as `X` gives the same bands during training and replay. Numeric column labels are wavelengths in nm.
+Other labels are feature names. Give `sample_ids` to name rows. The DataFrame index is ignored.
+To replace the column labels, pass either `wavelengths` or `feature_names`. Giving both raises an error.
+For sample IDs at or above 2⁵³, use integers or text so that no digits are lost.
+
 `dataset` accepts step inputs in `operands`. Pass a data frame or a mapping of column names to values to `metadata` or `add_metadata`.
 Full retraining uses the folds, repeated scans and aggregation declared by the new data. With `aggregate`, read the scores by sample as after `run`.
 
@@ -537,6 +542,7 @@ nirs4all.robustness_rows(report).to_csv("report.csv", index=False)
 | 1.10 | 1.11 |
 | --- | --- |
 | `prediction.robustness(y_true=y, X=X, predictor_bundle="model.n4a", metadata=...)` | `robustness("model.n4a", {"X": X, "y": y, "metadata": ...})` |
+| A predictor whose answer depends on earlier calls | With calibration data, `robustness` predicts the calibration rows first. A predictor returning its call count gives 2 on the reference rows and 4 on the first change with `matched_recalibration`, or 3 with `clean_frozen`. |
 | `robustness(prediction, y_true=y, predictor=model, X=X)` | `robustness(model, (X, y))` |
 | `RobustnessScenarioSpec(kind="spectral_scale", severity=0.03)` | `{"kind": "spectral_scale", "severity": 0.03}` |
 | `seed=7` | `random_state=7` for all scenarios or `"random_state": 7` in one scenario |
@@ -706,6 +712,8 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 
 | 1.10 | 1.11 |
 | --- | --- |
+| In a YAML dataset file, `name: 001` became `1` and the last value of a repeated key won | `name: 001` stays `001`. IO refuses a key written twice |
+| In a YAML dataset file, `repetition: no` or `off` meant false | It names the column `no`. Write `false` |
 | A relative path in a JSON or YAML file started at the folder where Python runs | It starts at the folder of the JSON or YAML file |
 | The first array of an `.npz` or `.mat` file that holds several | Name it with `key` or `variable` |
 | `key` or `variable` at the root of a configuration had no effect | It names the array of the spectra. The targets have `train_y_params: {key: protein}`, or a file with one array |
@@ -851,16 +859,31 @@ Three changes can select other parameters. Tune again in each case.
 - **After an `n4m` step** such as SNV, the search now uses the transformed spectra, not the raw ones. With SNV and five
   values of `alpha` for `Ridge` on the data above, the error went from 8.78 to 4.26.
 
+### Repeated scans in a dataset of arrays
+
+With six leaves scanned twice in the same order, `KFold(2)` and one nearest neighbour can give an RMSECV of 0.
+Each validation scan has a twin in training. In 1.11, give `nirs4all.dataset` the column of independent samples
+with `metadata={"leaf": leaf}, independent_unit_ids="leaf"`. For `leaf = np.arange(12) % 6`,
+`X = np.c_[leaf, leaf**2] + .25` and `y = leaf + .25`, the scans of each leaf stay together and RMSECV is 2.16.
+
 ### Less common cases
 
 Each number is the RMSE of an example, unless the row says something else. If a row describes your work, train again.
 
 | Your recipe or data | 1.10 | 1.11 | Why |
 | --- | --- | --- | --- |
+| A constant prediction of zero for eleven targets of 0.25 and one masked value of 100.25 | 28.94 | 0.25 | A NumPy mask excludes the missing target from RMSECV |
+| `Ridge` with `KFold(2)` and one masked feature value of 100 in twelve spectra | 18.77 | the run stops | Ridge sees the missing value. Fill it in or use a model that accepts missing values |
+| `GroupKFold(2)` with six pairs of spectra and two masked group labels in the array mapping | the run stops | 0.970 | The folds keep the two rows without a group together. The mask hides the original labels |
+| A search with one value of `Ridge.alpha` and the two bands reversed in the `score_data` DataFrame | 1e308 | 0.795 | The search now reads the bands by name. The old trial returned its failure value |
 | Targets read as text, for example with a cell `<LOD` | 11.8 | 32.2 | The model learned the rank of the text. The cell is now a missing target, with a warning |
 | A test file with the same bands in another order | 4.33 | 1.14 | Bands were matched by position, not by name |
+| `dataset.x_rows([2])` with metadata `sample_id` from 11 down to 0 and first band from 0.25 to 11.25 | 2.25 | 9.25 | Sample 2 is the tenth row. Declared folds use the same ids |
+| `dataset.x({"y": "A"})` with six A and six B in metadata | 12 rows | 6 rows | The option for raw targets belongs to `dataset.y()` |
+| `add_targets` with columns `b, a` and values 100.25, 0.25 after a table with columns `a, b` | 100.25 for a | 0.25 for a | Named targets follow the first table, including in separate test and search data |
+| `dataset.y({})` with 13 targets for 12 rows | 12 values | the call stops | The extra value was lost |
 | `dataset.x({"site": "A"})`, a selector on a metadata column | all the rows | the rows of site A | The selector was ignored |
-| `dataset.x({"sample": [id of a copy]})` after `augment_samples` | the spectrum of the origin | the spectrum of the copy | The copy was read as its origin |
+| `dataset.x({"sample": [12]})` after adding a copy with values `[31, 30]` to twelve rows | no rows | `[31, 30]` | A selector can name the copy itself. Selecting the original still includes its copies |
 | An empty text among classes | a class | a missing target | |
 | `sources` or `variations` with `train_x` in one entry and `test_x` in another one | paired by position | the run stops | The model was tested on another sensor. Give each entry its files in both partitions |
 | `header_unit: none`, for a file without a row of names | 39 rows | 40 rows | The first sample was read as names |
@@ -890,6 +913,12 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | Classes predicted by a network | 0, 1, 2 | your labels | Remove your own conversion |
 | `val_x` in the data, without a splitter | ignored | chooses the model | The test rows chose before. They now only measure |
 | `nirs4all.calibrate` on whole-number targets | half width 24.7 | 1.13 | Ranks again. Calibrate again |
+| A classifier with a fitted cut at 11 in `y_processing`, tested on 10 and 12 | `robustness` measured errors on the supplied arrays | accuracy 1 for predictions 0 and 1 | The run and its archive both cut the measurements before scoring |
+| The same classifier in `calibrate` | regression intervals on supplied arrays | class sets from the probabilities | The score for 10 uses the probability of class 0 |
+| A classifier trained only on 1, predicting four ones for 0, 1, 1, 1 | no classification score in `robustness` | specificity 0 in the pooled validation and robustness reports | The one negative was missed |
+| Pooled log loss for the same four rows | the model has no probability column for 0 | 9.01091 | The pool gives class 0 probability zero, then clips it as scikit-learn does |
+| SHAP for a model that multiplies the first band by the group, with band value 1 and background mean 13/6 | the model received no group | −8.17 for group 7 | Each mask uses the group of the sample. Without the group the effect is −1.17 |
+| LIME for the same sample | the model received no group | the local fit gives about 7 | Without the group it gives about 1 |
 | `explain` with a sampled method, without `seed` | seed 0 | seed 91 | One default seed in every language. Write `random_state=0` for the old one |
 | `explain` with `group_ranges` | your ranges first, then one group for each stretch of other columns | the order of the columns, and one group for each other column | Read `result.feature_names`, or `source` in the `groups` of the record |
 | `explain` for classes such as 10, 20, 40 | class number | probability | A class number is not a quantity. Explain again |
