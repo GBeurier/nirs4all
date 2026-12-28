@@ -167,14 +167,25 @@ async function observe(plan, recipe, work) {
     try { return { fit: { dataset: exact((await n4a.dataset(plan.data, undefined, plan.recipe)).record), warnings } }; } finally { console.warn = say; }
   }
   if (route === 'native-robustness') {
-    const model = await n4a.run(recipe.pipeline, read(plan.data), { save_artifacts: false, save_charts: false });
+    let calls = 0;
+    const model = asks('callback') ? (x, { sample_ids }) => {
+      const values = Array(x.length).fill(++calls);
+      return asks('reversed') ? { values, sample_ids: sample_ids.reverse() } : values;
+    } : await n4a.run(recipe.pipeline, read(plan.data), { save_artifacts: false, save_charts: false });
     const calibration = plan.calibration ? { data: read(plan.calibration), coverages: recipe.coverages } : undefined;
     return { fit: owner(await n4a.robustness(model, read(plan.query_record), encode(recipe.scenarios),
-      { mode: recipe.mode, slice_by: recipe.slice_by, calibration })) };
+      { mode: recipe.mode, slice_by: recipe.slice_by, calibration, random_state: recipe.random_state })) };
   }
   if (route === 'conformal-rows') {
     const { calibration: rows, query } = json(plan.data), names = ({ unit_ids: unit_ids, origin_ids: origin_ids, groups }) => ({ unit_ids, origin_ids, groups });
     const calibration = await n4a.calibrate_predictions(rows.truth, rows.predictions, rows.sample_ids, { ...names(rows), augmented: rows.augmented, ...JSON.parse(encode(recipe)) });
+    if (asks('conformal_metrics')) {
+      const { unit_ids, groups, sample_ids } = query;
+      const found = await n4a.predict_calibrated(calibration, query.predictions, { sample_ids, unit_ids, groups });
+      const metrics = await n4a.conformal_metrics(found, query.truth);
+      const open = found.intervals.flatMap(({ lower, upper }) => lower.filter((v, i) => v === -Infinity && upper[i] === Infinity));
+      return { fit: owner(calibration), replay: { unit_coverage: metrics.map(m => m.unit_coverage), unbounded: open.length } };
+    }
     return { fit: owner(calibration), replay: owner(await n4a.apply_calibration(calibration, query.predictions, query.sample_ids, { ...names(query), y_true: query.truth })) };
   }
   if (route === 'native-conformal') return conformal(plan, recipe, work, asks);

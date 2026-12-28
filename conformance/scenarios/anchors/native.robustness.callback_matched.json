@@ -1,0 +1,7 @@
+{
+  "/reference/point_predictions/0/0": 2,
+  "/scenarios/0/point_predictions/0/0": 4,
+  "/scenarios/1/point_predictions/0/0": 6,
+  "/scenarios/0/scenario/random_state": 7,
+  "/scenarios/1/scenario/random_state": 8
+}

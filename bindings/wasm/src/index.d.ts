@@ -110,7 +110,7 @@ export interface CalibrationOptions {
   training_unit_ids?: Names; training_ids?: Names;
 }
 export interface PredictionRows { sample_ids: string[]; numbered_rows: boolean; metadata: Metadata; groups: (number | string | null)[] | null }
-type ModelOutput = Numbers | Matrix | Omit<Points, 'sample_ids'>;
+type ModelOutput = Numbers | Matrix | (Omit<Points, 'sample_ids'> & { sample_ids?: Names });
 type Predictor = (x: number[][], rows: PredictionRows) => ModelOutput | Promise<ModelOutput>;
 type AuditModel = ModelSource | Predictor | { predict: Predictor };
 export interface RowNames { unit_ids?: Names; groups?: Metadata; origin_ids?: Names }

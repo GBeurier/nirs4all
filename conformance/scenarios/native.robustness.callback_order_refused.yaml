@@ -1,0 +1,17 @@
+schema: nirs4all.test-scenario.v0
+id: native.robustness.callback_order_refused
+title: A predictor names the rows in reverse order
+families: [T15]
+origin:
+  kind: definition
+  ref: "A predictor must return the rows Core requested in the same order."
+route: native-robustness
+data: data/robustness.new.json
+query_record: data/robustness.new.json
+operations: [callback, reversed, robustness]
+recipe:
+  scenarios: []
+  mode: clean_frozen
+  slice_by: []
+expect:
+  outcome: {refused: "another order than the rows"}

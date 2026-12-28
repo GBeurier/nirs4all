@@ -1061,6 +1061,11 @@ fn check_conformal(fit: &Value, anchor: &Value, scenario: &Value, scenario_path:
 /// the data file: one score for each unit, the rank of each group, then the cells or the
 /// class sets of the new rows and the share of new units that are covered.
 fn check_conformal_rows(observation: &Value, recipe: &Value, data: &Value, spec: &Value, checks: &mut Checks) {
+    if let Some(want) = spec.get("metrics") {
+        let found = &observation["replay"];
+        push(checks, "conformal_rows.metrics", close(found, want, 0.0), format!("expected {want}, got {found}"));
+        return;
+    }
     let classes = strings(&recipe["classes"]);
     let policies = strings(&recipe["group_by"]);
     let units = |rows: &Value| strings(if recipe["unit"].is_string() { &rows["unit_ids"] } else { &rows["sample_ids"] });

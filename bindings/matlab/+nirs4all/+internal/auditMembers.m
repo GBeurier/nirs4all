@@ -6,7 +6,7 @@ if isstruct(calibration) && isfield(calibration, 'data')
     if isfield(rest, 'selector'), selector = nirs4all.internal.toJSON(rest.selector); rest = rmfield(rest, 'selector'); end
     given = [fieldnames(rest) struct2cell(rest)].';
     data = nirs4all.internal.asDataset(calibration.data);
-    plan = nirs4all.internal.object('dataset', data.record, 'repetition', data.beside.repetition, 'selector', selector, 'options', nirs4all.internal.calibrationOptions(given{:}));
+    plan = nirs4all.internal.object('dataset', data.record, 'repetition', data.beside.repetition, 'selector', selector, 'options', nirs4all.internal.calibrationOptions(struct('classes', {{}}), given));
 elseif ~isempty(calibration)
     calibrated = nirs4all.internal.untouched(calibration);
 end
