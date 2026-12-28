@@ -1471,6 +1471,13 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
         }
         return;
     }
+    if scenario["route"] == "dataset-records" {
+        for name in scenario["recipe"]["cases"].as_object().unwrap().keys() {
+            let record = &observation["fit"][name];
+            push(checks, &format!("dataset.{name}"), record["schema"] == "nirs4all.dataset.v1", record["schema"].to_string());
+        }
+        return;
+    }
     // The only route whose data is a file of a user.
     if scenario["route"] == "dataset" {
         let file = relative(scenario_path, &scenario["data"]).unwrap_or_default();
@@ -1565,7 +1572,7 @@ fn projection(scenario: &Value, observation: &Value) -> Map<String, Value> {
                 out.insert(field.into(), data[field].clone());
             }
         }
-        Some("fold-cv") | Some("host") | Some("conformal-rows") | Some("native-robustness") => {
+        Some("dataset-records") | Some("fold-cv") | Some("host") | Some("conformal-rows") | Some("native-robustness") => {
             out.insert("fit".into(), observation["fit"].clone());
             out.insert("replay".into(), observation["replay"].clone());
         }

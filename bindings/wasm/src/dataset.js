@@ -59,6 +59,9 @@ export const columns = (metadata) => Object.fromEntries(Object.entries(metadata)
 function targets(y, { task_type, target_names }) {
   if (y === undefined || y === null) return { task_type };
   const named = !isTable(y), rows = isBlock(y) ? matrix(y, 'y') : y;
+  if (!named && rows.some((row) => isList(row) !== isList(rows[0]) || isList(row) && row.length !== rows[0].length)) {
+    throw new TypeError('Every row of y needs the same number of columns');
+  }
   const lists = named ? Object.values(y) : isList(rows[0]) ? Array.from(rows[0], (_, column) => Array.from(rows, (row) => row[column])) : [rows];
   const given = lists.map(cells), classes = given.flat().some((value) => typeof value === 'string' || typeof value === 'boolean');
   return {
@@ -262,7 +265,10 @@ export const add_metadata = (data, metadata) => change(data, 'add_metadata', { c
 export const add_metadata_column = (data, column, values) => change(data, 'add_metadata_column', { column, values: cells(values) });
 export const update_metadata = (data, column, values, selector, include_augmented = true) =>
   change(data, 'update_metadata', { column, values: cells(values), ...selection(selector, include_augmented) });
-export const add_targets = (data, values) => change(data, 'add_targets', { columns: targets(values, {}).targets });
+export const add_targets = (data, values) => {
+  const { targets: columns, target_names } = targets(values, {});
+  return change(data, 'add_targets', { columns, target_names });
+};
 export const add_samples = (data, X, indexes = {}, bands = {}) =>
   change(data, 'add_samples', { ...indexes, sample: indexes.sample && namesOf(indexes.sample, 'sample') }, sourcesOf(X, bands));
 export const augment_samples = (data, X, augmentation, selector, count = 1) =>

@@ -9,6 +9,8 @@ mod charts;
 mod columns;
 #[path = "dsl_copied_rows_tests.rs"]
 mod copied_rows;
+#[path = "dsl_declaration_tests.rs"]
+mod declarations;
 #[path = "dsl_fold_words_tests.rs"]
 mod fold_words;
 #[path = "dsl_host_tests.rs"]

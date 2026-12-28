@@ -142,6 +142,20 @@ async function observe(plan, recipe, work) {
     return { fit: await portable(given, exact(read(plan.data))) };
   }
   if (route === 'columns') return { fit: owner(await n4a.pipeline_columns(recipe.pipeline, JSON.parse(encode(recipe.columns)))) };
+  if (route === 'dataset-records') {
+    const fit = {}, { x, y, cases, append } = plan.recipe;
+    for (const [name, entry] of Object.entries(cases)) {
+      let data = await n4a.dataset(x, y, entry.options);
+      if (entry.metadata) data = await n4a.add_metadata(data, entry.metadata);
+      if (entry.declare) data = await n4a.declare(data, entry.declare);
+      if (entry.append) {
+        data = await n4a.add_samples(data, append.x, { partition: 'test' }, { feature_names: append.feature_names });
+        data = await n4a.add_targets(data, { b: append.b, a: append.a });
+      }
+      fit[name] = exact(data.record);
+    }
+    return { fit };
+  }
   if (route === 'dataset') { // A file of a user: the recipe holds the options.
     const warnings = [], say = console.warn;
     console.warn = (message) => warnings.push(message);

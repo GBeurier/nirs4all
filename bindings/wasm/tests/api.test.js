@@ -54,3 +54,9 @@ test('packed arguments and their defaults follow the Core table', () => {
     }
   }
 });
+
+test('a target matrix needs the same columns in each row', async () => {
+  for (const y of [[[1], [2, 100]], [[1, 100], [2]]]) {
+    await assert.rejects(sdk.dataset([[1], [2]], y), /columns/);
+  }
+});
