@@ -8,11 +8,8 @@ import warnings
 from collections.abc import Callable, Mapping
 from enum import Enum
 from importlib import import_module
-from numbers import Integral, Real
 from typing import Any
 
-#: The keys that hold steps. The other lists hold operators of one step, as `concat_transform`.
-_STEP_LISTS = ("dsl", "pipeline", "steps", "branch", "_or_", "_chain_")
 #: The keys whose operators transform the spectra.
 _TRANSFORMS = ("preprocessing", "processing", "transform", "feature_augmentation", "concat_transform")
 
@@ -28,23 +25,22 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
     An operator with a method `recipe_steps` stands for several steps, and writes them itself.
     """
     if isinstance(value, Mapping):
-        # Each choice of a generator is a list of steps.
-        value = {key: [[item] if _writer(item) else item for item in _of_one_kind(items)] if key in ("_or_", "_chain_") and isinstance(items, list) else items for key, items in value.items()}
         written = {}
         for key, item in value.items():
             if key == "renderer" and callable(item):
                 written[key] = reference(item, role="chart_renderer")
-            elif key in ("branch", "steps") and isinstance(item, Mapping):  # The steps of each name.
-                written[key] = {name: _named(steps, reference, _steps) if name == "steps" else write_recipe(steps, reference, _steps=_steps) for name, steps in item.items()}
-            else:
-                item = _search(item) if key in ("finetune_params", "tuning") else item
-                written[key] = write_recipe(item, reference, _steps=_steps and key in _STEP_LISTS, _transforms=key in _TRANSFORMS)
+                continue
+            if key in ("_or_", "_chain_") and isinstance(item, list):
+                item = [[op] if _writer(op) else op for op in _of_one_kind(item)]
+            if key in ("finetune_params", "tuning") and isinstance(item, Mapping):
+                item = {name: _as_written(v) if name in ("model_params", "space", "train_params") else v for name, v in item.items()}
+            written[key] = write_recipe(item, reference, _steps=_steps, _transforms=key in _TRANSFORMS)
         return written
     if isinstance(value, (list, tuple)):
-        steps = _expanded(value) if _steps else value
         if _steps:
-            _warn_of_two_models(steps)
-        return [write_recipe(step, reference, _steps=_steps, _transforms=_transforms) for step in steps]
+            value = _expanded(value)
+            _warn_of_two_models(value)
+        return [write_recipe(step, reference, _steps=_steps, _transforms=_transforms) for step in value]
     if isinstance(value, str) and value.startswith("n4m.") and value.count(".") > 1:  # Core knows the short names, such as `n4m.PLS`.
         return n4m_reference(_imported(value))
     if hasattr(value, "tolist"):
@@ -62,13 +58,6 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
     return reference(value, role="transformer") if _transforms and _is_both(value) else reference(value)
 
 
-def _named(steps: Any, reference: Callable[..., Any], expand: bool) -> Any:
-    """The steps of a branch, or those of each of its sources or groups."""
-    if not isinstance(steps, Mapping):
-        return write_recipe(steps, reference, _steps=expand)
-    return {name: write_recipe(item, reference, _steps=expand) for name, item in steps.items()}
-
-
 def _of_one_kind(choices: list[Any]) -> list[Any]:
     """The choices of one step. Beside a transformer, a model that also transforms, such as `RFE`, is a transformer."""
     if not any(hasattr(choice, "transform") and not hasattr(choice, "predict") for choice in choices):
@@ -83,10 +72,14 @@ def _is_both(operator: Any) -> bool:
 def _warn_of_two_models(steps: list[Any]) -> None:
     """Say that `RFE()` or `KMeans()` before a model is a second model, and not a step of the first one."""
     for index, step in enumerate(steps):
+        if not _is_model(step):
+            continue
         last = step.steps[-1][1] if type(step).__name__ == "Pipeline" and hasattr(step, "steps") else step
         kinds = {base.__name__ for base in type(last).__mro__}
+        if not kinds & {"ClusterMixin", "SelectorMixin"}:
+            continue
         later = [other for item in steps[index + 1:] for other in (item["_or_"] if isinstance(item, Mapping) and isinstance(item.get("_or_"), list) else [item])]
-        if _is_model(step) and kinds & {"ClusterMixin", "SelectorMixin"} and any("model" in other if isinstance(other, Mapping) else hasattr(other, "predict") for other in later):
+        if any("model" in other if isinstance(other, Mapping) else hasattr(other, "predict") for other in later):
             name = type(step).__name__
             warnings.warn(
                 f"{name} has `predict`, so it runs as a model of its own. The next model gets the data without this step. To prepare the "
@@ -102,18 +95,18 @@ def _writer(step: Any) -> Any:
     return operator if hasattr(operator, "recipe_steps") and not isinstance(operator, type) else None
 
 
-def _expanded(value: Any) -> list[Any]:
+def _expanded(value: Any, before: list[Any] | None = None) -> list[Any]:
     """The steps, each operator that stands for several steps replaced by them."""
-    steps: list[Any] = []
+    steps = list(before or ())
     for step in value:
         choices = _written_choices(step)
-        steps = _with_step(steps, step) if choices is None else _with_choices(steps, *choices)
+        if choices is not None:
+            steps = _with_choices(steps, *choices)
+        elif (operator := _writer(step)) is not None:
+            steps = operator.recipe_steps(steps, step if isinstance(step, Mapping) else {})
+        else:
+            steps.append(step)
     return steps
-
-
-def _with_step(steps: list[Any], step: Any) -> list[Any]:
-    operator = _writer(step)
-    return [*steps, step] if operator is None else operator.recipe_steps(steps, step if isinstance(step, Mapping) else {})
 
 
 def _written_choices(step: Any) -> tuple[Mapping[str, Any], list[Any]] | None:
@@ -129,11 +122,13 @@ def _written_choices(step: Any) -> tuple[Mapping[str, Any], list[Any]] | None:
 
 def _with_choices(steps: list[Any], generator: Mapping[str, Any], choices: list[Any]) -> list[Any]:
     """The steps, then one choice between what each of these steps stands for. A merge of predictions goes with the model that reads it."""
-    written = [[*steps, *choice] if isinstance(choice, list) else _with_step(steps, choice) for choice in choices]
+    written = [[*steps, *choice] if isinstance(choice, list) else _expanded([choice], steps) for choice in choices]
     shared = 0
     while shared < len(steps) and all(len(one) > shared and one[shared] is steps[shared] for one in written):
         shared += 1
-    if shared and isinstance(steps[shared - 1], Mapping) and "prediction" in str(steps[shared - 1].get("merge", "")):
+    from ._native import reads_predictions
+
+    if shared and isinstance(steps[shared - 1], Mapping) and reads_predictions(steps[shared - 1].get("merge")):
         shared -= 1
     return [*steps[:shared], {**generator, "_or_": [one[shared:] for one in written]}]
 
@@ -156,29 +151,6 @@ def n4m_reference(value: Any) -> Any:
     return {"class": f"n4m:{method}", "params": params} if params else f"n4m:{method}"
 
 
-def _search(options: Any) -> Any:
-    """The options of a search, with its ranges written as objects."""
-    if not isinstance(options, Mapping):
-        return options
-    read = {"model_params": _space, "space": _space, "train_params": _settings}
-    return {key: read[key](item) if key in read else item for key, item in options.items()}
-
-
-#: The keys of a dictionary that describes the values of one parameter. Another one holds parameters.
-_VALUES = {"type", "min", "low", "choices", "values", "options"}
-
-
-def _space(params: Any) -> Any:
-    return {name: _ranges(item) for name, item in params.items()} if isinstance(params, Mapping) else params
-
-
-def _settings(params: Any) -> Any:
-    """The training parameters of the trials. A dictionary reaches the model as written, and it is no search space."""
-    if not isinstance(params, Mapping):
-        return params
-    return {name: _as_written(item) if isinstance(item, Mapping) and not _VALUES & item.keys() else _ranges(item) for name, item in params.items()}
-
-
 def _as_written(value: Any) -> Any:
     if isinstance(value, Mapping) and all(isinstance(key, str) for key in value):
         return {key: _as_written(item) for key, item in value.items()}
@@ -187,19 +159,6 @@ def _as_written(value: Any) -> Any:
     if isinstance(value, tuple):
         return {"tuple": [_as_written(item) for item in value]}
     return [_as_written(item) for item in value] if isinstance(value, list) else value
-
-
-def _ranges(values: Any) -> Any:
-    """The values of one parameter. A tuple of two numbers is a range, and JSON has lists only. A dictionary with other keys than names is one value."""
-    if isinstance(values, Mapping) and not all(isinstance(key, str) for key in values):
-        return {"dict": [[key, item] for key, item in values.items()]}
-    if isinstance(values, Mapping) and _VALUES & values.keys():  # Its choices are values, and only the length of a tuple can be a range.
-        return {key: _ranges(item) if key == "length" else item for key, item in values.items()}
-    if isinstance(values, Mapping):
-        return _space(values)
-    if isinstance(values, tuple) and len(values) == 2 and all(isinstance(item, Real) and not isinstance(item, bool) for item in values):
-        return {"type": "int" if all(isinstance(item, Integral) for item in values) else "float", "low": values[0], "high": values[1]}
-    return values
 
 
 def enum_text(value: Enum) -> dict[str, str]:

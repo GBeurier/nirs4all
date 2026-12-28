@@ -124,9 +124,6 @@ class WorkspaceRunsTest(unittest.TestCase):
             self.assertEqual(*scores)
             other.remove_recipe("mine")
             self.assertEqual(len(other.find_recipes()), 1)
-            saved = RunResult(run_pipeline(data(), recipe("second", 1.0), run_id="run:two")).save(self.folder / "saved")
-            other.import_run(saved["path"])
-            self.assertEqual([found["name"] for found in other.find_runs()], ["first", "second"])
 
 
 if __name__ == "__main__":

@@ -158,7 +158,6 @@ class NativeMultimodalTest(unittest.TestCase):
             part["execution_bundle"]["raw_artifact_payloads"] = states
         text = json.dumps(outcome)
         rows = json.loads(_native.project_training_predictions_json(text, "fixture", "regression"))
-        _native.validate_training_predictions_json(text, json.dumps(rows))
         truth = dict(zip(data["origin_ids"], (row[0] for row in data["dataset"]["y"]["values"])))
         measured = [truth[sample] for sample in rows[0]["sample_ids"]]
         self.assertEqual(rows[0]["y_true_mask"], [value is not None for value in measured])

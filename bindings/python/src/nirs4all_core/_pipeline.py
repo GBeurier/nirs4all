@@ -43,8 +43,7 @@ def load_pipeline_definition(source: str | Path | dict[str, Any] | list[Any]) ->
     if isinstance(source, (dict, list)):
         text = json.dumps(source, allow_nan=False)
     else:
-        path = source if isinstance(source, Path) else _path_like_source(source)
-        source_text = text = path.read_bytes().decode("utf-8") if path else source
+        source_text = text = recipe_text(source)
     original, data = json.loads(_native.pipeline_document(text))
     return PipelineDefinition(
         name=str(data.get("name") or "pipeline"),
@@ -62,6 +61,12 @@ def portable_class_names(definition: PipelineDefinition | dict[str, Any] | list[
 
     value = definition.pipeline if isinstance(definition, PipelineDefinition) else definition
     return _native.portable_class_names(json.dumps(value, allow_nan=False))
+
+
+def recipe_text(source: str | Path) -> str:
+    """The text that the user gives directly or in a file."""
+    path = source if isinstance(source, Path) else _path_like_source(source)
+    return path.read_bytes().decode("utf-8") if path else source
 
 
 def _path_like_source(source: str) -> Path | None:

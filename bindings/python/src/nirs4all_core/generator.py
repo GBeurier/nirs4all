@@ -23,7 +23,6 @@ __all__ = [
     "expand_spec_iter",
     "expand_spec_with_choices",
     "recipe_keywords",
-    "recipe_warnings",
     "resolve_presets",
 ]
 
@@ -120,13 +119,6 @@ def resolve_presets(node: Any, presets: Mapping[str, Any]) -> Any:
     projection = _Projection()
     template, definitions = projection.encode(node), projection.encode(presets)
     return projection.restore(json.loads(resolve_presets_json(_json(template), _json(definitions))))
-
-
-def recipe_warnings(node: Any) -> list[str]:
-    """Name the members of ``_mutex_``, ``_requires_`` and ``_exclude_`` that match no choice. ``node`` holds JSON values."""
-    from ._native import recipe_warnings as native
-
-    return native(_json(node))
 
 
 def recipe_keywords() -> list[dict[str, str]]:

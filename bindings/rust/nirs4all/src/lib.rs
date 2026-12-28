@@ -13,7 +13,8 @@ use methods_raw::{transform_portable_preprocessing, MethodsLibrary, PlsFitInput}
 mod archive_codec;
 pub mod archive_command;
 mod archive_storage;
-mod capability_profiles_data;
+mod capabilities;
+pub use capabilities::{capability_manifest, execution_profiles, RUNTIME_SURFACES};
 pub mod charts;
 mod clock;
 pub mod conformal;
@@ -143,10 +144,11 @@ pub use formats_io::{
     LoadedSpectrumDataset,
 };
 pub use n4m_roles::{
-    n4m_role_capabilities, resolve_n4m_role, CalibrationRetention, ClassLabel, ComponentScores,
-    IntegerRowValues, N4mRolePipeline, OrderedDraws, RolePredictions, RoleTarget, RowInputs,
-    RowValues, Spectra, SpectraFitInputs, SpectralAxisBasis, SpectralAxisStep, TargetDomain,
-    TransformedSpectra, N4M_TRAINED_PIPELINE_SCHEMA,
+    manifest_role_capabilities, n4m_role_capabilities, resolve_n4m_role, role_inputs, role_steps,
+    CalibrationRetention, ClassLabel, ComponentScores, IntegerRowValues, N4mRolePipeline,
+    OrderedDraws, RoleEnvelope, RolePredictions, RoleTarget, RowInputs, RowValues, Spectra,
+    SpectraFitInputs, SpectralAxisBasis, SpectralAxisStep, TargetDomain, TransformedSpectra,
+    N4M_TRAINED_PIPELINE_SCHEMA,
 };
 pub use native_methods_replay::{
     inspect_methods_archive_v2_predictors, methods_runtime_attestation,
@@ -202,24 +204,6 @@ pub const UPSTREAMS: &[Upstream] = &[
         role: "Portable C ABI PLS/NIRS numerical engine",
     },
 ];
-
-pub const RUNTIME_SURFACES: &[&str] = &["python", "javascript_wasm", "rust", "matlab_octave"];
-
-/// Versioned native execution profiles and the external R federation record,
-/// parsed from the data generated from `compat/capabilities.toml`.
-pub fn execution_profiles() -> Value {
-    serde_json::from_str(capability_profiles_data::EXECUTION_PROFILES_JSON)
-        .expect("generated execution profiles are valid JSON")
-}
-
-pub fn capability_manifest() -> Value {
-    serde_json::json!({
-        "schema": "nirs4all-core.capabilities.v1",
-        "aggregate": "nirs4all-core",
-        "runtime_surfaces": RUNTIME_SURFACES,
-        "execution_profiles": execution_profiles(),
-    })
-}
 
 pub fn upstream(key: &str) -> Option<&'static Upstream> {
     UPSTREAMS.iter().find(|item| item.key == key)
@@ -804,14 +788,6 @@ mod tests {
         assert_eq!(registry.len(), 2);
     }
 
-    fn generated_profiles_fixture() -> Value {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../tests/parity/expected/capability_profiles.json");
-        let text = std::fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("generated profile fixture {path:?}: {error}"));
-        serde_json::from_str(&text).expect("fixture is valid JSON")
-    }
-
     fn profile<'a>(profiles: &'a Value, id: &str) -> &'a Value {
         profiles["profiles"]
             .as_array()
@@ -884,9 +860,8 @@ mod tests {
     }
 
     #[test]
-    fn execution_profiles_equal_the_generated_owner_fixture() {
+    fn execution_profiles_match_the_manifest() {
         let profiles = execution_profiles();
-        assert_eq!(profiles, generated_profiles_fixture());
         assert_eq!(profiles["schema"], "nirs4all-core.execution-profiles.v1");
         assert_eq!(profiles["version"], 1);
         assert_eq!(profiles["runtime_surfaces"], serde_json::json!(SURFACES));
@@ -917,12 +892,13 @@ mod tests {
 
     #[test]
     fn execution_profiles_are_independent_copies() {
+        let original = execution_profiles();
         let mut first = execution_profiles();
         first["profiles"][0]["operations"]["fit"]["rust"]["status"] =
             Value::String("unsupported".into());
         first["profiles"][1]["content_types"][0]["schema"] = Value::String("mutated".into());
         first.as_object_mut().unwrap().remove("external_federation");
-        assert_eq!(execution_profiles(), generated_profiles_fixture());
+        assert_eq!(execution_profiles(), original);
     }
 
     #[test]

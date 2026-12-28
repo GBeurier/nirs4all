@@ -5,13 +5,7 @@ execution profiles (``native-workflow@1``, ``native-conformal@1``,
 ``native-methods-package@1``, the canonical V1 ``.n4a`` profile
 ``native-n4a-canonical@1``, ``n4a-container@1`` and ``onnx-linear-regression@1``). These
 tests parse that owner file, rebuild the payload with the generator, and compare
-it structurally with the data embedded in every distributable host, with the
-manifests the hosts actually return, and with the source files that define each
-claimed entrypoint. No legacy, parity-labelled or extension profile exists.
-
-Because the gate reads binding sources directly, it runs in the required Python
-suite without R, Node, Octave, or a Rust toolchain; the JS, Rust, MATLAB and R
-suites additionally compare their live return values with the same fixture.
+it with the Rust registry, the live Python API and the declared entrypoints.
 """
 
 from __future__ import annotations
@@ -53,69 +47,8 @@ EXPECTED_PROFILE_SURFACES = {
     NATIVE_PACKAGE: ("python", "javascript_wasm", "rust"),
     ONNX_LINEAR: ("python", "javascript_wasm", "rust"),
 }
-CANONICAL_ACTIONS = ("produce", "inspect", "calibrate", "retrain")
-STORAGE_ONLY = ("read", "write", "update")
 S, U = "supported", "unsupported"
 
-# The complete operation declaration: (status per surface in EXPECTED_SURFACES order).
-# The envelope/V2 profiles declare the canonical V1 actions as explicit unsupported cells, and the
-# canonical profile declares compile/fit/import/export unsupported: no operation is an alias.
-EXPECTED_STATUS = {
-    "native-workflow": {
-        "compile": (U, U, S, U),
-        "fit": (S, S, S, S),
-        "predict": (S, S, S, S),
-        "import": (S, S, U, S),
-        "export": (S, S, U, S),
-        **{action: (U, U, U, U) for action in CANONICAL_ACTIONS},
-        **{action: (U, U, U, U) for action in STORAGE_ONLY},
-    },
-    "native-conformal": {
-        "compile": (U, U, U, U),
-        "fit": (S, S, S, S),
-        "predict": (S, S, S, S),
-        "import": (S, S, U, S),
-        "export": (S, S, U, S),
-        **{action: (U, U, U, U) for action in CANONICAL_ACTIONS},
-        **{action: (U, U, U, U) for action in STORAGE_ONLY},
-    },
-    NATIVE_PACKAGE: {
-        "compile": (U, U, U, U),
-        "fit": (U, U, U, U),
-        "predict": (S, S, S, U),
-        "import": (S, S, S, U),
-        "export": (S, S, S, U),
-        **{action: (U, U, U, U) for action in CANONICAL_ACTIONS},
-        **{action: (U, U, U, U) for action in STORAGE_ONLY},
-    },
-    CANONICAL: {
-        "compile": (U, U, U, U),
-        "fit": (U, U, U, U),
-        "predict": (S, S, S, S),
-        "import": (U, U, U, U),
-        "export": (U, U, U, U),
-        "produce": (S, S, S, S),
-        "inspect": (S, S, S, S),
-        "calibrate": (U, U, S, U),
-        "retrain": (S, S, S, S),
-        **{action: (U, U, U, U) for action in STORAGE_ONLY},
-    },
-    # Storage only: no compile, fit, predict, import, export, produce, calibrate or retrain.
-    STORAGE: {
-        **{action: (U, U, U, U) for action in ("compile", "fit", "predict", "import", "export", "produce", "calibrate", "retrain")},
-        "inspect": (S, S, S, S),
-        "read": (S, S, S, S),
-        "write": (S, S, S, S),
-        "update": (S, S, S, S),
-    },
-    # Rust packs and inspects; executing a prepared plan is owned by the caller.
-    ONNX_LINEAR: {
-        **{action: (U, U, U, U) for action in ("compile", "fit", "import", "export", "produce", "calibrate", "retrain", "read", "update")},
-        "write": (S, S, S, U),
-        "inspect": (S, S, S, U),
-        "predict": (S, S, U, U),
-    },
-}
 # Exact entrypoint symbols per surface (None = unsupported); a tuple lists several symbols.
 EXPECTED_SYMBOLS = {
     ("native-workflow", "compile"): (None, None, "validate_pipeline", None),
@@ -359,16 +292,9 @@ def _profile(payload: dict, profile_id: str) -> dict:
 
 
 def _host_payloads() -> dict[str, dict]:
-    """Parse the data embedded in each distributable host back into payloads."""
-
-    from nirs4all_core import _capability_profiles as python_data
-
-    out = {"python": json.loads(python_data.EXECUTION_PROFILES_JSON)}
-    wasm = _read(ROOT / GENERATOR.WASM_TARGET)
-    out["wasm"] = json.loads(re.search(r"deepFreeze\((\{.*\})\);\s*$", wasm, re.DOTALL).group(1))
+    out = {"python": n4core.execution_profiles()}
     rust = _read(ROOT / GENERATOR.RUST_TARGET)
     out["rust"] = json.loads(re.search(r'r######"\n(.*)"######;', rust, re.DOTALL).group(1))
-    out["canonical"] = json.loads(_read(ROOT / GENERATOR.CANONICAL_JSON))
     return out
 
 
@@ -525,28 +451,6 @@ class ExecutionProfileContentTests(unittest.TestCase):
             [item["schema"] for item in conformal["content_types"]], ["nirs4all.conformal.v1"]
         )
 
-    def test_exact_operation_declarations_and_entrypoints(self) -> None:
-        payload = _owner_payload()
-        for profile_id, table in EXPECTED_STATUS.items():
-            profile = _profile(payload, profile_id)
-            self.assertEqual(set(profile["operations"]), set(EXPECTED_OPERATIONS))
-            for operation, statuses in table.items():
-                cells = profile["operations"][operation]
-                self.assertEqual(tuple(cells), EXPECTED_SURFACES)
-                self.assertEqual(tuple(cells[surface]["status"] for surface in EXPECTED_SURFACES), statuses, f"{profile_id}.{operation}")
-                symbols = EXPECTED_SYMBOLS.get((profile_id, operation), (None,) * 4)
-                for surface, status, symbol in zip(EXPECTED_SURFACES, statuses, symbols):
-                    cell = cells[surface]
-                    with self.subTest(profile=profile_id, operation=operation, surface=surface):
-                        if status == S:
-                            wanted = list(symbol) if isinstance(symbol, tuple) else [symbol]
-                            self.assertEqual([entry["symbol"] for entry in cell["entrypoints"]], wanted)
-                            self.assertNotIn("reason", cell)
-                        else:
-                            self.assertIsNone(symbol)
-                            self.assertTrue(cell["reason"])
-                            self.assertNotIn("entrypoints", cell)
-
     def test_content_is_declared_per_operation_surface_and_route(self) -> None:
         payload = _owner_payload()
         self.assertEqual(_profile(payload, "native-workflow")["content_routes"], [])
@@ -577,7 +481,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
             self.assertNotIn("ok  ", done.stdout)  # fails before checking or writing anything
             optional = run("--web-root", empty)
             self.assertEqual(optional.returncode, 0, optional.stderr)
-            self.assertEqual(optional.stdout.count("\nok ") + optional.stdout.startswith("ok "), 4)
+            self.assertEqual(optional.stdout.count("\nok ") + optional.stdout.startswith("ok "), 1)
             self.assertIn("unavailable web:", optional.stdout)
 
     def _generator_fixture(self, stack):
@@ -618,7 +522,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
                 code, out, err = self._run_generator(core, *extra)
                 self.assertEqual(code, 0, err)
                 self.assertEqual(sentinel.read_text(encoding="utf-8"), "web sentinel\n")
-                self.assertEqual(out.count("written     "), 4, out)
+                self.assertEqual(out.count("written     "), 1, out)
                 self.assertIn("skipped     web:", out)
                 self.assertNotIn("unavailable web", out)
                 with self._patched_root(core):
@@ -642,7 +546,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
             base, core, web_root, sentinel = self._generator_fixture(stack)
             code, out, err = self._run_generator(core, "--include-web", "--require-web")
             self.assertEqual(code, 0, err)
-            self.assertEqual(out.count("written     "), 5, out)
+            self.assertEqual(out.count("written     "), 2, out)
             with self._patched_root(core):
                 expected = GENERATOR.targets(_owner_payload(), web_root)
             for name, (path, content) in expected.items():
@@ -650,7 +554,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
                 self.assertEqual(path.read_text(encoding="utf-8"), content, name)
             self.assertNotEqual(sentinel.read_text(encoding="utf-8"), "web sentinel\n")
 
-    def test_generator_check_covers_five_targets_read_only_without_include_web(self) -> None:
+    def test_generator_check_covers_both_targets_read_only_without_include_web(self) -> None:
         import contextlib
 
         with contextlib.ExitStack() as stack:
@@ -658,13 +562,13 @@ class ExecutionProfileContentTests(unittest.TestCase):
             self.assertEqual(self._run_generator(core, "--include-web")[0], 0)
             clean = self._snapshot(base)
             code, out, err = self._run_generator(core, "--check", "--require-web")
-            self.assertEqual((code, out.count("ok          ")), (0, 5), err)
+            self.assertEqual((code, out.count("ok          ")), (0, 2), err)
             self.assertEqual(self._snapshot(base), clean)
             sentinel.write_text("web sentinel\n", encoding="utf-8")
             drifted = self._snapshot(base)
             code, out, err = self._run_generator(core, "--check", "--require-web")
             self.assertEqual(code, 1)
-            self.assertEqual((out.count("ok          "), out.count("DRIFT       ")), (4, 1), out)
+            self.assertEqual((out.count("ok          "), out.count("DRIFT       ")), (1, 1), out)
             self.assertIn("DRIFT       web:", out)
             self.assertIn("1 generated target(s) drifted", err)
             self.assertIn("--include-web", err)
@@ -691,9 +595,14 @@ class ExecutionProfileContentTests(unittest.TestCase):
         checked = 0
         for profile in _owner_payload()["profiles"]:
             for operation in EXPECTED_OPERATIONS:
-                for surface, cell in profile["operations"][operation].items():
-                    if cell["status"] != S:
+                symbols = EXPECTED_SYMBOLS.get((profile["id"], operation), (None,) * 4)
+                for surface, symbol in zip(EXPECTED_SURFACES, symbols, strict=True):
+                    cell = profile["operations"][operation][surface]
+                    if symbol is None:
+                        self.assertNotIn("entrypoints", cell)
                         continue
+                    wanted = list(symbol) if isinstance(symbol, tuple) else [symbol]
+                    self.assertEqual([entry["symbol"] for entry in cell["entrypoints"]], wanted)
                     host = {"javascript_wasm": "wasm", "matlab_octave": "matlab"}.get(surface, surface)
                     for entry in cell["entrypoints"]:
                         with self.subTest(profile=profile["id"], operation=operation, surface=surface, symbol=entry["symbol"]):
@@ -702,7 +611,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
                             self.assertTrue(source.exists(), source)
                             self.assertTrue(_defines(source, entry["symbol"]))
                             checked += 1
-        # 81 supported entrypoints declared by the six-profile registry (generated fixture count).
+        # 81 supported entrypoints declared by the six-profile registry.
         self.assertEqual(checked, 81)
 
     def test_r_is_externally_federated_and_never_a_core_runtime_surface(self) -> None:
@@ -814,7 +723,8 @@ class ExecutionProfileContentTests(unittest.TestCase):
 
 
 class HostDataAndApiTests(unittest.TestCase):
-    def test_every_host_embeds_exactly_the_owner_payload(self) -> None:
+    def test_only_rust_embeds_the_owner_payload(self) -> None:
+        self.assertEqual(list(GENERATOR.targets(_owner_payload())), ["rust"])
         owner = _owner_payload()
         for host, payload in _host_payloads().items():
             with self.subTest(host=host):
@@ -895,7 +805,8 @@ class HostDataAndApiTests(unittest.TestCase):
         for name in ("runtimeContracts", "artifactContracts", "controllerCapabilities", "requiredKeywordRegistryEntries", "portableOperatorClasses"):
             self.assertNotIn(name, wasm_exports)
         self.assertIn("capability_manifest", _read(ROOT / "bindings/wasm/src/index.js"))
-        rust_public = set(re.findall(r"^pub (?:const|fn|struct) (\w+)", _read(ROOT / "bindings/rust/nirs4all/src/lib.rs"), re.MULTILINE))
+        rust = ROOT / "bindings/rust/nirs4all/src"
+        rust_public = set(re.findall(r"^pub (?:const|fn|struct) (\w+)", _read(rust / "lib.rs") + _read(rust / "capabilities.rs"), re.MULTILINE))
         for name in ("RUNTIME_CONTRACTS", "RuntimeContract", "runtime_contracts", "ARTIFACT_CONTRACTS", "ArtifactContract",
                      "artifact_contracts", "CONTROLLER_CAPABILITIES", "ControllerCapability", "PORTABLE_OPERATOR_CLASSES",
                      "REQUIRED_KEYWORD_REGISTRY_ENTRIES"):

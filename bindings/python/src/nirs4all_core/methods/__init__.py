@@ -7,10 +7,6 @@ from .._upstreams import require_upstream
 __all__ = [
     "UnsupportedRecipe",
     "generated_sample_ids_json",
-    "inspect_methods_role_pipeline_params",
-    "methods_pls_role_pipeline_contract",
-    "n4m_host_controller_specs",
-    "n4m_host_controller_specs_json",
     "n4m_terminal_procedure_refs_json",
     "n4m_terminal_procedure_role_refs_json",
     "explain_pipeline_json",

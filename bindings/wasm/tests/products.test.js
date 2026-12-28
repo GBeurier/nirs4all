@@ -11,7 +11,7 @@ import {
 
 const { inspect_onnx_linear, predict_onnx_linear, write_onnx_linear } = nirs4all;
 const ort = await import('onnxruntime-web').catch(() => null);
-const execution_profiles = () => capability_manifest().execution_profiles;
+const execution_profiles = async () => (await capability_manifest()).execution_profiles;
 
 const roleRecipe = {
   name: 'role-loader',
@@ -68,8 +68,6 @@ test('class names pass through the Methods module supplied by the page', async (
   assert.deepEqual(await portable_class_names([{ class: 'n4m.SNV' }]), ['n4m.SNV']);
 });
 
-const profilesFixtureUrl = new URL('../../../tests/parity/expected/capability_profiles.json', import.meta.url);
-const READ_PROFILES = () => JSON.parse(readFileSync(profilesFixtureUrl, 'utf8'));
 const CANONICAL = 'native-n4a-canonical';
 const CONTAINER = 'n4a-container';
 const NATIVE_PACKAGE = 'native-methods-package';
@@ -122,22 +120,21 @@ const EXPECTED_WASM_SYMBOLS = {
 };
 const profileById = (profiles, id) => profiles.profiles.find((item) => item.id === id);
 
-test('execution profiles equal the generated TOML-owner fixture and the manifest copy', () => {
-  const profiles = execution_profiles();
-  assert.deepEqual(profiles, READ_PROFILES());
+test('execution profiles match the manifest', async () => {
+  const profiles = await execution_profiles();
   assert.equal(profiles.schema, 'nirs4all-core.execution-profiles.v1');
   assert.equal(profiles.version, 1);
   assert.deepEqual(profiles.runtime_surfaces, SURFACES);
   assert.deepEqual(profiles.operations, OPERATIONS);
-  const manifest = capability_manifest();
+  const manifest = await capability_manifest();
   assert.deepEqual(Object.keys(manifest).sort(), ['aggregate', 'execution_profiles', 'runtime_surfaces', 'schema']);
   assert.equal(manifest.schema, 'nirs4all-core.capabilities.v1');
   assert.deepEqual(manifest.runtime_surfaces, SURFACES);
   assert.deepEqual(manifest.execution_profiles, profiles);
 });
 
-test('exactly the native profiles are supported, with version 1 and their content types', () => {
-  const profiles = execution_profiles();
+test('exactly the native profiles are supported, with version 1 and their content types', async () => {
+  const profiles = await execution_profiles();
   assert.deepEqual(profiles.profiles.map((item) => item.id), PROFILE_IDS);
   assert.deepEqual(profiles.profiles.map((item) => item.version), [1, 1, 1, 1, 1, 1]);
   assert.deepEqual(profileById(profiles, 'native-workflow').content_types, [
@@ -148,14 +145,14 @@ test('exactly the native profiles are supported, with version 1 and their conten
   ]);
   assert.ok(profileById(profiles, 'native-conformal').dependencies.includes('dag_ml'));
   // No retired scope can be reached through the public surface.
-  const text = JSON.stringify(capability_manifest());
+  const text = JSON.stringify(await capability_manifest());
   for (const term of ['legacy', 'nirs4all-lite', 'portable_pipeline', 'runtime_contract', 'parity-validated', 'conformal_store']) {
     assert.equal(text.includes(term), false, term);
   }
 });
 
-test('operation declarations are exact and unsupported entries carry reasons', () => {
-  const profiles = execution_profiles();
+test('operation declarations are exact and unsupported entries carry reasons', async () => {
+  const profiles = await execution_profiles();
   for (const [id, table] of Object.entries(EXPECTED_STATUS)) {
     const profile = profileById(profiles, id);
     assert.deepEqual(profile.surfaces, surfacesOf(id));
@@ -178,8 +175,8 @@ test('operation declarations are exact and unsupported entries carry reasons', (
   }
 });
 
-test('supported WASM entrypoints are real exports with the declared symbols', () => {
-  const profiles = execution_profiles();
+test('supported WASM entrypoints are real exports with the declared symbols', async () => {
+  const profiles = await execution_profiles();
   let checked = 0;
   for (const profile of profiles.profiles) {
     for (const operation of OPERATIONS) {
@@ -201,8 +198,8 @@ test('supported WASM entrypoints are real exports with the declared symbols', ()
   assert.equal(checked, 22);
 });
 
-test('browser requirements name WASM builds and every surface has its own requirements', () => {
-  const profiles = execution_profiles();
+test('browser requirements name WASM builds and every surface has its own requirements', async () => {
+  const profiles = await execution_profiles();
   for (const profile of profiles.profiles) {
     assert.deepEqual(Object.keys(profile.runtime_requirements), surfacesOf(profile.id));
     const browser = profile.runtime_requirements.javascript_wasm.join(' ');
@@ -217,28 +214,29 @@ test('browser requirements name WASM builds and every surface has its own requir
   }
 });
 
-test('execution profiles are returned as independent copies of frozen data', () => {
-  const first = execution_profiles();
+test('execution profiles are returned as independent copies', async () => {
+  const original = await execution_profiles();
+  const first = await execution_profiles();
   first.profiles[0].operations.fit.javascript_wasm.status = U;
   first.profiles[1].content_types[0].schema = 'mutated';
   delete first.external_federation;
-  const manifest = capability_manifest();
+  const manifest = await capability_manifest();
   manifest.execution_profiles.profiles.length = 0;
   manifest.runtime_surfaces.push('r');
-  assert.deepEqual(execution_profiles(), READ_PROFILES());
-  assert.deepEqual(capability_manifest().execution_profiles, READ_PROFILES());
-  assert.deepEqual(capability_manifest().runtime_surfaces, SURFACES);
+  assert.deepEqual(await execution_profiles(), original);
+  assert.deepEqual((await capability_manifest()).execution_profiles, original);
+  assert.deepEqual((await capability_manifest()).runtime_surfaces, SURFACES);
 });
 
-test('the recipe and calibration formats are shared across hosts', () => {
-  const profiles = execution_profiles();
+test('the recipe and calibration formats are shared across hosts', async () => {
+  const profiles = await execution_profiles();
   for (const id of ['native-workflow', 'native-conformal']) {
     assert.deepEqual(profileById(profiles, id).content_routes, []);
   }
 });
 
-test('R is externally federated, outside the Core runtime surfaces, and references only the native profiles', () => {
-  const profiles = execution_profiles();
+test('R is externally federated, outside the Core runtime surfaces, and references only the native profiles', async () => {
+  const profiles = await execution_profiles();
   assert.equal(profiles.runtime_surfaces.includes('r'), false);
   assert.equal(profiles.external_federation.length, 1);
   const [r] = profiles.external_federation;
@@ -251,7 +249,7 @@ test('R is externally federated, outside the Core runtime surfaces, and referenc
 });
 
 test('ONNX linear prediction requires a caller runtime and rejects unsupported byte buffers', async () => {
-  const profile = profileById(execution_profiles(), ONNX_LINEAR);
+  const profile = profileById(await execution_profiles(), ONNX_LINEAR);
   assert.deepEqual(profile.content_types.map(({ schema, owner }) => [schema, owner]), [
     ['nirs4all.onnx-linear.v1', 'nirs4all-core'],
   ]);

@@ -15,7 +15,6 @@ from nirs4all_core.generator import (
     expand_spec_iter,
     expand_spec_with_choices,
     recipe_keywords,
-    recipe_warnings,
     resolve_presets,
 )
 
@@ -109,13 +108,12 @@ def test_the_rules_of_a_run_and_the_mappings_to_keep():
     assert count_combinations(kept, **options) == 2
 
 
-def test_presets_warnings_and_keywords_come_from_dag_ml():
+def test_presets_and_keywords_come_from_dag_ml():
     model = Label("model")
     recipe = {"_preset_": "pls", "n": 3}
     assert resolve_presets(recipe, {"pls": {"model": model, "n": {"_range_": [1, 5]}}}) == {"model": model, "n": 3}
     with pytest.raises(ValueError, match="absent"):
         resolve_presets({"_preset_": "absent"}, {})
-    assert "'x' not in choices" in recipe_warnings({"_or_": ["a", "b"], "_mutex_": [["x", "a"]]})[0]
     words = {word["name"]: word for word in recipe_keywords()}
     assert words["_or_"]["place"] == "generator" and words["_or_"]["text"]
 

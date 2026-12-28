@@ -1,6 +1,6 @@
 // nirs4all for JavaScript: the functions of every language, which ask Core. On a page, Core is compiled to
 // WebAssembly; in Node.js, it is the program of Core.
-import { executionProfilesData } from './capability-profiles.js';
+import { load_archive_v2_native } from './archive-v2.js';
 
 export { use_wasm } from './core.js';
 export {
@@ -32,7 +32,4 @@ export { inspect_n4a_container, N4aInspectionSession } from './n4a-inspection.js
 export { write_onnx_linear, inspect_onnx_linear, predict_onnx_linear } from './onnx-linear.js';
 
 /** What each language can do, for a product that shows it. */
-export const capability_manifest = () => structuredClone({
-  schema: 'nirs4all-core.capabilities.v1', aggregate: 'nirs4all-core',
-  runtime_surfaces: executionProfilesData.runtime_surfaces, execution_profiles: executionProfilesData,
-});
+export const capability_manifest = async () => JSON.parse((await load_archive_v2_native()).capability_manifest_json());

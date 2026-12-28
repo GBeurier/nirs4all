@@ -30,7 +30,7 @@ from ._dataset import Dataset, dataset
 from ._fitted_model import FittedModel, load_model, retrain_model
 from ._execution import PortableDataset, parse_execution_plan, run_portable_pipeline
 from ._host_worker import HostWorker
-from ._metrics import classification_diagnostics, diagnostics, regression_diagnostics, validation_diagnostics
+from ._metrics import classification_diagnostics, diagnostics, regression_diagnostics
 from ._n4a import (
     N4aContainer,
     N4aFile,
@@ -44,9 +44,8 @@ from ._n4a import (
     write_n4a_container,
     write_n4a_file,
 )
+from ._native import N4M_ROLE_PREFIX, N4M_TRAINED_PIPELINE_SCHEMA
 from ._n4m_roles import (
-    N4M_ROLE_PREFIX,
-    N4M_TRAINED_PIPELINE_SCHEMA,
     N4mRolePipeline,
     n4m_role_capabilities,
 )
@@ -189,7 +188,6 @@ __all__ = [
     "retrain_n4a_native",
     "classification_diagnostics",
     "regression_diagnostics",
-    "validation_diagnostics",
     "change_spectra",
     "pipeline_robustness",
     "robustness_report",

@@ -8,6 +8,7 @@ use super::*;
 use crate::generation::{count_recipe, expand_recipe_json, recipe_warnings};
 use crate::native_workspace::{self, CATALOG, SCHEMA};
 use crate::results_read::{read_results, ResultsReader};
+use crate::written_recipe::document;
 use dag_ml_core::lower_nirs4all_compat_pipeline_dsl;
 use nirs4all_io_crate as io;
 use std::collections::BTreeSet;
@@ -409,14 +410,6 @@ pub(super) fn usage(command: &str, options: &[&str]) -> String {
 fn text<'a>(values: &'a Values, key: &str) -> Result<Option<&'a str>> {
     let given = values.contains_key(key);
     given.then(|| text_option(values, key)).transpose()
-}
-
-/// A file in JSON or YAML.
-fn document(path: &Path) -> Result<Value> {
-    let named = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
-    let written = std::fs::read_to_string(path).map_err(|error| named(&error))?;
-    let read = crate::portable_execution::decode_definition(&written);
-    Ok(read.map_err(|error| named(&error))?)
 }
 
 /// The steps of a recipe file.

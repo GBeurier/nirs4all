@@ -429,6 +429,10 @@ fn proposals(
 }
 
 impl Study {
+    fn phase_seed(&self, phase: u32) -> u64 {
+        self.tuning.seed().wrapping_add(phase.into())
+    }
+
     /// The names of the structures, in their order. Empty without a choice.
     fn structures(&self) -> impl Iterator<Item = &String> {
         let names = self.candidates.iter();
@@ -583,7 +587,7 @@ impl Native {
             },
             // Not read: the direction is explicit.
             metric: HpoMetric::Rmse,
-            seed: tuning.seed().wrapping_add(phase.unwrap_or(0).into()),
+            seed: study.phase_seed(phase.unwrap_or(0)),
             n_startup_trials: STARTUP_TRIALS,
             max_resource: if pruner == HpoPruner::Hyperband {
                 study.folds as i32
@@ -723,6 +727,7 @@ impl HostHpoProposalSource for Native {
 
 /// An Optuna study in the Python host. It proposes the parameters; Core fits and scores.
 struct Hosted {
+    phase: u32,
     study: Study,
     host: Arc<dyn host::Host>,
     handle: u64,
@@ -743,23 +748,15 @@ impl Hosted {
         })?;
         let tuning = &study.tuning;
         let parameters = tuning.space.iter().map(|(path, values)| {
-            Ok(json!({
-                "name": path, "values": values, "labels": values.labels(), "grid": values.grid().ok(),
-                "condition": tuning.condition(path)?,
-            }))
+            (
+                path,
+                json!({"values": values, "labels": values.labels(), "grid": values.grid().ok()}),
+            )
         });
-        let structures = study.candidates.iter().map(|one| {
-            let names = one.parameters.keys().collect::<Vec<_>>();
-            json!({"name": one.structure, "parameters": names})
-        });
-        let forced = study.forced().collect::<BTreeMap<_, _>>();
-        let phases = tuning.phases.iter();
-        let phases = phases.map(|phase| tuning.phase_sampler(phase));
         let config = json!({
-            "sampler": tuning.sampler(), "pruner": tuning.pruner(), "seed": tuning.seed(),
-            "direction": study.objective, "phases": phases.collect::<Vec<_>>(),
-            "parameters": parameters.collect::<dag_ml_core::Result<Vec<_>>>()?,
-            "structures": structures.collect::<Vec<_>>(), "force_params": forced,
+            "sampler": tuning.sampler(), "pruner": tuning.pruner(), "seed": study.phase_seed(0),
+            "direction": study.objective, "parameters": parameters.collect::<BTreeMap<_,_>>(),
+            "structures": study.candidates.len(), "force_params": study.forced().collect::<BTreeMap<_,_>>(),
         });
         let answer = call(host.as_ref(), HostAction::OpenStudy, None, config)?;
         let handle = answer.handle;
@@ -768,7 +765,47 @@ impl Hosted {
             study,
             host,
             handle,
+            phase: 0,
         })
+    }
+
+    fn suggest(
+        &self,
+        trial: u32,
+        structure: usize,
+        path: &str,
+        drawn: &mut BTreeMap<String, Value>,
+    ) -> dag_ml_core::Result<()> {
+        if drawn.contains_key(path)
+            || !self.study.candidates[structure]
+                .parameters
+                .contains_key(path)
+        {
+            return Ok(());
+        }
+        let tuning = &self.study.tuning;
+        if !tuning.is_active(path, |parent| {
+            self.suggest(trial, structure, parent, drawn)?;
+            Ok(drawn
+                .get(parent)
+                .and_then(Value::as_u64)
+                .map(|i| i as usize))
+        })? {
+            return Ok(());
+        }
+        let answer = self.call(HostAction::AskTrial, json!({"trial":trial,"name":path}))?;
+        let mut value = answer.ok_or_else(|| optuna(format!("no value for `{path}`")))?;
+        if let Value::Array(items) = &mut value {
+            items.sort_by(|a, b| match (a.as_i64(), b.as_i64()) {
+                (Some(a), Some(b)) => a.cmp(&b),
+                _ => a
+                    .as_f64()
+                    .partial_cmp(&b.as_f64())
+                    .unwrap_or(std::cmp::Ordering::Equal),
+            });
+        }
+        drawn.insert(path.into(), value);
+        Ok(())
     }
 
     fn call(&self, action: HostAction, params: Value) -> dag_ml_core::Result<Option<Value>> {
@@ -817,12 +854,29 @@ impl HostHpoProposalSource for Hosted {
         trial: u32,
         phase: Option<u32>,
     ) -> dag_ml_core::Result<Option<Proposal>> {
-        let asked = json!({"trial": trial, "phase": phase});
-        let Some(drawn) = self.call(HostAction::AskTrial, asked)? else {
-            return Ok(None);
+        let mut at = self.phase.max(phase.unwrap_or(0));
+        let structure = loop {
+            let mut request = json!({"trial": trial});
+            if at != self.phase {
+                let tuning = &self.study.tuning;
+                let Some(next) = tuning.phases.get(at as usize) else {
+                    return Ok(None);
+                };
+                request["sampler"] = tuning.phase_sampler(next).into();
+                request["seed"] = self.study.phase_seed(at).into();
+                self.phase = at;
+            }
+            if let Some(index) = self.call(HostAction::AskTrial, request)? {
+                break index.as_u64().unwrap_or(0) as usize;
+            }
+            // A complete grid leaves the rest of its budget to the next phase.
+            at += 1;
         };
-        let structure = drawn[STRUCTURE_PARAMETER].as_u64().unwrap_or(0) as usize;
-        let values = |path: &str| Ok(drawn["params"].get(path).cloned());
+        let mut drawn = BTreeMap::new();
+        for path in self.study.candidates[structure].parameters.keys() {
+            self.suggest(trial, structure, path, &mut drawn)?;
+        }
+        let values = |path: &str| Ok(drawn.get(path).cloned());
         self.study.proposal(structure, values).map(Some)
     }
 

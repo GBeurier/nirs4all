@@ -34,6 +34,33 @@ impl RecipeExpansion {
 }
 
 #[pyfunction]
+fn reads_predictions(merge: &Bound<'_, PyAny>) -> PyResult<bool> {
+    Ok(dag_ml_core::reads_predictions(&pythonize::depythonize(
+        merge,
+    )?))
+}
+
+#[pyfunction]
+fn stack_merge<'py>(
+    py: Python<'py>,
+    previous: &Bound<'py, PyAny>,
+    after_branch: bool,
+    all_branches: bool,
+    entry: &Bound<'py, PyAny>,
+    aggregation: Option<&str>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let result = dag_ml_core::stack_merge(
+        pythonize::depythonize(previous)?,
+        after_branch,
+        all_branches,
+        pythonize::depythonize(entry)?,
+        aggregation,
+    )
+    .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    Ok(pythonize::pythonize(py, &result)?)
+}
+
+#[pyfunction]
 fn count_recipe(template: &str, recipe: bool) -> PyResult<usize> {
     generation::count_recipe(template, recipe).map_err(PyValueError::new_err)
 }
@@ -44,8 +71,8 @@ fn resolve_presets_json(template: &str, presets: &str) -> PyResult<String> {
 }
 
 #[pyfunction]
-fn recipe_warnings(template: &str) -> PyResult<Vec<String>> {
-    generation::recipe_warnings(template).map_err(PyValueError::new_err)
+fn capability_manifest(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+    Ok(pythonize::pythonize(py, &nirs4all::capability_manifest())?)
 }
 
 #[pyfunction]
@@ -80,8 +107,10 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(portable_class_names, module)?)?;
     module.add_function(wrap_pyfunction!(template_arguments, module)?)?;
     module.add_class::<RecipeExpansion>()?;
+    module.add_function(wrap_pyfunction!(reads_predictions, module)?)?;
+    module.add_function(wrap_pyfunction!(stack_merge, module)?)?;
     module.add_function(wrap_pyfunction!(count_recipe, module)?)?;
     module.add_function(wrap_pyfunction!(resolve_presets_json, module)?)?;
-    module.add_function(wrap_pyfunction!(recipe_warnings, module)?)?;
+    module.add_function(wrap_pyfunction!(capability_manifest, module)?)?;
     module.add_function(wrap_pyfunction!(recipe_keywords_json, module)?)
 }

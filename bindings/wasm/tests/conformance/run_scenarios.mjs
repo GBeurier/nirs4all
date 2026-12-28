@@ -145,7 +145,12 @@ async function observe(plan, recipe, work) {
   if (route === 'dataset-records') {
     const fit = {}, { x, y, cases, append } = plan.recipe;
     for (const [name, entry] of Object.entries(cases)) {
-      let data = await n4a.dataset(x, y, entry.options);
+      const options = entry.options ?? {};
+      if (entry.integer64) options.sample_ids = BigInt64Array.from(options.sample_ids, BigInt);
+      const table = entry.columns ? { data: Float64Array.from(x.flat()), rows: x.length, cols: entry.columns.length, columns: entry.columns } : x;
+      let data;
+      try { data = await n4a.dataset(table, entry.targets ?? y, options); }
+      catch (error) { fit[name] = { refusal: error.message }; continue; }
       if (entry.metadata) data = await n4a.add_metadata(data, entry.metadata);
       if (entry.declare) data = await n4a.declare(data, entry.declare);
       if (entry.append) {

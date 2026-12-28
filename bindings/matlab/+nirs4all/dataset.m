@@ -46,7 +46,7 @@ o = nirs4all.internal.options(struct('sample_ids', {{}}, 'metadata', [], 'groups
 text = known(X); some = @nirs4all.internal.optional; quoted = @jsonencode;
 beside = struct('folds', nirs4all.internal.datasetFolds(o.folds), 'operands', some(o.operands), 'aggregate', some(o.aggregate), 'repetition', some(o.repetition, quoted), 'row_numbers', '');
 if held || ~isempty(text)
-    if ~all(cellfun(@isempty, {y, o.sample_ids, o.metadata, o.groups, o.independent_unit_ids, o.partition, o.target}))
+    if ~all(cellfun(@isempty, {y, o.sample_ids, o.metadata, o.groups, o.independent_unit_ids, o.partition, o.target, o.wavelengths, o.feature_names, o.target_names}))
         error('nirs4all:Argument', 'This dataset already holds its target, its names, its partitions and its metadata');
     end
     if ~held, data = struct('kind', 'dataset', 'record', text, 'beside', beside); return; end
@@ -69,16 +69,18 @@ if held || ~isempty(text)
 end
 input = files(X); sources = ''; matrices = {}; count = 0;
 if isempty(input)
-    [described, matrices] = nirs4all.internal.datasetSources(X, o);
+    [described, matrices] = nirs4all.internal.datasetSources(X);
     sources = nirs4all.internal.toJSON(described); count = size(matrices{1}, 1);
     if isempty(o.name), o.name = 'dataset'; end
 end
-[columns, names, task] = nirs4all.internal.datasetTargets(y, count, o);
+[columns, names] = nirs4all.internal.datasetTargets(y, count, o.target_names);
 single_ = ''; if isa(y, 'single'), single_ = '"float32"'; end
 metadata = ''; if ~isempty(o.metadata), metadata = nirs4all.internal.metadataText(o.metadata); end
-groups = ''; if ischar(o.groups) && size(o.groups, 1) == 1, groups = jsonencode(o.groups); elseif ~isempty(o.groups), groups = nirs4all.internal.list(o.groups); end
+groups = ''; if (ischar(o.groups) && size(o.groups, 1) == 1) || (isstring(o.groups) && isscalar(o.groups)), groups = jsonencode(o.groups); elseif ~isempty(o.groups), groups = nirs4all.internal.list(o.groups); end
+unit = ''; if ~isempty(o.wavelengths), unit = o.unit; end
 rows = nirs4all.internal.object('name', some(o.name, quoted), 'sources', sources, 'sample_ids', some(o.sample_ids, @(ids) nirs4all.internal.nameList(ids, 'sample_ids')), ...
-    'targets', columns, 'target_dtype', single_, 'target_names', names, 'task_type', task, 'metadata', metadata, 'groups', groups, 'repetition', beside.repetition, ...
+    'wavelengths', some(o.wavelengths, @nirs4all.internal.list), 'feature_names', some(o.feature_names, @nirs4all.internal.list), ...
+    'unit', some(unit, quoted), 'targets', columns, 'target_dtype', single_, 'target_names', names, 'task_type', some(o.task_type, quoted), 'metadata', metadata, 'groups', groups, 'repetition', beside.repetition, ...
     'independent_unit_ids', some(o.independent_unit_ids, quoted), 'partitions', some(o.partition, @partitions), 'folds', beside.folds, 'aggregate', beside.aggregate);
 data = nirs4all.internal.readDataset(rows, matrices, beside, input, some(o.target, quoted));
 end
@@ -102,7 +104,7 @@ if ischar(X)
     text = X; if nirs4all.internal.isPath(X), text = jsonencode(X); end
 elseif iscell(X)
     text = nirs4all.internal.list(X);
-elseif isstruct(X) && isscalar(X) && ~all(structfun(@isnumeric, X))
+elseif isstruct(X) && isscalar(X) && ~all(structfun(@(v) isnumeric(v) || isa(v, 'table'), X))
     text = nirs4all.internal.toJSON(X);
 end
 end

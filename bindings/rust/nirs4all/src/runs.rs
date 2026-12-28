@@ -1,9 +1,12 @@
 //! One call that runs several recipes on several datasets, and the error of a run.
 //!
 //! The record has `datasets`, each one with its `dataset` and its optional `folds` and
-//! `operands`, and `pipelines`. The answer holds the complete record of each pair, datasets
+//! `operands`. Give the recipes as `pipelines`, or write `pipeline` as a user does, with a
+//! list of steps, a whole recipe, or a list of recipes. Test, scoring and calibration rows
+//! beside `datasets` apply to every pair. The answer holds each complete record, datasets
 //! first. `results` ranks the results of all of them together. A pair whose operator fails
 //! in cross-validation is in `failed`, and `warnings` says it: the others go on.
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
@@ -91,6 +94,37 @@ impl From<RunError> for String {
     }
 }
 
+/// A list of complete recipes. A step can itself contain a list or have a `steps` parameter.
+pub fn is_recipe_list(items: &[Value]) -> bool {
+    !items.is_empty()
+        && items.iter().all(|item| {
+            let has = |key: &str| item.get(key).is_some();
+            item.is_array()
+                || item.as_str().is_some_and(|text| {
+                    text.trim_start().starts_with(['[', '{']) || Path::new(text).is_file()
+                })
+                || (!has("class")
+                    && !has("method_id")
+                    && ["pipeline", "steps", "schema", "dsl", "candidates", "bases"]
+                        .into_iter()
+                        .any(has))
+        })
+}
+
+/// Open each file once, before running its recipe on the datasets.
+fn recipe_item(item: &Value) -> Result<Cow<'_, Value>, String> {
+    let Some(text) = item.as_str() else {
+        return Ok(Cow::Borrowed(item));
+    };
+    if text.trim_start().starts_with(['[', '{']) {
+        return crate::portable_execution::decode_definition(text).map(Cow::Owned);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    return written_recipe::document(Path::new(text)).map(Cow::Owned);
+    #[cfg(target_arch = "wasm32")]
+    Err("A page has no folder for a recipe file: use Node.js".into())
+}
+
 /// Run each recipe of `pipelines` on each dataset of `datasets`. The failure of an operator in
 /// cross-validation leaves out its pair, as it does for a variant of one recipe. Every other
 /// error stops the call, and so does the first one when no pair worked.
@@ -104,16 +138,42 @@ pub(crate) fn run_pairs(
         Some(items) if !items.is_empty() => Ok(items),
         _ => Err(format!("`{name}` must be a list that is not empty")),
     };
-    let (datasets, pipelines) = (list("datasets")?, list("pipelines")?);
+    let datasets = list("datasets")?;
+    let automatic = record.get("pipeline");
+    let pipelines = match automatic {
+        Some(Value::Array(items)) if is_recipe_list(items) => items
+            .iter()
+            .map(recipe_item)
+            .collect::<Result<Vec<_>, _>>()?,
+        Some(recipe) => vec![Cow::Borrowed(recipe)],
+        None => list("pipelines")?.iter().map(Cow::Borrowed).collect(),
+    };
+    let shared = [
+        "prediction_names",
+        "test_data",
+        "score_data",
+        "calibration_data",
+    ];
+    let recipe_key = if automatic.is_some() {
+        "pipeline"
+    } else {
+        "pipelines"
+    };
     let is_option = |key: &str| RUN_OPTIONS.contains(&key) || RECIPE_OPTIONS.contains(&key);
-    let of_call =
-        |key: &&str| ["datasets", "pipelines", "prediction_names"].contains(key) || is_option(key);
+    let of_call = |field: &&str| {
+        ["datasets", recipe_key, "save_charts", "plots_visible"].contains(field)
+            || shared.contains(field)
+            || is_option(field)
+    };
     if let Some(key) = keys(record).find(|key| !of_call(key)) {
         return Err(format!("`{key}` belongs in an item of `datasets`").into());
     }
     let (mut runs, mut failed, mut texts, mut first) = (Vec::new(), Vec::new(), Vec::new(), None);
     let names = distinct_names(datasets);
     let several = datasets.len() * pipelines.len() > 1;
+    let single = !several && automatic.is_some();
+    let charts = record["plots_visible"] == true
+        || (record["save_charts"] == true && !record["workspace"].is_null());
     for (d, dataset) in datasets.iter().enumerate() {
         if let Some(key) = keys(dataset).find(|key| key.starts_with("pipeline") || *key == "stack")
         {
@@ -127,15 +187,21 @@ pub(crate) fn run_pairs(
             let fields = fields.filter(|(name, _)| *name != "dataset");
             let fields = fields.map(|(name, value)| (name.clone(), value.clone()));
             let mut one: Map<_, _> = fields.collect();
-            if let Some(names) = record.get("prediction_names") {
-                if one
-                    .insert("prediction_names".into(), names.clone())
-                    .is_some()
-                {
-                    return Err(format!("datasets[{d}]: prediction_names were given twice").into());
+            for key in shared {
+                if let Some(value) = record.get(key) {
+                    if one.insert(key.into(), value.clone()).is_some() {
+                        return Err(format!("datasets[{d}]: {key} were given twice").into());
+                    }
                 }
             }
-            let run_id = format!("{run_id}.{}", d * pipelines.len() + p + 1);
+            if charts {
+                one.insert("charts".into(), Value::Bool(true));
+            }
+            let run_id = if single {
+                run_id.to_owned()
+            } else {
+                format!("{run_id}.{}", d * pipelines.len() + p + 1)
+            };
             let numbers = &dataset["dataset"];
             let pair = format!("pipelines[{p}] on datasets[{d}]");
             let run = || {
@@ -148,6 +214,13 @@ pub(crate) fn run_pairs(
                     }
                     return run_dsl_fields(numbers, one.into(), source_id, library, &run_id);
                 }
+                if single {
+                    for key in ["workspace", "results_path"] {
+                        if let Some(path) = record.get(key) {
+                            one.insert(key.into(), path.clone());
+                        }
+                    }
+                }
                 let mut numbers = numbers.clone();
                 if let Some(name) = &names[d] {
                     numbers["dataset"]["name"] = json!(name);
@@ -156,6 +229,9 @@ pub(crate) fn run_pairs(
                 one.insert("dataset".into(), numbers);
                 crate::pipeline_workflow::run(&one.into(), source_id, library, &run_id)
             };
+            if single {
+                return run();
+            }
             let run = at_place(&pair, several, || {
                 crate::methods::host::with_same_hosts(run)
             });

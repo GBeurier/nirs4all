@@ -398,15 +398,18 @@ impl Host for Toy {
             HostAction::AskTrial => {
                 let study = self.study.lock().unwrap();
                 let trial = call.params["trial"].as_u64().unwrap() as usize;
-                let structures = study["structures"].as_array().unwrap();
-                let params = study["parameters"].as_array().unwrap().iter();
-                let params = params.map(|one| {
-                    let count = one["labels"].as_array().unwrap().len();
-                    let name = one["name"].as_str().unwrap().to_string();
-                    (name, json!(count - 1 - trial % count))
-                });
-                answer.result = Some(json!({"structure": trial % structures.len(),
-                    "params": params.collect::<serde_json::Map<_, _>>()}));
+                if let Some(name) = call.params.get("name") {
+                    let parameter = &study["parameters"][name.as_str().unwrap()];
+                    let count = parameter["labels"].as_array().unwrap().len();
+                    answer.result = Some(json!(count - 1 - trial % count));
+                } else if study["sampler"] != "grid"
+                    || trial != 2
+                    || call.params.contains_key("sampler")
+                {
+                    answer.result = Some(json!(
+                        trial % study["structures"].as_u64().unwrap() as usize
+                    ));
+                }
             }
             HostAction::ReportTrial => {
                 let stops = call.params["trial"] == 1;
@@ -1473,7 +1476,26 @@ fn a_network_receives_the_verbose_of_its_training_and_whole_steps_of_epochs() {
     assert!(fits.iter().all(|call| call["params"]["verbose"].is_null()));
 }
 
-/// The host proposes; Core fits, scores and chooses.
+#[test]
+fn a_complete_grid_gives_the_remaining_trials_to_the_next_phase() {
+    let host = toy("python");
+    let recipe = json!([{"model":"lib.Line","finetune_params":{
+        "engine":"optuna","seed":2,"phases":[{"n_trials":4,"sampler":"grid"},{"n_trials":2,"sampler":"random"}],
+        "model_params":{"slope":[0.5,1.0]}}}]);
+    hosted(&host, recipe, &data(), json!({})).unwrap();
+    let asked = calls(&host, "ask_trial");
+    let switches = asked
+        .iter()
+        .map(|call| &call["params"])
+        .filter(|p| p.get("sampler").is_some())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        switches,
+        vec![&json!({"trial":2,"sampler":"random","seed":3}); 4]
+    );
+    assert_eq!(calls(&host, "tell_trial").len(), 24);
+}
+
 #[test]
 fn a_host_optimiser_proposes_the_trials_that_core_scores() {
     let data = data();

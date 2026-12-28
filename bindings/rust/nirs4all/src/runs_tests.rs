@@ -354,3 +354,26 @@ fn an_error_says_whether_the_recipe_is_wrong_or_not_supported_yet() {
         assert!(!error.unsupported);
     }
 }
+
+#[test]
+fn each_recipe_gets_the_budget_of_the_call() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let ridge = |id| recipe(id, "n4m:models.regularized.ridge");
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("first.json");
+    std::fs::write(&file, ridge("a").to_string()).unwrap();
+    let request = json!({
+        "datasets": [{"dataset": data()}], "pipeline": [file, ridge("b")],
+        "tuning": {"n_trials": 2, "seed": 3, "space": {"model.alpha": [0.125, 8.0]}}
+    });
+    let answer = run(request).unwrap();
+    let runs = answer["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 2);
+    for (run, name) in runs.iter().zip(["a", "b"]) {
+        let facts = &run["results"]["manifest"]["run"];
+        assert_eq!(facts["pipeline"], name);
+        assert_eq!(facts["searches"][0]["trials"].as_array().unwrap().len(), 2);
+    }
+}

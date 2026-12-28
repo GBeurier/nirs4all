@@ -82,6 +82,7 @@ fn an_option_of_the_run_replaces_the_one_of_the_recipe() {
         let given = other.get("n_trials").unwrap_or(&other);
         assert_eq!(replaced.pointer(place), Some(given));
     }
+    assert_eq!(record(recipe.clone(), json!({"refit": []}))["refit"], false);
     let refitted = record(recipe.clone(), json!({"refit": true}));
     assert_eq!(refitted.get("refit"), None);
     // `tuning` keeps the options that the run does not give.
