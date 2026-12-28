@@ -158,14 +158,14 @@ def test_a_setting_beside_a_dataset_in_memory_keeps_its_other_ones(files):
     memory.set_aggregate("batch")
     for dataset in (memory, {**files, "aggregate": "batch"}):
         assert settings_of(DatasetConfigs(dataset, repetition="sample_id").get_dataset_at(0)) == ("sample_id", "batch", None, False)
-        with pytest.warns(UserWarning, match="`aggregate` names the column 'batch'") if dataset is not memory else warnings.catch_warnings():
-            assert settings_of(DatasetConfigs(dataset, aggregate_method="median").get_dataset_at(0)) == ("batch", "batch", "median", False)
+        # The column `sample_id` names each sample twice, so it is the repetition of the two datasets.
+        assert settings_of(DatasetConfigs(dataset, aggregate_method="median").get_dataset_at(0)) == ("sample_id", "batch", "median", False)
 
 
 def test_a_list_of_settings_has_one_for_each_dataset(files):
-    configs = DatasetConfigs([files, files], repetition=["sample_id", None], task_type=["auto", "multiclass"], signal_type=[None, "absorbance"])
+    configs = DatasetConfigs([files, files], repetition=["batch", None], task_type=["auto", "multiclass"], signal_type=[None, "absorbance"])
     first, second = configs.get_datasets()
-    assert (first.repetition, second.repetition) == ("sample_id", None) and configs.repetitions == ["sample_id", None]
+    assert (first.repetition, second.repetition) == ("batch", "sample_id") and configs.repetitions == ["batch", None]
     assert first.is_regression and second.is_classification and second.signal_type() == "absorbance"
     for name, values in (("aggregate", ["sample_id"]), ("task_type", ["regression"] * 3)):
         with pytest.raises(ValueError, match=rf"{name} list length \({len(values)}\) must match number of datasets \(2\)"):
@@ -173,11 +173,11 @@ def test_a_list_of_settings_has_one_for_each_dataset(files):
 
 
 def test_datasets_of_one_name_keep_their_own_settings(files):
-    pair = DatasetConfigs([{**files, "name": "wheat", "repetition": "sample_id"}, {**files, "name": "wheat", "task_type": "multiclass"}])
+    pair = DatasetConfigs([{**files, "name": "wheat", "repetition": "batch"}, {**files, "name": "wheat", "task_type": "multiclass"}])
     first, second = pair.get_datasets()
-    assert (first.name, second.name) == ("wheat", "wheat") and (first.repetition, second.repetition) == ("sample_id", None) and second.is_classification
+    assert (first.name, second.name) == ("wheat", "wheat") and (first.repetition, second.repetition) == ("batch", "sample_id") and second.is_classification
     first, second = (pair.get_dataset(*entry) for entry in pair.configs)
-    assert (first.repetition, second.repetition) == ("sample_id", None) and second.is_classification and not first.is_classification
+    assert (first.repetition, second.repetition) == ("batch", "sample_id") and second.is_classification and not first.is_classification
 
 
 # What the SDK says
@@ -218,7 +218,7 @@ def test_a_run_scores_each_sample_and_refuses_an_aggregate_that_is_no_column(tmp
     each = scores(DatasetConfigs({**files, "aggregate": "sample_id"}), "mapping")
     assert each["fold0_agg"][0] == 4  # 8 scans
     assert scores(DatasetConfigs.from_io(specification(files, aggregate={"by": "sample_id"})), "io") == each
-    with pytest.raises(ValueError, match="no metadata column `smaple_id`. Its columns: sample_id, batch"):
+    with pytest.raises(ValueError, match="the dataset has no `smaple_id`. Its metadata columns: sample_id, batch"):
         scores(DatasetConfigs({**files, "aggregate": "smaple_id"}), "wrong")
 
 
