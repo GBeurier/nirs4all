@@ -540,27 +540,6 @@ pub(crate) fn with_training_bands(
     Ok((record, warnings))
 }
 
-/// Refit the recipe with the same input and response columns.
-pub(crate) fn retraining_rows(
-    config: &Value,
-    metadata: &BTreeMap<String, Value>,
-    dataset: &Value,
-) -> Result<(Value, Vec<String>), String> {
-    let schema = metadata.get("raw_source_schema").unwrap_or(&Value::Null);
-    let (mut record, warnings) = with_training_bands(config, schema, dataset)?;
-    let data = &mut record["dataset"];
-    if let Some(labels) = metadata
-        .get("native_pipeline_target_names")
-        .filter(|_| !data["y"].is_null())
-    {
-        let trained = json!({
-            "target_names": labels, (io::UNNAMED_TARGETS): metadata.contains_key(io::UNNAMED_TARGETS),
-        });
-        nirs4all_io_core::training_record::take_training_targets(data, &trained)?;
-    }
-    Ok((record, warnings))
-}
-
 /// The sources of `dataset` that the model of `config` reads, with the bands of its training.
 /// `signed` is the schema of its only source.
 pub(crate) fn as_read(config: &Value, signed: &Value, dataset: &Value) -> Result<AsRead, String> {

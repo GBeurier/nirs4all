@@ -612,25 +612,24 @@ pub(crate) fn retrain_stored(
     stored: &StoredTraining,
     request: NativeRetrainRequest<'_>,
 ) -> ActionResult<NativeRetrained> {
-    if matches!(request.mode, RetrainMode::Transfer { .. }) && request.random_state.is_some() {
+    if !matches!(request.mode, RetrainMode::Transfer { .. }) {
+        return retrain_rows(stored, request);
+    }
+    if request.random_state.is_some() {
         return Err(NativeActionError::Record(SEED_OF_A_TRANSFER.into()));
     }
-    // The new archive keeps the rows in training order.
-    let given = decode_record(request.record, request.memory_budget)?;
-    let (read, warnings) = stored.retraining_rows(&given)?;
-    let mut made = if read == given {
-        retrain_rows(stored, request)?
-    } else {
-        let record =
-            serde_json::to_vec(&read).map_err(|e| NativeActionError::Record(e.to_string()))?;
-        retrain_rows(
-            stored,
-            NativeRetrainRequest {
-                record: &record,
-                ..request
-            },
-        )?
+    // The kept steps read the bands of their training. The new archive keeps the rows as read.
+    let given = normalized_record(&decode_record(request.record, request.memory_budget)?)?;
+    let (read, warnings) = stored.with_training_bands(&given)?;
+    if read == given {
+        return retrain_rows(stored, request);
+    }
+    let record = serde_json::to_vec(&read).map_err(|e| NativeActionError::Record(e.to_string()))?;
+    let request = NativeRetrainRequest {
+        record: &record,
+        ..request
     };
+    let mut made = retrain_rows(stored, request)?;
     made.warnings.extend(warnings);
     Ok(made)
 }

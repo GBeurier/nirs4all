@@ -601,14 +601,10 @@ impl StoredTraining {
             .config(&self.fit.plan().campaign, &self.source_id)
     }
 
-    /// The new record in training order, and what the user has to know.
-    pub(crate) fn retraining_rows(&self, record: &Value) -> ActionResult<(Value, Vec<String>)> {
-        crate::pipeline_workflow::dsl_sources::retraining_rows(
-            &self.config(),
-            &self.fit.plan().campaign.metadata,
-            record,
-        )
-        .map_err(|e| {
+    /// `record` with the bands of the training in each source, and what the user has to know.
+    pub(crate) fn with_training_bands(&self, record: &Value) -> ActionResult<(Value, Vec<String>)> {
+        let signed = self.metadata("raw_source_schema");
+        with_training_bands(&self.config(), signed.unwrap_or(&Value::Null), record).map_err(|e| {
             NativeActionError::Schema(format!(
                 "the new data does not match the fitted estimator: {e}"
             ))

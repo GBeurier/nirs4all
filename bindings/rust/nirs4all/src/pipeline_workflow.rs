@@ -749,11 +749,8 @@ fn rerun(
     library: &Path,
     run_id: &str,
 ) -> Result<Value, RunError> {
-    let package = validate_pipeline(&model)?;
+    validate_pipeline(&model)?;
     let config = &model["config"];
-    let metadata = &package.template.campaign.metadata;
-    let (dataset, warnings) = dsl_sources::retraining_rows(config, metadata, &request["dataset"])?;
-    request["dataset"] = dataset;
     let key = if config.get("stack").is_some() {
         "stack"
     } else {
@@ -773,14 +770,7 @@ fn rerun(
     {
         request["retrain_of"] = model;
     }
-    let mut run = with_options(&request, || run_record(&request, &source, library, run_id))?;
-    if let Some(found) = run
-        .pointer_mut("/results/manifest/run/warnings")
-        .and_then(Value::as_array_mut)
-    {
-        found.extend(warnings.into_iter().map(Value::from));
-    }
-    Ok(run)
+    with_options(&request, || run_record(&request, &source, library, run_id))
 }
 
 fn execute_native(
