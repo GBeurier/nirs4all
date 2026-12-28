@@ -169,6 +169,30 @@ stored <- function(folder) {
 observe <- function(plan, work) {
   if (identical(plan$route, "archive")) return(saved_file(plan, work))
   if (plan$route %in% c("host", "fold-cv")) return(user_run(plan, work))
+  if (identical(plan$route, "workspace-rows")) {
+    recipe <- plan$recipe
+    matrix_of <- function(rows) do.call(rbind, lapply(rows, unlist))
+    train <- lapply(names(recipe$targets), function(name) nirs4all_dataset(matrix_of(recipe$x), unlist(recipe$targets[[name]]), unlist(recipe$sample_ids), name = name))
+    query <- recipe$query
+    data <- nirs4all_dataset(matrix_of(query$x), unlist(query$y), sample_ids = unlist(query$sample_ids))
+    folder <- file_in(work, "workspace")
+    nirs4all_run(recipe$pipeline, train, refit = recipe$refit, workspace_path = folder, save_charts = FALSE)
+    space <- nirs4all_open_workspace(folder)
+    fit <- list()
+    first <- function(m) nirs4all_predict(m, data)$y_pred[[1]]
+    for (row in nirs4all_results(space, "top", group_by = "dataset")) {
+      model <- nirs4all_model(space, row)
+      key <- paste0(row$dataset, row$params$alpha)
+      path <- nirs4all_export(model, file_in(work, paste0(key, ".n4a")))
+      why <- nirs4all_explain(model, data, method = "exact")
+      cal <- nirs4all_calibrate(model, data, coverages = .5)
+      report <- nirs4all_robustness(model, data)
+      again <- nirs4all_retrain(model, data, mode = "transfer")
+      fit[[key]] <- c(first(model), first(nirs4all_load_model(path)), why$prediction[[1]][[1]],
+                      cal$calibrators[[1]][["[]"]]$radii[[1]]$value, report$reference$metrics[[1]]$metrics$rmse, first(again))
+    }
+    return(list(fit = to_json(fit), replay = raw("null")))
+  }
   if (identical(plan$route, "workspace-record")) {
     folder <- file_in(work, "workspace")
     saved <- nirs4all_command("recipe-read", list(input = plan$data))
