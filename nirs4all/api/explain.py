@@ -125,7 +125,7 @@ def explain(
     options = dict(n_background=n_background, background_indices=background_indices, sample_indices=sample_indices,
                    output=output, feature_names=feature_names, group_width=group_width, group_ranges=group_ranges,
                    n_permutations=n_permutations, n_coalitions=n_coalitions, lime_kernel_width=lime_kernel_width,
-                   lime_ridge=lime_ridge, random_state=random_state, include_rows=include_rows, sample_ids=sample_ids)
+                   lime_ridge=lime_ridge, random_state=random_state, include_rows=include_rows)
     options = {key: value for key, value in options.items() if value is not None}
     if baseline != "background":
         options["baseline"] = baseline
@@ -148,7 +148,7 @@ def explain(
     for key in ("sample_indices", "background_indices"):
         if options.get(key) is not None:
             options[key] = np.asarray(options[key]).tolist()
-    given = _given(data)
+    given = _given(data, sample_ids)
     if figures or folder is not None:
         if "dataset" not in given or len(given["dataset"]["dataset"]["sources"]) == 1:
             options["include_rows"] = True

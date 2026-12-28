@@ -298,7 +298,7 @@ another order.
 | `predictions.set_repetition_column("lot")` | `repetition="lot"` in the dataset, or `top(3, by_repetition="lot")` for one answer |
 | `with predictions:` | Remove it. `with open_workspace(path) as workspace:` closes the files |
 | `save_artifacts=False` kept the scores and the predictions in the workspace | It writes nothing there. `pandas.DataFrame(result.filter()).to_pickle("run.pkl")` keeps the scores and the predictions of a run without its models |
-| A stored model of one source or one branch, by its `chain_id` | The workspace keeps the model of `result.best`. Write the others before you close the result: `for row in result.top(): result.export(f"{row['branch_name']}.n4a", row)` |
+| A stored model of one source or one branch, by its `chain_id` | `nirs4all.model(workspace, row)` uses the refit of that result row. A run ID alone selects the winner. Use `refit={"top_k": 2}` in `run` to keep the two best pipelines |
 | `save_workspace_predict_result`, `load_workspace_predict_result(s)` | `prediction.to_dataframe().to_csv(path)`, then `pandas.read_csv(path)`. The workspace keeps the predictions of its runs: `open_workspace(path).predictions()` |
 | `save_workspace_tuning_result`, `load_workspace_tuning_result` | Each run of a workspace keeps its searches: `open_workspace(path).experiment(run_id).view["manifest"]["run"]["searches"]`. `result.searches` has the same mappings, with the `run_id` of each |
 | `result.top(5)`, also with `score_scope="all"`, `"mix"`, `"flat"` or `"auto"`, had the final models among its rows | The average of the folds for each candidate. `result.top(5, score_scope="refit")` ranks the final models by their validation score, and with `rank_partition="test"` by their score on the test rows |
@@ -321,7 +321,7 @@ another order.
 | `result.best_score`, `best_rmse` of a run with `engine="native"`: the validation score | The score on the test rows, NaN without test rows. `result.cv_best_score` and `result.cv_best["scores"]["val"]["rmse"]` have the validation score |
 | `result.selection`, `result.best_mae` | `result.cv_best["metric"]`, `result.cv_best["partition"]` and `result.cv_best["scores"]["val"]["mae"]` |
 | `predict(data=X, session=s)` | `s.predict(X)` |
-| `predict(chain_id=..., workspace_path="ws", data=X, trust_host_state=True)` | `open_workspace("ws").export_model(result.run_id, "model.n4a")`, then `predict("model.n4a", X)` |
+| `predict(chain_id=..., workspace_path="ws", data=X, trust_host_state=True)` | `open_workspace("ws").export_model(row, "model.n4a")`, then `predict("model.n4a", X)` |
 | `explain(result, X, session=s)` | `explain(result, X)`: the model decides everything that a session gave |
 | `run(recipe, data, session=s)` trained the session, and refused another recipe | It takes only the options of `s`. `s.run(data)` trains the model of the session |
 | `retrain(model, data, mode="transfer")` gave a result with scores | It gives the new model, fitted once on all the rows. Predict rows that it did not see and compare them with their targets, or `model.export("model.n4a")` |
@@ -513,7 +513,7 @@ result.interval(0.9).lower, result.interval(0.9).upper
 | A `PredictResult` or its dictionary, with `y_true` | `calibrate_predictions(y, prediction.y_pred, prediction.sample_ids, coverages=0.9)` |
 | Two rows with the same `sample_ids` were refused | They are two scans of one sample: one score, the larger error, and one unit in `unit_coverage`. Give two names to two samples |
 | `result_metadata=`, `target_name`, `predictor_fingerprint`, `run_id`, `pipeline_id`, `chain_id`, `prediction_id` | `save_workspace_calibrated_result("ws", calibration, metadata={"run_id": result.run_id, "target": "protein"})`. For a prediction, `PredictResult(y_pred, sample_ids=ids, metadata={...})` before `predict_calibrated`, which keeps them |
-| `calibrate({"chain_id": ..., "workspace_path": "ws"})` | `open_workspace("ws").export_model(result.run_id, "model.n4a")`, then `calibrate("model.n4a", data)` |
+| `calibrate({"chain_id": ..., "workspace_path": "ws"})` | `open_workspace("ws").export_model(row, "model.n4a")`, then `calibrate("model.n4a", data)` |
 | `load_workspace_calibrated_result("ws", fingerprint)` | The identifier that `save_workspace_calibrated_result` returned |
 | The metadata of each calibration sample in the result | The calibration keeps their names in `sample_ids`. Keep the other columns in your own table |
 | A result with a row `best` in an object of your own | `calibrate(own.best, data)` |

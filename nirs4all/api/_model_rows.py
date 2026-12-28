@@ -17,7 +17,6 @@ from nirs4all.data.inputs import read_dataset
 from .core_model import core_model
 from .core_run import record_of
 from .results import PredictResult
-from .session import Session
 
 
 @contextmanager
@@ -26,7 +25,7 @@ def model_source(model: Any, *, load: bool = False) -> Iterator[core.NativePipel
     if not load and isinstance(model, (str, Path)):
         yield model
         return
-    fitted = core_model(model._trained() if isinstance(model, Session) else model)
+    fitted = core_model(model)
     if isinstance(fitted, core.FittedModel):
         with TemporaryDirectory() as directory:
             yield fitted.export(Path(directory) / "model.n4a")
