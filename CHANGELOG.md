@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+- `by_repetition=True` works with `repetition="fruit", aggregate=False`, as in 1.10.
 - `tuning` finds named pairs such as `("pca", PCA(2))` in branches, choices and the steps of a source.
 - `nirs4all.dataset(table, unit="cm-1")` declares the unit of the DataFrame columns, and titles such as `5000 cm-1` give their own.
 - A choice after a branch can compare a `MetaModel` with `{"merge": "mean"}`.

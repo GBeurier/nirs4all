@@ -60,7 +60,7 @@ The dataset operations take their dataset as the receiver. For example, `data.ro
 IO takes column names from file headers, explicit DataFrame labels and the name of a Series. Digits count too.
 Headerless files, lists and NumPy arrays have no column names. A default pandas DataFrame displays its column numbers.
 Use `feature_names` or `wavelengths` for bands and `target_names` for targets to supply your own.
-Numeric band labels normally give wavelengths in nm. Labels such as `5000 cm-1` give their own unit, and `unit="cm-1"` of `nirs4all.dataset` or `header_unit` declares it. Whole numbers from 0 or 1, also one in four such as `1, 5, 9`, are names unless you declare a unit. After a training in cm⁻¹, a table with the same numbers and no unit is read in cm⁻¹, with a warning.
+Numeric band labels normally give wavelengths in nm. Labels such as `5000 cm-1` give their own unit, also in `feature_names` and in the header of a file, and `unit="cm-1"` of `nirs4all.dataset` or `header_unit` declares it. Whole numbers from 0 or 1, also one in four such as `1, 5, 9`, are names unless you declare a unit. After a training in cm⁻¹, a table with the same numbers and no unit is read in cm⁻¹, with a warning.
 
 | Names on the new rows | Names in training | How bands and targets match |
 |---|---|---|
@@ -625,7 +625,7 @@ Import `chart` from `nirs4all`.
 | --- | --- |
 | `analyzer.plot_top_k(k=5, rank_metric="rmse")` | `chart("top_models", result, k=5, metric="rmse")` |
 | `analyzer.plot_confusion_matrix(k=4)` | `chart("confusion_matrix", result, k=4)` |
-| `analyzer.plot_confusion_matrix(aggregate="lot")`: the most frequent class of the scans of a lot | `chart("confusion_matrix", result, by_repetition="lot", repetition_method="vote")`. For a metadata column, the default is now the class with the largest mean probability. The repetitions declared by the dataset still vote, unless you write `repetition_method="mean"` |
+| `analyzer.plot_confusion_matrix(aggregate="lot")`: the most frequent class of the scans of a lot | `chart("confusion_matrix", result, by_repetition="lot", repetition_method="vote")`. Without `repetition_method`, the method is that of the run, for every column: the vote when the dataset declares repetitions, else the class with the largest mean probability |
 | `analyzer.plot_histogram(display_metric="r2")` | `chart("score_distribution", result, metric="r2")` |
 | `analyzer.plot_heatmap("model_name", "preprocessings")` | `chart("score_heatmap", result, x="model", y="steps")` |
 | `analyzer.plot_branch_heatmap(y_var="fold_id")` | `chart("score_heatmap", result, x="steps", y="fold", scope="cv")` |
@@ -726,7 +726,8 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | Two operators in one step, such as `{"y_processing": ..., "exclude": ...}`: only one ran | One step for each |
 | `{"_or_": [None, KFold(3)]}`: a recipe without folds beside one with folds | Two recipes: `nirs4all.run([[Ridge()], [KFold(3), Ridge()]], data)` |
 | `MetaModel` after branches that it does not all read (`BranchScope`), then a merge | The `MetaModel` at the end of each branch: `{"branch": [[SNV(), PLSRegression(3), MetaModel(Ridge())], [...]]}` |
-| `feature_widths` in a `merge`, `"on_missing": "warn"` | Remove them. The first had no effect. A missing prediction always stops the run |
+| `feature_widths` in a `merge`: zeros filled a branch up to this number of columns | Remove it, or add the zeros at the end of the branch: `FunctionTransformer(pad)`, where `pad(x)` gives `np.pad(x, ((0, 0), (0, 5)))` for five more columns. They only change a model that draws columns at random, such as a forest |
+| `"on_missing": "warn"` in a `merge` | Remove it. A missing prediction always stops the run |
 | `parallel` among the names of a `branch` | Remove it. `nirs4all.run(..., n_jobs=4)` runs the folds at the same time |
 | `aggregate_method: "median"` for classes | `"vote"`, or `"mean"` for the mean of the probabilities |
 | Complex numbers in `X` or `y`: the imaginary parts were dropped | Give real numbers, as `np.abs(X)`, or both parts as columns: `np.hstack([X.real, X.imag])` |

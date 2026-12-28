@@ -162,8 +162,9 @@ chart("top_models", scans, by_repetition="sample_id")
 
 Use `by_repetition=True` to join the repetitions declared by the dataset. With either form,
 `repetition_method` is `"mean"`, `"median"` or `"vote"`, and `repetition_exclude_outliers=True` leaves out the
-scans that are far from the others. By default the method is the one declared by the dataset (for classes, the vote) and the mean
-for another column. In a heatmap, `aggregate` combines the scores in each cell.
+scans that are far from the others. By default the method is that of the run, for every column: the one declared by the dataset,
+else for classes the vote when the dataset declares repetitions, else the mean. For classes, `"mean"` takes the largest mean
+probability. In a heatmap, `aggregate` combines the scores in each cell.
 
 ## Charts of a dataset
 
