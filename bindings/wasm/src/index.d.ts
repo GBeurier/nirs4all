@@ -3,8 +3,9 @@ import type { Controller, ControllerFunctions } from './host.js';
 
 export type Numbers = readonly number[] | Float32Array | Float64Array;
 /** The rows of a matrix. `NaN` and `null` are missing values. */
-export type Matrix = readonly (Numbers | readonly (number | null | bigint)[])[] | { data: Numbers; rows: number; cols: number };
-export type Targets = Numbers | readonly (string | boolean | number | null)[] | Matrix | Record<string, readonly (string | number | null)[]>;
+export type Matrix = readonly (Numbers | readonly (number | null | bigint)[])[] | { data: Numbers; rows: number; cols: number; columns?: Names };
+type TargetColumn = Numbers | readonly (string | boolean | number | null)[];
+export type Targets = TargetColumn | readonly TargetColumn[] | Matrix | Record<string, TargetColumn>;
 export type Names = readonly (string | number | bigint)[];
 export type Metadata = Record<string, readonly (string | number | boolean | null | undefined)[]>;
 /** An answer of Core, with the names of docs/. `native_json` gives its exact text. */
@@ -12,13 +13,13 @@ export type Answer = Record<string, any>;
 
 export interface Fold { fold_id: string; train_sample_ids: readonly string[]; validation_sample_ids: readonly string[] }
 export interface DatasetOptions {
-  sample_ids?: Names; metadata?: Metadata; groups?: string | readonly (string | number | null)[]; repetition?: string;
+  sample_ids?: Names | BigInt64Array | BigUint64Array; metadata?: Metadata; groups?: string | readonly (string | number | null)[]; repetition?: string;
   /** The metadata column of a unit larger than the sample: its rows count once in the scores. */
   independent_unit_ids?: string;
   /** One name for all rows, one for each, or the numbers of the rows of each partition, from 0. */
   partition?: string | readonly string[] | Record<string, Numbers>;
   /** The column of the target, when `X` is the path of one table. */
-  target?: string; wavelengths?: Numbers; unit?: string; feature_names?: Names; target_names?: readonly string[];
+  target?: string; wavelengths?: Numbers | readonly Numbers[]; unit?: string | readonly (string | null)[]; feature_names?: Names | readonly Names[]; target_names?: readonly string[];
   task_type?: 'regression' | 'classification'; folds?: readonly Fold[]; aggregate?: unknown; operands?: unknown; name?: string;
 }
 export interface Dataset { readonly record: string; toJSON(): Answer }

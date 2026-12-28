@@ -571,12 +571,13 @@ impl Scenario<'_> {
                     if let Some(parts) = rows.remove("partition") {
                         rows.insert("partitions".into(), parts);
                     }
-                    if let Some(headers) = rows
-                        .remove("feature_names")
-                        .or_else(|| rows.remove("wavelengths"))
-                    {
-                        let unit = rows.remove("unit");
-                        rows.insert("sources".into(), json!([{"headers":headers,"unit":unit}]));
+                    if case["integer64"] == true {
+                        for id in rows["sample_ids"].as_array_mut().unwrap() {
+                            *id = json!(id.as_str().unwrap().parse::<i64>()?);
+                        }
+                    }
+                    if let Some(columns) = case.get("columns") {
+                        rows.insert("sources".into(), json!([{"columns": columns}]));
                     }
                     let mut x = recipe["x"].as_array().unwrap().clone();
                     let mut y = recipe["y"].as_array().unwrap().clone();
@@ -592,9 +593,21 @@ impl Scenario<'_> {
                             .collect();
                         rows.insert("partitions".into(), parts);
                     }
-                    let columns = [0, 1].map(|i| y.iter().map(|row| &row[i]).collect::<Vec<_>>());
-                    rows.insert("targets".into(), json!(columns));
-                    let mut read = declared_rows(rows, serde_json::from_value(json!([x]))?)?;
+                    if let Some(columns) = case["targets"].as_object() {
+                        rows.insert("targets".into(), columns.values().cloned().collect());
+                        rows.insert("target_names".into(), columns.keys().cloned().collect());
+                    } else {
+                        let columns =
+                            [0, 1].map(|i| y.iter().map(|row| &row[i]).collect::<Vec<_>>());
+                        rows.insert("targets".into(), json!(columns));
+                    }
+                    let mut read = match declared_rows(rows, serde_json::from_value(json!([x]))?) {
+                        Ok(read) => read,
+                        Err(reason) => {
+                            records[name] = json!({"refusal": reason});
+                            continue;
+                        }
+                    };
                     let (mut view, _) = DatasetView::new(read.rows)?;
                     if let Some(columns) = case.get("metadata") {
                         view.change("add_metadata", json!({"columns":columns}))?;

@@ -4,6 +4,7 @@
 
 - Each recipe gets the full tuning budget on each dataset. An empty `refit` list skips the final fit. Runs save charts only with artifacts.
 
+- JavaScript and Octave preserve mixed target columns and logical values. Named matrices accept bands for each source. JavaScript matrix blocks can supply `columns`.
 - JavaScript rejects target rows of different lengths. JavaScript and Octave keep the column names of added targets.
 - Robustness and calibration apply the fitted target cuts of a run or its archive. Robustness includes classes seen only during evaluation when it computes specificity.
 - Python SHAP and LIME use the same batches of masks and row labels as the built-in explainers. The Octave host starts with `nirs4all.serve_host()`.

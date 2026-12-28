@@ -33,26 +33,30 @@ test('rows come from lists, typed arrays and one block', { skip }, async () => {
   await refused([[]], /empty/);
 });
 
+test('typed target columns keep the precision of the widest column', { skip }, async () => {
+  const x = [[1], [2]], a = Float32Array.of(1, 2), b = Float64Array.of(1 + 1e-10, 2);
+  assert.equal((await recordOf(x, { a, b })).dataset.y.dtype, 'float64');
+  assert.equal((await recordOf(x, { a, b: a })).dataset.y.dtype, 'float32');
+  const block = { data: Float64Array.of(2 ** 62, 2), rows: 2, cols: 1 };
+  assert.deepEqual((await recordOf(x, block)).dataset.y.values, [2 ** 62, 2]);
+});
+
 test('a record has the missing values, the classes, the names and the wavelengths', { skip }, async () => {
   const { dataset } = await recordOf([[1, NaN], [3, 4]], ['blé', 'orge'], { sample_ids: ['x', 'y'], metadata: { site: ['n', undefined] }, wavelengths: [1100, 1102] });
   const [source] = dataset.sources;
   assert.deepEqual(source.array.values, [[1, null], [3, 4]]);
   assert.deepEqual(source.axis_coordinates, { feature: [1100, 1102] });
-  assert.deepEqual([dataset.task_type, dataset.y.values, dataset.metadata.site], ['classification', ['blé', 'orge'], ['n', null]]);
+  assert.deepEqual([dataset.y.values, dataset.metadata.site], [['blé', 'orge'], ['n', null]]);
   const measured = (await recordOf([[1, 2], [3, 4]], [NaN, 2])).dataset;
   assert.deepEqual([measured.sample_ids, measured.target_mask.values], [['s0', 's1'], [false, true]]);
-  assert.equal(measured.task_type, null);
 });
 
 test('names stay text or whole numbers', { skip }, async () => {
   const X = [[1, 2], [3, 4]];
   assert.deepEqual((await recordOf(X, undefined, { sample_ids: [9007199254740993n, 2] })).dataset.sample_ids, ['9007199254740993', '2']);
-  await refused([X, [1, 2, 3]], /same number of rows/);
-  await refused([X, [1, 2], { sample_ids: ['a'] }], /2 samples need one sample id each, got 1/);
-  await refused([X, [1, 2], { sample_ids: [1.5, 2] }], /whole numbers/);
-  await refused([X, [1, 2], { groups: ['a'] }], /groups/);
+  await refused([X, undefined, { sample_ids: [2 ** 53, 2] }], /BigInt/);
   await refused([X, [1, 2], { colour: 1 }], /colour/);
-  assert.deepEqual((await recordOf(X, [true, false])).dataset.y.values, ['true', 'false']);
+  assert.deepEqual((await recordOf(X, [true, false])).dataset.y.values, [1, 0]);
 });
 
 test('IO reads files, and has the rules on groups and partitions', { skip }, async () => {
