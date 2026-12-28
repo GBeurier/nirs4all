@@ -1502,6 +1502,10 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
     if scenario["route"] == "dataset-records" {
         for (name, case) in scenario["recipe"]["cases"].as_object().unwrap() {
             let record = &observation["fit"][name];
+            if let Some(scores) = expect.get("scores") {
+                let found = &observation["replay"][name];
+                push(checks, &format!("dataset.{name}.scores"), close(found, scores, expect["cross_host"]["numeric_atol"].as_f64().unwrap()), found.to_string());
+            }
             if let Some(reason) = case.get("refusal") {
                 push(checks, &format!("dataset.{name}.refusal"), record["refusal"] == *reason, record["refusal"].to_string());
             } else {

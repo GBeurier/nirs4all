@@ -1049,7 +1049,13 @@ pub(crate) fn prepare_action(
     let new = metadata_anchor.filter(|_| input_id.is_none());
     let (mut value, warnings) = rows_as_read(&config, new, &raw)?;
     let normalized = normalized_record(&value)?;
-    if input_id.is_some() {
+    // A measurement written as text needs the same cut before IO builds the prediction package.
+    if input_id.is_some()
+        || (nirs4all_io_core::training_record::is_task_undeclared(&value)
+            && campaign
+                .metadata
+                .contains_key(crate::pipeline_workflow::dsl_cut_target::CUT_POINTS))
+    {
         value = recipe.with_learned_target(campaign, value)?;
     }
     // The stored training record keeps the source that the fit read as its

@@ -637,6 +637,7 @@ impl Scenario<'_> {
                 };
                 let recipe = &self.plan["recipe"];
                 let mut records = json!({});
+                let mut replay = Value::Null;
                 for (name, case) in recipe["cases"].as_object().unwrap() {
                     let mut rows = case["options"].as_object().cloned().unwrap_or_default();
                     rows.entry("name").or_insert(json!("dataset"));
@@ -669,8 +670,9 @@ impl Scenario<'_> {
                         rows.insert("targets".into(), columns.values().cloned().collect());
                         rows.insert("target_names".into(), columns.keys().cloned().collect());
                     } else {
-                        let columns =
-                            [0, 1].map(|i| y.iter().map(|row| &row[i]).collect::<Vec<_>>());
+                        let columns = (0..y[0].as_array().unwrap().len())
+                            .map(|i| y.iter().map(|row| row[i].clone()).collect::<Value>())
+                            .collect::<Value>();
                         rows.insert("targets".into(), json!(columns));
                     }
                     let mut read = match declared_rows(rows, serde_json::from_value(json!([x]))?) {
@@ -689,8 +691,50 @@ impl Scenario<'_> {
                     }
                     read.rows = view.declared().clone();
                     records[name] = dataset_item(read)?.item["dataset"].take();
+                    if self.runs("run") {
+                        let data = &records[name];
+                        let train = arrays(&recipe["train"])?["dataset"].take();
+                        let steps = &recipe["pipeline"];
+                        let model = run(
+                            &json!({"dataset":train, "pipeline":steps, "test_data":data}),
+                            "",
+                            self.library,
+                            RUN,
+                        )?;
+                        let search = run(
+                            &json!({"dataset":train, "pipeline":[steps[1]], "tuning":recipe["tuning"], "score_data":data}),
+                            "",
+                            self.library,
+                            RUN,
+                        )?;
+                        let query =
+                            json!({"model":model, "dataset":data, "options":{"coverages":[0.5]}});
+                        let cal = nirs4all::pipeline_uncertainty::calibrate(
+                            &query.to_string(),
+                            None,
+                            None,
+                            self.library,
+                            RUN,
+                            Default::default(),
+                        )?;
+                        let query = json!({"model":model, "dataset":data, "scenarios":[]});
+                        let report = nirs4all::pipeline_robustness::robustness(
+                            &query.to_string(),
+                            None,
+                            self.library,
+                            RUN,
+                            Default::default(),
+                        )?;
+                        let best = nirs4all::results(&model["results"], &json!({"name":"best"}))?;
+                        replay[name] = json!([
+                            best[0]["final"]["test_score"],
+                            search["training_outcome"]["variant_records"][0]["score"],
+                            cal["calibrators"][0]["[]"]["radii"][0]["value"],
+                            report["reference"]["metrics"][0]["metrics"]["rmse"]
+                        ]);
+                    }
                 }
-                Ok([records, Value::Null, Value::Null])
+                Ok([records, replay, Value::Null])
             }
             "dataset" => self.user_table(),
             "columns" => {

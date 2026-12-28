@@ -189,12 +189,13 @@ replay = 'null'; retrain = 'null'; dataset = ''; recipe = member(plan_text, 'rec
 if strcmp(plan.route, 'archive'), fit = saved_file(plan, work); return; end
 if any(strcmp(plan.route, {'host', 'fold-cv'})), [fit, replay] = user_run(plan, recipe, work); return; end
 if strcmp(plan.route, 'dataset-records')
-    records = {}; more = plan.recipe.append;
+    records = {}; scores = {};
     for key = fieldnames(plan.recipe.cases).'
         entry = plan.recipe.cases.(key{1}); args = {};
         if isfield(entry, 'options'), args = [fieldnames(entry.options) struct2cell(entry.options)].'; end
         X = plan.recipe.x; y = plan.recipe.y;
         if isfield(entry, 'targets'), y = entry.targets; end
+        if isfield(entry, 'typed'), X = int32(X); end
         if isfield(entry, 'integer64')
             ids = entry.options.sample_ids;
             numbers = zeros(1, numel(ids), 'int64');
@@ -219,11 +220,27 @@ if strcmp(plan.route, 'dataset-records')
         if isfield(entry, 'metadata'), table = nirs4all.add_metadata(table, entry.metadata); end
         if isfield(entry, 'declare'), table = nirs4all.declare(table, entry.declare); end
         if isfield(entry, 'append')
+            more = plan.recipe.append;
             table = nirs4all.add_samples(table, more.x, struct('partition','test'), 'feature_names', more.feature_names);
             table = nirs4all.add_targets(table, struct('b',more.b,'a',more.a));
         end
         records = [records {key{1}, nirs4all.internal.datasetText(table)}];
+        if asks(plan, 'run')
+            rows = nirs4all.dataset(plan.recipe.train.x, plan.recipe.train.y);
+            quiet = {'save_artifacts',false,'save_charts',false};
+            run = nirs4all.run(member(recipe,'pipeline'),rows,'test_data',table,quiet{:});
+            tuning = plan.recipe.tuning; tuning.score_data = table;
+            tuning.space = containers.Map({'model.alpha'}, {{tuning.space.model_alpha}});
+            search = nirs4all.run(plan.recipe.pipeline(2),rows,'tuning',tuning,quiet{:});
+            best = nirs4all.results(run,'best');
+            cal = nirs4all.calibrate(run,table,'coverages',.5);
+            groups = fieldnames(cal.calibrators);
+            report = nirs4all.robustness(run,table);
+            values = [best.final.test_score, search.run.searches.trials.score, cal.calibrators.(groups{1}).radii.value, report.reference.metrics.metrics.rmse];
+            scores = [scores {key{1},jsonencode(values)}];
+        end
     end
+    if asks(plan, 'run'), replay = object(scores{:}); end
     fit = object(records{:}); return
 end
 if strcmp(plan.route, 'columns'), fit = owner(nirs4all.pipeline_columns(member(recipe, 'pipeline'), jsondecode(member(recipe, 'columns')))); return; end
