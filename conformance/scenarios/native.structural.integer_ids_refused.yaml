@@ -18,4 +18,3 @@ expect:
   outcome:
     refused:
       default: "Nonempty string identities required"
-      python: "source sample_ids must contain non-empty string IDs"

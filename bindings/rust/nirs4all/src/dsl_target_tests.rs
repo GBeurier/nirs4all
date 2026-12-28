@@ -328,6 +328,47 @@ fn a_cut_target_gives_the_run_of_its_classes() {
     assert!(error.contains("already has classes"), "{error}");
 }
 
+/// The points of `low` are far from those of `high`, so an exchange gives other classes.
+#[test]
+fn learned_points_follow_the_name_of_their_target() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let of = |names: [&str; 2]| {
+        let mut data = shifted(None);
+        let value = |row: usize, name: &str| match name {
+            "low" => far(row, None),
+            _ => 900.0 - far(row, None),
+        };
+        let rows = everything().into_iter();
+        let rows = rows.map(|row| names.map(|name| value(row, name).to_string()));
+        let rows = rows.collect::<Vec<_>>();
+        let dataset = &mut data["dataset"];
+        dataset["y"] = json!({"dtype": "object", "shape": [rows.len(), 2], "values": rows});
+        dataset["target_names"] = json!(names);
+        dataset["task_type"] = json!("regression");
+        data
+    };
+    let params = json!({"n_bins": 2, "strategy": "uniform"});
+    let class = "n4m:preprocessing.resampling.kbins_discretizer";
+    let cut = json!({"y_processing": {"class": class, "params": params}});
+    let labels = json!({"labels": {"target": "high"}});
+    let model = json!({"model": {"class": "n4m:models.classification.pls_logistic",
+        "params": {"n_components": 2, "fit_inputs": labels}}});
+    let record = run(json!([cut, model]), &of(["low", "high"])).unwrap();
+    let library = library();
+    let budget = crate::n4a::N4aMemoryBudget::host_allocator();
+    let report = |names| {
+        let asked = json!({"model": record, "dataset": of(names), "scenarios": []}).to_string();
+        let robust = crate::pipeline_robustness::robustness;
+        let report = robust(&asked, None, &library, "cut", budget).unwrap();
+        report["reference"]["metrics"][0]["metrics"]["accuracy"].clone()
+    };
+    let accuracy = report(["low", "high"]);
+    assert!(accuracy.as_f64().unwrap() > 0.7, "{accuracy}");
+    assert_eq!(accuracy, report(["high", "low"]));
+}
+
 /// The points come once from the training rows, so the run is the one of the written points.
 #[test]
 fn points_learned_from_the_training_rows_give_the_run_of_the_written_points() {

@@ -395,10 +395,8 @@ impl Points {
             None if part.is_none() => selected,
             None => io::normalize_dataset(dataset)?,
         };
-        if let Some(points) = answer.get(crate::pipeline_workflow::dsl_cut_target::CUT_POINTS) {
-            let points: Vec<Vec<f64>> = Deserialize::deserialize(points).map_err(text)?;
-            nirs4all_io_core::training_record::cut_targets(&mut record, &points)?;
-        }
+        let metadata = &pipeline.plan().campaign.metadata;
+        crate::pipeline_workflow::dsl_cut_target::cut_as_learned(&mut record, metadata)?;
         let [output] = answer["outputs"].as_array().map_or(&[][..], Vec::as_slice) else {
             return Err("this reads a model with one output".into());
         };
@@ -671,22 +669,7 @@ impl<'a> Labelled<'a> {
             return Ok(None);
         }
         let known = names(&self.raw["target_names"]);
-        // IO numbers the targets of arrays, which have no names.
-        let numbered = |names: &[String]| {
-            let mut names = names.iter().enumerate();
-            names.all(|(at, name)| *name == format!("y{at}"))
-        };
-        // The one target of a new dataset can have another name.
-        let by_place = known.len() == targets.len()
-            && (known.len() == 1 || numbered(&known) || numbered(targets));
-        let column = |(at, name): (usize, &String)| {
-            let named = known.iter().position(|known| known == name);
-            named
-                .or(by_place.then_some(at))
-                .ok_or_else(|| format!("the dataset has no target {name}"))
-        };
-        let columns = targets.iter().enumerate().map(column);
-        let columns = columns.collect::<Result<Vec<_>, _>>()?;
+        let columns = nirs4all_io_core::training_record::target_columns(targets, &known)?;
         let mask = &self.raw["target_mask"]["values"];
         let cell = |values: &Value, row: usize, column: usize| match &values[row] {
             Value::Array(cells) => cells[column].clone(),
