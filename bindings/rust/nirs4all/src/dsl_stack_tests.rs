@@ -134,6 +134,17 @@ fn a_stack_gives_the_values_of_scikit_learn() {
         assert_eq!(rows.len(), 36);
         assert_near(error(&rows, &data), score);
         only_quantities(&record);
+        let tests = crate::results(
+            &record["results"],
+            &json!({"name": "query", "filters": {"partition": "test"}, "arrays": true}),
+        )
+        .unwrap();
+        assert!(!tests.is_empty());
+        for row in tests {
+            let predictions = row["y_pred"].as_array().unwrap();
+            assert_eq!(predictions.len(), 4);
+            assert!(predictions.iter().all(|v| v.as_f64().unwrap().is_finite()));
+        }
         // Export, load, predict.
         assert_rows(&new_rows(&record, &data), &test);
     }
@@ -979,6 +990,32 @@ fn a_merge_keeps_the_best_classifier_by_a_metric_of_its_probabilities() {
             alone.contains(&held_out(&stack(json!(models), best))),
             "{metric}"
         );
+    }
+    // With two candidates in each branch, every fold scores all four, including
+    // the one discarded by the first branch before the probability mean.
+    for (metric, key) in [("f1", "f1"), ("auc", "roc_auc"), ("log_loss", "log_loss")] {
+        let steps = json!([{"branch": [models, [classifier(LOGISTIC, 1), classifier(LOGISTIC, 2)]]},
+            {"merge":{"predictions":[
+                {"branch": 0, "select": "best", "metric": metric, "aggregate": "proba_mean"},
+                {"branch": 1, "aggregate": "proba_mean"}]}}, classifier(LOGISTIC, 1)]);
+        let record = run(steps, &data).unwrap();
+        let rows = crate::results(
+            &record["results"],
+            &json!({"name": "query", "filters": {"partition": "val"}}),
+        )
+        .unwrap();
+        assert!(rows.iter().any(|r| r["fold_id"] == "avg"
+            && r["branch_name"].is_null()
+            && r["val_score"].as_f64().unwrap().is_finite()));
+        for fold in ["fold0", "fold1", "fold2"] {
+            let base = rows
+                .iter()
+                .filter(|r| r["fold_id"] == fold && !r["branch_name"].is_null());
+            assert_eq!(base.clone().count(), 4);
+            for row in base {
+                assert!(row["scores"]["val"][key].as_f64().unwrap().is_finite());
+            }
+        }
     }
 }
 
