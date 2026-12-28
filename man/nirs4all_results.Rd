@@ -14,20 +14,22 @@ nirs4all_results(object, what = "top", ...)
 \item \code{"best"}: \code{final}, the final model that cross-validation chose, and \code{cv}, the best model in cross-validation. The test
 scores take no part.
 \item \code{"top"}: the best rows, by the validation score. Its options are \code{n}, \code{metric}, \code{partition}, \code{scope} (\code{"cv"}, \code{"folds"} or
-\code{"refit"}), \code{ascending}, \code{group_by}, \code{aggregated}, \code{aggregate}, \code{filters} and \code{arrays}.
+\code{"refit"}), \code{ascending}, \code{group_by}, \code{aggregated}, \code{filters} and \code{arrays}.
 \item \code{"query"}: the rows that have each value of \code{filters}, as \code{list(partition = "test")}.
 \item \code{"report"}: one row for each model. With \code{naming = "ml"}, the scores have the names of machine learning.
 \item \code{"models"}: for each model name in a run, its row in cross-validation and the one of its final model.
 \item \code{"compare"}: for each pair of \code{rows}, their scores on the samples that both predict, their \code{difference} and which one is \code{better}.
 \code{rows} is a list of filters that each name one row, as \code{list(list(branch_name = "snv"), list(branch_name = "msc"))}. The other
-options are \code{metric}, \code{partition} and \code{aggregate}.
+options are \code{metric} and \code{partition}.
 \item \code{"summary"}: the mean, the spread and the number of the scores of each group of rows, the best mean first. \code{by} names the
 fields that make a group, by default \code{"branch_name"}. The other options are \code{metrics}, \code{partition}, \code{scope} and \code{filters}.
 \item \code{"classes"}: the classes of the final model, in the order of its probabilities. \code{"steps"}: its steps before the models.
 \item \code{"notes"}: the \code{warnings}, and in \code{notices} what Core set for you. \code{"validate"}: scores that are no numbers.
 }}
 
-\item{...}{The options of this reading.}
+\item{...}{For \code{top}, \code{best}, \code{query} and \code{compare}, set \code{by_repetition} to \code{TRUE} for the declared repetitions or
+to a metadata column name. With a join, \code{repetition_method} (\code{"mean"}, \code{"median"} or \code{"vote"}) and
+\code{repetition_exclude_outliers} override the run's settings. In \code{top}, \code{aggregated} ranks stored sample scores.}
 }
 \value{
 One record for \code{best}, \code{notes} and \code{validate}, labels for \code{classes}, and a list of rows otherwise.

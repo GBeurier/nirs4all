@@ -23,7 +23,8 @@ nirs4all_chart(
 
 \item{file}{The picture to write: \code{.png}, \code{.svg} or another format of Core.}
 
-\item{...}{The options of the chart.}
+\item{...}{Join scans with \code{by_repetition}, \code{repetition_method} and \code{repetition_exclude_outliers} as in
+\code{\link[=nirs4all_results]{nirs4all_results()}}. In a heatmap, \code{aggregate} combines scores in each cell.}
 
 \item{renderer}{A host operator name or a function of one description returning a ggplot or a list with \code{format} and \code{content}.}
 }

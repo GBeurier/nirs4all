@@ -182,11 +182,16 @@ test_that("the scans of a sample give one score", {
   folds <- lapply(0:1, function(k) list(fold_id = paste0("fold", k), train_sample_ids = example$ids[match(plant, unique(plant)) %% 2L != k],
                                         validation_sample_ids = example$ids[match(plant, unique(plant)) %% 2L == k]))
   run <- quiet_run(list(list(model = ridge())), nirs4all_dataset(example$X, example$y, example$ids, data.frame(plant = plant),
-    folds = folds, aggregate = list(column = "plant", method = "mean")))
-  rows <- nirs4all_results(run, "query", filters = list(partition = "val"), aggregate = list(column = "plant"))
-  expect_gt(length(rows), 0L)
-  report <- jsonlite::fromJSON(nirs4all_native_json(run), simplifyVector = FALSE)$results$predictions
-  by_plant <- Filter(function(row) !is.null(row$aggregation), report)
+    folds = folds, repetition = "plant", aggregate = list(column = "plant", method = "mean")))
+  stored <- nirs4all_results(run, "top", aggregated = TRUE)[[1]]
+  expect_length(stored$sample_ids, 12L)
+  for (by in list(TRUE, "plant")) {
+    joined <- nirs4all_results(run, "top", by_repetition = by)[[1]]
+    expect_equal(joined$rank_score, stored$rank_score)
+    expect_equal(joined$y_pred, stored$y_pred)
+  }
+  rows <- nirs4all_results(run, "query", filters = list(partition = "val"), by_repetition = "plant")
+  by_plant <- Filter(function(row) !is.null(row$aggregation), rows)
   expect_gt(length(by_plant), 0L)
   for (row in by_plant) expect_true(all(unlist(row$aggregation$unit_sizes) == 3L))
 })
