@@ -95,6 +95,7 @@ fn options(
         | "numerical-procedure-run"
         | "role-fit"
         | "diagnostics"
+        | "compare_preprocessings"
         | "role-select"
         | "role-apply"
         | "methods-manifest" => &["input", "output", "methods-library"],
@@ -945,13 +946,17 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         .map_err(|error| format!("experiment publication refused: {error}"))?;
         return emit_json(values, &serde_json::to_value(experiment.native)?);
     }
-    if command == "chart" {
+    if matches!(command, "chart" | "compare_preprocessings") {
         let library = values.get("methods-library").map(Path::new);
         let _runtime = library
             .map(crate::methods::configure_methods_runtime_for_source)
             .transpose()?;
-        let format = values.get("format").map(|_| text_option(values, "format"));
         let input = read_json_transport(Path::new(required(values, "input")?))?;
+        if command == "compare_preprocessings" {
+            let comparison = crate::compare_preprocessings(&serde_json::from_str(&input)?)?;
+            return emit_bytes(values, &serde_json::to_vec(&comparison)?);
+        }
+        let format = values.get("format").map(|_| text_option(values, "format"));
         if let Some(path) = values.get("destination") {
             let (kind, bytes) = crate::charts::chart_output(&input, "auto")?;
             let path = Path::new(path).with_extension(kind);
@@ -1889,6 +1894,7 @@ mod tests {
             crate::calibrate,
             crate::robustness,
             crate::chart,
+            crate::compare_preprocessings,
             crate::dataset,
             crate::diagnostics,
         );

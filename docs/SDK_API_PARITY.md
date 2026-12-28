@@ -26,6 +26,7 @@ Generated from [Core’s API table](../conformance/api.yaml). See [conformance](
 | Apply one scenario to the specified sources. | `nirs4all.change_spectra` | `nirs4all_change_spectra` | `nirs4all.change_spectra` | `change_spectra` | `nirs4all::change_spectra` | `nirs4all change_spectra` |
 | Describe or draw a chart of results or data. Join scans with by_repetition, repetition_method and repetition_exclude_outliers. In a heatmap, aggregate combines scores in each cell. | `nirs4all.chart` | `nirs4all_chart` | `nirs4all.chart` | `chart` | `nirs4all::chart` | `nirs4all chart` |
 | Send a named request to Core. | `nirs4all.command` | `nirs4all_command` | `nirs4all.command` | `command` | `nirs4all::command` | — |
+| Compare named datasets before and after each preprocessing. Rank by mean centroid or spread improvement. | `nirs4all.compare_preprocessings` | `nirs4all_compare_preprocessings` | `nirs4all.compare_preprocessings` | `compare_preprocessings` | `nirs4all::compare_preprocessings` | `nirs4all compare_preprocessings` |
 | Measure coverage and width against observations, using the units and groups of the prediction unless supplied here. | `nirs4all.conformal_metrics` | `nirs4all_conformal_metrics` | `nirs4all.conformal_metrics` | `conformal_metrics` | — | — |
 | Register the functions that implement an operator in this host. | `nirs4all.controller` | `nirs4all_controller` | `nirs4all.controller` | `controller` | — | — |
 | Start a project in a new folder. | `nirs4all.create_workspace` | `nirs4all_create_workspace` | `nirs4all.create_workspace` | `create_workspace` | `nirs4all::create_workspace` | `nirs4all create_workspace` |
@@ -105,6 +106,7 @@ Generated from [Core’s API table](../conformance/api.yaml). See [conformance](
 | `change_spectra` | `datasets:List`, `scenario:Record`, `sources:List=null` | Datasets | Invalid arguments or unavailable host. |
 | `chart` | `name:Text`, `result:Value=null`, `dataset:Data=null`, `file:Path=null`, `renderer:Text=null` | Chart | Unknown chart, incompatible data, unsupported format or unavailable renderer. |
 | `command` | `name:Text`, `options:Record=null`, `record:Value=null` | Answer | Unknown name or flag, missing option, unreadable input or occupied output. |
+| `compare_preprocessings` | `raw:Record`, `preprocessed:Record`, `components:Integer=10`, `neighbors:Integer=10`, `metric:Text="centroid_improvement"` | PreprocessingComparison (`measures`, `distances`, `planes`, `pairs`, `summary`) | Unknown dataset or metric, incompatible shapes or too few samples. |
 | `conformal_metrics` | `prediction:Prediction`, `y_true:Targets`, `sample_ids:List=null`, `unit_ids:List=null`, `groups:List=null` | Metrics | Missing identities, overlapping samples or incompatible prediction shapes. |
 | `controller` | `functions:Value` | Controller | Invalid arguments or unavailable host. |
 | `create_workspace` | `path:Path`, `project_id:Text="workspace"` | Workspace (`path`, `workspace_id`, `revision`) | Missing, damaged or occupied workspace path, or unsupported project format. |
@@ -173,6 +175,7 @@ Generated from [Core’s API table](../conformance/api.yaml). See [conformance](
 - Use object, data for training_columns and trained_on. This puts the training first, as in predict. Use prediction before values in scoring_targets so that the learned cuts travel with the prediction.
 - Use selector before method or count for every row query. A selector is one record, so a metadata column can have the same name as an option. Use sample_ids for a list of ids. The rows table keeps sample because it names the id of one row.
 - Use indexes.partition and indexes.sample for add_samples, the row declaration that IO already accepts from Python. A copy needs an augmentation name. Python can also check a processing label.
+- For compare_preprocessings, raw maps dataset names to matrices. Preprocessed matrices are grouped first by preprocessing, then by dataset. The command takes ordered name and value pairs at both levels. The summary ranks mean centroid_improvement or spread_improvement, largest first, omitting ratios with a zero raw distance.
 - Use a request record for diagnostics because the fields of fold and array requests differ. The task is explicit.
 - Use generate for lists of choices and generate_variants for recipe generators. The former gives plans with seeds and the latter returns expanded values.
 - Use the names of groups for group_by when no columns are specified in calibrate_predictions. For class probabilities, supply one observed class per row.

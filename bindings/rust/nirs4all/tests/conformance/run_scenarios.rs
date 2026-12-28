@@ -698,6 +698,23 @@ impl Scenario<'_> {
                         let query = json!({"model":model, "dataset":query["dataset"]});
                         args["prediction"] = predict(&query, self.library, RUN)?;
                     }
+                    "raw" => {
+                        let entries = |sets: Value| -> Value {
+                            sets.as_object()
+                                .unwrap()
+                                .iter()
+                                .map(|(name, rows)| json!([name, rows]))
+                                .collect()
+                        };
+                        args["raw"] = entries(args["raw"].take());
+                        args["preprocessed"] = args["preprocessed"]
+                            .as_object()
+                            .unwrap()
+                            .iter()
+                            .map(|(name, sets)| json!([name, entries(sets.clone())]))
+                            .collect();
+                        flags["methods-library"] = json!(self.library);
+                    }
                     "choices" => args["strategy"] = json!("cartesian"),
                     _ => {}
                 }

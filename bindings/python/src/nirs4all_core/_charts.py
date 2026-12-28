@@ -58,25 +58,29 @@ def chart(name: str, result: Any = None, dataset: Any = None, *,
 
 
 def compare_preprocessings(raw: Mapping[str, Any], preprocessed: Mapping[str, Mapping[str, Any]], *,
-                           components: int = 10, neighbors: int = 10,
+                           components: int = 10, neighbors: int = 10, metric: str = "centroid_improvement",
                            methods_library_path: str | Path | None = None) -> dict[str, Any]:
     """What each preprocessing changes in the principal components of some datasets.
 
     ``raw`` has the rows of each dataset, and ``preprocessed`` those of each dataset after each
     preprocessing, in the same order. The answer has ``measures`` (each dataset before and after),
-    ``distances`` (between the datasets) and ``planes`` (the samples on two common components). It
-    is the ``result`` of the charts ``preprocessing_planes``, ``preprocessing_measures`` and
+    ``distances`` (between datasets), ``planes`` (two common components), ``pairs`` (distances side by
+    side) and ``summary`` (means and sample deviations). Rank by mean ``centroid_improvement`` or
+    ``spread_improvement``, the fraction of the raw distance removed. A zero raw distance has no
+    improvement. Pass the answer as the ``result`` of the charts ``preprocessing_planes``, ``preprocessing_measures`` and
     ``dataset_distances``. A dataset needs more than twice as many rows as ``neighbors``.
     """
-    from ._native import compare_preprocessings_json
+    import numpy as np
+
+    from ._native_pipeline import command
 
     def rows(datasets: Mapping[str, Any]) -> list[Any]:
-        return [(name, getattr(x, "tolist", lambda x=x: x)()) for name, x in datasets.items()]
+        return [(name, np.asarray(x, dtype=float).tolist()) for name, x in datasets.items()]
 
     sets = {"raw": rows(raw), "preprocessed": [(name, rows(datasets)) for name, datasets in preprocessed.items()],
-            "components": components, "neighbors": neighbors}
+            "components": components, "neighbors": neighbors, "metric": metric}
     library = methods_library_path or os.environ.get("N4M_LIBRARY_PATH") or os.environ.get("N4M_LIB_PATH")
-    return json.loads(compare_preprocessings_json(json.dumps(sets, allow_nan=False), library and str(library)))
+    return command("compare_preprocessings", {"methods_library": library}, sets)
 
 
 @overload

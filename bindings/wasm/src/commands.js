@@ -1,8 +1,8 @@
 // Every command of Core, its charts and its runtimes.
 import { ask, call, fullPath, isPath, onPage } from './core.js';
-import { datasetText } from './dataset.js';
-import { answered, exactJson, optional, textOf } from './json.js';
-import { Model, asModel, native_json } from './model.js';
+import { check_options, datasetText, matrix } from './dataset.js';
+import { answered, exactJson, isAnswer, optional, textOf } from './json.js';
+import { asModel, native_json } from './model.js';
 
 /** Run a command of Core by its name: `console.log(await command('help'))` lists them. The options `{ run_id: 'a' }`
  * are `--run-id a`. `record` is what the command reads in `--input`: a value, or JSON text. */
@@ -10,6 +10,16 @@ export async function command(name, options = {}, record) {
   const request = record === undefined || typeof record === 'string' ? record : exactJson(record, true);
   const { archive, ...flags } = options, { text } = await ask(name, request, { archive, flags });
   return /^\s*[\[{"0-9tfn-]/.test(text) ? answered(text) : text;
+}
+
+/** Compare named matrices before and after each preprocessing. Keep samples in the same order.
+ * The summary ranks the mean fraction of the raw distance removed, omitting zero denominators. */
+export async function compare_preprocessings(raw, preprocessed, options) {
+  const { components = 10, neighbors = 10, metric = 'centroid_improvement' } = check_options(options, ['components', 'neighbors', 'metric']);
+  const rows = sets => Object.entries(sets).map(([name, X]) => [name, matrix(X)]);
+  return call('compare_preprocessings', exactJson({
+    raw: rows(raw), preprocessed: Object.entries(preprocessed).map(([name, sets]) => [name, rows(sets)]), components, neighbors, metric,
+  }, true));
 }
 
 /** A chart of a result or of a dataset, drawn by Core. `name` is the name of a chart, as `top_k`, or a
@@ -24,7 +34,7 @@ export async function chart(name, { result, dataset, file, format, ...rest } = {
   if (typeof rest.renderer === 'function') throw new TypeError("Name an exported renderer, as javascript:./draw.js#bars, in Node.js");
   const request = typeof name !== 'string' ? textOf(rest.renderer === undefined ? name : { ...name, renderer: rest.renderer }) : {
     chart: optional(name), options: exactJson(rest, true),
-    result: result && (isPath(result) || !(result instanceof Model) && result.kind === undefined ? (await asModel(result)).text : native_json(result)),
+    result: result && native_json(isAnswer(result) ? result : await asModel(result)),
     dataset: dataset === undefined || isPath(dataset) ? optional(dataset) : await datasetText(dataset),
   };
   if (format) return (await ask('chart', request, { flags: { format } })).text;

@@ -19,6 +19,17 @@ pub struct PreprocessingSets {
     pub components: usize,
     /// Neighbours of the trustworthiness.
     pub neighbors: usize,
+    /// Rank by the mean reduction of this distance.
+    #[serde(default)]
+    pub metric: Improvement,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Improvement {
+    #[default]
+    CentroidImprovement,
+    SpreadImprovement,
 }
 
 /// The answer of [`compare_preprocessings`]. The charts `preprocessing_planes`,
@@ -28,6 +39,36 @@ pub struct PreprocessingComparison {
     pub measures: Vec<PreprocessingMeasures>,
     pub distances: Vec<DatasetDistances>,
     pub planes: Vec<PreprocessingPlane>,
+    pub pairs: Vec<PreprocessingPair>,
+    pub summary: Vec<PreprocessingSummary>,
+}
+
+/// Distances side by side. An improvement is the fraction removed, absent for a zero raw distance.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PreprocessingPair {
+    pub dataset_1: String,
+    pub dataset_2: String,
+    pub preprocessing: String,
+    pub centroid_dist_raw: f64,
+    pub centroid_dist_pp: f64,
+    pub spread_dist_raw: f64,
+    pub spread_dist_pp: f64,
+    pub subspace_angle_raw: f64,
+    pub subspace_angle_pp: f64,
+    pub centroid_improvement: Option<f64>,
+    pub spread_improvement: Option<f64>,
+}
+
+/// Means over the pairs with a value, and sample deviations for two or more values.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PreprocessingSummary {
+    pub preprocessing: String,
+    pub centroid_improv_mean: Option<f64>,
+    pub centroid_improv_std: Option<f64>,
+    pub spread_improv_mean: Option<f64>,
+    pub spread_improv_std: Option<f64>,
+    pub centroid_dist_pp: f64,
+    pub spread_dist_pp: f64,
 }
 
 /// One dataset before and after one preprocessing.
@@ -122,6 +163,9 @@ pub fn compare_preprocessings(sets: &PreprocessingSets) -> Result<PreprocessingC
             .iter()
             .map(|(name, all)| (Some(name), all)),
     );
+    let mut raw = BTreeMap::<_, usize>::new();
+    let mut pairs = Vec::new();
+    let mut summary = Vec::new();
     for (preprocessing, datasets) in views {
         let mut all: Vec<f64> = Vec::new();
         for (dataset, rows) in datasets {
@@ -136,17 +180,47 @@ pub fn compare_preprocessings(sets: &PreprocessingSets) -> Result<PreprocessingC
             }
             all.extend(rows.iter().flatten());
         }
+        let start = pairs.len();
         for (at, (dataset, rows)) in datasets.iter().enumerate() {
             for (other, others) in &datasets[at + 1..] {
                 let found = transfer(rows, others, sets, false)?;
-                distances.push(DatasetDistances {
+                let mut row = DatasetDistances {
                     datasets: [dataset.clone(), other.clone()],
                     preprocessing: preprocessing.cloned(),
                     centroid: scalar(&found, "centroid_distance")?,
                     spread: scalar(&found, "spread_distance")?,
                     grassmann: scalar(&found, "grassmann_distance")?,
-                });
+                };
+                let mut key = [dataset, other];
+                key.sort();
+                if let Some(name) = preprocessing {
+                    let index = raw
+                        .get(&key)
+                        .ok_or_else(|| format!("`{name}` lists dataset `{dataset}` twice"))?;
+                    let before: &DatasetDistances = &distances[*index];
+                    row.datasets.clone_from(&before.datasets);
+                    let improvement = |a: f64, b: f64| (a != 0.).then(|| 1. - b / a);
+                    pairs.push(PreprocessingPair {
+                        dataset_1: before.datasets[0].clone(),
+                        dataset_2: before.datasets[1].clone(),
+                        preprocessing: name.clone(),
+                        centroid_dist_raw: before.centroid,
+                        centroid_dist_pp: row.centroid,
+                        spread_dist_raw: before.spread,
+                        spread_dist_pp: row.spread,
+                        subspace_angle_raw: before.grassmann,
+                        subspace_angle_pp: row.grassmann,
+                        centroid_improvement: improvement(before.centroid, row.centroid),
+                        spread_improvement: improvement(before.spread, row.spread),
+                    });
+                } else {
+                    raw.insert(key, distances.len());
+                }
+                distances.push(row);
             }
+        }
+        if start < pairs.len() {
+            summary.push(summarize(&pairs[start..])?);
         }
         let count = datasets.iter().map(|(_, rows)| rows.len()).sum();
         let (points, explained) = principal_plane(&all, count)?;
@@ -160,10 +234,46 @@ pub fn compare_preprocessings(sets: &PreprocessingSets) -> Result<PreprocessingC
             datasets: datasets.iter().map(own).collect(),
         });
     }
+    let score = |row: &PreprocessingSummary| match sets.metric {
+        Improvement::CentroidImprovement => row.centroid_improv_mean,
+        Improvement::SpreadImprovement => row.spread_improv_mean,
+    };
+    summary.sort_by(|a, b| {
+        score(b)
+            .partial_cmp(&score(a))
+            .unwrap()
+            .then_with(|| a.preprocessing.cmp(&b.preprocessing))
+    });
     Ok(PreprocessingComparison {
         measures,
         distances,
         planes,
+        pairs,
+        summary,
+    })
+}
+
+fn summarize(pairs: &[PreprocessingPair]) -> Result<PreprocessingSummary> {
+    let improvements = |value: fn(&PreprocessingPair) -> Option<f64>| {
+        let values = pairs.iter().filter_map(value).collect::<Vec<_>>();
+        numbers::summary(&values).map(|stats| match stats {
+            Some(s) => (Some(s.mean), (s.count > 1).then_some(s.deviation)),
+            None => (None, None),
+        })
+    };
+    let (centroid_improv_mean, centroid_improv_std) = improvements(|p| p.centroid_improvement)?;
+    let (spread_improv_mean, spread_improv_std) = improvements(|p| p.spread_improvement)?;
+    let mean = |value: fn(&PreprocessingPair) -> f64| {
+        numbers::mean(&pairs.iter().map(value).collect::<Vec<_>>())
+    };
+    Ok(PreprocessingSummary {
+        preprocessing: pairs[0].preprocessing.clone(),
+        centroid_improv_mean,
+        centroid_improv_std,
+        spread_improv_mean,
+        spread_improv_std,
+        centroid_dist_pp: mean(|p| p.centroid_dist_pp)?,
+        spread_dist_pp: mean(|p| p.spread_dist_pp)?,
     })
 }
 
@@ -360,4 +470,80 @@ fn grid(
             names: Vec::new(),
         }],
     }
+}
+
+#[test]
+fn preprocessing_improvements_rank_the_pairs() {
+    use serde_json::json;
+    let library = std::env::var_os("N4M_LIBRARY_PATH").unwrap();
+    let _runtime =
+        crate::methods::configure_methods_runtime_for_source(std::path::Path::new(&library))
+            .unwrap();
+    // Two rectangles shifted by four. Half their points coincide, the others are four apart.
+    let a = json!([[-2, -1], [2, -1], [-2, 1], [2, 1]]);
+    let b = json!([[2, -1], [6, -1], [2, 1], [6, 1]]);
+    let half = json!([[0, -1], [4, -1], [0, 1], [4, 1]]);
+    let sets = json!({
+        "raw": [["A", a], ["B", b]], "components": 2, "neighbors": 1,
+        "preprocessed": [
+            ["same", [["A", a], ["B", b]]],
+            ["aligned", [["A", a], ["B", a]]],
+            ["half", [["B", half], ["A", a]]]
+        ]
+    });
+    let answer = json!(compare_preprocessings(&serde_json::from_value(sets).unwrap()).unwrap());
+    let pairs = answer["pairs"].as_array().unwrap();
+    for (row, distance) in pairs.iter().zip([4., 0., 2.]) {
+        assert_eq!(row["centroid_dist_raw"], 4.);
+        assert_eq!(row["centroid_dist_pp"], distance);
+        assert_eq!(row["centroid_improvement"], 1. - distance / 4.);
+        assert_eq!(row["spread_dist_raw"], 2.);
+        assert_eq!(
+            row["spread_improvement"],
+            if distance == 0. { 1. } else { 0. }
+        );
+    }
+    let summary = answer["summary"].as_array().unwrap();
+    assert_eq!(summary.len(), 3);
+    for ((row, name), mean) in summary
+        .iter()
+        .zip(["aligned", "half", "same"])
+        .zip([1., 0.5, 0.])
+    {
+        assert_eq!(row["preprocessing"], name);
+        assert_eq!(row["centroid_improv_mean"], mean);
+        assert_eq!(row.get("centroid_improv_std"), Some(&Value::Null));
+        assert_eq!(row.get("spread_improv_std"), Some(&Value::Null));
+    }
+
+    // With equal centres but different scales, only the spread ranks the three views.
+    let large = json!([[-4, -2], [4, -2], [-4, 2], [4, 2]]);
+    let centered = json!({
+        "raw": [["A", a], ["B", large]], "components": 2, "neighbors": 1,
+        "metric": "spread_improvement",
+        "preprocessed": [
+            ["same", [["A", a], ["B", large]]],
+            ["aligned", [["A", a], ["B", a]]],
+            ["half", [["A", a], ["B", half]]]
+        ]
+    });
+    let found = compare_preprocessings(&serde_json::from_value(centered).unwrap()).unwrap();
+    assert!(found.pairs.iter().all(|p| p.centroid_improvement.is_none()));
+    assert!(found
+        .summary
+        .iter()
+        .all(|p| p.centroid_improv_mean.is_none()));
+    assert_eq!(found.summary[0].spread_improv_mean, Some(1.));
+    assert_eq!(found.summary[2].spread_improv_mean, Some(0.));
+
+    // C starts at A and ends halfway to B. A-C is undefined, A-B and B-C improve by 0 and 1/2.
+    let three = json!({
+        "raw": [["A", a], ["B", b], ["C", a]], "components": 2, "neighbors": 1,
+        "preprocessed": [["move", [["A", a], ["B", b], ["C", half]]]]
+    });
+    let found = compare_preprocessings(&serde_json::from_value(three).unwrap()).unwrap();
+    let row = &found.summary[0];
+    assert_eq!(row.centroid_improv_mean, Some(0.25));
+    assert!((row.centroid_improv_std.unwrap() - 0.125_f64.sqrt()).abs() < 1e-12);
+    assert!((row.centroid_dist_pp - 8. / 3.).abs() < 1e-12);
 }

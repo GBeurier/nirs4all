@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+- `compare_preprocessings` gives distances side by side in `pairs` and ranks mean improvements in `summary` in Python, R, Octave and JavaScript.
+
 - The export of a model from a workspace writes over an older file and makes a missing folder, like the export of a run.
 - Install and import `nirs4all` for all Python functions. The compiled wheel is internal and the `n4a` import is gone.
 

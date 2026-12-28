@@ -18,13 +18,17 @@ for item = fieldnames(table.functions).'
     if isfield(spec, 'octave'), expected = spec.octave;
     elseif ~isempty(spec.arguments), expected = strjoin(regexprep(spec.arguments, ':.*', ''), ' '); end
     assert(strcmp(actual, expected), name);
-    if any(strcmp(name, {'run', 'dataset', 'explain', 'generate', 'calibrate', 'calibrate_predictions', 'robustness', 'robustness_report', 'retrain', 'expand_recipe', 'generate_variants'}))
+    if any(strcmp(name, {'run', 'dataset', 'explain', 'generate', 'compare_preprocessings', 'calibrate', 'calibrate_predictions', 'robustness', 'robustness_report', 'retrain', 'expand_recipe', 'generate_variants'}))
+        pattern = '(?:options\(|defaults = )';
         if any(strcmp(name, {'expand_recipe', 'generate_variants'}))
             source = fileread(which('nirs4all.internal.expand'));
+        elseif any(strcmp(name, {'calibrate', 'calibrate_predictions'}))
+            source = [source fileread(which('nirs4all.internal.calibrationOptions'))];
+            pattern = '(?:calibrationOptions\(|extra = |known = )';
         end
         source = regexprep(source, '\.\.\.\s*', '');
-        options = regexp(source, '(?:options\(|defaults = )struct\((.*?)\)(?:, varargin\)|;)', 'tokens', 'once');
-        pairs = regexp(options{1}, '''(\w+)'',\s*([^,]+)', 'tokens');
+        options = regexp(source, [pattern 'struct\((.*?)\)(?:, varargin\)|;)'], 'tokens');
+        pairs = regexp(strjoin([options{:}], ', '), '''(\w+)'',\s*([^,]+)', 'tokens');
         if strcmp(name, 'expand_recipe')
             assert(~isempty(strfind(source, 'defaults.changes = false')));
             pairs{end + 1} = {'changes', 'false'};

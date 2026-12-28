@@ -285,6 +285,10 @@ const OTHERS: &[(&str, &str)] = &[
     ("robustness", "Score a recipe model on perturbed data"),
     ("robustness_report", "Compare predictions on perturbed data"),
     ("results", "Query, rank or report the results of a run"),
+    (
+        "compare_preprocessings",
+        "Compare datasets before and after each preprocessing",
+    ),
     ("chart", "Draw a chart of the results of a run"),
     ("inspect_n4a", "Show the content of a .n4a file"),
     ("n4a-read", "Read a member of a .n4a file"),
