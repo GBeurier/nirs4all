@@ -456,14 +456,14 @@ fn recipe(case: &Value) -> (Value, Value) {
                 json!({"y_processing":{"class":"n4m:preprocessing.resampling.range_discretizer",
                 "params":{"edges":&[11.,13.][..n-1]}}}),
             ),
-            "learned" => steps.push(
+            "learned" | "measured" | "cuts" => steps.push(
                 json!({"y_processing":{"class":"n4m:preprocessing.resampling.kbins_discretizer",
                 "params":{"n_bins":n,"strategy":"uniform"}}}),
             ),
             _ => raw["task_type"] = json!("classification"),
         }
         let mut params = json!({"n_components":1});
-        if kind == "selected" {
+        if matches!(kind, "selected" | "cuts") {
             params["fit_inputs"] = json!({"labels":{"target":"second"}});
         }
         let model = case["model"].as_str().unwrap();
@@ -514,7 +514,7 @@ fn check_run(case: &Value, run: &Value) {
             .iter()
             .map(|i| case["truth"][i.as_u64().unwrap() as usize].clone())
             .collect();
-        let input = match case["classes"].as_array() {
+        let mut input = match case["classes"].as_array() {
             Some(axis) => {
                 let mut input = json!({"task":"classification","truth":truth,"predicted":row["y_pred"],
                     "class_labels":(0..axis.len()).collect::<Vec<_>>()});
@@ -528,6 +528,11 @@ fn check_run(case: &Value, run: &Value) {
                 json!({"task":"regression","truth":truth,"predicted":matrix("y_pred",case["columns"].as_array().unwrap().len())})
             }
         };
+        if case["kind"] == "masked" && fold == "final" {
+            for key in ["truth", "predicted"] {
+                input[key].as_array_mut().unwrap().remove(0);
+            }
+        }
         let report = diagnostics(&input);
         if case["kind"] == "missing" && fold == "final" {
             assert!(report.unwrap_err().contains("real numeric"));
@@ -602,13 +607,66 @@ fn check_operations(case: &Value, library: &Path) {
     }
     let run = run.unwrap();
     check_run(case, &run);
+    use crate::pipeline_workflow as workflow;
     let test = selected(&data, Some(&json!({"partition":"test"}))).unwrap();
+    // Repeat the extra fits once per kind of class label and for both regression widths.
+    let repeat = case["model"] == "ridge"
+        || case["model"] == "pls_logistic" && case["classes"].as_array().unwrap().len() == 2;
+    if repeat {
+        let again =
+            workflow::retrain(json!({"model":run,"dataset":data}), library, "again").unwrap();
+        check_run(case, &again);
+        let mut train = selected(&data, Some(&json!({"partition":"train"}))).unwrap();
+        train["fold_ids"] = json!(vec![Value::Null; 9]);
+        let (metric, space) = if case["model"] == "ridge" {
+            ("rmse", json!({"alpha":[0.3]}))
+        } else {
+            ("accuracy", json!({"n_components":[1]}))
+        };
+        let mut search = json!({"dataset":train,"pipeline":pipeline,"score_data":test});
+        search["pipeline"]["tuning"] =
+            json!({"engine":"n4m","sampler":"grid","metric":metric,"space":space});
+        let searched = workflow::run(&search, "spectra", library, "search");
+        if case["kind"] == "missing" && case["columns"].as_array().unwrap().len() == 2 {
+            assert!(searched
+                .unwrap_err()
+                .to_string()
+                .contains("is not a training row"));
+        } else {
+            let trial = &searched.unwrap()["training_outcome"]["variant_records"][0];
+            check(
+                trial,
+                &json!({"score":case["expected"]["final"][metric]}),
+                name,
+            );
+        }
+    }
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("model.n4a");
-    let destination = dir.path().join("calibrated.n4a");
     let archive = recipe_archive(&run, Default::default()).unwrap();
     crate::results::publish_archive(&archive, &path).unwrap();
     let pred = predict_rows(&archive, &json!({"dataset":test}), library, "p").unwrap();
+    if repeat {
+        let why = workflow::explain(&json!({"model":run,"dataset":test}), library, "why");
+        match why {
+            Err(err) => assert!(
+                case["model"] == "pls_lda" && err.contains("no probability"),
+                "{name}: {err}"
+            ),
+            Ok(why) => {
+                assert_eq!(why["rows"]["sample_ids"], pred["sample_ids"]);
+                let expected = pred.get("y_proba").unwrap_or(&pred["y_pred"]);
+                for (row, want) in why["prediction"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .zip(expected.as_array().unwrap())
+                {
+                    assert_eq!(row.get(0).filter(|_| !want.is_array()).unwrap_or(row), want);
+                }
+            }
+        }
+    }
     let expected = &case["expected"]["final"];
     let mut decisions = expected.clone();
     if case["classes"].is_array() {
@@ -619,14 +677,40 @@ fn check_operations(case: &Value, library: &Path) {
             .unwrap()
             .as_array()
             .unwrap();
-        let measured = &target[9..];
+        let measured = match case["kind"].as_str() {
+            Some("measured") => {
+                let text = json!({"prediction":pred,"values":&target[9..]});
+                assert!(crate::scoring_targets(&text)
+                    .unwrap_err()
+                    .contains("write a number"));
+                target[9..]
+                    .iter()
+                    .map(|v| json!(v.as_str().unwrap().parse::<f64>().unwrap()))
+                    .collect()
+            }
+            Some("cuts") => test["dataset"]["y"]["values"].clone(),
+            _ => json!(&target[9..]),
+        };
         let scoring =
             crate::scoring_targets(&json!({"prediction":pred,"values":measured})).unwrap();
-        let truth = scoring["scoring"]
+        let mut truth = scoring["scoring"]
             .get("values")
             .cloned()
             .unwrap_or_else(|| json!(measured));
+        if case["kind"] == "cuts" {
+            truth = truth
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r[1].clone())
+                .collect();
+        }
         let mut array = json!({"task":"classification","class_labels":case["classes"],"truth":truth,"predicted":pred["y_pred"]});
+        if case["kind"] == "masked" {
+            for key in ["truth", "predicted"] {
+                array[key].as_array_mut().unwrap().remove(0);
+            }
+        }
         for key in ["roc_auc", "log_loss"] {
             decisions.as_object_mut().unwrap().remove(key);
         }
@@ -637,6 +721,9 @@ fn check_operations(case: &Value, library: &Path) {
         );
         if case["model"] == "pls_logistic" {
             array["predicted"] = pred["y_proba"].clone();
+            if case["kind"] == "masked" {
+                array["predicted"].as_array_mut().unwrap().remove(0);
+            }
             array["prediction_kind"] = json!("probabilities");
             check(
                 &diagnostics(&array).unwrap(),
@@ -660,7 +747,29 @@ fn check_operations(case: &Value, library: &Path) {
             );
         }
     }
-    for file in [None, Some(path.as_path())] {
+    let mut queries = vec![test];
+    if case["kind"] == "cuts" {
+        let mut held = case.clone();
+        for columns in [
+            json!([case["targets"][1], case["targets"][0]]),
+            json!([case["targets"][1]]),
+        ] {
+            held["targets"] = columns;
+            let (mut other, _) = recipe(&held);
+            other["dataset"]["target_names"] = if held["targets"].as_array().unwrap().len() == 2 {
+                json!(["second", "first"])
+            } else {
+                json!(["second"])
+            };
+            queries.push(selected(&other, Some(&json!({"partition":"test"}))).unwrap());
+        }
+    }
+    for (i, (test, file)) in queries
+        .iter()
+        .flat_map(|data| [None, Some(path.as_path())].map(|file| (data, file)))
+        .enumerate()
+    {
+        let destination = dir.path().join(format!("calibrated-{i}.n4a"));
         let mut request = json!({"dataset":test,"scenarios":[]});
         if file.is_none() {
             request["model"] = run.clone();
@@ -694,6 +803,7 @@ fn check_operations(case: &Value, library: &Path) {
         );
         let refusal = match (case["model"].as_str(), case["kind"].as_str()) {
             (Some("pls_lda"), _) => Some("no class probabilities"),
+            (_, Some("masked")) => Some("cannot name a group or a class"),
             (_, Some("missing")) => Some("not a number"),
             _ => None,
         };
@@ -715,7 +825,6 @@ fn operations_match_sklearn() {
     use crate::methods::host::with_hosts;
     use crate::pipeline_workflow::dsl_pipeline::tests::host::toy;
     for case in fixture()["recipes"].as_array().unwrap() {
-        eprintln!("Checking {}", case["name"]);
         with_hosts(vec![toy("toy")], || check_operations(case, Path::new(&lib)));
     }
 }

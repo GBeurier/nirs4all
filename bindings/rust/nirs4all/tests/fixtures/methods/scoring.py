@@ -215,6 +215,16 @@ def recipes():
                            targets=values.reshape(12, -1).T.tolist(), classes=labels.get(kind, axis)[:size],
                            truth=y.tolist(), expected=expected)
 
+            if size == 2 and model == "pls_logistic":
+                common = dict(model=model, x=x[:, None].tolist(), classes=axis, truth=y.tolist(), expected=expected)
+                yield dict(common, name="text-measurement", kind="measured", targets=[measured.astype(str).tolist()])
+                yield dict(common, name="two-cuts", kind="cuts", targets=[(200 - measured).tolist(), measured.tolist()])
+                known = test[1:]
+                final = classification(axis, y[known].tolist(), decision[known].tolist(), proba[known].tolist())
+                masked = y.tolist()
+                masked[9] = None
+                yield dict(common, name="masked-class", kind="masked", targets=[masked], expected=dict(expected, final=final["expected"]))
+
     x = np.arange(12, dtype=float).reshape(-1, 1)
     for width in (1, 2):
         for kind in ("plain", "scale", "log", "missing"):

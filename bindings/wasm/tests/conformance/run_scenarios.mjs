@@ -143,13 +143,23 @@ async function observe(plan, recipe, work) {
   }
   if (route === 'columns') return { fit: owner(await n4a.pipeline_columns(recipe.pipeline, JSON.parse(encode(recipe.columns)))) };
   if (route === 'dataset-records') {
-    const fit = {}, { x, y, cases, append } = plan.recipe;
+    const fit = {}, replay = {}, { x, y, cases, append, train, pipeline, tuning } = plan.recipe;
     for (const [name, entry] of Object.entries(cases)) {
       const options = entry.options ?? {};
       if (entry.integer64) options.sample_ids = BigInt64Array.from(options.sample_ids, BigInt);
-      const table = entry.columns ? { data: Float64Array.from(x.flat()), rows: x.length, cols: entry.columns.length, columns: entry.columns } : x;
+      if (entry.object_rows_refusal) {
+        const objects = x.map(row => Object.fromEntries(entry.columns.map((key, i) => [key, row[i]])));
+        const reason = await n4a.dataset(objects, y).then(() => null, error => error.message);
+        if (reason !== entry.object_rows_refusal) throw new Error(`Unexpected result for rows of objects: ${reason}`);
+      }
+      let table = x, targets = entry.targets ?? y;
+      if (entry.columns) table = { data: Float64Array.from(x.flat()), rows: x.length, cols: entry.columns.length, columns: entry.columns };
+      if (entry.typed) {
+        table = x.map(row => Int32Array.from(row));
+        targets = entry.targets ? { amount: Float64Array.from(targets.amount) } : Float64Array.from(y.flat());
+      }
       let data;
-      try { data = await n4a.dataset(table, entry.targets ?? y, options); }
+      try { data = await n4a.dataset(table, targets, options); }
       catch (error) { fit[name] = { refusal: error.message }; continue; }
       if (entry.metadata) data = await n4a.add_metadata(data, entry.metadata);
       if (entry.declare) data = await n4a.declare(data, entry.declare);
@@ -158,8 +168,17 @@ async function observe(plan, recipe, work) {
         data = await n4a.add_targets(data, { b: append.b, a: append.a });
       }
       fit[name] = exact(data.record);
+      if (asks('run')) {
+        const rows = await n4a.dataset(train.x, train.y), quiet = { save_artifacts: false, save_charts: false };
+        const run = await n4a.run(pipeline, rows, { ...quiet, test_data: data });
+        const search = await n4a.run(pipeline.slice(1), rows, { ...quiet, tuning: { ...tuning, score_data: data } });
+        const cal = await n4a.calibrate(run, data, { coverages: .5 });
+        const report = await n4a.robustness(run, data);
+        replay[name] = [(await n4a.results(run, 'best')).final.test_score, search.run.searches[0].trials[0].score,
+          cal.calibrators[0]['[]'].radii[0].value, report.reference.metrics[0].metrics.rmse];
+      }
     }
-    return { fit };
+    return { fit, replay: asks('run') ? replay : null };
   }
   if (route === 'dataset') { // A file of a user: the recipe holds the options.
     const warnings = [], say = console.warn;

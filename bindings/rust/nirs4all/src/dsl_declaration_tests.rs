@@ -6,6 +6,10 @@ use nirs4all_io_core::dataset_view::DatasetView;
 use nirs4all_io_core::training_record::keep_rows;
 
 const CASES: &[&str] = &[
+    "csv",
+    "yaml",
+    "copies",
+    "text",
     "rows",
     "bands",
     "sources",
@@ -54,6 +58,13 @@ fn scans(case: &str) -> Value {
         column(|i| json!((i != 23).then_some(100. + (i / 2 % 7) as f64))),
     ];
     let mut labels = ["protein", "oil"];
+    if matches!(case, "text" | "mixed") {
+        for cell in targets.iter_mut().flat_map(|t| t.as_array_mut().unwrap()) {
+            if !cell.is_null() {
+                *cell = json!(cell.to_string());
+            }
+        }
+    }
     if case == "targets" {
         targets.reverse();
         labels.reverse();
@@ -72,7 +83,7 @@ fn scans(case: &str) -> Value {
     }
     let settings = json!({"name":"leaves","independent_unit_ids":"plot","groups":"leaf","task_type":"regression"});
     let mut rows = json!({"sources":sources,"sample_ids":names,"partitions":parts,"metadata":metadata,"targets":targets,"target_names":labels});
-    if matches!(case, "append" | "edits") {
+    if matches!(case, "append" | "edits" | "copies") {
         let mut view = DatasetView::default();
         let chunks: &[usize] = if case == "append" {
             &[0, 16, 24]
@@ -98,11 +109,53 @@ fn scans(case: &str) -> Value {
         view.change("add_metadata", json!({"columns":metadata}))
             .unwrap();
         view.change("declare", settings).unwrap();
+        if case == "copies" {
+            view.change("augment_samples", json!({"shapes":[[1,2],[1,2]],"sources":sources,"selector":{"sample":["23"]},"augmentation":"shift"})).unwrap();
+            for matrix in &mut matrices {
+                matrix.as_array_mut().unwrap().push(json!([99., 99.]));
+            }
+        }
         rows = json!(view.declared());
     } else {
         rows.as_object_mut()
             .unwrap()
             .extend(settings.as_object().unwrap().clone());
+    }
+    if case == "mixed" {
+        rows.as_object_mut().unwrap().remove("task_type");
+        rows["targets"]
+            .as_array_mut()
+            .unwrap()
+            .push(column(|i| json!(if i % 2 == 0 { "ash" } else { "oak" })));
+        rows["target_names"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("kind"));
+    }
+    if matches!(case, "csv" | "yaml") {
+        let dir = tempfile::tempdir().unwrap();
+        for ((file, header), matrix) in [("nir.csv", "a;b"), ("mir.csv", "c;d")]
+            .into_iter()
+            .zip(matrices)
+        {
+            let mut text = format!("{header}\n");
+            for row in matrix.as_array().unwrap() {
+                text.push_str(&format!("{};{}\n", row[0], row[1]));
+            }
+            std::fs::write(dir.path().join(file), text).unwrap();
+        }
+        let mut input = json!({"sources":[{"id":"nir","role":"features","input":"nir.csv"},{"id":"mir","role":"features","input":"mir.csv"}]});
+        if case == "yaml" {
+            std::fs::write(dir.path().join("data.yaml"), "sources:\n  - {id: nir, role: features, input: nir.csv}\n  - {id: mir, role: features, input: mir.csv}\n").unwrap();
+            input = json!("data.yaml");
+        }
+        rows.as_object_mut().unwrap().remove("sources");
+        let (mut item, warnings) = crate::dataset_read::read_dataset(
+            json!({"input":input,"base_dir":dir.path(),"rows":rows}),
+        )
+        .unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        return item["dataset"].take();
     }
     let input = declared_rows(
         rows.as_object().unwrap().clone(),
@@ -110,6 +163,10 @@ fn scans(case: &str) -> Value {
     )
     .unwrap();
     let mut data = dataset_item(input).unwrap().item["dataset"].take();
+    if case == "copies" {
+        assert_eq!(data["copy_of"][24], "23");
+        return crate::pipeline_uncertainty::selected(&data, Some(&json!({"sample":ids}))).unwrap();
+    }
     if case == "source_rows" {
         let source = &mut data["dataset"]["sources"][1];
         source["sample_ids"].as_array_mut().unwrap().reverse();
@@ -224,7 +281,13 @@ fn numbers(case: &str, model: &Value) -> Result<Numbers, String> {
     scores(&mut out, "run", &data, &run);
     let again = workflow::retrain(json!({"model":model,"dataset":data}), &library(), "retrain")?;
     scores(&mut out, "retrain", &data, &again);
-    let query = json!({"model":model,"dataset":test});
+    // The third target is a species. Only the two measurements belong to this model.
+    let held = if case == "text" {
+        part(&scans("mixed"), "test")
+    } else {
+        test.clone()
+    };
+    let query = json!({"model":model,"dataset":held});
     let predicted = workflow::predict(&query, &library(), "predict")?;
     predictions(
         &mut out,
