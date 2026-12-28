@@ -872,6 +872,10 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 
 | Your recipe or data | 1.10 | 1.11 | Why |
 | --- | --- | --- | --- |
+| A constant prediction of zero for eleven targets of 0.25 and one masked value of 100.25 | 28.94 | 0.25 | A NumPy mask excludes the missing target from RMSECV |
+| `Ridge` with `KFold(2)` and one masked feature value of 100 in twelve spectra | 18.77 | the run stops | Ridge sees the missing value. Fill it in or use a model that accepts missing values |
+| `GroupKFold(2)` with six pairs of spectra and two masked group labels in the array mapping | the run stops | 0.970 | The folds keep the two rows without a group together. The mask hides the original labels |
+| A search with one value of `Ridge.alpha` and the two bands reversed in the `score_data` DataFrame | 1e308 | 0.795 | The search now reads the bands by name. The old trial returned its failure value |
 | Targets read as text, for example with a cell `<LOD` | 11.8 | 32.2 | The model learned the rank of the text. The cell is now a missing target, with a warning |
 | A test file with the same bands in another order | 4.33 | 1.14 | Bands were matched by position, not by name |
 | `dataset.x_rows([2])` with metadata `sample_id` from 11 down to 0 and first band from 0.25 to 11.25 | 2.25 | 9.25 | Sample 2 is the tenth row. Declared folds use the same ids |
@@ -879,7 +883,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | `add_targets` with columns `b, a` and values 100.25, 0.25 after a table with columns `a, b` | 100.25 for a | 0.25 for a | Named targets follow the first table, including in separate test and search data |
 | `dataset.y({})` with 13 targets for 12 rows | 12 values | the call stops | The extra value was lost |
 | `dataset.x({"site": "A"})`, a selector on a metadata column | all the rows | the rows of site A | The selector was ignored |
-| `dataset.x({"sample": [id of a copy]})` after `augment_samples` | the spectrum of the origin | the spectrum of the copy | The copy was read as its origin |
+| `dataset.x({"sample": [12]})` after adding a copy with values `[31, 30]` to twelve rows | no rows | `[31, 30]` | A selector can name the copy itself. Selecting the original still includes its copies |
 | An empty text among classes | a class | a missing target | |
 | `sources` or `variations` with `train_x` in one entry and `test_x` in another one | paired by position | the run stops | The model was tested on another sensor. Give each entry its files in both partitions |
 | `header_unit: none`, for a file without a row of names | 39 rows | 40 rows | The first sample was read as names |

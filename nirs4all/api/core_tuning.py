@@ -96,6 +96,10 @@ def _record(place: str, data: Any) -> dict[str, Any]:
     given = {name: data.get(name) for name in ("sample_ids", "groups", "metadata")}
     if isinstance(given["metadata"], (list, tuple)):  # One mapping for each row.
         given["metadata"] = pd.DataFrame(given["metadata"], dtype=object)
-    several = isinstance(data["X"], list) and np.ndim(data["X"][0]) == 2
-    rows, matrices = array_rows(data["X"] if several else np.asarray(data["X"], dtype=float), data["y"], name="dataset", **given)
+    x = data["X"]
+    if isinstance(x, pd.DataFrame):
+        x = x.astype(float)
+    elif isinstance(x, (list, tuple)) and x and np.ndim(x[0]) == 1:
+        x = np.asarray(x, dtype=float)
+    rows, matrices = array_rows(x, data["y"], name="dataset", **given)
     return dataset_item(rows, matrices)["dataset"]
