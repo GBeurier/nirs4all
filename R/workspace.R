@@ -207,6 +207,7 @@ nirs4all_compare_preprocessings <- function(raw, preprocessed, components = 10L,
 #' @param renderer A host operator name or a function of one description returning a ggplot or a list with `format` and `content`.
 #' @param ... Join scans with `by_repetition`, `repetition_method` and `repetition_exclude_outliers` as in
 #'   [nirs4all_results()]. In a heatmap, `aggregate` combines scores in each cell.
+#'   For `folds`, give a `dataset`, `pipeline` and optional `random_state` to see the fold assignments before training.
 #' @return The path of the picture, or without `file` the description of the chart: its numbers, for your own drawing.
 #' @examples
 #' \dontrun{
@@ -224,6 +225,7 @@ nirs4all_chart <- function(name, result = NULL, dataset = NULL, file = NULL, ...
   } else {
     options <- list(...)
     options$renderer <- renderer
+    if (!is.null(options[["pipeline"]])) options$pipeline <- .nirs4all_recipe(options$pipeline)
     data <- if (.nirs4all_is_path(dataset) && !startsWith(trimws(dataset), "{")) .nirs4all_quote(dataset) else
       .nirs4all_maybe(dataset, function(data) do.call(.nirs4all_object, .nirs4all_dataset_members(data)))
     if (!is.null(result) && is.null(attr(result, "native_json"))) result <- .nirs4all_as_model(result)

@@ -378,6 +378,12 @@ observe <- function(plan, work) {
   shared <- "workspace" %in% plan$operations
   if (!several && !plan$route %in% c("native", "native-stack")) stop("unknown route ", plan$route)
   folds <- if (!is.null(plan$folds)) json_of(plan$folds)$folds
+  if ("preview" %in% plan$operations) {
+    recipe <- as.character(to_json(plan$recipe))
+    data <- nirs4all_dataset(data_text)
+    preview <- nirs4all_chart("folds", dataset = data, pipeline = recipe)
+    return(list(fit = owner(quietly(recipe, data)), replay = owner(preview)))
+  }
   model <- if (several) nirs4all_run_multimodal(data_text, to_json(plan$recipe$pipeline), plan$recipe$source_policies) else
     quietly(if (is.null(plan$recipe_file)) as.character(to_json(plan$recipe)) else plan$recipe_file,
             nirs4all_dataset(data_text, folds = folds, operands = operands),
