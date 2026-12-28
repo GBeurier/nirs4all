@@ -1,5 +1,6 @@
 # nirs4all 0.12.0
 
+- RESULT-CHANGES Matrix and data frame column names count, except a full sequence of V1 through Vn. Scoring uses the names of measurements and masks. When both tables have names, IO looks up each training name and reports missing ones. When only new rows have names, IO matches a complete set of numbers from 0 in any order (also `y`, or `y0`, `y1`, … for targets). Otherwise it reads by position and requires the same width, as it does for unnamed new rows.
 - `nirs4all_model()` selects the refitted pipeline of a workspace or experiment row. A run ID alone still selects the winner.
 - An opened workspace keeps its revision. Reopen it after a write or pass its path for the latest state. Results keep models with the same name from different runs.
 - `nirs4all_load_model()` reads models by content and opens saved experiment folders. Prediction and transformation refuse a second set of sample names.

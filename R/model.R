@@ -281,7 +281,8 @@ nirs4all_training_columns <- function(object, data) {
 nirs4all_scoring_targets <- function(prediction, values, validity_mask = NULL) {
   rows <- function(table) .nirs4all_json(unname(as.matrix(table)))
   scoring <- .nirs4all_call("scoring_targets", record = .nirs4all_object(
-    prediction = attr(prediction, "native_json"), values = rows(values), validity_mask = .nirs4all_maybe(validity_mask, rows)))$scoring
+    prediction = attr(prediction, "native_json"), values = rows(values), target_names = .nirs4all_column_names(values),
+    validity_mask = .nirs4all_maybe(validity_mask, rows), mask_names = .nirs4all_column_names(validity_mask)))$scoring
   if (is.null(scoring)) return(NULL)
   scoring[c("values", "validity_mask")] <- lapply(scoring[c("values", "validity_mask")], .nirs4all_bound)
   scoring
