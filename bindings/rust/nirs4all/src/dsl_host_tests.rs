@@ -107,6 +107,7 @@ fn operator(name: &str) -> Option<Value> {
         "params": [{"name": "slope", "type": "any", "default": 1}],
     });
     match name {
+        "lib.Site" => answer["params"][0]["name"] = json!("drop"),
         "lib.Center" => answer["columns"] = json!({"form": "exact"}),
         "lib.Best" => answer["columns"] = json!({"form": "exact", "columns": 3}),
         "lib.Fusion" => {

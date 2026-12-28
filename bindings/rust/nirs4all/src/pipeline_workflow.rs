@@ -721,7 +721,7 @@ pub(crate) fn retrain_pipeline(
     )
     .map_err(|error| error.to_string())?;
     if !matches!(mode, RetrainMode::Full) {
-        return Err("pipeline-retrain fits the stored recipe in full".into());
+        return Err("pipeline-retrain fits every step again; a transfer needs a .n4a file".into());
     }
     let config = &model["config"];
     let multimodal = model["schema"] == "nirs4all.native-multimodal.v1";
