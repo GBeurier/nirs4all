@@ -2,23 +2,15 @@
 
 from __future__ import annotations
 
-from inspect import signature
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
 import numpy as np
-import pytest
 from nirs4all import RunResult
-from nirs4all_core._results import open_workspace_experiment
 
 import nirs4all
 from nirs4all import open_workspace
-
-needs_read_at_revision = pytest.mark.skipif(
-    "at_revision" not in signature(open_workspace_experiment).parameters,
-    reason="The installed nirs4all-core cannot read an earlier revision (no at_revision field)",
-)
 
 
 def predict_stored(workspace: str | Path, run_id: str, data: Any) -> nirs4all.PredictResult:

@@ -466,6 +466,28 @@ def test_the_keys_at_the_root_of_a_recipe_are_read_in_each_form(tmp_path, form):
         nirs4all.run(write({"steps": steps, "pipeline": steps}), (X, Y), save_artifacts=False)
 
 
+@pytest.mark.parametrize("suffix, text", [
+    (".json", '{"pipeline": [{"class": "sklearn.linear_model.Ridge"}], "random_state": 7}\n'),
+    (".yaml", "# Keep this comment.\npipeline:\n  - class: sklearn.linear_model.Ridge\nrandom_state: 7\n"),
+])
+def test_inline_and_file_recipes_reach_core_verbatim(tmp_path, monkeypatch, suffix, text):
+    from nirs4all_core import _native
+
+    parse = _native.recipe_source
+    seen = []
+
+    def record(source):
+        seen.append(source)
+        return parse(source)
+
+    monkeypatch.setattr(_native, "recipe_source", record)
+    path = tmp_path / ("recipe" + suffix)
+    path.write_bytes(text.encode())
+    for recipe in (text, path):
+        assert nirs4all.run(recipe, (X, Y), save_artifacts=False).random_state["seed"] == 7
+    assert seen == [text, text]
+
+
 def test_a_run_changes_neither_the_arrays_nor_the_operators_of_the_user():
     """Also with steps that write on their input."""
     spectra, targets = X.copy(), Y.copy()
@@ -579,7 +601,7 @@ def test_complex_numbers_are_refused_and_not_cut_to_their_real_part():
             call()
 
 
-@pytest.mark.parametrize("asked", ["", "from n4m import roles; roles.manifest()", "_pipeline.load_pipeline_definition(sys.argv[1])"])
+@pytest.mark.parametrize("asked", ["", "from n4m import roles; roles.manifest()", "nirs4all.expand_recipe(json.loads(Path(sys.argv[1]).read_bytes()))"])
 def test_a_search_can_open_two_recipes_before_the_first_fit(tmp_path, asked):
     """Looking up a Methods class before the run used to load a different copy of the library."""
     import subprocess
@@ -592,7 +614,8 @@ def test_a_search_can_open_two_recipes_before_the_first_fit(tmp_path, asked):
 import sys
 import numpy as np
 import nirs4all
-from nirs4all_core import _pipeline
+import json
+from pathlib import Path
 {asked}
 
 x = np.arange(60, dtype=float).reshape(20, 3)
