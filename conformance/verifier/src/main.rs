@@ -1463,6 +1463,20 @@ fn check_columns(fit: &Value, spec: &Value, checks: &mut Checks) {
     push(checks, "columns.refusal", fit["refusal"] == spec["refusal"], fit["refusal"].to_string());
 }
 
+/// Keep the same tolerances against the definition and between hosts.
+fn dataset_differences(expect: &Value, found: &Value, want: &Value, diffs: &mut Vec<String>) {
+    let atol = expect["cross_host"]["numeric_atol"].as_f64().unwrap();
+    let spectra = expect["spectra"].as_array().unwrap();
+    for key in expect["answers"].as_object().unwrap().keys() {
+        let tolerance = if spectra.contains(&json!(key)) { atol } else { 0.0 };
+        match (found["fit"].get(key), want["fit"].get(key)) {
+            (Some(value), Some(expected)) => equal(value, expected, tolerance, key, diffs),
+            _ => diffs.push(format!("missing answer {key}")),
+        }
+    }
+    equal(&found["replay"], &want["replay"], atol, "rmse", diffs);
+}
+
 /// Judge an executed run.
 fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks: &mut Checks) {
     let expect = &scenario["expect"];
@@ -1507,6 +1521,13 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
             let found: Vec<_> = blocks.map(|block| &block["prediction_names"]).collect();
             push(checks, &format!("batch.{index}.names"), !found.is_empty() && found.iter().all(|given| *given == names), format!("{found:?}"));
         }
+        return;
+    }
+    if scenario["route"] == "dataset-calls" {
+        let want = json!({"fit":expect["answers"], "replay":expect["rmse"]});
+        let mut diffs = Vec::new();
+        dataset_differences(expect, observation, &want, &mut diffs);
+        push(checks, "dataset.calls", diffs.is_empty(), diffs.join(", "));
         return;
     }
     if scenario["route"] == "dataset-records" {
@@ -1630,7 +1651,7 @@ fn projection(scenario: &Value, observation: &Value) -> Map<String, Value> {
                 out.insert(field.into(), data[field].clone());
             }
         }
-        Some("dataset-records") | Some("fold-cv") | Some("host") | Some("conformal-rows") | Some("native-robustness") => {
+        Some("dataset-calls") | Some("dataset-records") | Some("fold-cv") | Some("host") | Some("conformal-rows") | Some("native-robustness") => {
             out.insert("fit".into(), observation["fit"].clone());
             out.insert("replay".into(), observation["replay"].clone());
         }
@@ -1713,7 +1734,12 @@ fn compare(scenario_path: &Path, observations: &[PathBuf]) -> (Value, bool) {
         let reference = Value::Object(projection(&scenario, first));
         for other in &loaded[1..] {
             let mut diffs = Vec::new();
-            equal(&reference, &Value::Object(projection(&scenario, other)), atol, "", &mut diffs);
+            let found = Value::Object(projection(&scenario, other));
+            if scenario["route"] == "dataset-calls" {
+                dataset_differences(&scenario["expect"], &found, &reference, &mut diffs);
+            } else {
+                equal(&reference, &found, atol, "", &mut diffs);
+            }
             ok &= diffs.is_empty();
             diffs.truncate(8);
             rows.push(json!({"reference": first["host"], "host": other["host"], "differences": diffs}));
@@ -1723,8 +1749,29 @@ fn compare(scenario_path: &Path, observations: &[PathBuf]) -> (Value, bool) {
     (result, ok)
 }
 
+// Positional hosts use the argument order of the public table. The first argument
+// tells each host whether to pass the current dataset or call a package function.
+fn dataset_calls(recipe: &mut Value) {
+    let api: Value = serde_yaml::from_str(include_str!("../../api.yaml")).unwrap();
+    for step in recipe["steps"].as_array_mut().unwrap() {
+        let name = step["call"].as_str().unwrap();
+        let function = &api["functions"][name];
+        let signature = strings(&function["arguments"]);
+        let mut names = signature.iter().map(|arg| arg.split_once(':').unwrap().0).peekable();
+        let first = *names.peek().unwrap();
+        if matches!(first, "data" | "datasets") { names.next(); }
+        let given = step["args"].as_object().unwrap();
+        assert!(names.take(given.len()).eq(given.keys()), "arguments of {name}");
+        step["first"] = json!(first);
+        step["result"] = function["result"].clone();
+    }
+}
+
 fn plan(scenario_path: &Path) -> Value {
-    let scenario = read_scenario(scenario_path);
+    let mut scenario = read_scenario(scenario_path);
+    if scenario["route"] == "dataset-calls" {
+        dataset_calls(&mut scenario["recipe"]);
+    }
     let absolute = |key: &str| relative(scenario_path, &scenario[key]).map(|p| p.display().to_string());
     json!({
         "id": scenario["id"],

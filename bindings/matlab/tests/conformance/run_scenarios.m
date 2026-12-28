@@ -184,10 +184,56 @@ values = repmat(nirs4all_calls, size(X, 1), 1);
 if nirs4all_reverse, values = struct('values', values, 'sample_ids', {info.sample_ids(end:-1:1)}); end
 end
 
+function [fit, replay] = dataset_calls(recipe)
+r = nirs4all.internal.fromJSON(recipe, 'makeValidName', false);
+options = rmfield(r.dataset, {'X', 'y'});
+pairs = [fieldnames(options) struct2cell(options)].';
+data = nirs4all.dataset(r.dataset.X, r.dataset.y, pairs{:});
+answers = {};
+for item = cells(r.steps)
+    step = item{1}; args = step.args;
+    if strcmp(step.first, 'prediction')
+        run = nirs4all.run(member(recipe, 'pipeline'), data, 'save_artifacts', false, 'save_charts', false);
+        best = nirs4all.results(run, 'best');
+        replay = nirs4all.internal.toJSON(best.cv.rank_score);
+        args.prediction = nirs4all.predict(run, args.prediction);
+    end
+    inputs = struct2cell(args).';
+    if strcmp(step.first, 'data'), inputs = [{data} inputs]; end
+    if strcmp(step.first, 'datasets'), inputs = [{{data}} inputs]; end
+    value = feval(['nirs4all.' step.call], inputs{:});
+    if ~isfield(step, 'answer'), data = value; continue; end
+    if isfield(step, 'fields'), value = rmfield(value, setdiff(fieldnames(value), step.fields)); end
+    if isfield(value, 'position'), value.position = value.position - 1; end
+    if strcmp(step.result, 'Datasets')
+        changed = jsondecode(value{1});
+        value = changed.dataset.sources(1).array.values;
+    elseif strcmp(step.result, 'Variants')
+        value = arrayfun(@(plan) structfun(@(choice) choice.value, plan.choices, 'UniformOutput', false), value, 'UniformOutput', false);
+    end
+    if strcmp(step.result, 'Targets')
+        text = nirs4all.internal.matrixJSON(value);
+    elseif strcmp(step.first, 'prediction') && isempty(value)
+        text = 'null';
+    elseif isfield(value, 'position') || strcmp(step.result, 'Table')
+        text = nirs4all.internal.metadataText(value);
+    elseif isfield(value, 'how')
+        text = object('values', jsonencode(value.values), 'how', object('method', jsonencode(value.how.method), 'classes', nirs4all.internal.list(value.how.classes)));
+    elseif iscell(value)
+        text = nirs4all.internal.list(value);
+    else
+        text = jsonencode(value);
+    end
+    answers = [answers {step.answer, text}]; %#ok<AGROW>
+end
+fit = object(answers{:});
+end
+
 function [fit, replay, retrain, dataset] = observe(plan, plan_text, work)
 replay = 'null'; retrain = 'null'; dataset = ''; recipe = member(plan_text, 'recipe');
 if strcmp(plan.route, 'archive'), fit = saved_file(plan, work); return; end
 if any(strcmp(plan.route, {'host', 'fold-cv'})), [fit, replay] = user_run(plan, recipe, work); return; end
+if strcmp(plan.route, 'dataset-calls'), [fit, replay] = dataset_calls(recipe); return; end
 if strcmp(plan.route, 'dataset-records')
     records = {}; scores = {};
     for key = fieldnames(plan.recipe.cases).'
