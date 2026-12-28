@@ -366,8 +366,8 @@ def _direct_exclude_oof_and_test(dataset, filter_obj, n_components: int = 5) -> 
         pred = np.asarray(model.predict(_xy_for_sample_order(dataset, val_ints)[0])).ravel()
         true = _xy_for_sample_order(dataset, val_ints)[1]
         for sample_int, value, target in zip(val_ints, pred, true, strict=True):
-            oof_pred[int(sample_int)] = float(value)
-            oof_true[int(sample_int)] = float(target)
+            oof_pred[sample_int] = float(value)
+            oof_true[sample_int] = float(target)
     keys = sorted(oof_pred)
     cv_oof = float(np.sqrt(mean_squared_error([oof_true[k] for k in keys], [oof_pred[k] for k in keys])))
 
@@ -563,8 +563,8 @@ def test_public_run_engine_dagml_separation_branch_by_metadata(tmp_path, monkeyp
     dataset = DatasetConfigs(dataset_path("with_metadata")).get_dataset_at(0)
     train = dataset.index_column("sample", {"partition": "train"})
     test = dataset.index_column("sample", {"partition": "test"})
-    group_of = {int(s): str(v) for s, v in zip(train, dataset.metadata_column("group", {"partition": "train"}), strict=True)}
-    group_of_test = {int(s): str(v) for s, v in zip(test, dataset.metadata_column("group", {"partition": "test"}), strict=True)}
+    group_of = {s: str(v) for s, v in zip(train, dataset.metadata_column("group", {"partition": "train"}), strict=True)}
+    group_of_test = {s: str(v) for s, v in zip(test, dataset.metadata_column("group", {"partition": "test"}), strict=True)}
     groups = sorted(set(group_of.values()))
     folds = [([train[i] for i in tr], [train[i] for i in va]) for tr, va in KFold(n_splits=n_splits, shuffle=True, random_state=42).split(train)]
 
@@ -574,8 +574,8 @@ def test_public_run_engine_dagml_separation_branch_by_metadata(tmp_path, monkeyp
     oof_true: dict[int, float] = {}
     for train_ints, val_ints in folds:
         for value in groups:
-            part_train = [s for s in train_ints if group_of[int(s)] == value]
-            part_val = [s for s in val_ints if group_of[int(s)] == value]
+            part_train = [s for s in train_ints if group_of[s] == value]
+            part_val = [s for s in val_ints if group_of[s] == value]
             if not part_train or not part_val:  # a small group can be absent from a fold's validation
                 continue
             model = PLSRegression(n_components=n_comp)
@@ -583,8 +583,8 @@ def test_public_run_engine_dagml_separation_branch_by_metadata(tmp_path, monkeyp
             pred = np.asarray(model.predict(np.asarray(dataset.x({"sample": part_val}, layout="2d")))).ravel()
             true = np.asarray(dataset.y({"sample": part_val}), dtype=float).ravel()
             for position, sample_int in enumerate(part_val):
-                oof_pred[int(sample_int)] = float(pred[position])
-                oof_true[int(sample_int)] = float(true[position])
+                oof_pred[sample_int] = float(pred[position])
+                oof_true[sample_int] = float(true[position])
     from sklearn.metrics import mean_squared_error
 
     keys = sorted(oof_pred)
@@ -597,8 +597,8 @@ def test_public_run_engine_dagml_separation_branch_by_metadata(tmp_path, monkeyp
     test_pred: dict[int, float] = {}
     test_true: dict[int, float] = {}
     for value in groups:
-        part_train = [s for s in train if group_of[int(s)] == value]
-        part_test = [s for s in test if int(s) in group_of_test and group_of_test[int(s)] == value]
+        part_train = [s for s in train if group_of[s] == value]
+        part_test = [s for s in test if s in group_of_test and group_of_test[s] == value]
         if not part_train or not part_test:
             continue
         model = PLSRegression(n_components=n_comp)
@@ -606,8 +606,8 @@ def test_public_run_engine_dagml_separation_branch_by_metadata(tmp_path, monkeyp
         pred = np.asarray(model.predict(np.asarray(dataset.x({"sample": part_test}, layout="2d")))).ravel()
         true = np.asarray(dataset.y({"sample": part_test}), dtype=float).ravel()
         for position, sample_int in enumerate(part_test):
-            test_pred[int(sample_int)] = float(pred[position])
-            test_true[int(sample_int)] = float(true[position])
+            test_pred[sample_int] = float(pred[position])
+            test_true[sample_int] = float(true[position])
     test_keys = sorted(test_pred)
     test_baseline = float(np.sqrt(mean_squared_error([test_true[k] for k in test_keys], [test_pred[k] for k in test_keys])))
     assert abs(result.best_rmse - test_baseline) < 1e-3, (result.best_rmse, test_baseline)
@@ -812,8 +812,8 @@ def _transform_oof_and_test(dataset, make_transform, n_components: int = 5) -> t
         preds = np.asarray(model.predict(xof(val_ids))).ravel()
         true = yof(val_ids)
         for sample_int, pred, target in zip(val_ids, preds, true, strict=True):
-            oof_pred[int(sample_int)] = float(pred)
-            oof_true[int(sample_int)] = float(target)
+            oof_pred[sample_int] = float(pred)
+            oof_true[sample_int] = float(target)
     keys = sorted(oof_pred)
     cv_oof = float(np.sqrt(mean_squared_error([oof_true[k] for k in keys], [oof_pred[k] for k in keys])))
 
@@ -1444,8 +1444,8 @@ def test_public_run_engine_dagml_by_source_fusion() -> None:
         avg = np.mean(per_source, axis=0)
         yv = y(val_ints)
         for position, sample_int in enumerate(val_ints):
-            oof_pred[int(sample_int)] = float(avg[position])
-            oof_true[int(sample_int)] = float(yv[position])
+            oof_pred[sample_int] = float(avg[position])
+            oof_true[sample_int] = float(yv[position])
     keys = sorted(oof_pred)
     baseline_oof = float(np.sqrt(mean_squared_error([oof_true[k] for k in keys], [oof_pred[k] for k in keys])))
     assert abs(result.cv_best_score - baseline_oof) < 1e-3, (result.cv_best_score, baseline_oof)
