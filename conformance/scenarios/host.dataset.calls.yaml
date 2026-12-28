@@ -21,11 +21,11 @@ recipe:
     X: [[0, 0], [1, 1], [2, 4], [3, 2], [4, 2], [5, 4]]
     y: [1, 2, 4, 4, 5, 7]
     sample_ids: [zed, ash, elm, oak, fir, birch]
-    wavelengths: &bands [1000, 1250]
+    wavelengths: [1000, 1250]
   # Arguments follow the public signature. Without an answer the step edits the dataset.
   steps:
     - call: add_samples
-      args: {X: &test [[6, 1], [7, 0]], indexes: {partition: test, sample: [pine, beech]}}
+      args: {X: [[6, 1], [7, 0]], indexes: {partition: test, sample: [pine, beech]}}
     - call: add_targets
       args: {values: [7, 9]}
     - call: declare
@@ -49,7 +49,7 @@ recipe:
     - call: set_tag
       args: {name: grade, sample_ids: [oak, ash], values: [high, low]}
     - call: get_tag
-      args: {name: grade, selector: &selected {partition: train, sample: [pine, oak, ash, zed]}}
+      args: {name: grade, selector: {partition: train, sample: [pine, oak, ash, zed]}}
       answer: grades
     - call: bands
       args: {unit: cm-1}
@@ -58,31 +58,31 @@ recipe:
       args: {}
       answer: signal
     - call: x
-      args: &originals {selector: *selected, include_augmented: false}
+      args: {selector: {partition: train, sample: [pine, oak, ash, zed]}, include_augmented: false}
       answer: spectra
     - call: x_rows
       args: {sample_ids: [pine, 'ash:copy0', oak, zed]}
       answer: requested
     - call: y
-      args: *originals
+      args: {selector: {partition: train, sample: [pine, oak, ash, zed]}, include_augmented: false}
       answer: targets
     - call: y
       args: {selector: {partition: test}}
       answer: appended
     - call: rows
-      args: *originals
+      args: {selector: {partition: train, sample: [pine, oak, ash, zed]}, include_augmented: false}
       answer: rows
     - call: rows
-      args: {selector: *selected}
+      args: {selector: {partition: train, sample: [pine, oak, ash, zed]}}
       answer: copies
     - call: metadata
-      args: *originals
+      args: {selector: {partition: train, sample: [pine, oak, ash, zed]}, include_augmented: false}
       answer: metadata
     - call: metadata_numeric
-      args: {column: lot, selector: *selected, method: label, include_augmented: false}
+      args: {column: lot, selector: {partition: train, sample: [pine, oak, ash, zed]}, method: label, include_augmented: false}
       answer: labels
     - call: metadata_numeric
-      args: {column: lot, selector: *selected, method: onehot}
+      args: {column: lot, selector: {partition: train, sample: [pine, oak, ash, zed]}, method: onehot}
       answer: indicators
     - call: set_folds
       args:
@@ -100,7 +100,7 @@ recipe:
       args: {choices: {alpha: [1, 2], model: [ridge, pls]}}
       answer: choices
     - call: scoring_targets
-      args: {prediction: {X: *test, wavelengths: *bands}, values: [7, 9]}
+      args: {prediction: {X: [[6, 1], [7, 0]], wavelengths: [1000, 1250]}, values: [7, 9]}
       answer: cuts
   pipeline:
     - model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}
