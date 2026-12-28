@@ -185,18 +185,15 @@ export async function newRows(data) {
 }
 
 /** Rows with their predictions, for a calibration. */
-export function predictedRows(y_pred, sample_ids, y_true, classes, { unit_ids, origin_ids, groups, augmented, row_identity }) {
-  const table = (values, what) => {
-    const rows = matrix(isList(values) && !isList(values[0]) ? Array.from(values, (value) => [value]) : values, what);
-    if (rows.some((row) => row.includes(null))) throw new TypeError(`${what} has a missing value`);
-    return rows;
-  };
-  const rows = table(y_pred, 'y_pred'), n = rows.length, named = (ids, what) => (ids?.length ? list(namesOf(ids, what)) : undefined);
-  const truth = y_true === undefined || y_true === null ? undefined
-    : classes ? Array.from(y_true, (value) => (isList(value) ? Array.from(value) : [value])) : table(y_true, 'y_true');
-  if (truth && truth.length !== n) throw new TypeError(`y_true has ${truth.length} rows for ${n}`);
+export function predictedRows(y_pred, sample_ids, y_true, { unit_ids, origin_ids, groups, augmented, row_identity }) {
+  const rows = matrix(isList(y_pred) && !isList(y_pred[0]) ? Array.from(y_pred, value => [value]) : y_pred, 'y_pred');
+  if (rows.some(row => row.includes(null))) throw new TypeError('y_pred has a missing value');
+  const named = (ids, what) => (ids?.length ? list(namesOf(ids, what)) : undefined);
+  const cell = value => typeof value === 'number' ? number(value, 'y_true') : value;
+  const truth = y_true == null ? undefined : isBlock(y_true) ? matrix(y_true, 'y_true')
+    : Array.from(y_true, value => isList(value) ? Array.from(value, cell) : [cell(value)]);
   return object({
-    sample_ids: list(namesOf(sample_ids, 'sample_ids')), predictions: exactJson(rows), unit_ids: named(unit_ids, 'unit_ids'), origin_ids: named(origin_ids, 'origin_ids'),
+    sample_ids: named(sample_ids, 'sample_ids'), predictions: exactJson(rows), unit_ids: named(unit_ids, 'unit_ids'), origin_ids: named(origin_ids, 'origin_ids'),
     truth: optional(truth), augmented: augmented && list(Array.from(augmented, Boolean)), groups: groups && optional(columns(groups)),
     row_identity: optional(row_identity),
   });

@@ -16,6 +16,7 @@ use crate::n4a::{N4aMemoryBudget, OwnedN4a};
 use crate::n4a_file::open_n4a_file;
 use crate::n4a_owner_native::{predict_rows, recipe_record, ModelFile};
 use crate::n4a_owner_portable::{read_stored_training, StoredFit};
+use crate::pipeline_robustness::{prediction_rows, Callback};
 use crate::pipeline_workflow::dsl_repetitions::one_row_per_sample;
 use crate::pipeline_workflow::dsl_sources::{new_rows, with_unread};
 use crate::pipeline_workflow::{parent_of_plan, unnamed_of_plan, FittedPipeline};
@@ -28,6 +29,7 @@ pub(crate) struct ModelCalibration {
     pub model: Option<Value>,
     /// Predictions made by the caller on the selected rows.
     pub points: Option<Points>,
+    callback: Option<Callback>,
     pub dataset: Value,
     /// Every row of the dataset without it.
     #[serde(default)]
@@ -203,10 +205,28 @@ pub fn calibrate(
     if destination.is_some() && archive.is_none() {
         return Err("a destination needs the `.n4a` file of the model".into());
     }
-    if let Some(mut points) = request.points.take() {
-        if request.model.is_some() || archive.is_some() || request.calibration.is_some() {
-            return Err("give predictions or a model".into());
+    if (request.callback.is_some() || request.points.is_some())
+        && (request.model.is_some() || archive.is_some() || request.calibration.is_some())
+    {
+        return Err("give predictions or a model".into());
+    }
+    if let Some(callback) = request.callback.take() {
+        if request.points.is_some() {
+            return Err("give a callback or predictions".into());
         }
+        match callback {
+            Callback::Batch(0) => {
+                let batch = prediction_rows(&request.dataset, request.selector.as_ref())?;
+                return Ok(json!({"predict": [batch]}));
+            }
+            Callback::Answers(mut answers) if answers.len() == 1 => {
+                let ids = Points::requested(&request.dataset, request.selector.as_ref())?;
+                request.points = Some(answers.remove(0).in_order(&ids)?);
+            }
+            _ => return Err("calibration needs one prediction batch".into()),
+        }
+    }
+    if let Some(mut points) = request.points.take() {
         let mut options = request.options.ok_or("a calibration needs `options`")?;
         let record = io::normalize_dataset(&request.dataset)?;
         points.row_identity = RowIdentity::of_dataset(&record);
@@ -347,6 +367,17 @@ pub(crate) struct Points {
 }
 
 impl Points {
+    pub(crate) fn requested(dataset: &Value, part: Option<&Value>) -> Result<Vec<String>, String> {
+        Ok(names(&selected(dataset, part)?["dataset"]["sample_ids"]))
+    }
+
+    pub(crate) fn in_order(self, ids: &[String]) -> Result<Self, String> {
+        if self.sample_ids != ids {
+            return Err("the predictor gives other sample_ids than the rows, or another order than the rows".into());
+        }
+        Ok(self)
+    }
+
     /// Names supplied by the caller cannot identify positions in an unnamed dataset.
     pub(crate) fn named_training(
         &self,

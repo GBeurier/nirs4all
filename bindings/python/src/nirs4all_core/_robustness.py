@@ -1,6 +1,7 @@
 """Errors and intervals of a model on spectra that changed."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,7 @@ def _audit(calibration: Any, slice_by: Any, training_ids: Any) -> dict[str, Any]
     return audit if calibration is None else audit | {"calibrated": calibration}
 
 
-def pipeline_robustness(model: NativePipeline | RunResult | str | Path, data: Any, scenarios: Any, *,
+def pipeline_robustness(model: NativePipeline | RunResult | str | Path | Callable[[dict[str, Any]], dict[str, Any]], data: Any, scenarios: Any, *,
                         mode: str = "clean_frozen", selector: dict[str, Any] | None = None, slice_by: Any = (),
                         calibration: dict[str, Any] | None = None, training: Any = None, sources: Any = None,
                         training_ids: Any = None, operands: dict[str, Any] | None = None, random_state: int = 0,

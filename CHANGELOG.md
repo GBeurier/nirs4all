@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+- With a host predictor, robustness calls the model on calibration rows first and again for each matched recalibration. Calibration and robustness refuse predictions that return sample IDs in a different order.
+- Calibration requires one observed class per row. Calibrated predictions keep their units, groups and calibration for scoring. Octave now returns infinite bounds when a group has too few samples under `unbounded`.
 - Each recipe gets the full tuning budget on each dataset. An empty `refit` list skips the final fit. Runs save charts only with artifacts.
 
 - JavaScript and Octave preserve mixed target columns and logical values. Named matrices accept bands for each source. JavaScript matrix blocks can supply `columns`.

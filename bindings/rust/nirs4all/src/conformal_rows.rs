@@ -594,7 +594,17 @@ impl PredictionCalibration {
     ///
     /// Rows of a calibration unit or of a group without calibration are refused.
     pub fn apply(&self, rows: &ConformalRows) -> Result<Value, String> {
+        self.evaluate(rows, View::Cells)
+    }
+
+    fn evaluate(&self, rows: &ConformalRows, view: View) -> Result<Value, String> {
         let (options, points) = (&self.options, &rows.predictions);
+        if view != View::Cells && !options.classes.is_empty() {
+            return Err("this calibration gives sets of classes: use apply_calibration".into());
+        }
+        if view == View::Metrics && rows.truth.is_none() {
+            return Err("conformal_metrics needs the measured truth".into());
+        }
         let ids = options.identities(rows)?;
         check_width(points, self.width, "predictions")?;
         let here = rows.row_identity.is_of(self.dataset.as_ref());
@@ -630,7 +640,29 @@ impl PredictionCalibration {
                     let points = select(points, &columns);
                     let interval = aligned::apply(&points, *coverage, shared, groups);
                     let interval = interval.map_err(text)?;
-                    result["cells"] = json!(interval.cells);
+                    if view == View::Intervals {
+                        // JSON has no infinities. Keep the signs for the host's numeric type.
+                        for (at, target) in columns.iter().enumerate() {
+                            let mut lower = Vec::new();
+                            let mut upper = Vec::new();
+                            for row in &interval.cells {
+                                let (lo, hi) = row[at].endpoints();
+                                lower.push(
+                                    lo.filter(|v| v.is_finite())
+                                        .map_or_else(|| json!("-Infinity"), Value::from),
+                                );
+                                upper.push(
+                                    hi.filter(|v| v.is_finite())
+                                        .map_or_else(|| json!("Infinity"), Value::from),
+                                );
+                            }
+                            results.push(json!({"coverage": coverage, "target": target, "lower": lower, "upper": upper}));
+                        }
+                        continue;
+                    }
+                    if view == View::Cells {
+                        result["cells"] = json!(interval.cells);
+                    }
                     let truth = truth.as_ref().map(|truth| select(truth, &columns));
                     if let Some(truth) = &truth {
                         let metrics = aligned::evaluate(truth, &interval).map_err(text)?;
@@ -665,6 +697,17 @@ impl PredictionCalibration {
                 results.push(result);
             }
         }
+        if view == View::Metrics {
+            return Ok(json!({"results": results}));
+        }
+        if view == View::Intervals {
+            // Keep the exact calibration even if the file is replaced before scoring.
+            return Ok(json!({"sample_ids": rows.sample_ids, "intervals": results,
+                "calibration_json": serde_json::to_string(self).map_err(text)?,
+                "calibration_columns": {"unit_ids": rows.unit_ids, "groups": rows.groups},
+                "conformal_guarantee_status": {"status": self.guarantee, "coverages": options.coverages,
+                    "training_overlap": self.training_overlap}}));
+        }
         let schema = "nirs4all.conformal.prediction.v1";
         Ok(
             json!({"schema": schema, "sample_ids": rows.sample_ids, "classes": options.classes,
@@ -674,12 +717,31 @@ impl PredictionCalibration {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum View {
+    #[default]
+    Cells,
+    Intervals,
+    Metrics,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CalibrationColumns {
+    unit_ids: Option<Vec<String>>,
+    groups: BTreeMap<String, Vec<Value>>,
+}
+
 /// One JSON request for every language: `options` calibrate the `rows`, or a `calibration`
 /// is applied to them.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ConformalRequest {
     pub(crate) rows: ConformalRows,
+    #[serde(default)]
+    view: View,
+    calibration_columns: Option<CalibrationColumns>,
     /// Names the user gives when asking for intervals, after the prediction.
     pub(crate) given_ids: Option<Vec<String>>,
     pub(crate) options: Option<ConformalOptions>,
@@ -692,7 +754,7 @@ impl ConformalRequest {
         if let Some(names) = self.given_ids {
             // Only a matrix without names can be named later, even with its own numbers.
             let identity = &mut rows.row_identity;
-            if identity.unnamed_matrix() {
+            if rows.sample_ids.is_empty() || identity.unnamed_matrix() {
                 identity.numbered_rows.clear();
                 rows.sample_ids = names;
             } else if names != rows.sample_ids {
@@ -701,7 +763,16 @@ impl ConformalRequest {
                 );
             }
         }
-        let mut answer = calibration.apply(rows)?;
+        if rows.sample_ids.is_empty() && !rows.predictions.is_empty() {
+            return Err("predict_calibrated needs sample_ids: give `sample_ids`, the names of the new samples".into());
+        }
+        if let Some(saved) = self.calibration_columns {
+            rows.unit_ids = rows.unit_ids.take().or(saved.unit_ids);
+            if rows.groups.is_empty() {
+                rows.groups = saved.groups;
+            }
+        }
+        let mut answer = calibration.evaluate(rows, self.view)?;
         rows.row_identity.write_to(&mut answer);
         Ok(answer)
     }

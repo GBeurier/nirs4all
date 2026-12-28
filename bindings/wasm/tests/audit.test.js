@@ -46,3 +46,12 @@ test('a function recalibrates on the changed rows of a separate partition', { sk
   assert.equal(result.scenarios[0].conformal.results[0].row_metrics.mean_width, 1.5);
   assert.equal(result.scenarios[0].conformal.guarantee, 'active');
 });
+
+test('Core checks the scenarios before prediction and the names of the returned rows', { skip }, async () => {
+  const change = { kind: 'spectral_offset', severity: 1 };
+  let calls = 0;
+  await assert.rejects(robustness(x => { calls++; return x; }, rows, [change, change]), /two scenarios/);
+  assert.equal(calls, 0);
+  const reversed = x => ({ sample_ids: [...sample_ids].reverse(), values: x });
+  await assert.rejects(calibrate(reversed, rows), /another order/);
+});

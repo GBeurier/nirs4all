@@ -462,6 +462,7 @@ fn scores(target: &str, mut request: Value) -> Result<Value, String> {
 
 #[derive(Deserialize)]
 struct ModelRobustness {
+    callback: Option<Callback>,
     model: Option<Value>,
     #[serde(flatten)]
     audit: Map<String, Value>,
@@ -486,8 +487,23 @@ pub fn robustness(
     let mut request: ModelRobustness = serde_json::from_str(request).map_err(text)?;
     let audit = std::mem::take(&mut request.audit);
     let mut audit: Audit = serde_json::from_value(audit.into()).map_err(text)?;
-    let (mut opened, stored) = Model::open(request.model, archive, library, run_id, budget)?;
     audit.check(&mut request.scenarios)?;
+    if let Some(callback) = request.callback {
+        if archive.is_some() || request.model.is_some() {
+            return Err("give a callback or a model".into());
+        }
+        if request.training.is_some()
+            || request.operands.is_some()
+            || audit.mode == Mode::StructuralRefit
+        {
+            return Err(
+                "structural_refit needs a model trained by run, whose recipe can be fitted again"
+                    .into(),
+            );
+        }
+        return audit.callback(callback, request.scenarios, request.sources.as_deref());
+    }
+    let (mut opened, stored) = Model::open(request.model, archive, library, run_id, budget)?;
     if let Some(path) = archive.filter(|_| {
         stored
             && audit.mode == Mode::CleanFrozen
@@ -635,6 +651,98 @@ pub fn robustness_report(request: &str, library: &Path) -> Result<Value, String>
                 .into(),
         );
     }
+    let scenarios = request.scenarios.iter().map(|case| case.scenario.clone());
+    let scenarios = scenarios.collect::<Option<Vec<_>>>();
+    let mut scenarios = scenarios.ok_or("give the `scenario` of each prediction")?;
+    audit.check(&mut scenarios)?;
+    report_on_points(&audit, request.reference, &scenarios, request.scenarios)
+}
+
+/// A host keeps the predictor in its own process. It asks for one change at a time
+/// so the spectra of all scenarios never have to fit in memory together.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Callback {
+    Batch(usize),
+    Answers(Vec<Points>),
+}
+
+impl Audit {
+    fn callback(
+        &self,
+        callback: Callback,
+        scenarios: Vec<Scenario>,
+        sources: Option<&[String]>,
+    ) -> Result<Value, String> {
+        let held = |at| {
+            self.calibration
+                .as_ref()
+                .filter(|_| at == 0 || self.mode == Mode::MatchedRecalibration)
+        };
+        match callback {
+            Callback::Batch(at) => {
+                // Draw on evaluation then calibration rows, as for a run. Predict in the opposite order.
+                let cohort = held(at);
+                let mut datasets = vec![&self.dataset];
+                datasets.extend(cohort.map(|c| &c.dataset));
+                let changed;
+                if at > 0 {
+                    let scenario = scenarios.get(at - 1).ok_or("no such scenario")?;
+                    changed = scenario.apply(&datasets, sources)?;
+                    datasets = changed.iter().collect();
+                }
+                let mut predict = Vec::new();
+                if let Some(c) = cohort {
+                    predict.push(prediction_rows(datasets[1], c.selector.as_ref())?);
+                }
+                predict.push(prediction_rows(datasets[0], self.selector.as_ref())?);
+                let mut answer = json!({"predict":predict});
+                if at < scenarios.len() {
+                    answer["next"] = json!(at + 1);
+                }
+                Ok(answer)
+            }
+            Callback::Answers(points) => {
+                let evaluation = Points::requested(&self.dataset, self.selector.as_ref())?;
+                let calibration = held(0)
+                    .map(|c| Points::requested(&c.dataset, c.selector.as_ref()))
+                    .transpose()?;
+                let mut answers = points.into_iter();
+                let mut next = |ids: &[String]| {
+                    answers
+                        .next()
+                        .ok_or("missing predictions from the host")?
+                        .in_order(ids)
+                };
+                let mut case = |at| -> Result<_, String> {
+                    let calibration = calibration
+                        .as_deref()
+                        .filter(|_| held(at).is_some())
+                        .map(&mut next)
+                        .transpose()?;
+                    Ok(HostCase {
+                        scenario: None,
+                        calibration,
+                        points: next(&evaluation)?,
+                    })
+                };
+                let reference = case(0)?;
+                let cases = (1..=scenarios.len()).map(case).collect::<Result<_, _>>()?;
+                if answers.next().is_some() {
+                    return Err("extra predictions from the host".into());
+                }
+                report_on_points(self, reference, &scenarios, cases)
+            }
+        }
+    }
+}
+
+fn report_on_points(
+    audit: &Audit,
+    reference: HostCase,
+    scenarios: &[Scenario],
+    cases: Vec<HostCase>,
+) -> Result<Value, String> {
     // Each scenario predicts the same rows, even when their spectra change.
     let dataset = |data: &Value| {
         let record = io::normalize_dataset(data)?;
@@ -662,17 +770,13 @@ pub fn robustness_report(request: &str, library: &Path) -> Result<Value, String>
             .and_then(|(points, _)| points.named_training(audit.training_ids.as_ref()));
         audit.calibrate(predicted, known.as_ref())
     };
-    let scenarios = request.scenarios.iter().map(|case| case.scenario.clone());
-    let scenarios = scenarios.collect::<Option<Vec<_>>>();
-    let mut scenarios = scenarios.ok_or("give the `scenario` of each prediction")?;
-    audit.check(&mut scenarios)?;
-    let calibration = calibrate(request.reference.calibration)?;
-    let clean = evaluated(request.reference.points);
+    let calibration = calibrate(reference.calibration)?;
+    let clean = evaluated(reference.points);
     let known = clean.0.named_training(audit.training_ids.as_ref());
     let known = known.as_ref();
     let (reference, warnings) = audit.read(&clean, calibration.as_ref(), known, false)?;
     let mut results = Vec::new();
-    for (scenario, case) in scenarios.iter().zip(request.scenarios) {
+    for (scenario, case) in scenarios.iter().zip(cases) {
         let shifted = audit.mode == Mode::CleanFrozen;
         let own = match shifted {
             true => None,
@@ -685,6 +789,23 @@ pub fn robustness_report(request: &str, library: &Path) -> Result<Value, String>
         results.push(result);
     }
     Ok(audit.report(reference, results, warnings))
+}
+
+/// The selected rows in the host's matrix and the columns beside them.
+pub(crate) fn prediction_rows(record: &Value, part: Option<&Value>) -> Result<Value, String> {
+    let selected = selected(record, part)?;
+    let joined = io::join_sources(&selected, false)?;
+    let data = &joined["dataset"];
+    let sources = selected["dataset"]["sources"].as_array().unwrap();
+    let columns = match sources.as_slice() {
+        [source] => &source["feature_names"],
+        _ => &data["sources"][0]["feature_names"],
+    };
+    Ok(
+        json!({"x":data["sources"][0]["array"]["values"], "sample_ids":data["sample_ids"],
+                "feature_names":columns, "metadata":data["metadata"], "groups":data["groups"]["values"],
+                "numbered_rows": crate::pipeline_workflow::dsl_rows::are_numbered(&selected)}),
+    )
 }
 
 /// `datasets` after a `scenario`, as one matrix, for a host that predicts them itself.
@@ -716,19 +837,11 @@ pub fn change_spectra(request: &str, library: &Path) -> Result<Value, String> {
         if changed.len() != parts.len() {
             return Err("give a selector or null for each dataset".into());
         }
-        let rows = changed.iter().zip(parts).map(|(record, part)| {
-            let selected = selected(record, part.as_ref())?;
-            let joined = io::join_sources(&selected, false)?;
-            let data = &joined["dataset"];
-            let sources = selected["dataset"]["sources"].as_array().unwrap();
-            let columns = match sources.as_slice() {
-                [source] => &source["feature_names"],
-                _ => &data["sources"][0]["feature_names"],
-            };
-            Ok::<_, String>(json!({"x":data["sources"][0]["array"]["values"], "sample_ids":data["sample_ids"],
-                "feature_names":columns, "metadata":data["metadata"], "groups":data["groups"]["values"],
-                "numbered_rows": crate::pipeline_workflow::dsl_rows::are_numbered(&selected)}))
-        }).collect::<Result<Vec<_>, _>>()?;
+        let rows = changed
+            .iter()
+            .zip(parts)
+            .map(|(record, part)| prediction_rows(record, part.as_ref()))
+            .collect::<Result<Vec<_>, _>>()?;
         return Ok(json!({"datasets":rows, "scenario":request.scenario}));
     }
     let changed = match request.as_text {

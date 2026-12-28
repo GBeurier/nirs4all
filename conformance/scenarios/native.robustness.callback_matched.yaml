@@ -1,0 +1,26 @@
+schema: nirs4all.test-scenario.v0
+id: native.robustness.callback_matched
+title: A host returns its call number in matched_recalibration
+families: [T15]
+origin:
+  kind: definition
+  ref: "Predict calibration rows first, then evaluation rows. Only matched recalibration repeats both calls."
+route: native-robustness
+data: data/robustness.new.json
+query_record: data/robustness.new.json
+calibration: data/robustness.held.json
+operations: [callback, robustness]
+recipe:
+  scenarios:
+    - {kind: spectral_offset, severity: 1}
+    - {kind: spectral_noise, severity: 0.1, random_state: 8}
+  random_state: 7
+  mode: matched_recalibration
+  coverages: [0.8]
+  slice_by: []
+expect:
+  outcome: run
+  anchor: anchors/native.robustness.callback_matched.json
+  cross_host:
+    fields: []
+    numeric_atol: 0.0

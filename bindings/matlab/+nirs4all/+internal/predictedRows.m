@@ -1,17 +1,17 @@
-function text = predictedRows(y_pred, sample_ids, y_true, classes, o)
+function text = predictedRows(y_pred, sample_ids, y_true, o)
 %PREDICTEDROWS Rows of predictions for a calibration. Repeated scans of a sample repeat its name.
-if isrow(y_pred) && numel(y_pred) > 1 && numel(y_pred) == rowsOf(sample_ids), y_pred = y_pred(:); end
+if isempty(sample_ids) && isfield(o, 'given_ids'), count = rowsOf(o.given_ids); else, count = rowsOf(sample_ids); end
+if isrow(y_pred) && numel(y_pred) > 1 && numel(y_pred) == count, y_pred = y_pred(:); end
 n = size(y_pred, 1); truth = '';
 if ~isempty(y_true)
-    if ischar(y_true), y_true = cellstr(y_true); end
+    if ischar(y_true) || isstring(y_true), y_true = cellstr(y_true); end
     if isrow(y_true) && numel(y_true) == n, y_true = y_true(:); end
     if size(y_true, 1) ~= n, error('nirs4all:Argument', 'y_true has %d rows for %d', size(y_true, 1), n); end
-    if ~classes
-        truth = nirs4all.internal.matrixJSON(finite(y_true, 'y_true'));
-    elseif iscell(y_true)
-        rows = cellfun(@(value) nirs4all.internal.list({value}), y_true(:, 1).', 'UniformOutput', false); truth = ['[' strjoin(rows, ',') ']'];
+    if iscell(y_true)
+        rows = arrayfun(@(i) nirs4all.internal.list(y_true(i, :)), 1:n, 'UniformOutput', false);
+        truth = ['[' strjoin(rows, ',') ']'];
     else
-        truth = nirs4all.internal.matrixJSON(y_true(:, 1));
+        truth = nirs4all.internal.matrixJSON(finite(y_true, 'y_true'));
     end
 end
 groups = '';

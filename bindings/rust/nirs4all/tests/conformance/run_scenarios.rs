@@ -508,6 +508,47 @@ impl Scenario<'_> {
             conformal::conformal_request(&json!({"rows": rows, key: value}).to_string())
         };
         let fit = call("options", &data["calibration"], &self.plan["recipe"])?;
+        if self.runs("conformal_metrics") {
+            let query = &data["query"];
+            let mut rows = json!({"predictions": query["predictions"], "groups": query["groups"], "unit_ids": query["unit_ids"]});
+            let prediction = conformal::conformal_request(
+                &json!({"view": "intervals", "calibration": fit,
+                "rows": rows, "given_ids": query["sample_ids"]})
+                .to_string(),
+            )?;
+            rows = json!({"predictions": query["predictions"], "truth": query["truth"], "sample_ids": prediction["sample_ids"]});
+            let saved: Value =
+                serde_json::from_str(prediction["calibration_json"].as_str().unwrap()).unwrap();
+            let metrics = conformal::conformal_request(
+                &json!({"view": "metrics", "calibration": saved,
+                "rows": rows, "calibration_columns": prediction["calibration_columns"]})
+                .to_string(),
+            )?;
+            let coverage: Vec<_> = metrics["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| &m["unit_coverage"])
+                .collect();
+            let open = prediction["intervals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|band| {
+                    band["lower"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .zip(band["upper"].as_array().unwrap())
+                })
+                .filter(|(lo, hi)| *lo == "-Infinity" && *hi == "Infinity")
+                .count();
+            return Ok([
+                fit,
+                json!({"unit_coverage": coverage, "unbounded": open}),
+                Value::Null,
+            ]);
+        }
         let replay = call("calibration", &data["query"], &fit)?;
         Ok([fit, replay, Value::Null])
     }
@@ -538,22 +579,44 @@ impl Scenario<'_> {
             "native-conformal" => self.conformal(),
             "native-robustness" => {
                 let mut recipe = self.recipe()?;
-                let pipeline = recipe.as_object_mut().unwrap().remove("pipeline");
-                let run = json!({"dataset": self.dataset()?, "pipeline": pipeline});
-                recipe["model"] = nirs4all::run(&run, "", self.library, RUN)?;
+                if self.runs("callback") {
+                    recipe["callback"] = json!(0);
+                } else {
+                    let pipeline = recipe.as_object_mut().unwrap().remove("pipeline");
+                    let run = json!({"dataset": self.dataset()?, "pipeline": pipeline});
+                    recipe["model"] = nirs4all::run(&run, "", self.library, RUN)?;
+                }
                 recipe["dataset"] = self.input("query_record")?;
                 if !self.plan["calibration"].is_null() {
                     let coverages = recipe.as_object_mut().unwrap().remove("coverages");
                     recipe["calibration"] = json!({"dataset": self.input("calibration")?, "options": {"coverages":coverages}});
                 }
-                let report = nirs4all::pipeline_robustness::robustness(
-                    &recipe.to_string(),
-                    None,
-                    self.library,
-                    RUN,
-                    Default::default(),
-                )?;
-                Ok([report, Value::Null, Value::Null])
+                let mut answers = Vec::new();
+                loop {
+                    let report = nirs4all::pipeline_robustness::robustness(
+                        &recipe.to_string(),
+                        None,
+                        self.library,
+                        RUN,
+                        Default::default(),
+                    )?;
+                    let Some(batches) = report["predict"].as_array() else {
+                        return Ok([report, Value::Null, Value::Null]);
+                    };
+                    for rows in batches {
+                        let count = rows["x"].as_array().unwrap().len();
+                        let values = vec![[answers.len() + 1]; count];
+                        let mut ids = rows["sample_ids"].clone();
+                        if self.runs("reversed") {
+                            ids.as_array_mut().unwrap().reverse();
+                        }
+                        answers.push(json!({"sample_ids": ids, "values": values}));
+                    }
+                    recipe["callback"] = report
+                        .get("next")
+                        .cloned()
+                        .unwrap_or_else(|| json!(answers));
+                }
             }
             "conformal-rows" => self.conformal_rows(),
             "portable" => self.portable(),

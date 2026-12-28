@@ -57,6 +57,8 @@ test('any prediction has intervals or class sets', { skip }, async () => {
   // 1.7 is the 17th of the 20 errors.
   const truth = X.slice(0, 20).map(([value]) => value);
   const calibration = await n4a.calibrate_predictions(truth, truth.map((value, i) => value + (i + 1) / 10), unseen.sample_ids, { coverages: 0.8 });
+  const large = await n4a.calibrate_predictions([1e308, 1e308], [0, 0], ['a', 'b'], { coverages: 0.5, training_ids: [] });
+  assert.equal(large.calibrators[0]['[]'].scores[0], 1e308);
   const found = await n4a.predict_calibrated(calibration, [10, 20], { sample_ids: ['a', 'b'] });
   found.intervals[0].upper.forEach((value, i) => assert.ok(Math.abs(value - [11.7, 21.7][i]) < 1e-9));
   assert.match(JSON.stringify(await n4a.conformal_metrics(found, [10, 30])), /0\.5/);

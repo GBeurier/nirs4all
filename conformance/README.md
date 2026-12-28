@@ -197,9 +197,10 @@ For each `<out>/<id>/plan.json` the launcher writes `<out>/<id>/<host>.observati
   and `4.0`.
 - Pass the recipe with the number tokens and the key order of the plan.
 - The plan holds absolute paths. An input that the scenario does not use is `null`.
+- On the `conformal-rows` route, the operation `conformal_metrics` scores the intervals without repeating the units or groups. `replay` holds the unit coverage of each result and the number of unbounded intervals.
 - `native-conformal` puts `calibration`, `prediction`, `metrics` and
   `reversed_truth_refusal` in `fit`.
-- `native-robustness` puts the complete report in `fit`. Each key of its anchor is a JSON pointer into that report.
+- `native-robustness` puts the complete report in `fit`. Each key of its anchor is a JSON pointer into that report. With `callback`, the predictor returns its call count for each row. With `reversed`, it returns sample IDs in reverse order.
 - `archive` puts one answer per operation in `fit`: see
   [Files of earlier releases](#files-of-earlier-releases).
 - `fold-cv` has no owner document on every host. `fit` is `{"folds": [{"fold_id",
