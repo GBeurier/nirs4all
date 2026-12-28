@@ -102,13 +102,18 @@ def test_operations(tmp_path, dtype):
             with pytest.raises(ValueError, match="Unsupported numeric source dtype"):
                 record_of(data)
             continue
-        score = Tuning({"score_data": score_data(name, data)}).rows_beside()["score_data"]
-        records = [score["dataset"]]
+        if dtype == "str" and name in ("tuple", "sources"):
+            with pytest.raises(ValueError, match="Unsupported numeric source dtype"):
+                Tuning({"score_data": score_data(name, data)}).rows_beside()
+            continue
         if name == "series" and dtype in ("object", "str"):
             with pytest.raises(ValueError, match="X needs numbers in column"):
                 record_of(data)
-        else:
-            records.append(record_of(data)["dataset"])
+            with pytest.raises(ValueError, match="X needs numbers in column"):
+                Tuning({"score_data": data}).rows_beside()
+            continue
+        score = Tuning({"score_data": score_data(name, data)}).rows_beside()["score_data"]
+        records = [score["dataset"], record_of(data)["dataset"]]
         for record in records:
             close(np.hstack([source["array"]["values"] for source in record["sources"]]), x, name)
             if dtype in MISSING:
@@ -205,7 +210,7 @@ def test_digit_headers(tmp_path, kind, reverse):
         if swap:
             bands, targets = bands.iloc[:, ::-1], targets.iloc[:, ::-1]
         if kind == "integer":
-            return x, pd.DataFrame({int(key): targets[key] for key in targets})
+            return x, pd.DataFrame(targets.to_numpy(), columns=pd.Index([int(key) for key in targets]))
         if kind == "default":
             return pd.DataFrame(bands.to_numpy()), pd.DataFrame(targets.to_numpy())
         if kind == "tuple":
@@ -231,7 +236,9 @@ def test_digit_headers(tmp_path, kind, reverse):
         query, truth = query[:, ::-1], truth[:, ::-1]
     expected = Ridge().fit(X, np.c_[Y, Y + 100]).predict(query)
     close(run.best["scores"]["test"]["rmse"], root_mean_squared_error(truth, expected), kind)
-    assert record_of(train)["dataset"]["target_names"] == ["0", "1"]
+    record = record_of(train)["dataset"]
+    assert record["target_names"] == (["y0", "y1"] if kind == "default" else ["0", "1"])
+    assert bool(record.get("unnamed_targets")) == (kind == "default")
 
 
 @pytest.mark.parametrize("operation", ["calibrate", "robustness", "tuning"])

@@ -123,8 +123,8 @@ def test_transfer_reads_the_bands_of_the_frozen_preprocessing(trained, tmp_path)
     other = _data(tmp_path, "train", NEW, NEW_Y, "1100")
     with pytest.raises(ValueError, match=REFUSED):
         nirs4all.retrain(trained[1], other, mode="transfer")
-    # A full retraining fits every step again, so it may use other bands.
-    nirs4all.retrain(trained[1], other, mode="full")
+    with pytest.raises(ValueError, match=REFUSED):
+        nirs4all.retrain(trained[1], other, mode="full")
 
 
 def test_tuning_score_data(tmp_path):
