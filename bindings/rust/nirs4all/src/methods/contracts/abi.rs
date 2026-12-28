@@ -287,15 +287,6 @@ pub fn validate_methods_checkpoint_reference(
     Ok(())
 }
 
-/// Read a signed predictor and check its owner-specific execution evidence.
-pub fn read_methods_predictor_package(
-    json: &str,
-) -> dag_ml_core::Result<dag_ml_core::PortablePredictorPackage> {
-    let package = dag_ml_core::PortablePredictorPackage::from_json(json)?;
-    validate_methods_bundle_controls(&package.execution_bundle)?;
-    Ok(package)
-}
-
 /// Owner checks applied to a structurally validated archive on read and export.
 pub(crate) fn validate_methods_bundle_controls(
     bundle: &dag_ml_core::ExecutionBundle,

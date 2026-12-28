@@ -70,7 +70,7 @@ for DAG-ML Packages V2 and V3 in a Core container.
   Core Methods inspection contract, and returns typed descriptor data only.
   Historical V2 packages without an embedded descriptor stay readable; an
   embedded descriptor must exactly match the native inspection.
-- `replay_methods_archive_v2(...)` and `replay_methods_archive_v3(...)` validate
+- `replay_methods_archive_v2(...)` validates
   the archive in Rust. DAG-ML validates requests and envelopes. Core supplies
   a fresh Methods runtime for the native payload. This profile accepts only
   numeric Methods inputs and excludes callbacks, joblib sidecars and
@@ -96,10 +96,7 @@ for DAG-ML Packages V2 and V3 in a Core container.
   `dafb8b6fb98f9d380d30559a3f4b868c91e5b5c4` and Methods
   `48ad1e5a50844f68c2b99e93b02ad6a3b491c07b`. Current releases compile against
   the published registry cohort listed in the root README.
-- `replay_methods_archive_v2_conformal_presentation_v2(...)` exposes the
-  additive, content-bound multi-target presentation. The scalar V1 entry point
-  remains unchanged; neither path recalculates quantiles, endpoints, or joins
-  in Python.
+- Use `predict_intervals` on a calibrated recipe archive.
 - Framework idioms: sklearn-style estimators, `fit`/`predict`/`transform`,
   NumPy arrays, pandas data frames, and clear optional extras.
 - Future external operator adapters should look like normal sklearn-compatible
@@ -137,8 +134,8 @@ never deserializes a stored host payload; a refusal is a `ValueError`.
   limits.
 - Historical portable KS/SNV/Savitzky-Golay/PLS references use a caller-supplied
   `libn4m` path and the retained shared full-Python `nirs4all` oracle.
-- `predict_methods_archive_v2_matrix_conformal_presentation_v2(...)` and the
-  replay function `replay_methods_archive_v2_conformal_presentation_v2(...)` expose validated named multi-target presentations.
+- `predict_methods_archive_v2_matrix_conformal_presentation_v2(...)`
+  exposes validated named multi-target presentations.
   Core supplies archive and predictor identity but does not recalibrate.
 
 Owner-neutral storage (`n4a-container@1`): `parse_n4a_manifest`,

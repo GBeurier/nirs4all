@@ -1,4 +1,4 @@
-//! Native Archive V2/V3 access, `.n4a` byte and file handles, and Methods training and replay
+//! Native Archive V2/V3 access, `.n4a` byte and file handles, and recipe execution and replay
 //! for the Python facade.
 //!
 //! ZIP parsing, schema dispatch, inventory validation, and raw-integrity checks
@@ -14,8 +14,6 @@ mod generation;
 mod host;
 mod methods;
 mod onnx_linear;
-#[cfg(all(target_os = "linux", target_endian = "little"))]
-mod shared_signal;
 use std::borrow::Cow;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -38,10 +36,7 @@ use nirs4all::n4a_owner_portable::{n4a_container_view, n4a_view_json};
 use nirs4all::{
     inspect_methods_archive_v2_predictors,
     predict_methods_archive_v2_matrix_json as core_predict_methods_archive_v2_matrix_json,
-    replay_methods_archive_v2_conformal_presentation_v1_loaded_json as core_replay_methods_archive_v2_conformal_presentation_v1_json,
-    replay_methods_archive_v2_conformal_presentation_v2_loaded_json as core_replay_methods_archive_v2_conformal_presentation_v2_json,
     replay_methods_archive_v2_loaded_json as core_replay_methods_archive_v2_json,
-    replay_methods_archive_v3_loaded_json as core_replay_methods_archive_v3_json,
     MethodsArchiveReplayJsonRequest,
 };
 use nirs4all::{
@@ -559,21 +554,6 @@ fn read_portable_predictor_package_v2<'py>(
 
 #[pyfunction]
 #[pyo3(signature = (path, *, entrypoint=None, memory_budget_bytes=None))]
-fn read_portable_refit_package_v3<'py>(
-    py: Python<'py>,
-    path: &Bound<'_, PyAny>,
-    entrypoint: Option<&str>,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<Bound<'py, PyBytes>> {
-    let archive = native_package_input(py, path, entrypoint, memory_budget_bytes)?;
-    Ok(PyBytes::new(
-        py,
-        &archive.portable_refit_package().map_err(archive_v3_error)?,
-    ))
-}
-
-#[pyfunction]
-#[pyo3(signature = (path, *, entrypoint=None, memory_budget_bytes=None))]
 fn read_archive_v2_payloads<'py>(
     py: Python<'py>,
     path: &Bound<'_, PyAny>,
@@ -583,22 +563,6 @@ fn read_archive_v2_payloads<'py>(
     let archive = native_package_input(py, path, entrypoint, memory_budget_bytes)?;
     archive.predictor_package().map_err(archive_error)?;
     native_payloads(py, &archive.state.archive)
-}
-
-#[pyfunction]
-#[pyo3(signature = (path, *, entrypoint=None, memory_budget_bytes=None))]
-fn read_archive_v3_view(
-    py: Python<'_>,
-    path: &Bound<'_, PyAny>,
-    entrypoint: Option<&str>,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<Py<PyAny>> {
-    let archive = native_package_input(py, path, entrypoint, memory_budget_bytes)?;
-    archive.refit_package().map_err(archive_v3_error)?;
-    Ok(py
-        .import("json")?
-        .call_method1("loads", (archive.state.archive.view().to_string(),))?
-        .unbind())
 }
 
 /// Inspect every native predictor in a validated Archive V2.
@@ -688,147 +652,6 @@ fn predict_methods_archive_v2_matrix_json(
     let archive = native_package_input(py, path, entrypoint, memory_budget_bytes)?;
     let input_json = input_json.to_owned();
     py.detach(move || core_predict_methods_archive_v2_matrix_json(&archive, &input_json))
-        .map_err(replay_error)
-}
-
-/// Replay one calibrated Archive V2 and return DAG-ML's self-validating
-/// conformal presentation. Python transports JSON only; it never calculates
-/// residual quantiles, interval endpoints, fingerprints, or sample joins.
-#[pyfunction]
-#[pyo3(signature = (
-    path,
-    request_json,
-    data_envelopes_json,
-    methods_inputs_json,
-    methods_library_path,
-    outcome_id,
-    run_id,
-    warnings_json = "[]",
-    diagnostics_json = "{}",
-    *, entrypoint=None, memory_budget_bytes=None
-))]
-#[allow(clippy::too_many_arguments)]
-fn replay_methods_archive_v2_conformal_presentation_v1_json(
-    py: Python<'_>,
-    path: &Bound<'_, PyAny>,
-    request_json: &str,
-    data_envelopes_json: &str,
-    methods_inputs_json: &str,
-    methods_library_path: &str,
-    outcome_id: &str,
-    run_id: &str,
-    warnings_json: &str,
-    diagnostics_json: &str,
-    entrypoint: Option<&str>,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<String> {
-    let archive = native_package_input(py, path, entrypoint, memory_budget_bytes)?;
-    let input = replay_json_input(
-        request_json,
-        data_envelopes_json,
-        methods_inputs_json,
-        methods_library_path,
-        outcome_id,
-        run_id,
-        warnings_json,
-        diagnostics_json,
-    );
-    py.detach(move || {
-        core_replay_methods_archive_v2_conformal_presentation_v1_json(&archive, input)
-    })
-    .map_err(replay_error)
-}
-
-/// Replay one calibrated Archive V2 and return DAG-ML's complete,
-/// content-bound multi-target conformal presentation V2. Python transports
-/// strict JSON only and cannot reconstruct predictor or archive fingerprints.
-#[pyfunction]
-#[pyo3(signature = (
-    path,
-    request_json,
-    data_envelopes_json,
-    methods_inputs_json,
-    methods_library_path,
-    outcome_id,
-    run_id,
-    warnings_json = "[]",
-    diagnostics_json = "{}",
-    *, entrypoint=None, memory_budget_bytes=None
-))]
-#[allow(clippy::too_many_arguments)]
-fn replay_methods_archive_v2_conformal_presentation_v2_json(
-    py: Python<'_>,
-    path: &Bound<'_, PyAny>,
-    request_json: &str,
-    data_envelopes_json: &str,
-    methods_inputs_json: &str,
-    methods_library_path: &str,
-    outcome_id: &str,
-    run_id: &str,
-    warnings_json: &str,
-    diagnostics_json: &str,
-    entrypoint: Option<&str>,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<String> {
-    let archive = native_package_input(py, path, entrypoint, memory_budget_bytes)?;
-    let input = replay_json_input(
-        request_json,
-        data_envelopes_json,
-        methods_inputs_json,
-        methods_library_path,
-        outcome_id,
-        run_id,
-        warnings_json,
-        diagnostics_json,
-    );
-    py.detach(move || {
-        core_replay_methods_archive_v2_conformal_presentation_v2_json(&archive, input)
-    })
-    .map_err(replay_error)
-}
-
-/// Replay one Core-validated Archive V3 through a fresh Methods-only runtime.
-/// Supplemental host controllers are deliberately unavailable from Python.
-#[pyfunction]
-#[pyo3(signature = (
-    path,
-    request_json,
-    data_envelopes_json,
-    methods_inputs_json,
-    methods_library_path,
-    outcome_id,
-    run_id,
-    warnings_json = "[]",
-    diagnostics_json = "{}",
-    *, entrypoint=None, memory_budget_bytes=None
-))]
-#[allow(clippy::too_many_arguments)]
-fn replay_methods_archive_v3_json(
-    py: Python<'_>,
-    path: &Bound<'_, PyAny>,
-    request_json: &str,
-    data_envelopes_json: &str,
-    methods_inputs_json: &str,
-    methods_library_path: &str,
-    outcome_id: &str,
-    run_id: &str,
-    warnings_json: &str,
-    diagnostics_json: &str,
-    entrypoint: Option<&str>,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<String> {
-    let archive = native_package_input(py, path, entrypoint, memory_budget_bytes)?;
-    let input = replay_json_input(
-        request_json,
-        data_envelopes_json,
-        methods_inputs_json,
-        methods_library_path,
-        outcome_id,
-        run_id,
-        warnings_json,
-        diagnostics_json,
-    );
-    py.detach(move || core_replay_methods_archive_v3_json(&archive, input))
         .map_err(replay_error)
 }
 
@@ -1780,8 +1603,6 @@ fn write_n4a_file<'py>(
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     methods::register(module)?;
     onnx_linear::register(module)?;
-    #[cfg(all(target_os = "linux", target_endian = "little"))]
-    shared_signal::register(module)?;
     module.add_function(wrap_pyfunction!(chart_json, module)?)?;
     module.add_function(wrap_pyfunction!(compare_preprocessings_json, module)?)?;
     module.add_function(wrap_pyfunction!(execute_archive_command, module)?)?;
@@ -1811,8 +1632,6 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         read_portable_predictor_package_v2,
         module
     )?)?;
-    module.add_function(wrap_pyfunction!(read_portable_refit_package_v3, module)?)?;
-    module.add_function(wrap_pyfunction!(read_archive_v3_view, module)?)?;
     module.add_function(wrap_pyfunction!(write_native_predictor_package, module)?)?;
     module.add_function(wrap_pyfunction!(write_native_refit_package, module)?)?;
     module.add_function(wrap_pyfunction!(write_calibrated_native_package, module)?)?;
@@ -1825,14 +1644,5 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         predict_methods_archive_v2_matrix_json,
         module
     )?)?;
-    module.add_function(wrap_pyfunction!(
-        replay_methods_archive_v2_conformal_presentation_v1_json,
-        module
-    )?)?;
-    module.add_function(wrap_pyfunction!(
-        replay_methods_archive_v2_conformal_presentation_v2_json,
-        module
-    )?)?;
-    module.add_function(wrap_pyfunction!(replay_methods_archive_v3_json, module)?)?;
     Ok(())
 }

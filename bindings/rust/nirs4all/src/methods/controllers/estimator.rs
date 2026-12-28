@@ -3490,7 +3490,7 @@ impl RuntimeController for MethodsEstimatorController {
 #[path = "operation.rs"]
 mod operation;
 pub(crate) use one_fit::FINAL_MODEL_OF_FOLD;
-pub use operation::{FeatureStore, HostTransform};
+pub use operation::FeatureStore;
 
 #[cfg(test)]
 mod tests {

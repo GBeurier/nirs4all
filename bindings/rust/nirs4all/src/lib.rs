@@ -13,7 +13,6 @@ use methods_raw::{transform_portable_preprocessing, MethodsLibrary, PlsFitInput}
 mod archive_codec;
 pub mod archive_command;
 mod archive_storage;
-mod archive_view;
 mod capability_profiles_data;
 pub mod charts;
 mod clock;
@@ -97,7 +96,6 @@ mod test_fixture;
 mod written_recipe;
 pub use crate::methods::{MethodsRuntime, MethodsRuntimeIdentity, MethodsRuntimeLinkage};
 pub use archive_storage::ArchiveStoreError;
-pub use archive_view::{native_package_view, ArchiveViewError};
 pub use dag_ml_core::NativePredictorDescriptorV1;
 pub use formats_io::{
     load_spectrum_dataset_package, load_spectrum_methods_provider, FormatsIoError,
@@ -114,13 +112,8 @@ pub use native_methods_replay::{
     predict_methods_archive_v2_matrix, predict_methods_archive_v2_matrix_conformal_presentation_v2,
     predict_methods_archive_v2_matrix_json, predict_tuning_archive_v2_matrix,
     preflight_methods_archive_v2_library, replay_methods_archive_v2,
-    replay_methods_archive_v2_conformal_presentation_v1,
-    replay_methods_archive_v2_conformal_presentation_v1_loaded_json,
-    replay_methods_archive_v2_conformal_presentation_v2,
-    replay_methods_archive_v2_conformal_presentation_v2_loaded_json,
-    replay_methods_archive_v2_loaded_json, replay_methods_archive_v3,
-    replay_methods_archive_v3_loaded_json, MethodsArchiveMatrixPredictJsonRequest,
-    MethodsArchiveMatrixPredictRequest, MethodsArchivePredictRequest, MethodsArchiveRefitRequestV3,
+    replay_methods_archive_v2_loaded_json, MethodsArchiveMatrixPredictJsonRequest,
+    MethodsArchiveMatrixPredictRequest, MethodsArchivePredictRequest,
     MethodsArchiveReplayJsonRequest, MethodsRuntimeAttestation, NativeMethodsReplayError,
     METHODS_RUNTIME_LINKAGE,
 };

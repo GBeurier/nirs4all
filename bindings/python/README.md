@@ -110,28 +110,8 @@ produce and retrain views) has exactly three keys: `manifest`, `receipt` and
 Use `open_native_package(path).view()` to inspect the selected package.
 For an experiment, pass `experiment.model_archive` to `predict_methods_archive_v2_matrix` for matrix predictions.
 
-`nirs4all_core.read_archive_v3_view(path)` invokes the Rust Archive V3 reader
-and returns validated replay references and N4MM inventory. It does not parse
-ZIP members in Python or execute a replay.
-
-`replay_methods_archive_v2(...)` and `replay_methods_archive_v3(...)` provide
-the callback-free execution path. Rust validates the complete archive before
-DAG-ML parses the signed request and numeric Methods inputs or opens the
-invocation-local N4MM runtime. These functions do not accept Python callbacks,
-estimator handles, pickle, or joblib sidecars; unsupported host controllers are
-refused rather than hydrated implicitly.
-
-For calibrated scalar Package V2 archives,
-`replay_methods_archive_v2_conformal_presentation_v1(...)` returns the exact
-self-validating presentation built by DAG-ML from the native replay. The
-Python layer only transports strict JSON; it does not calculate quantiles,
-interval endpoints, fingerprints, or sample joins.
-
-For named multi-target outputs,
-`replay_methods_archive_v2_conformal_presentation_v2(...)` returns the
-additive, archive-bound `ConformalPresentationV2`. It preserves predictor,
-archive, calibration and presentation fingerprints and applies the same
-no-recalculation rule. V1 remains the scalar compatibility surface.
+`replay_methods_archive_v2(...)` validates the archive in Rust. DAG-ML checks
+the signed request and numeric Methods inputs before replay.
 
 Archive replay accepts raw PLS N4MM format 1 and the exact embedded format 2
 `SNV(ddof=0) -> Savitzky-Golay(mode=interp) -> PLS` profile. Format 2 requires

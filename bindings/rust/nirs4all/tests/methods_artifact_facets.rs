@@ -808,7 +808,7 @@ fn js_v2_role_facets_refuse_profile_and_recipe_mismatches() {
             }
             "other-host-v2" => {
                 package.artifacts[0].record.artifact.plugin =
-                    Some("dagml.methods.python.regression".into());
+                    Some("dagml.methods.native.regression".into());
             }
             "wrong-controller" | "wrong-node-version" => {
                 let manifests = &mut package.effective_plan.controller_manifests;

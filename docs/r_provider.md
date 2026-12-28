@@ -65,8 +65,7 @@ The result pins the whole private library, including packages outside the
 request. No packages are installed or fetched. The preparation step checks
 that these packages can actually load.
 
-The same operation is available through `resolve_r_runtime` in Python,
-`nirs4all_resolve_r_runtime` in R and `nirs4all.resolveRRuntime` in Octave.
+The same operation is available through `nirs4all_resolve_r_runtime` in R and `nirs4all.resolveRRuntime` in Octave.
 Keep the original JSON in Octave to preserve dotted package names.
 
 Review the lock before preparation. You can also supply an exact lock

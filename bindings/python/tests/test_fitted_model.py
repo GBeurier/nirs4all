@@ -108,3 +108,42 @@ def test_a_model_read_from_its_file_knows_its_training_dataset(tmp_path):
     other["dataset"]["y"]["values"][0] += 1.0
     assert loaded.trained_on(RECORD)
     assert not loaded.trained_on(other)
+
+
+def test_a_ridge_stack_refits_each_branch_on_all_training_rows(tmp_path):
+    from sklearn.model_selection import cross_val_predict
+    from test_sklearn_host import FOLDS
+
+    def ridge(alpha):
+        return {"model": {"class": "n4m:models.regularized.ridge", "params": {"alpha": alpha, "scale_x": False}}}
+
+    bases = [0.1, 10.0]
+    (made,) = run([{"branch": [[ridge(alpha)] for alpha in bases]}, {"merge": "predictions"}, ridge(0.5)])
+    learned = np.column_stack([cross_val_predict(Ridge(alpha), X, Y, cv=FOLDS) for alpha in bases])
+    new = X[::-1] + 0.25
+    asked = np.column_stack([Ridge(alpha).fit(X, Y).predict(new) for alpha in bases])
+    expected = Ridge(0.5).fit(learned, Y).predict(asked)
+    stored = load_model(made.export(tmp_path / "stack.n4a"))
+    np.testing.assert_allclose(values(stored, new), expected, rtol=1e-8)
+
+
+def test_a_classifier_keeps_the_order_of_its_probabilities_across_folds_and_in_its_file(tmp_path):
+    from test_sklearn_host import CLASSES, FOLDS
+
+    classifier = {"model": {"class": "n4m:models.classification.pls_logistic", "params": {"n_components": 1}}}
+    (made,) = run_pipelines([{"dataset": CLASSES}], [[classifier]])
+    rows = RunResult(made).predictions
+    labels = np.unique(CLASSES["dataset"]["y"]["values"][:len(X)])
+    for fold, (_, held) in enumerate(FOLDS):
+        (row,) = rows.filter_predictions(partition="val", fold_id=f"fold{fold}")
+        assert sorted(row["sample_indices"]) == held
+        probabilities = np.asarray(row["y_proba"])
+        assert probabilities.shape == (len(held), 3)
+        assert np.all((0 <= probabilities) & (probabilities <= 1))
+        np.testing.assert_array_equal(np.ravel(row["y_pred"]), labels[probabilities.argmax(axis=1)])
+        np.testing.assert_allclose(probabilities.sum(axis=1), 1.0, atol=1e-12)
+    stored = load_model(made.export(tmp_path / "classifier.n4a"))
+    (before,) = made.predict(X)["classification_probabilities"]
+    (after,) = stored.predict(X[::-1])["classification_probabilities"]
+    assert before["class_labels"] == after["class_labels"]
+    np.testing.assert_allclose(after["values"], before["values"][::-1], atol=1e-12)

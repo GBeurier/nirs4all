@@ -63,16 +63,3 @@ Licensed MATLAB execution is outside this profile; Octave exercises its thin
 transport facade.
 
 Explicit Methods library paths supplied at training or loading are retained by the in-memory CPU facades for prediction and retraining. A per-call path overrides that runtime. Exported native model JSON contains no host library path; a new host supplies its own runtime when loading.
-
-## Separate U07 predictor envelope
-
-The four-source U07 profile stores N4MF bytes in
-`nirs4all.multimodal-predictor.v1`. Its JSON `target_names` is an array
-containing one nonblank string. The `state` field is a nonempty flat array
-of byte integers. A scalar string or a nested array must be refused before
-hydration, even if a host decoder could flatten it into an accepted value.
-Use the paired Core CLI with R and Octave. Their JSON loaders call
-`multimodal-predictor-check --input predictor.json` before host decoding.
-This command checks the wire envelope only. Methods handles fitted state and
-IO handles input compatibility. An already decoded host value cannot recover
-lost wire dimensions. See the [shared U07 checks](https://github.com/GBeurier/nirs4all-core/blob/main/tests/parity/workflows/README.md).

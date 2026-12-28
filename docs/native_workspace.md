@@ -751,20 +751,7 @@ coverage, rejects conflicting assignments within a controller and measures
 the local files without launching workers. Training may require more
 nodes than the exported predictor.
 
-```python
-from nirs4all_core import bind_training_runtimes
-
-binding = bind_training_runtimes("training.json", {
-    "schema": "nirs4all.runtime-bind-training.v1",
-    "requirements": approved_requirements,
-    "installations": candidates,
-})
-assert binding["training_request_fingerprint"] == approved_request_fingerprint
-for node, index in binding["installation_indices"].items():
-    print(node, binding["controllers"][node]["controller_id"], index)
-```
-
-The same operation is available as `runtime-bind-training --training-request
+Use `runtime-bind-training --training-request
 training.json --input local.json`, `nirs4all_bind_training_runtimes` in R and
 `nirs4all.bindTrainingRuntimes` in Octave. The response schema is
 `nirs4all.training-bindings.v1`. Its indices are zero-based in every host.
@@ -814,7 +801,9 @@ workspace ID, revision and run ID. Check both digests for each installation
 against trusted records. Keep the paths and receipt private.
 
 ```python
-from nirs4all_core import native_workspace, restore_runtimes
+import json
+from pathlib import Path
+from nirs4all_core import native_workspace, run_command
 
 plan = native_workspace("fruit", "plan_installations", read_only=True,
                         run_id=entry["run_id"])
@@ -830,7 +819,11 @@ request = dict(
              source=dict(runtime="r", bundle=approved_r_distribution)),
     ],
 )
-reply = restore_runtimes("fruit", request, destination="private-cache")
+Path("approved.json").write_text(json.dumps(request))
+if run_command(["runtime-restore", "--workspace", "fruit", "--input", "approved.json",
+                "--destination", "private-cache", "--output", "restored.json"]):
+    raise RuntimeError("Could not restore the installations")
+reply = json.loads(Path("restored.json").read_text())
 checked = native_workspace(
     "fruit", "verify_installations", run_id=entry["run_id"], read_only=True,
     expected_revision=reply["revision"],

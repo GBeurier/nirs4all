@@ -9,13 +9,8 @@ from ._archive import (
     open_native_package,
     predict_methods_archive_v2_matrix,
     read_archive_v2_payloads,
-    read_archive_v3_view,
     read_portable_predictor_package_v2,
-    read_portable_refit_package_v3,
     replay_methods_archive_v2,
-    replay_methods_archive_v2_conformal_presentation_v1,
-    replay_methods_archive_v2_conformal_presentation_v2,
-    replay_methods_archive_v3,
     write_native_predictor_package,
     write_native_refit_package,
 )
@@ -36,8 +31,6 @@ from ._fitted_model import FittedModel, load_model, retrain_model
 from ._execution import PortableDataset, parse_execution_plan, run_portable_pipeline
 from ._host_worker import HostWorker
 from ._metrics import classification_diagnostics, regression_diagnostics, validation_diagnostics
-from ._multimodal import MultimodalPredictor
-from ._multimodal_archive import predict_multimodal_archive
 from ._n4a import (
     N4aContainer,
     N4aFile,
@@ -71,14 +64,6 @@ from ._results import Experiment, open_experiment, open_workspace_experiment, sa
 from ._robustness import change_spectra, pipeline_robustness, robustness_report, robustness_rows
 from ._run_result import Predictions, RunResult
 from ._step_rows import StepRows
-from ._runtime_provider import (
-    bind_training_runtimes,
-    prepare_python_runtime,
-    prepare_r_runtime,
-    resolve_python_runtime,
-    resolve_r_runtime,
-    restore_runtimes,
-)
 from ._scoring_targets import scoring_targets
 from ._sklearn_host import SklearnHost
 from ._topology import (
@@ -96,7 +81,6 @@ from ._upstreams import (
     Upstream,
     available_upstreams,
     import_upstream,
-    local_implementation_registry,
     require_upstream,
     upstream_status,
     upstreams,
@@ -126,7 +110,6 @@ __all__ = [
     "HostProgram",
     "HostWorker",
     "LazyUpstream",
-    "MultimodalPredictor",
     "N4aContainer",
     "N4aFile",
     "N4aMemberStream",
@@ -146,7 +129,6 @@ __all__ = [
     "calibrate_pipeline",
     "predict_intervals",
     "available_upstreams",
-    "bind_training_runtimes",
     "calibrate_predictions",
     "capability_manifest",
     "chart",
@@ -174,7 +156,6 @@ __all__ = [
     "io",
     "load_model",
     "load_pipeline_definition",
-    "local_implementation_registry",
     "methods",
     "n4m_role_capabilities",
     "native_workspace",
@@ -188,25 +169,14 @@ __all__ = [
     "parse_execution_plan",
     "portable_class_names",
     "predict_methods_archive_v2_matrix",
-    "predict_multimodal_archive",
     "predict_n4a_native",
     "predict_onnx_linear",
-    "prepare_python_runtime",
-    "prepare_r_runtime",
     "produce_n4a_native",
     "read_archive_v2_payloads",
-    "read_archive_v3_view",
     "read_portable_predictor_package_v2",
-    "read_portable_refit_package_v3",
     "release_topology_manifest",
     "replay_methods_archive_v2",
-    "replay_methods_archive_v2_conformal_presentation_v1",
-    "replay_methods_archive_v2_conformal_presentation_v2",
-    "replay_methods_archive_v3",
     "require_upstream",
-    "resolve_python_runtime",
-    "resolve_r_runtime",
-    "restore_runtimes",
     "retrain_n4a_native",
     "classification_diagnostics",
     "regression_diagnostics",
