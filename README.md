@@ -142,12 +142,12 @@ Version 0.12 works with the series 0.11 of Core and 1.11 of Methods. A new serie
 
 Core lists the functions, arguments and defaults in `conformance/api.yaml`. Use snake_case for options and result fields.
 A selector holds all conditions. A metadata column can therefore have the same name as an option.
-For example, given spectra `X`, targets `y`, sample names `ids` and a recipe, select only original training rows as follows.
+For example, name the rows, then select only the original training rows.
 
 ```r
-data <- nirs4all_dataset(X, y, sample_ids = ids)
+data <- nirs4all_dataset(X, y, sample_ids = paste0("scan", seq_along(y)))
 # Use the same selector in nirs4all_calibrate and nirs4all_robustness with selector = list(...).
 selected <- nirs4all_rows(data, list(partition = "train"), FALSE)
 result <- nirs4all_run(recipe, data, random_state = 7)
-scores <- nirs4all_diagnostics(list(task = "regression", truth = y, predicted = predicted))
+scores <- nirs4all_diagnostics(list(task = "regression", truth = y, predicted = nirs4all_predict(result, X)$y_pred))
 ```

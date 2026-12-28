@@ -1,5 +1,6 @@
 # nirs4all 0.12.0
 
+- `nirs4all_model()` selects a refitted pipeline by row from a workspace, an experiment or the path or raw bytes of a run’s `.n4a` file. A run ID alone still selects the winner.
 - An opened workspace keeps its revision. Reopen it after a write or pass its path for the latest state. Results keep models with the same name from different runs.
 - `nirs4all_load_model()` reads models by content and opens saved experiment folders. Prediction and transformation refuse a second set of sample names.
 - Robustness calls a function on calibration rows before evaluation rows. A function that returns sample IDs must keep the requested order.

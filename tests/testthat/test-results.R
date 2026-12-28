@@ -39,6 +39,10 @@ test_that("the results of several recipes have their failures, parameters and no
 test_that("each final model predicts, and its record and its archive predict the same", {
   expect_warning(same(values(nirs4all_predict(best, X, ids)), wanted$predict$best), bands)
   same(values(nirs4all_predict(runs, text("new"))), wanted$predict$best)
+  archive <- nirs4all_export(runs, tempfile(fileext = ".n4a"))
+  for (source in list(archive, readBin(archive, "raw", file.size(archive)))) {
+    same(values(nirs4all_predict(nirs4all_model(source, rows[[2L]]), text("new"))), wanted$predict$second)
+  }
   second <- nirs4all_model(runs, rows[[2L]])
   same(values(nirs4all_predict(second, text("new"))), wanted$predict$second)
   fold <- nirs4all_results(runs, "query", filters = list(partition = "val", fold_id = "fold0"))[[1L]]
