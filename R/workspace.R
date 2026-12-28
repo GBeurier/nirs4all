@@ -169,12 +169,39 @@ nirs4all_open_experiment <- function(path) {
             class = "nirs4all_experiment", native_json = attr(native, "native_json"))
 }
 
+#' Compare datasets before and after each preprocessing
+#'
+#' Keep samples in the same order within each dataset. An improvement is the fraction
+#' of the raw distance removed. A zero raw distance has no improvement.
+#' @param raw A named list of matrices, one per dataset.
+#' @param preprocessed A named list with one such list per preprocessing.
+#' @param components Number of principal components to compare.
+#' @param neighbors Neighbours for trustworthiness. Each matrix needs more than twice as many rows.
+#' @param metric Rank by mean `centroid_improvement` or `spread_improvement`.
+#' @return A list with `measures`, `distances`, `planes`, `pairs` and `summary` (means and sample
+#'   deviations). Pass it to [nirs4all_chart()] for `preprocessing_planes`, `preprocessing_measures` or `dataset_distances`.
+#' @examples
+#' \dontrun{
+#' a <- matrix(rnorm(120), 30)
+#' raw <- list(A = a, B = a + 2)
+#' answer <- nirs4all_compare_preprocessings(raw, list(half = lapply(raw, function(x) x / 2)))
+#' answer$summary
+#' nirs4all_chart("dataset_distances", answer)
+#' }
+#' @export
+nirs4all_compare_preprocessings <- function(raw, preprocessed, components = 10L, neighbors = 10L, metric = "centroid_improvement") {
+  entries <- function(sets) lapply(names(sets), function(name) list(name, sets[[name]]))
+  request <- list(raw = entries(raw), preprocessed = entries(lapply(preprocessed, entries)),
+                  components = components, neighbors = neighbors, metric = metric)
+  .nirs4all_call("compare_preprocessings", list(methods_library = .nirs4all_library()), request)
+}
+
 #' Draw a chart
 #'
 #' Core computes and draws the charts of all languages.
 #' @param name The chart: `observed_predicted`, `residuals`, `top_models`, `confusion_matrix`, `score_heatmap`, `score_distribution`, `candlestick`,
 #'   `branch_summary`, `pipeline_diagram`, `spectra`, `spectral_distribution`, `folds`, `targets` or `exclusion_chart`; or the description of a chart.
-#' @param result The result of [nirs4all_run()] or an experiment, for a chart of the scores.
+#' @param result The result of [nirs4all_run()], an experiment or [nirs4all_compare_preprocessings()].
 #' @param dataset A dataset, for a chart of the data; or the name of the one to show.
 #' @param file The picture to write: `.png`, `.svg` or another format of Core.
 #' @param renderer A host operator name or a function of one description returning a ggplot or a list with `format` and `content`.
@@ -199,7 +226,7 @@ nirs4all_chart <- function(name, result = NULL, dataset = NULL, file = NULL, ...
     options$renderer <- renderer
     data <- if (.nirs4all_is_path(dataset) && !startsWith(trimws(dataset), "{")) .nirs4all_quote(dataset) else
       .nirs4all_maybe(dataset, .nirs4all_dataset_text)
-    if (!is.null(result) && !inherits(result, "nirs4all_experiment")) result <- .nirs4all_as_model(result)
+    if (!is.null(result) && is.null(attr(result, "native_json"))) result <- .nirs4all_as_model(result)
     request <- .nirs4all_object(chart = .nirs4all_quote(name), options = if (length(options)) .nirs4all_json(options) else "{}",
       result = .nirs4all_maybe(result, nirs4all_native_json), dataset = data)
   }

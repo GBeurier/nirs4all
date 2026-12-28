@@ -1,5 +1,7 @@
 # nirs4all 0.12.0
 
+- `nirs4all_compare_preprocessings()` ranks changes in the distances between datasets and gives the results to `nirs4all_chart()`.
+
 - A stack given as an R list keeps its base models.
 - `nirs4all_run()` reads a single recipe file through Core just like a list of files, including YAML saved with a `.json` extension.
 - `nirs4all_model()` selects a refitted pipeline by row from a workspace, an experiment or the path or raw bytes of a run’s `.n4a` file. A run ID alone still selects the winner.

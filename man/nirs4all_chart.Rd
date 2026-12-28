@@ -17,7 +17,7 @@ nirs4all_chart(
 \item{name}{The chart: \code{observed_predicted}, \code{residuals}, \code{top_models}, \code{confusion_matrix}, \code{score_heatmap}, \code{score_distribution}, \code{candlestick},
 \code{branch_summary}, \code{pipeline_diagram}, \code{spectra}, \code{spectral_distribution}, \code{folds}, \code{targets} or \code{exclusion_chart}; or the description of a chart.}
 
-\item{result}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}} or an experiment, for a chart of the scores.}
+\item{result}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, an experiment or \code{\link[=nirs4all_compare_preprocessings]{nirs4all_compare_preprocessings()}}.}
 
 \item{dataset}{A dataset, for a chart of the data; or the name of the one to show.}
 
