@@ -2,6 +2,7 @@ function functions()
 % The functions on the result of a run, against the answers of the Python SDK on the same files:
 % conformance/functions, whose derive.py writes them.
 here = fileparts(mfilename('fullpath')); addpath(fileparts(here));
+target_tables();
 scores = nirs4all.diagnostics(struct('task','classification','truth',{{'a','b'}}, ...
     'predicted',[.5,.5],'prediction_kind','probabilities'));
 assert(isscalar(scores.roc_auc) && isnumeric(scores.roc_auc));

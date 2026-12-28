@@ -2,6 +2,7 @@
 
 ## [0.11.0] - Unreleased
 
+- Calibration, coverage and robustness match named targets and class probabilities across tables. Octave and Node.js can read partition tables in memory in a dataset configuration.
 - The export of a model from a workspace writes over an older file and makes a missing folder, like the export of a run.
 - Install and import `nirs4all` for all Python functions. The compiled wheel is internal and the `n4a` import is gone.
 

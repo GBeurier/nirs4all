@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import pandas as pd
 
-from ._conformal import _column, _on_dataset, _options
+from ._conformal import _column, _labels, _matrix, _on_dataset, _options
 from ._dataset import dataset
 from ._native_pipeline import NativePipeline, _invoke, _library, _warned
 from ._run_result import RunResult
@@ -91,4 +91,5 @@ def robustness_rows(report: Mapping[str, Any]) -> pd.DataFrame:
 def _points(case: dict[str, Any]) -> dict[str, Any]:
     columns = {name: case.get(name) for name in ("points", "calibration")}
     return {"scenario": case.get("scenario")} | {
-        name: points and {key: _column(cells) for key, cells in points.items()} for name, points in columns.items()}
+        name: points and {**_labels(points["values"]), **{key: _matrix(cells) if key == "values" else _column(cells) for key, cells in points.items()}}
+        for name, points in columns.items()}

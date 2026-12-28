@@ -5,6 +5,9 @@ This folder holds the tests that prove it, once for all five SDKs.
 
 - **`scenarios/`**: 316 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
+- **`functions/target_tables.json`** holds three shared cases for Python, R, Octave
+  and JavaScript. They cover calibration, a warning for unnamed columns and
+  partition tables in memory.
 - **`verifier/`**: `n4t-verify`, the only program that judges a result.
 - **`batteries/`**: the declaration of every Methods node, which each SDK runs
   directly, in a pipeline and from its archive. It has its own

@@ -19,7 +19,7 @@ use crate::n4a::N4aMemoryBudget;
 use crate::n4m_roles::{recipe_step, uses_axis};
 use crate::native_methods_replay::configure_methods_runtime_for_source;
 use crate::pipeline_uncertainty::{
-    know_units, known_samples, selected, unit_of_scans, Model, Observed, Points,
+    know_units, known_samples, names, selected, unit_of_scans, Model, Observed, Points,
 };
 use crate::pipeline_workflow::dsl_series::tables;
 use crate::pipeline_workflow::dsl_sources::with_training_bands;
@@ -310,13 +310,19 @@ impl Audit {
         let seen = points.rows(record, part, &mut options, &self.slice_by)?;
         let every = (0..seen.rows.sample_ids.len()).collect::<Vec<_>>();
         let targets = points.targets(record);
-        let read = |at: &[usize]| {
+        let mut warnings = seen.rows.warnings.clone();
+        let mut read = |at: &[usize]| {
             let seen = seen.take(at);
             let mut intervals = Vec::new();
             let mut result = json!({"n_samples": at.len(), "metrics": metrics(&seen, &targets, &options.classes)?,
                 "sample_ids": seen.rows.sample_ids, "point_predictions": seen.rows.predictions});
             if let Some(calibration) = calibration {
                 let mut applied = calibration.apply(&seen.rows)?;
+                for note in names(&applied["warnings"]) {
+                    if !warnings.contains(&note) {
+                        warnings.push(note);
+                    }
+                }
                 for level in applied["results"].as_array_mut().into_iter().flatten() {
                     if let Some(cells) = level
                         .as_object_mut()
@@ -364,7 +370,6 @@ impl Audit {
                 .len()
         });
         result["trained_samples"] = json!(trained);
-        let mut warnings = seen.rows.warnings;
         if let Some(calibration) = calibration {
             warnings.extend(calibration.warnings.iter().cloned());
         }
@@ -774,7 +779,7 @@ fn report_on_points(
     let clean = evaluated(reference.points);
     let known = clean.0.named_training(audit.training_ids.as_ref());
     let known = known.as_ref();
-    let (reference, warnings) = audit.read(&clean, calibration.as_ref(), known, false)?;
+    let (reference, mut warnings) = audit.read(&clean, calibration.as_ref(), known, false)?;
     let mut results = Vec::new();
     for (scenario, case) in scenarios.iter().zip(cases) {
         let shifted = audit.mode == Mode::CleanFrozen;
@@ -784,7 +789,12 @@ fn report_on_points(
         };
         let rows = evaluated(case.points);
         let used = own.as_ref().or(calibration.as_ref());
-        let (mut result, _) = audit.read(&rows, used, known, shifted)?;
+        let (mut result, notes) = audit.read(&rows, used, known, shifted)?;
+        for note in notes {
+            if !warnings.contains(&note) {
+                warnings.push(note);
+            }
+        }
         result["scenario"] = json!(scenario);
         results.push(result);
     }

@@ -8,4 +8,5 @@ rows = nirs4all.internal.predictedRows(values, names, o.y_true, o);
 columns = ''; if isfield(o, 'calibration_columns'), columns = o.calibration_columns; end
 answer = nirs4all.internal.call('apply_calibration', struct('archive', archive), nirs4all.internal.object( ...
     'rows', rows, 'given_ids', given, 'calibration', text, 'view', jsonencode(view), 'calibration_columns', columns));
+nirs4all.internal.warn(answer);
 end

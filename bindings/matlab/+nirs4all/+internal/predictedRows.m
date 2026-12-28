@@ -1,6 +1,9 @@
 function text = predictedRows(y_pred, sample_ids, y_true, o)
 %PREDICTEDROWS Rows of predictions for a calibration. Repeated scans of a sample repeat its name.
 if isempty(sample_ids) && isfield(o, 'given_ids'), count = rowsOf(o.given_ids); else, count = rowsOf(sample_ids); end
+[y_pred, predictions] = nirs4all.internal.tableColumns(y_pred);
+if isfield(o, 'target_names'), predictions = nirs4all.internal.list(o.target_names); end
+[y_true, measured] = nirs4all.internal.tableColumns(y_true);
 if isrow(y_pred) && numel(y_pred) > 1 && numel(y_pred) == count, y_pred = y_pred(:); end
 n = size(y_pred, 1); truth = '';
 if ~isempty(y_true)
@@ -20,7 +23,7 @@ augmented = ''; if isfield(o, 'augmented') && ~isempty(o.augmented), augmented =
 identity = ''; if isfield(o, 'row_identity'), identity = o.row_identity; end
 text = nirs4all.internal.object('sample_ids', nirs4all.internal.nameList(sample_ids, 'sample_ids'), 'predictions', nirs4all.internal.matrixJSON(finite(y_pred, 'y_pred')), ...
     'unit_ids', named(o.unit_ids, 'unit_ids'), 'origin_ids', named(o.origin_ids, 'origin_ids'), ...
-    'truth', truth, 'augmented', augmented, 'groups', groups, 'row_identity', identity);
+    'prediction_names', predictions, 'truth_names', measured, 'truth', truth, 'augmented', augmented, 'groups', groups, 'row_identity', identity);
 end
 
 function text = named(ids, what)

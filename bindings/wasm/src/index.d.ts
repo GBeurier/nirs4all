@@ -76,7 +76,7 @@ export function session(pipeline?: Recipe, options?: RunOptions): Session;
 /** Which rows were predicted, when their names alone do not say it. Give it back as it is. */
 export interface RowIdentity { dataset: unknown; numbered_rows: string[] }
 export interface Prediction extends Answer {
-  y_pred: any[]; raw_values: number[] | number[][]; sample_ids: string[]; target_names: string[]; y_proba?: number[][] | number[][][]; class_names?: (string | number)[] | (string | number)[][]; cut_points?: number[][]; cut_targets?: string[];
+  y_pred: any[]; raw_values: number[] | number[][]; sample_ids: string[]; target_names: string[]; unnamed_targets?: boolean; y_proba?: number[][] | number[][][]; class_names?: (string | number)[] | (string | number)[][]; cut_points?: number[][]; cut_targets?: string[];
   row_identity?: RowIdentity; unnamed_matrix?: boolean;
 }
 export function predict(model: ModelSource, data: Data, options?: { sample_ids?: Names }): Promise<Prediction>;
@@ -114,21 +114,22 @@ export interface CalibrationOptions {
   training_unit_ids?: Names; training_ids?: Names;
 }
 export interface PredictionRows { sample_ids: string[]; numbered_rows: boolean; metadata: Metadata; groups: (number | string | null)[] | null }
-type ModelOutput = Numbers | Matrix | (Omit<Points, 'sample_ids'> & { sample_ids?: Names });
+type Predictions = Numbers | Matrix | Record<string, Numbers>;
+type ModelOutput = Predictions | (Omit<Points, 'sample_ids'> & { sample_ids?: Names });
 type Predictor = (x: number[][], rows: PredictionRows) => ModelOutput | Promise<ModelOutput>;
 type AuditModel = ModelSource | Predictor | { predict: Predictor };
 export interface RowNames { unit_ids?: Names; groups?: Metadata; origin_ids?: Names }
 export function calibrate(model: AuditModel, data: Data, options?: CalibrationOptions & { selector?: Selector; archive?: string }): Promise<Answer>;
 /** With `archive: true`, the bytes of a copy of the `.n4a` file of the model with its calibration. */
 export function calibrate(model: string | Uint8Array, data: Data, options: CalibrationOptions & { selector?: Selector; archive: true }): Promise<Uint8Array>;
-export function calibrate_predictions(y_true: Targets, y_pred: Numbers | Matrix, sample_ids: Names, options?: CalibrationOptions & RowNames & {
+export function calibrate_predictions(y_true: Targets, y_pred: Predictions, sample_ids: Names, options?: CalibrationOptions & RowNames & {
   classes?: readonly (string | number)[]; augmented?: readonly boolean[]; row_identity?: RowIdentity; model?: string | Uint8Array; archive?: string }): Promise<Answer>;
-export function calibrate_predictions(y_true: Targets, y_pred: Numbers | Matrix, sample_ids: Names, options: CalibrationOptions & RowNames & {
+export function calibrate_predictions(y_true: Targets, y_pred: Predictions, sample_ids: Names, options: CalibrationOptions & RowNames & {
   classes?: readonly (string | number)[]; augmented?: readonly boolean[]; row_identity?: RowIdentity; model: string | Uint8Array; archive: true }): Promise<Uint8Array>;
-export function apply_calibration(calibration: Answer | string, y_pred: Numbers | Matrix, sample_ids: Names, options?: RowNames & { y_true?: Targets; row_identity?: RowIdentity; given_ids?: Names }): Promise<Answer>;
+export function apply_calibration(calibration: Answer | string, y_pred: Predictions, sample_ids: Names, options?: RowNames & { y_true?: Targets; row_identity?: RowIdentity; given_ids?: Names }): Promise<Answer>;
 export interface Interval { coverage: number; target: number; lower: number[]; upper: number[] }
 export interface CalibratedPrediction extends Prediction { intervals: Interval[]; calibration: Answer | string }
-export function predict_calibrated(calibration: Answer | string, prediction: Prediction | Numbers | readonly Numbers[],
+export function predict_calibrated(calibration: Answer | string, prediction: Prediction | Predictions,
   options?: { sample_ids?: Names; unit_ids?: Names; groups?: Metadata }): Promise<CalibratedPrediction>;
 export function conformal_metrics(prediction: CalibratedPrediction, y_true: Targets, options?: { sample_ids?: Names; unit_ids?: Names; groups?: Metadata }): Promise<Answer[]>;
 export interface AuditOptions {
@@ -136,7 +137,7 @@ export interface AuditOptions {
 }
 export function robustness(model: AuditModel, data: Data, scenarios?: string | Answer | readonly Answer[],
   options?: AuditOptions & { random_state?: number; training?: Data; sources?: string | readonly string[]; operands?: unknown }): Promise<Answer>;
-export interface Points { sample_ids: Names; values: Numbers | Matrix; classes?: readonly (string | number | boolean)[]; labels?: readonly (string | number | boolean)[] }
+export interface Points { sample_ids: Names; values: Predictions; classes?: readonly (string | number | boolean)[]; labels?: readonly (string | number | boolean)[] }
 export interface Case { points: Points; calibration?: Points; scenario?: Answer }
 export function robustness_report(data: Data, reference: Case, scenarios: readonly Case[], options?: AuditOptions): Promise<Answer>;
 export function robustness_rows(report: Answer): Promise<Answer[]>;

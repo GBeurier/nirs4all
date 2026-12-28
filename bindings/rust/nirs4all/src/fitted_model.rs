@@ -487,6 +487,12 @@ impl ModelPrediction {
         let fields = answer.as_object_mut().expect("an object");
         fields.extend(names);
         fields.insert("warnings".into(), replay["warnings"].take());
+        if self.unnamed_targets {
+            fields.insert(
+                nirs4all_io_core::public_dataset::UNNAMED_TARGETS.into(),
+                true.into(),
+            );
+        }
         for (key, value) in [
             (CUT_POINTS, &self.cut_points),
             (CUT_TARGETS, &self.cut_targets),

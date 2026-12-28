@@ -3,9 +3,10 @@ function found = predict_calibrated(calibration, prediction, varargin)
 %   PREDICTION is the result of nirs4all.predict, or a matrix with the option sample_ids. Options: unit_ids and
 %   groups. FOUND.intervals has one struct for each coverage and target: coverage, target (from 1), lower and upper.
 o = nirs4all.internal.options(struct('sample_ids', {{}}, 'unit_ids', {{}}, 'groups', []), varargin);
-if isstruct(prediction), found = prediction; else, found = struct('y_pred', prediction, 'sample_ids', {{}}); end
+if isstruct(prediction) && isfield(prediction, 'y_pred'), found = prediction; else, found = struct('y_pred', prediction, 'sample_ids', {{}}); end
 if ~isfield(found, 'row_identity'), found.row_identity = ''; end
 o.given_ids = o.sample_ids; o.origin_ids = {}; o.y_true = []; o.row_identity = found.row_identity;
+if isfield(found, 'target_names') && ~found.unnamed_targets, o.target_names = found.target_names; end
 applied = nirs4all.internal.applyCalibration(calibration, found.y_pred, found.sample_ids, o, 'intervals');
 found.sample_ids = nirs4all.internal.cells(applied.sample_ids).';
 found.row_identity = nirs4all.internal.member(applied.native_json, 'row_identity');
