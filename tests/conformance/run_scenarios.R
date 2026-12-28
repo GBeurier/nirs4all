@@ -152,6 +152,12 @@ stored <- function(folder) {
 observe <- function(plan, work) {
   if (identical(plan$route, "archive")) return(saved_file(plan, work))
   if (plan$route %in% c("host", "fold-cv")) return(user_run(plan, work))
+  if (identical(plan$route, "workspace-record")) {
+    folder <- file_in(work, "workspace")
+    saved <- nirs4all_command("recipe-read", list(input = plan$data))
+    key <- nirs4all_save_workspace_calibrated_result(folder, saved, metadata = plan$recipe$metadata)
+    return(list(fit = owner(nirs4all_load_workspace_calibrated_result(folder, key)), replay = raw("null")))
+  }
   if (identical(plan$route, "dataset")) return(user_table(plan))
   if (identical(plan$route, "columns"))
     return(list(fit = owner(nirs4all_pipeline_columns(as.character(to_json(plan$recipe$pipeline)), plan$recipe$columns)), replay = raw("null")))
@@ -211,6 +217,10 @@ observe <- function(plan, work) {
     fit <- paste0("{", paste0(vapply(names(parts), to_json, ""), ":", parts, collapse = ","), "}")
     return(list(fit = raw(fit), replay = none))
   }
+  if (!is.null(plan$recipe$datasets)) {
+    items <- rep(list(nirs4all_dataset(data_text)), plan$recipe$datasets)
+    return(list(fit = owner(do.call(quietly, c(list(to_json(plan$recipe$pipeline), items), plan$recipe$run))), replay = none))
+  }
   several <- identical(plan$route, "native-multimodal")
   shared <- "workspace" %in% plan$operations
   if (!several && !plan$route %in% c("native", "native-stack")) stop("unknown route ", plan$route)
@@ -220,6 +230,15 @@ observe <- function(plan, work) {
             nirs4all_dataset(data_text, folds = folds, operands = operands),
             save_artifacts = shared, workspace_path = if (shared) file_in(work, "workspace"))
   fit <- owner(model)
+  if ("extra_field" %in% plan$operations) {
+    request <- paste0('{"model":', nirs4all_native_json(model), ',"dataset":', data_text, ',"extra":true}')
+    nirs4all_command("pipeline-retrain", list(methods_library = Sys.getenv("N4M_LIBRARY_PATH"), run_id = "run:again"), request)
+  }
+  if ("changed_model" %in% plan$operations) {
+    saved <- nirs4all_save_experiment(model, file_in(work, "experiment"))
+    writeLines("changed", saved$model)
+    nirs4all_open_experiment(saved$path)
+  }
   if (shared) {
     nirs4all_workspace(file_in(work, "workspace"), "save_recipe", recipe_id = "shared", pipeline = plan$recipe)
     folders <- Sys.glob(file.path(work, "*.workspace"))
@@ -229,7 +248,7 @@ observe <- function(plan, work) {
   if ("export" %in% plan$operations)
     model <- nirs4all_load_model(nirs4all_export(model, file_in(work, "model.json")))
   retrain <- if ("retrain" %in% plan$operations)
-    owner(nirs4all_retrain(model, nirs4all_dataset(read_text(plan$retrain_data), operands = operands))) else none
+    owner(do.call(nirs4all_retrain, c(list(model, nirs4all_dataset(read_text(plan$retrain_data), operands = operands, folds = folds)), plan$recipe$retrain))) else none
   replay <- if ("predict" %in% plan$operations) owner(nirs4all_predict(model, if (!is.null(plan$query_record)) read_text(plan$query_record) else
     list(X = matrix_of(query), sample_ids = unlist(query$sample_ids), metadata = query$metadata))) else none
   list(fit = fit, replay = replay, retrain = retrain)

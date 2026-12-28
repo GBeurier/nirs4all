@@ -1,5 +1,8 @@
 # nirs4all 0.12.0
 
+Predictions include `raw_values` beside the labels. Runs accept `prediction_names` for each dataset.
+Full retraining uses supplied folds and refuses a replacement model. Workspace results keep large integers even with metadata named `result`.
+
 Corrected the options in the help for `nirs4all_explain()` and the retraining modes in the guide.
 Use fitted `lm`, `ranger` and `plsr` models or a function in `nirs4all_calibrate()` and `nirs4all_robustness()`. Give `training_ids` to check for training samples.
 

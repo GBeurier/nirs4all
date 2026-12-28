@@ -25,6 +25,7 @@
 #'   the place of folds, and `calibration_data` those that calibrate their intervals: no model learns from them.
 #' @param n_jobs How many folds train at the same time, and -1 for one per processor. The scores do not depend on it.
 #' @param checkpoint A file that keeps each finished fold. The same call with the same file goes on after a stop.
+#' @param prediction_names Names of the unscored outputs of one fixed model, for each dataset.
 #' @param source_id The name of the one source to read. By default a recipe reads every source.
 #' @param progress A function that receives each finished task as a list: its step in `node_id`, `phase`, `variant_id`, `fold_id`,
 #'   and `folds_done` of `folds_total`. An error of this function stops the run.
@@ -48,7 +49,7 @@
 #' @export
 nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_artifacts = TRUE, workspace_path = NULL,
                          save_charts = TRUE, random_state = NULL, refit = TRUE, selection = NULL, tuning = NULL,
-                         n_jobs = NULL, checkpoint = NULL, results_path = NULL, progress = NULL, source_id = NULL) {
+                         n_jobs = NULL, checkpoint = NULL, results_path = NULL, progress = NULL, source_id = NULL, prediction_names = NULL) {
   if (!is.null(session)) for (option in setdiff(names(session$options), names(match.call()))) assign(option, session$options[[option]])
   callback <- tuning[["progress_callback"]]
   for (given in list(progress, callback)) if (!is.null(given) && !is.function(given)) stop("`progress` and `progress_callback` are functions", call. = FALSE)
@@ -61,7 +62,8 @@ nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_arti
   datasets <- if (.nirs4all_are_datasets(dataset)) as.list(dataset) else list(dataset)
   recipes <- lapply(recipes, .nirs4all_recipe)
   write <- function(value) .nirs4all_json(.nirs4all_write(value))
-  beside <- list(name = .nirs4all_quote(name), random_state = .nirs4all_maybe(random_state, write), refit = if (!missing(refit)) if (is.null(refit)) "false" else write(refit),
+  beside <- list(prediction_names = .nirs4all_maybe(prediction_names, function(names) .nirs4all_quote(as.list(names))),
+                 name = .nirs4all_quote(name), random_state = .nirs4all_maybe(random_state, write), refit = if (!missing(refit)) if (is.null(refit)) "false" else write(refit),
                  selection = .nirs4all_maybe(selection, write), tuning = .nirs4all_maybe(tuning, write))
   items <- lapply(datasets, .nirs4all_dataset_members)
   workspace <- if (save_artifacts) if (is.null(workspace_path)) nirs4all_get_active_workspace() else .nirs4all_full_path(workspace_path)
@@ -108,7 +110,8 @@ nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_arti
 
 .nirs4all_runs_of <- function(answer) structure(list(
   native_json = attr(answer, "native_json"),
-  run_ids = vapply(answer$runs, function(run) run$results$manifest$run_id, ""),
+  run_ids = unlist(lapply(answer$runs, function(run) run$results$manifest$run_id)),
+  blocks = lapply(answer$runs, `[[`, "blocks"),
   failed = answer$failed, warnings = as.character(unlist(answer$warnings))), class = "nirs4all_runs")
 
 #' A recipe with its options and its last model

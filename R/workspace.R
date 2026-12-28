@@ -94,35 +94,21 @@ print.nirs4all_workspace <- function(x, ...) {
 
 # The results of every finished run of a workspace.
 .nirs4all_stored_results <- function(workspace) {
-  runs <- nirs4all_workspace(workspace, "list", read_only = TRUE)$runs
-  runs <- Filter(function(run) identical(run$profile, "nirs4all.experiment.v2"), runs)
-  ids <- lapply(runs, `[[`, "run_id")
-  if (length(ids)) .nirs4all_json(nirs4all_workspace(workspace, "query", run_id = ids, read_only = TRUE)) else "[]"
+  attr(.nirs4all_call("workspace-results", list(workspace = workspace$path)), "native_json")
 }
-
-# The names that all languages use for these records, so that each reads those of the others.
-.nirs4all_calibration_profile <- "nirs4all.python.conformal-result.v1"
-.nirs4all_robustness_profile <- "nirs4all.python.robustness-result.v1"
 
 .nirs4all_save_record <- function(path, profile, result, name, metadata, record_id) {
   if (inherits(path, "nirs4all_workspace")) path <- path$path
-  if (!file.exists(file.path(path, "catalog.sqlite"))) nirs4all_create_workspace(path)
-  if (is.null(record_id)) record_id <- paste0("r-", digest::digest(list(Sys.time(), Sys.getpid(), tempfile()), algo = "sha256"))
-  payload <- enc2utf8(.nirs4all_object(name = .nirs4all_quote(name), metadata = if (length(metadata)) .nirs4all_json(metadata) else "{}",
-                                       result = .nirs4all_untouched(result)))
-  nirs4all_workspace(path, "append_record", profile = profile, record_id = record_id, payload_json = payload,
-                     fingerprint = digest::digest(payload, algo = "sha256", serialize = FALSE))
-  record_id
+  options <- list(workspace = .nirs4all_full_path(path), profile = profile)
+  input <- .nirs4all_object(record_id = .nirs4all_maybe(record_id, .nirs4all_quote), name = .nirs4all_quote(name),
+                            metadata = if (length(metadata)) .nirs4all_json(metadata),
+                            result = .nirs4all_untouched(result))
+  .nirs4all_call("workspace-save-result", options, input)$record_id
 }
 
 .nirs4all_load_record <- function(path, profile, record_id) {
-  record <- nirs4all_workspace(path, "read_record", profile = profile, record_id = record_id, read_only = TRUE)
-  if (is.null(record)) stop("the workspace has no record `", record_id, "` of ", profile, call. = FALSE)
-  # `result` is the last member in the record of each language. Its text goes back to Core unchanged.
-  result <- .nirs4all_decode(record$payload_json)$result
-  text <- sub("\\}\\s*$", "", sub("^.*?\"result\":\\s*", "", record$payload_json, perl = TRUE))
-  exact <- jsonlite::validate(text) && identical(.nirs4all_decode(text), result)
-  .nirs4all_with_text(result, if (exact) text else .nirs4all_json(result))
+  if (inherits(path, "nirs4all_workspace")) path <- path$path
+  .nirs4all_call("workspace-load-result", list(workspace = .nirs4all_full_path(path), profile = profile, record_id = record_id))
 }
 
 #' Keep calibrations and robustness reports in a workspace
@@ -134,22 +120,22 @@ print.nirs4all_workspace <- function(x, ...) {
 #' @return The identifier, or the result that it names.
 #' @export
 nirs4all_save_workspace_calibrated_result <- function(workspace_path, calibration, name = "", conformal_id = NULL, metadata = NULL)
-  .nirs4all_save_record(workspace_path, .nirs4all_calibration_profile, calibration, name, metadata, conformal_id)
+  .nirs4all_save_record(workspace_path, "conformal", calibration, name, metadata, conformal_id)
 
 #' @rdname nirs4all_save_workspace_calibrated_result
 #' @export
 nirs4all_load_workspace_calibrated_result <- function(workspace_path, conformal_id)
-  .nirs4all_load_record(workspace_path, .nirs4all_calibration_profile, conformal_id)
+  .nirs4all_load_record(workspace_path, "conformal", conformal_id)
 
 #' @rdname nirs4all_save_workspace_calibrated_result
 #' @export
 nirs4all_save_workspace_robustness_report <- function(workspace_path, report, name = "", robustness_id = NULL, metadata = NULL)
-  .nirs4all_save_record(workspace_path, .nirs4all_robustness_profile, report, name, metadata, robustness_id)
+  .nirs4all_save_record(workspace_path, "robustness", report, name, metadata, robustness_id)
 
 #' @rdname nirs4all_save_workspace_calibrated_result
 #' @export
 nirs4all_load_workspace_robustness_report <- function(workspace_path, robustness_id)
-  .nirs4all_load_record(workspace_path, .nirs4all_robustness_profile, robustness_id)
+  .nirs4all_load_record(workspace_path, "robustness", robustness_id)
 
 #' Save the results of a run in a folder, and open it
 #' @param object The result of [nirs4all_run()], or a folder with the results of DAG-ML.
