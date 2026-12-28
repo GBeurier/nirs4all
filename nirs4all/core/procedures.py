@@ -26,7 +26,7 @@ def procedure_outputs(
         target_ids: The name of the sample of each row of ``target``. An analysis with ``paired=True`` compares the
             rows of the same sample, in any order, and needs both lists.
     """
-    from nirs4all_core.methods import run_procedure_json
+    from nirs4all_core._native import run_procedure_json
 
     data = _source(values, "source", sample_ids)
     if axis is not None:

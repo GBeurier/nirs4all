@@ -6,8 +6,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
-import nirs4all_core as core
-import pandas as pd
+from nirs4all_core import _robustness
 
 from nirs4all.hosts import PythonHost
 from nirs4all._workspace.records import read_record, save_record
@@ -37,7 +36,7 @@ def robustness(
 
     Args:
         model: What :func:`nirs4all.predict` accepts, a fitted estimator, or the result of
-            ``nirs4all_core.run_pipeline``.
+            ``nirs4all.run``.
         data: Rows that did not train the model: ``(X, y)``, a mapping with ``X``, ``y``,
             ``sample_ids``, ``groups`` and ``metadata``, or a dataset with ``selector``.
         selector: Conditions on ``partition``, ``sample`` or metadata, as in ``rows``.
@@ -54,7 +53,7 @@ def robustness(
         slice_by: Metadata columns whose values have their own results.
         calibration: A mapping with ``data``, labelled like ``data``, and the options
             ``coverages``, ``unit``, ``group_by``, ``multi_target_policy`` and
-            ``small_sample_policy`` of ``nirs4all_core.calibrate_predictions``. With
+            ``small_sample_policy`` of ``nirs4all.calibrate_predictions``. With
             ``"clean_frozen"``, also what :func:`nirs4all.calibrate` returned.
         training: Labelled rows to fit again.
         training_ids: Samples of the model, when it does not record them.
@@ -71,7 +70,7 @@ def robustness(
     with model_source(model) as source:
         predictor = source if source is not None else lambda batch: points(model, batch)
         again = None if training is None else rows_of_a_run(training)[0]
-        return cast(dict[str, Any], core.pipeline_robustness(
+        return cast(dict[str, Any], _robustness.pipeline_robustness(
             predictor, rows, scenarios, selector=chosen, host=PythonHost(), sources=sources, operands=operands,
             random_state=random_state, mode=mode, slice_by=slice_by, training=again, training_ids=training_ids, calibration=options))
 
@@ -100,17 +99,10 @@ def robustness_report(
     ``sample_ids`` and ``values``. Each scenario also names its change in ``scenario``.
     """
     rows, chosen, _ = rows_of_a_run(data, selector)
-    return core.robustness_report(rows, reference, scenarios, mode=mode, selector=chosen, slice_by=slice_by,
-                                  calibration=_calibration(calibration), training_ids=training_ids,
-                                  methods_library_path=methods_library_path, cli=cli)
-
-
-def robustness_rows(report: Mapping[str, Any]) -> pd.DataFrame:
-    """One row for each scenario, slice, target and coverage of a report of :func:`robustness`.
-
-    ``to_markdown``, ``to_html`` and ``to_parquet`` of the table write it to a file.
-    """
-    return pd.DataFrame(core.robustness_rows(report))
+    return _robustness.robustness_report(
+        rows, reference, scenarios, mode=mode, selector=chosen, slice_by=slice_by,
+        calibration=_calibration(calibration), training_ids=training_ids, methods_library_path=methods_library_path, cli=cli,
+    )
 
 
 def save_workspace_robustness_report(

@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from typing import Any, Self
 
 import numpy as np
-from nirs4all_core import SklearnHost
+from nirs4all_core._sklearn_host import SklearnHost
 from scipy.sparse import issparse
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, TransformerMixin, clone, is_classifier
 from sklearn.decomposition import PCA
@@ -274,7 +274,7 @@ def _rows(block: Any, rows: np.ndarray) -> Any:
 def _fit_blocks(model: Any, blocks: list[np.ndarray], y: np.ndarray) -> Any:
     """Fit a model of Methods on blocks. Core gives it their widths."""
     from n4m import roles
-    from nirs4all_core import N4mRolePipeline
+    from nirs4all_core._n4m_roles import N4mRolePipeline
 
     from nirs4all.hosts import PythonHost
 

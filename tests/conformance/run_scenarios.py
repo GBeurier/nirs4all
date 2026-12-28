@@ -18,6 +18,7 @@ import warnings
 from pathlib import Path
 
 import nirs4all_core
+from nirs4all_core import _charts, _conformal, _dataset, _execution, _n4a, _n4m_roles, _native_pipeline, _pipeline, _sklearn_host
 import nirs4all_io
 import numpy as np
 
@@ -170,7 +171,7 @@ def open_saved(file: Path, kind: str, plan: dict):
     if kind in ("pipeline", "multimodal"):
         return saved_model(file, kind).to_dict()
     if kind == "roles":
-        return json.loads(nirs4all_core.N4mRolePipeline.from_json(file).to_json())
+        return json.loads(_n4m_roles.N4mRolePipeline.from_json(file).to_json())
     if kind == "experiment":
         experiment = nirs4all.open_experiment(file)
         return {"summary": experiment.summary(), "scores": experiment.compare(), "predictions": experiment.predictions()}
@@ -184,7 +185,7 @@ def open_saved(file: Path, kind: str, plan: dict):
 
 
 def saved_model(file: Path, kind: str):
-    return (nirs4all_core.NativePipeline if kind == "pipeline" else nirs4all_core.NativeMultimodal).load(file)
+    return (_native_pipeline.NativePipeline if kind == "pipeline" else nirs4all.NativeMultimodal).load(file)
 
 
 def saved_canonical(file: Path, query: Path, data: Path | None, work: Path, plan: dict) -> dict:
@@ -192,7 +193,7 @@ def saved_canonical(file: Path, query: Path, data: Path | None, work: Path, plan
     methods = {"methods_library_path": str(library), "methods_library_sha256": hashlib.sha256(library.read_bytes()).hexdigest()}
     archive, model = file.read_bytes(), None
     if data is not None:
-        fresh = nirs4all_core.retrain_n4a_native(archive, record=data.read_bytes(), run_id="run:retrain", container_id="retrain", **methods)
+        fresh = _n4a.retrain_n4a_native(archive, record=data.read_bytes(), run_id="run:retrain", container_id="retrain", **methods)
         archive, model = fresh["archive_bytes"], fresh["view"]["training"]
     predicted = nirs4all_core.predict_n4a_native(
         archive, record=query.read_bytes(), entrypoint="predict-external", source_id="spectra", partition="test",
@@ -205,7 +206,7 @@ def saved_recipe(file: Path, query: Path | None, data: Path, work: Path, plan: d
     recipe = work / f"{HOST}.recipe.json"
     with nirs4all_core.open_n4a_file(file) as container:
         recipe.write_bytes(container.member("recipe.json"))
-    return nirs4all_core.run_portable_pipeline(recipe, json.loads(data.read_text()))
+    return _execution.run_portable_pipeline(recipe, json.loads(data.read_text()))
 
 
 def saved_native(file: Path, query: Path, data: Path | None, work: Path, plan: dict) -> dict:
@@ -217,7 +218,7 @@ def saved_native(file: Path, query: Path, data: Path | None, work: Path, plan: d
 
 
 def saved_roles(file: Path, query: Path, data: Path | None, work: Path, plan: dict) -> dict:
-    model, rows = nirs4all_core.N4mRolePipeline.from_json(file), json.loads(query.read_text())
+    model, rows = _n4m_roles.N4mRolePipeline.from_json(file), json.loads(query.read_text())
     if data is not None:
         new = json.loads(data.read_text())
         model = model.retrain(np.asarray(new["x"]), new["y"])
@@ -375,7 +376,7 @@ def observe(plan: dict, work: Path) -> dict:
         if recipe is None:
             recipe = work / "recipe.json"
             recipe.write_text(json.dumps(plan["recipe"]))
-        observation["fit"] = nirs4all_core.run_portable_pipeline(Path(recipe), json.loads(data_text))
+        observation["fit"] = _execution.run_portable_pipeline(Path(recipe), json.loads(data_text))
         return observation
     if route == "native-robustness":
         options = dict(plan["recipe"])
@@ -392,14 +393,14 @@ def observe(plan: dict, work: Path) -> dict:
 
             model = Counter()
         else:
-            model = nirs4all_core.run_pipeline(data_text, options.pop("pipeline"))
+            model = _native_pipeline.run_pipeline(data_text, options.pop("pipeline"))
         if plan.get("calibration"):
             options["calibration"] = {"data": json.loads(Path(plan["calibration"]).read_text()), "coverages": options.pop("coverages")}
         observation["fit"] = nirs4all.robustness(model, json.loads(Path(plan["query_record"]).read_text()), **options)
         return observation
     if route == "conformal-rows":
         data = json.loads(data_text)
-        calibration = nirs4all_core.calibrate_predictions(**conformal_columns(data["calibration"]), **plan["recipe"])
+        calibration = nirs4all.calibrate_predictions(**conformal_columns(data["calibration"]), **plan["recipe"])
         observation["fit"] = calibration
         query = conformal_columns(data["query"])
         if "conformal_metrics" in plan["operations"]:
@@ -413,15 +414,15 @@ def observe(plan: dict, work: Path) -> dict:
         return observation
     if route == "native-conformal":
         options = plan["recipe"]
-        model = nirs4all_core.run_pipeline(data_text, options["pipeline"]).export(work / f"{HOST}.n4a")
+        model = _native_pipeline.run_pipeline(data_text, options["pipeline"]).export(work / f"{HOST}.n4a")
         archive = work / f"{HOST}.calibrated.n4a"
-        calibration = nirs4all_core.calibrate_pipeline(
+        calibration = _conformal.calibrate_pipeline(
             model, Path(plan["calibration"]).read_text(), coverages=options["coverages"],
             small_sample_policy=options["small_sample_policy"], archive=archive,
         )
         fit = {"calibration": calibration}
         if "predict" in plan["operations"]:
-            fit["prediction"] = nirs4all_core.predict_intervals(archive, Path(plan["query_record"]).read_text())
+            fit["prediction"] = _conformal.predict_intervals(archive, Path(plan["query_record"]).read_text())
         if "metrics" in plan["operations"]:
             prediction = fit["prediction"]
 
@@ -438,7 +439,7 @@ def observe(plan: dict, work: Path) -> dict:
         return observation
     if route == "native-multimodal":
         options = plan["recipe"]
-        model = nirs4all_core.run_multimodal(json.loads(data_text), options["pipeline"], options["source_policies"])
+        model = nirs4all.run_multimodal(json.loads(data_text), options["pipeline"], options["source_policies"])
         observation["fit"] = model.to_dict()
         if "export" in plan["operations"]:
             model = nirs4all.load_model(model.export(work / f"{HOST}.model.json"))
@@ -449,20 +450,20 @@ def observe(plan: dict, work: Path) -> dict:
         return observation
     if route == "native":
         folds = json.loads(Path(plan["folds"]).read_text())["folds"] if plan.get("folds") else None
-        host = nirs4all_core.SklearnHost() if plan["id"].startswith("host.sklearn.") else None
-        recipe = nirs4all_core.load_pipeline_definition(Path(plan["recipe_file"])).source if plan.get("recipe_file") else plan["recipe"]
+        host = _sklearn_host.SklearnHost() if plan["id"].startswith("host.sklearn.") else None
+        recipe = _pipeline.load_pipeline_definition(Path(plan["recipe_file"])).source if plan.get("recipe_file") else plan["recipe"]
         if "stale" in plan["operations"]:
             root = work / f"{HOST}.workspace"
-            opened = nirs4all_core.create_workspace(root)
-            nirs4all_core.open_workspace(root).save_recipe("a", recipe)
+            opened = nirs4all.create_workspace(root)
+            nirs4all.open_workspace(root).save_recipe("a", recipe)
             nirs4all.workspace(opened, "remove_recipe", recipe_id="a")
         if "datasets" in recipe:
-            data = nirs4all_core.dataset(json.loads(data_text))
+            data = _dataset.dataset(json.loads(data_text))
             if "models" in plan["operations"]:
                 batches = [{"dataset": data.to_dict()}] * recipe["datasets"]
-                result = nirs4all_core.RunResult(nirs4all_core.run_pipelines(batches, recipe["pipeline"], options=recipe["run"]))
+                result = nirs4all.RunResult(_native_pipeline.run_pipelines(batches, recipe["pipeline"], options=recipe["run"]))
                 observation["replay"] = {"keys": list(result.models), "test_missing": bool(np.isnan(result.best_score)),
-                                         "cv": result.cv_best_score, "diagram": nirs4all_core.chart("pipeline_diagram", result, recipe["chart_dataset"])}
+                                         "cv": result.cv_best_score, "diagram": _charts.chart("pipeline_diagram", result, recipe["chart_dataset"])}
             else:
                 result = nirs4all.run(recipe["pipeline"], [data.multimodal] * recipe["datasets"], save_artifacts=False, **recipe["run"])
             if "winner" in plan["operations"]:
@@ -470,14 +471,14 @@ def observe(plan: dict, work: Path) -> dict:
                 return {**observation, "fit": {"runs": [nirs4all.load_model(saved).to_dict()]}}
             return {**observation, "fit": {"runs": [run.to_dict() for run in getattr(result, "pipelines", result)]}}
         workspace = work / f"{HOST}.workspace" if "workspace" in plan["operations"] else None
-        model = nirs4all_core.run_pipeline(data_text, recipe, operands=operands, folds=folds, host=host, workspace=workspace)
+        model = _native_pipeline.run_pipeline(data_text, recipe, operands=operands, folds=folds, host=host, workspace=workspace)
         if "second_names" in plan["operations"]:
             nirs4all.transform(model, json.loads(data_text), sample_ids=["extra"])
         if "replacement" in plan["operations"]:
-            nirs4all.retrain(model, nirs4all_core.dataset(json.loads(data_text)).multimodal, new_model=recipe["dsl"][0])
+            nirs4all.retrain(model, _dataset.dataset(json.loads(data_text)).multimodal, new_model=recipe["dsl"][0])
         if "experiment" in plan["operations"]:
             directory = work / f"{HOST}.experiment"
-            nirs4all_core.RunResult(model).save(directory)
+            nirs4all.RunResult(model).save(directory)
             model = nirs4all.load_model(directory)
         if "renamed" in plan["operations"]:
             file = model.export(work / "python.model.n4a")
@@ -489,21 +490,21 @@ def observe(plan: dict, work: Path) -> dict:
             _invoke(None, "retrain", request, methods_library=_library(None), run_id="run:again")
         if "changed_model" in plan["operations"]:
             directory = work / f"{HOST}.experiment"
-            nirs4all_core.RunResult(model).save(directory)
+            nirs4all.RunResult(model).save(directory)
             (directory / "model.n4a").write_bytes(b"changed")
-            nirs4all_core.open_experiment(directory)
+            nirs4all.open_experiment(directory)
         if workspace is not None:
             nirs4all.workspace(workspace, "save_recipe", recipe_id="shared", pipeline=plan["recipe"])
             return {**observation, "fit": model.outcome, "replay": {folder.stem: read_workspace(folder) for folder in work.glob("*.workspace")}}
     elif route == "native-stack":
-        model = nirs4all_core.run_pipeline(data_text, stack=plan["recipe"])
+        model = _native_pipeline.run_pipeline(data_text, stack=plan["recipe"])
     else:
         raise ValueError(f"unknown route {route}")
     observation["fit"] = model.outcome
     if "export" in plan["operations"]:
         archive = work / f"{HOST}.model.json"
         model.export(archive)
-        model = nirs4all_core.NativePipeline.load(archive)
+        model = _native_pipeline.NativePipeline.load(archive)
     if "retrain" in plan["operations"]:
         retrain_data = json.loads(Path(plan["retrain_data"]).read_text())
         options = {"operands": operands} if operands is not None else {}

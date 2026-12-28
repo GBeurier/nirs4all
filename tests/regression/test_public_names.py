@@ -144,3 +144,40 @@ def test_report_reads_the_same_selector_as_rows() -> None:
     reference = {"points": {"sample_ids": ["a", "b", "c"], "values": [[1.], [8.], [3.]]}}
     report = nirs4all.robustness_report(data, reference, [], selector={"site": "x"})
     assert report["reference"]["metrics"][0]["n_samples"] == len(data.rows({"site": "x"}))
+
+
+def test_core_only_exports_product_functions() -> None:
+    import nirs4all_core
+
+    products = {
+        "inspect_n4a_bytes", "open_n4a_file", "predict_methods_archive_v2_matrix", "predict_n4a_native",
+        "produce_n4a_native", "write_n4a_container", "write_n4a_file",
+    }
+    assert set(nirs4all_core.__all__) == products
+    assert {name for name, value in vars(nirs4all_core).items() if not name.startswith("_") and callable(value)} == products
+
+
+def test_binding_functions_have_one_implementation() -> None:
+    from nirs4all_core import _generator, _native_workspace, _results, _robustness, _workspace
+
+    assert nirs4all.get_keyword_registry is _generator.get_keyword_registry
+    assert nirs4all.workspace is _native_workspace.workspace
+    assert nirs4all.robustness_rows is _robustness.robustness_rows
+    assert nirs4all.import_workspace is _workspace.import_workspace
+    assert nirs4all.save_experiment is _results.save_experiment
+
+
+def test_read_a_model_member(tmp_path: Path) -> None:
+    from hashlib import sha256
+
+    from sklearn.linear_model import Ridge
+
+    X = np.arange(24.).reshape(12, 2)
+    result = nirs4all.run([Ridge()], (X, X[:, 0]), save_artifacts=False, verbose=0)
+    archive = nirs4all.export(result, tmp_path / "model.n4a")
+    member = nirs4all.inspect_n4a(archive)["manifest"]["members"][0]
+    directory = tmp_path / "parts"
+    report = nirs4all.command("n4a-read", {"archive": archive, "directory": directory, "member": member["path"]})
+    part, = report["members"]
+    assert part["path"] == member["path"]
+    assert sha256((directory / part["file"]).read_bytes()).hexdigest() == member["sha256"]

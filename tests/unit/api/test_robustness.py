@@ -170,11 +170,9 @@ def test_the_name_of_a_row_selects_this_row_alone(data):
 
 
 def test_a_result_of_core_is_fitted_again(data):
-    import nirs4all_core as core
-
     X, y = data
     training, new = {"X": X[:40], "y": y[:40], "sample_ids": [f"t{at}" for at in range(40)]}, (X[40:], y[40:], [f"new{at}" for at in range(len(X) - 40)])
-    result = core.run_pipeline(record_of(training), [{"model": Ridge()}], host=core.SklearnHost())
+    result = nirs4all.run([Ridge()], training, save_artifacts=False, verbose=0)
     scale = {"kind": "spectral_scale", "severity": 0.3}
     report = nirs4all.robustness(result, new, scenarios=[scale], mode="structural_refit", training=training)
     assert nirs4all.robustness(result, new[:2])["reference"]["trained_samples"] is None

@@ -157,11 +157,9 @@ def test_the_labels_and_the_probabilities_read_the_same_rows(data, model):
 
 
 def test_a_result_of_core_is_calibrated_by_core(data):
-    import nirs4all_core as core
-
     X, y = data
     training = {"X": X[:30], "y": y[:30], "sample_ids": [f"t{at}" for at in range(30)]}
-    result = core.run_pipeline(record_of(training), [{"model": Ridge()}], host=core.SklearnHost())
+    result = nirs4all.run([Ridge()], training, save_artifacts=False, verbose=0)
     for unnamed, selector in (((X[30:60], y[30:60]), None), (spectro(X, y, {"test": 90}), {"partition": "test"})):
         with pytest.warns(UserWarning, match="nobody could check"):
             assert nirs4all.calibrate(result, unnamed, selector=selector, coverages=0.8)["training_overlap"] == "not checked"

@@ -12,7 +12,9 @@ import json
 from collections.abc import Iterator, Sequence
 from typing import Any, Protocol
 
-from nirs4all_core import HostWorker, SklearnHost, write_recipe
+from nirs4all_core._host_worker import HostWorker
+from nirs4all_core._recipe import write_recipe
+from nirs4all_core._sklearn_host import SklearnHost
 
 from .autogluon import AutoGluonHost, write_autogluon
 from .jax import JaxHost
@@ -34,7 +36,7 @@ class HostMember(Protocol):
         """
 
     def __call__(self, fields: str, x: Any, y: Any, state: bytes | None) -> tuple[str, bytes | None]:
-        """Answer one call of Core, as `nirs4all_core.SklearnHost` does.
+        """Answer one call of Core, as the scikit-learn host does.
 
         `fields` is a JSON object with the `action`, the `operator` name, the `params`, the `task` and its seed.
         `x` and `y` are the blocks of numbers of the rows. `state` holds the bytes of a saved model.
@@ -61,7 +63,7 @@ class PythonHost:
 
     def reference(self, operator: Any, role: str | None = None) -> str | dict[str, Any]:
         """The name of an operator, from the member that runs it. Only scikit-learn has models that also transform."""
-        from nirs4all_core.methods import UnsupportedRecipe
+        from nirs4all_core._native import UnsupportedRecipe
 
         member = self.members[-1] if role == "chart_renderer" else self._owner(operator)
         if member is None:

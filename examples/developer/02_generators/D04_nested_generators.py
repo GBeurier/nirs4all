@@ -33,11 +33,6 @@ from typing import Any
 
 from n4m import roles
 from n4m.roles import FirstDerivative
-from nirs4all_core.generator import (
-    count_combinations,
-    expand_spec,
-)
-
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -98,7 +93,7 @@ spec_chains = {
 }
 
 print(f"Spec: {json.dumps(spec_chains, indent=2)}")
-results = expand_spec(spec_chains)
+results = nirs4all.generate_variants(spec_chains)
 print(f"\nExpanded ({len(results)} chains):")
 for i, r in enumerate(results):
     print(f"  [{i}]: {r}")
@@ -127,8 +122,8 @@ spec_dict = {
 }
 
 print(f"Spec: {json.dumps(spec_dict, indent=2)}")
-print(f"Count: {count_combinations(spec_dict)}")
-results = expand_spec(spec_dict)
+print(f"Count: {nirs4all.expand_recipe(spec_dict, stop=0)['total_count']}")
+results = nirs4all.generate_variants(spec_dict)
 print(f"\nExpanded ({len(results)} configs):")
 for i, r in enumerate(results):
     print(f"  [{i}]: {r}")
@@ -162,8 +157,8 @@ spec_deep = {
 }
 
 print(f"Spec:\n{json.dumps(spec_deep, indent=2)}")
-print(f"\nTotal combinations: {count_combinations(spec_deep)}")
-results = expand_spec(spec_deep)
+print(f"\nTotal combinations: {nirs4all.expand_recipe(spec_deep, stop=0)['total_count']}")
+results = nirs4all.generate_variants(spec_deep)
 print("\nFirst 4 results:")
 for i, r in enumerate(results[:4]):
     print(f"  [{i}]: {json.dumps(r)}")
@@ -196,7 +191,7 @@ spec_conditional = {
 }
 
 print(f"Spec: {json.dumps(spec_conditional, indent=2)}")
-results = expand_spec(spec_conditional)
+results = nirs4all.generate_variants(spec_conditional)
 print(f"\nExpanded ({len(results)} configs):")
 for i, r in enumerate(results):
     print(f"  [{i}]: {r}")
@@ -228,9 +223,9 @@ print("\nCombination counts:")
 print("  stage1: 2 options")
 print("  stage2: 4 options (2×2 grid)")
 print("  stage3: 2 options (zip pairs)")
-print(f"  Total: 2 × 4 × 2 = {count_combinations(spec_mixed)}")
+print(f"  Total: 2 × 4 × 2 = {nirs4all.expand_recipe(spec_mixed, stop=0)['total_count']}")
 
-results = expand_spec(spec_mixed)
+results = nirs4all.generate_variants(spec_mixed)
 print("\nFirst 4 results:")
 for i, r in enumerate(results[:4]):
     print(f"  [{i}]: {r}")
@@ -282,7 +277,7 @@ print("-" * 60)
 print("""
 Tips for debugging complex nested generators:
 
-1. Use count_combinations() first to check expected size
+1. Use nirs4all.expand_recipe(spec, stop=0) first to check expected size
 2. Test each level independently
 3. Use small subsets before full expansion
 """)
@@ -295,16 +290,16 @@ complex_spec: dict[str, Any] = {
 }
 
 # Step 1: Count
-print(f"Step 1 - Count: {count_combinations(complex_spec)}")
+print(f"Step 1 - Count: {nirs4all.expand_recipe(complex_spec, stop=0)['total_count']}")
 
 # Step 2: Test each part
 print("Step 2 - Test parts:")
-print(f"  a: {expand_spec(complex_spec['a'])}")
-print(f"  b: {expand_spec(complex_spec['b'])}")
-print(f"  c: {expand_spec(complex_spec['c'])}")
+print(f"  a: {nirs4all.generate_variants(complex_spec['a'])}")
+print(f"  b: {nirs4all.generate_variants(complex_spec['b'])}")
+print(f"  c: {nirs4all.generate_variants(complex_spec['c'])}")
 
 # Step 3: Full expansion
-print(f"Step 3 - Full expansion: {len(expand_spec(complex_spec))} configs")
+print(f"Step 3 - Full expansion: {len(nirs4all.generate_variants(complex_spec))} configs")
 
 # =============================================================================
 # Summary
@@ -323,7 +318,7 @@ What we learned:
 
 Best practices:
 - Start simple, add nesting incrementally
-- Use count_combinations() to check size
+- Use nirs4all.expand_recipe(spec, stop=0) to check size
 - Test each level before combining
 - Group related parameters with _or_ of dicts
 

@@ -60,7 +60,7 @@ def export_onnx_linear(
         raise ValueError("feature_names must match feature_names_in_ in fitted order")
 
     import numpy as np
-    from nirs4all_core import write_onnx_linear
+    from nirs4all_core._onnx_linear import write_onnx_linear
     from skl2onnx import convert_sklearn
     from skl2onnx.common.data_types import FloatTensorType
 

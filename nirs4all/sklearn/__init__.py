@@ -14,7 +14,8 @@ from pathlib import Path
 from typing import Any, Self
 
 import numpy as np
-from nirs4all_core import NativePipeline, RunResult
+from nirs4all_core._native_pipeline import NativePipeline
+from nirs4all_core._run_result import RunResult
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin
 
 from nirs4all.api.core_model import core_model, name_of

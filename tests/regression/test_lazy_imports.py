@@ -11,13 +11,15 @@ import subprocess
 import sys
 
 # Heavy modules that must NOT be pulled in by a bare ``import nirs4all``.
-LAZY_HEAVY_MODULES = ("optuna", "torch", "tensorflow", "jax", "matplotlib", "matplotlib.pyplot", "shap", "numba", "llvmlite", "n4m")
+LAZY_HEAVY_MODULES = ("nirs4all_core", "sklearn", "optuna", "torch", "tensorflow", "jax", "matplotlib", "matplotlib.pyplot", "shap", "numba", "llvmlite", "n4m")
 
 
 def test_import_nirs4all_does_not_eagerly_load_matplotlib_or_shap() -> None:
     code = (
         "import sys, nirs4all\n"
         f"heavy = [m for m in {LAZY_HEAVY_MODULES!r} if m in sys.modules]\n"
+        "assert nirs4all.generate_variants({'_or_': [1, 2]}) == [1, 2]\n"
+        "assert 'sklearn' not in sys.modules\n"
         "print(','.join(heavy))\n"
         "sys.exit(1 if heavy else 0)\n"
     )

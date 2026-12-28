@@ -206,18 +206,17 @@ result = nirs4all.run(pipeline, dataset, selection={"metric": "r2"})
 
 ### Values without a Run
 
-`regression_diagnostics` and `classification_diagnostics` compute the metrics of measured and
-predicted values that do not come from a run:
+Use `nirs4all.diagnostics` with a task and the measured and predicted values.
 
 ```python
-from nirs4all_core import regression_diagnostics
+import nirs4all
 
-metrics = regression_diagnostics(measured, predicted)
+metrics = nirs4all.diagnostics({"task": "regression", "truth": measured, "predicted": predicted})
 print(metrics["sep"], metrics["rpd"], metrics["bias"])
 ```
 
-For probabilities, write `classification_diagnostics(y_true, y_proba, prediction_kind="probabilities")`.
-Give the classes in the order of the columns, `class_labels=[0, 1]`, when the rows can miss one of them. The first
+For probabilities, use `{"task": "classification", "truth": y_true, "predicted": y_proba, "prediction_kind": "probabilities"}`.
+Give the classes in the order of the columns, `"class_labels": [0, 1]`, when the rows can miss one of them. The first
 of two classes is the negative one of the specificity.
 
 ---

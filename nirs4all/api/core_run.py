@@ -19,9 +19,10 @@ from typing import Any
 import n4m
 import numpy as np
 import pandas as pd
-from nirs4all_core import NativePipeline, RunResult, run_pipelines
-from nirs4all_core import dataset as io_dataset
-from nirs4all_core.methods import UnsupportedRecipe
+from nirs4all_core._native_pipeline import NativePipeline, run_pipelines
+from nirs4all_core._run_result import RunResult
+from nirs4all_core._dataset import dataset as io_dataset
+from nirs4all_core._native import UnsupportedRecipe
 from nirs4all_io import DataProvider, MultimodalDataset, class_labels, dataset_item
 from nirs4all_io.multimodal import RaggedSeriesSource
 from sklearn.base import clone
@@ -150,7 +151,7 @@ def _draw(run: NativePipeline, number: int, step: Mapping[str, Any], pictures: P
         keep_or_close_figures(figure, visible=visible, figure_refs=[])
         return
 
-    from nirs4all_core import draw_chart
+    from nirs4all_core._charts import draw_chart
 
     kind, content = draw_chart(description, None, host=run._hosts)
     if file is not None:

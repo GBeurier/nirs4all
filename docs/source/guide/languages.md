@@ -18,7 +18,7 @@ In Octave and MATLAB, each name starts with `nirs4all.`, as `nirs4all.run`. In J
 | Make intervals | `nirs4all.calibrate`, `nirs4all.predict_calibrated` | `nirs4all_calibrate`, `nirs4all_predict_calibrated` | `calibrate`, `predict_calibrated` | `calibrate`, `predict_calibrated` |
 | Measure the effect of changed spectra | `nirs4all.robustness` | `nirs4all_robustness` | `robustness` | `robustness` |
 | Reuse a recipe on several datasets | `nirs4all.session` | `nirs4all_session` | `session` | `session` |
-| See the variants of a recipe | `nirs4all_core.generator` | `nirs4all_expand_recipe` | `expand_recipe` | `expand_recipe` |
+| See the variants of a recipe | `nirs4all.expand_recipe` | `nirs4all_expand_recipe` | `expand_recipe` | `expand_recipe` |
 | Open the folder that keeps the runs | `nirs4all.open_workspace` | `nirs4all_open_workspace` | `open_workspace` | `open_workspace`, in Node.js |
 | Read a dataset without a run | `nirs4all.data.DatasetConfigs` | `nirs4all_dataset` | `dataset` | `dataset` |
 | Draw a chart | {doc}`/user_guide/visualization/prediction_charts` | `nirs4all_chart` | `chart` | `chart` |

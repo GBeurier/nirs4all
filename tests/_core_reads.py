@@ -9,7 +9,8 @@ from typing import Any
 
 import numpy as np
 import pytest
-from nirs4all_core import RunResult, open_workspace_experiment
+from nirs4all import RunResult
+from nirs4all_core._results import open_workspace_experiment
 
 import nirs4all
 from nirs4all import open_workspace

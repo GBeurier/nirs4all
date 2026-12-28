@@ -8,13 +8,18 @@ with the rare cases and the reasons. Version 1.11 is not released yet.
 
 ## Shared function names
 
-Import the functions directly from `nirs4all`. These changes also apply to examples written during the development of 1.11.
+Install and import only `nirs4all`. The compiled wheel is internal. These changes also apply to examples written during the development of 1.11.
 The dataset operations take their dataset as the receiver. For example, `data.rows(selector)` is
 `nirs4all_rows(data, selector)` in R and `rows(data, selector)` in JavaScript.
 
 | Former call | New call |
 | --- | --- |
-| `nirs4all.visualization.chart(...)` | `nirs4all.chart(...)` |
+| `run_pipeline`, `run_pipelines` | `nirs4all.run(recipe, data)` |
+| `retrain_model` | `nirs4all.retrain(model, data)` |
+| `calibrate_pipeline` | `nirs4all.calibrate(model, data)` |
+| `pipeline_robustness` | `nirs4all.robustness(model, data, scenarios)` |
+| `run_command` | `nirs4all.command(name, options, record)` |
+| `draw_chart`, `nirs4all.visualization.chart(...)` | `nirs4all.chart(...)` |
 | `nirs4all.workspace.open_workspace(path)` | `nirs4all.open_workspace(path)` |
 | `nirs4all.workspace.create_workspace(path)` | `nirs4all.create_workspace(path)` |
 | `nirs4all.workspace.import_workspace(archive, path)` | `nirs4all.import_workspace(archive, path)` |
@@ -22,14 +27,14 @@ The dataset operations take their dataset as the receiver. For example, `data.ro
 | `nirs4all.workspace.set_active_workspace(path)` | `nirs4all.set_active_workspace(path)` |
 | `nirs4all.workspace.reset_active_workspace()` | `nirs4all.set_active_workspace()` |
 | `nirs4all.workspace.Workspace` | `nirs4all.Workspace` |
-| `nirs4all_core.native_workspace(path, operation)["result"]` | `nirs4all.workspace(path, operation)` |
-| `nirs4all_core.pipeline_columns(data, recipe)` | `nirs4all.pipeline_columns(recipe, data)` |
-| `nirs4all_core.training_columns(data, trained)` | `nirs4all.training_columns(trained, data)` |
-| `nirs4all_core.scoring_targets(y, cuts, mask, predicted)` | `nirs4all.scoring_targets(prediction, y, mask)` |
-| `nirs4all_core.load_model(path)` | `nirs4all.load_model(path)` |
-| `nirs4all_core.apply_calibration(...)` | `nirs4all.apply_calibration(...)` |
-| `nirs4all_core.change_spectra(...)` | `nirs4all.change_spectra(...)` |
-| `nirs4all_core.robustness_report(...)` | `nirs4all.robustness_report(...)` |
+| `native_workspace(path, operation)["result"]` | `nirs4all.workspace(path, operation)` |
+| `pipeline_columns(data, recipe)` | `nirs4all.pipeline_columns(recipe, data)` |
+| `training_columns(data, trained)` | `nirs4all.training_columns(trained, data)` |
+| `scoring_targets(y, cuts, mask, predicted)` | `nirs4all.scoring_targets(prediction, y, mask)` |
+| `load_model(path)` | `nirs4all.load_model(path)` |
+| `apply_calibration(...)` | `nirs4all.apply_calibration(...)` |
+| `change_spectra(...)` | `nirs4all.change_spectra(...)` |
+| `robustness_report(...)` | `nirs4all.robustness_report(...)` |
 | `nirs4all.generate_variants(choices, strategy=...)` | `nirs4all.generate(choices, strategy=...)` for lists of choices. Use `generate_variants(recipe)` for generators such as `_or_`. |
 | `nirs4all.predict_calibrated(calibration, y_pred=p)` | `nirs4all.predict_calibrated(calibration, prediction=p)` |
 | `nirs4all.explain(model, data, explainer_type=..., n_samples=...)` | `nirs4all.explain(model, data, method=..., n_background=...)` |
@@ -89,8 +94,8 @@ to change. No other engine tries it.
 | `tuning` in `run` with `finetune_params` in the recipe | One of them. `tuning` searches the parameters of all the steps: `"space": {"scale__with_std": [True, False], "model__alpha": [0.1, 1.0]}` for the steps `("scale", StandardScaler())` and `("model", Ridge())` |
 | `PipelineRunner`, `PipelineOrchestrator`, `PipelineConfigs`, `nirs4all.pipeline` | `nirs4all.run(recipe, dataset)` |
 | `register_controller`, `OperatorController`, `nirs4all.controllers` | A class with `fit` and `transform` or `predict`: see {doc}`/developer/architecture` |
-| `nirs4all.pipeline.config.generator` | `nirs4all_core.generator`: `expand_spec`, `expand_spec_iter`, `expand_spec_with_choices`, `count_combinations`, `resolve_presets` |
-| `nirs4all.core.metrics`: `eval`, `eval_multi`, `eval_list` | `nirs4all_core.regression_diagnostics` and `classification_diagnostics` give a dictionary of the scores: `[scores[name] for name in ("rmse", "r2")]` for a list. `balanced_precision` and `balanced_recall` are `precision_macro` and `recall_macro` |
+| `nirs4all.pipeline.config.generator` | `nirs4all.generate_variants(spec)` returns values. `nirs4all.expand_recipe(recipe, changes=True)` includes choices and changes |
+| `nirs4all.core.metrics`: `eval`, `eval_multi`, `eval_list` | `nirs4all.diagnostics({"task": "regression", "truth": y, "predicted": predicted})` returns the scores. For classes, use `"classification"`. `balanced_precision` and `balanced_recall` are `precision_macro` and `recall_macro` |
 | `eval_multi(y, probabilities, "binary_classification")` on rows of one class | Name the two classes: `classification_diagnostics(y, probabilities, prediction_kind="probabilities", class_labels=[0, 1])` |
 | `eval(y, predicted, "r2")` with one value in all of `y`: -5e27 for ten times 39.1 predicted as 39.6 | 0, as scikit-learn defines it, and 1 for an exact prediction. A validation fold with such targets has no `r2` |
 | `get_default_metrics("regression")` of `nirs4all.core.metrics` | Each row has all the scores of its task: `list(result.best["scores"]["test"])`. {doc}`/reference/metrics` lists them |
@@ -240,7 +245,7 @@ another order.
 | `result.per_dataset["corn"]["run_predictions"]` | `result.per_dataset["corn"]` is a result, with `top`, `best` and `predictions` |
 | `result.models["Ridge"].cv_score`, `.cv_entry`, `.final_entry` | `result.models["Ridge"]["cv_score"]`, `["cv_entry"]`, `["final_entry"]`. The name is the key: `for name, entry in result.models.items()`. The class `ModelRefitResult` is gone |
 | `result.models` was empty with `refit=False` | It has each model of the cross-validation. `entry["final_entry"] is None` says that no final model was trained |
-| `RunResult(predictions, per_dataset)` | `nirs4all.run` makes it. `RunResult(pipeline)` takes a run of `nirs4all_core.run_pipeline`, or a list of them |
+| `RunResult(predictions, per_dataset)` | `nirs4all.run` makes the result |
 | The partition `prediction` in the workspace: the predictions of the rows without a target | Ask each final model for them. With `absent = np.flatnonzero(np.isnan(y))` and `names`, the array of the sample names: `[nirs4all.predict(row, X[absent], sample_ids=names[absent]) for row in result.top(None, score_scope="refit")]` |
 | `result.per_dataset["corn"]["target_missing"]`: the rows without a target | `np.flatnonzero(np.isnan(y))`. `result.warnings` gives their number |
 | `result.tuning_result`, `tuning_id` | `result.searches`: one mapping for each search, with its `trials` |
@@ -273,7 +278,7 @@ another order.
 | `result.final_score is None`, without test rows | `math.isnan(result.final_score)`. `result.final["test_score"]` is `None` |
 | `Predictions.from_workspace(path, dataset_name="corn", load_arrays=False)`, `Predictions.from_file(path)` | `open_workspace(path).predictions()`, then `.filter_predictions(dataset="corn", load_arrays=False)`. They stay after the workspace is closed |
 | `row["workspace_path"]` | `open_workspace(path).path`. `row["run_id"]` names the run in the workspace |
-| `Predictions()`, `add_prediction(...)`, `extend_from_list(rows)` | Removed: `Predictions` holds the rows of runs. For your own rows, use a `pandas.DataFrame`, and `regression_diagnostics` of `nirs4all_core` for their scores |
+| `Predictions()`, `add_prediction(...)`, `extend_from_list(rows)` | Read `result.predictions`. For your own rows use a pandas DataFrame and `nirs4all.diagnostics` |
 | `predictions.get_best(metric="rmse", fold_id="avg")` | `predictions.top(1, "rmse")[0]`: one row for each model, with all its validation rows. `top(1, "rmse", score_scope="folds")` gives the best single fold |
 | `predictions.get_best(...)`, which gave `None` when no row had the filters | `next(iter(predictions.top(1, "rmse", dataset="corn")), None)` |
 | `top(5, task_type="classification")` over several runs | `[row for row in result.filter(partition="val", fold_id="avg") if "classification" in row["task_type"]]`. `top` ranks with one metric, so give it the runs of one task |
@@ -348,7 +353,7 @@ another order.
 | `prediction.metadata["archive_path"]`, `["engine"]`, `["execution_profile"]`, `["archive_fingerprint"]` and the description of the predictor | `prediction.model_name`. Keep the path yourself: `prediction.metadata["archive"] = "model.n4a"` |
 | `prediction.metadata["target_domain"]` | `prediction.metadata["cut_points"]`: the points that cut each target into classes, keyed by target name for several learned cuts. `prediction.scoring_targets(y)` matches DataFrame columns by name |
 | `methods_library_path=` of `run`, `predict` and `load_session` | The variable `N4M_LIBRARY_PATH`, set before Python starts: one library for the training and the predictions |
-| `run(..., source_id=..., native_profile=..., embed_training_record=True)` | `nirs4all_core.produce_n4a_native(record, source_id, recipe_json, embed_training_record=True, ...)`. Remove `native_profile`: the recipe decides |
+| `run(..., source_id=..., native_profile=..., embed_training_record=True)` | Use `nirs4all.command("n4a-produce", options)` with a native record and recipe |
 | `session.status` | `session.is_trained` |
 | `PredictResult(y_pred, metadata, positions, "Ridge")` | Write the names: `PredictResult(y_pred, sample_ids=names, model_name="Ridge")` |
 | `sample_indices` of a `PredictResult`, `to_dataframe(include_indices=True)` | `prediction.to_dataframe().assign(sample_index=positions)`. The rows of a run keep `row["sample_indices"]` |
@@ -393,7 +398,7 @@ another order.
 | `TuningPassthrough()` in `space`, to try a recipe without a step | `"passthrough"`: `{"scale": [StandardScaler(), "passthrough"]}` |
 | `include_augmented` of `TuningScoreData` | Remove it. Give the measured rows only: `"score_data": {"X": ..., "y": ...}` |
 | `inspect_tuning_space(tuning)` | `nirs4all.generate(space)`: the choices, one entry for each |
-| `tune_native`, `resume_native_tuning`, `load_native_tuning` | `tune`, `resume_tuning` and `load_tuning` of `nirs4all_core`, with the same arguments |
+| `tune_native`, `resume_native_tuning`, `load_native_tuning` | Use `nirs4all.run` with `tuning` and a search checkpoint |
 | `get_metric_info("rmse")`, `is_higher_better("rmse")`, `is_better_score(...)` | `nirs4all.get_keyword_registry()` lists each metric, with `"metric"` as its place, and says whether the lowest or the highest value is the best. `result.compare(...)` says which of two rows is `better`, and `top` ranks in the right direction |
 | `push_results`, `push_archive`, `fetch_archive`, `pull_scores`, `pull_public_scores` | The same names and arguments in `nirs4all_providers.server`, with `pip install nirs4all-providers "nirs4all-server[client]"` |
 | `backend` in `MultimodalRegressor` and `MultimodalClassifier` | Remove it. The model that you give decides the library |
@@ -422,15 +427,15 @@ another order.
 | `is_generator_node`, `sample_with_seed`, `batch_iter`, `summarize_configs`, `to_dataframe` of `config.generator` | Removed. `generate_variants(recipe, random_state=1)` gives an ordinary list. `pandas.json_normalize(list)` makes a table of it |
 | `register_strategy` and `ExpansionStrategy` | Make the choices in Python, and give the list: `{"_or_": [Ridge(alpha) for alpha in my_choices(seed=1)]}` |
 | `apply_all_constraints`, `apply_mutex_constraint`, `apply_requires_constraint`, `apply_exclude_constraint` | In a recipe, `_mutex_`, `_requires_` and `_exclude_`. For a list that you have: `[row for row in rows if not {"snv", "msc"} <= set(row)]` |
-| `diff_configs`, `print_expansion_tree` of `config.generator` | `describe_variants(recipe)` of `nirs4all_core.generator`, or `nirs4all recipe-variants --input pipeline.yaml` |
-| `register_preset`, `list_presets`, `clear_presets`, `resolve_presets_recursive` | `resolve_presets(recipe, {"name": value})`, with your presets in a dictionary |
+| `diff_configs`, `print_expansion_tree` of `config.generator` | `nirs4all.expand_recipe(recipe, changes=True)` |
+| `register_preset`, `list_presets`, `clear_presets`, `resolve_presets_recursive` | `nirs4all.command("expand_recipe", record={"template": recipe, "presets": {"name": value}})` |
 | `retrain_preflight(mode)` | Remove it: `retrain` checks before it trains |
 | `DagMLTorchEstimator` | The network as a model of the recipe, with its options in `train_params`: see {doc}`/user_guide/models/deep_learning` |
 | `{"class": "n4m.PLS"}` | `{"class": "n4m.PLSRegression"}`, the same model. The other short names, such as `n4m.SNV` and `n4m.RidgePLS`, stay |
 | `PortableN4MTrainedPipeline.from_json(text)` for a pipeline that R saved as JSON (versions 1 to 7) | Train it again in R or Python and export it as `.n4a`, which every language reads |
-| `open_n4a_source` | `nirs4all.inspect_n4a(path)`, or `nirs4all_core.open_n4a_file(path)` for the members |
-| The member `pipeline.json` of an `.n4a` | `nirs4all_core.open_n4a_file(path).member("recipe.json")` |
-| `inspect_n4a(path, include_host_json=True)` | `nirs4all_core.open_n4a_file(path).member("host/bundle_manifest.json")`: the bytes of one member, checked with its SHA-256. No object of Python is loaded |
+| `open_n4a_source` | `nirs4all.inspect_n4a(path)` lists the members |
+| The member `pipeline.json` of an `.n4a` | `nirs4all.command("n4a-read", {"archive": path, "member": "recipe.json", "directory": "parts"})` |
+| `inspect_n4a(path, include_host_json=True)` | Use the same command with `"member": "host/bundle_manifest.json"`. Core checks the bytes without loading a Python object |
 | The archive reference of a run, with its identifier and SHA-256 | `view = nirs4all.inspect_n4a(path)`, then `view["manifest"]["container_id"]` and `view["receipt"]["container_sha256"]` |
 | `explain(..., attribution_space="transformed_features")` | Removed: the values are those of the columns that you give. `nirs4all.transform(result, data)` gives the rows after the steps, to train and explain the last model alone |
 | `RtError` | `nirs4all.UnsupportedRecipe` and `ValueError` |
@@ -659,7 +664,7 @@ The commands are those of Core. They have named options and print JSON. {doc}`/r
 | `robustness_rows report.json --format html` | `robustness_rows --input report.json --format html`. The page is one table, with a row for each scenario and slice |
 | `robustness-summary-schema`, `tuning-summary-schema`, `tuning-space` | Removed |
 | `workflow run`, `predict` and `load` | `workflow-run`, `workflow-predict` and `workflow-load`. `workflow-run` writes the results only with `--results-directory`, and does not hold the name of `--output` during the training: give each run its own |
-| `workflow retrain`, `workflow export` | `n4a-retrain`, or `retrain` and `export` of `nirs4all_core` |
+| `workflow retrain`, `workflow export` | `nirs4all.retrain` and `nirs4all.export` |
 | `results inspect`, `compare`, `predictions` and `export` | `open_experiment`, `results` |
 | `tuning run`, `resume` and `generate` | `tuning-run`, with `--checkpoint-archive` to continue, and `generate` |
 | `artifacts` | Removed. The artifacts of a workspace belong to its runs |

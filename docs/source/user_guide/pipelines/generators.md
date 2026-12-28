@@ -210,14 +210,14 @@ pipeline = [
 **Comparison with `_grid_`:**
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 # _zip_: 3 paired configurations
-expand_spec({"_zip_": {"x": [1, 2, 3], "y": ["A", "B", "C"]}})
+generate_variants({"_zip_": {"x": [1, 2, 3], "y": ["A", "B", "C"]}})
 # → [{"x": 1, "y": "A"}, {"x": 2, "y": "B"}, {"x": 3, "y": "C"}]
 
 # _grid_: 3×3 = 9 all-combinations
-expand_spec({"_grid_": {"x": [1, 2, 3], "y": ["A", "B", "C"]}})
+generate_variants({"_grid_": {"x": [1, 2, 3], "y": ["A", "B", "C"]}})
 # → [{"x": 1, "y": "A"}, {"x": 1, "y": "B"}, ..., {"x": 3, "y": "C"}]
 ```
 
@@ -386,11 +386,11 @@ pipeline = [
 
 ### Counting Variants Before Execution
 
-`count_combinations` counts the variants of a recipe that names its operators by their
+`expand_recipe` counts the variants of a recipe that names its operators by their
 import paths, and `nirs4all recipe-check` those of a recipe file:
 
 ```python
-from nirs4all_core.generator import count_combinations
+import nirs4all
 
 pipeline = [
     {"_or_": ["n4m.roles.SNV", "n4m.roles.MSC"]},
@@ -400,18 +400,17 @@ pipeline = [
     }, "model": "sklearn.cross_decomposition.PLSRegression"}
 ]
 
-print(count_combinations(pipeline))  # 16
+print(nirs4all.expand_recipe(pipeline, stop=0)["total_count"])  # 16
 ```
 
 To read what a recipe generates before a run, ask what each variant changes from the first one:
 
 ```python
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
-from nirs4all_core.generator import describe_variants
+import nirs4all
 
-told = describe_variants([MinMaxScaler(), {"model": Ridge, "alpha": {"_or_": [0.1, 1, 10]}}])
-told["first"]     # ['MinMaxScaler()', 'Ridge(alpha=0.1)']
-told["variants"]  # [[], ['step 2 (Ridge): alpha 1, was 0.1'], ['step 2 (Ridge): alpha 10, was 0.1']]
+told = nirs4all.expand_recipe([{"model": "Ridge", "alpha": {"_or_": [0.1, 1, 10]}}], changes=True)
+for variant in told["variants"]:
+    print(variant["changes"])
 ```
 
 `nirs4all recipe-variants --input pipeline.yaml` gives the same for a recipe file.
@@ -539,24 +538,11 @@ pipeline = [
 ### 5. Use Presets for Reusable Patterns
 
 ```python
-from nirs4all_core.generator import resolve_presets
+import nirs4all
 
-presets = {"pls_search": {
-    "_grid_": {
-        "n_components": {"_range_": [5, 20, 5]},
-        "scale": [True, False]
-    },
-    "model": PLSRegression
-}}
-
-# Use in multiple pipelines
-pipeline = [
-    roles.SNV(),
-    {"_preset_": "pls_search"}
-]
-
-# Resolve before execution
-resolved_pipeline = resolve_presets(pipeline, presets)
+presets = {"pls_search": {"_range_": [5, 20, 5]}}
+pipeline = [{"model": "sklearn.cross_decomposition.PLSRegression", "n_components": {"_preset_": "pls_search"}}]
+page = nirs4all.command("expand_recipe", record={"template": pipeline, "presets": presets, "recipe": True})
 ```
 
 ---

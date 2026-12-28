@@ -5,7 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Unpack
 
-from nirs4all_core import FittedModel, NativeMultimodal, NativePipeline, RunResult
+from nirs4all_core._fitted_model import FittedModel
+from nirs4all_core._native_multimodal import NativeMultimodal
+from nirs4all_core._native_pipeline import NativePipeline
+from nirs4all_core._run_result import RunResult
 
 from .core_model import core_model
 from .predict import predict

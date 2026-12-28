@@ -11,7 +11,8 @@ from typing import Any
 from uuid import uuid4
 
 import numpy as np
-from nirs4all_core import NativePipeline, RunResult
+from nirs4all_core._native_pipeline import NativePipeline
+from nirs4all_core._run_result import RunResult
 
 from .core_model import _given, core_model
 from .results import ExplainResult

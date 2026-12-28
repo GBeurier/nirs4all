@@ -195,11 +195,10 @@ def test_explain_and_predict_with_ids(names, labels, order):
     ({"high": [189], "low": [11]}, None, ["low", "high"]),
 ])
 def test_scoring_cuts_and_masks(cuts, names, masks):
-    from nirs4all_core import scoring_targets
-
     values = pd.DataFrame([[190, 10], [188, 12]], columns=names)
     valid = pd.DataFrame([[True, False], [False, True]], columns=masks)
-    result = scoring_targets(values, cuts, valid)
+    prediction = n.PredictResult(np.zeros(values.shape), {"cut_points": cuts})
+    result = n.scoring_targets(prediction, values, valid)
     np.testing.assert_equal(result["values"], [[np.nan, 0], [0, np.nan]])
     np.testing.assert_array_equal(result["validity_mask"], [[False, True], [True, False]])
 
@@ -246,8 +245,6 @@ def test_reader_pairs(tmp_path, old_names, new_names, both, new_only):
     """Cross every reader with every other reader using the same two independent orders."""
     from itertools import product
 
-    from nirs4all_core import scoring_targets
-
     forms = ["csv", "bare", "numpy", "list", "frame", "integer", "default", "mapping", "dataset"]
     if importlib.util.find_spec("pyarrow"):
         forms.append("parquet")
@@ -285,11 +282,12 @@ def test_reader_pairs(tmp_path, old_names, new_names, both, new_only):
         points = [[50], [150]]
         cuts = dict(zip(wanted, points, strict=True)) if wanted else points
         values = pd.DataFrame(new["dataset"]["y"]["values"], columns=given)
+        prediction = n.PredictResult(np.zeros(values.shape), {"cut_points": cuts})
         if order is None:
             with pytest.raises(ValueError, match="target|first columns"):
-                scoring_targets(values, cuts)
+                n.scoring_targets(prediction, values)
             continue
-        measured = scoring_targets(values, cuts)["values"]
+        measured = n.scoring_targets(prediction, values)["values"]
         expected = Y >= np.array([50, 150])[order]
         np.testing.assert_array_equal(measured, expected)
 

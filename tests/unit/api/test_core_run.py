@@ -579,7 +579,7 @@ def test_complex_numbers_are_refused_and_not_cut_to_their_real_part():
             call()
 
 
-@pytest.mark.parametrize("asked", ["", "nirs4all_core.n4m_role_capabilities()", "nirs4all_core.load_pipeline_definition(sys.argv[1])"])
+@pytest.mark.parametrize("asked", ["", "from n4m import roles; roles.manifest()", "_pipeline.load_pipeline_definition(sys.argv[1])"])
 def test_a_search_can_open_two_recipes_before_the_first_fit(tmp_path, asked):
     """Looking up a Methods class before the run used to load a different copy of the library."""
     import subprocess
@@ -592,7 +592,7 @@ def test_a_search_can_open_two_recipes_before_the_first_fit(tmp_path, asked):
 import sys
 import numpy as np
 import nirs4all
-import nirs4all_core
+from nirs4all_core import _pipeline
 {asked}
 
 x = np.arange(60, dtype=float).reshape(20, 3)

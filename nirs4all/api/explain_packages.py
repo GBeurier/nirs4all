@@ -13,7 +13,7 @@ from importlib import import_module
 from typing import Any
 
 import numpy as np
-from nirs4all_core import NativePipeline
+from nirs4all_core._native_pipeline import NativePipeline
 
 Predict = Callable[[np.ndarray], np.ndarray]
 

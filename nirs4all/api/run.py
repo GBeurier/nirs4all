@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING, Any, TypeAlias, TypedDict, TypeGuard, Unpack, 
 
 import numpy as np
 import pandas as pd
-from nirs4all_core import NativePipeline, RunResult
+from nirs4all_core._native_pipeline import NativePipeline
+from nirs4all_core._run_result import RunResult
 from nirs4all_io import DataProvider, MultimodalDataset
 
 from nirs4all.core.logging import configure_run_logging
