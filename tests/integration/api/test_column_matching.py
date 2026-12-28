@@ -196,14 +196,18 @@ def test_scoring_cuts_and_masks(cuts, names, masks):
 def test_concat_samples(tmp_path, dtype, first):
     x = X.astype(dtype)
     path = tmp_path / "bands.csv"
-    pd.DataFrame(x if first == "csv" else x[:, ::-1], columns=["1", "0"]).to_csv(path, sep=";", index=False)
+    pd.DataFrame(x, columns=["1", "0"]).to_csv(path, sep=";", index=False)
     np.save(tmp_path / "bands.npy", x)
     inputs = [str(path), str(tmp_path / "bands.npy")]
     if first == "npy":
         inputs.reverse()
     spec = {"sources": [{"id": "x", "role": "features", "input": inputs, "merge": "concat_samples"}],
             "params": {"has_header": True, "delimiter": ";"}}
-    np.testing.assert_array_equal(n.dataset(spec).x(), np.vstack([x, x]))
+    with pytest.warns(UserWarning, match=r"bands\.npy.*by position.*bands\.csv") as notices:
+        data = n.dataset(spec)
+    assert len(notices) == 1
+    assert record_of(data)["dataset"]["sources"][0]["feature_names"] == ["1", "0"]
+    np.testing.assert_array_equal(data.x(), np.vstack([x, x]))
 
 
 def test_extra_named_columns():
@@ -274,3 +278,92 @@ def test_reader_pairs(tmp_path, old_names, new_names, both, new_only):
         measured = scoring_targets(values, cuts)["values"]
         expected = Y >= np.array([50, 150])[order]
         np.testing.assert_array_equal(measured, expected)
+
+
+def test_transfer_with_counted_bands(tmp_path):
+    from sklearn.preprocessing import StandardScaler
+
+    x = np.c_[I, I**2] + .3
+    y = I + .25
+    new = x + [.5, 0]
+    run = n.run([KFold(2), StandardScaler(), Ridge()], (x, y), **QUIET)
+    archive = run.export(tmp_path / "trained.n4a")
+    labelled = {"X": pd.DataFrame(x, columns=["a", "b"])}
+    for source in (run, archive):
+        model = n.retrain(source, (new, y + .5), mode="transfer")
+        saved = model.export(tmp_path / "transfer.n4a")
+        expected = n.predict(saved, x).y_pred
+        assert expected[0] == pytest.approx(1.249493)
+        with pytest.warns(UserWarning, match="by position"):
+            np.testing.assert_allclose(n.predict(saved, labelled).y_pred, expected)
+        # A transfer cannot give names to the bands of an unnamed training.
+        reversed_rows = pd.DataFrame(new[:, ::-1], columns=["b", "a"])
+        with pytest.warns(UserWarning, match="by position") as notices:
+            model = n.retrain(source, (reversed_rows, y + .5), mode="transfer")
+        assert len(notices) == 1
+        scale = StandardScaler().fit(x)
+        expected = Ridge().fit(scale.transform(new[:, ::-1]), y + .5).predict(scale.transform(x))
+        with pytest.warns(UserWarning, match="by position"):
+            np.testing.assert_allclose(n.predict(model, labelled).y_pred, expected)
+
+
+@pytest.mark.parametrize("names,order", [(["1", "0"], [1, 0]), (["01", "00"], [0, 1])])
+@pytest.mark.parametrize("unit", [None, "index"])
+def test_partition_files(tmp_path, names, order, unit):
+    config = {}
+    for key, values, labels in [("train_x", X, None), ("test_x", X[:, order], names),
+                                ("train_y", Y, None), ("test_y", Y[:, ::-1], ["y1", "y0"])]:
+        path = tmp_path / (key + ".csv")
+        pd.DataFrame(values, columns=labels).to_csv(path, sep=";", index=False, header=bool(labels))
+        config[key] = str(path)
+        config[key + "_params"] = {"has_header": bool(labels)}
+        if unit and key.endswith("_x"):
+            config[key + "_params"]["header_unit"] = unit
+    data = n.dataset(config)
+    np.testing.assert_array_equal(data.x(), np.vstack([X, X]))
+    np.testing.assert_array_equal(data.y(), np.vstack([Y, Y]))
+
+
+@pytest.mark.parametrize("merge,labels", [
+    ("concat_samples", ["b", "a"]),
+    ("concat_samples", ["1100", "1200"]),
+    ("concat_features", ["1", "column_1"]),
+    ("concat_features", ["1100", "column_1"]),
+])
+def test_mixed_files(tmp_path, merge, labels):
+    sources = []
+    for name, role, values in [("x", "features", X), ("y", "targets", Y)]:
+        bare, named = tmp_path / (name + ".npy"), tmp_path / (name + ".csv")
+        if merge == "concat_samples":
+            np.save(bare, values[:4])
+            last = tmp_path / (name + "-last.csv")
+            pd.DataFrame(values[4:8], columns=labels).to_csv(named, sep=";", index=False)
+            pd.DataFrame(values[8:, ::-1], columns=labels[::-1]).to_csv(last, sep=";", index=False)
+            inputs = [bare, named, last]
+        else:
+            np.save(bare, values[:, 1:])
+            pd.DataFrame(values[:, :1], columns=labels[:1]).to_csv(named, sep=";", index=False)
+            inputs = [named, bare]
+        sources.append(dict(id=name, role=role, input=list(map(str, inputs)), merge=merge, params=dict(has_header=True, delimiter=";")))
+    sources[1]["join"] = {"to": "x", "how": "1:1"}
+    data = n.dataset({"sources": sources})
+    record = record_of(data)["dataset"]
+    assert record["sources"][0]["feature_names"] == record["target_names"] == labels
+    if labels == ["1100", "1200"]:
+        np.testing.assert_array_equal(data.bands(), [1100, 1200])
+        sources[0]["params"]["header_unit"] = "nm"
+        declared = record_of(n.dataset({"sources": sources}))["dataset"]["sources"][0]
+        assert declared["axis_coordinates"]["feature"] == [1100, 1200]
+    np.testing.assert_array_equal(data.x(), X)
+    np.testing.assert_array_equal(data.y(), Y)
+
+
+def test_append_close_bands():
+    for copies in (False, True):
+        data = n.dataset(X, Y, wavelengths=[1000, 1020])
+        more = pd.DataFrame(X, columns=["1001", "1021"])
+        with pytest.warns(UserWarning, match="by position"):
+            if copies:
+                data.augment_samples(more, "replicate")
+            else:
+                data.add_samples(more)
