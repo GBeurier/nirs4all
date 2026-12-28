@@ -51,14 +51,9 @@ def explain_with(engine: str, model: NativePipeline, x: np.ndarray, *, method: s
 
             def predict(values: np.ndarray) -> np.ndarray:
                 values = np.asarray(values, dtype=float)
-                key, name = params["prediction"], params["sample_id"]
-                if name is None and not params["metadata"]:
-                    answer = model.predict(values)[key]
-                else:
-                    # All masks describe one sample. Its name must be unique in a batch.
-                    ids = [name] if name is not None else None
-                    answer = [model.predict(row[None, :], sample_ids=ids, metadata=params["metadata"])[key][0] for row in values]
-                return np.asarray(answer).reshape(len(values), params["outputs"])
+                request = {"model": fitted._record, "mask": params["mask"]}
+                answer = fitted._ask_rows("predict", values, request, None, None)
+                return np.asarray(answer["values"]).reshape(len(values), params["outputs"])
 
             seed, outputs = params["seed"], params["outputs"]
             if engine == "lime":
