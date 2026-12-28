@@ -2572,9 +2572,9 @@ impl MethodsEstimatorController {
                         let copies = (fit.x.rows..appended.x.rows).collect::<Vec<_>>();
                         let copies = pick_rows(&appended, &copies);
                         crate::bridge::call("augmentation",&[serde_json::json!({
-                            "methodId":params.get(ESTIMATOR_METHOD_PARAM),"seed":params.get("seed"),"nodeId":node_id,
-                            "phase":task.phase,"foldId":task.fold_id,"calibrationIds":origins,
-                            "evaluationIds":features.validation.as_ref().or(features.test.as_ref()).map(|p|&p.sample_ids),
+                            "method_id":params.get(ESTIMATOR_METHOD_PARAM),"seed":params.get("seed"),"node_id":node_id,
+                            "phase":task.phase,"fold_id":task.fold_id,"calibration_ids":origins,
+                            "evaluation_ids":features.validation.as_ref().or(features.test.as_ref()).map(|p|&p.sample_ids),
                             "mixing":mixing
                         }).to_string().into(),matrix(&copies.x)?.into(), copies.y.as_ref().map(matrix).transpose()?.map(Into::into).unwrap_or_default()]).map_err(invalid)?;
                     }

@@ -66,21 +66,21 @@ test('Execute fold-local Methods augmentation through the WASM DAG scheduler.', 
     const fold = shared.folds[i];
     assert.equal(receipt.phase, 'FIT_CV');
     assert.equal(receipt.fold_id, 'native.fold.' + i);
-    assert.deepEqual(receipt.calibrationIds, fold.train_sample_ids.map(key));
-    assert.deepEqual(receipt.evaluationIds, fold.validation_sample_ids.map(key));
-    assert.ok(receipt.parentIds.flat().every((id) => receipt.calibrationIds.includes(id)));
+    assert.deepEqual(receipt.calibration_ids, fold.train_sample_ids.map(key));
+    assert.deepEqual(receipt.evaluation_ids, fold.validation_sample_ids.map(key));
+    assert.ok(receipt.parent_ids.flat().every((id) => receipt.calibration_ids.includes(id)));
     // Same declared append policy, same fitted population as the Rust route.
     const expected = shared.expected[fold.fold_id];
     assert.deepEqual(
-      receipt.parentIds.map((parents) => parents[1]),
+      receipt.parent_ids.map((parents) => parents[1]),
       expected.partners.map(key),
     );
     const f64Digest = (values) => digest(Buffer.from(Float64Array.from(values).buffer));
-    assert.equal(f64Digest(receipt.parentWeights.map((weights) => weights[0])), expected.primary_weights_sha256);
+    assert.equal(f64Digest(receipt.parent_weights.map((weights) => weights[0])), expected.primary_weights_sha256);
     // Bit-identical generated matrices across the Rust and JS bindings.
     assert.equal(f64Digest(receipt.spectra.flat()), expected.generated_x_sha256);
     assert.equal(f64Digest(receipt.targets.flat()), expected.generated_y_sha256);
-    const validation = { values: receipt.evaluationIds.map((id) => predictions.get(id)) };
+    const validation = { values: receipt.evaluation_ids.map((id) => predictions.get(id)) };
     const Xfit = select(X, fold.train_sample_ids),
       Yfit = select(Y, fold.train_sample_ids);
     const Xeval = dense(select(X, fold.validation_sample_ids));
@@ -102,7 +102,7 @@ test('Execute fold-local Methods augmentation through the WASM DAG scheduler.', 
     }
   }
   assert.equal(receipts[3].phase, 'REFIT');
-  assert.deepEqual(receipts[3].calibrationIds, sample_ids.map(key));
-  assert.deepEqual(receipts[3].evaluationIds, []);
+  assert.deepEqual(receipts[3].calibration_ids, sample_ids.map(key));
+  assert.deepEqual(receipts[3].evaluation_ids, []);
   assert.equal(result.outcome.execution_bundle.refit_artifacts.length, 1);
 });

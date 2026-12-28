@@ -171,9 +171,10 @@ bash bindings/matlab/tests/conformance/run.sh   # the shared scenarios of all la
 
 Core lists the functions, arguments and defaults in `conformance/api.yaml`. Use snake_case for options and result fields.
 A selector holds all conditions. A metadata column can therefore have the same name as an option.
-For example, given spectra `X`, targets `y`, sample names `ids` and a recipe, select only original training rows as follows.
+For example, name the rows, then select only the original training rows.
 
 ```matlab
+ids = arrayfun(@(i) sprintf('scan%d', i), 1:numel(y), 'UniformOutput', false);
 data = nirs4all.dataset(X, y, 'sample_ids', ids);
 % Use the same selector in calibrate and robustness with the option 'selector'.
 selected = nirs4all.rows(data, struct('partition', 'train'), false);

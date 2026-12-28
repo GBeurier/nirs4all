@@ -9,7 +9,7 @@ if iscell(values) && all(cellfun(@iscell, values(:)))
 end
 found.y_pred = reshape(values, rows, []);
 found.raw_values = reshape(answer.raw_values, rows, []);
-if isfield(answer, 'class_names'), found.class_names = answer.class_names; end
+if isfield(answer, 'class_names'), found.class_names = answer.class_names(:).'; end
 if isfield(answer, 'y_proba')
     found.y_proba = answer.y_proba;
     if numel(found.target_names) == 1, found.y_proba = reshape(found.y_proba, rows, []); end
