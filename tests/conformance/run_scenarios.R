@@ -285,9 +285,26 @@ observe <- function(plan, work) {
     fit <- paste0("{", paste0(vapply(names(parts), to_json, ""), ":", parts, collapse = ","), "}")
     return(list(fit = raw(fit), replay = none))
   }
+  if ("stale" %in% plan$operations) {
+    opened <- nirs4all_create_workspace(file_in(work, "workspace"))
+    nirs4all_workspace(opened$path, "save_recipe", recipe_id = "a", pipeline = plan$recipe)
+    nirs4all_workspace(opened, "remove_recipe", recipe_id = "a")
+  }
   if (!is.null(plan$recipe$datasets)) {
     items <- rep(list(nirs4all_dataset(data_text)), plan$recipe$datasets)
-    return(list(fit = owner(do.call(nirs4all_run, c(list(to_json(plan$recipe$pipeline), items, save_artifacts = FALSE), plan$recipe$run))), replay = none))
+    runs <- do.call(nirs4all_run, c(list(to_json(plan$recipe$pipeline), items, save_artifacts = FALSE), plan$recipe$run))
+    if ("models" %in% plan$operations) {
+      best <- nirs4all_results(runs, "best")
+      keys <- lapply(nirs4all_results(runs, "models"), function(row) row$model_key)
+      diagram <- nirs4all_chart("pipeline_diagram", result = runs, dataset = plan$recipe$chart_dataset)
+      return(list(fit = owner(runs), replay = to_json(list(keys = keys, test_missing = is.null(best$final$test_score),
+                                                        cv = best$cv$rank_score, diagram = diagram))))
+    }
+    if ("winner" %in% plan$operations) {
+      saved <- nirs4all_export(runs, file_in(work, "winner.json"))
+      return(list(fit = raw(paste0('{"runs":[', owner(nirs4all_load_model(saved)), ']}')), replay = none))
+    }
+    return(list(fit = owner(runs), replay = none))
   }
   several <- identical(plan$route, "native-multimodal")
   shared <- "workspace" %in% plan$operations
@@ -298,6 +315,18 @@ observe <- function(plan, work) {
             nirs4all_dataset(data_text, folds = folds, operands = operands),
             save_artifacts = shared, workspace_path = if (shared) file_in(work, "workspace"))
   fit <- owner(model)
+  if ("second_names" %in% plan$operations) nirs4all_transform(model, data_text, sample_ids = "extra")
+  if ("replacement" %in% plan$operations) nirs4all_retrain(model, data_text, new_model = plan$recipe$dsl[[1L]])
+  if ("experiment" %in% plan$operations) {
+    path <- file_in(work, "experiment")
+    nirs4all_save_experiment(model, path)
+    model <- nirs4all_load_model(path)
+  }
+  if ("renamed" %in% plan$operations) {
+    path <- file_in(work, "model.json")
+    file.rename(nirs4all_export(model, file_in(work, "model.n4a")), path)
+    model <- nirs4all_load_model(path)
+  }
   if ("extra_field" %in% plan$operations) {
     request <- paste0('{"model":', nirs4all_native_json(model), ',"dataset":', data_text, ',"extra":true}')
     nirs4all_command("retrain", list(methods_library = Sys.getenv("N4M_LIBRARY_PATH"), run_id = "run:again"), request)
