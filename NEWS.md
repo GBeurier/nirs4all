@@ -2,6 +2,8 @@
 
 Wrapped models check forwarded arguments before fitting. For example, use `ncomp` for `pls::plsr` and `pls::pcr`.
 Use `nirs4all_rows()` to select samples and inspect their origins. Edit targets, metadata, tags, folds and declarations before passing the dataset to `nirs4all_run()`.
+Predictions include `raw_values` beside the labels. Runs accept `prediction_names` for each dataset.
+Full retraining uses supplied folds and refuses a replacement model. Workspace results keep large integers even with metadata named `result`.
 
 Corrected the options in the help for `nirs4all_explain()` and the retraining modes in the guide.
 Use fitted `lm`, `ranger` and `plsr` models or a function in `nirs4all_calibrate()` and `nirs4all_robustness()`. Give `training_ids` to check for training samples.

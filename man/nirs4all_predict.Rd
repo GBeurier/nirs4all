@@ -17,8 +17,9 @@ the training data, in any order. Without names they are read by position.}
 \code{predict:1}, \code{predict:2}..., and \code{s0}, \code{s1}... for a matrix with names of columns.}
 }
 \value{
-A list: \code{y_pred}, a vector, or a matrix with one column for each target; \code{sample_ids}; \code{target_names}; and
-for classes that have them the probabilities \code{y_proba}, with one column for each of \code{class_names}.
+A list with \code{sample_ids}, \code{target_names}, the numbers in \code{raw_values} and the predictions in \code{y_pred},
+a vector or a matrix with one column for each target. For classes, \code{y_pred} gives the labels and
+\code{class_names} gives their order in \code{y_proba} when the model gives probabilities.
 }
 \description{
 Predict new rows
