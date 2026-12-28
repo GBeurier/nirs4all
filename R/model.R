@@ -236,17 +236,21 @@ nirs4all_retrain <- function(source, data, mode = "full", new_model = NULL, rand
 #' @param engine The explainer library, by default `"n4m"`.
 #' @param include_rows Keep the input rows.
 #' @param sample_ids Names of the rows of a matrix.
+#' @param visualizations Names of the charts to return in `visualizations`: `spectral`, `beeswarm` or `waterfall`.
+#' @param bin_size,bin_stride,bin_aggregation,max_display One value or a named list by chart.
+#'   A waterfall uses disjoint sums and ignores a shared stride or aggregation.
 #' @return `attributions`, with one row for each explained sample, `base_values`, and the method and the rows that Core used.
 #' @export
 nirs4all_explain <- function(model, data, method = "auto", n_background = 100, background_indices = NULL, sample_indices = NULL,
                              output = NULL, feature_names = NULL, group_width = NULL, group_ranges = NULL, baseline = "background",
                              n_permutations = NULL, n_coalitions = NULL, lime_kernel_width = NULL, lime_ridge = NULL,
-                             random_state = NULL, engine = "n4m", include_rows = FALSE, sample_ids = NULL) {
+                             random_state = NULL, engine = "n4m", include_rows = FALSE, sample_ids = NULL,
+                             visualizations = NULL, bin_size = NULL, bin_stride = NULL, bin_aggregation = NULL, max_display = NULL) {
   model <- .nirs4all_as_model(model)
   if (!inherits(model, c("nirs4all_run", "nirs4all_runs"))) stop("only the model of a run has an explanation", call. = FALSE)
   keys <- setdiff(names(formals()), c("model", "data", "sample_ids"))
   options <- Filter(Negate(is.null), mget(keys, inherits = FALSE))
-  for (name in intersect(c("sample_indices", "background_indices", "feature_names", "group_ranges"), names(options)))
+  for (name in intersect(c("sample_indices", "background_indices", "feature_names", "group_ranges", "visualizations"), names(options)))
     options[[name]] <- as.list(options[[name]])
   .nirs4all_warn(.nirs4all_call("explain", .nirs4all_ask("explain"), do.call(.nirs4all_object, c(
     list(model = model$native_json), .nirs4all_new_rows(data, sample_ids), list(options = if (length(options)) .nirs4all_json(options) else "{}")))))

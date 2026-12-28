@@ -23,7 +23,12 @@ nirs4all_explain(
   random_state = NULL,
   engine = "n4m",
   include_rows = FALSE,
-  sample_ids = NULL
+  sample_ids = NULL,
+  visualizations = NULL,
+  bin_size = NULL,
+  bin_stride = NULL,
+  bin_aggregation = NULL,
+  max_display = NULL
 )
 }
 \arguments{
@@ -56,6 +61,11 @@ nirs4all_explain(
 \item{include_rows}{Keep the input rows.}
 
 \item{sample_ids}{Names of the rows of a matrix.}
+
+\item{visualizations}{Names of the charts to return in \code{visualizations}: \code{spectral}, \code{beeswarm} or \code{waterfall}.}
+
+\item{bin_size, bin_stride, bin_aggregation, max_display}{One value or a named list by chart.
+A waterfall uses disjoint sums and ignores a shared stride or aggregation.}
 }
 \value{
 \code{attributions}, with one row for each explained sample, \code{base_values}, and the method and the rows that Core used.

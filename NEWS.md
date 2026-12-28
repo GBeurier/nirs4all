@@ -1,5 +1,6 @@
 # nirs4all 0.12.0
 
+- `nirs4all_explain()` returns requested chart descriptions and accepts layout settings shared by all charts or named by chart.
 - `nirs4all_chart()` keeps the training and validation samples of each declared fold and draws explanations with input rows.
 - `nirs4all_compare_preprocessings()` ranks changes in the distances between datasets and gives the results to `nirs4all_chart()`.
 - Calibration and robustness match columns by target or class name. A dataset configuration can hold matrices or data frames in `train_x`, `train_y` and the other partitions.
