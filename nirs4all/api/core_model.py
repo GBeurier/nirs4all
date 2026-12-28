@@ -15,7 +15,7 @@ from nirs4all_core import FittedModel, NativePipeline, RunResult, StepRows, load
 from nirs4all.data.dataset import real_array
 from nirs4all.hosts import PythonHost
 
-from .core_run import methods_library, record_of
+from .core_run import in_text, item_of, methods_library, record_of
 from .results import PredictResult
 
 
@@ -81,10 +81,11 @@ def retrain(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
     options = dict(options)
     seed = options.pop("random_state", None)
     refuse(options)
-    record = record_of(data)
     if mode == "full" and new_model is None and isinstance(model, NativePipeline):
-        return RunResult(model.retrain(record, random_state=seed))
-    return retrain_model(model, record, mode, new_model, random_state=seed, methods_library_path=methods_library(), host=PythonHost())
+        item = item_of(data)
+        folds = {"folds": item["folds"]} if item.get("folds") else {}
+        return RunResult(model.retrain(in_text(item["dataset"]), random_state=seed, **folds))
+    return retrain_model(model, record_of(data), mode, new_model, random_state=seed, methods_library_path=methods_library(), host=PythonHost())
 
 
 def refuse(options: Mapping[str, Any]) -> None:
