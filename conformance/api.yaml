@@ -855,6 +855,7 @@
       "result": "Prediction",
       "fields": [
         "y_pred",
+        "raw_values",
         "sample_ids",
         "y_proba",
         "class_names"
@@ -872,7 +873,8 @@
         "sample_ids",
         "y_proba",
         "class_names",
-        "intervals"
+        "intervals",
+        "raw_values"
       ],
       "command": "predict",
       "javascript_fields": [
