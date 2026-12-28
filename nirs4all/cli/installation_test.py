@@ -14,7 +14,7 @@ logger = get_logger(__name__)
 
 # The names to import, for the packages that have another one.
 _IMPORTS = {
-    "scikit-learn": "sklearn", "pyyaml": "yaml", "nirs4all-methods": "n4m", "nirs4all-core": "nirs4all_core",
+    "scikit-learn": "sklearn", "nirs4all-methods": "n4m", "nirs4all-core": "nirs4all_core",
     "nirs4all-formats": "nirs4all_formats", "nirs4all-io": "nirs4all_io",
 }
 

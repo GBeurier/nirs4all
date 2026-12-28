@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+- Python now uses the same YAML reader as the other bindings for dataset configurations. It preserves names such as `001` and refuses repeated keys.
+
 - Full retraining keeps folds, repetitions and scores by sample. Use `random_state` for draws. Datasets accept operands and named metadata columns. Pass `layout` and `columns` by keyword in `x` and `metadata`.
 - A search runs each recipe on each dataset. Prediction refuses a row from another run and a request that would silently skip a dataset.
 - Import charts, workspace functions and dataset construction from `nirs4all`. See the migration table for the renamed arguments and dataset methods.

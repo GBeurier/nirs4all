@@ -706,6 +706,8 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 
 | 1.10 | 1.11 |
 | --- | --- |
+| In a YAML dataset file, `name: 001` became `1` and the last value of a repeated key won | `name: 001` stays `001`. IO refuses a key written twice |
+| In a YAML dataset file, `repetition: no` or `off` meant false | It names the column `no`. Write `false` |
 | A relative path in a JSON or YAML file started at the folder where Python runs | It starts at the folder of the JSON or YAML file |
 | The first array of an `.npz` or `.mat` file that holds several | Name it with `key` or `variable` |
 | `key` or `variable` at the root of a configuration had no effect | It names the array of the spectra. The targets have `train_y_params: {key: protein}`, or a file with one array |
