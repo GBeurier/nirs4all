@@ -307,6 +307,9 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
     assert!(nameless(finished(all).unwrap()) == expected);
     let asked = finished(json!({"name": "top", "by_repetition": "leaf", "repetition_method": "median", "scope": "refit"})).unwrap();
     assert_eq!(asked[0]["fold_id"], "final_agg");
+    let error =
+        finished(json!({"name":"top","scope":"refit","by_repetition":"nothing"})).unwrap_err();
+    assert!(error.contains("nothing"), "{error}");
     let error = finished(json!({"name": "top", "by_repetition": "tree"})).unwrap_err();
     assert!(
         error.contains("no `tree`. Its metadata columns: leaf"),
@@ -360,6 +363,29 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
     );
     refused(json!({}), "the dataset has no `independent_unit_ids`");
     refused(json!({"method": "max"}), "unknown variant `max`");
+}
+
+#[test]
+fn classes_have_no_median_across_scans() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = scanned(4);
+    let classes = (0..48).map(|i| i % 12 / 4).collect::<Vec<_>>();
+    data["dataset"]["task_type"] = json!("classification");
+    data["dataset"]["y"] = json!({"dtype":"int64","shape":[48],"values":classes});
+    let model =
+        json!({"model":{"class":"n4m:models.classification.pls_lda","params":{"n_components":2}}});
+    let error = run_with(
+        json!([model]),
+        &data,
+        json!({"aggregate":{"column":"leaf","method":"median"}}),
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("classes have no median; write the method `vote` or `mean`"),
+        "{error}"
+    );
 }
 
 #[test]

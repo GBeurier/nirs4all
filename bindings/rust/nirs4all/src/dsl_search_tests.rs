@@ -177,6 +177,74 @@ fn a_search_over_structures_equals_each_pipeline_alone() {
     assert_eq!(outcome(&again), outcome(&record));
 }
 
+#[test]
+fn a_grid_tunes_the_named_branches_and_the_last_model_together() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let ridge = |name, alpha| json!({"name": name, "model": {"class": RIDGE, "params": {"scale_x": false, "alpha": alpha}}});
+    let stack = |a, last| {
+        json!([
+            {"branch": {
+                "near": [{"class": SCALE}, ridge("a", a)],
+                "far": [{"name": "scatter", "class": SNV}, ridge("b", 1.)]
+            }},
+            {"merge": "predictions"}, ridge("last", last)
+        ])
+    };
+    let search = json!({"sampler": "grid", "metric": "rmse", "space": {
+        "a.alpha": [0.1, 30.0], "b.alpha": [1.0], "last.alpha": [0.5, 20.0]
+    }});
+    let mut data = data();
+    let ids = ["fold0", "fold1", "fold2"];
+    data["fold_ids"] = json!(ids.repeat(4));
+    let record = tuned(&stack(1., 1.), &search, &data, &json!({})).unwrap();
+    // With Case and Stack from conformance/tools/derive_stack_scenarios.py on data():
+    // stack = Stack([make_pipeline(StandardScaler(), Ridge(a)), make_pipeline(Snv(), Ridge(1))], Ridge(last))
+    // mean([root_mean_squared_error(y[v], case.output(stack, t, x[v], case.halves)) for t,v in case.declared()])
+    let expected = [
+        (0.1, 0.5, 0.32162131182002873),
+        (0.1, 20., 0.6099405805685981),
+        (30., 0.5, 0.5680425199477696),
+        (30., 20., 0.9818389801152364),
+    ];
+    assert_eq!(trials(&record).len(), expected.len());
+    assert_eq!(folds(&record).len(), 3);
+    for (a, last, score) in expected {
+        let trial = trials(&record)
+            .iter()
+            .find(|t| t["params"]["a.alpha"] == a && t["params"]["last.alpha"] == last)
+            .unwrap();
+        assert_eq!(trial["params"]["b.alpha"], 1.0);
+        let found = trial["score"].as_f64().unwrap();
+        assert!(
+            (found - score).abs() < 1e-10,
+            "{a}, {last}: {found} vs {score}"
+        );
+
+        let plain = run(stack(a, last), &data).unwrap();
+        let rows = plain["results"]["predictions"].as_array().unwrap();
+        let errors = ids.map(|fold| {
+            let held = rows.iter().filter(|r| {
+                r["model_name"] == "last" && r["partition"] == "val" && r["fold_id"] == fold
+            });
+            let scores = held
+                .map(|r| r["val_score"].as_f64().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                scores.len(),
+                1,
+                "{fold}: {:?}",
+                rows.iter()
+                    .map(|r| (&r["model_name"], &r["fold_id"], &r["partition"]))
+                    .collect::<Vec<_>>()
+            );
+            scores[0]
+        });
+        assert!((found - errors.iter().sum::<f64>() / 3.).abs() < 1e-12);
+    }
+}
+
 /// The search has the graph of the recipe, not the request itself: steps whose
 /// rows depend on the fold must see the rows of the plain run.
 #[test]

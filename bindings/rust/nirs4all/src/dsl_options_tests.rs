@@ -75,6 +75,12 @@ fn a_run_reads_the_recipe_and_the_options_of_its_author() {
         assert_eq!(oof(&made), oof(&expected));
         assert_eq!(predict(&made), predict(&expected));
     }
+    let typo = json!({
+        "pipeline": [{"split": "kfold", "n_splits": 3}, {"model": {"class": RIDGE}}],
+        "name": "mine", "random_stat": 3
+    });
+    let error = ask(&typo, &json!({})).unwrap_err().to_string();
+    assert!(error.contains("random_stat"), "{error}");
     let other = ask(&whole, &json!({"random_state": 6})).unwrap();
     let seed = &other["results"]["manifest"]["run"]["random_state"]["seed"];
     assert_eq!(*seed, 6);
@@ -161,6 +167,29 @@ fn no_fold_separates_a_group_of_a_metadata_column() {
     let held = |options: Value| held_of(options, &data);
     let names = data["dataset"]["sample_ids"].as_array().unwrap();
     let position = |id: &str| names.iter().position(|name| name == id).unwrap();
+    let split =
+        json!({"class": "n4m:splitters.binned_strat_group_kfold", "params": {"n_splits": 3}});
+    let ridge = json!({"model": {"class": RIDGE}});
+    let error = run(json!([{"split": split}, ridge]), &data).unwrap_err();
+    assert!(
+        error
+            .split_once("requires groups")
+            .is_some_and(|(_, hint)| hint.contains("`group_by` beside `split`")),
+        "{error}"
+    );
+    let result = run(json!([{"split": split, "group_by": "batch"}, ridge]), &data).unwrap();
+    let folds = result["training_outcome"]["effective_plan"]["fold_set"]["folds"]
+        .as_array()
+        .unwrap();
+    assert_eq!(folds.len(), 3);
+    for fold in folds {
+        let held = fold["validation_sample_ids"].as_array().unwrap();
+        for id in held {
+            let other = (position(id.as_str().unwrap()) + 6) % 12;
+            assert!(held.contains(&names[other]), "{held:?}");
+        }
+    }
+
     let grouped = held(json!({"group_by": "batch"}));
     // Two of the six groups, of two rows each.
     assert_eq!(grouped.len(), 4);
@@ -513,6 +542,21 @@ fn a_split_reads_the_folds_of_a_file() {
         "{warnings}"
     );
     assert_eq!(record["config"]["pipeline"]["dsl"], recipe);
+
+    // One scan of every specimen on each side of a file holdout.
+    let mut scans = repetitions::scanned(2);
+    scans["fold_ids"] = json!(vec![Value::Null; 24]);
+    scans["origin_ids"] = scans["dataset"]["metadata"]["leaf"].clone();
+    std::fs::write(
+        &path,
+        json!([{"train": part(0..12), "val": part(12..24)}]).to_string(),
+    )
+    .unwrap();
+    let error = run(recipe.clone(), &scans).unwrap_err();
+    assert!(
+        error.contains("An origin cannot cross partitions or folds"),
+        "{error}"
+    );
 
     std::fs::write(&path, r#"[{"train": [0, 1, 2], "val": [12]}]"#).unwrap();
     let refused = run(recipe, &data).unwrap_err();

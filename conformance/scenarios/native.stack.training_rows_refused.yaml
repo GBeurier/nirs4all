@@ -1,0 +1,21 @@
+schema: nirs4all.test-scenario.v0
+id: native.stack.training_rows_refused
+title: "A stack refuses a branch whose model retains training rows"
+families: [T02]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/api/test_related_rows_stay_together.py::test_a_model_that_keeps_its_rows_is_refused_in_a_branch_before_the_run"
+route: native
+data: data/native_spectra_40x28.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - branch:
+        - [{model: {class: "n4m:models.pls.kernel", params: {n_components: 2}}}]
+        - [{model: {class: "n4m:models.regularized.ridge"}}]
+    - merge: predictions
+    - {model: {class: "n4m:models.regularized.ridge"}}
+expect:
+  outcome: {refused: "kernel retains training rows"}

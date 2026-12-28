@@ -249,7 +249,10 @@ fn a_target_step_that_cannot_be_inverted_or_learned_is_refused() {
     let on_target = |class: &str| json!({"y_processing": {"class": class}});
     let error = |dsl: Value, data: &Value| run(dsl, data).unwrap_err();
     let inverse = error(json!([on_target(SNV), origin_ridge()]), &data);
-    assert!(inverse.contains("no inverse"), "{inverse}");
+    assert!(
+        inverse.contains("snv cannot be used in `y_processing`: it has no inverse"),
+        "{inverse}"
+    );
     let after = error(json!([origin_ridge(), on_target(SCALE)]), &data);
     assert!(after.contains("before the model"), "{after}");
     let mut classes = full_table();
