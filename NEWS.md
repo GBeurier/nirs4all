@@ -1,5 +1,7 @@
 # nirs4all 0.12.0
 
+Use `nirs4all_rows()` to select samples and inspect their origins. Edit targets, metadata, tags, folds and declarations before passing the dataset to `nirs4all_run()`.
+
 Corrected the options in the help for `nirs4all_explain()` and the retraining modes in the guide.
 Use fitted `lm`, `ranger` and `plsr` models or a function in `nirs4all_calibrate()` and `nirs4all_robustness()`. Give `training_ids` to check for training samples.
 

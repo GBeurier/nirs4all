@@ -184,3 +184,16 @@ test_that("a table, a folder and a configuration are datasets", {
   expect_length(nirs4all_results(run, "query", filters = list(partition = "test", fold_id = "final"))[[1L]]$sample_ids, 9L)
   expect_error(nirs4all_run(list(list(model = ridge())), path("absent.yaml")), "absent.yaml")
 })
+
+test_that("a row table indexes the original R matrix without dropping dimensions", {
+  skip_without_core()
+  block <- matrix(c(1 / 3, pi, 1e17, 1e-300), 2L)
+  data <- nirs4all_dataset(block, c(1.2, 2.3), metadata = list(site = c("A", "B")))
+  marked <- nirs4all_set_tag(data, "checked", "s1", TRUE)
+  positions <- nirs4all_rows(marked, checked = TRUE)
+  expect_s3_class(positions, "data.frame")
+  expect_identical(positions$position, 2L)
+  expect_identical(nirs4all_x(marked, checked = TRUE), block[2L, , drop = FALSE])
+  expect_identical(nirs4all_x_rows(marked, c("s1", "s0")), block[2:1, ])
+  expect_identical(dim(nirs4all_x(marked, site = "C")), c(0L, 2L))
+})

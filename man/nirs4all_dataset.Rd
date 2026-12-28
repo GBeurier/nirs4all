@@ -73,6 +73,7 @@ what the files say.
 \description{
 You rarely need this function: \code{\link[=nirs4all_run]{nirs4all_run()}} and \code{\link[=nirs4all_predict]{nirs4all_predict()}} read a file, a folder, a
 configuration, or \code{list(X = X, y = y)} with the arguments below.
+Use \code{\link[=nirs4all_rows]{nirs4all_rows()}} to inspect or edit an array or file dataset before training.
 }
 \examples{
 \dontrun{

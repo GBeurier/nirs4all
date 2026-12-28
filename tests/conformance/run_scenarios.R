@@ -110,7 +110,16 @@ user_run <- function(plan, work) {
     metadata = if (!is.null(data$metadata)) lapply(data$metadata, unlist), aggregate = data$aggregate,
     partition = if (is.null(data$train_rows)) "train" else rep(c("train", "test"), c(data$train_rows, length(data$y) - data$train_rows)))
   splits <- any(vapply(pipeline, function(step) "split" %in% names(step), logical(1)))
-  dataset <- rows(data, if (!splits) folds)
+  view <- recipe$dataset_view
+  if (is.null(view)) {
+    dataset <- rows(data, if (!splits) folds)
+  } else {
+    dataset <- nirs4all_dataset(matrix_of(data), unlist(data$y), unlist(data$sample_ids))
+    dataset <- nirs4all_add_metadata(dataset, lapply(data$metadata, unlist))
+    dataset <- nirs4all_declare(dataset, repetition = view$column)
+    selected <- do.call(nirs4all_rows, c(list(dataset), setNames(list(view$value), view$column)))
+    stopifnot(identical(selected$sample, unlist(view$samples)))
+  }
   result <- do.call(quietly, c(list(pipeline, dataset), recipe$run))
   fit <- cross_validation(result, folds)
   replay <- raw("null")
