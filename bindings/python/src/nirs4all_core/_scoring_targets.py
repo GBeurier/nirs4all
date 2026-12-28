@@ -5,7 +5,7 @@ from typing import Any
 
 import numpy as np
 
-from ._native_pipeline import _invoke
+from ._native_pipeline import _invoke, _warned
 
 
 def _cells(values: Any) -> Any:
@@ -22,20 +22,22 @@ def scoring_targets(values: Any, cut_points: list[list[float]] | dict[str, list[
     numbers with NaN for a value left out, `validity_mask` and `task_type`. With `predicted`, the predictions that these
     values score, both need the same rows and targets.
     """
-    from nirs4all_io import column_names
+    from nirs4all_io import column_names, counted_columns
 
     measured = np.ma.asarray(values, dtype=float)
     request = {"prediction": {"cut_points": cut_points}, "values": _cells(np.ma.masked_invalid(measured))}
     if isinstance(cut_points, dict):
         request["prediction"] = {"cut_points": list(cut_points.values()), "cut_targets": list(cut_points)}
     request["target_names"] = column_names(values)
+    request["counted_targets"] = counted_columns(values)
     if predicted is not None:
         request["prediction"]["outputs"] = [{"predictions": [{"values": _cells(predicted)}]}]
     if validity_mask is not None:
         request["validity_mask"] = _cells(validity_mask)
         request["mask_names"] = column_names(validity_mask)
+        request["counted_mask"] = counted_columns(validity_mask)
     try:
-        scoring = _invoke(None, "scoring_targets", request)["scoring"]
+        scoring = _warned(_invoke(None, "scoring_targets", request))["scoring"]
     except RuntimeError as refusal:
         raise ValueError(str(refusal)) from None
     return {**scoring, "values": np.array(scoring["values"], dtype=float), "validity_mask": np.array(scoring["validity_mask"], dtype=bool)}

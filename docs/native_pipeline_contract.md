@@ -911,9 +911,11 @@ transfer, with a run or a `.n4a` file, for one source and for several.
 - With as many columns and other numbers, a band may differ by less than half of the step to its
   neighbour, as between two files of one instrument. Core refuses a larger difference.
 - Two declared units must agree: Core does not convert cm-1 to nm.
-- A matrix, or a dataset whose columns have no names, is read by position. It needs the number of
-  columns of the training. When the model knows its bands, a warning says that Core cannot check
-  them.
+- For bands and targets, a default pandas DataFrame or an R table with `V1` through `Vn` in order
+  shows column numbers. IO matches them by number when training labels are a complete permutation
+  such as `1, 0`, `y1, y0` or `V2, V1`. After unnamed training, these labels on new rows also match by number.
+- Other unnamed columns, including bare matrices and headerless files, keep their positions and
+  need the training width. IO warns when training named the bands or numbered the targets out of order.
 
 Example: a model of the bands 1000, 1100 and 1200 gets a file with the columns 1200, 1300, 1100
 and 1000. It reads 1000, 1100 and 1200, and warns that it leaves out 1300. A file with 1000, 1200
@@ -921,7 +923,7 @@ and 1300 is refused, because it lacks 1100.
 
 The command `training_columns --input request.json` gives these columns without a prediction. The
 request holds `given`, the sources of the new rows without their values (`name`, `axes`, `shape`,
-`feature_names`, `axis_units`, `axis_coordinates`), and `model`, the record of a run, or
+`feature_names`, optional `counted`, `axis_units`, `axis_coordinates`), and `model`, the record of a run, or
 `trained`, the sources of a dataset. The answer holds `columns`, one list for each source, and
 `warnings`. In Python: `nirs4all.training_columns(trained, data)`.
 

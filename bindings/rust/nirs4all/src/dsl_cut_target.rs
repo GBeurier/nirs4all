@@ -25,7 +25,12 @@ pub(crate) fn cut_as_learned(
     let points: Vec<Vec<f64>> = Deserialize::deserialize(points).map_err(|e| e.to_string())?;
     let learned = metadata.get(CUT_TARGETS).map(Vec::<String>::deserialize);
     let learned = learned.transpose().map_err(|e| e.to_string())?;
-    nirs4all_io_core::training_record::cut_targets(record, &points, &learned.unwrap_or_default())
+    nirs4all_io_core::training_record::cut_targets(
+        record,
+        &points,
+        &learned.unwrap_or_default(),
+        &mut vec![],
+    )
 }
 const RANGES: &str = "n4m:preprocessing.resampling.range_discretizer";
 const BINS: &str = "n4m:preprocessing.resampling.kbins_discretizer";
@@ -179,7 +184,7 @@ pub fn scoring_targets(request: &Value) -> Result<Value, String> {
     }
     let points: Vec<Vec<f64>> =
         Deserialize::deserialize(points).map_err(|e| format!("`{CUT_POINTS}`: {e}"))?;
-    use nirs4all_io_core::training_record::{check_order_of_unnamed, target_columns};
+    use nirs4all_io_core::training_record::target_columns;
     let labels = |value: &Value| {
         Option::<Vec<String>>::deserialize(value)
             .map(Option::unwrap_or_default)
@@ -216,28 +221,52 @@ pub fn scoring_targets(request: &Value) -> Result<Value, String> {
     }
     let mut flags = request["validity_mask"].clone();
     let masks = labels(&request["mask_names"])?;
-    let wanted = if names.is_empty() { &learned } else { &names };
-    if !flags.is_null() {
-        check_order_of_unnamed(wanted, &masks).map_err(|e| format!("`validity_mask`: {e}"))?;
-    }
-    if let Some(rows) = flags.as_array_mut().filter(|_| !masks.is_empty()) {
-        let order = target_columns(wanted, targets, &masks, masks.len())?;
+    let counted = request["counted_targets"] == true;
+    let mut warnings = Vec::new();
+    let counted_mask = request["counted_mask"] == true;
+    if let Some(rows) = flags
+        .as_array_mut()
+        .filter(|_| counted_mask || !masks.is_empty())
+    {
+        // A mask follows the measured values. When only the cuts name them,
+        // put those names in the order displayed by the measurements.
+        let mut wanted = if names.is_empty() {
+            learned.clone()
+        } else {
+            names.clone()
+        };
+        if counted && !learned.is_empty() {
+            let places =
+                target_columns(&[], targets, &learned, learned.len(), false, &mut warnings)?;
+            wanted = places.iter().map(|&at| learned[at].clone()).collect();
+        }
+        let width = if masks.is_empty() {
+            targets
+        } else {
+            masks.len()
+        };
+        let order = target_columns(&wanted, targets, &masks, width, counted_mask, &mut warnings)?;
         for cells in rows.iter_mut().filter_map(Value::as_array_mut) {
-            if masks.len() != cells.len() {
+            if width != cells.len() {
                 return Err("each mask column needs a name".into());
             }
             *cells = order.iter().map(|&at| cells[at].take()).collect();
         }
     }
     let valid = leave_out(&mut values, (!flags.is_null()).then_some(&flags), 2)?;
-    let mut record = json!({"dataset": {"y": {"values": values}, "target_names": names}});
-    nirs4all_io_core::training_record::cut_targets(&mut record, &points, &learned)?;
+    let mut record = json!({"dataset": {"y": {"values": values}, "target_names": names, "counted_targets": counted}});
+    nirs4all_io_core::training_record::cut_targets(&mut record, &points, &learned, &mut warnings)?;
     let task = match points.iter().any(|points| points.len() > 1) {
         true => "multiclass_classification",
         false => "binary_classification",
     };
     let values = record["dataset"]["y"]["values"].take();
-    Ok(json!({"scoring": {"values": values, "validity_mask": valid, "task_type": task}}))
+    let mut answer =
+        json!({"scoring": {"values": values, "validity_mask": valid, "task_type": task}});
+    if !warnings.is_empty() {
+        answer["warnings"] = json!(warnings);
+    }
+    Ok(answer)
 }
 
 /// Write null for each value whose flag is false. The answer says which values stay. `depth` is 2

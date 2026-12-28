@@ -1502,7 +1502,12 @@ fn fit_dsl_fields(
                 let (points, told) = cut.points(record, &unplaced.training, once)?;
                 let (labels, width) =
                     nirs4all_io_core::training_record::target_labels(&record["dataset"]);
-                nirs4all_io_core::training_record::cut_targets(record, &points, &labels)?;
+                nirs4all_io_core::training_record::cut_targets(
+                    record,
+                    &points,
+                    &labels,
+                    &mut notices,
+                )?;
                 if !labels.is_empty() && points.len() == width {
                     cut_names = record["dataset"]["target_names"].clone();
                 }

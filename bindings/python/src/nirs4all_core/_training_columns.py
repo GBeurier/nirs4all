@@ -17,7 +17,7 @@ def _sources(data: Any) -> list[dict[str, Any]]:
     described = []
     for source in _record(data)["dataset"]["sources"]:
         source = dict(source)
-        described.append({"shape": source.pop("array")["shape"], **{key: source.get(key) for key in ("name", "axes", "feature_names", "axis_units", "axis_coordinates")}})
+        described.append({"shape": source.pop("array")["shape"], **{key: source.get(key) for key in ("name", "axes", "feature_names", "counted", "axis_units", "axis_coordinates")}})
     return described
 
 

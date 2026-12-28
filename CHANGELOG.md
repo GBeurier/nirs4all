@@ -10,7 +10,7 @@
 - Saving a run writes its model once and shares the same experiment files between the workspace and the results folder.
 - Removed unused Rust helpers for staged selection, PLS, tuning, file conversion and archive updates, along with unused Python and WebAssembly calls. The recipe and archive formats are unchanged.
 
-- RESULT-CHANGES Headers and supplied labels name bands and targets, including digits. Plain arrays and default column numbers leave them unnamed. When both tables have names, IO looks up each training name and reports missing ones. When only new rows have names, IO matches a complete set of numbers from 0 in any order (also `y`, or `y0`, `y1`, … for targets). Otherwise it reads by position and requires the same width, as it does for unnamed new rows. When the names of the training are the numbers of its columns in another order (`1, 0`, `y1, y0`, `V2, V1`), new columns without names are refused.
+- RESULT-CHANGES Bands and targets match by name, including explicit digits. Default pandas and R columns match training labels such as `1, 0`, `y1, y0` or `V2, V1` by number. If training columns had no names, these labels on new rows also match by number. Bare arrays and headerless files keep their positions.
 - Octave keeps missing cells when adding or updating text metadata.
 - A result row selects its own refitted model from the path or bytes of a run’s `.n4a` file. Without a row the winner still answers.
 - Saved experiments and workspaces keep every refitted pipeline. Selecting a result row returns its own model or tells you how to refit it. Robustness also opens experiment folders.
