@@ -253,8 +253,44 @@ def read_file(plan: dict) -> dict:
     return {"status": "ok", "message": "", "fit": fit, "replay": None}
 
 
+def dataset_calls(recipe: dict) -> dict:
+    """Call methods on the same SpectroDataset. Edits change it in place."""
+    import pandas as pd
+
+    data = nirs4all.dataset(**recipe["dataset"])
+    answers = {}
+    for step in recipe["steps"]:
+        name, args = step["call"], step["args"]
+        if "folds" in args:
+            args["folds"] = [(fold["train_sample_ids"], fold["validation_sample_ids"]) for fold in args["folds"]]
+        if step["first"] == "datasets":
+            args["datasets"] = [data]
+        if step["first"] == "prediction":
+            run = nirs4all.run(recipe["pipeline"], data, save_artifacts=False, save_charts=False, verbose=0)
+            args["prediction"] = nirs4all.predict(run, nirs4all.dataset(**args["prediction"]))
+        value = getattr(data if step["first"] == "data" else nirs4all, name)(**args)
+        if "answer" not in step:
+            continue
+        if isinstance(value, pd.DataFrame):
+            value = value.astype(object).where(value.notna(), None).to_dict(orient="list")
+        elif isinstance(value, np.ndarray):
+            value = value.tolist()
+        elif isinstance(value, tuple):
+            value = {"values": value[0].tolist(), "how": value[1]}
+        elif step["result"] == "Datasets":
+            value = value[0]["dataset"]["sources"][0]["array"]["values"]
+        elif step["result"] == "Variants":
+            value = [{key: choice["value"] for key, choice in plan["choices"].items()} for plan in value]
+        if "fields" in step:
+            value = {key: value[key] for key in step["fields"]}
+        answers[step["answer"]] = value
+    return {"status": "ok", "message": "", "fit": answers, "replay": run.cv_best_score}
+
+
 def observe(plan: dict, work: Path) -> dict:
     route = plan["route"]
+    if route == "dataset-calls":
+        return dataset_calls(plan["recipe"])
     if route == "dataset-records":
         import pandas as pd
 

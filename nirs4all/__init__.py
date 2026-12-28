@@ -24,7 +24,6 @@ if TYPE_CHECKING:
         Workspace,
         apply_calibration,
         bind_training_runtimes,
-        change_spectra,
         command,
         create_workspace,
         diagnostics,
@@ -161,7 +160,6 @@ _MODULES = {
     "Workspace": "nirs4all_core",
     "apply_calibration": "nirs4all_core",
     "bind_training_runtimes": "nirs4all_core",
-    "change_spectra": "nirs4all_core",
     "command": "nirs4all_core",
     "create_workspace": "nirs4all_core",
     "diagnostics": "nirs4all_core",
@@ -224,6 +222,17 @@ def workspace(path: Any, operation: str, *, read_only: bool = False, **fields: A
     import nirs4all_core
 
     return nirs4all_core.native_workspace(path, operation, read_only=read_only, **fields)["result"]
+
+
+def change_spectra(datasets: Any, scenario: dict[str, Any], *, sources: Any = None, methods_library_path: Any = None, cli: Any = None) -> list[dict[str, Any]]:
+    """Apply one robustness scenario to the spectra of each dataset."""
+    import nirs4all_core
+
+    from .api.core_run import record_of
+    from .data.dataset import SpectroDataset
+
+    rows = [record_of(data) if isinstance(data, SpectroDataset) else data for data in datasets]
+    return nirs4all_core.change_spectra(rows, scenario, sources=sources, methods_library_path=methods_library_path, cli=cli)
 
 
 def pipeline_columns(recipe: Any, data: Any, source_id: str | None = None) -> dict[str, Any]:

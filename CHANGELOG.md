@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+- `change_spectra` accepts datasets created with `nirs4all.dataset`.
 - Search data keep DataFrame band names. NumPy masks and missing pandas values now reach the model as missing cells.
 - `workspace()` checks the revision of an opened workspace. `result.models` keeps models with the same name under their run IDs, adding the model name if the run ID also repeats.
 - `load_model` opens JSON records, renamed archives and saved experiment folders. `transform` refuses a second set of sample names, as `predict` does.
