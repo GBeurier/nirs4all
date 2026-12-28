@@ -6,7 +6,7 @@ from typing import Any
 
 from ._conformal import _column, _on_dataset, _options
 from ._dataset import dataset
-from ._native_pipeline import NativePipeline, _invoke, _library
+from ._native_pipeline import NativePipeline, _invoke, _library, _warned
 from ._run_result import RunResult
 
 
@@ -74,7 +74,7 @@ def robustness_report(data: Any, reference: dict[str, Any], scenarios: Any, *, m
     request = _audit(calibration, slice_by, training_ids) | {
         "dataset": dataset(data).to_dict(), "partition": partition, "mode": mode,
         "reference": _points(reference), "scenarios": [_points(case) for case in scenarios]}
-    return _invoke(cli, "robustness-predictions", request, methods_library=_library(methods_library_path))
+    return _warned(_invoke(cli, "robustness-predictions", request, methods_library=_library(methods_library_path)))
 
 
 def robustness_rows(report: Any, *, cli: str | Path | None = None) -> list[dict[str, Any]]:

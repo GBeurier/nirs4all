@@ -542,7 +542,7 @@ fn incomparable(rows: &[Found<'_>]) -> Option<String> {
     let mut seen = BTreeSet::new();
     blocks.retain(|(view, row)| {
         let run = std::ptr::from_ref(*view);
-        seen.insert((run, &row.dataset, &row.sample_ids))
+        seen.insert((run, &row.dataset, &row.target_names, &row.sample_ids))
     });
     let targets = blocks.iter().map(|one| target(*one)).collect::<Vec<_>>();
     let (mut first, mut classed) = (BTreeMap::new(), BTreeMap::new());
@@ -556,6 +556,16 @@ fn incomparable(rows: &[Found<'_>]) -> Option<String> {
             Some(format!("{runs} {reason}, so their scores do not compare"))
         };
         let dataset = &row.dataset;
+        let previous = other.1;
+        if previous.target_names != row.target_names || previous.target_width != row.target_width {
+            return both(
+                **other,
+                &format!(
+                    "predict different target columns of `{dataset}`, {:?} and {:?}",
+                    previous.target_names, row.target_names
+                ),
+            );
+        }
         if *points != cut {
             let reason = match points.is_null() || cut.is_null() {
                 false => format!("cut the target of `{dataset}` into other classes"),

@@ -3,6 +3,7 @@
 ## [0.11.0] - Unreleased
 
 Python Core now uses recipes for Methods training, stacking, multimodal prediction and refitting. Use `run_pipeline`, `model.export` and `load_model`.
+- Robustness reads numeric text, keeps model class order and leaves R² undefined for one row. Calibration and robustness exclude training copies and report their count. Runs with different target columns cannot share a winner.
 - Explanations keep the names, groups and metadata of masked rows and compare contributions with the model's prediction.
 - Classification robustness scores use the rows with a measured label.
 - Searches check parameter names before fitting, including ml.js options and the steps of a scikit-learn Pipeline. Python estimators can take extra constructor arguments through `**kwargs`.

@@ -10,8 +10,7 @@ use serde_json::{json, Value};
 
 use crate::conformal::{calibrate_n4a_predictions, load_n4a_calibration, CALIBRATION_MEMBER};
 use crate::conformal_rows::{
-    calibrate_predictions, label, ConformalOptions, ConformalRows, PredictionCalibration,
-    RowIdentity,
+    calibrate_predictions, ConformalOptions, ConformalRows, PredictionCalibration, RowIdentity,
 };
 use crate::n4a::{N4aMemoryBudget, OwnedN4a};
 use crate::n4a_file::open_n4a_file;
@@ -503,6 +502,10 @@ impl Points {
             points.labels = Some(rows.map(class).collect());
         }
         if read["values"].is_null() {
+            let metadata = &pipeline.plan().campaign.metadata;
+            let numbers = metadata.get(crate::pipeline_workflow::dsl_pipeline::CLASS_VALUES);
+            let classes = named.or_else(|| numbers?[0].as_array());
+            points.classes = classes.cloned().unwrap_or_default();
             points.values = vec![Vec::new(); points.sample_ids.len()];
             return Ok((points, record));
         }
@@ -533,19 +536,18 @@ impl Points {
                 self.values.len()
             ));
         }
-        let width = if self.classes.is_empty() {
-            if labels.is_some() {
-                0
-            } else {
-                self.targets(record).len()
-            }
+        let labels_only = labels.is_some() && self.values.first().is_some_and(Vec::is_empty);
+        let width = if labels_only {
+            0
+        } else if self.classes.is_empty() && labels.is_none() {
+            self.targets(record).len()
         } else {
             self.classes.len()
         };
         if self.values.iter().any(|row| row.len() != width) {
             return Err(format!("each prediction needs {width} values"));
         }
-        if self.classes.is_empty() && labels.is_some() && !options.coverages.is_empty() {
+        if labels_only && !options.coverages.is_empty() {
             return Err("this classifier gives no class probabilities, which a calibration needs; use a classifier with probabilities".into());
         }
         // IO writes Boolean targets as 0 and 1. A fitted classifier can still name them false and true.
@@ -559,18 +561,31 @@ impl Points {
         rows.warnings.clone_from(&self.warnings);
         rows.row_identity.clone_from(&self.row_identity);
         let mut seen = Vec::new();
+        let mut copies = 0;
         for (place, (name, values)) in self.sample_ids.iter().zip(&self.values).enumerate() {
             let row = labelled.place.get(name.as_str()).copied();
             let row =
                 row.ok_or_else(|| format!("the prediction names an unknown sample {name}"))?;
             if partition.is_none_or(|part| part.has(&labelled, row, name)) {
+                if !record["copy_of"][row].is_null() {
+                    copies += 1;
+                    continue;
+                }
                 at.push(row);
                 rows.sample_ids.push(name.clone());
                 rows.predictions.push(values.clone());
                 seen.extend(labels.map(|labels| class(&labels[place])));
             }
         }
-        if at.is_empty() {
+        if copies > 0 {
+            let noun = if copies == 1 { "copy" } else { "copies" };
+            let warning =
+                format!("Excluded {copies} {noun} of training rows from the observations");
+            if at.is_empty() {
+                return Err(format!("{warning}. No observations remain"));
+            }
+            rows.warnings.push(warning);
+        } else if at.is_empty() {
             return Err(partition.map_or_else(
                 || "the dataset has none of these rows".into(),
                 |part| part.empty(record),
@@ -658,18 +673,21 @@ impl Observed {
 
     /// The predicted class of each row: the one that the model names, or the most probable
     /// one. Empty for a regression.
-    pub(crate) fn predicted_classes(&self, classes: &[Value]) -> Result<Vec<String>, String> {
+    pub(crate) fn predicted_classes(&self, classes: &[Value]) -> Result<Vec<Value>, String> {
         if !self.labels.is_empty() || classes.is_empty() {
-            return self.labels.iter().map(label).collect();
+            return Ok(self.labels.clone());
         }
-        let probable = |row: &Vec<f64>| {
-            let best = row
-                .iter()
-                .enumerate()
-                .max_by(|a, b| a.1.total_cmp(b.1).then(b.0.cmp(&a.0)));
-            label(best.map_or(&Value::Null, |(column, _)| &classes[column]))
-        };
-        self.rows.predictions.iter().map(probable).collect()
+        if let [only] = classes {
+            return Ok(vec![only.clone(); self.rows.predictions.len()]);
+        }
+        self.rows
+            .predictions
+            .iter()
+            .map(|row| {
+                let best = dag_ml_core::probability_class(row.iter().copied()).map_err(text)?;
+                Ok(classes[best].clone())
+            })
+            .collect()
     }
 }
 

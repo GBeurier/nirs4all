@@ -7,7 +7,7 @@ use std::path::Path;
 
 use n4m::roles::{self, FitInputs, ParamValue};
 use n4m::{Context, MatrixRef};
-use nirs4all_io_core::public_dataset as io;
+use nirs4all_io_core::{public_dataset as io, training_record::measured_value};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -16,7 +16,7 @@ use crate::conformal_rows::{
     calibrate_predictions, label, ConformalOptions, PredictionCalibration, RowIdentity,
 };
 use crate::n4a::N4aMemoryBudget;
-use crate::n4m_roles::{recipe_step, scalars, uses_axis};
+use crate::n4m_roles::{recipe_step, uses_axis};
 use crate::native_methods_replay::configure_methods_runtime_for_source;
 use crate::pipeline_uncertainty::{
     know_units, known_samples, selected, unit_of_scans, Model, Observed, Part, Points,
@@ -299,7 +299,7 @@ impl Audit {
         calibration: Option<&PredictionCalibration>,
         known: Option<&BTreeSet<String>>,
         shifted: bool,
-    ) -> Result<Value, String> {
+    ) -> Result<(Value, Vec<String>), String> {
         let mut options = calibration.map_or_else(no_intervals, |c| c.options.clone());
         let part = self.partition.as_ref();
         let seen = points.rows(record, part, &mut options, &self.slice_by)?;
@@ -359,12 +359,16 @@ impl Audit {
                 .len()
         });
         result["trained_samples"] = json!(trained);
-        Ok(result)
+        let mut warnings = seen.rows.warnings;
+        if let Some(calibration) = calibration {
+            warnings.extend(calibration.warnings.iter().cloned());
+        }
+        Ok((result, warnings))
     }
 
-    fn report(&self, reference: Value, scenarios: Vec<Value>) -> Value {
+    fn report(&self, reference: Value, scenarios: Vec<Value>, warnings: Vec<String>) -> Value {
         json!({"schema": "nirs4all.robustness.report.v1", "mode": self.mode, "slice_by": self.slice_by,
-            "reference": reference, "scenarios": scenarios})
+            "reference": reference, "scenarios": scenarios, "warnings":warnings})
     }
 }
 
@@ -382,72 +386,66 @@ fn no_intervals() -> ConformalOptions {
     }
 }
 
-/// The metrics of Methods for each target, on its measured rows, or for the predicted class.
+/// Score the measured rows of each target in model order.
 fn metrics(seen: &Observed, targets: &[String], classes: &[Value]) -> Result<Vec<Value>, String> {
-    let truth = seen.rows.truth.as_ref();
-    let truth = truth.ok_or("the evaluated dataset needs its measured targets")?;
+    let truth = seen
+        .rows
+        .truth
+        .as_ref()
+        .ok_or("the evaluated dataset needs its measured targets")?;
     let predicted = seen.predicted_classes(classes)?;
     if predicted.is_empty() {
         let read = |(column, name): (usize, &String)| {
             let pairs = truth.iter().zip(&seen.rows.predictions);
-            let pairs =
-                pairs.filter_map(|(truth, row)| Some((row[column], truth[column].as_f64()?)));
-            let (points, truth) = pairs.unzip::<_, _, Vec<_>, Vec<_>>();
+            let (truth, points): (Vec<_>, Vec<_>) = pairs
+                .filter_map(|(row, point)| Some((measured_value(&row[column])?, point[column])))
+                .unzip();
             scores(
-                "regression_metrics",
-                ("conventions", "descriptive"),
                 name,
-                &points,
-                &truth,
+                json!({"task":"regression","truth":truth,"predicted":points}),
             )
         };
         return targets.iter().enumerate().map(read).collect();
     }
+    let mut names = classes.iter().map(label).collect::<Result<Vec<_>, _>>()?;
+    let mut class = |value: &Value| {
+        if classes.is_empty() {
+            return Ok::<_, String>(value.clone());
+        }
+        // A new class in the evaluation rows is a miss. Keep it after the fitted classes.
+        let name = label(value)?;
+        if !names.contains(&name) {
+            names.push(name.clone());
+        }
+        Ok(Value::String(name))
+    };
     let pairs = truth
         .iter()
         .zip(predicted)
         .filter(|(row, _)| !row[0].is_null());
-    let pairs = pairs.map(|(row, point)| Ok((label(&row[0])?, point)));
+    let pairs = pairs.map(|(row, point)| Ok((class(&row[0])?, class(&point)?)));
     let (observed, predicted): (Vec<_>, Vec<_>) = pairs.collect::<Result<_, String>>()?;
-    let names = observed.iter().chain(&predicted).collect::<BTreeSet<_>>();
-    let codes = names
-        .iter()
-        .zip(0..)
-        .map(|(name, code)| (*name, f64::from(code)));
-    let codes = codes.collect::<BTreeMap<_, _>>();
-    let code = |names: &[String]| names.iter().map(|name| codes[name]).collect::<Vec<_>>();
-    let name = targets.first().map_or("", String::as_str);
-    let kind = ("prediction_kind", "labels");
-    scores(
-        "classification_metrics",
-        kind,
-        name,
-        &code(&predicted),
-        &code(&observed),
-    )
-    .map(|s| vec![s])
+    let labels = (!names.is_empty()).then_some(names);
+    let request = json!({"task":"classification","truth":observed,"predicted":predicted,"class_labels":labels});
+    scores(targets.first().map_or("", String::as_str), request).map(|s| vec![s])
 }
 
-fn scores(
-    method: &str,
-    (param, choice): (&str, &str),
-    target: &str,
-    points: &[f64],
-    truth: &[f64],
-) -> Result<Value, String> {
-    if truth.is_empty() {
-        return Ok(json!({"target": target, "n_samples": 0, "metrics": {}}));
-    }
-    let context = Context::new().map_err(text)?;
-    let step = json!({"class": format!("n4m:diagnostics.{method}"), "params": {(param): choice}});
-    let (id, params) = recipe_step(&context, &step)?;
-    let column = |values| MatrixRef::row_major(values, truth.len(), 1).map_err(text);
-    let inputs = FitInputs::new(column(points)?).y(column(truth)?);
-    let result = roles::run_procedure(&context, &id, Some(&params), &inputs).map_err(text)?;
-    // A metric without a value for these rows is null, for example r2 of one row.
-    let metrics = scalars(&result)?.into_iter();
-    let metrics: Map<_, _> = metrics.map(|(name, value)| (name, json!(value))).collect();
-    Ok(json!({"target": target, "n_samples": truth.len(), "metrics": metrics}))
+fn scores(target: &str, mut request: Value) -> Result<Value, String> {
+    let count = request["truth"].as_array().unwrap().len();
+    let metrics = if count == 0 {
+        json!({})
+    } else {
+        request["include_scalars"] = json!(true);
+        let mut scores = crate::diagnostics::diagnostics(&request)?;
+        // A robustness report writes undefined values as null.
+        for value in scores.as_object_mut().unwrap().values_mut() {
+            if !value.is_number() {
+                *value = Value::Null;
+            }
+        }
+        scores
+    };
+    Ok(json!({"target":target,"n_samples":count,"metrics":metrics}))
 }
 
 #[derive(Deserialize)]
@@ -543,7 +541,8 @@ pub fn robustness_pipeline(
     let calibration = audit.calibrate(rows, trained.as_ref())?;
     let clean = predict(&mut opened, (0, &audit.dataset), "reference")?;
     let trained = known(&opened, &clean, of_run);
-    let reference = audit.read(&clean, calibration.as_ref(), trained.as_ref(), false)?;
+    let (reference, notes) = audit.read(&clean, calibration.as_ref(), trained.as_ref(), false)?;
+    warnings.extend(notes);
     let mut results = Vec::new();
     for (at, scenario) in request.scenarios.iter().enumerate() {
         let recalibrated = cohort.filter(|_| audit.mode != Mode::CleanFrozen);
@@ -582,7 +581,7 @@ pub fn robustness_pipeline(
         let rows = predict(opened, (0, &changed[0]), &format!("scenario:{at}"))?;
         let shifted = own.is_none();
         let trained = known(opened, &rows, learned);
-        let mut result = audit.read(
+        let (mut result, _) = audit.read(
             &rows,
             own.as_ref().or(calibration.as_ref().filter(|_| !refit)),
             trained.as_ref(),
@@ -591,9 +590,7 @@ pub fn robustness_pipeline(
         result["scenario"] = json!(scenario);
         results.push(result);
     }
-    let mut report = audit.report(reference, results);
-    report["warnings"] = json!(warnings);
-    Ok(report)
+    Ok(audit.report(reference, results, warnings))
 }
 
 /// Predictions that a host made with its own model.
@@ -658,7 +655,7 @@ pub fn robustness_predictions(request: &str, library: &Path) -> Result<Value, St
     let clean = evaluated(request.reference.points);
     let known = clean.0.named_training(audit.training_ids.as_ref());
     let known = known.as_ref();
-    let reference = audit.read(&clean, calibration.as_ref(), known, false)?;
+    let (reference, warnings) = audit.read(&clean, calibration.as_ref(), known, false)?;
     let mut results = Vec::new();
     for (scenario, case) in scenarios.iter().zip(request.scenarios) {
         let shifted = audit.mode == Mode::CleanFrozen;
@@ -668,11 +665,11 @@ pub fn robustness_predictions(request: &str, library: &Path) -> Result<Value, St
         };
         let rows = evaluated(case.points);
         let used = own.as_ref().or(calibration.as_ref());
-        let mut result = audit.read(&rows, used, known, shifted)?;
+        let (mut result, _) = audit.read(&rows, used, known, shifted)?;
         result["scenario"] = json!(scenario);
         results.push(result);
     }
-    Ok(audit.report(reference, results))
+    Ok(audit.report(reference, results, warnings))
 }
 
 /// `datasets` after a `scenario`, as one matrix, for a host that predicts them itself.
@@ -723,3 +720,7 @@ pub fn robustness_datasets(request: &str, library: &Path) -> Result<Value, Strin
     };
     Ok(json!({"scenario": request.scenario, "datasets": changed}))
 }
+
+#[cfg(test)]
+#[path = "scoring_tests.rs"]
+mod scoring_tests;
