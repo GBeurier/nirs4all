@@ -558,6 +558,55 @@ impl Scenario<'_> {
             "conformal-rows" => self.conformal_rows(),
             "portable" => self.portable(),
             "archive" => self.saved_file(),
+            "dataset-records" => {
+                use nirs4all::io::core::{
+                    dataset_item::{dataset_item, declared_rows},
+                    dataset_view::DatasetView,
+                };
+                let recipe = &self.plan["recipe"];
+                let mut records = json!({});
+                for (name, case) in recipe["cases"].as_object().unwrap() {
+                    let mut rows = case["options"].as_object().cloned().unwrap_or_default();
+                    rows.entry("name").or_insert(json!("dataset"));
+                    if let Some(parts) = rows.remove("partition") {
+                        rows.insert("partitions".into(), parts);
+                    }
+                    if let Some(headers) = rows
+                        .remove("feature_names")
+                        .or_else(|| rows.remove("wavelengths"))
+                    {
+                        let unit = rows.remove("unit");
+                        rows.insert("sources".into(), json!([{"headers":headers,"unit":unit}]));
+                    }
+                    let mut x = recipe["x"].as_array().unwrap().clone();
+                    let mut y = recipe["y"].as_array().unwrap().clone();
+                    if case["append"] == true {
+                        let more = &recipe["append"];
+                        let n = x.len();
+                        for (i, pair) in more["x"].as_array().unwrap().iter().enumerate() {
+                            x.push(json!([pair[1], pair[0]]));
+                            y.push(json!([more["a"][i], more["b"][i]]));
+                        }
+                        let parts: Value = (0..x.len())
+                            .map(|i| json!(if i < n { "train" } else { "test" }))
+                            .collect();
+                        rows.insert("partitions".into(), parts);
+                    }
+                    let columns = [0, 1].map(|i| y.iter().map(|row| &row[i]).collect::<Vec<_>>());
+                    rows.insert("targets".into(), json!(columns));
+                    let mut read = declared_rows(rows, serde_json::from_value(json!([x]))?)?;
+                    let (mut view, _) = DatasetView::new(read.rows)?;
+                    if let Some(columns) = case.get("metadata") {
+                        view.change("add_metadata", json!({"columns":columns}))?;
+                    }
+                    if let Some(fields) = case.get("declare") {
+                        view.change("declare", fields.clone())?;
+                    }
+                    read.rows = view.declared().clone();
+                    records[name] = dataset_item(read)?.item["dataset"].take();
+                }
+                Ok([records, Value::Null, Value::Null])
+            }
             "dataset" => self.user_table(),
             "columns" => {
                 let answer = pipeline_columns(&self.plan["recipe"], "", self.library)?;

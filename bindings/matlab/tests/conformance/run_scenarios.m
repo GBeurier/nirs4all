@@ -181,6 +181,22 @@ function [fit, replay, retrain, dataset] = observe(plan, plan_text, work)
 replay = 'null'; retrain = 'null'; dataset = ''; recipe = member(plan_text, 'recipe');
 if strcmp(plan.route, 'archive'), fit = saved_file(plan, work); return; end
 if any(strcmp(plan.route, {'host', 'fold-cv'})), [fit, replay] = user_run(plan, recipe, work); return; end
+if strcmp(plan.route, 'dataset-records')
+    records = {}; more = plan.recipe.append;
+    for key = fieldnames(plan.recipe.cases).'
+        entry = plan.recipe.cases.(key{1}); args = {};
+        if isfield(entry, 'options'), args = [fieldnames(entry.options) struct2cell(entry.options)].'; end
+        table = nirs4all.dataset(plan.recipe.x, plan.recipe.y, args{:});
+        if isfield(entry, 'metadata'), table = nirs4all.add_metadata(table, entry.metadata); end
+        if isfield(entry, 'declare'), table = nirs4all.declare(table, entry.declare); end
+        if isfield(entry, 'append')
+            table = nirs4all.add_samples(table, more.x, struct('partition','test'), 'feature_names', more.feature_names);
+            table = nirs4all.add_targets(table, struct('b',more.b,'a',more.a));
+        end
+        records = [records {key{1}, nirs4all.internal.datasetText(table)}];
+    end
+    fit = object(records{:}); return
+end
 if strcmp(plan.route, 'columns'), fit = owner(nirs4all.pipeline_columns(member(recipe, 'pipeline'), jsondecode(member(recipe, 'columns')))); return; end
 data = read(plan.data);
 if strcmp(plan.route, 'workspace-record')

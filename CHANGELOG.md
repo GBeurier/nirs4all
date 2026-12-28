@@ -2,6 +2,7 @@
 
 ## [0.11.0] - Unreleased
 
+- JavaScript rejects target rows of different lengths. JavaScript and Octave keep the column names of added targets.
 - Calibration and robustness use dataset selectors. Use `random_state` for draws. Full retraining keeps folds, repetitions and scores by sample. Core returns the same results and explanation options to all four SDKs.
 
 - SHAP and LIME use the same background draw, row checks, feature order and output names as Methods. Predictions and explanations name the fitted model.
