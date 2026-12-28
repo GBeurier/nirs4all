@@ -50,6 +50,17 @@ impl ModelFile {
         })
     }
 
+    /// A fit stays in its archive. A run gives its record to the host.
+    pub(crate) fn load(
+        file: &impl N4aMemberBytes,
+        name: impl std::fmt::Display,
+    ) -> ActionResult<Value> {
+        match Self::kind(file.metadata().manifest(), name)? {
+            "fit" => Ok(json!({"kind":"fit"})),
+            _ => recipe_record(file),
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Run => "run",
@@ -134,6 +145,13 @@ pub fn retrain_request(
     retrain_model(source, &rows, mode, seed, library, run_id)
 }
 
+/// A full training of a run keeps the recipe and its folds. A fit has no folds.
+pub(crate) fn retrains_run(archive: bool, input: &Value) -> bool {
+    !archive
+        && (input["mode"] != "transfer"
+            || input["model"]["schema"] == "nirs4all.native-multimodal.v1")
+}
+
 /// The program and a page take the same fields for a model.
 pub(crate) fn model_fields(command: &str, input: &Value) -> Result<(), String> {
     let allowed: &[&str] = match command {
@@ -168,9 +186,7 @@ pub fn predict_request(
                 #[cfg(target_arch = "wasm32")]
                 return Err("a page does not run native-multimodal-predict".into());
             }
-            if model.get("runs").is_some() {
-                input["model"] = crate::read_run::final_model(model, None)?;
-            }
+            crate::read_run::select_run(&mut input["model"])?;
             crate::pipeline_workflow::predict(&input, library, run_id)
         }
         _ => Err("give the model as an archive or in the request, and not both".into()),
@@ -225,7 +241,9 @@ fn answer_rows(
         (false, true) => matrix_dataset(container, rows)?,
         _ => {
             let text = "give `dataset`, with or without a `partition`, or `x` with `sample_ids` and `metadata`";
-            return Err(refused(text));
+            return Err(NativeActionError::Record(
+                crate::pipeline_workflow::invalid_rows(rows, text),
+            ));
         }
     };
     let record = serde_json::to_vec(&record).map_err(FacetRefusal::from)?;

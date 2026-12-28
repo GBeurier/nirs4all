@@ -10,7 +10,18 @@ from typing import Any
 from uuid import uuid4
 
 from . import _states
-from ._native_pipeline import NativePipeline, _cells, _hosts, _library, _record, _unpickled, _warned
+from ._native_multimodal import NativeMultimodal
+from ._native_pipeline import (
+    NativePipeline,
+    _cells,
+    _hosts,
+    _invoke,
+    _library,
+    _record,
+    _rows,
+    _unpickled,
+    _warned,
+)
 from ._step_rows import StepRows, step_rows
 
 
@@ -37,7 +48,7 @@ class FittedModel:
         """The answer of `NativePipeline.predict`, for a matrix, for the rows of `dataset` or for one `partition` of them."""
         from ._native import predict_model_json
 
-        rows = self._rows(x, dataset, sample_ids, metadata)
+        rows = _rows(_cells(x), dataset, sample_ids, metadata)
         return self._ask(predict_model_json, rows if partition is None else rows | {"partition": partition})
 
     def transform(
@@ -46,7 +57,7 @@ class FittedModel:
         """See `NativePipeline.transform`."""
         from ._native import transform_model_json
 
-        return step_rows(self._ask(transform_model_json, self._rows(x, dataset, sample_ids, metadata) | {"step": step}))
+        return step_rows(self._ask(transform_model_json, _rows(_cells(x), dataset, sample_ids, metadata) | {"step": step}))
 
     @property
     def steps(self) -> list[dict[str, Any]]:
@@ -61,19 +72,6 @@ class FittedModel:
 
         return _unpickled(host_step_state(self._archive, node))
 
-    @staticmethod
-    def _rows(x: Any, dataset: Any, sample_ids: Any, metadata: Mapping[str, Any] | None) -> dict[str, Any]:
-        if (x is None) == (dataset is None):
-            raise ValueError("Provide either x or dataset")
-        if dataset is not None:
-            return {"dataset": _record(dataset)}
-        rows = {"x": _cells(x)}
-        if sample_ids is not None:
-            rows["sample_ids"] = [str(name) for name in sample_ids]
-        if metadata is not None:
-            rows["metadata"] = {name: list(cells) for name, cells in metadata.items()}
-        return rows
-
     def _ask(self, ask: Callable[..., str], rows: dict[str, Any]) -> dict[str, Any]:
         library = _library(self._methods_library_path)
         return _warned(json.loads(ask(self._archive, json.dumps(rows), library, f"run:predict:{uuid4().hex}", self._hosts)))
@@ -83,14 +81,14 @@ class FittedModel:
         return retrain_model(self, data, random_state=random_state)
 
 
-def load_model(path: str | Path, *, methods_library_path: str | Path | None = None, host: Any = None) -> NativePipeline | FittedModel:
-    """Read the ``.n4a`` file of a run or of one fit."""
-    from ._native import model_file
-
-    kind = model_file(str(path))
-    if kind == "run":
-        return NativePipeline.load(path, methods_library_path=methods_library_path, host=host)
-    return FittedModel(Path(path).read_bytes(), methods_library_path, host)
+def load_model(path: str | Path, *, methods_library_path: str | Path | None = None, host: Any = None) -> NativePipeline | NativeMultimodal | FittedModel:
+    """Open a run, a multimodal model or a single fit by its content."""
+    record = _invoke(None, "load_model", None, archive=Path(path).resolve())
+    if record.get("kind") == "fit":
+        return FittedModel(Path(path).read_bytes(), methods_library_path, host)
+    if "target_models" in record:
+        return NativeMultimodal(record, methods_library_path=methods_library_path)
+    return NativePipeline(record, methods_library_path=methods_library_path, host=host)
 
 
 def retrain_model(

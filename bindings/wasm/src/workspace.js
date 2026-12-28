@@ -9,7 +9,7 @@ import { recipeText } from './recipe.js';
 export async function workspace(path, operation, fields) {
   needsNode('a workspace');
   const { read_only = false, ...given } = fields ?? {}, root = {}, members = { name: optional(operation) };
-  if (typeof path !== 'string' && ['remove_run', 'import_host_experiment'].includes(operation)) given.workspace_id ??= path.workspace_id;
+  Object.assign(root, pins(path));
   for (const [name, value] of Object.entries(given)) {
     const into = ['expected_revision', 'expected_workspace_id', 'at_revision'].includes(name) ? root : members;
     into[name] = ['destination', 'source', 'artifact', 'archive'].includes(name) ? optional(await fullPath(value))
@@ -17,7 +17,9 @@ export async function workspace(path, operation, fields) {
   }
   const { text } = await ask('workspace', { schema: '"nirs4all.native-workspace.v1"', read_only: String(Boolean(read_only)), operation: object(members), ...root },
     { flags: { workspace: await fullPath(typeof path === 'string' ? path : path.path), methods_library: process.env.N4M_LIBRARY_PATH || process.env.N4M_LIB_PATH } });
-  return answered(exactJson(tokens(text).result ?? null));
+  const answer = tokens(text);
+  if (typeof path !== 'string' && given.at_revision === undefined) path.revision = answered(exactJson(answer.revision));
+  return answered(exactJson(answer.result ?? null));
 }
 
 /** A new workspace in the folder `path`, with a name for the project. */
@@ -66,16 +68,22 @@ export async function open_experiment(path) {
   return Object.assign(await call('open_experiment', undefined, { flags: { input: folder } }), { kind: 'experiment', path: folder, model: existsSync(file) ? file : undefined });
 }
 
+function pins(space) {
+  if (typeof space !== 'string') return { expected_workspace_id: optional(space.workspace_id), opened_revision: optional(space.revision) };
+}
+
 /** Keep an answer of Core in a workspace, with the profile that every language reads. Gives the name of the record. */
 export async function saveRecord(space, profile, value, { name = '', id, metadata = {} } = {}) {
   needsNode('a workspace');
   const flags = { workspace: await fullPath(space.path ?? space) };
-  const input = { record_id: optional(id), name: JSON.stringify(name), metadata: exactJson(metadata, true), result: textOf(value) };
-  return (await call(profile === 'conformal' ? 'save_workspace_calibrated_result' : 'save_workspace_robustness_report', input, { flags })).record_id;
+  const input = { workspace: space.path && object(pins(space)), record_id: optional(id), name: JSON.stringify(name), metadata: exactJson(metadata, true), result: textOf(value) };
+  const saved = await call(profile === 'conformal' ? 'save_workspace_calibrated_result' : 'save_workspace_robustness_report', input, { flags });
+  if (space.path) space.revision = saved.revision;
+  return saved.record_id;
 }
 
 export async function loadRecord(space, profile, record_id) {
   needsNode('a workspace');
   const flags = { workspace: await fullPath(space.path ?? space), record_id };
-  return call(profile === 'conformal' ? 'load_workspace_calibrated_result' : 'load_workspace_robustness_report', undefined, { flags });
+  return call(profile === 'conformal' ? 'load_workspace_calibrated_result' : 'load_workspace_robustness_report', pins(space), { flags });
 }

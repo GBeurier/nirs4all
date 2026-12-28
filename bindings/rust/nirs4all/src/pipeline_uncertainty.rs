@@ -80,7 +80,8 @@ pub(crate) enum Model<'a> {
 }
 
 impl<'a> Model<'a> {
-    pub(crate) fn run(model: Value, library: &Path, run_id: &str) -> Result<Self, String> {
+    pub(crate) fn run(mut model: Value, library: &Path, run_id: &str) -> Result<Self, String> {
+        crate::read_run::select_run(&mut model)?;
         let run = FittedPipeline::open(&model, library, run_id)?;
         Ok(Self::Run(model, Box::new(run)))
     }

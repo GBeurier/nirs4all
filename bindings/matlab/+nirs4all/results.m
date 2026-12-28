@@ -7,7 +7,7 @@ function rows = results(object, what, varargin)
 %     'best'      final, the model that cross-validation chose, and cv, the best one in cross-validation
 %     'query'     the rows that have each value of filters, as struct('partition', 'test')
 %     'report'    one row for each model. With the option naming, 'ml', the scores have the names of machine learning
-%     'models'    for each model name, its row in cross-validation and the one of its final model
+%     'models'    for each model name in a run, its row in cross-validation and the one of its final model
 %     'classes'   the classes of the final model, in the order of its probabilities
 %     'notes'     the warnings, and in notices what Core set for you
 %     'validate'  the scores that are no numbers
@@ -50,7 +50,8 @@ end
 
 % The results of every finished run of a workspace.
 function text = stored(workspace)
-[~, text] = nirs4all.internal.call('workspace-results', struct('workspace', workspace.path));
+[~, answer] = nirs4all.workspace(workspace, 'query', 'read_only', true);
+text = nirs4all.internal.member(answer, 'result');
 end
 
 % The arrays of a row, by samples and targets or classes. A row without a target has NaN.

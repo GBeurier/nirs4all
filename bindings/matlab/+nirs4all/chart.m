@@ -9,9 +9,10 @@ for i = 1:2:numel(varargin)
     if isfield(o, varargin{i}), o.(varargin{i}) = varargin{i + 1}; else, rest.(varargin{i}) = varargin{i + 1}; end
 end
 if ischar(name)
-    if ~isempty(o.dataset) && nirs4all.internal.isPath(o.dataset) && exist(o.dataset, 'file') ~= 2, rest.dataset = o.dataset; o.dataset = []; end
+    if nirs4all.internal.isPath(o.dataset), data = jsonencode(o.dataset);
+    else, data = nirs4all.internal.optional(o.dataset, @nirs4all.internal.datasetText); end
     shown = ''; if ~isempty(o.result), if ~isstruct(o.result), o.result = nirs4all.internal.asModel(o.result); end, shown = nirs4all.native_json(o.result); end
-    request = nirs4all.internal.object('chart', jsonencode(name), 'options', nirs4all.internal.recipeText(nirs4all.internal.pairs(rest)), 'result', shown, 'dataset', nirs4all.internal.optional(o.dataset, @nirs4all.internal.datasetText));
+    request = nirs4all.internal.object('chart', jsonencode(name), 'options', nirs4all.internal.recipeText(rest), 'result', shown, 'dataset', data);
 else
     request = nirs4all.internal.untouched(name);
     if isfield(rest, 'renderer')

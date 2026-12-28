@@ -130,7 +130,17 @@ fn execute(
         "" => json!({}),
         _ => serde_json::from_str(request).map_err(text)?,
     };
-    if command == "retrain" && archive.is_none() && input["mode"] != "transfer" {
+    if command == "export" {
+        read_run::select_run(&mut input)?;
+    } else if matches!(
+        command,
+        "transform" | "retrain" | "explain" | "trained_on" | "training_columns"
+    ) {
+        if let Some(model) = input.get_mut("model") {
+            read_run::select_run(model)?;
+        }
+    }
+    if command == "retrain" && crate::n4a_owner_native::retrains_run(archive.is_some(), &input) {
         return Ok((retrain(input, library, run)?.to_string(), None));
     }
     crate::n4a_owner_native::model_fields(command, &input)?;
@@ -143,7 +153,7 @@ fn execute(
             read_run::final_model(&input["model"], row)?
         }
         "load_model" => match archive {
-            Some(archive) => recipe_record(&archive).map_err(text)?,
+            Some(archive) => ModelFile::load(&archive, "This file").map_err(text)?,
             None => {
                 validate_pipeline(&input).map_err(text)?;
                 input

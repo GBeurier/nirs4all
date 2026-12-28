@@ -10,7 +10,10 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ._workspace import Workspace
 
 
 @dataclass(frozen=True)
@@ -46,23 +49,16 @@ class Experiment:
 
     def compare(self, *, variant_id: str | None = None, partition: str | None = None) -> list[dict[str, Any]]:
         """Expose each native score report with its own fold and partition."""
-        return self._owner.compare(variant_id, partition)
+        return self._owner.projection("scores", self._arrays, variant_id, partition, None)
 
     def predictions(self, *, variant_id: str | None = None, partition: str | None = None, fold_id: str | None = None) -> list[dict[str, Any]]:
         """Extract native prediction rows, including sample identity and shape."""
-        return self._owner.predictions(self._arrays, variant_id, partition, fold_id)
+        return self._owner.projection("predictions", self._arrays, variant_id, partition, fold_id)
 
     def export(self, destination: str | Path, *, kind: str = "predictions", variant_id: str | None = None,
                partition: str | None = None, fold_id: str | None = None) -> Path:
         """Export a queried native JSON projection without changing its scores."""
-        if kind == "predictions":
-            payload = self.predictions(variant_id=variant_id, partition=partition, fold_id=fold_id)
-        elif kind == "scores":
-            if fold_id is not None:
-                raise ValueError("score export filters use variant_id and partition")
-            payload = self.compare(variant_id=variant_id, partition=partition)
-        else:
-            raise ValueError("kind must be 'predictions' or 'scores'")
+        payload = self._owner.projection(kind, self._arrays, variant_id, partition, fold_id)
         target = Path(destination)
         with target.open("x", encoding="utf-8") as output:
             json.dump(payload, output, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
@@ -93,7 +89,7 @@ def open_experiment(path: str | Path) -> Experiment:
 
 
 def open_workspace_experiment(
-    path: str | Path,
+    path: str | Path | Workspace,
     run_id: str,
     *,
     expected_revision: int | None = None,
@@ -122,5 +118,6 @@ def open_workspace_experiment(
         fields["expected_workspace_id"] = expected_workspace_id
     receipt = native_workspace(path, "query", run_id=run_id, read_only=True, cli=cli, **fields)
     view = receipt["result"]
+    path = getattr(path, "path", path)
     owner = _native.Experiment.from_workspace(path, run_id, view)
     return Experiment(Path(path), owner, view, receipt["workspace_id"], receipt["revision"], arrays)

@@ -298,10 +298,27 @@ if strcmp(plan.route, 'native-conformal')
     end
     fit = object(fit{:}); return
 end
+if asks(plan, 'stale')
+    opened = nirs4all.create_workspace(fullfile(work, 'octave.workspace'));
+    nirs4all.workspace(opened.path, 'save_recipe', 'recipe_id', 'a', 'pipeline', recipe);
+    nirs4all.workspace(opened, 'remove_recipe', 'recipe_id', 'a');
+end
 if given(plan.recipe, 'datasets')
     items = repmat({nirs4all.dataset(data)}, 1, plan.recipe.datasets);
     options = option_pairs(member(recipe, 'run'));
-    fit = owner(nirs4all.run(member(recipe, 'pipeline'), items, 'save_artifacts', false, options{:})); return
+    runs = nirs4all.run(member(recipe, 'pipeline'), items, 'save_artifacts', false, options{:});
+    if asks(plan, 'models')
+        best = nirs4all.results(runs, 'best'); models = nirs4all.results(runs, 'models');
+        keys = cellfun(@(row) row.model_key, models, 'UniformOutput', false);
+        diagram = nirs4all.chart('pipeline_diagram', 'result', runs, 'dataset', plan.recipe.chart_dataset);
+        replay = object('keys', jsonencode(keys), 'test_missing', jsonencode(isempty(best.final.test_score)), ...
+                        'cv', jsonencode(best.cv.rank_score), 'diagram', owner(diagram));
+    end
+    if asks(plan, 'winner')
+        saved = nirs4all.export(runs, fullfile(work, 'octave.winner.json'));
+        fit = object('runs', ['[' owner(nirs4all.load_model(saved)) ']']);
+    else, fit = owner(runs); end
+    return
 end
 if strcmp(plan.route, 'native-multimodal')
     model = nirs4all.run_multimodal(data, member(recipe, 'pipeline'), jsondecode(member(recipe, 'source_policies'))); more = {};
@@ -318,6 +335,17 @@ else
     error('unknown route %s', plan.route);
 end
 fit = owner(model);
+if asks(plan, 'second_names'), nirs4all.transform(model, data, '', 'sample_ids', {'extra'}); end
+if asks(plan, 'replacement'), nirs4all.retrain(model, data, 'new_model', plan.recipe.dsl(1)); end
+if asks(plan, 'experiment')
+    saved = nirs4all.save_experiment(model, fullfile(work, 'octave.experiment'));
+    model = nirs4all.load_model(saved.path);
+end
+if asks(plan, 'renamed')
+    path = fullfile(work, 'octave.model.json');
+    movefile(nirs4all.export(model, fullfile(work, 'octave.model.n4a')), path);
+    model = nirs4all.load_model(path);
+end
 if asks(plan, 'extra_field')
     request = object('model', fit, 'dataset', data.record, 'extra', 'true');
     nirs4all.command('retrain', struct('methods_library', methods_library(), 'run_id', 'run:again'), request);

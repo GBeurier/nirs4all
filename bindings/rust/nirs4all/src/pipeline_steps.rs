@@ -174,6 +174,9 @@ fn table(rows: StepRows, order: &[String]) -> Value {
 
 /// The graph and the signed metadata of the record of a run.
 fn stored(model: &Value) -> Result<(GraphSpec, BTreeMap<String, Value>), String> {
+    if model["schema"] == "nirs4all.native-multimodal.v1" {
+        return Err("a multimodal model has no steps to show".into());
+    }
     let template = &model["package"]["template"];
     let read = |error: serde_json::Error| format!("`model` is the record of a run: {error}");
     let graph = GraphSpec::deserialize(&template["graph"]).map_err(read)?;

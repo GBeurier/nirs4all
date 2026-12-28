@@ -91,6 +91,10 @@ class ExperimentTest(unittest.TestCase):
         exported = json.loads(target.read_text())
         self.assertEqual(exported[0]["fold_id"], "fold:1")
         self.assertEqual(exported[0]["metrics"], {"rmse": 0.2})
+        with self.assertRaisesRegex(ValueError, "score export filters"):
+            saved.export(target, kind="scores", fold_id="fold:1")
+        with self.assertRaisesRegex(ValueError, "kind"):
+            saved.export(target, kind="folds")
         with self.assertRaises(FileExistsError):
             saved.export(target, kind="scores")
         with self.assertRaises(KeyError):

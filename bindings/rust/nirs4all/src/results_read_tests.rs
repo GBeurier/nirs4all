@@ -133,6 +133,19 @@ fn average_row(model: &str, score: Option<f64>) -> Value {
 }
 
 #[test]
+fn two_runs_with_the_same_two_models_keep_all_four_keys() {
+    let run = |id| {
+        json!({
+            "manifest": {"run_id": id, "run": {"metric":"rmse"}}, "score_set": {},
+            "predictions": [average_row("ridge",Some(0.5)), average_row("pls",Some(0.25))]
+        })
+    };
+    let models = ask(&json!([run("a"), run("b")]), json!({"name":"models"})).unwrap();
+    let keys = models.iter().map(|row| row["model_key"].as_str().unwrap());
+    assert_eq!(keys.collect::<BTreeSet<_>>().len(), 4);
+}
+
+#[test]
 fn a_model_without_a_score_has_no_rank_and_equal_scores_keep_their_order() {
     let models = [
         ("a", None),

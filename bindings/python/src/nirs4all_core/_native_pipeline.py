@@ -154,6 +154,18 @@ def _library(value: str | Path | None) -> str:
     return str(Path(value).resolve())
 
 
+def _rows(x: Any, dataset: Any, sample_ids: Any, metadata: Mapping[str, Sequence[str]] | None) -> dict[str, Any]:
+    """The fields of a prediction, including names given beside the data."""
+    if (x is None) == (dataset is None):
+        raise ValueError("Provide either x or dataset")
+    rows = {"x": x} if dataset is None else {"dataset": _record(dataset)}
+    if sample_ids is not None:
+        rows["sample_ids"] = [str(name) for name in sample_ids]
+    if metadata is not None:
+        rows["metadata"] = {name: list(cells) for name, cells in metadata.items()}
+    return rows
+
+
 def _cells(x: Any) -> Any:
     """The rows of a matrix for JSON, where null is a missing value."""
     if not hasattr(x, "tolist"):
@@ -249,7 +261,7 @@ class NativePipeline:
         `dataset` gives the rows with their sources, names and metadata. A model that reads
         several sources needs it. A matrix of NumPy crosses to the native library as it is.
         """
-        return self._ask_rows("predict", x, self._rows(x, dataset, sample_ids, metadata), methods_library_path, cli)
+        return self._ask_rows("predict", x, {"model": self._record, **_rows(x, dataset, sample_ids, metadata)}, methods_library_path, cli)
 
     def transform(
         self,
@@ -268,7 +280,7 @@ class NativePipeline:
         the models of a branch. ``step`` is the ``name`` or the ``node`` of one of `steps`: a name that several branches
         or sources have gives one table for each of them.
         """
-        record = self._rows(x, dataset, sample_ids, metadata) | ({} if step is None else {"step": step})
+        record = {"model": self._record, **_rows(x, dataset, sample_ids, metadata)} | ({} if step is None else {"step": step})
         return step_rows(self._ask_rows("transform", x, record, methods_library_path, cli))
 
     @property
@@ -316,22 +328,8 @@ class NativePipeline:
         ``group_ranges``, ``n_permutations``, ``n_coalitions``, ``lime_kernel_width``,
         ``lime_ridge``, ``random_state``, ``output`` and ``feature_names``.
         """
-        record = self._rows(_cells(x), dataset, sample_ids, metadata) | {"options": options}
+        record = {"model": self._record, **_rows(_cells(x), dataset, sample_ids, metadata), "options": options}
         return self._ask("explain", record, methods_library_path, cli)
-
-    def _rows(self, x: Any, dataset: Any, sample_ids: Any, metadata: Mapping[str, Sequence[str]] | None) -> dict[str, Any]:
-        if (x is None) == (dataset is None):
-            raise ValueError("Provide either x or dataset")
-        if dataset is not None:
-            if sample_ids is not None or metadata is not None:
-                raise ValueError("dataset holds the sample names and the metadata")
-            return {"model": self._record, "dataset": _record(dataset)}
-        record = {"model": self._record, "x": x}
-        if sample_ids is not None:
-            record["sample_ids"] = [str(name) for name in sample_ids]
-        if metadata is not None:
-            record["metadata"] = {name: list(metadata[name]) for name in metadata}
-        return record
 
     def _in_process(self, cli: str | Path | None) -> bool:
         """Whether the native library of this package answers, and not a command line."""
@@ -367,25 +365,8 @@ class NativePipeline:
         return bool(_invoke(self._cli, "trained_on", request)["trained_on"])
 
     def retrain(self, data: Any, **options: Any) -> NativePipeline:
-        config = self.config
-        # Keep the complete recipe of a base model and the rows of listed folds.
-        inner = (self._record.get("package") or {}).get("run_output_bindings")
-        dsl = "dsl" in (config.get("pipeline") or {})
-        return run_pipeline(
-            data,
-            config.get("pipeline"),
-            stack=config.get("stack"),
-            _retrain_of=self._record if inner or dsl else None,
-            **(
-                {
-                    "source_id": config["source_id"],
-                    "cli": self._cli,
-                    "methods_library_path": self._methods_library_path,
-                    "host": self._hosts,
-                }
-                | options
-            ),
-        )
+        defaults = {"cli": self._cli, "methods_library_path": self._methods_library_path, "host": self._hosts}
+        return run_pipeline(data, _retrain_of=self._record, **(defaults | options))
 
     def export(self, path: str | Path) -> Path:
         """Write the model as a ``.n4a`` file, or as its JSON package in a ``.json`` file.
@@ -413,15 +394,10 @@ class NativePipeline:
 
         Loading runs no code of a host. A prediction loads its pickles, which run code.
         """
-        if isinstance(value, (str, Path)) and Path(value).suffix == ".n4a":
-            record = _invoke(cli, "load_model", None, archive=Path(value).resolve())
-            return cls(record, cli, methods_library_path, host)
-        record = (
-            dict(value)
-            if isinstance(value, Mapping)
-            else json.loads(Path(value).read_text(encoding="utf-8"))
-        )
-        return cls(_invoke(cli, "load_model", record), cli, methods_library_path, host)
+        record = _invoke(cli, "load_model", dict(value)) if isinstance(value, Mapping) else _invoke(cli, "load_model", None, archive=Path(value).resolve())
+        if "config" not in record or "target_models" in record:
+            raise ValueError("NativePipeline.load reads a run. Use load_model for other models.")
+        return cls(record, cli, methods_library_path, host)
 
 
 class PipelineRuns(list[NativePipeline]):
@@ -615,12 +591,14 @@ def run_pipeline(
 
     ``random_state`` is the seed of the run, in place of the one of the recipe.
     """
-    if (pipeline is None) == (stack is None):
+    if _retrain_of is None and (pipeline is None) == (stack is None):
         raise ValueError("Provide exactly one pipeline or stack recipe")
     library = _library(methods_library_path)
     hosts = _hosts(host)
     request: dict[str, Any] = {"dataset": _record(data), **_run_options(n_jobs, checkpoint, workspace)}
-    if stack is not None:
+    if _retrain_of is not None:
+        request["retrain_of"] = _retrain_of
+    elif stack is not None:
         request["stack"] = dict(stack)
     else:
         request["pipeline"] = _recipe(pipeline, hosts)
@@ -641,8 +619,6 @@ def run_pipeline(
     request |= {name: _record(rows) for name, rows in more.items() if rows is not None}
     if random_state is not None:
         request["random_state"] = random_state
-    if _retrain_of is not None:
-        request["retrain_of"] = _retrain_of
     if hosts or progress is not None or trials is not None:
         from ._native import run_pipeline_json
 

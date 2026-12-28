@@ -45,7 +45,10 @@ test('a run stays in its workspace, and another folder can have it', { skip }, a
 test('a workspace keeps calibrations and reports', { skip }, async () => {
   const kept = await n4a.create_workspace(join(place, 'records'), 'records');
   const calibration = await n4a.calibrate(run, unseen, { coverages: [0.5, 0.8] });
+  const stale = await n4a.open_workspace(kept.path);
   const id = await n4a.save_workspace_calibrated_result(kept, calibration, { name: 'first', metadata: { site: 'north' } });
+  await assert.rejects(n4a.load_workspace_calibrated_result(stale, id), /revision/);
+  await assert.rejects(n4a.save_workspace_calibrated_result(stale, calibration), /revision/);
   assert.deepEqual(await n4a.load_workspace_calibrated_result(kept, id), calibration);
   const report = await n4a.robustness(run, unseen, { kind: 'spectral_offset', severity: 1 });
   assert.equal(await n4a.save_workspace_robustness_report(kept, report, { robustness_id: 'offset' }), 'offset');

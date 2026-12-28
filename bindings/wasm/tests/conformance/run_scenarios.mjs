@@ -190,9 +190,25 @@ async function observe(plan, recipe, work) {
   }
   if (route === 'native-conformal') return conformal(plan, recipe, work, asks);
   const operands = plan.operands && json(plan.operands), folder = join(work, `${host}.workspace`);
+  if (asks('stale')) {
+    const opened = await n4a.create_workspace(folder);
+    await n4a.workspace(folder, 'save_recipe', { recipe_id: 'a', pipeline: recipe });
+    await n4a.workspace(opened, 'remove_recipe', { recipe_id: 'a' });
+  }
   if (plan.recipe?.datasets) {
     const items = Array(plan.recipe.datasets).fill(await n4a.dataset(read(plan.data)));
-    return { fit: owner(await n4a.run(recipe.pipeline, items, { save_artifacts: false, ...plan.recipe.run })) };
+    const runs = await n4a.run(recipe.pipeline, items, { save_artifacts: false, ...plan.recipe.run });
+    if (asks('models')) {
+      const best = await n4a.results(runs, 'best'), models = await n4a.results(runs, 'models');
+      const diagram = await n4a.chart('pipeline_diagram', { result: runs, dataset: recipe.chart_dataset });
+      return { fit: owner(runs), replay: { keys: models.map(row => row.model_key), test_missing: best.final.test_score == null,
+        cv: best.cv.rank_score, diagram } };
+    }
+    if (asks('winner')) {
+      const saved = host === 'browser' ? await n4a.model(runs) : await n4a.load_model(await n4a.export(runs, join(work, 'node.winner.json')));
+      return { fit: { runs: [owner(saved)] } };
+    }
+    return { fit: owner(runs) };
   }
   let model, data;
   if (route === 'native-multimodal') model = await n4a.run_multimodal(read(plan.data), recipe.pipeline, recipe.source_policies);
@@ -201,6 +217,14 @@ async function observe(plan, recipe, work) {
     model = await n4a.run(plan.recipe_file ?? recipe, data, host === 'browser' && !asks('workspace') ? {} : { save_charts: false, ...asks('workspace') ? { workspace_path: folder } : { save_artifacts: false } });
   } else throw new Error(`unknown route ${route}`);
   const answer = { fit: owner(model), ...plan.dataset_files && { dataset: exact(data.record) } };
+  if (asks('second_names')) await n4a.transform(model, data, undefined, { sample_ids: ['extra'] });
+  if (asks('replacement')) await n4a.retrain(model, data, { new_model: recipe.dsl[0] });
+  if (asks('experiment')) model = await n4a.load_model((await n4a.save_experiment(model, join(work, host + '.experiment'))).path);
+  if (asks('renamed')) {
+    const bytes = await n4a.export(model), file = join(work, host + '.model.json');
+    writeFileSync(file, bytes);
+    model = await n4a.load_model(host === 'browser' ? bytes : file);
+  }
   if (asks('extra_field')) await n4a.command('retrain', {}, { model: owner(model), dataset: exact(data.record), extra: true });
   if (asks('changed_model')) {
     const saved = await n4a.save_experiment(model, join(work, `${host}.experiment`));

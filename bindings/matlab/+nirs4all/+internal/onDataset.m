@@ -14,7 +14,7 @@ else
     model = nirs4all.internal.asModel(model); known = model.native_json;
     if strcmp(model.kind, 'fit')
         [flags.archive, cleanup] = nirs4all.internal.temporary(model.archive); %#ok<ASGLU>
-    elseif ~strcmp(model.kind, 'run')
+    elseif ~any(strcmp(model.kind, {'run', 'runs'}))
         error('nirs4all:Argument', 'This needs the model of a run');
     end
 end

@@ -566,13 +566,8 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         return datasets::execute(command, values);
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if models::options(command).is_some()
-        || (command == "retrain" && values.contains_key("destination"))
-    {
+    if models::options(command).is_some() {
         return models::execute(command, values);
-    }
-    if command == "retrain" && values.contains_key("archive") {
-        return Err("give --destination for the retrained archive".into());
     }
     if command == "restore_runtimes" {
         #[cfg(not(unix))]
@@ -891,12 +886,29 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     ) {
         use crate::pipeline_workflow::{dsl_cut_target, dsl_sources};
         let input = read_json_transport(Path::new(required(values, "input")?))?;
-        let input = serde_json::from_str(&input)?;
+        let mut input: Value = serde_json::from_str(&input)?;
         let result = match command {
             "prediction-names" => nirs4all_io_crate::core::dataset_rows::prediction_names(&input)?,
             "explanation-summary" => crate::pipeline_workflow::explanation_summary(&input)?,
             "scoring_targets" => dsl_cut_target::scoring_targets(&input)?,
-            _ => dsl_sources::training_columns(&input)?,
+            _ => {
+                if let Some(path) = input["trained"].as_str() {
+                    if let Some(model) = models::load(Path::new(path), true)? {
+                        input["model"] = model;
+                    } else {
+                        let (mut item, warnings) =
+                            crate::dataset_read::read_dataset(json!({"input":path}))?;
+                        for warning in warnings {
+                            eprintln!("{warning}");
+                        }
+                        input["trained"] = item["dataset"].take();
+                    }
+                }
+                if let Some(model) = input.get_mut("model") {
+                    crate::read_run::select_run(model)?;
+                }
+                dsl_sources::training_columns(&input)?
+            }
         };
         return emit_json(values, &result);
     }
@@ -969,9 +981,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         if values.contains_key("input") {
             return Err("load_model reads --input or --archive, not both".into());
         }
-        let budget = N4aMemoryBudget::host_allocator();
-        let archive = crate::n4a_file::open_n4a_file(Path::new(path), budget)?;
-        return emit_json(values, &crate::n4a_owner_native::recipe_record(&archive)?);
+        return emit_json(values, &models::load(Path::new(path), false)?.unwrap());
     }
     if matches!(
         command,
@@ -986,8 +996,18 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             | "run_multimodal"
     ) || command.starts_with("native-multimodal-")
     {
-        let record: Value =
+        let mut record: Value =
             serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
+        if matches!(command, "export" | "save_experiment") {
+            crate::read_run::select_run(&mut record)?;
+        } else if let Some(model) = record.get_mut("model") {
+            crate::read_run::select_run(model)?;
+        }
+        if command == "retrain"
+            && !crate::n4a_owner_native::retrains_run(values.contains_key("archive"), &record)
+        {
+            return models::fit(values, record);
+        }
         let result = match command {
             "retrain" | "native-multimodal-retrain" => crate::pipeline_workflow::retrain(
                 record,
@@ -1034,23 +1054,19 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                 let saved = crate::results::save_run(&record, destination)?;
                 json!({"path": saved.path, "run_id": saved.run_id})
             }
-            "export" if !is_json(Path::new(required(values, "destination")?)) => {
+            "export"
+                if record["schema"] != "nirs4all.native-multimodal.v1"
+                    && !is_json(Path::new(required(values, "destination")?)) =>
+            {
                 let path = model_file(Path::new(required(values, "destination")?))?;
                 let budget = N4aMemoryBudget::host_allocator();
                 let archive = crate::n4a_owner_native::recipe_archive(&record, budget)?;
                 crate::results::publish_archive(&archive, &path)?;
                 json!({"path": path, "archive_sha256": archive.receipt().container_sha256})
             }
-            "load_model" => {
-                crate::pipeline_workflow::validate_pipeline(&record)?;
-                record
-            }
+            "load_model" => models::record(record)?,
             "export" | "native-multimodal-export" => {
-                if command == "export" {
-                    crate::pipeline_workflow::validate_pipeline(&record)?;
-                } else {
-                    crate::multimodal_workflow::validate_multimodal(&record)?;
-                }
+                let record = models::record(record)?;
                 let path = Path::new(required(values, "destination")?);
                 let parent = path
                     .parent()

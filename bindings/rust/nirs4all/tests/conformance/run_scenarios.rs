@@ -163,6 +163,17 @@ impl Scenario<'_> {
     }
 
     fn native(&self, recipe: &str) -> Result<Observed> {
+        if self.runs("stale") {
+            let root = self.file("workspace");
+            let opened = nirs4all::create_workspace(&root, "shared")?;
+            let save = json!({"name":"save_recipe","recipe_id":"a","pipeline":self.recipe()?});
+            ask_workspace(&root, &save)?;
+            let request = json!({"schema":"nirs4all.native-workspace.v1",
+                "opened_revision":opened["revision"],"expected_workspace_id":opened["workspace_id"],
+                "operation":{"name":"remove_recipe","recipe_id":"a"}});
+            nirs4all::native_workspace::execute(&root, &request.to_string(), None)?;
+            return Ok([Value::Null, Value::Null, Value::Null]);
+        }
         let mut request = json!({"dataset": self.dataset()?, (recipe): self.recipe()?});
         if !self.plan["operands"].is_null() {
             request["operands"] = self.input("operands")?;
@@ -175,6 +186,27 @@ impl Scenario<'_> {
             batch["pipeline"] = request[recipe]["pipeline"].take();
             batch["datasets"] = vec![json!({"dataset": request["dataset"]}); count as usize].into();
             let fit = run(&batch, "", self.library, RUN)?;
+            if self.runs("models") {
+                let read = |name| nirs4all::read_run::read_run(&fit, &json!({"name":name}));
+                let best = read("best")?[0].take();
+                let keys: Vec<_> = read("models")?
+                    .into_iter()
+                    .map(|mut row| row["model_key"].take())
+                    .collect();
+                let diagram = command(
+                    "chart",
+                    &json!({"chart":"pipeline_diagram","result":fit,"dataset":self.plan["recipe"]["chart_dataset"]}),
+                    &json!({}),
+                )?;
+                let summary = json!({"keys":keys,"test_missing":best["final"]["test_score"].is_null(),
+                    "cv":best["cv"]["rank_score"],"diagram":diagram});
+                return Ok([fit, summary, Value::Null]);
+            }
+            if self.runs("winner") {
+                let file = self.file("winner.json");
+                command("export", &fit, &json!({"destination":file}))?;
+                return Ok([json!({"runs":[read(&file)?]}), Value::Null, Value::Null]);
+            }
             return Ok([fit, Value::Null, Value::Null]);
         }
         let shared = self.runs("workspace");
@@ -183,6 +215,36 @@ impl Scenario<'_> {
             request["workspace"] = json!(own);
         }
         let fit = run(&request, "", self.library, RUN)?;
+        let flags = json!({"methods-library":self.library, "run-id":RUN});
+        if self.runs("second_names") {
+            command(
+                "transform",
+                &json!({"model":fit, "dataset":request["dataset"], "sample_ids":["extra"]}),
+                &flags,
+            )?;
+        }
+        if self.runs("replacement") {
+            command(
+                "retrain",
+                &json!({"model":fit,"dataset":request["dataset"],"new_model":request[recipe]["dsl"][0]}),
+                &flags,
+            )?;
+        }
+        if self.runs("renamed") || self.runs("experiment") {
+            let path = if self.runs("experiment") {
+                let folder = self.file("experiment");
+                nirs4all::results::save_run(&fit, &folder)?;
+                folder
+            } else {
+                let path = self.file("model.n4a");
+                command("export", &fit, &json!({"destination":path}))?;
+                let renamed = self.file("model.json");
+                std::fs::rename(path, &renamed)?;
+                renamed
+            };
+            let loaded = command("load_model", &Value::Null, &json!({"archive":path}))?;
+            return self.replay(loaded, "pipeline", self.input("query")?, predict);
+        }
         if self.runs("extra_field") {
             let input = json!({"model": fit, "dataset": request["dataset"], "extra": true});
             command(

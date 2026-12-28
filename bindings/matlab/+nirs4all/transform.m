@@ -7,12 +7,9 @@ function tables = transform(model, data, step, varargin)
 %   the wavelengths of its columns.
 if nargin < 3, step = ''; end
 o = nirs4all.internal.options(struct('sample_ids', {{}}), varargin); model = nirs4all.internal.asModel(model);
-if strcmp(model.kind, 'multimodal'), error('nirs4all:Argument', 'A model of nirs4all.run_multimodal does not give its steps'); end
-if ~isempty(o.sample_ids), data = struct('X', data, 'sample_ids', {o.sample_ids}); end
-rows = nirs4all.internal.newRows(data); flags = nirs4all.internal.ask('predict');
-if strcmp(model.kind, 'fit'), [flags.archive, cleanup] = nirs4all.internal.temporary(model.archive); %#ok<ASGLU>
-else, rows = [{'model', model.native_json} rows]; end
-answer = nirs4all.internal.warn(nirs4all.internal.call('transform', flags, nirs4all.internal.object(rows{:}, 'step', nirs4all.internal.optional(step, @jsonencode))));
+rows = nirs4all.internal.newRows(data, o.sample_ids); flags = nirs4all.internal.ask('transform');
+if ~isempty(model.archive), [flags.archive, cleanup] = nirs4all.internal.temporary(model.archive); end %#ok<ASGLU>
+answer = nirs4all.internal.warn(nirs4all.internal.call('transform', flags, nirs4all.internal.object('model', model.native_json, rows{:}, 'step', nirs4all.internal.optional(step, @jsonencode))));
 tables = nirs4all.internal.cells(answer.tables);
 for k = 1:numel(tables)
     tables{k}.sample_ids = nirs4all.internal.cells(tables{k}.sample_ids).'; tables{k}.sources = nirs4all.internal.cells(tables{k}.sources);
