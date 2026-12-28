@@ -152,9 +152,17 @@ size(explained.attributions)
 | see the rows after the fitted steps, or the columns of another instrument | `transform`, `training_columns` |
 | cut new measured values into the classes of the training, for a score | `scoring_targets` |
 | keep runs, experiments, intervals and reports | `create_workspace`, `open_workspace`, `workspace`, `save_experiment`, `open_experiment`, `import_workspace` |
+| compare preprocessings | `nirs4all.compare_preprocessings(raw, preprocessed, 'neighbors', 5)` |
 | draw a chart | `chart(name, 'result', result, 'file', 'chart.svg')` |
 | train on sources that some samples do not have | `run_multimodal` |
 | call any command of Core | `command(name, options, record)`; `disp(nirs4all.command('help'))` lists them |
+
+In `compare_preprocessings`, `raw` holds one matrix per dataset name and `preprocessed` holds one such
+collection per preprocessing name. Keep the samples in the same order. Both `components` and `neighbors`
+default to 10. Each dataset needs more than twice as many rows as neighbours. The `summary` ranks
+the mean fraction of the raw distance removed. Choose `centroid_improvement` (default) or
+`spread_improvement` as `metric`. A zero raw distance has no ratio. Pass the answer to `chart`
+as `result` for `preprocessing_planes`, `preprocessing_measures` or `dataset_distances`.
 
 In Octave a chart step or `nirs4all.chart` takes a `renderer` such as `@my_draw` or `octave:my_draw`, a function of one description returning SVG text, a figure handle or a struct with `format` and `content`.
 

@@ -26,7 +26,7 @@ export function library(needed = true) {
 
 const RUNS = new Set(['run', 'predict', 'retrain', 'transform', 'explain',
    'calibrate', 'robustness', 'run_multimodal', 'native-multimodal-predict', 'native-multimodal-retrain']);
-const NUMERIC = new Set([...RUNS, 'dataset-signal', 'diagnostics', 'pipeline_columns', 'change_spectra', 'robustness_report', 'chart', 'portable-pipeline-run', 'numerical-procedure-run', 'procedure-charts-run']);
+const NUMERIC = new Set([...RUNS, 'dataset-signal', 'diagnostics', 'pipeline_columns', 'change_spectra', 'robustness_report', 'compare_preprocessings', 'chart', 'portable-pipeline-run', 'numerical-procedure-run', 'procedure-charts-run']);
 
 /** Ask Core. `request` is a JSON text, or the JSON texts of its members. `archive` is the path or the bytes of
  * a `.n4a` file, `makes` asks for the bytes of the file that the command writes, and `output` is a

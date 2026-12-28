@@ -108,6 +108,11 @@ fn execute(
             None,
         ));
     }
+    if command == "compare_preprocessings" {
+        let comparison =
+            charts::compare_preprocessings(&serde_json::from_str(request).map_err(text)?)?;
+        return Ok((serde_json::to_string(&comparison).map_err(text)?, None));
+    }
     if command == "chart" {
         let format = if source.is_empty() {
             "description"

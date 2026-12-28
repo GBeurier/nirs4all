@@ -194,10 +194,23 @@ for item = cells(r.steps)
         args.prediction = nirs4all.predict(run, args.prediction);
     end
     inputs = struct2cell(args).';
+    if strcmp(step.first, 'raw')
+        keys = fieldnames(args);
+        options = [keys(3:end) inputs(3:end).'].';
+        inputs = [inputs(1:2) options(:).'];
+    end
     if strcmp(step.first, 'data'), inputs = [{data} inputs]; end
     if strcmp(step.first, 'datasets'), inputs = [{{data}} inputs]; end
     value = feval(['nirs4all.' step.call], inputs{:});
     if ~isfield(step, 'answer'), data = value; continue; end
+    if isfield(step, 'fields') && isfield(value, 'native_json')
+        % Keep missing ratios and deviations as JSON null.
+        [texts, keys] = nirs4all.internal.parts(owner(value));
+        keep = ismember(keys, step.fields);
+        pairs = [keys(keep); texts(keep)];
+        answers = [answers {step.answer, object(pairs{:})}]; %#ok<AGROW>
+        continue
+    end
     if isfield(step, 'fields'), value = rmfield(value, setdiff(fieldnames(value), step.fields)); end
     if isfield(value, 'position'), value.position = value.position - 1; end
     if strcmp(step.result, 'Datasets')

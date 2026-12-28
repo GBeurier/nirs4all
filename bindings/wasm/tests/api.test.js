@@ -38,7 +38,7 @@ test('packed arguments and their defaults follow the Core table', () => {
   const audit = readFileSync(new URL('../src/audit.js', import.meta.url), 'utf8');
   const auditKeys = [...audit.match(/const AUDIT = \[([^\]]+)\]/)[1].matchAll(/'(\w+)'/g)].map(match => match[1]);
   assert.deepEqual(auditKeys.toSorted(), api.robustness_report.arguments.slice(3).map(arg => arg.split(':')[0]).sort());
-  for (const [name, first] of [['generate', 1], ['retrain', 2], ['calibrate', 2], ['calibrate_predictions', 3], ['robustness', 3]]) {
+  for (const [name, first] of [['generate', 1], ['compare_preprocessings', 2], ['retrain', 2], ['calibrate', 2], ['calibrate_predictions', 3], ['robustness', 3]]) {
     const source = sdk[name].toString();
     const arguments_ = api[name].arguments.slice(first);
     const keys = arguments_.map(arg => arg.split(':')[0]);
@@ -50,7 +50,7 @@ test('packed arguments and their defaults follow the Core table', () => {
     for (const arg of arguments_) {
       const [key, value] = arg.split(/:\w+=/);
       if (value === 'null') continue;
-      const defaults = ['generate', 'retrain'].includes(name) ? source : audit;
+      const defaults = ['generate', 'compare_preprocessings', 'retrain'].includes(name) ? source : audit;
       assert.ok(defaults.includes(key + ' = ' + value.replaceAll('"', "'")), name + '.' + key);
     }
   }

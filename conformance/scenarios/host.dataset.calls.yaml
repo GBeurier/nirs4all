@@ -15,7 +15,7 @@ origin:
   #     p[v] = Ridge(alpha=1).fit(X[t], y[t]).predict(X[v])
   # root_mean_squared_error(y[:6], p)
 route: dataset-calls
-operations: [dataset, run, predict, scoring_targets, generate_variants, generate]
+operations: [dataset, run, predict, scoring_targets, generate_variants, generate, compare_preprocessings]
 recipe:
   dataset:
     X: [[0, 0], [1, 1], [2, 4], [3, 2], [4, 2], [5, 4]]
@@ -30,6 +30,17 @@ recipe:
       args: {values: [7, 9]}
     - call: declare
       args: {settings: {task_type: regression, signal_type: absorbance}}
+    # Two rectangles offset by 4. Half the points coincide, the others are 4 apart. Then halve every coordinate or align the rectangles.
+    - call: compare_preprocessings
+      args:
+        raw: {A: [[-2, -1], [2, -1], [-2, 1], [2, 1]], B: [[2, -1], [6, -1], [2, 1], [6, 1]]}
+        preprocessed:
+          half: {B: [[1, -0.5], [3, -0.5], [1, 0.5], [3, 0.5]], A: [[-1, -0.5], [1, -0.5], [-1, 0.5], [1, 0.5]]}
+          aligned: {A: [[-2, -1], [2, -1], [-2, 1], [2, 1]], B: [[-2, -1], [2, -1], [-2, 1], [2, 1]]}
+        components: 2
+        neighbors: 1
+      fields: [summary]
+      answer: comparison
     - call: change_spectra
       args: {scenario: {kind: spectral_offset, severity: 0.5}}
       answer: shifted
@@ -106,8 +117,12 @@ recipe:
     - model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}
 expect:
   outcome: run
-  spectra: [shifted, spectra, requested]
+  spectra: [shifted, spectra, requested, comparison]
   answers:
+    comparison:
+      summary:
+        - {preprocessing: aligned, centroid_improv_mean: 1, centroid_improv_std: null, spread_improv_mean: 1, spread_improv_std: null, centroid_dist_pp: 0, spread_dist_pp: 0}
+        - {preprocessing: half, centroid_improv_mean: 0.5, centroid_improv_std: null, spread_improv_mean: 0.5, spread_improv_std: null, centroid_dist_pp: 2, spread_dist_pp: 1}
     shifted: [[0.5, 0.5], [1.5, 1.5], [2.5, 4.5], [3.5, 2.5], [4.5, 2.5], [5.5, 4.5], [6.5, 1.5], [7.5, 0.5]]
     grades: [null, low, high]
     bands: [10000, 8000]

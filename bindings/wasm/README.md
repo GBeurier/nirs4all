@@ -213,9 +213,17 @@ Only a model with a recipe can use `structural_refit`.
 | cut new measured values into the classes of the training, for a score | `scoring_targets` |
 | keep runs, experiments, intervals and reports | `create_workspace`, `open_workspace`, `workspace`, `save_experiment`, `open_experiment`, `import_workspace` |
 | put intervals in the `.n4a` file of a model | `calibrate(file, data, { archive: true })` answers the bytes of a new file, also in a page |
+| compare preprocessings | `await compare_preprocessings(raw, preprocessed, { neighbors: 5 })` |
 | draw a chart | `chart(name, { result, file: 'chart.svg' })` |
 | train on sources that some samples do not have | `run_multimodal` |
 | call any command of Core | `command(name, options, record)`; `await command('help')` lists them |
+
+In `compare_preprocessings`, `raw` holds one matrix per dataset name and `preprocessed` holds one such
+collection per preprocessing name. Keep the samples in the same order. Both `components` and `neighbors`
+default to 10. Each dataset needs more than twice as many rows as neighbours. The `summary` ranks
+the mean fraction of the raw distance removed. Choose `centroid_improvement` (default) or
+`spread_improvement` as `metric`. A zero raw distance has no ratio. Pass the answer to `chart`
+as `result` for `preprocessing_planes`, `preprocessing_measures` or `dataset_distances`.
 
 On Node.js a chart step or `chart()` takes `renderer: operator('./draw.js#bars')` or `renderer: 'javascript:./draw.js#bars'`, an exported function of one description returning SVG or HTML text or `{ format, content }`.
 

@@ -14,6 +14,7 @@
     "Use object, data for training_columns and trained_on. This puts the training first, as in predict. Use prediction before values in scoring_targets so that the learned cuts travel with the prediction.",
     "Use selector before method or count for every row query. A selector is one record, so a metadata column can have the same name as an option. Use sample_ids for a list of ids. The rows table keeps sample because it names the id of one row.",
     "Use indexes.partition and indexes.sample for add_samples, the row declaration that IO already accepts from Python. A copy needs an augmentation name. Python can also check a processing label.",
+    "For compare_preprocessings, raw maps dataset names to matrices. Preprocessed matrices are grouped first by preprocessing, then by dataset. The command takes ordered name and value pairs at both levels. The summary ranks mean centroid_improvement or spread_improvement, largest first, omitting ratios with a zero raw distance.",
     "Use a request record for diagnostics because the fields of fold and array requests differ. The task is explicit.",
     "Use generate for lists of choices and generate_variants for recipe generators. The former gives plans with seeds and the latter returns expanded values.",
     "Use the names of groups for group_by when no columns are specified in calibrate_predictions. For class probabilities, supply one observed class per row.",
@@ -331,6 +332,30 @@
       "r": "name options=list() record=NULL",
       "javascript": "name, options = {}, record",
       "octave_defaults": "2:options=struct() 3:record=''"
+    },
+    "compare_preprocessings": {
+      "arguments": [
+        "raw:Record",
+        "preprocessed:Record",
+        "components:Integer=10",
+        "neighbors:Integer=10",
+        "metric:Text=\"centroid_improvement\""
+      ],
+      "result": "PreprocessingComparison",
+      "fields": [
+        "measures",
+        "distances",
+        "planes",
+        "pairs",
+        "summary"
+      ],
+      "help": "Compare named datasets before and after each preprocessing. Rank by mean centroid or spread improvement.",
+      "refuses": "Unknown dataset or metric, incompatible shapes or too few samples.",
+      "python": "raw preprocessed * components=10 neighbors=10 metric='centroid_improvement' methods_library_path=None",
+      "r": "raw preprocessed components=10L neighbors=10L metric=\"centroid_improvement\"",
+      "octave": "raw preprocessed varargin",
+      "javascript": "raw, preprocessed, options",
+      "command": "compare_preprocessings"
     },
     "conformal_metrics": {
       "arguments": [
@@ -1286,8 +1311,7 @@
       "refuses": "Invalid arguments or unavailable host.",
       "python": "prediction values validity_mask=None",
       "r": "prediction values validity_mask=NULL",
-      "command": "scoring_targets",
-      "octave_defaults": "3:flags=''"
+      "command": "scoring_targets"
     },
     "session": {
       "arguments": [

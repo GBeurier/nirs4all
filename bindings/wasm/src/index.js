@@ -18,7 +18,7 @@ export {
 } from './audit.js';
 export { workspace, create_workspace, open_workspace, import_workspace, save_experiment, open_experiment } from './workspace.js';
 export {
-  command, chart, resolve_python_runtime, resolve_r_runtime, prepare_python_runtime, prepare_r_runtime, bind_training_runtimes, restore_runtimes,
+  command, chart, compare_preprocessings, resolve_python_runtime, resolve_r_runtime, prepare_python_runtime, prepare_r_runtime, bind_training_runtimes, restore_runtimes,
 } from './commands.js';
 export { controller } from './host.js';
 

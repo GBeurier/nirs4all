@@ -28,8 +28,9 @@ mod scores;
 mod steps;
 
 pub use preprocessings::{
-    compare_preprocessings, DatasetDistances, PreprocessingComparison, PreprocessingMeasures,
-    PreprocessingPlane, PreprocessingSets,
+    compare_preprocessings, DatasetDistances, Improvement, PreprocessingComparison,
+    PreprocessingMeasures, PreprocessingPair, PreprocessingPlane, PreprocessingSets,
+    PreprocessingSummary,
 };
 pub(crate) use steps::{Rows, StepCharts};
 

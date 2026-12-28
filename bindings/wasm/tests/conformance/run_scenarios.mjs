@@ -130,7 +130,11 @@ async function datasetCalls({ dataset: { X, y, ...options }, steps, pipeline }) 
       replay = (await n4a.results(run, 'best')).cv.rank_score;
       args.prediction = await n4a.predict(run, args.prediction);
     }
-    const inputs = Object.values(args);
+    let inputs = Object.values(args);
+    if (first === 'raw') {
+      const { raw, preprocessed, ...options } = args;
+      inputs = [raw, preprocessed, options];
+    }
     if (first === 'data') inputs.unshift(data);
     if (first === 'datasets') inputs.unshift([data]);
     let value = await n4a[name](...inputs);

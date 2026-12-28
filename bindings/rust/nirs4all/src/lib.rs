@@ -91,7 +91,7 @@ pub use archive_command::project::{
     load_workspace_robustness_report, open_workspace, robustness_page::rows as robustness_rows,
     save_workspace_calibrated_result, save_workspace_robustness_report,
 };
-pub use charts::chart_json as chart;
+pub use charts::{chart_json as chart, compare_preprocessings};
 pub use conformal_rows::{apply_calibration, calibrate_predictions};
 pub use dataset_read::{
     add_metadata, add_metadata_column, add_samples, add_targets, augment_samples, bands,
