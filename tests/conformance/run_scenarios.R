@@ -253,7 +253,7 @@ observe <- function(plan, work) {
       if (isTRUE(case$typed)) storage.mode(x) <- "integer"
       column <- function(values) unlist(lapply(values, function(v) if (is.null(v)) NA else v))
       y <- if (is.null(case$targets)) matrix_of(recipe$y) else as.data.frame(lapply(case$targets, column), stringsAsFactors = TRUE)
-      data <- tryCatch(do.call(nirs4all_dataset, c(list(x, y), options)), error = identity)
+      data <- if (isTRUE(case$files)) nirs4all_dataset(plan$query) else tryCatch(do.call(nirs4all_dataset, c(list(x, y), options)), error = identity)
       if (inherits(data, "error")) return(list(refusal = conditionMessage(data)))
       if (!is.null(case$metadata)) data <- nirs4all_add_metadata(data, lapply(case$metadata, unlist))
       if (!is.null(case$declare)) data <- nirs4all_declare(data, case$declare)
@@ -263,7 +263,7 @@ observe <- function(plan, work) {
         data <- nirs4all_add_targets(data, data.frame(b = unlist(more$b), a = unlist(more$a)))
       }
       if ("run" %in% plan$operations) {
-        rows <- nirs4all_dataset(matrix_of(recipe$train$x), unlist(recipe$train$y))
+        rows <- if (isTRUE(case$files)) nirs4all_dataset(plan$data) else nirs4all_dataset(matrix_of(recipe$train$x), unlist(recipe$train$y))
         run <- nirs4all_run(recipe$pipeline, rows, test_data = data, save_artifacts = FALSE, save_charts = FALSE)
         search <- nirs4all_run(recipe$pipeline[-1], rows, tuning = c(recipe$tuning, list(score_data = data)), save_artifacts = FALSE, save_charts = FALSE)
         cal <- nirs4all_calibrate(run, data, coverages = .5)
