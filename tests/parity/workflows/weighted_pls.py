@@ -215,17 +215,17 @@ def run(root, env):
     for name, (fit_operands, _) in fits.items():
         stem = "cli" if name == "operands" else f"cli-{name}"
         model = execute(
-            "pipeline-run",
+            "run",
             save(f"{stem}-fit", {**create, "operands": fit_operands}),
             f"{stem}-model",
             *flags,
             "--run-id",
             f"weighted-pls:{name}:fit",
         )
-        loaded = execute("pipeline-load", model, f"{stem}-loaded")
+        loaded = execute("load_model", model, f"{stem}-loaded")
         predict = {"model": json.loads(loaded.read_bytes()), **query}
         execute(
-            "pipeline-predict",
+            "predict",
             save(f"{stem}-predict", predict),
             f"{stem}-replay",
             "--methods-library",
@@ -235,7 +235,7 @@ def run(root, env):
         )
     for name, (invalid, _) in refusals.items():
         execute(
-            "pipeline-run",
+            "run",
             save(f"cli-{name}", {**create, "operands": invalid}),
             f"cli-{name}-refusal",
             *flags,

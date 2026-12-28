@@ -417,9 +417,9 @@ fn refusal(message: String) -> n4m::Error {
 #[cfg(target_arch = "wasm32")]
 use std::convert::{identity as native, identity as refusal};
 
-/// Explain rows with a stored model: `model` and the rows as `predict_pipeline` takes
+/// Explain rows with a stored model: `model` and the rows as `predict` takes
 /// them, and `options`. The answer is a `nirs4all.explanation.v1` record.
-pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
+pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
     let mut options = record.get("options").cloned().unwrap_or(json!({}));
     let package = match options["engine"].as_str() {
         Some("shap" | "lime") => true,
@@ -453,7 +453,7 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     if package {
         options.method = match (options.engine.as_deref(), options.method) {
             (Some("lime"), Method::Auto) => Method::Lime,
-            (Some("lime"), _) => return Err("engine='lime' has one method; leave `explainer_type` out.".into()),
+            (Some("lime"), _) => return Err("engine='lime' has one method; leave `method` out.".into()),
             (_, Method::Auto) => Method::Permutation,
             (_, method @ (Method::Permutation | Method::Kernel | Method::Exact)) => method,
             _ => return Err("engine='shap' takes permutation, kernel or exact. The default engine has `linear`.".into()),
@@ -474,7 +474,7 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     if joins.map_err(|error| error.to_string())? {
         return Err("an explanation changes the columns of one row, and the final model of this stack reads one prediction of each source for all the rows of a sample: explain a base model of the stack, which reads one row alone".into());
     }
-    let rows = read_rows(record, "pipeline-explain", &["options"], None)?;
+    let rows = read_rows(record, "explain", &["options"], None)?;
     let external = options.engine.as_deref().filter(|name| *name != "n4m");
     if let Some(engine) = external {
         if rows.columns.starts.len() > 1 {

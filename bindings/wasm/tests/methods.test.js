@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadArchiveV2Native, loadDagMlWasm } from '../src/index.js';
+import { load_archive_v2_native, load_dag_ml_wasm } from '../src/index.js';
 import { N4mWasmEstimatorControllers } from '../src/methods/n4m_estimator_controller.mjs';
 
 test('Core derives estimator roles before DAG-ML builds generic manifests', async () => {
-  const coreNative = await loadArchiveV2Native();
-  const { derive_controller_manifest_list_json } = await loadDagMlWasm();
+  const coreNative = await load_archive_v2_native();
+  const { derive_controller_manifest_list_json } = await load_dag_ml_wasm();
   const manifest = {
     abi: '2.13.0',
     methods: [{
@@ -15,10 +15,10 @@ test('Core derives estimator roles before DAG-ML builds generic manifests', asyn
     }, { method_id: 'filters.y_outlier', roles: ['sample_filter'], node_kinds: ['exclude'] }],
   };
   const controllers = new N4mWasmEstimatorControllers({
-    coreNative, dagMl: { derive_controller_manifest_list_json },
+    coreNative, dag_ml: { derive_controller_manifest_list_json },
     methods: { manifest: () => manifest, NativeEstimator: class {} },
-    digest: coreNative.sha256_bytes, targetNames: [],
-    resolveFeatures: assert.fail, resolveTargets: assert.fail,
+    digest: coreNative.sha256_bytes, target_names: [],
+    resolve_features: assert.fail, resolve_targets: assert.fail,
   });
   assert.deepEqual(controllers.manifests.map(item => item.controller_id), [
     'controller:n4m.augmenter', 'controller:n4m.feature_join', 'controller:n4m.regressor', 'controller:n4m.sample_filter', 'controller:n4m.transformer',

@@ -1,10 +1,10 @@
-import { loadMethodsWasm } from './upstreams.js';
+import { load_methods_wasm } from './upstreams.js';
 import { numericCells } from './host-options.js';
 
 let archiveNativePromise = null;
 
 /** Load the Core-owned Archive V2 validator compiled from Rust to WASM. */
-export async function loadArchiveV2Native() {
+export async function load_archive_v2_native() {
   if (!archiveNativePromise) {
     archiveNativePromise = (async () => {
       const module = await import('../native/nirs4all_core_wasm_native.js');
@@ -32,16 +32,16 @@ export async function loadArchiveV2Native() {
  * states). `package` is the exact root package bytes (a Uint8Array) and
  * `members` holds only the selected verified physical closure. There is no
  * physical-manifest replay map: do not pass this result to an old DAG
- * physical-manifest validator. `trainingOutcome` is the exact outcome evidence
+ * physical-manifest validator. `training_outcome` is the exact outcome evidence
  * of a Package V2 and `null` for a standalone Package V3 child. Only an optional
  * host-authorized working-memory budget bounds the call.
  *
- * @param {ArrayBuffer|ArrayBufferView} archiveBytes
- * @param {{entrypoint?: string, memoryBudgetBytes?: number|bigint}} [options]
+ * @param {ArrayBuffer|ArrayBufferView} archive_bytes
+ * @param {{entrypoint?: string, memory_budget_bytes?: number|bigint}} [options]
  */
-export async function readPortableArchiveV2(archiveBytes, options = {}) {
-  const bytes = bytesView(archiveBytes, 'native package container');
-  const native = await loadArchiveV2Native();
+export async function read_portable_archive_v2(archive_bytes, options = {}) {
+  const bytes = bytesView(archive_bytes, 'native package container');
+  const native = await load_archive_v2_native();
   if (typeof native?.ValidatedPortableArchiveV2?.with_entrypoint !== 'function') {
     throw new TypeError('Core lacks the native package inventory bridge.');
   }
@@ -55,12 +55,12 @@ export async function readPortableArchiveV2(archiveBytes, options = {}) {
     }
     const view = deepFreeze(JSON.parse(archive.view_json()));
     return Object.freeze({
-      archiveId: archive.archive_id,
-      archiveSha256: archive.archive_sha256,
+      archive_id: archive.archive_id,
+      archive_sha256: archive.archive_sha256,
       manifest: deepFreeze(JSON.parse(archive.manifest_json())),
       members: Object.freeze(members),
       package: archive.package_bytes(),
-      trainingOutcome: view.package_schema_version === 2 ? archive.training_outcome_bytes() : null,
+      training_outcome: view.package_schema_version === 2 ? archive.training_outcome_bytes() : null,
       view,
     });
   } finally {
@@ -76,10 +76,10 @@ export async function readPortableArchiveV2(archiveBytes, options = {}) {
  * arrays, marshals them into the public Methods C ABI and shapes the returned
  * multi-target result. It contains no estimator or prediction implementation.
  */
-export async function replayMethodsArchiveV2(archiveBytes, dataset, options = {}) {
-  const bytes = bytesView(archiveBytes, 'native package container');
+export async function replay_methods_archive_v2(archive_bytes, dataset, options = {}) {
+  const bytes = bytesView(archive_bytes, 'native package container');
   const input = features(dataset);
-  const archiveNative = await loadArchiveV2Native();
+  const archiveNative = await load_archive_v2_native();
   if (typeof archiveNative?.ValidatedMethodsArchiveV2?.with_entrypoint !== 'function') {
     throw new TypeError('Archive V2 native validator is unavailable or incompatible.');
   }
@@ -89,19 +89,19 @@ export async function replayMethodsArchiveV2(archiveBytes, dataset, options = {}
     bytes, entrypointOption(options), budgetOption(options),
   );
   try {
-    const targetNames = JSON.parse(archive.target_names_json());
-    if (!Array.isArray(targetNames) || targetNames.length === 0
-      || new Set(targetNames).size !== targetNames.length
-      || targetNames.some((name) => typeof name !== 'string' || name.length === 0
+    const target_names = JSON.parse(archive.target_names_json());
+    if (!Array.isArray(target_names) || target_names.length === 0
+      || new Set(target_names).size !== target_names.length
+      || target_names.some((name) => typeof name !== 'string' || name.length === 0
         || /[\u0000-\u001f\u007f]/.test(name))) {
       throw new Error('Archive V2 target names must be distinct non-empty strings without control characters.');
     }
-    const methods = options.methods ?? await loadMethodsWasm();
+    const methods = options.methods ?? await load_methods_wasm();
     if (typeof methods.loadModule === 'function') {
       await methods.loadModule();
     }
     const modelBytes = archive.model_bytes();
-    const nativePredictorDescriptor = bindNativePredictorDescriptor(
+    const native_predictor_descriptor = bindNativePredictorDescriptor(
       methods,
       archive,
       modelBytes,
@@ -110,23 +110,23 @@ export async function replayMethodsArchiveV2(archiveBytes, dataset, options = {}
       methods,
       modelBytes,
       input,
-      targetNames.length,
+      target_names.length,
       archive.abi_min_minor,
-      nativePredictorDescriptor,
+      native_predictor_descriptor,
     );
     return Object.freeze({
       schema: 'nirs4all.core.archive-v2-replay.v1',
       engine: 'nirs4all-methods-wasm',
       fallback: false,
-      archiveId: archive.archive_id,
-      archiveSha256: archive.archive_sha256,
-      artifactId: archive.artifact_id,
-      bindingId: archive.binding_id,
-      nodeId: archive.node_id,
-      portName: archive.port_name,
-      nativePredictorDescriptor,
-      sampleIds: Object.freeze([...input.sampleIds]),
-      targetNames: Object.freeze([...targetNames]),
+      archive_id: archive.archive_id,
+      archive_sha256: archive.archive_sha256,
+      artifact_id: archive.artifact_id,
+      binding_id: archive.binding_id,
+      node_id: archive.node_id,
+      port_name: archive.port_name,
+      native_predictor_descriptor,
+      sample_ids: Object.freeze([...input.sample_ids]),
+      target_names: Object.freeze([...target_names]),
       data: Object.freeze(Array.from(predicted.data)),
       rows: predicted.rows,
       cols: predicted.cols,
@@ -143,9 +143,9 @@ export async function replayMethodsArchiveV2(archiveBytes, dataset, options = {}
  * the result is derived from their inventoried N4MM bytes. New packages are
  * refused unless their embedded DAG-ML descriptor matches the same inspection.
  */
-export async function inspectMethodsArchiveV2Predictors(archiveBytes, options = {}) {
-  const bytes = bytesView(archiveBytes, 'native package container');
-  const archiveNative = await loadArchiveV2Native();
+export async function inspect_methods_archive_v2_predictors(archive_bytes, options = {}) {
+  const bytes = bytesView(archive_bytes, 'native package container');
+  const archiveNative = await load_archive_v2_native();
   if (typeof archiveNative?.ValidatedMethodsArchiveV2?.with_entrypoint !== 'function') {
     throw new TypeError('Archive V2 native validator is unavailable or incompatible.');
   }
@@ -153,7 +153,7 @@ export async function inspectMethodsArchiveV2Predictors(archiveBytes, options = 
     bytes, entrypointOption(options), budgetOption(options),
   );
   try {
-    const methods = await loadMethodsWasm();
+    const methods = await load_methods_wasm();
     if (typeof methods.loadModule === 'function') {
       await methods.loadModule();
     }
@@ -216,7 +216,7 @@ function predictN4mm(
   input,
   expectedTargets,
   abiMinMinor,
-  nativePredictorDescriptor,
+  native_predictor_descriptor,
 ) {
   const required = ['abiVersion', 'Context', 'getModule', 'makeMatrixView', 'readArrayView'];
   const missing = required.filter((key) => methods?.[key] == null);
@@ -255,16 +255,16 @@ function predictN4mm(
       throw new Error('Methods returned a null model for validated N4MM bytes.');
     }
 
-    const nFeatures = modelDimension(module, model, 'n4m_model_get_n_features', 'features');
+    const n_features = modelDimension(module, model, 'n4m_model_get_n_features', 'features');
     const nTargets = modelDimension(module, model, 'n4m_model_get_n_targets', 'targets');
-    if (nativePredictorDescriptor.dimensions.n_features !== nFeatures
-      || nativePredictorDescriptor.dimensions.n_targets !== nTargets) {
+    if (native_predictor_descriptor.dimensions.n_features !== n_features
+      || native_predictor_descriptor.dimensions.n_targets !== nTargets) {
       throw new Error('Imported N4MM dimensions differ from its native predictor descriptor.');
     }
-    if (nativePredictorDescriptor.dimensions.n_features !== input.cols) {
-      throw new RangeError(`Archive model expects ${nFeatures} features; received ${input.cols}.`);
+    if (native_predictor_descriptor.dimensions.n_features !== input.cols) {
+      throw new RangeError(`Archive model expects ${n_features} features; received ${input.cols}.`);
     }
-    if (nativePredictorDescriptor.dimensions.n_targets !== expectedTargets) {
+    if (native_predictor_descriptor.dimensions.n_targets !== expectedTargets) {
       throw new RangeError(
         `Archive output binding declares ${expectedTargets} targets; N4MM contains ${nTargets}.`,
       );
@@ -360,7 +360,7 @@ function features(dataset) {
   if (!dataset || typeof dataset !== 'object' || Array.isArray(dataset)) {
     throw new TypeError('Archive V2 replay requires a feature dataset object.');
   }
-  const allowed = new Set(['X', 'rows', 'cols', 'n_samples', 'n_features', 'sampleIds', 'sample_ids']);
+  const allowed = new Set(['X', 'rows', 'cols', 'n_samples', 'n_features', 'sample_ids', 'sample_ids']);
   const unknown = Object.keys(dataset).filter((key) => !allowed.has(key));
   if (unknown.length > 0) {
     throw new TypeError(`Archive V2 replay dataset has unknown fields: ${unknown.join(', ')}.`);
@@ -373,18 +373,18 @@ function features(dataset) {
     throw new RangeError('Archive V2 replay shape requires positive safe integer dimensions and cell count.');
   }
   const X = numericMatrix(dataset.X, rows, cols);
-  const supplied = dataset.sampleIds ?? dataset.sample_ids;
+  const supplied = dataset.sample_ids;
   if (supplied != null && (!Array.isArray(supplied) || supplied.length !== rows)) {
     throw new TypeError('Archive V2 sample IDs must be an array matching the row count.');
   }
-  const sampleIds = supplied == null
+  const sample_ids = supplied == null
     ? Array.from({ length: rows }, (_, index) => `sample.${index}`)
     : supplied.slice();
-  if (new Set(sampleIds).size !== rows
-    || sampleIds.some((id) => typeof id !== 'string' || id.trim() === '' || [...id].length > 128 || /\p{Cc}/u.test(id))) {
+  if (new Set(sample_ids).size !== rows
+    || sample_ids.some((id) => typeof id !== 'string' || id.trim() === '' || [...id].length > 128 || /\p{Cc}/u.test(id))) {
     throw new TypeError('Archive V2 sample IDs must be distinct strings of 1 to 128 characters, not blank, without control characters.');
   }
-  return { X, rows, cols, sampleIds };
+  return { X, rows, cols, sample_ids };
 }
 
 function numericMatrix(value, rows, cols) {
@@ -433,11 +433,11 @@ function entrypointOption(options) {
 
 /** The only bound on a call is the host-authorized working-memory budget (BigInt for Core's u64). */
 function budgetOption(options) {
-  const budget = options?.memoryBudgetBytes;
+  const budget = options?.memory_budget_bytes;
   if (budget === undefined || budget === null) return undefined;
   if ((typeof budget !== 'number' || !Number.isSafeInteger(budget) || budget < 0)
     && (typeof budget !== 'bigint' || budget < 0n)) {
-    throw new TypeError('memoryBudgetBytes must be a non-negative integer when supplied.');
+    throw new TypeError('memory_budget_bytes must be a non-negative integer when supplied.');
   }
   return BigInt(budget);
 }

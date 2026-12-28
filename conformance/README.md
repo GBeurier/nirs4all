@@ -50,7 +50,7 @@ conformance/run_all.sh <out>
   checkout next to the SDK. If the folder is absent, `run.sh` prints `SKIP` and
   exits with 0. A CI job must therefore check that the folder is there.
 - In Node, `run` starts the native Core program. `NIRS4ALL_JS_ROUTE=browser` with the `run.sh` of Node
-  gives the same scenarios to `run` with `useWasm()`, the engine compiled to WebAssembly that a web page uses.
+  gives the same scenarios to `run` with `use_wasm()`, the engine compiled to WebAssembly that a web page uses.
   Use another `<out>` folder. The host is then named `browser`.
 - The scripts build the verifier with Cargo. `N4T_VERIFY` names one that is already
   built.

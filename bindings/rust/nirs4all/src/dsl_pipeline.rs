@@ -920,7 +920,7 @@ pub(super) fn run_dsl_pipeline(
 fn split_record(record: &Value) -> Result<(&Value, Map<String, Value>), String> {
     let dataset = record
         .get("dataset")
-        .ok_or("pipeline-run with a DSL recipe: missing field `dataset`")?;
+        .ok_or("run with a DSL recipe: missing field `dataset`")?;
     let fields = record.as_object().into_iter().flatten();
     let fields = fields.filter(|(name, _)| {
         !["dataset", "retrain_of"].contains(&name.as_str())
@@ -1013,12 +1013,12 @@ pub fn pipeline_columns(
     library: &Path,
 ) -> Result<Value, RunError> {
     if crate::written_recipe::is_native(&record["pipeline"]) {
-        return Err("pipeline-columns reads a recipe that is a list of steps".into());
+        return Err("pipeline_columns reads a recipe that is a list of steps".into());
     }
     let written = crate::written_recipe::read(&record["pipeline"], record)?;
     if let Some(columns) = record.get("columns") {
         if record.get("dataset").is_some() {
-            return Err("pipeline-columns reads `dataset` or `columns`, not both".into());
+            return Err("pipeline_columns reads `dataset` or `columns`, not both".into());
         }
         let sources = dsl_columns::sources_of(columns)?;
         return columns_of_widths(sources, written.record, source_id, library);
@@ -1050,7 +1050,7 @@ fn columns_of_widths(
     let mut manifest = methods_manifest(library)?;
     let hosted = read_operators(&mut recipe, &manifest)?;
     let recipe: DslTrainingRecipe = Deserialize::deserialize(&recipe)
-        .map_err(|e: serde_json::Error| format!("pipeline-columns with a DSL recipe: {e}"))?;
+        .map_err(|e: serde_json::Error| format!("pipeline_columns with a DSL recipe: {e}"))?;
     let places = recipe.step_places().map_err(refused)?;
     let mut recipe = recipe.without_charts();
     crate::generation::seed_draws(&mut recipe)?;
@@ -1237,7 +1237,7 @@ fn fit_dsl_fields(
     let hosted = read_operators(&mut recipe["pipeline"], &manifest)?;
     manifest.methods.extend(hosted.into_values());
     let mut input: Input = Deserialize::deserialize(&recipe).map_err(|e: serde_json::Error| {
-        let message = format!("pipeline-run with a DSL recipe: {e}");
+        let message = format!("run with a DSL recipe: {e}");
         if e.to_string().starts_with("unknown field") {
             RunError::unsupported(message)
         } else {

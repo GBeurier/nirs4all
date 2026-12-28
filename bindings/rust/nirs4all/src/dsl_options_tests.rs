@@ -63,7 +63,7 @@ fn a_run_reads_the_recipe_and_the_options_of_its_author() {
         let mut request = options.clone();
         request["dataset"] = data.clone();
         request["pipeline"] = recipe.clone();
-        run_pipeline(&request, "spectra", &library(), "dsl-test")
+        crate::pipeline_workflow::run(&request, "spectra", &library(), "dsl-test")
     };
     let expected = ask(&record, &json!({})).unwrap();
     let seed = &expected["results"]["manifest"]["run"]["random_state"]["seed"];
@@ -81,7 +81,7 @@ fn a_run_reads_the_recipe_and_the_options_of_its_author() {
     let mut several = options.clone();
     several["datasets"] = json!([{"dataset": data}]);
     several["pipelines"] = json!([steps, half]);
-    let runs = run_pipeline(&several, "spectra", &library(), "dsl-test").unwrap();
+    let runs = crate::pipeline_workflow::run(&several, "spectra", &library(), "dsl-test").unwrap();
     for made in runs["runs"].as_array().unwrap() {
         assert_eq!(oof(made), oof(&expected));
     }
@@ -113,7 +113,7 @@ fn the_final_fit_has_its_own_parameters() {
     assert_eq!(oof(&turned), oof(&hundred));
     assert_eq!(predict(&turned), predict(&one));
     // Each row shows the parameters of its own fit.
-    let rows = crate::read_results(&turned["results"], &json!({"name": "query"})).unwrap();
+    let rows = crate::results(&turned["results"], &json!({"name": "query"})).unwrap();
     for row in &rows {
         let alpha = if row["fold_id"] == "final" {
             1.0
@@ -290,7 +290,8 @@ fn the_samples_of_a_reference_partition_are_in_no_other_partition() {
         let step = json!({"model": model, "fit_inputs": {"target_partition": "other"}});
         let mut request = dataset;
         request["pipeline"] = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [split, step]});
-        run_pipeline(&request, "", &library(), "run:reference").map_err(|error| error.to_string())
+        crate::pipeline_workflow::run(&request, "", &library(), "run:reference")
+            .map_err(|error| error.to_string())
     };
     let mut names = (0..16).map(|row| format!("row{row}")).collect::<Vec<_>>();
     names[12] = "other:0".into();
@@ -335,7 +336,7 @@ fn the_rows_of_a_named_partition_reach_every_fit() {
             name => json!({"model": model, "fit_inputs": {"target_partition": name}}),
         };
         let steps = steps.iter().cloned().chain([model]).collect::<Vec<_>>();
-        run_pipeline(
+        crate::pipeline_workflow::run(
             &json!({
                 "dataset": data,
                 "operands": {"domains": {"new instrument": {"mode": "partition", "rows": rows}}},
@@ -503,7 +504,7 @@ fn a_split_reads_the_folds_of_a_file() {
     let pipeline =
         json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"model": {"class": RIDGE}}]});
     let request = json!({"dataset": data, "pipeline": pipeline, "folds": listed});
-    let by_hand = run_pipeline(&request, "spectra", &library(), "listed").unwrap();
+    let by_hand = crate::pipeline_workflow::run(&request, "spectra", &library(), "listed").unwrap();
     assert_eq!(oof(&record), oof(&by_hand));
     assert_eq!(predict(&record), predict(&by_hand));
     let warnings = record["training_outcome"]["warnings"].to_string();

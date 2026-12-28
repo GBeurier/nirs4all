@@ -36,17 +36,17 @@ const stateBytes = value => {
 };
 
 function operatorRecipe(operator) {
-  require(object(operator) && operator.type === 'N4mSourcePipeline' && Array.isArray(operator.sourceOps) &&
-    object(operator.sourceSchemas) && typeof operator.hybrid === 'boolean' && steps(operator.steps).length > 0 &&
-    Object.keys(operator).every(key => ['type', 'sourceOps', 'sourceSchemas', 'steps', 'hybrid'].includes(key)),
+  require(object(operator) && operator.type === 'N4mSourcePipeline' && Array.isArray(operator.source_ops) &&
+    object(operator.source_schemas) && typeof operator.hybrid === 'boolean' && steps(operator.steps).length > 0 &&
+    Object.keys(operator).every(key => ['type', 'source_ops', 'source_schemas', 'steps', 'hybrid'].includes(key)),
   'An explicit source-composition recipe is required');
-  const order = operator.sourceOps.map(source => source.source_id);
+  const order = operator.source_ops.map(source => source.source_id);
   if (order.length) ids(order, 'Source order');
-  require(same([...Object.keys(operator.sourceSchemas)].sort(), [...order].sort()), 'Source schema inventory differs');
-  for (const source of operator.sourceOps) {
+  require(same([...Object.keys(operator.source_schemas)].sort(), [...order].sort()), 'Source schema inventory differs');
+  for (const source of operator.source_ops) {
     require(object(source) && Object.keys(source).every(key => ['source_id', 'steps'].includes(key)), 'Invalid source operation');
     steps(source.steps);
-    const schema = operator.sourceSchemas[source.source_id];
+    const schema = operator.source_schemas[source.source_id];
     require(object(schema) && typeof schema.representation === 'string' && Array.isArray(schema.input_shape) &&
       schema.input_shape.length > 0 && schema.input_shape.every(width => Number.isSafeInteger(width) && width > 0) &&
       typeof schema.identity === 'string' && schema.identity.length > 0 && Array.isArray(schema.feature_names) &&
@@ -79,23 +79,23 @@ function classVocabulary(labels) {
 
 function join(blocks) {
   require(blocks.length > 0, 'No raw or prediction features supplied');
-  const sampleIds = ids(blocks[0].sampleIds, 'Joined rows');
+  const sample_ids = ids(blocks[0].sample_ids, 'Joined rows');
   let width = 0;
   for (const block of blocks) {
-    require(same(sampleIds, block.sampleIds), 'Raw and OOF identities differ');
-    width += matrix(block.matrix, sampleIds).cols;
+    require(same(sample_ids, block.sample_ids), 'Raw and OOF identities differ');
+    width += matrix(block.matrix, sample_ids).cols;
   }
-  const data = new Float64Array(sampleIds.length * width);
-  for (let row = 0; row < sampleIds.length; row++) {
+  const data = new Float64Array(sample_ids.length * width);
+  for (let row = 0; row < sample_ids.length; row++) {
     let offset = row * width;
     for (const block of blocks) {
       data.set(block.matrix.data.subarray(row * block.matrix.cols, (row + 1) * block.matrix.cols), offset);
       offset += block.matrix.cols;
     }
   }
-  const featureNames = blocks.flatMap(block => block.featureNames);
-  ids(featureNames, 'Joined feature names');
-  return { sampleIds, matrix: { data, rows: sampleIds.length, cols: width }, featureNames,
+  const feature_names = blocks.flatMap(block => block.feature_names);
+  ids(feature_names, 'Joined feature names');
+  return { sample_ids, matrix: { data, rows: sample_ids.length, cols: width }, feature_names,
     blocks: blocks.map(block => block.matrix.cols) };
 }
 
@@ -158,28 +158,28 @@ class NativeSourceChain {
 
 /** Separate artifact profile: source chains + ordered blocks + native head. */
 export class N4mWasmSourceController extends N4mWasmRegressionController {
-  constructor({ methods, operators, resolveSource, resolveTargets, targetNames = ['y'], digest,
-    controllerId = 'controller:methods.wasm.sources', onTask = null, task = 'regression', classLabels = null }) {
-    require(typeof resolveSource === 'function' && typeof methods.manifest === 'function', 'Methods manifest and source resolver required');
+  constructor({ methods, operators, resolve_source, resolve_targets, target_names = ['y'], digest,
+    controller_id = 'controller:methods.wasm.sources', on_task = null, task = 'regression', class_labels = null }) {
+    require(typeof resolve_source === 'function' && typeof methods.manifest === 'function', 'Methods manifest and source resolver required');
     require(task === 'regression' || task === 'classification', 'Source composition task must be regression or classification');
-    require(task === 'classification' || classLabels === null, 'Class labels are declared only in classification mode');
+    require(task === 'classification' || class_labels === null, 'Class labels are declared only in classification mode');
     const recipes = Object.fromEntries(Object.entries(operators).map(([id, operator]) => [id, operatorRecipe(operator)]));
-    super({ methods, operators: recipes, resolveFeatures: () => { throw new Error('Use the declared source resolver'); },
-      resolveTargets, targetNames, digest, controllerId, controllerVersion: N4M_SOURCE_CONTROLLER_VERSION });
-    this.resolveSource = resolveSource;
+    super({ methods, operators: recipes, resolve_features: () => { throw new Error('Use the declared source resolver'); },
+      resolve_targets, target_names, digest, controller_id, controller_version: N4M_SOURCE_CONTROLLER_VERSION });
+    this.resolve_source = resolve_source;
     this.methodManifest = new Map(methods.manifest().methods.map(method => [method.method_id, method]));
-    this.onTask = onTask;
+    this.on_task = on_task;
     this.audit = [];
     this.task = task;
     if (task === 'classification') {
       // Class ids are the 0..k-1 positions of this declared vocabulary.
-      this.classLabels = classVocabulary(classLabels);
-      this.classIds = this.classLabels.map((_, id) => id);
-      require(this.targetNames.length === 1, 'Classification requires exactly one categorical target');
+      this.class_labels = classVocabulary(class_labels);
+      this.classIds = this.class_labels.map((_, id) => id);
+      require(this.target_names.length === 1, 'Classification requires exactly one categorical target');
     }
     for (const recipe of Object.values(recipes)) {
       this._headRole(recipe.steps);
-      if (this.classification) for (const step of recipe.sourceOps.flatMap(source => source.steps)) {
+      if (this.classification) for (const step of recipe.source_ops.flatMap(source => source.steps)) {
         const declaration = this.methodManifest.get(step.methodId);
         require(declaration, `Method ${step.methodId} is absent from the loaded native manifest`);
         refuseContinuousSupervision(declaration, 'source');
@@ -209,8 +209,8 @@ export class N4mWasmSourceController extends N4mWasmRegressionController {
     return { probabilities: (terminal.capabilities ?? []).includes('predict_proba') };
   }
 
-  _targets(sampleIds, task) {
-    const resolved = super._targets(sampleIds, task);
+  _targets(sample_ids, task) {
+    const resolved = super._targets(sample_ids, task);
     if (this.classification) require(resolved.data.every(value => Number.isInteger(value) && value >= 0 && value < this.classIds.length),
       'Classification targets must be class ids of the declared vocabulary');
     return resolved;
@@ -227,10 +227,10 @@ export class N4mWasmSourceController extends N4mWasmRegressionController {
     return super._predictions(task, outer);
   }
 
-  manifest(dagMl) {
+  manifest(dag_ml) {
     const names = ['x', 'x_original'];
-    return JSON.parse(dagMl.derive_controller_manifest_json(JSON.stringify({
-      controller_id: this.controllerId, controller_version: this.controllerVersion,
+    return JSON.parse(dag_ml.derive_controller_manifest_json(JSON.stringify({
+      controller_id: this.controller_id, controller_version: this.controller_version,
       operator_kind: 'model', added_capabilities: ['consumes_oof_predictions'], rng_policy: 'uses_core_seed',
       input_ports: names.map(name => ({ name, kind: 'data', representation: 'tabular_numeric',
         cardinality: 'optional', description: 'Explicit native source-matrix binding' })),
@@ -250,21 +250,21 @@ export class N4mWasmSourceController extends N4mWasmRegressionController {
   }
 
   _raw(task, recipe, partition, requested) {
-    return recipe.sourceOps.map(source => {
+    return recipe.source_ops.map(source => {
       const available = Object.values(task.data_views ?? {}).filter(view => view.partition === partition &&
         (view.source_ids ?? []).includes(source.source_id));
       require(available.length > 0, `No native ${partition} view admits source ${source.source_id}`);
       const allowed = new Set(available.flatMap(view => view.sample_ids ?? []));
-      const sampleIds = requested ?? available[0].sample_ids;
-      ids(sampleIds, 'Native source cohort');
-      require(sampleIds.every(id => allowed.has(id)), 'A source resolver request exceeds its native fit/predict scope');
-      const result = this.resolveSource({ sourceId: source.source_id, sampleIds: [...sampleIds], task: structuredClone(task) });
-      require(result && typeof result.then !== 'function' && same(result.sampleIds, sampleIds), 'Source resolver must preserve native ordered identities');
-      matrix(result.matrix, sampleIds);
-      const schema = recipe.sourceSchemas[source.source_id];
-      require(result.matrix.cols === schema.feature_names.length && same(result.featureNames, schema.feature_names),
+      const sample_ids = requested ?? available[0].sample_ids;
+      ids(sample_ids, 'Native source cohort');
+      require(sample_ids.every(id => allowed.has(id)), 'A source resolver request exceeds its native fit/predict scope');
+      const result = this.resolve_source({ source_id: source.source_id, sample_ids: [...sample_ids], task: structuredClone(task) });
+      require(result && typeof result.then !== 'function' && same(result.sample_ids, sample_ids), 'Source resolver must preserve native ordered identities');
+      matrix(result.matrix, sample_ids);
+      const schema = recipe.source_schemas[source.source_id];
+      require(result.matrix.cols === schema.feature_names.length && same(result.feature_names, schema.feature_names),
         'Resolved source shape/feature names disagree with the declared recipe');
-      return { sampleIds: [...sampleIds], matrix: result.matrix, featureNames: [...result.featureNames], sourceId: source.source_id };
+      return { sample_ids: [...sample_ids], matrix: result.matrix, feature_names: [...result.feature_names], source_id: source.source_id };
     });
   }
 
@@ -277,23 +277,23 @@ export class N4mWasmSourceController extends N4mWasmRegressionController {
       refitInputs.some(([, input]) => input.partition === 'test');
     const partition = task.phase === 'FIT_CV' ? (outer ? 'fold_validation' : 'fold_train') :
       task.phase === 'REFIT' && !refitPredict ? 'full_train' : 'predict';
-    const raw = recipe.sourceOps.length ? this._raw(task, recipe, partition, prediction?.sampleIds) : [];
+    const raw = recipe.source_ops.length ? this._raw(task, recipe, partition, prediction?.sample_ids) : [];
     require(!meta || recipe.hybrid || raw.length === 0, 'Prediction-only meta-model must not silently discard raw features');
     require(raw.length > 0 || prediction, 'Source composition needs data or OOF features');
-    return { raw, prediction, sampleIds: prediction?.sampleIds ?? raw[0].sampleIds, refitPredict };
+    return { raw, prediction, sample_ids: prediction?.sample_ids ?? raw[0].sample_ids, refitPredict };
   }
 
   _encoded(cohort, recipe, chains) {
     const blocks = cohort.raw.map((block, index) => {
       const chain = chains[index];
-      const transformed = chain ? chain.transform(block.matrix, block.featureNames) : block.matrix;
-      matrix(transformed, block.sampleIds);
-      const names = transformed.cols === block.featureNames.length ? block.featureNames :
+      const transformed = chain ? chain.transform(block.matrix, block.feature_names) : block.matrix;
+      matrix(transformed, block.sample_ids);
+      const names = transformed.cols === block.feature_names.length ? block.feature_names :
         Array.from({ length: transformed.cols }, (_, column) => `component:${column}`);
-      return { ...block, matrix: transformed, featureNames: names.map(name => `source:${block.sourceId}/${name}`) };
+      return { ...block, matrix: transformed, feature_names: names.map(name => `source:${block.source_id}/${name}`) };
     });
     if (cohort.prediction) blocks.push({ ...cohort.prediction,
-      featureNames: cohort.prediction.featureNames.map(name => `prediction:${name}`) });
+      feature_names: cohort.prediction.feature_names.map(name => `prediction:${name}`) });
     return join(blocks);
   }
 
@@ -301,10 +301,10 @@ export class N4mWasmSourceController extends N4mWasmRegressionController {
     const chains = [];
     let head;
     try {
-      const y = this._targets(train.sampleIds, task);
+      const y = this._targets(train.sample_ids, task);
       const labels = this.classification ? Array.from(y.data) : null;
-      for (let index = 0; index < recipe.sourceOps.length; index++) {
-        const source = recipe.sourceOps[index], block = train.raw[index];
+      for (let index = 0; index < recipe.source_ops.length; index++) {
+        const source = recipe.source_ops[index], block = train.raw[index];
         if (!source.steps.length) { chains.push(null); continue; }
         const chain = new NativeSourceChain(this.methods, source.steps);
         chains.push(chain);
@@ -328,12 +328,12 @@ export class N4mWasmSourceController extends N4mWasmRegressionController {
         require(declaration, `Method ${step.methodId} is absent from the loaded native manifest`);
         return declaration.inputs?.blocks === 'required' || declaration.inputs?.blocks === 'optional';
       });
-      head.fit(features.matrix, labels ?? y, { featureNames: features.featureNames, ...(acceptsBlocks ? { blocks: features.blocks } : {}) });
+      head.fit(features.matrix, labels ?? y, { featureNames: features.feature_names, ...(acceptsBlocks ? { blocks: features.blocks } : {}) });
       if (labels !== null) this._requireVocabulary(head, `fit scope ${task.phase}/${task.fold_id ?? 'full'}`);
-      this.audit.push({ nodeId: task.node_plan.node_id, phase: task.phase, foldId: task.fold_id,
-        sampleIds: [...train.sampleIds], sourceIds: recipe.sourceOps.map(source => source.source_id),
-        blockWidths: [...features.blocks], featureNames: [...features.featureNames], seed });
-      return { model: head, chains, recipe, effectiveSteps, featureNames: features.featureNames, blockWidths: features.blocks };
+      this.audit.push({ node_id: task.node_plan.node_id, phase: task.phase, fold_id: task.fold_id,
+        sample_ids: [...train.sample_ids], source_ids: recipe.source_ops.map(source => source.source_id),
+        blockWidths: [...features.blocks], feature_names: [...features.feature_names], seed });
+      return { model: head, chains, recipe, effectiveSteps, feature_names: features.feature_names, blockWidths: features.blocks };
     } catch (error) {
       head?.dispose(); chains.forEach(chain => chain?.dispose()); throw error;
     }
@@ -352,59 +352,59 @@ export class N4mWasmSourceController extends N4mWasmRegressionController {
     if (!this.classification) return super._result(task, features, model, artifacts, artifactHandles);
     const node = task.node_plan, k = this.classIds.length;
     const recipe = operatorRecipe(this.operators[node.node_id]), head = this._headRole(recipe.steps);
-    const labels = Array.from(model.predictLabels(features.matrix, features.featureNames));
-    require(labels.length === features.sampleIds.length && labels.every(label => Number.isInteger(label) && label >= 0 && label < k),
+    const labels = Array.from(model.predictLabels(features.matrix, features.feature_names));
+    require(labels.length === features.sample_ids.length && labels.every(label => Number.isInteger(label) && label >= 0 && label < k),
       'Native class predictions must be declared class ids');
-    const block = (port, values, targetNames) => ({ producer_node: node.node_id, producer_port: port,
+    const block = (port, values, target_names) => ({ producer_node: node.node_id, producer_port: port,
       partition: task.phase === 'FIT_CV' ? 'validation' : 'final', fold_id: task.fold_id,
-      sample_ids: features.sampleIds, values, target_names: targetNames });
-    const predictions = [block('oof', labels.map(label => [label]), this.targetNames)];
+      sample_ids: features.sample_ids, values, target_names: target_names });
+    const predictions = [block('oof', labels.map(label => [label]), this.target_names)];
     if (head.probabilities) {
-      const proba = model.predictProba(features.matrix, features.featureNames);
-      matrix(proba, features.sampleIds);
+      const proba = model.predictProba(features.matrix, features.feature_names);
+      matrix(proba, features.sample_ids);
       require(proba.cols === k, 'Native class probabilities disagree with the declared vocabulary width');
       const rows = Array.from({ length: proba.rows }, (_, row) => Array.from(proba.data.subarray(row * k, (row + 1) * k)));
       requireDistributions(rows, k, 'Native class probabilities');
       // Column j is class id j; names follow the class_probability output contract.
-      predictions.push(block('probabilities', rows, this.classLabels.map(label => `${this.targetNames[0]}:${label}`)));
+      predictions.push(block('probabilities', rows, this.class_labels.map(label => `${this.target_names[0]}:${label}`)));
     }
-    const targets = task.phase === 'FIT_CV' ? [{ level: 'sample', unit_ids: features.sampleIds.map(id => ({ level: 'sample', id })),
-      values: Array.from(this._targets(features.sampleIds, task).data, id => [id]), target_names: this.targetNames }] : [];
+    const targets = task.phase === 'FIT_CV' ? [{ level: 'sample', unit_ids: features.sample_ids.map(id => ({ level: 'sample', id })),
+      values: Array.from(this._targets(features.sample_ids, task).data, id => [id]), target_names: this.target_names }] : [];
     return JSON.stringify({ node_id: node.node_id, outputs: {}, predictions, regression_targets: targets, artifacts,
       artifact_handles: artifactHandles, lineage: {
         record_id: ['lineage:methods-wasm', task.run_id, node.node_id, task.phase, task.variant_id ?? 'base', task.fold_id ?? 'full'].join(':'),
-        run_id: task.run_id, node_id: node.node_id, phase: task.phase, controller_id: this.controllerId,
-        controller_version: this.controllerVersion, variant_id: task.variant_id, fold_id: task.fold_id, branch_path: task.branch_path,
+        run_id: task.run_id, node_id: node.node_id, phase: task.phase, controller_id: this.controller_id,
+        controller_version: this.controller_version, variant_id: task.variant_id, fold_id: task.fold_id, branch_path: task.branch_path,
         input_lineage: [], artifact_refs: artifacts, params_fingerprint: node.params_fingerprint, data_model_shape_fingerprint: null,
         aggregation_policy_fingerprint: null, seed: null, unsafe_flags: [], metrics: {}, loss_attestations: [], early_stopping_records: [],
       } });
   }
 
   hydrate(request, payload) {
-    require(!this.closed && request.controller_id === this.controllerId && payload instanceof Uint8Array &&
+    require(!this.closed && request.controller_id === this.controller_id && payload instanceof Uint8Array &&
       this._hash(payload) === request.artifact.content_fingerprint, 'Invalid source-composition payload owner or hash');
     const saved = strictJson(new TextDecoder('utf-8', { fatal: true }).decode(payload));
     require(saved.schema === SCHEMA && saved.profile === N4M_SOURCE_PROFILE &&
-      saved.controller_version === this.controllerVersion && saved.node_id === request.node_id &&
-      saved.params_fingerprint === request.params_fingerprint && same(saved.target_names, this.targetNames),
+      saved.controller_version === this.controller_version && saved.node_id === request.node_id &&
+      saved.params_fingerprint === request.params_fingerprint && same(saved.target_names, this.target_names),
     'Source-composition payload belongs to another profile/node/target');
     // Classification fields exist only in classification payloads and bind the vocabulary.
-    require(this.classification ? saved.task === 'classification' && same(saved.class_labels, this.classLabels) :
+    require(this.classification ? saved.task === 'classification' && same(saved.class_labels, this.class_labels) :
       !Object.hasOwn(saved, 'task') && !Object.hasOwn(saved, 'class_labels'),
     'Source-composition payload task or class vocabulary differs from this controller');
     const recipe = operatorRecipe(saved.recipe);
     require(same(recipe, operatorRecipe(this.operators[request.node_id])),
       'Saved source operations, schemas or head parameters differ from the declared operator');
     ids(saved.feature_names, 'Fitted feature names');
-    require(Array.isArray(saved.block_widths) && saved.block_widths.length === recipe.sourceOps.length + (saved.prediction_width ? 1 : 0) &&
+    require(Array.isArray(saved.block_widths) && saved.block_widths.length === recipe.source_ops.length + (saved.prediction_width ? 1 : 0) &&
       saved.block_widths.every(width => Number.isSafeInteger(width) && width > 0) &&
       saved.block_widths.reduce((n, width) => n + width, 0) === saved.feature_names.length &&
-      Array.isArray(saved.source_states) && saved.source_states.length === recipe.sourceOps.length,
+      Array.isArray(saved.source_states) && saved.source_states.length === recipe.source_ops.length,
     'Incomplete fitted source/block inventory');
     const chains = [];
     let head;
     try {
-      recipe.sourceOps.forEach((source, index) => {
+      recipe.source_ops.forEach((source, index) => {
         const states = saved.source_states[index];
         require(Array.isArray(states) && states.length === source.steps.length, 'Source chain/state count differs');
         chains.push(source.steps.length ? NativeSourceChain.fromStates(this.methods, source.steps, states.map(stateBytes)) : null);
@@ -418,37 +418,37 @@ export class N4mWasmSourceController extends N4mWasmRegressionController {
       head = this.methods.RolePipeline.fromStates(saved.effective_steps, saved.head_states.map(stateBytes), { featureNames: saved.feature_names });
       if (this.classification) this._requireVocabulary(head, 'hydrated head');
       return this._handle({ model: head, chains, recipe, effectiveSteps: saved.effective_steps,
-        featureNames: saved.feature_names, blockWidths: saved.block_widths, nodeId: saved.node_id,
-        paramsFingerprint: saved.params_fingerprint, artifactId: request.artifact.id,
+        feature_names: saved.feature_names, blockWidths: saved.block_widths, node_id: saved.node_id,
+        paramsFingerprint: saved.params_fingerprint, artifact_id: request.artifact.id,
         contentFingerprint: request.artifact.content_fingerprint });
     } catch (error) { head?.dispose(); chains.forEach(chain => chain?.dispose()); throw error; }
   }
 
-  invoke(controllerId, taskJson, exactSeed = null) {
-    require(!this.closed && controllerId === this.controllerId, 'Wrong or closed source controller');
-    const task = strictJson(taskJson);
+  invoke(controller_id, task_json, exact_seed = null) {
+    require(!this.closed && controller_id === this.controller_id, 'Wrong or closed source controller');
+    const task = strictJson(task_json);
     if (task.operation) {
       // Reuse the existing attested byte transport, but release all source chains.
       if (task.operation === 'release_hydrated_artifact_payload') {
-        require(task.schema_version === 1 && task.handle?.owner_controller === this.controllerId, 'Foreign source handle');
+        require(task.schema_version === 1 && task.handle?.owner_controller === this.controller_id, 'Foreign source handle');
         const entry = this.models.get(task.handle.handle);
         require(entry, 'Unknown source handle'); this._dispose(entry); this.models.delete(task.handle.handle);
         return JSON.stringify({ operation: 'released_hydrated_artifact_payload', schema_version: 1 });
       }
-      return super.invoke(controllerId, taskJson);
+      return super.invoke(controller_id, task_json);
     }
     const node = task.node_plan;
-    require(node.kind === 'model' && node.controller_id === this.controllerId && node.controller_version === this.controllerVersion &&
+    require(node.kind === 'model' && node.controller_id === this.controller_id && node.controller_version === this.controller_version &&
       ['FIT_CV', 'REFIT', 'PREDICT'].includes(task.phase), 'Invalid source controller task');
     require(!Object.keys(task.data_view_receipts ?? {}).length && !(task.required_loss_attestations ?? []).length &&
       !task.residual_targets && (!task.fit_influence || task.fit_influence.mechanism === 'uniform_rows' &&
       !(task.fit_influence.row_weights ?? []).length), 'Source profile does not support generated views/custom losses/weighted influence');
     require(!(task.phase === 'FIT_CV' && Object.keys(task.prediction_inputs ?? {}).some(key => key.endsWith(':test'))),
       'Additional CV test streams require a specialized controller');
-    const token = exactSeed ?? strictJson(taskJson, 'seed');
+    const token = exact_seed ?? strictJson(task_json, 'seed');
     const seed = token === 'null' || token === null ? null : String(token);
     require(seed === null || /^\d+$/.test(seed) && BigInt(seed) <= 18446744073709551615n, 'Task seed must be an exact decimal u64');
-    this.onTask?.({ nodeId: node.node_id, phase: task.phase, foldId: task.fold_id });
+    this.on_task?.({ node_id: node.node_id, phase: task.phase, fold_id: task.fold_id });
     const recipe = this._recipe(task);
     let entry, kept = false;
     try {
@@ -456,38 +456,38 @@ export class N4mWasmSourceController extends N4mWasmRegressionController {
         const inputs = Object.entries(task.artifact_inputs ?? {});
         require(inputs.length === 1, 'PREDICT requires one source-composition artifact');
         const [key, input] = inputs[0], handle = task.input_handles?.[key];
-        require(handle?.owner_controller === this.controllerId && handle.kind === 'model', 'Foreign fitted source model');
+        require(handle?.owner_controller === this.controller_id && handle.kind === 'model', 'Foreign fitted source model');
         entry = this.models.get(handle.handle);
-        require(entry && entry.nodeId === node.node_id && entry.paramsFingerprint === node.params_fingerprint &&
-          input.params_fingerprint === node.params_fingerprint && input.artifact?.id === entry.artifactId &&
+        require(entry && entry.node_id === node.node_id && entry.paramsFingerprint === node.params_fingerprint &&
+          input.params_fingerprint === node.params_fingerprint && input.artifact?.id === entry.artifact_id &&
           input.artifact?.content_fingerprint === entry.contentFingerprint && same(entry.recipe, recipe), 'Fitted source recipe binding differs');
         kept = true;
       } else {
         const train = this._cohort(task, recipe, false);
         if (task.phase === 'FIT_CV') {
           const valid = this._cohort(task, recipe, true);
-          require(train.sampleIds.every(id => !valid.sampleIds.includes(id)), 'Source fit and validation identities overlap');
+          require(train.sample_ids.every(id => !valid.sample_ids.includes(id)), 'Source fit and validation identities overlap');
         }
         entry = this._fit(task, recipe, train, seed);
       }
       const cohort = this._cohort(task, recipe, task.phase !== 'REFIT' ||
         Object.keys(task.prediction_inputs ?? {}).some(key => key.endsWith(':refit')));
       const features = this._encoded(cohort, recipe, entry.chains);
-      require(same(features.featureNames, entry.featureNames) && same(features.blocks, entry.blockWidths), 'Fitted feature order or block widths differ');
+      require(same(features.feature_names, entry.feature_names) && same(features.blocks, entry.blockWidths), 'Fitted feature order or block widths differ');
       if (task.phase === 'REFIT') {
-        const state = { schema: SCHEMA, profile: N4M_SOURCE_PROFILE, controller_version: this.controllerVersion,
-          node_id: node.node_id, params_fingerprint: node.params_fingerprint, target_names: this.targetNames,
-          recipe, execution_seed: seed, effective_steps: entry.effectiveSteps, feature_names: entry.featureNames,
+        const state = { schema: SCHEMA, profile: N4M_SOURCE_PROFILE, controller_version: this.controller_version,
+          node_id: node.node_id, params_fingerprint: node.params_fingerprint, target_names: this.target_names,
+          recipe, execution_seed: seed, effective_steps: entry.effectiveSteps, feature_names: entry.feature_names,
           block_widths: entry.blockWidths, prediction_width: cohort.prediction?.matrix.cols ?? 0,
           source_states: entry.chains.map(chain => chain ? chain.exportStates().map(state => Array.from(state.n4me)) : []),
           head_states: entry.model.exportStates().map(state => Array.from(state.n4me)),
-          ...(this.classification ? { task: 'classification', class_labels: this.classLabels } : {}) };
+          ...(this.classification ? { task: 'classification', class_labels: this.class_labels } : {}) };
         const payload = new TextEncoder().encode(JSON.stringify(state)), hash = this._hash(payload);
-        const artifactId = `artifact:sources:${this._hash(new TextEncoder().encode(JSON.stringify([task.run_id, node.node_id, task.variant_id])))}`;
-        require(!this.artifacts.has(artifactId), 'Duplicate source REFIT artifact');
-        const artifact = { id: artifactId, kind: 'methods_source_pipeline', controller_id: this.controllerId,
+        const artifact_id = `artifact:sources:${this._hash(new TextEncoder().encode(JSON.stringify([task.run_id, node.node_id, task.variant_id])))}`;
+        require(!this.artifacts.has(artifact_id), 'Duplicate source REFIT artifact');
+        const artifact = { id: artifact_id, kind: 'methods_source_pipeline', controller_id: this.controller_id,
           backend: 'raw', uri: `artifacts/${hash}.json`, content_fingerprint: hash, size_bytes: payload.length,
-          plugin: 'dagml.methods.wasm.sources', plugin_version: this.controllerVersion };
+          plugin: 'dagml.methods.wasm.sources', plugin_version: this.controller_version };
         const result = strictJson(this._result(task, features, entry.model, [artifact], {}));
         if (cohort.refitPredict) result.predictions.forEach(block => { block.partition = 'test'; });
         // A native REFIT task may carry an explicitly admitted test data view.
@@ -496,15 +496,15 @@ export class N4mWasmSourceController extends N4mWasmRegressionController {
         if (!cohort.prediction && Object.values(task.data_views ?? {}).some(view => view.partition === 'predict')) {
           const testRaw = this._raw(task, recipe, 'predict');
           const testFeatures = this._encoded({ raw: testRaw, prediction: null }, recipe, entry.chains);
-          require(same(testFeatures.featureNames, entry.featureNames) && same(testFeatures.blocks, entry.blockWidths),
+          require(same(testFeatures.feature_names, entry.feature_names) && same(testFeatures.blocks, entry.blockWidths),
             'REFIT test feature/block contract differs');
           const testResult = strictJson(this._result(task, testFeatures, entry.model, [], {}));
           testResult.predictions.forEach(block => { block.partition = 'test'; });
           result.predictions.push(...testResult.predictions);
         }
-        const handle = this._handle({ ...entry, nodeId: node.node_id, paramsFingerprint: node.params_fingerprint,
-          artifactId, contentFingerprint: hash });
-        this.artifacts.set(artifactId, { payload, handle }); result.artifact_handles = { [artifactId]: handle }; kept = true;
+        const handle = this._handle({ ...entry, node_id: node.node_id, paramsFingerprint: node.params_fingerprint,
+          artifact_id, contentFingerprint: hash });
+        this.artifacts.set(artifact_id, { payload, handle }); result.artifact_handles = { [artifact_id]: handle }; kept = true;
         return JSON.stringify(result);
       }
       return this._result(task, features, entry.model, [], {});

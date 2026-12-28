@@ -115,7 +115,7 @@ impl<'a> RecipeColumns<'a> {
         }
     }
 
-    /// The answer of the command `pipeline-columns`. `places` has the place of each step in the
+    /// The answer of the command `pipeline_columns`. `places` has the place of each step in the
     /// recipe, and `variants` the choices of each pipeline.
     pub(super) fn answer(
         &self,

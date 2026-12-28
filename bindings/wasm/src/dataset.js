@@ -1,9 +1,9 @@
 // The values of a user as JSON. IO makes the record of a dataset, nirs4all.dataset.v1, from them or from files.
-import { answered, exactJson, isAnswer, list, object, optional, snake, textOf, tokens } from './json.js';
+import { answered, exactJson, isAnswer, list, object, optional, textOf, tokens } from './json.js';
 import { ask, call, isPath, needsNode, warned } from './core.js';
 
 /** The options of a function. An unknown name is refused, so that no misspelled one is lost. */
-export function options(given, known) {
+export function check_options(given, known) {
   const unknown = Object.keys(given ?? {}).filter((name) => !known.includes(name));
   if (unknown.length) throw new TypeError(`Unknown option ${unknown.join(', ')}: the options are ${known.join(', ')}`);
   return given ?? {};
@@ -56,24 +56,24 @@ export const columns = (metadata) => Object.fromEntries(Object.entries(metadata)
 }));
 
 /** Numbers are measured values; text and booleans are classes. `null`, `undefined` and `NaN` are missing. */
-function targets(y, { taskType, targetNames }) {
-  if (y === undefined || y === null) return { task_type: taskType };
+function targets(y, { task_type, target_names }) {
+  if (y === undefined || y === null) return { task_type };
   const named = !isTable(y), rows = isBlock(y) ? matrix(y, 'y') : y;
   const lists = named ? Object.values(y) : isList(rows[0]) ? Array.from(rows[0], (_, column) => Array.from(rows, (row) => row[column])) : [rows];
   const given = lists.map(cells), classes = given.flat().some((value) => typeof value === 'string' || typeof value === 'boolean');
   return {
     targets: given.map((column) => column.map((value) => (classes ? value === null ? null : String(value) : number(value, 'y')))),
     target_dtype: [y, y.data ?? y.values, y[0], ...lists].some((list) => list instanceof Float32Array) ? 'float32' : undefined,
-    target_names: targetNames ?? (named ? Object.keys(y) : undefined), task_type: taskType ?? (classes ? 'classification' : undefined),
+    target_names: target_names ?? (named ? Object.keys(y) : undefined), task_type: task_type ?? (classes ? 'classification' : undefined),
   };
 }
 
 // The matrices of the sources, and what the user says of their columns.
-function sourcesOf(X, { wavelengths, unit = 'nm', featureNames }) {
+function sourcesOf(X, { wavelengths, unit = 'nm', feature_names }) {
   const named = isTable(X) ? { spectra: X } : X, names = Object.keys(named);
-  if (wavelengths && featureNames) throw new TypeError('wavelengths and featureNames both describe the columns: give one of them');
-  if (names.length > 1 && (wavelengths || featureNames)) throw new TypeError('wavelengths and featureNames describe one source');
-  const headers = wavelengths ? Array.from(wavelengths) : featureNames && namesOf(featureNames, 'featureNames');
+  if (wavelengths && feature_names) throw new TypeError('wavelengths and feature_names both describe the columns: give one of them');
+  if (names.length > 1 && (wavelengths || feature_names)) throw new TypeError('wavelengths and feature_names describe one source');
+  const headers = wavelengths ? Array.from(wavelengths) : feature_names && namesOf(feature_names, 'feature_names');
   return { matrices: Object.values(named).map((source) => matrix(source)), sources: names.map((name) => ({ name, headers, unit: wavelengths && unit })) };
 }
 
@@ -96,9 +96,9 @@ export class Dataset {
   toJSON() { return answered(this.record); }
 }
 
-const NAMES = ['sampleIds', 'metadata', 'groups', 'repetition', 'independentUnitIds', 'partition', 'wavelengths', 'unit', 'featureNames', 'targetNames',
-  'taskType', 'folds', 'aggregate', 'operands', 'target', 'name'];
-const HELD = ['sampleIds', 'metadata', 'groups', 'independentUnitIds', 'partition', 'target'];
+const NAMES = ['sample_ids', 'metadata', 'groups', 'repetition', 'independent_unit_ids', 'partition', 'wavelengths', 'unit', 'feature_names', 'target_names',
+  'task_type', 'folds', 'aggregate', 'operands', 'target', 'name'];
+const HELD = ['sample_ids', 'metadata', 'groups', 'independent_unit_ids', 'partition', 'target'];
 const BESIDE = ['folds', 'operands', 'aggregate', 'repetition', 'row_numbers'];
 const isRecord = (value) => typeof value?.schema === 'string' && value.dataset !== undefined;
 
@@ -117,9 +117,9 @@ function files(X) {
 
 /** The rows of a run: spectra `X`, the target `y` and what else is known of the samples. Or the files that hold
  * them, which IO reads. IO has the rules on names, targets, groups, partitions and folds. */
-export async function dataset(X, y, given) {
-  if (X instanceof Dataset && y === undefined && given === undefined) return X;
-  const o = options(given, NAMES), { folds, operands, aggregate, repetition } = o, held = recordText(X);
+export async function dataset(X, y, options) {
+  if (X instanceof Dataset && y === undefined && options === undefined) return X;
+  const o = check_options(options, NAMES), { folds, operands, aggregate, repetition } = o, held = recordText(X);
   if (held !== undefined) {
     if ((y ?? undefined) !== undefined || HELD.some((name) => o[name] !== undefined)) throw new TypeError('This dataset already holds its target, its names, its partitions and its metadata');
     return new Dataset(held, { folds: optional(folds), operands: optional(operands), aggregate: optional(aggregate), repetition: optional(repetition) });
@@ -127,15 +127,15 @@ export async function dataset(X, y, given) {
   const input = files(X), { matrices, sources } = input ? {} : sourcesOf(X, o);
   if (input) needsNode('the files of a dataset');
   const rows = {
-    name: o.name ?? (input ? undefined : 'dataset'), sources, sample_ids: o.sampleIds && namesOf(o.sampleIds, 'sampleIds', matrices?.[0].length), ...targets(y, o),
-    metadata: o.metadata && columns(o.metadata), groups: isList(o.groups) ? cells(o.groups) : o.groups, repetition, independent_unit_ids: o.independentUnitIds,
+    name: o.name ?? (input ? undefined : 'dataset'), sources, sample_ids: o.sample_ids && namesOf(o.sample_ids, 'sample_ids', matrices?.[0].length), ...targets(y, o),
+    metadata: o.metadata && columns(o.metadata), groups: isList(o.groups) ? cells(o.groups) : o.groups, repetition, independent_unit_ids: o.independent_unit_ids,
     partitions: typeof o.partition === 'string' ? [o.partition] : o.partition, folds, aggregate,
   };
   return readDataset({ input, target: optional(o.target), rows: exactJson(rows, true), editable: 'true' }, matrices, optional(operands));
 }
 
 async function readDataset(request, matrices, operands) {
-  const { text } = await ask('dataset-read', { ...request, matrices: optional(matrices), operands });
+  const { text } = await ask('dataset', { ...request, matrices: optional(matrices), operands });
   const answer = tokens(text), beside = BESIDE.filter((name) => answer[name] !== undefined).map((name) => [name, exactJson(answer[name])]);
   warned(answer);
   const order = answer.order?.map((row) => Number(row.rawJSON));
@@ -147,7 +147,7 @@ async function readDataset(request, matrices, operands) {
 export async function asDataset(value) {
   if (value instanceof Dataset) {
     if (!value.edit) return value;
-    return readDataset({ rows: await query(value, 'declared') }, value.matrices, value.operands);
+    return readDataset({ rows: await query(value, 'dataset_declared') }, value.matrices, value.operands);
   }
   if (value && !isList(value) && value.X !== undefined) {
     const { X, y, ...rest } = value;
@@ -163,38 +163,38 @@ export async function members(value) {
   return { dataset: text, ...beside };
 }
 
-/** New rows, without a target: a matrix, `{ X, sampleIds, metadata }`, or a dataset. */
+/** New rows, without a target: a matrix, `{ X, sample_ids, metadata }`, or a dataset. */
 export async function newRows(data) {
   const given = isMatrix(data) ? { X: data } : data;
-  if (!given || !isMatrix(given.X) || !Object.keys(given).every((name) => ['X', 'sampleIds', 'metadata'].includes(name))) return { dataset: await datasetText(data) };
+  if (!given || !isMatrix(given.X) || !Object.keys(given).every((name) => ['X', 'sample_ids', 'metadata'].includes(name))) return { dataset: await datasetText(data) };
   const X = matrix(given.X);
   return {
-    x: exactJson(X), sample_ids: given.sampleIds && list(namesOf(given.sampleIds, 'sampleIds', X.length)),
+    x: exactJson(X), sample_ids: given.sample_ids && list(namesOf(given.sample_ids, 'sample_ids', X.length)),
     metadata: given.metadata && optional(columns(given.metadata)),
   };
 }
 
 /** Rows with their predictions, for a calibration. */
-export function predictedRows(yPred, sampleIds, yTrue, classes, { unitIds, originIds, groups, augmented, rowIdentity }) {
+export function predictedRows(y_pred, sample_ids, y_true, classes, { unit_ids, origin_ids, groups, augmented, row_identity }) {
   const table = (values, what) => {
     const rows = matrix(isList(values) && !isList(values[0]) ? Array.from(values, (value) => [value]) : values, what);
     if (rows.some((row) => row.includes(null))) throw new TypeError(`${what} has a missing value`);
     return rows;
   };
-  const rows = table(yPred, 'yPred'), n = rows.length, named = (ids, what) => (ids?.length ? list(namesOf(ids, what)) : undefined);
-  const truth = yTrue === undefined || yTrue === null ? undefined
-    : classes ? Array.from(yTrue, (value) => (isList(value) ? Array.from(value) : [value])) : table(yTrue, 'yTrue');
-  if (truth && truth.length !== n) throw new TypeError(`yTrue has ${truth.length} rows for ${n}`);
+  const rows = table(y_pred, 'y_pred'), n = rows.length, named = (ids, what) => (ids?.length ? list(namesOf(ids, what)) : undefined);
+  const truth = y_true === undefined || y_true === null ? undefined
+    : classes ? Array.from(y_true, (value) => (isList(value) ? Array.from(value) : [value])) : table(y_true, 'y_true');
+  if (truth && truth.length !== n) throw new TypeError(`y_true has ${truth.length} rows for ${n}`);
   return object({
-    sample_ids: list(namesOf(sampleIds, 'sampleIds')), predictions: exactJson(rows), unit_ids: named(unitIds, 'unitIds'), origin_ids: named(originIds, 'originIds'),
+    sample_ids: list(namesOf(sample_ids, 'sample_ids')), predictions: exactJson(rows), unit_ids: named(unit_ids, 'unit_ids'), origin_ids: named(origin_ids, 'origin_ids'),
     truth: optional(truth), augmented: augmented && list(Array.from(augmented, Boolean)), groups: groups && optional(columns(groups)),
-    row_identity: optional(rowIdentity),
+    row_identity: optional(row_identity),
   });
 }
 
 // Only the view crosses the boundary for a question or an edit.
 async function query(data, name, options = {}) {
-  const { answer } = await call('dataset-view', { view: optional(data.view), ask: optional(name), options: optional(options) });
+  const { answer } = await call(name, { view: optional(data.view), options: optional(options) });
   return answer;
 }
 
@@ -204,32 +204,32 @@ function blocks(data) {
 
 async function change(data, name, options, more) {
   if (more) options.shapes = more.map((m) => [m.length, m[0]?.length ?? 0]);
-  const result = await call('dataset-view', { view: optional(data.view), change: optional(name), options: optional(options), record: 'true' });
+  const result = await call(name, { view: optional(data.view), options: optional(options), record: 'true' });
   for (const warning of [result.warning, result.earlier]) if (warning) console.warn(warning);
   const old = blocks(data);
   return new Dataset(undefined, {}, result.view, more ? old.map((m, i) => m.concat(more[i])) : old, data.operands, result);
 }
 
-const selection = (selector, includeAugmented) => ({ selector, include_augmented: includeAugmented });
+const selection = (selector, include_augmented) => ({ selector, include_augmented });
 
 /** The positions, sample ids, partitions, origins and augmentations of matching rows. */
-export const rows = (data, selector = {}, includeAugmented = true) => query(data, 'rows', selection(selector, includeAugmented));
-export const datasetSummary = (data) => query(data, 'summary');
+export const rows = (data, selector, include_augmented = true) => query(data, 'rows', selection(selector, include_augmented));
+export const dataset_summary = (data) => query(data, 'dataset_summary');
 export const bands = (data, unit, src = 0) => query(data, 'bands', { unit, src });
-export const y = (data, selector, includeAugmented) => query(data, 'y', selection(selector, includeAugmented));
-export const metadata = (data, selector, includeAugmented) => query(data, 'metadata', selection(selector, includeAugmented));
-export const metadataNumeric = (data, column, selector, method = 'label', includeAugmented) =>
-  query(data, 'metadata_numeric', { column, method, ...selection(selector, includeAugmented) });
-export const getTag = (data, name, selector) => query(data, 'get_tag', { name, selector });
+export const y = (data, selector, include_augmented = true) => query(data, 'y', selection(selector, include_augmented));
+export const metadata = (data, selector, include_augmented = true) => query(data, 'metadata', selection(selector, include_augmented));
+export const metadata_numeric = (data, column, selector, method = 'label', include_augmented = true) =>
+  query(data, 'metadata_numeric', { column, method, ...selection(selector, include_augmented) });
+export const get_tag = (data, name, selector) => query(data, 'get_tag', { name, selector });
 
 /** Join sources side by side, in the order in which the user gave them. */
-export async function x(data, selector, includeAugmented) {
-  return spectra(data, (await rows(data, selector, includeAugmented)).position);
+export async function x(data, selector, include_augmented = true) {
+  return spectra(data, (await rows(data, selector, include_augmented)).position);
 }
 
 /** Spectra in the requested order, with a copy identified by its own id. */
-export async function xRows(data, sample) {
-  return spectra(data, await query(data, 'places', { sample }));
+export async function x_rows(data, sample_ids) {
+  return spectra(data, await query(data, 'dataset_places', { sample: sample_ids }));
 }
 
 function spectra(data, position) {
@@ -241,22 +241,22 @@ function spectra(data, position) {
   });
 }
 
-export const setTag = (data, name, sample, values) => change(data, 'set_tag', { name, sample, values });
-export const setFolds = (data, folds) => change(data, 'set_folds', { folds });
-export const declare = (data, settings) => change(data, 'declare', snake(settings));
-export const addMetadata = (data, table) => change(data, 'add_metadata', { columns: columns(table) });
-export const addMetadataColumn = (data, column, values) => change(data, 'add_metadata_column', { column, values: cells(values) });
-export const updateMetadata = (data, column, values, selector, includeAugmented) =>
-  change(data, 'update_metadata', { column, values: cells(values), ...selection(selector, includeAugmented) });
-export const addTargets = (data, values) => change(data, 'add_targets', { columns: targets(values, {}).targets });
-export const addSamples = (data, X, { partition, sampleIds } = {}) =>
-  change(data, 'add_samples', { partition, sample: sampleIds && namesOf(sampleIds, 'sampleIds') }, sourcesOf(X, {}).matrices);
-export const augmentSamples = (data, X, augmentation, selector, count = 1) =>
+export const set_tag = (data, name, sample_ids, values) => change(data, 'set_tag', { name, sample: sample_ids, values });
+export const set_folds = (data, folds) => change(data, 'set_folds', { folds });
+export const declare = (data, settings) => change(data, 'declare', settings);
+export const add_metadata = (data, metadata) => change(data, 'add_metadata', { columns: columns(metadata) });
+export const add_metadata_column = (data, column, values) => change(data, 'add_metadata_column', { column, values: cells(values) });
+export const update_metadata = (data, column, values, selector, include_augmented = true) =>
+  change(data, 'update_metadata', { column, values: cells(values), ...selection(selector, include_augmented) });
+export const add_targets = (data, values) => change(data, 'add_targets', { columns: targets(values, {}).targets });
+export const add_samples = (data, X, indexes = {}) =>
+  change(data, 'add_samples', { ...indexes, sample: indexes.sample && namesOf(indexes.sample, 'sample') }, sourcesOf(X, {}).matrices);
+export const augment_samples = (data, X, augmentation, selector, count = 1) =>
   change(data, 'augment_samples', { augmentation, selector, count }, sourcesOf(X, {}).matrices);
 
 /** The declared signal or the signal detected by Methods on the training spectra. */
-export async function signalType(data, src = 0, redetect = false) {
-  const info = await query(data, 'signal', { src, redetect });
+export async function signal_type(data, src = 0, redetect = false) {
+  const info = await query(data, 'dataset_signal_info', { src, redetect });
   if (!info.detect) return info.signal;
   const source = blocks(data)[src], values = new DataView(new ArrayBuffer(info.position.length * info.cols * 8));
   let offset = 0;

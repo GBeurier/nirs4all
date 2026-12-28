@@ -20,18 +20,18 @@ function server() {
   return (route) => {
     const { origin: from, pathname } = new URL(route.request().url());
     if (from !== origin) return route.abort();
-    if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: `<script type="importmap">${JSON.stringify({ imports })}</script>` });
+    if (pathname === '/') return route.fulfill({ content_type: 'text/html', body: `<script type="importmap">${JSON.stringify({ imports })}</script>` });
     const [, key, ...parts] = pathname.split('/'), path = Object.hasOwn(roots, key) && resolve(roots[key], ...parts);
     if (!path || !path.startsWith(roots[key] + sep)) return route.abort();
-    return route.fulfill({ path, contentType: extname(path) === '.wasm' ? 'application/wasm' : 'text/javascript' });
+    return route.fulfill({ path, content_type: extname(path) === '.wasm' ? 'application/wasm' : 'text/javascript' });
   };
 }
 
 // Both functions run in the page. The saved model goes through IndexedDB.
 const trainInPage = async (name) => {
   const { recipes } = await import('/core/tests/browser-recipes.mjs'), nirs4all = await import('nirs4all');
-  const [methods, dagMl, io] = await Promise.all([nirs4all.loadMethodsWasm(), nirs4all.loadDagMlWasm(), import('@nirs4all/io-wasm/public-dataset')]);
-  const { predictions, saved } = await recipes[name].train({ methods, dagMl, io }, nirs4all);
+  const [methods, dag_ml, io] = await Promise.all([nirs4all.load_methods_wasm(), nirs4all.load_dag_ml_wasm(), import('@nirs4all/io-wasm/public-dataset')]);
+  const { predictions, saved } = await recipes[name].train({ methods, dag_ml, io }, nirs4all);
   await new Promise((done, fail) => {
     const open = indexedDB.open('models', 1);
     open.onupgradeneeded = () => open.result.createObjectStore('models');
@@ -43,23 +43,23 @@ const trainInPage = async (name) => {
 };
 const reloadInPage = async (name) => {
   const { recipes } = await import('/core/tests/browser-recipes.mjs'), nirs4all = await import('nirs4all');
-  const [methods, dagMl, io] = await Promise.all([nirs4all.loadMethodsWasm(), nirs4all.loadDagMlWasm(), import('@nirs4all/io-wasm/public-dataset')]);
+  const [methods, dag_ml, io] = await Promise.all([nirs4all.load_methods_wasm(), nirs4all.load_dag_ml_wasm(), import('@nirs4all/io-wasm/public-dataset')]);
   const saved = await new Promise((done, fail) => { const open = indexedDB.open('models', 1); open.onerror = () => fail(open.error);
     open.onsuccess = () => { const get = open.result.transaction('models').objectStore('models').get(name); get.onsuccess = () => done(get.result); get.onerror = () => fail(get.error); }; });
-  return recipes[name].reload(saved, { methods, dagMl, io }, nirs4all);
+  return recipes[name].reload(saved, { methods, dag_ml, io }, nirs4all);
 };
 
 /** Load the packages in this Node.js, as in a page, and start Chromium. */
 async function start(t) {
-  const [methods, dagMl, io] = await Promise.all([NIRS4ALL_METHODS_JS, NIRS4ALL_DAG_JS, NIRS4ALL_IO_JS].map((path) => import(pathToFileURL(path))));
-  dagMl.initSync({ module: readFileSync(resolve(dirname(NIRS4ALL_DAG_JS), 'dag_ml_wasm_bg.wasm')) });
+  const [methods, dag_ml, io] = await Promise.all([NIRS4ALL_METHODS_JS, NIRS4ALL_DAG_JS, NIRS4ALL_IO_JS].map((path) => import(pathToFileURL(path))));
+  dag_ml.initSync({ module: readFileSync(resolve(dirname(NIRS4ALL_DAG_JS), 'dag_ml_wasm_bg.wasm')) });
   await methods.loadModule();
-  nirs4all.useWasm({ methods });
+  nirs4all.use_wasm({ methods });
   const { chromium } = await import(pathToFileURL(NIRS4ALL_PLAYWRIGHT)), browser = await chromium.launch({ executablePath: NIRS4ALL_CHROMIUM, args: ['--disable-gpu'] });
   t.after(() => browser.close());
   const context = await browser.newContext();
   await context.route('**/*', server());
-  return { context, packages: { methods, dagMl, io } };
+  return { context, packages: { methods, dag_ml, io } };
 }
 
 test('Chromium searches, explains and draws with the values of Node', { skip }, async (t) => {
@@ -75,9 +75,9 @@ test('Chromium searches, explains and draws with the values of Node', { skip }, 
 });
 
 test('Chromium trains, saves and reloads five recipes with the values of Node', { skip }, async (t) => {
-  const { context, packages: { methods, dagMl, io } } = await start(t);
+  const { context, packages: { methods, dag_ml, io } } = await start(t);
   for (const name of Object.keys(recipes)) await t.test(name, async () => {
-    const node = await recipes[name].train({ methods, dagMl, io }, nirs4all);
+    const node = await recipes[name].train({ methods, dag_ml, io }, nirs4all);
     assert.equal(node.predictions.values.length, 6);
     let page = await context.newPage();
     await page.goto(origin);
@@ -87,7 +87,7 @@ test('Chromium trains, saves and reloads five recipes with the values of Node', 
     await page.goto(origin);
     const reloaded = await page.evaluate(reloadInPage, name);
     await page.close();
-    for (const block of [trained, reloaded, await recipes[name].reload(node.saved, { methods, dagMl, io }, nirs4all)]) {
+    for (const block of [trained, reloaded, await recipes[name].reload(node.saved, { methods, dag_ml, io }, nirs4all)]) {
       assert.deepEqual(block.sample_ids, node.predictions.sample_ids);
       assert.deepEqual(block.values, node.predictions.values);
       assert.deepEqual(block.probabilities, node.predictions.probabilities);

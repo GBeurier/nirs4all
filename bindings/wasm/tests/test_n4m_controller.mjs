@@ -5,15 +5,15 @@ import test from 'node:test';
 import { requireMethodsArtifact } from './methods-artifact.js';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import * as dagMl from 'dag-ml-wasm';
-import { N4mWasmRegressionController, prepareLinearRidgeStackRequest } from 'nirs4all/methods/n4m-controller';
+import * as dag_ml from 'dag-ml-wasm';
+import { N4mWasmRegressionController, prepare_linear_ridge_stack_request } from 'nirs4all/methods/n4m-controller';
 
 test('Real Methods fits: adversarial views, durable states and no-fit replay.', async t => {
   const artifact = requireMethodsArtifact(t);
   if (!artifact) return;
   const methods = await import(artifact.indexUrl);
   await methods.loadModule();
-  const controllerId = "controller:methods.wasm.regression";
+  const controller_id = "controller:methods.wasm.regression";
   const operators = { "model:nir": { type: "n4m:models.regularized.ridge" } };
   const ids = ["s0", "s1", "s2", "s3"];
   const rows = [[1, 2], [2, 1], [3, 5], [5, 4]];
@@ -21,11 +21,11 @@ test('Real Methods fits: adversarial views, durable states and no-fit replay.', 
   const dense = data => ({ data: Float64Array.from(data.flat()), rows: data.length, cols: data[0].length });
   const options = {
     methods, operators, digest: bytes => createHash("sha256").update(bytes).digest("hex"),
-    resolveFeatures: ({ view }) => ({ sampleIds: [...view.sample_ids], matrix: dense(view.sample_ids.map(id => rows[ids.indexOf(id)])) }),
-    resolveTargets: ({ sampleIds }) => ({ sampleIds: [...sampleIds], matrix: dense(sampleIds.map(id => [y[ids.indexOf(id)]])) }),
+    resolve_features: ({ view }) => ({ sample_ids: [...view.sample_ids], matrix: dense(view.sample_ids.map(id => rows[ids.indexOf(id)])) }),
+    resolve_targets: ({ sample_ids }) => ({ sample_ids: [...sample_ids], matrix: dense(sample_ids.map(id => [y[ids.indexOf(id)]])) }),
   };
   const task = {
-    node_plan: { node_id: "model:nir", kind: "model", controller_id: controllerId,
+    node_plan: { node_id: "model:nir", kind: "model", controller_id: controller_id,
       controller_version: "1.0.0", params: { alpha: 0.2 }, params_fingerprint: "a".repeat(64) },
     run_id: "run:controller-qualification", variant_id: "variant:0", fold_id: "fold:0",
     phase: "FIT_CV", branch_path: [], input_handles: {}, prediction_inputs: {},
@@ -34,7 +34,7 @@ test('Real Methods fits: adversarial views, durable states and no-fit replay.', 
       "data:x:validation": { partition: "fold_validation", sample_ids: ids.slice(2), source_ids: ["nir"] },
     },
   };
-  const call = (controller, value) => JSON.parse(controller.callback(controllerId, JSON.stringify(value)));
+  const call = (controller, value) => JSON.parse(controller.callback(controller_id, JSON.stringify(value)));
   let fitCalls = 0;
   const originalFit = methods.RolePipeline.prototype.fit;
   methods.RolePipeline.prototype.fit = function (...args) { fitCalls++; return originalFit.apply(this, args); };
@@ -60,18 +60,18 @@ test('Real Methods fits: adversarial views, durable states and no-fit replay.', 
     checked(() => { const value = bad(); value.node_plan.controller_version = "2"; assert.throws(() => call(controller, value), /identity/); });
     checked(() => { const value = bad(); value.data_views["data:x"].sample_ids = ["s0", "s0"]; assert.throws(() => call(controller, value), /unique/); });
     assert.equal(fitCalls, before);
-    const adversarial = new N4mWasmRegressionController({ ...options, resolveFeatures: request => {
-      const resolved = options.resolveFeatures(request);
-      resolved.sampleIds.reverse();
+    const adversarial = new N4mWasmRegressionController({ ...options, resolve_features: request => {
+      const resolved = options.resolve_features(request);
+      resolved.sample_ids.reverse();
       return resolved;
     } });
     checked(() => assert.throws(() => call(adversarial, task), /IDs disagree/));
     adversarial.close();
-    const asynchronous = new N4mWasmRegressionController({ ...options, resolveTargets: async request => options.resolveTargets(request) });
+    const asynchronous = new N4mWasmRegressionController({ ...options, resolve_targets: async request => options.resolve_targets(request) });
     checked(() => assert.throws(() => call(asynchronous, task), /synchronously/));
     asynchronous.close();
-    const multiple = new N4mWasmRegressionController({ ...options, resolveFeatures: request => {
-      const resolved = options.resolveFeatures(request);
+    const multiple = new N4mWasmRegressionController({ ...options, resolve_features: request => {
+      const resolved = options.resolve_features(request);
       if (request.key.includes("x0")) resolved.matrix.data = resolved.matrix.data.map(value => 2 * value);
       return resolved;
     } });
@@ -92,8 +92,8 @@ test('Real Methods fits: adversarial views, durable states and no-fit replay.', 
       data_views: { "data:x": { partition: "full_train", sample_ids: ids, source_ids: ["nir"] } } };
     const fitted = call(controller, refit);
     const artifact = fitted.artifacts[0];
-    const payload = controller.artifactPayload(artifact.id);
-    const request = { node_id: "model:nir", controller_id: controllerId,
+    const payload = controller.artifact_payload(artifact.id);
+    const request = { node_id: "model:nir", controller_id: controller_id,
       params_fingerprint: task.node_plan.params_fingerprint, artifact };
     checked(() => assert.equal(artifact.content_fingerprint, options.digest(payload)));
     const otherRefit = { ...structuredClone(refit), run_id: "run:other-cohort",
@@ -163,7 +163,7 @@ test('Real Methods fits: adversarial views, durable states and no-fit replay.', 
     const metaArtifact = fittedMeta.artifacts[0];
     const metaPrediction = { ...structuredClone(metaTask), phase: "PREDICT",
       prediction_inputs: { "base.oof:predict": block("final", 0.3) },
-      artifact_inputs: { model: { node_id: "model:nir", controller_id: controllerId,
+      artifact_inputs: { model: { node_id: "model:nir", controller_id: controller_id,
         params_fingerprint: task.node_plan.params_fingerprint, artifact: metaArtifact } },
       input_handles: { model: fittedMeta.artifact_handles[metaArtifact.id] } };
     const beforeMetaReplay = fitCalls;
@@ -205,7 +205,7 @@ test('Real Methods fits: adversarial views, durable states and no-fit replay.', 
     } };
     const recipeOperators = { "model:nir": { type: "N4mRolePipeline" } };
     const recipeOptions = { ...options, methods: recordingMethods, operators: recipeOperators,
-      controllerVersion: "1.1.0" };
+      controller_version: "1.1.0" };
     const recipes = [
       [{ class: "n4m:models.pls", params: {} }],
       [{ methodId: "transforms.snv", params: {} }, { class: "n4m:models.pls", params: {} }],
@@ -245,7 +245,7 @@ test('Real Methods fits: adversarial views, durable states and no-fit replay.', 
           operators: { "model:nir": { type: "N4mRolePipeline", steps: recipes[1] } } });
         try { assert.throws(() => call(conflicting, recipeTask(recipes[0], 1)), /recipe disagrees/); }
         finally { conflicting.close(); }
-        const legacy = new N4mWasmRegressionController({ ...recipeOptions, controllerVersion: "1.0.0" });
+        const legacy = new N4mWasmRegressionController({ ...recipeOptions, controller_version: "1.0.0" });
         const value = recipeTask(recipes[0], 1); value.node_plan.controller_version = "1.0.0";
         try { assert.throws(() => call(legacy, value), /requires.*1.1.0/); }
         finally { legacy.close(); }
@@ -256,8 +256,8 @@ test('Real Methods fits: adversarial views, durable states and no-fit replay.', 
       refit.data_views = { "data:x": { partition: "full_train", sample_ids: ["s1", "s0"], source_ids: ["nir"] } };
       const fitted = call(dynamic, refit);
       const artifact = fitted.artifacts[0];
-      const payload = dynamic.artifactPayload(artifact.id);
-      const request = { controller_id: controllerId, node_id: "model:nir",
+      const payload = dynamic.artifact_payload(artifact.id);
+      const request = { controller_id: controller_id, node_id: "model:nir",
         params_fingerprint: refit.node_plan.params_fingerprint, artifact };
       const restored = new N4mWasmRegressionController(recipeOptions);
       try {
@@ -291,13 +291,13 @@ test('the Ridge grid of an AOM chain follows the head that Methods declares', as
   if (!artifact) return;
   const methods = await import(artifact.indexUrl);
   await methods.loadModule();
-  dagMl.initSync({ module: readFileSync(fileURLToPath(new URL('../node_modules/dag-ml-wasm/dag_ml_wasm_bg.wasm', import.meta.url))) });
+  dag_ml.initSync({ module: readFileSync(fileURLToPath(new URL('../node_modules/dag-ml-wasm/dag_ml_wasm_bg.wasm', import.meta.url))) });
   const ids = Array.from({ length: 12 }, (_, i) => `s${i}`);
   const rows = ids.map((_, i) => [i, (i * i) % 7, Math.sin(i)]);
-  const outer = JSON.parse(dagMl.kfold_split_json(JSON.stringify({ n_splits: 2, shuffle: false }), JSON.stringify(ids), 'outer'));
-  const grid = params => prepareLinearRidgeStackRequest({ methods, dagMl, innerSplits: 2,
+  const outer = JSON.parse(dag_ml.kfold_split_json(JSON.stringify({ n_splits: 2, shuffle: false }), JSON.stringify(ids), 'outer'));
+  const grid = params => prepare_linear_ridge_stack_request({ methods, dag_ml, inner_splits: 2,
     request: { outer_folds: outer, branches: [{ target_node: 'model:base', graph: { nodes: [{ operator: { type: 'n4m:aom_pop.aom_chain_fixed_fit' }, params }] } }] },
-    resolveRawFeatures: ({ sampleIds }) => ({ sampleIds, matrix: { data: Float64Array.from(sampleIds.flatMap(id => rows[ids.indexOf(id)])), rows: sampleIds.length, cols: 3 } }),
+    resolve_raw_features: ({ sample_ids }) => ({ sample_ids, matrix: { data: Float64Array.from(sample_ids.flatMap(id => rows[ids.indexOf(id)])), rows: sample_ids.length, cols: 3 } }),
   });
   const omitted = grid({});
   assert.ok(omitted.branches[0].candidates.every(({ params }) => params.param > 0));

@@ -76,7 +76,7 @@ if __name__ == "__main__":
 
         def native_predict(model, names=names, x=x):
             return execute(
-                "pipeline-predict", {"model": model, "sample_ids": names, "x": x}
+                "predict", {"model": model, "sample_ids": names, "x": x}
             )
 
         def browser_predict(model, probe=probe):
@@ -87,7 +87,7 @@ if __name__ == "__main__":
         wasm = json.loads(
             browser.page.evaluate("data=>catalog.exchange(null,data)", case)
         )
-        native = execute("pipeline-run", case)
+        native = execute("run", case)
         print(
             method,
             "WASM to native",

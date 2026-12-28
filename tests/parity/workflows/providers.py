@@ -43,7 +43,7 @@ def python_client():
                 },
             }
             Path("requirements.json").write_text(json.dumps(requirements))
-            resolved = _invoke(None, "runtime-resolve-python", requirements, **options)
+            resolved = _invoke(None, "resolve_python_runtime", requirements, **options)
         else:
             requirements = {
                 "schema": "nirs4all.r-requirements.v1",
@@ -52,7 +52,7 @@ def python_client():
                 "packages": {"jsonlite": {"min": "1.0", "before": "3.0"}},
             }
             Path("r-requirements.json").write_text(json.dumps(requirements))
-            resolved = _invoke(None, "runtime-resolve-r", requirements, **options)
+            resolved = _invoke(None, "resolve_r_runtime", requirements, **options)
         assert resolved == lock
         lock = resolved
         reply = _invoke(None, f"runtime-prepare-{name}", lock, destination=Path("first"), **options)
@@ -143,14 +143,14 @@ def python_client():
     ]:
         try:
             _invoke(
-                None, "runtime-restore", {**request, **override}, workspace="history", destination="restored"
+                None, "restore_runtimes", {**request, **override}, workspace="history", destination="restored"
             )
         except RuntimeError as err:
             assert reason in str(err), err
         else:
             raise AssertionError(reason)
         assert not list(Path("restored").iterdir())
-    restored = _invoke(None, "runtime-restore", request, workspace="history", destination="restored")
+    restored = _invoke(None, "restore_runtimes", request, workspace="history", destination="restored")
     prepared = restored["prepared"]
     assert not any(p["reused"] for p in prepared)
     verified = core.native_workspace(
@@ -182,7 +182,7 @@ def python_client():
         "installations": [p["installation"] for p in prepared[::-1]],
     }
     Path("binding.json").write_text(json.dumps(binding))
-    bound = _invoke(None, "runtime-bind-training", binding, training_request="training.json")
+    bound = _invoke(None, "bind_training_runtimes", binding, training_request="training.json")
     assert bound["installation_indices"] == {"model:base": 1, "transform:snv": 0}
     Path("bound.json").write_text(json.dumps(bound))
     Path("verified.json").write_text(

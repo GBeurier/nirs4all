@@ -51,16 +51,16 @@ let methodsPromise = null;
 let methodsModule = null;
 
 /** The loaded library of Methods. */
-export function loadMethodsWasm() {
+export function load_methods_wasm() {
   return methodsPromise ??= load('@nirs4all/methods').then(async (module) => {
     await module.loadModule?.();
     return methodsModule = module;
   });
 }
 
-export function methodsWasm() {
+export function methods_wasm() {
   if (!methodsModule) {
-    throw new Error('nirs4all methods WASM is not loaded; call loadMethodsWasm() first.');
+    throw new Error('nirs4all methods WASM is not loaded; call load_methods_wasm() first.');
   }
   return methodsModule;
 }
@@ -83,7 +83,7 @@ function initializedWasmLoader(name, init) {
   };
 }
 
-export const loadDagMlWasm = initializedWasmLoader('dag-ml-wasm', async (mod) => {
+export const load_dag_ml_wasm = initializedWasmLoader('dag-ml-wasm', async (mod) => {
   if (typeof mod.default !== 'function') return;
   if (typeof process !== 'undefined' && process?.versions?.node) {
     const { readFile } = await import('node:fs/promises');
@@ -93,10 +93,10 @@ export const loadDagMlWasm = initializedWasmLoader('dag-ml-wasm', async (mod) =>
     await mod.default();
   }
 });
-export const loadDagMlDataWasm = initializedWasmLoader('dag-ml-data-wasm');
-export const loadDatasetsWasm = initializedWasmLoader('@nirs4all/datasets-wasm');
+export const load_dag_ml_data_wasm = initializedWasmLoader('dag-ml-data-wasm');
+export const load_datasets_wasm = initializedWasmLoader('@nirs4all/datasets-wasm');
 
-export async function loadDataIoWasm() {
+export async function load_data_io_wasm() {
   const [formatsMod, ioMod] = await Promise.all([
     initializedFormatsWasm(),
     initializedIoWasm(),

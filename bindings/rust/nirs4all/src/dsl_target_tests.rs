@@ -229,7 +229,7 @@ fn a_stored_model_never_predicts_without_the_states_of_its_target() {
         );
     }
 
-    let retrained = run_pipeline(
+    let retrained = crate::pipeline_workflow::run(
         &json!({"dataset": data, "pipeline": record["config"]["pipeline"]}),
         "spectra",
         &library(),

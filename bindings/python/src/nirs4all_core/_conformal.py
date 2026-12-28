@@ -54,7 +54,7 @@ def calibrate_predictions(y_true: Any, y_pred: Any, sample_ids: Any, *, coverage
                "training_ids": _column(training_ids), "training_unit_ids": _column(training_unit_ids)}
     rows = _rows(y_pred, sample_ids, y_true, unit_ids=unit_ids, groups=groups,
                  origin_ids=origin_ids, augmented=augmented, row_identity=row_identity)
-    calibration = _invoke(cli, "conformal-predictions", {"rows": rows, "options": options},
+    calibration = _invoke(cli, "calibrate_predictions", {"rows": rows, "options": options},
                           archive=model, destination=archive)
     for message in calibration["warnings"]:
         warnings.warn(message, UserWarning, stacklevel=2)
@@ -73,12 +73,12 @@ def apply_calibration(calibration: dict[str, Any] | str | Path, y_pred: Any, sam
     rows = _rows(y_pred, sample_ids, y_true, unit_ids=unit_ids, groups=groups, origin_ids=origin_ids, row_identity=row_identity)
     request = {"rows": rows, "given_ids": _column(given_ids)}
     if isinstance(calibration, (str, Path)):
-        return _invoke(cli, "conformal-predictions", request, archive=calibration)
-    return _invoke(cli, "conformal-predictions", {**request, "calibration": calibration})
+        return _invoke(cli, "apply_calibration", request, archive=calibration)
+    return _invoke(cli, "apply_calibration", {**request, "calibration": calibration})
 
 
 def _on_dataset(model: Any, data: Any, partition: str | dict[str, Any] | None, host: Any, cli: Any, library: Any,
-                archive: Any = None, command: str = "conformal-pipeline", **request: Any) -> dict[str, Any]:
+                archive: Any = None, command: str = "calibrate", **request: Any) -> dict[str, Any]:
     """The answer of a command that reads rows with a model, whose warnings are shown."""
     pipeline = model.pipeline if isinstance(model, RunResult) else model
     request |= {"dataset": dataset(data).to_dict(), "partition": partition}

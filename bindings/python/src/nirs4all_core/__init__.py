@@ -30,7 +30,7 @@ from ._dataset import Dataset, dataset
 from ._fitted_model import FittedModel, load_model, retrain_model
 from ._execution import PortableDataset, parse_execution_plan, run_portable_pipeline
 from ._host_worker import HostWorker
-from ._metrics import classification_diagnostics, regression_diagnostics, validation_diagnostics
+from ._metrics import classification_diagnostics, diagnostics, regression_diagnostics, validation_diagnostics
 from ._n4a import (
     N4aContainer,
     N4aFile,
@@ -52,6 +52,18 @@ from ._n4m_roles import (
 )
 from ._native_multimodal import NativeMultimodal, run_multimodal
 from ._native_pipeline import NativePipeline, generate, run_command, run_pipeline, run_pipelines
+from .generator import expand_recipe, generate_variants
+from ._native_pipeline import (
+    bind_training_runtimes,
+    command,
+    native_json,
+    operator,
+    prepare_python_runtime,
+    prepare_r_runtime,
+    resolve_python_runtime,
+    resolve_r_runtime,
+    restore_runtimes,
+)
 from ._native_workspace import native_workspace, native_workspace_capabilities
 from ._pipeline import (
     PipelineDefinition,
@@ -129,6 +141,18 @@ __all__ = [
     "draw_chart",
     "execution_profiles",
     "formats",
+    "bind_training_runtimes",
+    "command",
+    "diagnostics",
+    "expand_recipe",
+    "generate_variants",
+    "native_json",
+    "operator",
+    "prepare_python_runtime",
+    "prepare_r_runtime",
+    "resolve_python_runtime",
+    "resolve_r_runtime",
+    "restore_runtimes",
     "generate",
     "pipeline_columns",
     "training_columns",

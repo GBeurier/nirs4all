@@ -130,7 +130,7 @@ depends on how you wrote the candidates:
 
 - separate models, or alternatives listed in `_or_`: the first one you declared;
 - a tuning study: the earliest trial;
-- a parameter grid of one model, or the candidates of `run_pipeline`: the order of an
+- a parameter grid of one model, or the candidates of `run`: the order of an
   internal identifier, which is not the order of your list.
 
 If two settings can give exactly the same score, for example class counts on a small
@@ -152,7 +152,7 @@ rows only, and the holdout rows stay out.
 
 After a splitter that makes one single split, such as Kennard-Stone, the refit of a DSL
 recipe uses all training rows. `refit_scope: holdout_train` keeps the reserved rows out of
-the refit. A list of `steps`, the older form of `run_pipeline`, always keeps them out.
+the refit. A list of `steps`, the older form of `run`, always keeps them out.
 <!-- probe, 40 rows, test_size 0.25: nirs4all.run with ShuffleSplit(1) or Kennard-Stone fits 30 then 40 rows; nirs4all_core.run_pipeline with splitters.kennard_stone fits 30 then 30 -->
 <!-- SRC/runtime/tests/nested_stacking.rs holdout_refit_readers_keep_holdout_rows_out_of_every_refit_fit; nirs4all/docs/source/user_guide/data/loading_data.md "Declare a Validation Holdout" -->
 

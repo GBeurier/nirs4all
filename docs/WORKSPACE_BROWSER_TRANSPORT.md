@@ -27,12 +27,12 @@ its files in a folder. Give the page the bytes of `experiment.json`, the three f
 `model.n4a` when the index names it. Use each file's path relative to the folder as its key in `files`.
 
 ```js
-import { openExperiment, results, predict } from 'nirs4all';
+import { open_experiment, results, predict } from 'nirs4all';
 
-const experiment = await openExperiment(files); // { 'results/manifest.json': Uint8Array, ... }
+const experiment = await open_experiment(files); // { 'results/manifest.json': Uint8Array, ... }
 const { final, cv } = await results(experiment, 'best');
 const rows = await results(experiment, 'top', { n: 5 });
 const prediction = await predict(experiment.model, X); // when the files have model.n4a
 ```
 
-`openExperiment` checks the hash of each file. It refuses an experiment with a file that is missing or changed.
+`open_experiment` checks the hash of each file. It refuses an experiment with a file that is missing or changed.

@@ -1,4 +1,4 @@
-//! The command `dataset-read`: files or arrays as the dataset of a run.
+//! The command `dataset`: files or arrays as the dataset of a run.
 use nirs4all::archive_command::execute_archive_command as run;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -11,7 +11,7 @@ fn command(
     let place = |name: &str| folder.join(name).to_string_lossy().into_owned();
     std::fs::write(place("request.json"), request.to_string()).unwrap();
     let mut args = vec![
-        "dataset-read".to_owned(),
+        "dataset".to_owned(),
         "--input".into(),
         place("request.json"),
     ];

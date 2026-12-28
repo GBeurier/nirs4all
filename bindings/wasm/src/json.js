@@ -37,10 +37,6 @@ export const object = (members) => `{${Object.entries(members).filter(([, text])
 export const tokens = (text) => JSON.parse(text, (_, value, context) =>
   (typeof value === 'number' ? JSON.rawJSON(context.source) : value));
 
-/** Core names its options `n_trials`, and JavaScript `nTrials`. */
-export const snake = (options) => Object.fromEntries(Object.entries(options ?? {})
-  .map(([name, value]) => [name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase(), value]));
-
 const texts = new WeakMap();
 
 /** The value of an answer of Core. `textOf` gives its exact text again. */

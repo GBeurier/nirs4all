@@ -176,7 +176,7 @@ def run(root, env):
         save(root, "query.json", query)
         cli_model = execute(
             root,
-            "pipeline-run",
+            "run",
             fit_request,
             "cli-model.json",
             *method_flags,
@@ -185,11 +185,11 @@ def run(root, env):
             "--run-id",
             f"{run_id}:cli",
         )
-        loaded = execute(root, "pipeline-load", cli_model, "cli-loaded.json")
+        loaded = execute(root, "load_model", cli_model, "cli-loaded.json")
         cli_record = json.loads(loaded.read_bytes())
         execute(
             root,
-            "pipeline-predict",
+            "predict",
             save(root, "cli-predict.json", {"model": cli_record, **query}),
             "cli-replay.json",
             *method_flags,
@@ -309,7 +309,7 @@ def run(root, env):
     changed = json.loads(
         execute(
             root,
-            "pipeline-retrain",
+            "retrain",
             request,
             "test-intervention-result.json",
             *method_flags,

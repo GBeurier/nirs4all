@@ -5,7 +5,7 @@ use crate::run_result::tests::{data, numbers, ridges, rmse, stored};
 fn run(dsl: Value, refit: Value) -> Result<Value, String> {
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl, "refit": refit});
     let record = json!({"dataset": data(), "pipeline": recipe});
-    let run = run_pipeline(&record, "spectra", &library(), "run:refit-test");
+    let run = crate::pipeline_workflow::run(&record, "spectra", &library(), "run:refit-test");
     run.map_err(String::from)
 }
 
@@ -47,7 +47,7 @@ fn a_run_without_refit_has_its_scores_and_no_model() {
     stored(&without["results"]);
     assert!(saved(&without).model_archive.is_none() && saved(&with).model_archive.is_some());
     let question = json!({"model": without, "sample_ids": ["q"], "x": [vec![0.5; 7]]});
-    let refusal = predict_pipeline(&question, &library(), "none").unwrap_err();
+    let refusal = crate::pipeline_workflow::predict(&question, &library(), "none").unwrap_err();
     assert!(refusal.contains("no fitted model") && refusal.contains("`refit: true`"));
 }
 
@@ -96,7 +96,7 @@ fn a_ranked_refit_gives_each_of_the_best_pipelines_as_a_model() {
     assert_eq!(averages.len(), alphas.len());
     let refits = refits.as_array().unwrap();
     assert!(refits.iter().all(|refit| averages.contains(&refit)));
-    let named = crate::read_results(&record["results"], &json!({"name": "query"})).unwrap();
+    let named = crate::results(&record["results"], &json!({"name": "query"})).unwrap();
     assert!(named.iter().all(|row| row["branch_name"].is_null()));
     stored(&record["results"]);
     assert_eq!(

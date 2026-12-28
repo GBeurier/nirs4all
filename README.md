@@ -107,10 +107,10 @@ identify the operations and boundaries of each qualified path.
 
 ## Pipeline definitions
 
-The JavaScript `loadPipelineDefinition` loader accepts JSON/YAML text, direct
+The JavaScript `load_pipeline_definition` loader accepts JSON/YAML text, direct
 step arrays and `pipeline` / `steps` envelopes for manifest-resolved
 `n4m:<method id>` role recipes. Pass `{methods}` or first await
-`loadMethodsWasm()`. Legacy Python class aliases are refused. `portableClassNames`
+`load_methods_wasm()`. Legacy Python class aliases are refused. `portable_class_names`
 only extracts names from supplied content; it does not list executable operators.
 `run` trains a recipe, on a page and in Node.js.
 

@@ -160,7 +160,7 @@ fn a_training_row_without_a_target_is_in_no_fold_of_a_splitter() {
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
     let fit = |data: &Value| {
         let record = json!({"dataset": data, "pipeline": recipe});
-        run_pipeline(&record, "spectra", library.as_ref(), "run:unmeasured")
+        crate::pipeline_workflow::run(&record, "spectra", library.as_ref(), "run:unmeasured")
     };
     let mut fewer = data();
     fewer["dataset"]["partitions"]["dtype"] = json!("<U7");
@@ -204,7 +204,7 @@ fn a_training_row_with_one_of_two_targets_takes_no_part() {
     let fit = |data: &Value| {
         let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": ridges()});
         let record = json!({"dataset": data, "pipeline": recipe});
-        run_pipeline(&record, "spectra", library.as_ref(), "run:partial").unwrap()
+        crate::pipeline_workflow::run(&record, "spectra", library.as_ref(), "run:partial").unwrap()
     };
     let some = fit(&data);
     let told = some["training_outcome"]["warnings"].to_string();

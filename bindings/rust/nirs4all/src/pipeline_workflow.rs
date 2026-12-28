@@ -49,10 +49,10 @@ use crate::conformal_rows::RowIdentity;
 pub use dsl_transfer::transfer_choice;
 pub(crate) use fitted_pipeline::FittedPipeline;
 use nirs4all_io_core::public_dataset::{unnamed_rows, NUMBERED};
-pub use pipeline_explain::explain_pipeline;
+pub use pipeline_explain::explain;
 pub(crate) use pipeline_explain::explanation_summary;
 pub use pipeline_result::*;
-pub use pipeline_steps::{transform_pipeline, transform_pipeline_matrix, STEP_ROWS_SCHEMA};
+pub use pipeline_steps::{transform, transform_pipeline_matrix, STEP_ROWS_SCHEMA};
 #[cfg(not(target_arch = "wasm32"))]
 pub use stack_recipe::export_stack_affine;
 pub use stack_recipe::{run_stack, StackKind, StackRecipe};
@@ -385,7 +385,7 @@ pub fn train_native_pipeline_for_export(
 }
 
 /// Fit one fixed model on every training row, without folds, score or selection.
-/// `prediction_names` names its outputs, as in [`run_pipeline`]: the response
+/// `prediction_names` names its outputs, as in [`run`]: the response
 /// columns (time and event of a survival model) are not what it predicts.
 /// The folds of the record serve out-of-fold predictions, which this omits.
 /// A `retrain` takes any number of rows, repetitions and a classifier. It learns from the
@@ -590,7 +590,7 @@ fn predictor_package(
 /// `n_jobs` is the number of workers of the cross-validation, and `checkpoint` the file that
 /// keeps its finished folds: a run that stopped goes on from there. `workspace` is the folder
 /// of a workspace, which keeps each run, also a failed one. None changes a score.
-pub fn run_pipeline(
+pub fn run(
     record: &Value,
     source_id: &str,
     library: &Path,
@@ -700,11 +700,7 @@ pub(crate) fn run_pipeline_with_contract(
 }
 
 /// Train the saved recipe again with the folds, operands and seed of this request.
-pub(crate) fn retrain_pipeline(
-    mut request: Value,
-    library: &Path,
-    run_id: &str,
-) -> Result<Value, String> {
+pub fn retrain(mut request: Value, library: &Path, run_id: &str) -> Result<Value, String> {
     use crate::n4a_owner_native::RetrainMode;
     let fields = request
         .as_object_mut()
@@ -722,7 +718,7 @@ pub(crate) fn retrain_pipeline(
     )
     .map_err(|error| error.to_string())?;
     if !matches!(mode, RetrainMode::Full) {
-        return Err("pipeline-retrain fits every step again; a transfer needs a .n4a file".into());
+        return Err("retrain fits every step again; a transfer needs a .n4a file".into());
     }
     let config = &model["config"];
     let multimodal = model["schema"] == "nirs4all.native-multimodal.v1";
@@ -730,7 +726,7 @@ pub(crate) fn retrain_pipeline(
         match name.as_str() {
             "dataset" => (),
             "operands" | "random_state" | "folds" if !multimodal => (),
-            _ => return Err(format!("pipeline-retrain does not take `{name}`").into()),
+            _ => return Err(format!("retrain does not take `{name}`").into()),
         }
     }
     if multimodal {
@@ -759,7 +755,7 @@ pub(crate) fn retrain_pipeline(
     if lists_steps || crate::read_run::inner_output(&model).is_some() {
         request["retrain_of"] = model;
     }
-    run_pipeline(&request, &source, library, run_id).map_err(String::from)
+    crate::pipeline_workflow::run(&request, &source, library, run_id).map_err(String::from)
 }
 
 /// Execute an IO dataset and a catalog recipe, preserving the typed
@@ -999,9 +995,9 @@ pub(crate) fn prediction_columns(answer: &mut Value) {
 /// recipe with a branch by metadata needs its column in `metadata`; the other
 /// columns are not read. A `dataset` holds the rows with their sources and metadata;
 /// a model of several sources needs it.
-pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
+pub fn predict(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
     runtime_for_series(record, library)?;
-    let rows = read_rows(record, "pipeline-predict", &[], None)?;
+    let rows = read_rows(record, "predict", &[], None)?;
     answer_rows(record, rows, library, run_id)
 }
 
@@ -1021,14 +1017,14 @@ fn answer_rows(
     Ok(answer)
 }
 
-/// [`predict_pipeline`] for a host that has the rows as a matrix, whatever `x` holds.
+/// [`predict`] for a host that has the rows as a matrix, whatever `x` holds.
 pub fn predict_pipeline_matrix(
     record: &Value,
     x: dag_ml_core::NumericMatrix,
     library: &Path,
     run_id: &str,
 ) -> Result<Value, String> {
-    let rows = read_rows(record, "pipeline-predict", &[], Some(x))?;
+    let rows = read_rows(record, "predict", &[], Some(x))?;
     answer_rows(record, rows, library, run_id)
 }
 
@@ -1197,7 +1193,7 @@ mod operand_tests {
         let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
         data["dataset"]["sources"][0]["feature_names"] =
             json!(["f0", "f1", "f2", "f3", "f4", "f5", "f6"]);
-        Ok(run_pipeline(
+        Ok(crate::pipeline_workflow::run(
             &json!({"dataset":data,"operands":operands,"pipeline":{"steps":steps,"candidates":[{}]}}),
             "spectra",
             Path::new(&library),
@@ -1313,7 +1309,8 @@ mod operand_tests {
             .remove(0);
         let request = json!({"model": named, "dataset": reference});
         let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
-        let failure = predict_pipeline(&request, Path::new(&library), "predict").unwrap_err();
+        let failure = crate::pipeline_workflow::predict(&request, Path::new(&library), "predict")
+            .unwrap_err();
         assert!(failure.contains("it has \"standards\""), "{failure}");
 
         for (fit_inputs, message) in [
@@ -1427,7 +1424,7 @@ mod operand_tests {
             let x = crate::test_fixture::dense_training_record();
             let x = &x["dataset"]["sources"][0]["array"]["values"];
             let query = json!({"model":model,"sample_ids":["q1","q0"],"x":[x[9],x[0]]});
-            predict_pipeline(&query, Path::new(&library), "names").unwrap()
+            crate::pipeline_workflow::predict(&query, Path::new(&library), "names").unwrap()
         };
         let (answer, plain) = (predict(&named), predict(&numbers));
         let block = |answer: &Value| answer["outputs"][0]["predictions"][0]["values"].clone();
@@ -1491,7 +1488,9 @@ mod operand_tests {
         // A column that one candidate alone reads is in use.
         let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
         let warnings = |record: Value, run_id: &str| {
-            let run = run_pipeline(&record, "spectra", Path::new(&library), run_id).unwrap();
+            let run =
+                crate::pipeline_workflow::run(&record, "spectra", Path::new(&library), run_id)
+                    .unwrap();
             serde_json::to_value(run).unwrap()["training_outcome"]["warnings"].clone()
         };
         assert_eq!(
@@ -1599,7 +1598,7 @@ mod operand_tests {
             let steps = json!([
                 {"method_id":"preprocessing.scaling.standard_scale","role":"transformer"},
                 {"method_id":"models.regularized.ridge","role":"regressor","params":{"alpha":1}}]);
-            run_pipeline(
+            crate::pipeline_workflow::run(
                 &json!({"dataset":crate::test_fixture::dense_training_record(),
                     "pipeline":{"steps":steps,"candidates":[{"alpha":0.25},{"alpha":alpha}]}}),
                 "spectra",
@@ -1630,7 +1629,7 @@ mod operand_tests {
         }
         let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
         let base = |alpha: Value| json!({"method_id":"models.regularized.ridge","role":"regressor","params":{"alpha":alpha}});
-        let record = run_pipeline(
+        let record = crate::pipeline_workflow::run(
             &json!({"dataset":crate::test_fixture::dense_training_record(),
                 "stack":{"method_id":"aom_pop.linear_ridge_stack","bases":[base(json!(1)),base(json!(4))],
                     "inner_folds":2,"ridge_lambda":1}}),

@@ -1,6 +1,5 @@
 //! Numbers by hand: every score is computed again here from the rows beside it.
 use super::*;
-use crate::pipeline_workflow::run_pipeline;
 use crate::test_fixture::dense_training_record;
 
 const RIDGE: &str = "n4m:models.regularized.ridge";
@@ -37,7 +36,7 @@ pub(crate) fn run_as(run_id: &str, dsl: Value, data: &Value) -> Value {
             "validation_sample_ids": ids(true).map(name).collect::<Vec<_>>()})
     };
     let record = json!({"dataset": data, "pipeline": recipe, "folds": [fold(0), fold(1), fold(2)]});
-    run_pipeline(&record, "spectra", library.as_ref(), run_id).unwrap()
+    crate::pipeline_workflow::run(&record, "spectra", library.as_ref(), run_id).unwrap()
 }
 
 /// The stored rows with these values.
@@ -172,7 +171,9 @@ fn a_run_of_one_fold_without_a_refit_has_the_test_score_of_its_model() {
     let dsl = json!([{"model": {"class": RIDGE, "params": {"alpha": 0.1}}}]);
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl, "refit": false});
     let record = json!({"dataset": data(), "pipeline": recipe, "folds": [fold]});
-    let record = run_pipeline(&record, "spectra", library.as_ref(), "run:one-fold").unwrap();
+    let record =
+        crate::pipeline_workflow::run(&record, "spectra", library.as_ref(), "run:one-fold")
+            .unwrap();
     let results = stored(&record["results"]);
     let tested = rmse(&rows(&results, json!({"fold_id": "f0", "partition": "test"}))[0]);
     let held = rows(&results, json!({"partition": "val"}));

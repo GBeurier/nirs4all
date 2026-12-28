@@ -35,7 +35,7 @@ def training_columns(data: Any, trained: NativePipeline | Any) -> list[np.ndarra
     else:
         training = {"trained": _sources(trained)}
     try:
-        answer = _invoke(None, "training-columns", {"given": _sources(data), **training})
+        answer = _invoke(None, "training_columns", {"given": _sources(data), **training})
     except RuntimeError as refusal:
         raise ValueError(str(refusal)) from None
     return [np.asarray(columns, dtype=int) for columns in _warned(answer)["columns"]]

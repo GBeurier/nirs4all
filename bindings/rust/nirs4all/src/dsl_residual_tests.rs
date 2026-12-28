@@ -54,7 +54,8 @@ pub(super) fn predict_rows(record: &Value, rows: &[usize]) -> BTreeMap<usize, f6
     let stored =
         crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string()).unwrap();
     let request = json!({"model": stored, "sample_ids": ids, "x": x});
-    let replay = predict_pipeline(&request, &library(), "residual-replay").unwrap();
+    let replay =
+        crate::pipeline_workflow::predict(&request, &library(), "residual-replay").unwrap();
     let block = &replay["outputs"][0]["predictions"][0];
     assert_eq!(block["sample_ids"], json!(ids));
     let values: Vec<Vec<f64>> = serde_json::from_value(block["values"].clone()).unwrap();
@@ -217,7 +218,9 @@ fn a_residual_model_equals_its_two_models_fitted_alone() {
 
         // Retraining fits the base, the learner and the gate again.
         let request = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
-        let retrained = run_pipeline(&request, "spectra", &library(), "residual-retrain").unwrap();
+        let retrained =
+            crate::pipeline_workflow::run(&request, "spectra", &library(), "residual-retrain")
+                .unwrap();
         assert_eq!(oof_rows(&retrained, 0), oof_rows(&record, 0));
         assert_eq!(predict_rows(&retrained, &new), predict_rows(&record, &new));
         if fixed.is_some() {
@@ -227,7 +230,9 @@ fn a_residual_model_equals_its_two_models_fitted_alone() {
         let y = first.iter().copied().map(target).collect::<Vec<_>>();
         let request =
             json!({"dataset": table(&first, &y, None), "pipeline": record["config"]["pipeline"]});
-        let retrained = run_pipeline(&request, "spectra", &library(), "residual-other").unwrap();
+        let retrained =
+            crate::pipeline_workflow::run(&request, "spectra", &library(), "residual-other")
+                .unwrap();
         assert_eq!(gate(&first), 0.0, "the gate of these rows is another one");
         let expected = by_hand(&first, 0.0, &new);
         assert_close(&predict_rows(&retrained, &new), &expected, "other rows");

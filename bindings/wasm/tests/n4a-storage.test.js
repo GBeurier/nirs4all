@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { loadArchiveV2Native } from '../src/archive-v2.js';
-import { N4aContainer, openN4aContainer, predictN4aNative, retrainN4aNative, writeN4aContainer, writeN4aStream } from '../src/n4a.js';
+import { load_archive_v2_native } from '../src/archive-v2.js';
+import { N4aContainer, open_n4a_container, predict_n4a_native, retrain_n4a_native, write_n4a_container, write_n4a_stream } from '../src/n4a.js';
 
 // Dedicated gate for generic `.n4a` storage exchange over the shared Core
 // fixture `n4a_host_opaque_v1` (raw members plus `members.json`, `manifest.json`,
@@ -34,10 +34,10 @@ function loadFixture() {
   const expected = JSON.parse(text('expected.json'));
   const fixture = {
     expected,
-    manifestText: text('manifest.json'),
+    manifest_text: text('manifest.json'),
     manifest: JSON.parse(text('manifest.json')),
     members: listing(''),
-    update: { manifestText: text('update/manifest.json'), manifest: JSON.parse(text('update/manifest.json')), members: listing('update/') },
+    update: { manifest_text: text('update/manifest.json'), manifest: JSON.parse(text('update/manifest.json')), members: listing('update/') },
   };
   // The files must agree with the fixture's own recorded per-member identities.
   assert.equal(expected.members.length, fixture.members.length);
@@ -64,39 +64,39 @@ async function refuses(promise, pattern = REFUSAL) {
 }
 
 // Every opened container is closed even when an assertion fails.
-async function withContainer(archiveBytes, action) {
-  const container = await openN4aContainer(archiveBytes);
+async function withContainer(archive_bytes, action) {
+  const container = await open_n4a_container(archive_bytes);
   try { return await action(container); } finally { container.close(); }
 }
 
-const writeBase = (fixture) => writeN4aContainer(fixture.manifestText, fixture.members);
+const writeBase = (fixture) => write_n4a_container(fixture.manifest_text, fixture.members);
 
 test('storage actions accept exact bytes and valid arguments only', async () => {
   const manifest = {};
   const members = [{ path: 'host/x.bin', bytes: new Uint8Array([1]) }];
-  await refuses(openN4aContainer('archive'), /exact bytes/);
-  await refuses(openN4aContainer({}), /exact bytes/);
-  await refuses(writeN4aContainer(manifest, members[0]), /members must be an array/);
-  await refuses(writeN4aContainer(manifest, [{ path: 'host/x.bin', bytes: 'text' }]), /exact bytes/);
-  await refuses(writeN4aContainer(manifest, [{ path: '', bytes: members[0].bytes }]), /path/);
-  await refuses(writeN4aContainer(42, members), /manifest/);
-  await refuses(writeN4aContainer(manifest, members, { base: {} }), /N4aContainer/);
-  assert.throws(() => new N4aContainer({}, {}), /openN4aContainer/);
+  await refuses(open_n4a_container('archive'), /exact bytes/);
+  await refuses(open_n4a_container({}), /exact bytes/);
+  await refuses(write_n4a_container(manifest, members[0]), /members must be an array/);
+  await refuses(write_n4a_container(manifest, [{ path: 'host/x.bin', bytes: 'text' }]), /exact bytes/);
+  await refuses(write_n4a_container(manifest, [{ path: '', bytes: members[0].bytes }]), /path/);
+  await refuses(write_n4a_container(42, members), /manifest/);
+  await refuses(write_n4a_container(manifest, members, { base: {} }), /N4aContainer/);
+  assert.throws(() => new N4aContainer({}, {}), /open_n4a_container/);
 });
 
 test('the public entry point exports the storage API', async () => {
   const index = await import('../src/index.js');
-  assert.equal(index.openN4aContainer, openN4aContainer);
-  assert.equal(index.writeN4aContainer, writeN4aContainer);
+  assert.equal(index.open_n4a_container, open_n4a_container);
+  assert.equal(index.write_n4a_container, write_n4a_container);
   assert.equal(index.N4aContainer, N4aContainer);
 });
 
 test('constructs the fixture container with Core-derived identities', async (t) => {
   const fixture = loadFixture();
-  const { archiveBytes, receipt } = await writeBase(fixture);
-  assert.ok(archiveBytes instanceof Uint8Array);
-  assert.equal(receipt.byte_length, archiveBytes.length);
-  assert.equal(receipt.container_sha256, sha256(archiveBytes));
+  const { archive_bytes, receipt } = await writeBase(fixture);
+  assert.ok(archive_bytes instanceof Uint8Array);
+  assert.equal(receipt.byte_length, archive_bytes.length);
+  assert.equal(receipt.container_sha256, sha256(archive_bytes));
   assert.deepEqual(memberIdentities(receipt), expectedIdentities(fixture.expected.members));
 
   // The dedicated exchange gate requires the owner-generated golden.
@@ -110,32 +110,32 @@ test('constructs the fixture container with Core-derived identities', async (t) 
   assert.equal(receipt.manifest_sha256, golden.manifest_sha256);
 
   // Manifest as text, exact bytes or object, and members in any order, give one container.
-  const reversed = await writeN4aContainer(fixture.manifestText, [...fixture.members].reverse());
-  same(reversed.archiveBytes, archiveBytes);
-  const fromBytes = await writeN4aContainer(new TextEncoder().encode(fixture.manifestText), fixture.members);
+  const reversed = await write_n4a_container(fixture.manifest_text, [...fixture.members].reverse());
+  same(reversed.archive_bytes, archive_bytes);
+  const fromBytes = await write_n4a_container(new TextEncoder().encode(fixture.manifest_text), fixture.members);
   assert.equal(fromBytes.receipt.container_sha256, receipt.container_sha256);
-  const fromObject = await writeN4aContainer(fixture.manifest, fixture.members);
+  const fromObject = await write_n4a_container(fixture.manifest, fixture.members);
   assert.equal(fromObject.receipt.container_sha256, receipt.container_sha256);
 });
 
 test('archives and reads every fixture member, artifact and manifest byte-exactly', async () => {
   const fixture = loadFixture();
-  const { archiveBytes, receipt } = await writeBase(fixture);
-  await withContainer(archiveBytes, (container) => {
+  const { archive_bytes, receipt } = await writeBase(fixture);
+  await withContainer(archive_bytes, (container) => {
     assert.equal(container.closed, false);
     const view = container.view();
     assert.equal(view.readability.storage, 'verified');
     assert.equal(view.readability.container_sha256, receipt.container_sha256);
     assert.equal(view.readability.manifest_sha256, receipt.manifest_sha256);
-    assert.equal(view.readability.byte_length, archiveBytes.length);
+    assert.equal(view.readability.byte_length, archive_bytes.length);
     assert.equal(view.executability, 'not_evaluated');
     // Host-owned payloads stay opaque; nothing is validated, resolved as native or trusted.
     assert.equal(view.readability.training_view.status, 'not_available');
     for (const artifact of view.readability.semantics.artifacts ?? []) assert.notEqual(artifact.content, 'validated', artifact.artifact_id);
 
-    const manifestBytes = container.manifestBytes();
-    assert.equal(sha256(manifestBytes), receipt.manifest_sha256);
-    const stored = JSON.parse(decode(manifestBytes));
+    const manifest_bytes = container.manifest_bytes();
+    assert.equal(sha256(manifest_bytes), receipt.manifest_sha256);
+    const stored = JSON.parse(decode(manifest_bytes));
     assert.equal(stored.container_id, fixture.manifest.container_id);
     assert.deepEqual(expectedIdentities(stored.members), expectedIdentities(fixture.expected.members));
 
@@ -148,7 +148,7 @@ test('archives and reads every fixture member, artifact and manifest byte-exactl
     assert.equal(container.member('manifest.json'), undefined, 'the manifest is not an inventoried member');
 
     for (const artifact of fixture.manifest.artifacts) {
-      const members = container.artifactMembers(artifact.id);
+      const members = container.artifact_members(artifact.id);
       if (artifact.storage.kind === 'reference') {
         assert.deepEqual(members, [], `${artifact.id} is a reference artifact and owns no member`);
         continue;
@@ -156,23 +156,23 @@ test('archives and reads every fixture member, artifact and manifest byte-exactl
       assert.deepEqual(members.map((m) => m.path), artifact.storage.member_paths, artifact.id);
       for (const { path, bytes } of members) same(bytes, bytesOf(fixture, path));
     }
-    assert.equal(container.artifactMembers('artifact:unknown'), undefined);
+    assert.equal(container.artifact_members('artifact:unknown'), undefined);
 
-    same(container.archiveBytes(), archiveBytes);
+    same(container.archive_bytes(), archive_bytes);
   });
 });
 
 test('returned bytes are independent copies of an immutable container', async () => {
   const fixture = loadFixture();
-  const { archiveBytes } = await writeBase(fixture);
-  const input = Uint8Array.from(archiveBytes);
+  const { archive_bytes } = await writeBase(fixture);
+  const input = Uint8Array.from(archive_bytes);
   await withContainer(input, (container) => {
     input.fill(0); // the caller's buffer is not shared with the handle
     container.member('host/model.bin').fill(0);
-    container.archiveBytes().fill(0);
-    container.manifestBytes().fill(0);
+    container.archive_bytes().fill(0);
+    container.manifest_bytes().fill(0);
     same(container.member('host/model.bin'), bytesOf(fixture, 'host/model.bin'));
-    same(container.archiveBytes(), archiveBytes);
+    same(container.archive_bytes(), archive_bytes);
   });
 });
 
@@ -181,12 +181,12 @@ test('the fixture update replaces, retains and deletes against an untouched base
   const { update, expected } = fixture;
   const base = await writeBase(fixture);
   const replacement = update.members.find((m) => m.path === 'host/model.bin');
-  await withContainer(base.archiveBytes, async (container) => {
+  await withContainer(base.archive_bytes, async (container) => {
     // Nothing replaced: the base's own manifest reproduces the base exactly.
-    const unchanged = await writeN4aContainer(container.manifestBytes(), [], { base: container });
-    same(unchanged.archiveBytes, base.archiveBytes);
+    const unchanged = await write_n4a_container(container.manifest_bytes(), [], { base: container });
+    same(unchanged.archive_bytes, base.archive_bytes);
 
-    const updated = await writeN4aContainer(update.manifestText, update.members, { base: container });
+    const updated = await write_n4a_container(update.manifest_text, update.members, { base: container });
     assert.notEqual(updated.receipt.container_sha256, base.receipt.container_sha256);
     t.diagnostic(`measured WASM update container: ${updated.receipt.byte_length} bytes, sha256 ${updated.receipt.container_sha256}`);
     const golden = expected.update.container;
@@ -196,14 +196,14 @@ test('the fixture update replaces, retains and deletes against an untouched base
 
     // The base handle and its bytes are unchanged and still usable.
     assert.equal(container.closed, false);
-    same(container.archiveBytes(), base.archiveBytes);
+    same(container.archive_bytes(), base.archive_bytes);
     for (const { path, bytes } of fixture.members) same(container.member(path), bytes);
 
     const [replaced] = expected.update.replaced;
     assert.equal(sha256(replacement.bytes), replaced.sha256);
     assert.equal(replacement.bytes.length, replaced.byte_length);
-    await withContainer(updated.archiveBytes, (next) => {
-      assert.equal(JSON.parse(decode(next.manifestBytes())).container_id, update.manifest.container_id);
+    await withContainer(updated.archive_bytes, (next) => {
+      assert.equal(JSON.parse(decode(next.manifest_bytes())).container_id, update.manifest.container_id);
       same(next.member(replaced.path), replacement.bytes);
       assert.equal(sha256(next.member(replaced.path)), replaced.sha256);
       for (const path of expected.update.retained_from_base) {
@@ -225,85 +225,85 @@ test('write and update refusals come from Core', async () => {
   const { unknown_member: unknownMember, undeclared_replacement: undeclared } = expected.refusals;
 
   // Fresh write: declared bytes absent, undeclared input, duplicate input, bad path.
-  await refuses(writeN4aContainer(fixture.manifestText, members.slice(1)), /manifest refusal/);
-  await refuses(writeN4aContainer(fixture.manifestText, [...members, { path: undeclared, bytes: members[0].bytes }]), /manifest refusal/);
-  await refuses(writeN4aContainer(fixture.manifestText, [...members, members[0]]), /manifest refusal/);
-  await refuses(writeN4aContainer(fixture.manifestText, [{ path: '../escape.bin', bytes: members[0].bytes }, ...members.slice(1)]), REFUSAL);
+  await refuses(write_n4a_container(fixture.manifest_text, members.slice(1)), /manifest refusal/);
+  await refuses(write_n4a_container(fixture.manifest_text, [...members, { path: undeclared, bytes: members[0].bytes }]), /manifest refusal/);
+  await refuses(write_n4a_container(fixture.manifest_text, [...members, members[0]]), /manifest refusal/);
+  await refuses(write_n4a_container(fixture.manifest_text, [{ path: '../escape.bin', bytes: members[0].bytes }, ...members.slice(1)]), REFUSAL);
 
   // Manifest: unsupported versions, unknown field, invalid JSON.
-  await refuses(writeN4aContainer({ ...manifest, schema_version: 2 }, members), /unsupported format/);
-  await refuses(writeN4aContainer({ ...manifest, minimum_reader_version: 2 }, members), /unsupported format/);
-  await refuses(writeN4aContainer({ ...manifest, unexpected: true }, members), REFUSAL);
-  await refuses(writeN4aContainer('{"schema":', members), REFUSAL);
+  await refuses(write_n4a_container({ ...manifest, schema_version: 2 }, members), /unsupported format/);
+  await refuses(write_n4a_container({ ...manifest, minimum_reader_version: 2 }, members), /unsupported format/);
+  await refuses(write_n4a_container({ ...manifest, unexpected: true }, members), REFUSAL);
+  await refuses(write_n4a_container('{"schema":', members), REFUSAL);
 
-  const { archiveBytes } = await writeBase(fixture);
-  await withContainer(archiveBytes, async (base) => {
+  const { archive_bytes } = await writeBase(fixture);
+  await withContainer(archive_bytes, async (base) => {
     // Update: a declared member neither the base nor the replacements hold.
     const missing = structuredClone(update.manifest);
     missing.members.push({ path: unknownMember, byte_length: 0, sha256: '0'.repeat(64) });
     missing.artifacts.find((a) => a.id === 'model').storage.member_paths.push(unknownMember);
-    await refuses(writeN4aContainer(missing, update.members, { base }), /manifest refusal/);
+    await refuses(write_n4a_container(missing, update.members, { base }), /manifest refusal/);
     // Update: an undeclared replacement, and a duplicate replacement.
-    await refuses(writeN4aContainer(update.manifestText, [...update.members, { path: undeclared, bytes: members[0].bytes }], { base }), /manifest refusal/);
-    await refuses(writeN4aContainer(update.manifestText, [...update.members, ...update.members], { base }), /manifest refusal/);
+    await refuses(write_n4a_container(update.manifest_text, [...update.members, { path: undeclared, bytes: members[0].bytes }], { base }), /manifest refusal/);
+    await refuses(write_n4a_container(update.manifest_text, [...update.members, ...update.members], { base }), /manifest refusal/);
     // Refusals leave the base open and unchanged.
     assert.equal(base.closed, false);
-    same(base.archiveBytes(), archiveBytes);
+    same(base.archive_bytes(), archive_bytes);
   });
 });
 
 test('open refuses tampered, truncated and foreign bytes', async () => {
   const fixture = loadFixture();
-  const { archiveBytes } = await writeBase(fixture);
+  const { archive_bytes } = await writeBase(fixture);
   const model = bytesOf(fixture, 'host/model.bin');
-  const at = Buffer.from(archiveBytes).indexOf(Buffer.from(model));
+  const at = Buffer.from(archive_bytes).indexOf(Buffer.from(model));
   assert.ok(at > 0, 'the stored profile keeps payload bytes verbatim');
 
-  const payload = Uint8Array.from(archiveBytes);
+  const payload = Uint8Array.from(archive_bytes);
   payload[at + model.length - 2] ^= 0x01;
-  await refuses(openN4aContainer(payload));
+  await refuses(open_n4a_container(payload));
 
-  const manifestAt = Buffer.from(archiveBytes).indexOf(Buffer.from(fixture.manifest.container_id));
+  const manifestAt = Buffer.from(archive_bytes).indexOf(Buffer.from(fixture.manifest.container_id));
   assert.ok(manifestAt > 0);
-  const manifest = Uint8Array.from(archiveBytes);
+  const manifest = Uint8Array.from(archive_bytes);
   manifest[manifestAt + 10] ^= 0x01;
-  await refuses(openN4aContainer(manifest));
+  await refuses(open_n4a_container(manifest));
 
-  await refuses(openN4aContainer(archiveBytes.slice(0, archiveBytes.length - 1)));
-  await refuses(openN4aContainer(archiveBytes.slice(0, 64)));
-  await refuses(openN4aContainer(new Uint8Array(0)));
-  await refuses(openN4aContainer(Uint8Array.from(Buffer.from('not a zip archive'))));
-  await refuses(openN4aContainer(model)); // an opaque payload is not a container
+  await refuses(open_n4a_container(archive_bytes.slice(0, archive_bytes.length - 1)));
+  await refuses(open_n4a_container(archive_bytes.slice(0, 64)));
+  await refuses(open_n4a_container(new Uint8Array(0)));
+  await refuses(open_n4a_container(Uint8Array.from(Buffer.from('not a zip archive'))));
+  await refuses(open_n4a_container(model)); // an opaque payload is not a container
 });
 
 test('close frees the handle deterministically and refuses further use', async () => {
   const fixture = loadFixture();
-  const { archiveBytes } = await writeBase(fixture);
-  const container = await openN4aContainer(archiveBytes);
+  const { archive_bytes } = await writeBase(fixture);
+  const container = await open_n4a_container(archive_bytes);
   container.close();
   assert.equal(container.closed, true);
   container.close(); // idempotent
   for (const call of [
-    () => container.view(), () => container.manifestBytes(), () => container.member('host/model.bin'),
-    () => container.artifactMembers('model'), () => container.archiveBytes(),
+    () => container.view(), () => container.manifest_bytes(), () => container.member('host/model.bin'),
+    () => container.artifact_members('model'), () => container.archive_bytes(),
   ]) assert.throws(call, /closed/);
-  await refuses(writeN4aContainer(fixture.manifestText, [], { base: container }), /closed/);
+  await refuses(write_n4a_container(fixture.manifest_text, [], { base: container }), /closed/);
 });
 
 test('readable is not executable: the native predict plan refuses the host entrypoint', async () => {
   const fixture = loadFixture();
-  const { archiveBytes } = await writeBase(fixture);
-  const native = await loadArchiveV2Native();
+  const { archive_bytes } = await writeBase(fixture);
+  const native = await load_archive_v2_native();
   // Constructed directly: this loads no Methods or DAG-ML runtime.
   let refused;
   try {
-    const plan = new native.N4aPredictPlan(archiveBytes, fixture.expected.refusals.entrypoint_id, undefined, 'spectra', 'predict', true, 'request:storage-test');
+    const plan = new native.N4aPredictPlan(archive_bytes, fixture.expected.refusals.entrypoint_id, undefined, 'spectra', 'predict', true, 'request:storage-test');
     plan.free();
   } catch (error) {
     refused = String(error?.message ?? error);
   }
   assert.ok(refused, 'predict must not accept a container outside the native model profile');
-  await withContainer(archiveBytes, (container) => assert.equal(container.view().executability, 'not_evaluated'));
+  await withContainer(archive_bytes, (container) => assert.equal(container.view().executability, 'not_evaluated'));
 });
 
 // ---------------------------------------------------------------------------
@@ -317,7 +317,7 @@ function stubRuntime() {
     calls,
     options: {
       methods: { loadModule: async () => { calls.push('methods.loadModule'); } },
-      dagMl: {
+      dag_ml: {
         execute_training_json() { calls.push('dag.execute'); },
         replay_training_package_json() { calls.push('dag.replay'); },
       },
@@ -326,36 +326,36 @@ function stubRuntime() {
 }
 const RUNTIME_TEXT = /not installed|runtime is unavailable/;
 
-test('public predictN4aNative refuses the opaque host container before loading Methods', async () => {
+test('public predict_n4a_native refuses the opaque host container before loading Methods', async () => {
   const fixture = loadFixture();
-  const { archiveBytes } = await writeBase(fixture);
-  const request = { entrypoint: fixture.expected.refusals.entrypoint_id, sourceId: 'spectra' };
+  const { archive_bytes } = await writeBase(fixture);
+  const request = { entrypoint: fixture.expected.refusals.entrypoint_id, source_id: 'spectra' };
   const stub = stubRuntime();
-  await assert.rejects(predictN4aNative(archiveBytes, { ...request, ...stub.options }), (error) => {
+  await assert.rejects(predict_n4a_native(archive_bytes, { ...request, ...stub.options }), (error) => {
     assert.ok(error instanceof Error);
     assert.doesNotMatch(error.message, RUNTIME_TEXT);
     return true;
   });
   assert.deepEqual(stub.calls, [], 'no runtime object may be touched before Core refuses');
   // Default runtime selection: the refusal is Core's, whether or not Methods is installed.
-  await assert.rejects(predictN4aNative(archiveBytes, request), (error) => {
+  await assert.rejects(predict_n4a_native(archive_bytes, request), (error) => {
     assert.doesNotMatch(String(error?.message ?? error), RUNTIME_TEXT);
     return true;
   });
 });
 
-test('public retrainN4aNative refuses the opaque host container before loading Methods', async () => {
+test('public retrain_n4a_native refuses the opaque host container before loading Methods', async () => {
   const fixture = loadFixture();
-  const { archiveBytes } = await writeBase(fixture);
+  const { archive_bytes } = await writeBase(fixture);
   const record = new Uint8Array([1]);
   const stub = stubRuntime();
-  await assert.rejects(retrainN4aNative(archiveBytes, record, stub.options), (error) => {
+  await assert.rejects(retrain_n4a_native(archive_bytes, record, stub.options), (error) => {
     assert.ok(error instanceof Error);
     assert.doesNotMatch(error.message, RUNTIME_TEXT);
     return true;
   });
   assert.deepEqual(stub.calls, [], 'no runtime object may be touched before Core refuses');
-  await assert.rejects(retrainN4aNative(archiveBytes, record), (error) => {
+  await assert.rejects(retrain_n4a_native(archive_bytes, record), (error) => {
     assert.doesNotMatch(String(error?.message ?? error), RUNTIME_TEXT);
     return true;
   });
@@ -370,7 +370,7 @@ async function loadWithFakeBridge() {
   const bridge = "from './archive-v2.js'", index = "from './page.js'";
   assert.ok(original.includes(bridge) && original.includes(index), 'n4a.js imports changed; update this harness');
   const source = original
-    .replace(bridge, `from '${dataUrl('export const loadArchiveV2Native = async () => globalThis.__n4aFake.native;')}'`)
+    .replace(bridge, `from '${dataUrl('export const load_archive_v2_native = async () => globalThis.__n4aFake.native;')}'`)
     .replace(index, `from '${dataUrl('export const methodsHost = () => globalThis.__n4aFake.methods.loadModule();')}'`);
   return import(dataUrl(source));
 }
@@ -402,17 +402,17 @@ async function withFakeBridge(setup, action) {
   }
 }
 
-const PREDICT = { entrypoint: 'e', sourceId: 's' };
+const PREDICT = { entrypoint: 'e', source_id: 's' };
 const BYTES = new Uint8Array([1]);
 
 test('the predict plan is built before the runtime loads and is freed when the runtime rejects', async () => {
   await withFakeBridge({ loadFails: true }, async (n4a, log) => {
-    await assert.rejects(n4a.predictN4aNative(BYTES, PREDICT), /methods load failed/);
+    await assert.rejects(n4a.predict_n4a_native(BYTES, PREDICT), /methods load failed/);
     assert.deepEqual(log, ['plan.new', 'methods.loadModule', 'plan.free']);
   });
   // A Core refusal ends the call before any runtime object is touched, and surfaces as an Error.
   await withFakeBridge({ core: { refuse: true } }, async (n4a, log) => {
-    await assert.rejects(n4a.predictN4aNative(BYTES, PREDICT), (error) => {
+    await assert.rejects(n4a.predict_n4a_native(BYTES, PREDICT), (error) => {
       assert.ok(error instanceof Error);
       assert.match(error.message, /fake owner refusal/);
       return true;
@@ -423,11 +423,11 @@ test('the predict plan is built before the runtime loads and is freed when the r
 
 test('the retrain facts are read before the runtime loads and are freed when the runtime rejects', async () => {
   await withFakeBridge({ loadFails: true }, async (n4a, log) => {
-    await assert.rejects(n4a.retrainN4aNative(BYTES, BYTES), /methods load failed/);
+    await assert.rejects(n4a.retrain_n4a_native(BYTES, BYTES), /methods load failed/);
     assert.deepEqual(log, ['facts.new', 'methods.loadModule', 'facts.free']);
   });
   await withFakeBridge({ core: { refuse: true } }, async (n4a, log) => {
-    await assert.rejects(n4a.retrainN4aNative(BYTES, BYTES), /fake owner refusal/);
+    await assert.rejects(n4a.retrain_n4a_native(BYTES, BYTES), /fake owner refusal/);
     assert.deepEqual(log, ['facts.new']);
   });
 });
@@ -469,7 +469,7 @@ const sinkOf = () => {
     write(chunk) { sink.chunks.push(chunk); }, close() { sink.closed = true; }, abort(error) { sink.aborted = error; } };
   return sink;
 };
-const chunkFor = async (budget) => BigInt((await loadArchiveV2Native()).n4a_chunk_bytes(budget));
+const chunkFor = async (budget) => BigInt((await load_archive_v2_native()).n4a_chunk_bytes(budget));
 const BUDGET = 65536n; // an explicit budget; Core derives the streaming chunk from it
 
 // A larger member (300 kB) so a small budget forces many chunks.
@@ -477,35 +477,35 @@ async function largeArchive(fixture) {
   // The high-bit term makes successive chunks (4 KiB and up, power-of-two sizes) differ, so a chunk delivered from the wrong buffer position cannot compare equal.
   const big = Uint8Array.from({ length: 300_000 }, (_, i) => (i * 31 + 7 + (i >>> 12)) & 255);
   const base = await writeBase(fixture);
-  const written = await withContainer(base.archiveBytes, (container) =>
-    writeN4aContainer(fixture.update.manifestText, [{ path: 'host/model.bin', bytes: big }], { base: container }));
-  return { big, archiveBytes: written.archiveBytes, receipt: written.receipt };
+  const written = await withContainer(base.archive_bytes, (container) =>
+    write_n4a_container(fixture.update.manifest_text, [{ path: 'host/model.bin', bytes: big }], { base: container }));
+  return { big, archive_bytes: written.archive_bytes, receipt: written.receipt };
 }
 
 test('budget and source arguments are validated before any bridge work', async () => {
   const bytes = new Uint8Array([1]);
   for (const bad of [1.5, -1, '1.0', '-1', 'abc', 2n ** 64n, {}, true]) {
-    await assert.rejects(openN4aContainer(bytes, { memoryBudgetBytes: bad }), /memoryBudgetBytes/, String(bad));
+    await assert.rejects(open_n4a_container(bytes, { memory_budget_bytes: bad }), /memory_budget_bytes/, String(bad));
   }
   const reader = (size) => ({ size, read: async () => bytes });
-  await refuses(openN4aContainer(reader(1.5)), /size/);
-  await refuses(openN4aContainer(reader(-1n)), /size/);
-  await refuses(openN4aContainer(reader(2n ** 64n)), /size/);
-  await refuses(openN4aContainer({ read: async () => bytes }), /exact bytes/);
-  await refuses(writeN4aStream('{}', [], null), /sink/);
-  await refuses(writeN4aStream('{}', {}, { write() {} }), /members must be an array/);
-  await refuses(writeN4aStream('{}', [{ path: 'a', source: 'text' }], { write() {} }), /exact bytes/);
-  await refuses(writeN4aStream('{}', [], { write() {} }, { base: {} }), /N4aContainer/);
+  await refuses(open_n4a_container(reader(1.5)), /size/);
+  await refuses(open_n4a_container(reader(-1n)), /size/);
+  await refuses(open_n4a_container(reader(2n ** 64n)), /size/);
+  await refuses(open_n4a_container({ read: async () => bytes }), /exact bytes/);
+  await refuses(write_n4a_stream('{}', [], null), /sink/);
+  await refuses(write_n4a_stream('{}', {}, { write() {} }), /members must be an array/);
+  await refuses(write_n4a_stream('{}', [{ path: 'a', source: 'text' }], { write() {} }), /exact bytes/);
+  await refuses(write_n4a_stream('{}', [], { write() {} }, { base: {} }), /N4aContainer/);
 });
 
 test('an external source is scanned by Core in ranged reads with exact BigInt offsets', async () => {
   const fixture = loadFixture();
-  const { archiveBytes, receipt } = await writeBase(fixture);
-  const source = randomSource(archiveBytes);
-  const container = await openN4aContainer(source, { memoryBudgetBytes: '00065536' });
+  const { archive_bytes, receipt } = await writeBase(fixture);
+  const source = randomSource(archive_bytes);
+  const container = await open_n4a_container(source, { memory_budget_bytes: '00065536' });
   try {
     assert.equal(container.kind, 'external');
-    assert.equal(container.size, BigInt(archiveBytes.length));
+    assert.equal(container.size, BigInt(archive_bytes.length));
     const [firstOffset, firstLength] = source.reads[0];
     assert.equal(firstOffset + firstLength, container.size, 'the first request is the archive tail');
     assert.ok(source.reads.some(([offset]) => offset === 0n), 'a contiguous pass starts at offset 0');
@@ -518,51 +518,51 @@ test('an external source is scanned by Core in ranged reads with exact BigInt of
     // No member bytes were read, so no semantic or training result is claimed.
     assert.match(JSON.stringify(view.readability.semantics), /not_evaluated/);
     assert.match(JSON.stringify(view.readability.training_view), /not_evaluated/);
-    same(container.manifestBytes(), (await withContainer(archiveBytes, (c) => c.manifestBytes())));
-    assert.deepEqual(container.artifactMemberPaths('model'), ['host/model.bin']);
-    assert.deepEqual(container.artifactMemberPaths('dataset-ref'), []);
-    assert.equal(container.artifactMemberPaths('unknown'), undefined);
+    same(container.manifest_bytes(), (await withContainer(archive_bytes, (c) => c.manifest_bytes())));
+    assert.deepEqual(container.artifact_member_paths('model'), ['host/model.bin']);
+    assert.deepEqual(container.artifact_member_paths('dataset-ref'), []);
+    assert.equal(container.artifact_member_paths('unknown'), undefined);
     // The synchronous byte methods need bytes in WASM memory.
     assert.throws(() => container.member('host/model.bin'), /external source/);
-    assert.throws(() => container.archiveBytes(), /external source/);
+    assert.throws(() => container.archive_bytes(), /external source/);
   } finally { container.close(); }
   // Blob/File sources are accepted directly.
-  await withContainer(new Blob([archiveBytes]), (blob) => assert.equal(blob.view().readability.container_sha256, receipt.container_sha256));
+  await withContainer(new Blob([archive_bytes]), (blob) => assert.equal(blob.view().readability.container_sha256, receipt.container_sha256));
 });
 
 test('streams verify actual bytes: members and archive match, tampered source refuses before the last chunk', async () => {
   const fixture = loadFixture();
-  const { big, archiveBytes, receipt } = await largeArchive(fixture);
+  const { big, archive_bytes, receipt } = await largeArchive(fixture);
   const limit = await chunkFor(BUDGET);
-  const source = randomSource(archiveBytes);
-  const container = await openN4aContainer(source, { memoryBudgetBytes: BUDGET });
+  const source = randomSource(archive_bytes);
+  const container = await open_n4a_container(source, { memory_budget_bytes: BUDGET });
   try {
     const opened = source.reads.length;
-    const stream = container.memberStream('host/model.bin');
+    const stream = container.member_stream('host/model.bin');
     assert.equal(stream.byteLength, BigInt(big.length));
     const chunks = await drain(stream);
     same(concat(chunks), big);
     assert.ok(chunks.length > 10 && chunks.every((c) => BigInt(c.byteLength) <= limit), 'streamed in budget-sized chunks');
-    same(await container.readMember('host/recipe.json'), bytesOf(fixture, 'host/recipe.json'));
-    assert.equal(container.memberStream('host/absent.bin'), undefined);
-    assert.equal(await container.readMember('host/absent.bin'), undefined);
-    same(concat(await drain(container.archiveStream())), archiveBytes);
-    assert.equal(sha256(concat(await drain(container.archiveStream()))), receipt.container_sha256);
+    same(await container.read_member('host/recipe.json'), bytesOf(fixture, 'host/recipe.json'));
+    assert.equal(container.member_stream('host/absent.bin'), undefined);
+    assert.equal(await container.read_member('host/absent.bin'), undefined);
+    same(concat(await drain(container.archive_stream())), archive_bytes);
+    assert.equal(sha256(concat(await drain(container.archive_stream()))), receipt.container_sha256);
     assert.ok(source.reads.length > opened, 'streaming re-reads the source');
 
     // A source that now returns different bytes is refused, and the last chunk is withheld.
-    const at = Buffer.from(archiveBytes).indexOf(Buffer.from(big.subarray(1000, 1064)));
+    const at = Buffer.from(archive_bytes).indexOf(Buffer.from(big.subarray(1000, 1064)));
     assert.ok(at > 0);
     let tampered = false;
-    const mutable = randomSource(archiveBytes, (out, offset) => {
+    const mutable = randomSource(archive_bytes, (out, offset) => {
       if (tampered && offset <= BigInt(at) && BigInt(at) < offset + BigInt(out.length)) out[Number(BigInt(at) - offset)] ^= 1;
       return out;
     });
-    const second = await openN4aContainer(mutable, { memoryBudgetBytes: BUDGET });
+    const second = await open_n4a_container(mutable, { memory_budget_bytes: BUDGET });
     try {
       tampered = true;
       const delivered = [];
-      await assert.rejects(async () => { for await (const chunk of second.memberStream('host/model.bin')) delivered.push(chunk); }, (error) => {
+      await assert.rejects(async () => { for await (const chunk of second.member_stream('host/model.bin')) delivered.push(chunk); }, (error) => {
         assert.match(error.message, /n4a integrity refusal/);
         return true;
       });
@@ -574,72 +574,72 @@ test('streams verify actual bytes: members and archive match, tampered source re
 
 test('a bytes-held container streams the same chunks from WASM memory', async () => {
   const fixture = loadFixture();
-  const { big, archiveBytes } = await largeArchive(fixture);
-  await withContainer(archiveBytes, async (container) => {
+  const { big, archive_bytes } = await largeArchive(fixture);
+  await withContainer(archive_bytes, async (container) => {
     assert.equal(container.kind, 'bytes');
-    const chunks = await drain(container.memberStream('host/model.bin'));
+    const chunks = await drain(container.member_stream('host/model.bin'));
     same(concat(chunks), big);
-    same(concat(await drain(container.archiveStream())), archiveBytes);
-    assert.equal(container.size, BigInt(archiveBytes.length));
-    assert.equal(container.memberStream('host/absent.bin'), undefined);
+    same(concat(await drain(container.archive_stream())), archive_bytes);
+    assert.equal(container.size, BigInt(archive_bytes.length));
+    assert.equal(container.member_stream('host/absent.bin'), undefined);
   });
 });
 
 test('a reader that reuses one buffer still yields exact, independent chunks', async () => {
   const fixture = loadFixture();
-  const { big, archiveBytes } = await largeArchive(fixture);
+  const { big, archive_bytes } = await largeArchive(fixture);
   // 1 MiB budget: Core's streaming chunk is 256 KiB, so the 300 kB member spans two chunks.
   const budget = 1048576n;
   const limit = await chunkFor(budget);
   assert.ok(BigInt(big.length) > limit, 'the member must span at least two chunks');
   const shared = new Uint8Array(Number(limit > 98n ? limit : 98n));
   const reusing = {
-    size: BigInt(archiveBytes.length),
+    size: BigInt(archive_bytes.length),
     async read(offset, length) {
       // Every call overwrites and returns a view of the same buffer.
       const view = shared.subarray(0, Number(length));
-      view.set(archiveBytes.subarray(Number(offset), Number(offset + length)));
+      view.set(archive_bytes.subarray(Number(offset), Number(offset + length)));
       return view;
     },
   };
-  const container = await openN4aContainer(reusing, { memoryBudgetBytes: budget });
+  const container = await open_n4a_container(reusing, { memory_budget_bytes: budget });
   try {
-    same(await container.readMember('host/model.bin'), big);
-    const chunks = await drain(container.memberStream('host/model.bin'));
+    same(await container.read_member('host/model.bin'), big);
+    const chunks = await drain(container.member_stream('host/model.bin'));
     assert.ok(chunks.length >= 2);
     same(concat(chunks), big);
     assert.equal(new Set(chunks.map((chunk) => chunk.buffer)).size, chunks.length, 'chunks do not share a buffer');
-    same(concat(await drain(container.archiveStream())), archiveBytes);
+    same(concat(await drain(container.archive_stream())), archive_bytes);
   } finally { container.close(); }
 });
 
 test('Core admits against the budget before copies and reads', async () => {
   const fixture = loadFixture();
-  const { archiveBytes } = await largeArchive(fixture);
+  const { archive_bytes } = await largeArchive(fixture);
   // Bytes: admission happens before the wasm-bindgen copy.
-  await refuses(openN4aContainer(archiveBytes, { memoryBudgetBytes: 10 }), MEMORY);
+  await refuses(open_n4a_container(archive_bytes, { memory_budget_bytes: 10 }), MEMORY);
   // A budget below one streaming chunk refuses the external scan.
-  await refuses(openN4aContainer(randomSource(archiveBytes), { memoryBudgetBytes: 100 }), MEMORY);
+  await refuses(open_n4a_container(randomSource(archive_bytes), { memory_budget_bytes: 100 }), MEMORY);
   // Materializing a member larger than the budget is refused before any read; streaming still works.
-  const bounded = randomSource(archiveBytes);
-  const container = await openN4aContainer(bounded, { memoryBudgetBytes: BUDGET });
+  const bounded = randomSource(archive_bytes);
+  const container = await open_n4a_container(bounded, { memory_budget_bytes: BUDGET });
   try {
     const before = bounded.reads.length;
-    await refuses(container.readMember('host/model.bin'), MEMORY);
+    await refuses(container.read_member('host/model.bin'), MEMORY);
     assert.equal(bounded.reads.length, before, 'admission failed before reading the source');
-    assert.equal((await drain(container.memberStream('host/model.bin'))).length > 10, true);
+    assert.equal((await drain(container.member_stream('host/model.bin'))).length > 10, true);
   } finally { container.close(); }
 
   // Aggregate admission: the in-memory writer retains every member, so the running total counts,
   // not each array alone. Each member (400 bytes) is far below the budget, the cumulative total is not.
-  const manifestSize = new TextEncoder().encode(fixture.manifestText).length;
+  const manifestSize = new TextEncoder().encode(fixture.manifest_text).length;
   const synthetic = fixture.members.map(({ path }, i) => ({ path, bytes: new Uint8Array(400).fill(i + 1) }));
-  const native = await loadArchiveV2Native();
+  const native = await load_archive_v2_native();
   const original = native.N4aWriter.prototype.add_member;
   let added = 0;
   native.N4aWriter.prototype.add_member = function counted(...args) { added += 1; return original.apply(this, args); };
   try {
-    await refuses(writeN4aContainer(fixture.manifestText, synthetic, { memoryBudgetBytes: manifestSize + 1000 }), MEMORY);
+    await refuses(write_n4a_container(fixture.manifest_text, synthetic, { memory_budget_bytes: manifestSize + 1000 }), MEMORY);
     // manifest + 400 and manifest + 800 fit, manifest + 1200 does not: refused before the third copy.
     assert.equal(added, 2, 'the cumulative total was admitted before each member copy');
   } finally { native.N4aWriter.prototype.add_member = original; }
@@ -649,41 +649,41 @@ test('BigInt offsets stay exact beyond 2^53 and a failing source frees the scan'
   const size = 2n ** 60n;
   const requests = [];
   const source = { size, read: async (offset, length) => { requests.push([offset, length]); throw new Error('source stopped'); } };
-  await assert.rejects(openN4aContainer(source), /source stopped/);
+  await assert.rejects(open_n4a_container(source), /source stopped/);
   assert.equal(requests.length, 1);
   assert.equal(requests[0][0] + requests[0][1], size, 'the tail request ends exactly at 2^60');
   assert.ok(requests[0][0] > BigInt(Number.MAX_SAFE_INTEGER), 'the offset is above the JavaScript safe-integer range');
 });
 
-test('writeN4aStream reproduces the in-memory writer byte for byte and leaves the base untouched', async () => {
+test('write_n4a_stream reproduces the in-memory writer byte for byte and leaves the base untouched', async () => {
   const fixture = loadFixture();
   const base = await writeBase(fixture);
   const sources = fixture.members.map(({ path, bytes }, i) => ({ path, source: i % 2 === 0 ? randomSource(bytes) : new Blob([bytes]) }));
   const sink = sinkOf();
-  const { receipt } = await writeN4aStream(fixture.manifestText, sources, sink, { memoryBudgetBytes: BUDGET });
+  const { receipt } = await write_n4a_stream(fixture.manifest_text, sources, sink, { memory_budget_bytes: BUDGET });
   assert.equal(sink.closed, true);
   assert.equal(sink.aborted, undefined);
-  same(concat(sink.chunks), base.archiveBytes);
+  same(concat(sink.chunks), base.archive_bytes);
   assert.equal(receipt.container_sha256, base.receipt.container_sha256);
   assert.deepEqual(receipt.members, base.receipt.members);
 
-  const expected = await withContainer(base.archiveBytes, (container) =>
-    writeN4aContainer(fixture.update.manifestText, fixture.update.members, { base: container }));
+  const expected = await withContainer(base.archive_bytes, (container) =>
+    write_n4a_container(fixture.update.manifest_text, fixture.update.members, { base: container }));
   // Update from a bytes-held base and from an external base: retained members are copied verified.
-  for (const open of [() => openN4aContainer(base.archiveBytes), () => openN4aContainer(randomSource(base.archiveBytes), { memoryBudgetBytes: BUDGET })]) {
+  for (const open of [() => open_n4a_container(base.archive_bytes), () => open_n4a_container(randomSource(base.archive_bytes), { memory_budget_bytes: BUDGET })]) {
     const container = await open();
     try {
       const out = sinkOf();
-      const updated = await writeN4aStream(fixture.update.manifestText,
-        fixture.update.members.map(({ path, bytes }) => ({ path, source: bytes })), out, { base: container, memoryBudgetBytes: BUDGET });
-      same(concat(out.chunks), expected.archiveBytes);
+      const updated = await write_n4a_stream(fixture.update.manifest_text,
+        fixture.update.members.map(({ path, bytes }) => ({ path, source: bytes })), out, { base: container, memory_budget_bytes: BUDGET });
+      same(concat(out.chunks), expected.archive_bytes);
       assert.equal(updated.receipt.container_sha256, expected.receipt.container_sha256);
-      same(await container.readArchive(), base.archiveBytes);
+      same(await container.read_archive(), base.archive_bytes);
     } finally { container.close(); }
   }
 });
 
-test('writeN4aStream refuses a source that changed between passes and aborts the sink', async () => {
+test('write_n4a_stream refuses a source that changed between passes and aborts the sink', async () => {
   const fixture = loadFixture();
   const target = fixture.members.find((member) => member.path === 'host/model.bin');
   let passes = 0;
@@ -695,28 +695,28 @@ test('writeN4aStream refuses a source that changed between passes and aborts the
   } };
   const sink = sinkOf();
   const sources = fixture.members.map(({ path, bytes }) => ({ path, source: path === target.path ? changing : bytes }));
-  await refuses(writeN4aStream(fixture.manifestText, sources, sink), /n4a integrity refusal/);
+  await refuses(write_n4a_stream(fixture.manifest_text, sources, sink), /n4a integrity refusal/);
   assert.equal(passes, 2);
   assert.equal(sink.closed, false);
   assert.match(sink.aborted.message, /n4a integrity refusal/);
   // Admission and sink failures abort the sink too.
   const refusedSink = sinkOf();
-  await refuses(writeN4aStream(fixture.manifestText, fixture.members.map(({ path, bytes }) => ({ path, source: bytes })), refusedSink,
-    { memoryBudgetBytes: 100 }), MEMORY);
+  await refuses(write_n4a_stream(fixture.manifest_text, fixture.members.map(({ path, bytes }) => ({ path, source: bytes })), refusedSink,
+    { memory_budget_bytes: 100 }), MEMORY);
   assert.ok(refusedSink.aborted && !refusedSink.closed);
   const broken = { write() { throw new Error('disk full'); }, abort(error) { broken.error = error; } };
-  await assert.rejects(writeN4aStream(fixture.manifestText, fixture.members.map(({ path, bytes }) => ({ path, source: bytes })), broken), /disk full/);
+  await assert.rejects(write_n4a_stream(fixture.manifest_text, fixture.members.map(({ path, bytes }) => ({ path, source: bytes })), broken), /disk full/);
   assert.match(broken.error.message, /disk full/);
 });
 
-test('writeN4aStream with a small budget streams a large member in budget-sized reads', async () => {
+test('write_n4a_stream with a small budget streams a large member in budget-sized reads', async () => {
   const fixture = loadFixture();
   const big = Uint8Array.from({ length: 300_000 }, (_, i) => (i * 7 + 3) & 255);
   const limit = await chunkFor(BUDGET);
   const source = randomSource(big);
   const sink = sinkOf();
   const sources = fixture.members.map(({ path, bytes }) => ({ path, source: path === 'host/model.bin' ? source : bytes }));
-  const { receipt } = await writeN4aStream(fixture.manifestText, sources, sink, { memoryBudgetBytes: BUDGET });
+  const { receipt } = await write_n4a_stream(fixture.manifest_text, sources, sink, { memory_budget_bytes: BUDGET });
   assert.ok(source.reads.length >= 2 * Math.floor(big.length / Number(limit)), 'two passes over the large source');
   assert.ok(source.reads.every(([, length]) => length <= limit));
   const archive = concat(sink.chunks);
@@ -748,7 +748,7 @@ test('the shared ZIP64 fixture opens and streams through a file reader with a sm
     },
   };
   try {
-    const container = await openN4aContainer(source, { memoryBudgetBytes: budget });
+    const container = await open_n4a_container(source, { memory_budget_bytes: budget });
     try {
       const view = container.view();
       const members = view.readability.manifest.members;
@@ -757,12 +757,12 @@ test('the shared ZIP64 fixture opens and streams through a file reader with a sm
       for (const member of [members[0], members[members.length - 1]]) {
         const hash = createHash('sha256');
         let length = 0n;
-        for await (const chunk of container.memberStream(member.path)) { hash.update(chunk); length += BigInt(chunk.byteLength); }
+        for await (const chunk of container.member_stream(member.path)) { hash.update(chunk); length += BigInt(chunk.byteLength); }
         assert.equal(length, BigInt(member.byte_length), member.path);
         assert.equal(hash.digest('hex'), member.sha256, member.path);
       }
       const hash = createHash('sha256');
-      for await (const chunk of container.archiveStream()) hash.update(chunk);
+      for await (const chunk of container.archive_stream()) hash.update(chunk);
       assert.equal(hash.digest('hex'), view.readability.container_sha256);
       const chunk = await chunkFor(budget);
       assert.ok(largest <= (chunk > 98n ? chunk : 98n), 'no read exceeded the budget chunk');

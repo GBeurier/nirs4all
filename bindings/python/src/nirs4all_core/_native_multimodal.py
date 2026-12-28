@@ -51,7 +51,7 @@ class NativeMultimodal:
     ) -> dict[str, Any]:
         return _invoke(
             cli or self._cli,
-            "model-predict",
+            "predict",
             {"model": self._record, "dataset": dataset(data).to_dict()},
             methods_library=_library(
                 methods_library_path or self._methods_library_path
@@ -126,7 +126,7 @@ def run_multimodal(
     library = _library(methods_library_path)
     record = _invoke(
         cli,
-        "native-multimodal-run",
+        "run_multimodal",
         {
             "dataset": dataset(data).to_dict(),
             "pipeline": dict(pipeline),

@@ -141,7 +141,8 @@ fn copies_that_no_step_can_read_are_refused() {
     let data = copied(&[0], 0.1);
     let steps = json!([{"role": "regressor", "method_id": "models.regularized.ridge"}]);
     let record = json!({"dataset": data, "pipeline": {"steps": steps, "candidates": [{}]}});
-    let error = run_pipeline(&record, "spectra", &library(), "copies").unwrap_err();
+    let error =
+        crate::pipeline_workflow::run(&record, "spectra", &library(), "copies").unwrap_err();
     assert!(
         error
             .to_string()

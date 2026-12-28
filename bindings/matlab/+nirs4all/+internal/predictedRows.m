@@ -1,25 +1,25 @@
-function text = predictedRows(yPred, sampleIds, yTrue, classes, o)
+function text = predictedRows(y_pred, sample_ids, y_true, classes, o)
 %PREDICTEDROWS Rows of predictions for a calibration. Repeated scans of a sample repeat its name.
-if isrow(yPred) && numel(yPred) > 1 && numel(yPred) == rowsOf(sampleIds), yPred = yPred(:); end
-n = size(yPred, 1); truth = '';
-if ~isempty(yTrue)
-    if ischar(yTrue), yTrue = cellstr(yTrue); end
-    if isrow(yTrue) && numel(yTrue) == n, yTrue = yTrue(:); end
-    if size(yTrue, 1) ~= n, error('nirs4all:Argument', 'yTrue has %d rows for %d', size(yTrue, 1), n); end
+if isrow(y_pred) && numel(y_pred) > 1 && numel(y_pred) == rowsOf(sample_ids), y_pred = y_pred(:); end
+n = size(y_pred, 1); truth = '';
+if ~isempty(y_true)
+    if ischar(y_true), y_true = cellstr(y_true); end
+    if isrow(y_true) && numel(y_true) == n, y_true = y_true(:); end
+    if size(y_true, 1) ~= n, error('nirs4all:Argument', 'y_true has %d rows for %d', size(y_true, 1), n); end
     if ~classes
-        truth = nirs4all.internal.matrixJSON(finite(yTrue, 'yTrue'));
-    elseif iscell(yTrue)
-        rows = cellfun(@(value) nirs4all.internal.list({value}), yTrue(:, 1).', 'UniformOutput', false); truth = ['[' strjoin(rows, ',') ']'];
+        truth = nirs4all.internal.matrixJSON(finite(y_true, 'y_true'));
+    elseif iscell(y_true)
+        rows = cellfun(@(value) nirs4all.internal.list({value}), y_true(:, 1).', 'UniformOutput', false); truth = ['[' strjoin(rows, ',') ']'];
     else
-        truth = nirs4all.internal.matrixJSON(yTrue(:, 1));
+        truth = nirs4all.internal.matrixJSON(y_true(:, 1));
     end
 end
 groups = '';
 if ~isempty(o.groups), groups = nirs4all.internal.metadataText(o.groups); end
 augmented = ''; if isfield(o, 'augmented') && ~isempty(o.augmented), augmented = nirs4all.internal.list(logical(o.augmented)); end
-identity = ''; if isfield(o, 'rowIdentity'), identity = o.rowIdentity; end
-text = nirs4all.internal.object('sample_ids', nirs4all.internal.nameList(sampleIds, 'sampleIds'), 'predictions', nirs4all.internal.matrixJSON(finite(yPred, 'yPred')), ...
-    'unit_ids', named(o.unitIds, 'unitIds'), 'origin_ids', named(o.originIds, 'originIds'), ...
+identity = ''; if isfield(o, 'row_identity'), identity = o.row_identity; end
+text = nirs4all.internal.object('sample_ids', nirs4all.internal.nameList(sample_ids, 'sample_ids'), 'predictions', nirs4all.internal.matrixJSON(finite(y_pred, 'y_pred')), ...
+    'unit_ids', named(o.unit_ids, 'unit_ids'), 'origin_ids', named(o.origin_ids, 'origin_ids'), ...
     'truth', truth, 'augmented', augmented, 'groups', groups, 'row_identity', identity);
 end
 

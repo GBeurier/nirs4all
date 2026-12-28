@@ -1,13 +1,13 @@
 //! Sources that measured a sample another number of times. IO joins their scans: a run, a
 //! prediction and a new training then see the rows that IO makes. The expected values come from the
 //! ridge regressions of this file, on the scans themselves.
-use super::super::{explain_pipeline, predict_pipeline, run_pipeline, transform_pipeline};
+use super::super::transform;
 use crate::n4a::OwnedN4a;
 use crate::n4a_owner_native::{
     predict_rows, recipe_archive, retrain_model, transform_rows, ModelSource, RetrainMode,
 };
 use crate::n4a_physical::N4aMemoryBudget;
-use crate::pipeline_uncertainty::conformal_pipeline;
+use crate::pipeline_uncertainty::calibrate;
 use nirs4all_io_core::public_dataset::parent_of_rows;
 use nirs4all_io_core::source_scans::joined_record;
 use serde_json::{json, Value};
@@ -210,7 +210,12 @@ fn stacked(train: &[usize]) -> OfSample {
 fn fit(dsl: &Value, data: &Value) -> Result<Value, String> {
     let pipeline = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl});
     let record = json!({"dataset": data, "pipeline": pipeline});
-    Ok(run_pipeline(&record, "", &library(), "scans")?)
+    Ok(crate::pipeline_workflow::run(
+        &record,
+        "",
+        &library(),
+        "scans",
+    )?)
 }
 
 fn best(run: &Value) -> Value {
@@ -243,7 +248,7 @@ fn close(ids: &Value, values: &Value, samples: &BTreeMap<&str, usize>, expected:
 
 fn ask(model: &Value, rows: &Value) -> Result<Value, String> {
     let request = json!({"model": model, "dataset": rows});
-    predict_pipeline(&request, &library(), "scans-replay")
+    crate::pipeline_workflow::predict(&request, &library(), "scans-replay")
 }
 
 fn sealed(run: &Value) -> OwnedN4a {
@@ -329,7 +334,7 @@ fn a_stack_over_the_rows_of_scans_predicts_new_samples_as_the_run() {
     let kept = rows_of(&[0, 1], &["N0", "N1"], &[], how.clone());
     let kept_names = BTreeMap::from([("N0", 0), ("N1", 1)]);
     let expected = stacked(&train);
-    let again = super::super::retrain_pipeline(
+    let again = super::super::retrain(
         json!({"model": &run, "dataset": &other}),
         &library(),
         "scans-again",
@@ -373,7 +378,7 @@ fn a_stack_over_the_rows_of_scans_predicts_new_samples_as_the_run() {
     let first = first_models(&Vec::from_iter(0..8));
     let request = json!({"model": run, "dataset": new});
     let shown = [
-        transform_pipeline(&request, &library(), "scans-steps").unwrap(),
+        transform(&request, &library(), "scans-steps").unwrap(),
         transform_rows(
             &archive,
             json!({"dataset": new}),
@@ -432,7 +437,7 @@ fn a_stack_over_the_rows_of_scans_predicts_new_samples_as_the_run() {
     let options = json!({"coverages": [0.5]});
     let call = |request: Value| {
         let budget = N4aMemoryBudget::default();
-        conformal_pipeline(
+        calibrate(
             &request.to_string(),
             None,
             None,
@@ -456,7 +461,8 @@ fn a_stack_over_the_rows_of_scans_predicts_new_samples_as_the_run() {
     }
 
     // One row changed alone is not what the final model reads.
-    let refused = explain_pipeline(&request, &library(), "scans-explain").unwrap_err();
+    let refused =
+        crate::pipeline_workflow::explain(&request, &library(), "scans-explain").unwrap_err();
     assert!(refused.contains("explain a base model"), "{refused}");
 }
 
@@ -511,7 +517,7 @@ fn a_stack_over_the_rows_of_scans_refuses_rows_without_a_unit() {
         close(&given["sample_ids"], &given["values"], &names, &expected);
     }
     let request = json!({"model": model, "dataset": alone});
-    explain_pipeline(&request, &library(), "scans-explain").unwrap();
+    crate::pipeline_workflow::explain(&request, &library(), "scans-explain").unwrap();
     let refused = ask(&run, &alone).unwrap_err();
     assert!(refused.contains("2 of 2 rows name no unit"), "{refused}");
 }

@@ -84,7 +84,47 @@ pub mod read_run;
 pub mod result_projection;
 pub mod results;
 mod results_read;
-pub use results_read::read_results;
+pub use archive_command::execute_archive_command as command;
+#[cfg(not(target_arch = "wasm32"))]
+pub use archive_command::project::{
+    create_workspace, import_workspace, load_workspace_calibrated_result,
+    load_workspace_robustness_report, open_workspace, robustness_page::rows as robustness_rows,
+    save_workspace_calibrated_result, save_workspace_robustness_report,
+};
+pub use charts::chart_json as chart;
+pub use conformal_rows::{apply_calibration, calibrate_predictions};
+pub use dataset_read::{
+    add_metadata, add_metadata_column, add_samples, add_targets, augment_samples, bands,
+    dataset_summary, declare, get_tag, metadata, metadata_numeric, read_dataset as dataset, rows,
+    set_folds, set_tag, signal_type, update_metadata, x, x_rows, y,
+};
+pub use diagnostics::diagnostics;
+pub use generation::{
+    expand_recipe_json as expand_recipe, generate_variants, generate_variants_json as generate,
+    recipe_keywords_json as get_keyword_registry,
+};
+pub use multimodal_workflow::run_multimodal;
+pub use n4a_owner_native::{recipe_archive as export, recipe_record as load_model};
+pub use n4a_owner_portable::inspect_n4a_view_json as inspect_n4a;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native_workspace::{bind_training as bind_training_runtimes, execute as workspace};
+pub use pipeline_robustness::{change_spectra, robustness, robustness_report};
+pub use pipeline_uncertainty::calibrate;
+pub use pipeline_workflow::{
+    dsl_cut_target::scoring_targets, dsl_sources::training_columns, explain, pipeline_columns,
+    predict, retrain, run, trained_on, transform,
+};
+#[cfg(unix)]
+pub use python_provider::{prepare as prepare_python_runtime, resolve as resolve_python_runtime};
+#[cfg(target_os = "linux")]
+pub use r_provider::{prepare as prepare_r_runtime, resolve as resolve_r_runtime};
+pub use read_run::final_model as model;
+pub use results::{
+    open_experiment_results as open_experiment, save_experiment_results as save_experiment,
+};
+pub use results_read::read_results as results;
+#[cfg(unix)]
+pub use runtime_restore::restore as restore_runtimes;
 mod run_options;
 mod run_result;
 pub mod run_states;

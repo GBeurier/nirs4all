@@ -206,7 +206,7 @@ EXPECTED_REQUIREMENTS[STORAGE] = {
     ],
     "rust": ["No runtime library and no CLI; the functions run in process over caller bytes"],
     "matlab_octave": [
-        "nirs4all-core-archive CLI with the n4a-write, n4a-read and n4a-inspect commands (NIRS4ALL_CORE_CLI); no Methods library",
+        "nirs4all-core-archive CLI with the n4a-write, n4a-read and inspect_n4a commands (NIRS4ALL_CORE_CLI); no Methods library",
     ],
 }
 EXPECTED_REQUIREMENTS[ONNX_LINEAR] = {
@@ -752,7 +752,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
             self.assertEqual(len(symbols), len(set(symbols)), surface)
         # The CLI behind MATLAB/Octave and R really has exactly these n4a commands, and none for calibration.
         command = _read(ROOT / "bindings/rust/nirs4all/src/archive_command.rs")
-        for name in ("n4a-inspect", "n4a-produce", "n4a-predict", "n4a-retrain"):
+        for name in ("inspect_n4a", "n4a-produce", "n4a-predict", "n4a-retrain"):
             self.assertIn(f'"{name}" =>', command)
         self.assertNotIn("n4a-calibrate", command)
         # Calibration is declared on Rust only, and the WASM facade really has no calibration.
@@ -778,7 +778,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
             for surface, cell in storage["operations"][operation].items():
                 self.assertEqual(cell["status"], U, f"{operation}.{surface}")
         command = _read(ROOT / "bindings/rust/nirs4all/src/archive_command.rs")
-        for name in ("n4a-inspect", "n4a-write", "n4a-read"):
+        for name in ("inspect_n4a", "n4a-write", "n4a-read"):
             self.assertIn(f'"{name}" =>', command)
         # Storage never names a model or a numerical method.
         self.assertNotIn("methods_library", json.dumps(storage))

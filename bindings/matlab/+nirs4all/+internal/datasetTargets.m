@@ -1,8 +1,8 @@
 % The cells of each target. Numbers are measured values; text and logical values are classes. A row is one
 % target, or the targets of the one sample of X.
 function [text, names, task] = datasetTargets(y, count, o)
-text = ''; names = ''; task = nirs4all.internal.optional(o.taskType, @jsonencode);
-if ~isempty(o.targetNames), names = nirs4all.internal.list(o.targetNames); end
+text = ''; names = ''; task = nirs4all.internal.optional(o.task_type, @jsonencode);
+if ~isempty(o.target_names), names = nirs4all.internal.list(o.target_names); end
 if isempty(y), return; end
 if isstruct(y) && isscalar(y)
     if isempty(names), names = nirs4all.internal.list(fieldnames(y)); end

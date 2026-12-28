@@ -43,17 +43,17 @@ function predictData(dataset) {
   copy.fold_ids.fill(null);
   return copy;
 }
-core.useWasm({ methods: m, methodsWasmSha256: options.methodsWasmSha256 });
+core.use_wasm({ methods: m, methodsWasmSha256: options.methodsWasmSha256 });
 export async function exchange(text, data) {
-  if (text) return core.predict(await core.loadModel(text), predictData(data));
-  return core.nativeJSON(await core.run(data.pipeline, data.dataset));
+  if (text) return core.predict(await core.load_model(text), predictData(data));
+  return core.native_json(await core.run(data.pipeline, data.dataset));
 }
 /** The model of a terminal block of a run, in Methods. */
-function restore({ recipe, states, feature_names: featureNames }) {
+function restore({ recipe, states, feature_names: feature_names }) {
   const bytes = states.map(({ n4me_base64: text }) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0)));
   const steps = recipe.pipeline.map((step) => (typeof step === 'string' ? { class: step } : step));
   return m.RolePipeline.fromStates(steps.map((step) => ({ method_id: (step.method_id ?? step.class).replace(/^n4m:/, ''), params: step.params ?? {} })), bytes,
-    { featureNames, classNames: states.at(-1)?.class_names });
+    { feature_names, classNames: states.at(-1)?.class_names });
 }
 async function sdk(c, replay) {
   if (c.operation) {
@@ -67,32 +67,32 @@ async function sdk(c, replay) {
     const operation = structuredClone(c.numerical);
     if (operation.background) {
       const made = await core.run({ steps: [{ method_id: ridge, role: 'regressor', params: {} }], candidates: [{}] },
-        await core.dataset(rows({ data: bg, rows: 4, cols: 2 }), Array.from(target)), { predictionNames: ['y'] });
+        await core.dataset(rows({ data: bg, rows: 4, cols: 2 }), Array.from(target)), { prediction_names: ['y'] });
       operation.fitted = made.blocks.at(-1).fitted;
     }
     return { record: await core.command('numerical-procedure-run', {}, { source: c.source, operation, sample_ids: c.sample_ids }) };
   }
-  const model = await core.run(c.stack ?? c.pipeline, await core.dataset(c.dataset, null, { operands: c.operands }), { predictionNames: c.prediction_names });
+  const model = await core.run(c.stack ?? c.pipeline, await core.dataset(c.dataset, null, { operands: c.operands }), { prediction_names: c.prediction_names });
   if (model.blocks) {
     if (!replay) return { record: model };
     const pipeline = restore(model.blocks.at(-1).fitted);
     try {
       const X = mat(c.dataset.dataset.sources[0].array.values), classifier = pipeline.stepsInfo().at(-1).role === 'classifier';
       const cold = { values: classifier ? Array.from(pipeline.predictLabels(X), (v) => [v]) : rows(pipeline.predict(X)) };
-      const prob = classifier ? { classes: pipeline.classes(), probabilities: rows(pipeline.predictProba(X)) } : undefined;
+      const prob = classifier ? { classes: pipeline.classes(), probabilities: rows(pipeline.predict_proba(X)) } : undefined;
       return { record: model, cold, prob };
     } finally {
       pipeline.dispose();
     }
   }
-  const cold = replay || c.stack ? await core.predict(await core.loadModel(core.nativeJSON(model)), predictData(c.dataset)) : undefined;
-  return { record: c.stack ? parseExact(core.nativeJSON(model)) : { training_outcome: model.outcome }, cold };
+  const cold = replay || c.stack ? await core.predict(await core.load_model(core.native_json(model)), predictData(c.dataset)) : undefined;
+  return { record: c.stack ? parseExact(core.native_json(model)) : { training_outcome: model.outcome }, cold };
 }
 function inputs(d) {
   const a = {};
   for (const [key, name] of Object.entries({
     axis: 'axis',
-    sample_weight: 'sampleWeight',
+    sample_weight: 'sample_weight',
     external_parameter: 'externalParameter',
     groups: 'groups',
     labels: 'labels',
@@ -162,7 +162,7 @@ function direct(c, d) {
           values: role === 'classifier' ? model.predictLabels(probe).map((v) => [v]) : rows(model.predict(probe)),
         };
         if (role === 'classifier' && c.prediction_names)
-          Object.assign(result, { classes: model.classes(), probabilities: rows(model.predictProba(probe)) });
+          Object.assign(result, { classes: model.classes(), probabilities: rows(model.predict_proba(probe)) });
       }
     } finally {
       model.dispose();
@@ -327,7 +327,7 @@ function numerical(op, d) {
         options: {
           method: 'permutation_shap',
           baseline: 'background',
-          nPermutations: 5,
+          n_permutations: 5,
           nCoalitions: 0,
           maxBatchRows: 7,
           seed: 93,

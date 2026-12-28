@@ -1,6 +1,6 @@
 # Native pipeline JSON contract
 
-Python `run_pipeline`, R `nirs4all_run`, and `run` of JavaScript and MATLAB/Octave transport a public dataset plus a recipe to the native Core CLI. A recipe contains ordered `steps` (method_id, declared role, parameter map) and `candidates` (final model parameter maps). Native Methods resolves catalog identities and DAG executes fold training, OOF selection, full refit, and cold prediction. Transformer and selector state is fitted within each training fold.
+Python `run`, R `nirs4all_run`, and `run` of JavaScript and MATLAB/Octave transport a public dataset plus a recipe to the native Core CLI. A recipe contains ordered `steps` (method_id, declared role, parameter map) and `candidates` (final model parameter maps). Native Methods resolves catalog identities and DAG executes fold training, OOF selection, full refit, and cold prediction. Transformer and selector state is fitted within each training fold.
 
 The finite qualified CPU corpus starts with raw PLS and standard_scale→Ridge, including complete multiple targets and declared grouped folds. Native catalog classifier dispatch is available; classification corpus and browser generic pipelines are qualified separately. Integer classes outside exact f32 integer representation are refused by IO rather than rounded. Classes can also be [given by name](#classes-given-by-name).
 
@@ -225,7 +225,7 @@ the operators together. Without `engine`, the optimiser of Methods proposes the 
 - `results.manifest.run.searches` gives the engine, the sampler, the pruner and the seed
   that the search used, its best parameters, and the parameters, the state, the score and
   the time of each trial.
-- `search_checkpoint` beside `pipeline`, the option `search_checkpoint` of the Python `run_pipeline`,
+- `search_checkpoint` beside `pipeline`, the option `checkpoint` of the Python `run`,
   names a file that keeps the finished trials of
   `tuning`. A run that finds the file does not fit these trials again and tries the rest of
   `n_trials`: it has the result of a run without a stop. Other data, folds, steps or options,
@@ -366,13 +366,13 @@ A number or a boolean is read as its text: `2` and `2.0` are the group `2`.
 - When a fold has no training row of a group, the steps of this group learn from all
   training rows of the fold. A warning of the outcome names the fits, as for a filter.
 - A prediction needs the column for the new rows: the key `metadata` of
-  `pipeline-predict`, with the same form as in the dataset. The other columns are
+  `predict`, with the same form as in the dataset. The other columns are
   accepted and not read. A recipe without this branch needs no metadata. In the SDKs it
   is the argument `metadata` of the prediction:
   - Python: `model.predict(X, sample_ids=ids, metadata={"site": [...]})`
   - R: `nirs4all_predict(model, nirs4all_dataset(X, sample_ids = ids, metadata = table))`
-  - Octave: `model.predict(X, 'sampleIds', ids, 'metadata', struct('site', {{...}}))`
-  - JavaScript: `model.predict(X, {sampleIds, metadata: {site: [...]}})`. In a web page,
+  - Octave: `model.predict(X, 'sample_ids', ids, 'metadata', struct('site', {{...}}))`
+  - JavaScript: `model.predict(X, {sample_ids, metadata: {site: [...]}})`. In a web page,
     the prediction dataset carries its `metadata`.
 - A row without a text, or of a group that has no training row, is refused with its name,
   in training and in prediction. A missing column is refused with the name of the column.
@@ -505,16 +505,16 @@ they are. Do not sort or number them:
 
 The recipe is the same as for classes given as integers. The prediction holds the names:
 
-- Python: `model = core.run_pipeline(data, recipe)`, then
-  `model.predict(X, sample_ids=ids)["labels"]`
+- Python: `model = nirs4all.run(recipe, data)`, then
+  `nirs4all.predict(model, X, sample_ids=ids).y_pred`
 - R: `result <- nirs4all_run(recipe, data)`, then
   `nirs4all_predict(result, X, ids)$y_pred`. The classes can be a factor; the order
   of its levels is not used.
 - Octave: `result = nirs4all.run(recipe, data);`, then
-  `answer = nirs4all.predict(result, X, 'sampleIds', ids); answer.y_pred`
+  `answer = nirs4all.predict(result, X, 'sample_ids', ids); answer.y_pred`
 - JavaScript: `const result = await run(recipe, data)`, then
-  `(await predict(result, X, { sampleIds: ids })).y_pred`
-- Rust: `predict_pipeline(&request, &library, "run:predict")?["labels"]`, or `class_labels`
+  `(await predict(result, X, { sample_ids: ids })).y_pred`
+- Rust: `nirs4all::predict(&request, &library, "run:predict")?["labels"]`, or `class_labels`
   of the result of `predict_n4a_model`
 
 A prediction of such a model has two more keys:
@@ -609,10 +609,10 @@ The prediction is `base + lam * gate * learner`, with `lam` 1 by default.
   model. The output of the outcome names the node of the model.
 
 The exported schema is `nirs4all.native-pipeline.v2`. Export, load, predict and
-retrain are the same functions as below. `pipeline-export --input <record> --destination
+retrain are the same functions as below. `export --input <record> --destination
 model.n4a` writes the run as a `.n4a` file (a name without a suffix gets `.n4a`, and `model.json`
-gets the JSON record), and `pipeline-load --archive model.n4a` gives
-the record back, without the result rows. `n4a-inspect`, `n4a-predict` and `n4a-retrain`
+gets the JSON record), and `load_model --archive model.n4a` gives
+the record back, without the result rows. `inspect_n4a`, `n4a-predict` and `n4a-retrain`
 read this file. The file has the recipe as the user wrote it (`recipe.json`), the scores
 and one member for each fitted state. It has no row of the dataset, but it has the
 predictions of the run. `n4a-retrain` runs the recipe again on the new rows, with its
@@ -638,8 +638,8 @@ Core checks the bytes against them when it reads a record.
 ## Several recipes and several datasets
 
 One request runs each recipe on each dataset. It has `datasets` and `pipelines` in place of
-`dataset` and `pipeline`, and goes to the same function (`run_pipeline`) and the same command
-(`pipeline-run`):
+`dataset` and `pipeline`, and goes to the same function (`run`) and the same command
+(`run`):
 
 ```json
 {
@@ -659,7 +659,7 @@ pair worked, or for any other error, such as a wrong recipe, and the error names
 `pipelines[1] on datasets[0]: ...`. The rows of the results show the name of the dataset and the
 `id` of the recipe as `dataset` and `pipeline`. A second dataset with the name `corn` is `corn_2`.
 
-`results-read` accepts the `results` of one run, or the list of those of several runs:
+`results` accepts the `results` of one run, or the list of those of several runs:
 
 | Request | Answer |
 | --- | --- |
@@ -710,17 +710,17 @@ targets compare digit by digit, and a missing value is no other value. If not, `
 reason, and `top` and `summary` give it in `rank_notice`. A target that one run cuts and that another one reads
 as classes counts as two targets.
 
-A request with `model`, the answer of `pipeline-run`, in place of `results` reads the runs that it
-holds, one or several. `notes` needs it. `pipeline-model` takes the same `model`, and a `row` of
+A request with `model`, the answer of `run`, in place of `results` reads the runs that it
+holds, one or several. `notes` needs it. `model` takes the same `model`, and a `row` of
 these answers, and gives the record of the model of that row. Without `row`, it is the best model. The record of a base
 model of a stack keeps the complete recipe, and predicts with the base model.
 
 In Python:
 
 ```python
-from nirs4all_core import RunResult, run_pipelines
+import nirs4all
 
-result = RunResult(run_pipelines([{"dataset": wheat}, {"dataset": barley}], [ridge, pls]))
+result = nirs4all.run([ridge, pls], [wheat, barley])
 result.best_rmse
 result.per_dataset["barley"].best_rmse
 ```
@@ -772,10 +772,10 @@ JSON for each task. `--trials stderr` writes the finished trials of a search aft
 one, in a line with `nirs4all-trials` and JSON, and the run stops when the file of
 `--stop <file>` exists. In R, `nirs4all_run()` has `progress`, and `tuning` has
 `progress_callback`, whose `FALSE` stops the search. JavaScript has the same options, with
-`progressCallback`, also on a page, and Octave has those of R. An error of the `progress` function stops
+`progress_callback`, also on a page, and Octave has those of R. An error of the `progress` function stops
 the run, and Ctrl-C does so in Python. A stopped run is an error (`RunError::stopped`): there is no partial result.
 
-`n_jobs` is `nJobs` in JavaScript and Octave. The browser engine has one worker and no file.
+`n_jobs` is `n_jobs` in JavaScript and Octave. The browser engine has one worker and no file.
 
 ## Operators of a host language
 
@@ -788,12 +788,12 @@ the run, the one of the caller. One recipe can use several languages.
 In Python:
 
 ```python
-from nirs4all_core import SklearnHost, run_pipeline
+import nirs4all
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 
-model = run_pipeline(data, [StandardScaler(), Ridge(alpha=0.5)], host=SklearnHost())
-model.predict(new_rows)
+model = nirs4all.run([StandardScaler(), Ridge(alpha=0.5)], data)
+nirs4all.predict(model, new_rows)
 ```
 
 In Rust, implement `nirs4all::methods::host::Host` and run inside `with_hosts`. One call
@@ -808,7 +808,7 @@ sample names, groups, weights, metadata, axis) and blocks (`x`, `y`, the bytes o
   that the class refuses, stops the run there, also in one choice of a generator.
 - The host can say there how many columns a transformer gives: `columns` is `{"form": "exact"}` for as many as it
   receives, `{"form": "exact", "columns": 5}`, or `{"form": "at_most"}` with or without a number. Without `columns`,
-  the number is unknown until the run. `pipeline-columns` shows them, see [the command line](command_line.md).
+  the number is unknown until the run. `pipeline_columns` shows them, see [the command line](command_line.md).
 - An operator alone in a list of steps takes the step of the role that its host describes: a
   splitter makes the folds, and a regressor or a classifier is a model.
 - A network that stops early declares `watched_training`. DAG-ML draws the rows that watch its
@@ -833,7 +833,7 @@ sample names, groups, weights, metadata, axis) and blocks (`x`, `y`, the bytes o
   source that you do not trust.
 - A new session retrains when the recipe has a text for each operator: a class, and
   parameters made of numbers, text, lists, tuples and other operators. For another object,
-  such as `FunctionTransformer(np.tanh)`, pass the recipe again to `run_pipeline`.
+  such as `FunctionTransformer(np.tanh)`, pass the recipe again to `run`.
 - `exclude`, `tag` and `sample_filter` take a filter of the host, and `sample_augmentation`
   a transformer of the host, whose output for a copy is the copy. A step on the target takes
   a transformer with an inverse.
@@ -919,15 +919,15 @@ Example: a model of the bands 1000, 1100 and 1200 gets a file with the columns 1
 and 1000. It reads 1000, 1100 and 1200, and warns that it leaves out 1300. A file with 1000, 1200
 and 1300 is refused, because it lacks 1100.
 
-The command `training-columns --input request.json` gives these columns without a prediction. The
+The command `training_columns --input request.json` gives these columns without a prediction. The
 request holds `given`, the sources of the new rows without their values (`name`, `axes`, `shape`,
 `feature_names`, `axis_units`, `axis_coordinates`), and `model`, the record of a run, or
 `trained`, the sources of a dataset. The answer holds `columns`, one list for each source, and
-`warnings`. In Python: `training_columns(data, trained)`.
+`warnings`. In Python: `nirs4all.training_columns(trained, data)`.
 
 ## New measured values of a cut target
 
-A model whose `y_processing` cuts its target predicts classes. The command `scoring-targets --input
+A model whose `y_processing` cuts its target predicts classes. The command `scoring_targets --input
 request.json` cuts new measured values at the points of the training, for a score. The request
 holds `prediction`, the answer of the model with its `cut_points`, `values`, one number or null for
 each row, or a list of them for several targets, and `validity_mask`, whose flags true or false
@@ -1034,7 +1034,7 @@ A warning gives the number of folds, and of rows `val`, that a run does not use.
 run is read apart. A recipe with `steps` and `candidates` reads no row of the partition `val`.
 
 A run keeps the content identity of its dataset, also in the model file. The command
-`pipeline-trained-on`, `trained_on` in Rust and `NativePipeline.trained_on` in Python say whether a
+`trained_on`, `trained_on` in Rust and `NativePipeline.trained_on` in Python say whether a
 dataset is the one that trained a model: the same samples, names, values, targets and partitions.
 
 ## Missing values in the features
@@ -1071,7 +1071,7 @@ with a DSL recipe. Each fold has the form that DAG-ML uses in a `FoldSet`:
 
 | Host | Call |
 | --- | --- |
-| Python | `run_pipeline(dataset, recipe, folds=folds)` |
+| Python | `nirs4all.run(recipe, nirs4all.dataset(X, y, folds=folds))` |
 | R | `nirs4all_run(recipe, nirs4all_dataset(X, y, folds = folds))` |
 | MATLAB/Octave | `nirs4all.run(recipe, nirs4all.dataset(X, y, 'folds', folds))` |
 | JavaScript | `await run(recipe, await dataset(X, y, { folds }))` |
@@ -1094,12 +1094,12 @@ with a DSL recipe. Each fold has the form that DAG-ML uses in a `FoldSet`:
   independent unit or origin.
 - A stack takes its folds from `fold_ids` and needs at least two.
 - Core refuses `folds` together with `fold_ids` or with a stack.
-- `retrain` does not take or repeat a fold list. Call `run_pipeline` with the new
+- `retrain` does not take or repeat a fold list. Call `run` with the new
   dataset and its folds.
 
 ## Stacks
 
-For a single-response stack, use `run_pipeline(dataset, stack=recipe)` in
+For a single-response stack, use `nirs4all.run(recipe, dataset)` in
 Python. The other languages give the stack recipe to `run` as its pipeline. The stack recipe
 contains `method_id`, ordered `bases`, `inner_folds` and `ridge_lambda`.
 For example, the following recipe fits two native Ridge bases with distinct
@@ -1135,8 +1135,8 @@ pipeline. The Core CLI validates the stack recipe and its fit inputs.
 ```
 
 In JavaScript it is `await transform(model, X, 'StandardScaler')`, in Octave
-`nirs4all.transform(model, X, 'StandardScaler')`, and on the command line `pipeline-transform` takes `model`,
-or `--archive`, and the rows as `pipeline-predict`, with `step`. Without `step`, the answer has the rows as
+`nirs4all.transform(model, X, 'StandardScaler')`, and on the command line `transform` takes `model`,
+or `--archive`, and the rows as `predict`, with `step`. Without `step`, the answer has the rows as
 each model of the pipeline reads them.
 
 - `tables` has one table for a plain pipeline, one for each model of a stack, and one for each branch or
@@ -1145,7 +1145,7 @@ each model of the pipeline reads them.
 - `sources` describes the columns, which stand side by side: `name`, `columns`, `feature_names`, `unit` and
   `coordinates`. They are null for columns that the steps made, such as the scores of a PCA, and `name` is
   null for the predictions that the last model of a stack reads.
-- `step` is a name, or the `node` of a step. The request `{"name": "steps"}` of `results-read` lists the
+- `step` is a name, or the `node` of a step. The request `{"name": "steps"}` of `results` lists the
   steps before the models, with their operators and parameters. A name of steps that follow each other in one
   chain is refused: give the `node`. A step on the target gives no rows.
 
@@ -1156,13 +1156,13 @@ each row: SHAP values, or those of LIME or occlusion. Methods computes them (`di
 complete pipeline, so every model has them, native or of a host language.
 
 ```python
-model = core.run_pipeline(data, recipe)
-record = model.explain(X, group_width=10)
+model = nirs4all.run(recipe, data)
+record = nirs4all.explain(model, X, group_width=10)
 ```
 
-In JavaScript it is `await explain(model, X, { groupWidth: 10 })`, in Octave
-`nirs4all.explain(model, X, 'groupWidth', 10)`, and in Rust and on the command line
-`pipeline-explain` takes `model` and the rows as `pipeline-predict`, with `options`. The option
+In JavaScript it is `await explain(model, X, { group_width: 10 })`, in Octave
+`nirs4all.explain(model, X, 'group_width', 10)`, and in Rust and on the command line
+`explain` takes `model` and the rows as `predict`, with `options`. The option
 `--archive model.n4a` replaces `model`.
 
 | Option | Default | Meaning |

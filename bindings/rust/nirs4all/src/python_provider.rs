@@ -60,7 +60,7 @@ struct Requirements {
 
 /// Resolve for the approved local interpreter. Only uv interprets version
 /// constraints and dependency markers. Never import a selected wheel here.
-pub(crate) fn resolve(input: &str, python: &Path, uv: &Path, wheels: &Path) -> Result<Value> {
+pub fn resolve(input: &str, python: &Path, uv: &Path, wheels: &Path) -> Result<Value> {
     let request: Requirements = serde_json::from_str(input)?;
     if request.schema != "nirs4all.python-requirements.v1" {
         return Err("unsupported_python_requirements".into());
@@ -228,7 +228,7 @@ for name in sys.argv[2:]:
     )
 }
 
-pub(crate) fn prepare(
+pub fn prepare(
     input: &str,
     root: &Path,
     python: &Path,

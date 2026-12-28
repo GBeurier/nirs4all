@@ -43,13 +43,13 @@ OCTAVE_CLIENT = """
 addpath(getenv('NIRS4ALL_MATLAB'));
 request = jsondecode(fileread('request.json'));
 expected = nirs4all.internal.fromJSON(fileread('rows.json'));  % jsondecode rounds some last digits wrongly.
-space = nirs4all.openWorkspace('restored');
-runs = nirs4all.workspace(space, 'find_runs', 'readOnly', true);
+space = nirs4all.open_workspace('restored');
+runs = nirs4all.workspace(space, 'find_runs', 'read_only', true);
 assert(strcmp(runs(1).run_id, request.run_id));
-view = nirs4all.workspace(space, 'query', 'runId', request.run_id, 'readOnly', true);
+view = nirs4all.workspace(space, 'query', 'run_id', request.run_id, 'read_only', true);
 assert(isequaln(view.predictions, expected));
-prediction = nirs4all.workspace(space, 'predict_matrix', 'runId', request.run_id, 'x', request.x, ...
-    'sampleIds', request.sample_ids, 'readOnly', true);
+prediction = nirs4all.workspace(space, 'predict_matrix', 'run_id', request.run_id, 'x', request.x, ...
+    'sample_ids', request.sample_ids, 'read_only', true);
 assert(all(isfield(prediction, {'intervals', 'metadata', 'model_name'})));
 file = fopen('octave-prediction.json', 'w');
 assert(file >= 0);
@@ -140,7 +140,7 @@ def main(destination):
         if not Path(os.environ[name]).is_file():
             raise FileNotFoundError(f"{name} must name an installed file")
     matlab = Path(os.environ["NIRS4ALL_MATLAB"]).resolve()
-    if not (matlab / "+nirs4all/openWorkspace.m").is_file():
+    if not (matlab / "+nirs4all/open_workspace.m").is_file():
         raise FileNotFoundError("NIRS4ALL_MATLAB must name the installed Core Octave directory")
     rscript = shutil.which(os.environ.get("RSCRIPT", "Rscript"))
     octave = shutil.which(os.environ.get("OCTAVE", "octave-cli"))

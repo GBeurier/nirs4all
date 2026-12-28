@@ -59,7 +59,7 @@ impl Source {
     }
 }
 
-pub(crate) fn restore(workspace: &Path, cache: &Path, input: &str) -> Result<Value> {
+pub fn restore(workspace: &Path, cache: &Path, input: &str) -> Result<Value> {
     let request: Request = serde_json::from_str(input)?;
     if request.schema != "nirs4all.runtime-restore.v1" {
         return Err("unsupported_runtime_restore".into());

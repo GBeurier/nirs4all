@@ -117,14 +117,14 @@ const modulePath = process.argv[1];
 const pipelinePath = process.argv[2];
 const nirs4all = await import(pathToFileURL(modulePath).href);
 const source = readFileSync(pipelinePath, 'utf8');
-const definition = nirs4all.loadPipelineDefinition(source);
+const definition = nirs4all.load_pipeline_definition(source);
 console.log(JSON.stringify({
   surface: 'bindings/wasm',
   status: 'passed',
   node: process.version,
   name: definition.name,
   random_state: definition.random_state ?? null,
-  classes: nirs4all.portableClassNames(definition),
+  classes: nirs4all.portable_class_names(definition),
   pipeline: definition,
 }));
 """

@@ -5,7 +5,7 @@ const X = Array.from({ length: 24 }, (_, i) => Array.from({ length: 9 }, (_, j) 
 const Y = X.map((row, i) => 2 * row[0] - row[2] + (i % 5) * 0.13);
 const train = Array.from(X.keys()).slice(0, 18), query = Array.from(X.keys()).slice(18);
 const data = (io) => [[train, { y: train.map((row) => Y[row]) }], [query, { partitions: query.map(() => 'predict') }]].map(([rows, more]) =>
-  io.Dataset.fromSources({ spectra: rowsOf(rows) }, { targetNames: ['y'], sampleIds: ids(rows), ...more }).toJSON());
+  io.Dataset.fromSources({ spectra: rowsOf(rows) }, { target_names: ['y'], sample_ids: ids(rows), ...more }).toJSON());
 const encode = (value) => new TextEncoder().encode(JSON.stringify(value));
 const step = (method_id, role, params = {}) => ({ method_id, role, params });
 const scale = { class: 'n4m:preprocessing.scaling.standard_scale' }, folds = { split: 'n4m:splitters.spxy_fold', params: { n_splits: 3 } };
@@ -16,10 +16,10 @@ const values = ({ outputs: [{ predictions: [{ sample_ids, values }] }], y_proba:
 
 /** One recipe by the common functions, saved as the bytes of a .n4a file. */
 function pipeline(recipe, y = Y) {
-  const show = async (model, { predict }) => values(await predict(model, rowsOf(query), { sampleIds: ids(query) }));
+  const show = async (model, { predict }) => values(await predict(model, rowsOf(query), { sample_ids: ids(query) }));
   return {
     async train(peers, nirs4all) {
-      const model = await nirs4all.run(recipe, { X: rowsOf(train), y: train.map((row) => y[row]), sampleIds: ids(train) }, { randomState: 3 });
+      const model = await nirs4all.run(recipe, { X: rowsOf(train), y: train.map((row) => y[row]), sample_ids: ids(train) }, { random_state: 3 });
       return { predictions: await show(model, nirs4all), saved: await nirs4all.export(model) };
     },
     reload: async (saved, peers, nirs4all) => show(saved, nirs4all),
@@ -34,15 +34,15 @@ export const recipes = {
     X.map((_, i) => 'ab'[Math.floor(i / 3) % 2])),
   // The actions that nirs4all-ui reads.
   n4a: {
-    async train(peers, { produceN4aNative, predictN4aNative }) {
+    async train(peers, { produce_n4a_native, predict_n4a_native }) {
       const [dataset, rows] = data(peers.io);
       const recipe = { steps: [step('preprocessing.scatter.snv', 'transformer'), step('models.pls.pls_regression', 'regressor')], candidates: [{ n_components: 1 }, { n_components: 2 }] };
-      const { archiveBytes } = await produceN4aNative(encode(dataset), { ...peers, sourceId: 'spectra', recipe });
-      const { replay } = await predictN4aNative(archiveBytes, { ...peers, sourceId: 'spectra', entrypoint: 'predict-external', record: encode(rows) });
-      return { predictions: values(replay), saved: archiveBytes };
+      const { archive_bytes } = await produce_n4a_native(encode(dataset), { ...peers, source_id: 'spectra', recipe });
+      const { replay } = await predict_n4a_native(archive_bytes, { ...peers, source_id: 'spectra', entrypoint: 'predict-external', record: encode(rows) });
+      return { predictions: values(replay), saved: archive_bytes };
     },
-    async reload(saved, peers, { predictN4aNative }) {
-      const { replay } = await predictN4aNative(saved, { ...peers, sourceId: 'spectra', entrypoint: 'predict-external', record: encode(data(peers.io)[1]) });
+    async reload(saved, peers, { predict_n4a_native }) {
+      const { replay } = await predict_n4a_native(saved, { ...peers, source_id: 'spectra', entrypoint: 'predict-external', record: encode(data(peers.io)[1]) });
       return values(replay);
     },
   },

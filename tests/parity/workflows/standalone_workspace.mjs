@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const { command, nativeJSON } = await import(pathToFileURL(process.env.NIRS4ALL_RAGGED_NODE).href);
+const { command, native_json } = await import(pathToFileURL(process.env.NIRS4ALL_RAGGED_NODE).href);
 /** The exact text of one operation. */
-const receipt = async (workspace, name, { expected_revision, expected_workspace_id, ...fields } = {}) => nativeJSON(await command('workspace', { workspace },
+const receipt = async (workspace, name, { expected_revision, expected_workspace_id, ...fields } = {}) => native_json(await command('workspace', { workspace },
   { schema: 'nirs4all.native-workspace.v1', read_only: true, expected_revision, expected_workspace_id, operation: { name, ...fields } }));
 
 const { prediction_id } = JSON.parse(readFileSync('fixture.json', 'utf8'));

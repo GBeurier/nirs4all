@@ -1533,8 +1533,8 @@ fn the_folds_of_two_runs_are_summed_up_apart_and_do_not_choose_the_model() {
         let steps = json!([{"split": {"folds": folds}}, {"branch": {"light": model(0.2), "strong": model(45.0)}}]);
         let record = json!({"dataset": data, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}});
         let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
-        crate::pipeline_workflow::run_pipeline(&record, "spectra", library.as_ref(), run_id)
-            .unwrap()["results"]
+        crate::pipeline_workflow::run(&record, "spectra", library.as_ref(), run_id).unwrap()
+            ["results"]
             .take()
     };
     let named = |rows: &[Value], field: &str| -> Vec<String> {

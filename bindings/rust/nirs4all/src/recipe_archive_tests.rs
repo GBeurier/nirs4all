@@ -85,7 +85,7 @@ fn by_the_record(record: &Value, data: &Value) -> Rows {
     let request = json!({"model": record, "sample_ids": data["dataset"]["sample_ids"],
         "x": data["dataset"]["sources"][0]["array"]["values"],
         "metadata": data["dataset"]["metadata"]});
-    let answer = predict_pipeline(&request, &library(), "dsl-replay").unwrap();
+    let answer = crate::pipeline_workflow::predict(&request, &library(), "dsl-replay").unwrap();
     let block = &answer["outputs"][0]["predictions"][0];
     let ids: Vec<String> = serde_json::from_value(block["sample_ids"].clone()).unwrap();
     let values: Vec<Vec<f64>> = serde_json::from_value(block["values"].clone()).unwrap();
@@ -412,7 +412,7 @@ fn a_model_with_listed_folds_is_trained_again_on_other_rows() {
         for (first, second) in [(&named, &others), (&grouped("a"), &grouped("b"))] {
             let run = run(steps.clone(), first).unwrap();
             let again = |rows: &Value| {
-                let made = retrain_pipeline(
+                let made = crate::retrain(
                     json!({"model": &run, "dataset": rows}),
                     &library(),
                     "folds-again",
@@ -450,7 +450,7 @@ fn a_model_with_listed_folds_is_trained_again_on_other_rows() {
             }
         }
         for (rows, reason) in [(&one, "other samples than"), (&turned, "in another order")] {
-            let made = retrain_pipeline(
+            let made = crate::retrain(
                 json!({"model": &first, "dataset": rows}),
                 &library(),
                 "folds-again",
@@ -474,14 +474,14 @@ fn a_training_again_takes_another_seed() {
     let seeded = |seed: Option<u64>| {
         let record = json!({"dataset": data, "random_state": seed,
             "pipeline": [split, {"model": ridge()}]});
-        run_pipeline(&record, "", &library(), "archive-seed").unwrap()
+        crate::pipeline_workflow::run(&record, "", &library(), "archive-seed").unwrap()
     };
     let (first, other) = (seeded(None), seeded(Some(3)));
     let scores = |run: &Value| run["training_outcome"]["score_set"]["reports"].clone();
     assert_ne!(scores(&first), scores(&other));
     let seed = json!(3);
     let again = |seed: Option<&Value>| {
-        let made = retrain_pipeline(
+        let made = retrain(
             json!({"model": first, "dataset": data, "random_state": seed}),
             &library(),
             "seed-again",
@@ -533,7 +533,7 @@ fn listed_folds_are_kept_for_the_same_samples_only() {
     let steps = json!([{"split": split}, SCALE, {"model": ridge()}]);
     let told = |first: &Value, second: &Value| {
         let run = run(steps.clone(), first).unwrap();
-        let made = retrain_pipeline(
+        let made = retrain(
             json!({"model": &run, "dataset": second}),
             &library(),
             "folds-again",
@@ -596,7 +596,7 @@ fn listed_folds_are_kept_for_the_same_samples_only() {
 }
 
 /// A host gives the record of a run or the bytes of a file, and the rows. Core says what the
-/// file holds and answers as `pipeline-predict` does.
+/// file holds and answers as `predict` does.
 #[test]
 fn a_model_outside_its_run_is_trained_again_and_predicts_as_the_run() {
     let data = data();
@@ -788,7 +788,7 @@ fn a_second_save_replaces_the_experiment_and_no_other_folder() {
         let request = json!({"dataset": data(), "pipeline":
             {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [SNV, LINE]}});
         with_toys(&[&toy("toy")], || {
-            run_pipeline(&request, "spectra", &library(), run_id)
+            crate::pipeline_workflow::run(&request, "spectra", &library(), run_id)
         })
         .unwrap()
     };
@@ -913,7 +913,7 @@ fn a_search_with_score_rows_trains_again_on_the_folds_of_new_rows() {
             "score_sample_ids": rows});
         let request = json!({"dataset": data, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1",
             "dsl": [SCALE, ridge()], "tuning": tuning}});
-        run_pipeline(&request, "spectra", &library(), "dsl-test").unwrap()
+        crate::pipeline_workflow::run(&request, "spectra", &library(), "dsl-test").unwrap()
     };
     let archive = sealed(&run(&whole, json!(scored)));
     let made = again(&archive, &folded, RetrainMode::Full).unwrap();
@@ -936,7 +936,7 @@ fn a_search_with_score_rows_trains_again_on_the_folds_of_new_rows() {
         "calibration_sample_ids": ids[3..6]});
     let request = json!({"dataset": whole, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1",
         "dsl": [SCALE, ridge()], "tuning": tuning}});
-    let run = run_pipeline(&request, "spectra", &library(), "dsl-test").unwrap();
+    let run = crate::pipeline_workflow::run(&request, "spectra", &library(), "dsl-test").unwrap();
     let error = again(&sealed(&run), &folded, RetrainMode::Full).err();
     let error = format!("{error:?}");
     assert!(error.contains("with the mode `transfer`"), "{error}");
@@ -1009,7 +1009,7 @@ fn the_rows_of_a_matrix_have_the_names_that_io_reads() {
             json!([])
         };
         for answer in [
-            predict_pipeline(&asked, &library(), "rows").unwrap(),
+            crate::pipeline_workflow::predict(&asked, &library(), "rows").unwrap(),
             predict_rows(&archive, &rows, &library(), "run:rows").unwrap(),
         ] {
             let ids = &answer["outputs"][0]["predictions"][0]["sample_ids"];

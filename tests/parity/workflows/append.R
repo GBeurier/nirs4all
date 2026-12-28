@@ -10,7 +10,7 @@ methods <- Sys.getenv("N4M_LIBRARY_PATH", Sys.getenv("N4M_LIB_PATH"))
 read_text <- function(name) paste(readLines(name, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
 member <- function(...) paste0("{", paste0('"', ...names(), '":', c(...), collapse = ","), "}")
 train <- function(dataset, pipeline, policies, run_id)
-  nirs4all_command("native-multimodal-run", list(methods_library = methods, run_id = run_id),
+  nirs4all_command("run_multimodal", list(methods_library = methods, run_id = run_id),
                    member(dataset = dataset, pipeline = pipeline, source_policies = policies))
 
 capabilities <- nirs4all_command("workspace-capabilities")

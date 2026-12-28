@@ -83,7 +83,7 @@ fitted = []; %#ok<NASGU>
 if isempty(model.blocks)
     nirs4all.export(model, [prefix '.json']);
 else   % unscored operation: its refit block carries the fitted state
-    blocks = nirs4all.internal.parts(nirs4all.internal.member(nirs4all.nativeJSON(model), 'blocks'));
+    blocks = nirs4all.internal.parts(nirs4all.internal.member(nirs4all.native_json(model), 'blocks'));
     fitted = nirs4all.internal.member(blocks{end}, 'fitted'); %#ok<NASGU>
 end
 save('-v7', [prefix '.mat'], 'xTest', 'idsTest', 'fitted');
@@ -99,7 +99,7 @@ end
 
 function model = trained(recordText, recipe, operands, varargin)
 if nargin < 3, operands = []; end
-model = nirs4all.run(recipe, nirs4all.dataset(recordText, [], 'operands', operands), 'saveArtifacts', false, 'saveCharts', false, varargin{:});
+model = nirs4all.run(recipe, nirs4all.dataset(recordText, [], 'operands', operands), 'save_artifacts', false, 'save_charts', false, varargin{:});
 end
 
 function yes = mentions(message, declared)
@@ -282,7 +282,7 @@ if any(strcmp('retains_training_rows', asCells(node.capabilities))), step.allow_
 if strcmp(role, 'augmenter')
     step.augmentation_policy = struct('sample_scope', 'train_only', 'feature_scope', 'none');
 end
-bound = struct(); keys = data.featureNames; names = fieldnames(item.inputs);
+bound = struct(); keys = data.feature_names; names = fieldnames(item.inputs);
 for i = 1:numel(names)
     switch names{i}
         case 'axis', bound.axis = struct('source', true, 'unit', 'nm');
@@ -310,7 +310,7 @@ if ~any(strcmp(role, {'regressor', 'classifier'}))
 end
 recipe = struct('steps', {steps}, 'candidates', {{struct()}});
 if isempty(fieldnames(operands)), operands = []; end
-options = {operands}; if isfield(data, 'survival'), options = [options, {'predictionNames', {'risk'}}]; end
+options = {operands}; if isfield(data, 'survival'), options = [options, {'prediction_names', {'risk'}}]; end
 text = record(data, data.train, 'train', ~strcmp(item.role, 'splitter'), isfield(item.inputs, 'groups'), ...
     archive && isfield(item.inputs, 'target_domain'));
 end
@@ -342,7 +342,7 @@ if isfield(data, 'classes')
 end
 if isnumeric(y.values) && size(y.values, 2) == 1, y.values = y.values(:).'; end
 source = struct('name', 'spectra', 'sample_ids', {ids}, 'representation_id', 'signal_1d', ...
-    'axes', {{'sample', 'wavelength'}}, 'feature_names', {data.featureNames}, ...
+    'axes', {{'sample', 'wavelength'}}, 'feature_names', {data.feature_names}, ...
     'axis_units', struct('wavelength', 'nm'), 'axis_coordinates', struct('wavelength', data.axis(:).'), ...
     'array', struct('dtype', 'float64', 'shape', [n size(data.x, 2)], 'values', data.x(rows, :)));
 sources = {source};
@@ -467,7 +467,7 @@ function data = cohort(f)
 data = struct('ids', {f.sample_ids}, 'x', f.x, 'axis', f.axis.values(:), 'y', zeros(numel(f.sample_ids), 1));
 isTrain = strcmp(f.partition, 'train'); data.train = find(isTrain); data.test = find(~isTrain);
 data.fold = f.fold(:);
-data.featureNames = arrayfun(@(k) sprintf('f%d', k), 0:size(f.x, 2) - 1, 'UniformOutput', false);
+data.feature_names = arrayfun(@(k) sprintf('f%d', k), 0:size(f.x, 2) - 1, 'UniformOutput', false);
 if isfield(f, 'y'), data.y = f.y; end
 if isfield(f, 'labels')
     % The matrix route takes int64 classes: text labels are numbered in sorted order.

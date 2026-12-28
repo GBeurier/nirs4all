@@ -15,7 +15,7 @@ end
 function count = run_page(page_, package_)
 % The examples of one page share their variables, as in the session of a user. One that defines a function is its file.
 blocks_ = regexp(strrep(fileread(page_), sprintf('\r'), ''), '(?<=\n)```matlab\n(.*?)\n```', 'tokens'); count = numel(blocks_);
-X = rand(3, 8); sampleIds = {'a', 'b', 'c'}; %#ok<NASGU>
+X = rand(3, 8); sample_ids = {'a', 'b', 'c'}; %#ok<NASGU>
 for index_ = 1:count
     code_ = strrep(blocks_{index_}{1}, '/path/to/nirs4all', package_);
     name_ = regexp(code_, '^function \w+ = (\w+)', 'tokens', 'once');
@@ -34,8 +34,8 @@ write(fullfile(place, 'spectra.csv'), sprintf('%s;protein\n%s\n', head, table(1:
 rows = arrayfun(@(i) sprintf('p%d,%s%.6f', mod(i, 6), sprintf('%.6f,', X(i, :)), y(i)), 1:30, 'UniformOutput', false);
 write(fullfile(place, 'wheat.csv'), sprintf('plot,%sprotein\n%s\n', sprintf('%d,', 1100:20:1240), strjoin(rows, sprintf('\n'))));
 for name = {'fruit', 'project'}
-    nirs4all.createWorkspace(name{1}, name{1});
-    nirs4all.run({struct('model', nirs4all.operator('n4m:models.regularized.ridge'))}, struct('X', X, 'y', y), 'workspacePath', name{1});
+    nirs4all.create_workspace(name{1}, name{1});
+    nirs4all.run({struct('model', nirs4all.operator('n4m:models.regularized.ridge'))}, struct('X', X, 'y', y), 'workspace_path', name{1});
 end
 end
 

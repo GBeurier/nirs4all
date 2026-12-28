@@ -1,9 +1,9 @@
 function rows = results(object, what, varargin)
 %RESULTS The scores and the predictions of a run.
-%   OBJECT is the result of nirs4all.run, a session, an experiment of nirs4all.openExperiment, or a workspace.
+%   OBJECT is the result of nirs4all.run, a session, an experiment of nirs4all.open_experiment, or a workspace.
 %   WHAT is
 %     'top'       the best rows by the validation score (by default). Its options are n, metric, partition, scope
-%                 ('cv', 'folds' or 'refit'), ascending, groupBy, aggregated, aggregate, filters and arrays
+%                 ('cv', 'folds' or 'refit'), ascending, group_by, aggregated, aggregate, filters and arrays
 %     'best'      final, the model that cross-validation chose, and cv, the best one in cross-validation
 %     'query'     the rows that have each value of filters, as struct('partition', 'test')
 %     'report'    one row for each model. With the option naming, 'ml', the scores have the names of machine learning
@@ -19,7 +19,7 @@ function rows = results(object, what, varargin)
 if nargin < 2, what = 'top'; end
 known = {'top', 'best', 'query', 'report', 'models', 'classes', 'notes', 'validate', 'compare', 'summary', 'steps'};
 if ~any(strcmp(what, known)), error('nirs4all:Argument', 'results reads %s', strjoin(known, ', ')); end
-request = nirs4all.internal.snake(varargin); request.name = what;
+request = nirs4all.internal.pairs(varargin); request.name = what;
 for name = {'group_by', 'by', 'metrics'}
     if isfield(request, name{1}) && ischar(request.(name{1})), request.(name{1}) = {request.(name{1})}; end
 end
@@ -34,7 +34,7 @@ elseif isstruct(object) && isfield(object, 'kind') && strcmp(object.kind, 'exper
 else
     error('nirs4all:Argument', 'results reads the result of nirs4all.run, an experiment or a workspace');
 end
-answer = nirs4all.internal.call('results-read', struct(), nirs4all.internal.object(source{:}, 'request', nirs4all.internal.toJSON(request)));
+answer = nirs4all.internal.call('results', struct(), nirs4all.internal.object(source{:}, 'request', nirs4all.internal.toJSON(request)));
 rows = nirs4all.internal.cells(answer.rows);
 switch what
     case 'best'

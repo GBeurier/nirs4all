@@ -1,10 +1,10 @@
 schema: nirs4all.test-scenario.v0
 id: native.retrain.extra_field_refused
-title: "The program and the page refuse an unknown field of pipeline-retrain"
+title: "The program and the page refuse an unknown field of retrain"
 families: [T05]
 origin:
   kind: new
-  ref: "pipeline-retrain on the same JSON request"
+  ref: "retrain on the same JSON request"
 route: native
 data: data/native_dense_14x3.json
 operations: [fit, extra_field]
@@ -13,4 +13,4 @@ recipe:
     - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0, scale_x: false}}
   candidates: [{}]
 expect:
-  outcome: {refused: "pipeline-retrain does not take `extra`"}
+  outcome: {refused: "retrain does not take `extra`"}

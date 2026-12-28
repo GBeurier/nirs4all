@@ -44,7 +44,7 @@ def _native_command(cli: str | Path | None, hosts: Sequence[Any]) -> Callable[..
     return execute_archive_command
 
 
-def _invoke(cli: str | Path | None, operation: str, record: Any, *, hosts: Sequence[Any] = (), **flags: Any) -> dict[str, Any]:
+def _invoke(cli: str | Path | None, operation: str, record: Any, *, hosts: Sequence[Any] = (), **flags: Any) -> Any:
     with tempfile.TemporaryDirectory(prefix="nirs4all-request-") as directory:
         request = Path(directory) / "input.json"
         output = Path(directory) / "output.json"
@@ -64,10 +64,62 @@ def _invoke(cli: str | Path | None, operation: str, record: Any, *, hosts: Seque
             completed = subprocess.run([_command(cli), *args], capture_output=True, text=True, check=False)
             if completed.returncode:
                 raise CommandRefused(completed.stderr.strip() or completed.stdout.strip() or "Native workflow failed")
-        result = json.loads(output.read_text(encoding="utf-8"))
+        text = output.read_text(encoding="utf-8")
+        if operation == "help":
+            return text
+        result = json.loads(text)
         if not isinstance(result, dict):
-            raise TypeError("Native workflow returned a non-object result")
+            return result
         return _states.read(result, made, states)
+
+
+def command(name: str, options: Mapping[str, Any] | None = None, record: Any = None) -> Any:
+    """Run a command of Core and return its answer."""
+    return _invoke(None, name, record, **(options or {}))
+
+
+def native_json(object: Any) -> str:
+    """Write a Core record with the fitted states in the JSON text."""
+    from ._run_result import RunResult
+
+    if isinstance(object, RunResult):
+        object = object.pipeline
+    return _states.dumps(object.to_dict() if hasattr(object, "to_dict") else object, allow_nan=False)
+
+
+def operator(name: str, params: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Name an operator and its parameters in a recipe."""
+    return {"class": name, "params": dict(params or {})}
+
+
+def resolve_python_runtime(requirements: Any, python: str, uv: str, wheelhouse: str) -> dict[str, Any]:
+    """Lock the Python packages of a recipe."""
+    return _invoke(None, "resolve_python_runtime", requirements, python=python, uv=uv, wheelhouse=wheelhouse)
+
+
+def resolve_r_runtime(requirements: Any, bundle: str) -> dict[str, Any]:
+    """Lock the R packages of a recipe."""
+    return _invoke(None, "resolve_r_runtime", requirements, bundle=bundle)
+
+
+def prepare_python_runtime(lock: Any, destination: str, python: str, uv: str, wheelhouse: str, restore_inventory_sha256: str | None = None) -> dict[str, Any]:
+    """Install a locked Python environment."""
+    return _invoke(None, "prepare_python_runtime", lock, destination=destination, python=python, uv=uv, wheelhouse=wheelhouse, restore_inventory_sha256=restore_inventory_sha256)
+
+
+def prepare_r_runtime(lock: Any, destination: str, bundle: str, restore_inventory_sha256: str | None = None) -> dict[str, Any]:
+    """Install a locked R environment."""
+    return _invoke(None, "prepare_r_runtime", lock, destination=destination, bundle=bundle, restore_inventory_sha256=restore_inventory_sha256)
+
+
+def bind_training_runtimes(training_request: str, request: Any) -> dict[str, Any]:
+    """Name the prepared runtimes of a training request."""
+    return _invoke(None, "bind_training_runtimes", request, training_request=training_request)
+
+
+def restore_runtimes(workspace: str, request: Any, destination: str) -> dict[str, Any]:
+    """Install the runtimes named by a workspace."""
+    return _invoke(None, "restore_runtimes", request, workspace=workspace, destination=destination)
 
 
 def run_command(args: Sequence[str]) -> int:
@@ -168,7 +220,7 @@ class NativePipeline:
         """The classes of the final model, in the order of its probabilities: names or numbers. Empty for a regression,
         and one list for each target when there are several."""
         request = {"model": self._record, "request": {"name": "classes"}}
-        return list(_invoke(self._cli, "results-read", request)["rows"][0]["classes"])
+        return list(_invoke(self._cli, "results", request)["rows"][0]["classes"])
 
     @property
     def refits(self) -> list[NativePipeline]:
@@ -223,7 +275,7 @@ class NativePipeline:
     def steps(self) -> list[dict[str, Any]]:
         """The steps before the models, in the order of the recipe: ``node``, ``kind``, ``name``, ``operator``, ``params``,
         ``seed``, ``branch`` and ``sources``. A step of the kind ``y_transform`` is on the target."""
-        return list(_invoke(self._cli, "results-read", {"model": self._record, "request": {"name": "steps"}})["rows"])
+        return list(_invoke(self._cli, "results", {"model": self._record, "request": {"name": "steps"}})["rows"])
 
     def fitted_step(self, node: str) -> Any:
         """The fitted object of the step ``node`` when a library of Python runs it, else None."""
@@ -306,13 +358,13 @@ class NativePipeline:
             text = _states.dumps(record, states)
             return _warned(json.loads(ask(text, library, run_id, self._hosts, *beside, states=states)))
         return _warned(
-            _invoke(cli or self._cli, f"pipeline-{what}", record, methods_library=library, run_id=run_id)
+            _invoke(cli or self._cli, what, record, methods_library=library, run_id=run_id)
         )
 
     def trained_on(self, dataset: Any) -> bool:
         """Whether this run trained on `dataset`: the same samples, names, values and partitions."""
         request = {"model": self._record, "dataset": _record(dataset)}
-        return bool(_invoke(self._cli, "pipeline-trained-on", request)["trained_on"])
+        return bool(_invoke(self._cli, "trained_on", request)["trained_on"])
 
     def retrain(self, data: Any, **options: Any) -> NativePipeline:
         config = self.config
@@ -345,7 +397,7 @@ class NativePipeline:
         with the operators of Methods.
         """
         path = Path(path)
-        written = _invoke(self._cli, "pipeline-export", self._record, destination=path.resolve())
+        written = _invoke(self._cli, "export", self._record, destination=path.resolve())
         return path.with_name(Path(written["path"]).name)
 
     @classmethod
@@ -362,14 +414,14 @@ class NativePipeline:
         Loading runs no code of a host. A prediction loads its pickles, which run code.
         """
         if isinstance(value, (str, Path)) and Path(value).suffix == ".n4a":
-            record = _invoke(cli, "pipeline-load", None, archive=Path(value).resolve())
+            record = _invoke(cli, "load_model", None, archive=Path(value).resolve())
             return cls(record, cli, methods_library_path, host)
         record = (
             dict(value)
             if isinstance(value, Mapping)
             else json.loads(Path(value).read_text(encoding="utf-8"))
         )
-        return cls(_invoke(cli, "pipeline-load", record), cli, methods_library_path, host)
+        return cls(_invoke(cli, "load_model", record), cli, methods_library_path, host)
 
 
 class PipelineRuns(list[NativePipeline]):
@@ -592,7 +644,7 @@ def run_pipeline(
         return NativePipeline._of(record, library, hosts, cli)
     record = _invoke(
         cli,
-        "pipeline-run",
+        "run",
         request,
         source_id=source_id or "",
         methods_library=library,

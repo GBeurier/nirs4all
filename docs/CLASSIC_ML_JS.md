@@ -16,8 +16,8 @@ needs that worker's event loop.
 | Kanaries ML 1.1 | None yet | None yet | Candidate for a later qualification |
 
 The shared façade follows the practical `BaseEstimator`/`TransformerMixin`
-shape (`getParams`, `setParams`, `clone`, `fit`, `predict`/`transform`,
-`fitTransform`) without claiming numerical parity with scikit-learn. ml.js
+shape (`get_params`, `set_params`, `clone`, `fit`, `predict`/`transform`,
+`fit_transform`) without claiming numerical parity with scikit-learn. ml.js
 provides matrix, decomposition and statistics modules, but this is a selected
 toolbox rather than SciPy compatibility. A JSON ML model is never labeled as a
 portable native n4m artifact.
@@ -35,7 +35,7 @@ compatibility, and browser bundle size are qualified.
 
 TensorFlow.js is optional and loaded only through scikitjs; it is not required
 for ml.js controllers or n4m pipelines. TensorFlow.js 3.x is needed by the
-current scikitjs release. `createScikitJsAsyncController()` awaits fit,
+current scikitjs release. `create_scikit_js_async_controller()` awaits fit,
 prediction and serialization for any class exposed by scikitjs, and returns
 the same NodeResult shape for a host that supplies a native DAG-ML NodeTask.
 It does **not** plug into `execute_campaign_phase_json()`: that WASM entrypoint
@@ -51,7 +51,7 @@ fold loops for DAG-ML's seed, fold and lineage authority.
 | --- | --- | --- | --- |
 | Portable n4m | Methods-backed pipeline and serialized PLS replay, strict Python oracle gate | n4m preprocessing and 25 model nodes | Archive V2 replay remains the qualified single-predictor Methods subset |
 | ml.js supervised | Random forest and CART regression/classification; KNN classification, all with synchronous DAG-ML controllers | Five nodes: two forests, two trees, KNN classifier | Other ml.js models need independent validation before binding |
-| ml.js transforms | PCA fit/transform/inverseTransform host adapter | No ml.js PCA pipeline node; the Explore PCA view is separate | Pipeline transformer controller and fitted-state replay |
+| ml.js transforms | PCA fit/transform/inverse_transform host adapter | No ml.js PCA pipeline node; the Explore PCA view is separate | Pipeline transformer controller and fitted-state replay |
 | scikitjs synchronous | Tree regression/classification DAG-ML controllers; StandardScaler host transformer | No scikitjs nodes | Browser dependency/bundle and artifact integration |
 | scikitjs asynchronous | Generic host estimator and awaiting controller; LinearRegression fit/predict/serialization exercised | No async training nodes | Native DAG-ML asynchronous callback/phase driver |
 | Kanaries ML | Evaluated, no adapter | None | Parameter, numerical, artifact and browser qualification |

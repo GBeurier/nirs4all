@@ -1,7 +1,7 @@
 1; % A script with a function.
 function text = receipt(name, workspace, operation, fields)
 % Write the exact text of one operation.
-fields.readOnly = true; pairs = [fieldnames(fields), struct2cell(fields)].';
+fields.read_only = true; pairs = [fieldnames(fields), struct2cell(fields)].';
 [~, text] = nirs4all.workspace(workspace, operation, pairs{:});
 file = fopen(name, 'w'); fprintf(file, '%s', text); fclose(file);
 end

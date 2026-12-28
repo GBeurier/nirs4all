@@ -32,11 +32,11 @@ and `predict`; every other operation, including `inspect`, `read`, `write` and
 
 | Action | Python | JavaScript/WASM | Rust |
 | --- | --- | --- | --- |
-| `import` | `open_native_package`, `read_archive_v2_payloads` | `readPortableArchiveV2` | `read_native_package` |
+| `import` | `open_native_package`, `read_archive_v2_payloads` | `read_portable_archive_v2` | `read_native_package` |
 | `export` | `write_native_predictor_package`, `write_native_refit_package` | unsupported | `write_native_package_file` |
-| `predict` | `predict_methods_archive_v2_matrix` | `replayMethodsArchiveV2` | `predict_methods_archive_v2_matrix` |
+| `predict` | `predict_methods_archive_v2_matrix` | `replay_methods_archive_v2` | `predict_methods_archive_v2_matrix` |
 
-MATLAB/Octave declares no entrypoint in this profile: its generic `inspectN4a`
+MATLAB/Octave declares no entrypoint in this profile: its generic `inspect_n4a`
 lists the content of such a file.
 Package V3 execution is not claimed on JavaScript/WASM (readable and storable,
 execution refused). `native-n4a-canonical` stays closed and refuses this feature
@@ -57,12 +57,12 @@ and unknown owners stay opaque in the inspect view.
 
 | Action | Python | JavaScript/WASM | Rust | MATLAB/Octave |
 | --- | --- | --- | --- | --- |
-| `inspect` | `open_n4a_container` | `openN4aContainer` | `n4a_container_view` | `inspectN4a` |
-| `read` | `N4aContainer.member` | `openN4aContainer` | `open_owned_n4a_bytes` | `command('n4a-read', ...)` |
-| `write` | `write_n4a_container` | `writeN4aContainer` | `write_n4a_bytes` | `command('n4a-write', ...)` |
-| `update` | `write_n4a_container` (`base=`) | `writeN4aContainer` | `write_n4a_update` | `command('n4a-write', ...)` with `archive` |
+| `inspect` | `open_n4a_container` | `open_n4a_container` | `n4a_container_view` | `inspect_n4a` |
+| `read` | `N4aContainer.member` | `open_n4a_container` | `open_owned_n4a_bytes` | `command('n4a-read', ...)` |
+| `write` | `write_n4a_container` | `write_n4a_container` | `write_n4a_bytes` | `command('n4a-write', ...)` |
+| `update` | `write_n4a_container` (`base=`) | `write_n4a_container` | `write_n4a_update` | `command('n4a-write', ...)` with `archive` |
 
-MATLAB/Octave and R go through the `n4a-write`, `n4a-read` and `n4a-inspect` CLI
+MATLAB/Octave and R go through the `n4a-write`, `n4a-read` and `inspect_n4a` CLI
 commands. The storage actions use their own symbols, so they never alias a
 canonical native action. The profile is source-declared and its common
 write/read/update/refusal gate over `tests/parity/fixtures/n4a_host_opaque_v1`
@@ -81,9 +81,9 @@ initializers, functions, external data and alternative graph shapes.
 
 | Action | Python | JavaScript/WASM | Rust (`onnx-linear` feature) |
 | --- | --- | --- | --- |
-| `write` | `write_onnx_linear` | `writeOnnxLinear` | `n4a_onnx_linear::write` |
-| `inspect` | `inspect_onnx_linear` | `inspectOnnxLinear` | `n4a_onnx_linear::inspect` |
-| `predict` | `predict_onnx_linear` | `predictOnnxLinear` | unsupported |
+| `write` | `write_onnx_linear` | `write_onnx_linear` | `n4a_onnx_linear::write` |
+| `inspect` | `inspect_onnx_linear` | `inspect_onnx_linear` | `n4a_onnx_linear::inspect` |
+| `predict` | `predict_onnx_linear` | `predict_onnx_linear` | unsupported |
 
 - `write` packs the graph bytes unchanged. Core owns the archive descriptor
   and binds the graph digest to ordered feature and target names and to the
@@ -120,11 +120,11 @@ exists in the host source:
 
 | Action | Python | JavaScript/WASM | Rust | MATLAB/Octave |
 | --- | --- | --- | --- | --- |
-| `produce` | `produce_n4a_native` | `produceN4aNative` | `produce_n4a_native` | `command('n4a-produce', ...)` |
-| `inspect` | `inspect_n4a_bytes` | `inspectN4aBytes` | `inspect_n4a_view_json` | `inspectN4a` |
-| `predict` | `predict_n4a_native` | `predictN4aNative` | `predict_n4a_native` | `command('n4a-predict', ...)` |
+| `produce` | `produce_n4a_native` | `produce_n4a_native` | `produce_n4a_native` | `command('n4a-produce', ...)` |
+| `inspect` | `inspect_n4a_bytes` | `inspect_n4a_bytes` | `inspect_n4a_view_json` | `inspect_n4a` |
+| `predict` | `predict_n4a_native` | `predict_n4a_native` | `predict_n4a_native` | `command('n4a-predict', ...)` |
 | `calibrate` | unsupported | unsupported | `calibrate_n4a_native` | unsupported |
-| `retrain` | `retrain_n4a_native` | `retrainN4aNative` | `retrain_n4a_native` | `command('n4a-retrain', ...)` |
+| `retrain` | `retrain_n4a_native` | `retrain_n4a_native` | `retrain_n4a_native` | `command('n4a-retrain', ...)` |
 
 `compile`, `fit`, `import` and `export` are explicitly unsupported in this
 profile: `inspect` is not `import` (it reads and reports and grants no
@@ -144,9 +144,9 @@ remain unqualified. The container schema, profile version, Methods ABI and wire
 format, recipe language and package release are independent dimensions.
 
 The `native-conformal@1` profile uses `nirs4all.conformal.v1` for both
-the calibration returned by `conformal-pipeline` and the member
+the calibration returned by `calibrate` and the member
 `conformal/calibration.json` of the calibrated model. The same command
-predicts with that file. `conformal-predictions` works with caller-supplied
+predicts with that file. `calibrate_predictions` works with caller-supplied
 predictions. DAG-ML computes the radii, intervals and scores. Core binds
 the calibration to the fitted model.
 
@@ -162,7 +162,7 @@ Every host returns a fresh deep copy of the same payload
 | Host | Profiles | Manifest |
 | --- | --- | --- |
 | Python (`nirs4all_core`, `n4a`) | `execution_profiles()` | `capability_manifest()` |
-| JavaScript/WASM | `capabilityManifest().executionProfiles` | `capabilityManifest()` |
+| JavaScript/WASM | `capability_manifest().execution_profiles` | `capability_manifest()` |
 | Rust | `execution_profiles()` | `capability_manifest()` |
 
 The manifest holds `schema`, `aggregate`, the runtime surfaces and the profiles.

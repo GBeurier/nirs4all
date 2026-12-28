@@ -6,7 +6,7 @@ if ~isempty(matrices)
     parts = cellfun(@nirs4all.internal.matrixJSON, matrices, 'UniformOutput', false);
     values = ['[' strjoin(parts, ',') ']'];
 end
-[answer, text] = nirs4all.internal.call('dataset-read', struct('record', place), nirs4all.internal.object('input', input, 'target', target, ...
+[answer, text] = nirs4all.internal.call('dataset', struct('record', place), nirs4all.internal.object('input', input, 'target', target, ...
     'rows', rows, 'matrices', values, 'operands', inputs, 'editable', 'true'));
 nirs4all.internal.warn(answer);
 for name = fieldnames(beside).', beside.(name{1}) = nirs4all.internal.member(text, name{1}); end

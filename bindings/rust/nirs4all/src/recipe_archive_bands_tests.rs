@@ -2,9 +2,8 @@
 //! target is a known sum of the bands and PLS keeps every component, so the predictions are
 //! this sum, computed here from the rows by the name of each band.
 use super::*;
-use crate::pipeline_robustness::robustness_pipeline;
-use crate::pipeline_uncertainty::conformal_pipeline;
-use crate::pipeline_workflow::explain_pipeline;
+use crate::pipeline_robustness::robustness;
+use crate::pipeline_uncertainty::calibrate;
 
 const TRAINED: [u32; 4] = [1000, 1100, 1200, 1400];
 const TURNED: [u32; 5] = [1400, 1300, 1200, 1100, 1000];
@@ -64,13 +63,13 @@ fn fit(data: &Value) -> Value {
     let pls = json!([{"model": {"class": PLS, "params": {"n_components": 4}}}]);
     let record =
         json!({"dataset": data, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": pls}});
-    run_pipeline(&record, "", &library(), "bands").unwrap()
+    crate::pipeline_workflow::run(&record, "", &library(), "bands").unwrap()
 }
 
 /// The predictions of the model for a dataset, and the warnings.
 fn ask(record: &Value, data: &Value) -> Result<(Rows, Vec<String>), String> {
     let request = json!({"model": record, "dataset": data});
-    let answer = predict_pipeline(&request, &library(), "bands-replay")?;
+    let answer = crate::pipeline_workflow::predict(&request, &library(), "bands-replay")?;
     let block = &answer["outputs"][0]["predictions"][0];
     let ids: Vec<String> = serde_json::from_value(block["sample_ids"].clone()).unwrap();
     let values: Vec<Vec<f64>> = serde_json::from_value(block["values"].clone()).unwrap();
@@ -135,7 +134,7 @@ fn a_matrix_is_read_by_position_with_a_notice() {
         let source = source(1, "nir", bands);
         let request = json!({"model": record, "sample_ids": source["sample_ids"],
             "x": source["array"]["values"]});
-        predict_pipeline(&request, &library(), "bands-matrix")
+        crate::pipeline_workflow::predict(&request, &library(), "bands-matrix")
     };
     let answer = matrix(&TRAINED).unwrap();
     let value = answer["outputs"][0]["predictions"][0]["values"][3][0].as_f64();
@@ -175,7 +174,7 @@ fn each_of_several_sources_has_its_bands() {
 fn an_explanation_names_the_bands_of_the_training() {
     let record = fit(&one(0, &TRAINED));
     let request = json!({"model": record, "dataset": one(1, &TURNED), "options": {}});
-    let answer = explain_pipeline(&request, &library(), "bands-explain").unwrap();
+    let answer = crate::pipeline_workflow::explain(&request, &library(), "bands-explain").unwrap();
     let names = TRAINED.map(|band| band.to_string());
     assert_eq!(answer["feature_names"], json!(names));
     assert_eq!(answer["warnings"], json!([LEFT_OUT]));
@@ -195,7 +194,7 @@ fn a_calibration_and_its_intervals_read_the_bands_of_the_training() {
     let record = fit(&one(0, &TRAINED));
     let ask = |set, key: &str, value: Value| {
         let request = json!({"model": record, "dataset": one(set, &TURNED), key: value});
-        conformal_pipeline(
+        calibrate(
             &request.to_string(),
             None,
             None,
@@ -226,7 +225,7 @@ fn a_scenario_changes_the_columns_in_the_order_of_the_model() {
     for bands in [&TRAINED[..], &TURNED] {
         let request = json!({"model": record, "dataset": one(1, bands), "mode": "clean_frozen",
             "scenarios": [{"kind": "spectral_slope", "severity": 0.3}]});
-        let report = robustness_pipeline(
+        let report = robustness(
             &request.to_string(),
             None,
             &library(),

@@ -23,7 +23,7 @@ fn trained(steps: &Value, data: &Value) -> Value {
         "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps},
     });
     let run = with_toys(&[&toy("toy")], || {
-        run_pipeline(&record, "", &library(), "archive-sources")
+        crate::pipeline_workflow::run(&record, "", &library(), "archive-sources")
     });
     run.unwrap_or_else(|error| panic!("{steps}: {error}"))
 }
@@ -32,7 +32,7 @@ fn trained(steps: &Value, data: &Value) -> Value {
 fn asked(record: &Value, data: &Value) -> Result<Rows, String> {
     let request = json!({"model": record, "dataset": data});
     let answer = with_toys(&[&toy("toy")], || {
-        predict_pipeline(&request, &library(), "archive-replay")
+        crate::pipeline_workflow::predict(&request, &library(), "archive-replay")
     })?;
     let block = &answer["outputs"][0]["predictions"][0];
     let ids: Vec<String> = serde_json::from_value(block["sample_ids"].clone()).unwrap();
@@ -360,7 +360,7 @@ fn a_matrix_with_the_columns_of_all_the_sources_predicts() {
                 let mut ask = rows.clone();
                 ask["model"] = record.clone();
                 with_toys(&[&host], || {
-                    predict_pipeline(&ask, &library(), "archive-replay")
+                    crate::pipeline_workflow::predict(&ask, &library(), "archive-replay")
                 })
             };
             for answer in [of_archive(&rows).unwrap(), of_run(&rows).unwrap()] {
@@ -543,7 +543,10 @@ fn a_model_of_a_host_takes_its_sources_apart() {
         "dataset": data,
         "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"model": FUSION}]},
     });
-    let run = with_toys(&[&host], || run_pipeline(&record, "", &library(), "fusion")).unwrap();
+    let run = with_toys(&[&host], || {
+        crate::pipeline_workflow::run(&record, "", &library(), "fusion")
+    })
+    .unwrap();
     for action in ["fit", "predict"] {
         let sources = calls(&host, action)[0]["rows"]["sources"].clone();
         let names = sources
@@ -560,8 +563,7 @@ fn a_model_of_a_host_takes_its_sources_apart() {
         assert!(sources[3]["words"][1].to_string().contains("clay"));
     }
     let request = json!({"model": run, "dataset": data});
-    let error =
-        crate::pipeline_workflow::explain_pipeline(&request, &library(), "words").unwrap_err();
+    let error = crate::pipeline_workflow::explain(&request, &library(), "words").unwrap_err();
     assert!(
         error.contains("the source \"metadata\" has words"),
         "{error}"
@@ -577,7 +579,7 @@ fn numbers_only_steps_refuse_images_and_words() {
             "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps},
         });
         let run = with_toys(&[&toy("toy")], || {
-            run_pipeline(&record, "", &library(), "forms")
+            crate::pipeline_workflow::run(&record, "", &library(), "forms")
         });
         let error = run.unwrap_err().to_string();
         assert!(error.contains(text), "{error}");

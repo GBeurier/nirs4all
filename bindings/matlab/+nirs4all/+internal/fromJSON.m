@@ -8,7 +8,7 @@ function value = fromJSON(text, varargin)
 %   The decoded value keeps the usual limits of jsondecode: null in a numeric
 %   array becomes NaN, a one-element array becomes a scalar, integers above
 %   2^53 are rounded and keys become valid field names. Read the
-%   text, nirs4all.nativeJSON(answer), when these matter.
+%   text, nirs4all.native_json(answer), when these matter.
 text = char(text); text = text(:).';
 % Escaped characters cannot end a string: hide them before pairing the quotes.
 plain = text;

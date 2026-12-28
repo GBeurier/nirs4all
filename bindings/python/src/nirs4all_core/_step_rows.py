@@ -47,7 +47,7 @@ class StepRows:
 
 
 def step_rows(answer: Mapping[str, Any]) -> list[StepRows]:
-    """The tables of an answer of `pipeline-transform`."""
+    """The tables of an answer of `transform`."""
     import numpy as np
 
     fields = ("node", "name", "branch", "sample_ids", "sources")

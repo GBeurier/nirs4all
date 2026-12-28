@@ -4,6 +4,8 @@
 
 - SHAP and LIME use the same background draw, row checks, feature order and output names as Methods. Predictions and explanations name the fitted model.
 - A search accepts `n_jobs: 1` and refuses other values. Give the run its own `n_jobs` to train folds together.
+- Rust and the command line use short names such as `run` and `predict`. JavaScript and Octave use snake_case for functions, arguments and fields. See `conformance/api.yaml`.
+
 Python Core now uses recipes for Methods training, stacking, multimodal prediction and refitting. Use `run_pipeline`, `model.export` and `load_model`.
 - Explanations send masks to user models in batches, keeping the name, group, unit and metadata of the explained row.
 - Explanations compare contributions with the model's prediction.

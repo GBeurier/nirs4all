@@ -34,7 +34,7 @@ test('rows come from lists, typed arrays and one block', { skip }, async () => {
 });
 
 test('a record has the missing values, the classes, the names and the wavelengths', { skip }, async () => {
-  const { dataset } = await recordOf([[1, NaN], [3, 4]], ['blé', 'orge'], { sampleIds: ['x', 'y'], metadata: { site: ['n', undefined] }, wavelengths: [1100, 1102] });
+  const { dataset } = await recordOf([[1, NaN], [3, 4]], ['blé', 'orge'], { sample_ids: ['x', 'y'], metadata: { site: ['n', undefined] }, wavelengths: [1100, 1102] });
   const [source] = dataset.sources;
   assert.deepEqual(source.array.values, [[1, null], [3, 4]]);
   assert.deepEqual(source.axis_coordinates, { feature: [1100, 1102] });
@@ -46,10 +46,10 @@ test('a record has the missing values, the classes, the names and the wavelength
 
 test('names stay text or whole numbers', { skip }, async () => {
   const X = [[1, 2], [3, 4]];
-  assert.deepEqual((await recordOf(X, undefined, { sampleIds: [9007199254740993n, 2] })).dataset.sample_ids, ['9007199254740993', '2']);
+  assert.deepEqual((await recordOf(X, undefined, { sample_ids: [9007199254740993n, 2] })).dataset.sample_ids, ['9007199254740993', '2']);
   await refused([X, [1, 2, 3]], /same number of rows/);
-  await refused([X, [1, 2], { sampleIds: ['a'] }], /1 for 2 rows/);
-  await refused([X, [1, 2], { sampleIds: [1.5, 2] }], /whole numbers/);
+  await refused([X, [1, 2], { sample_ids: ['a'] }], /1 for 2 rows/);
+  await refused([X, [1, 2], { sample_ids: [1.5, 2] }], /whole numbers/);
   await refused([X, [1, 2], { groups: ['a'] }], /groups/);
   await refused([X, [1, 2], { colour: 1 }], /colour/);
   assert.deepEqual((await recordOf(X, [true, false])).dataset.y.values, ['true', 'false']);
@@ -61,7 +61,7 @@ test('IO reads files, and has the rules on groups and partitions', { skip }, asy
     await writeFile(table, '1100,1102,protein\n0.1,0.2,9\n0.3,0.4,10\n0.5,0.6,11\n');
     await writeFile(join(folder, 'X.csv'), 'a;b\n1;2\n3;4\n');
     await writeFile(join(folder, 'y.csv'), 'y\n1\n2\n');
-    const { dataset } = await recordOf(table, undefined, { target: 'protein', sampleIds: ['p', 'q', 'r'] });
+    const { dataset } = await recordOf(table, undefined, { target: 'protein', sample_ids: ['p', 'q', 'r'] });
     assert.deepEqual([dataset.name, dataset.y.values, dataset.sample_ids], ['wheat', [9, 10, 11], ['p', 'q', 'r']]);
     const pair = { train_x: join(folder, 'X.csv'), train_y: join(folder, 'y.csv') };
     assert.deepEqual((await recordOf(pair)).dataset.y.values, [1, 2]);
@@ -84,7 +84,7 @@ test('IO reads files, and has the rules on groups and partitions', { skip }, asy
 
 test('Core gives back every digit, and names in UTF-8', { skip }, async () => {
   const digits = [1 / 3, 1 + 2 ** -52, 2 ** -60, Math.PI * 1e-300], name = 'blé "1"';
-  const [back] = await n4a.changeSpectra(await n4a.dataset([digits], [1], { sampleIds: [name] }), { kind: 'spectral_offset', severity: 0 });
+  const [back] = await n4a.change_spectra(await n4a.dataset([digits], [1], { sample_ids: [name] }), { kind: 'spectral_offset', severity: 0 });
   const { dataset } = JSON.parse(back);
   assert.deepEqual([dataset.sources[0].array.values, dataset.sample_ids], [[digits], [name]]);
 });
@@ -98,10 +98,10 @@ test('a step names its method as a class, and a stack keeps its own', async () =
 test('positions index the original blocks and edits keep their precision', { skip }, async () => {
   const block = [[1 / 3, 1e17], [Math.PI, 1e-300]];
   const data = await n4a.dataset(block, [1.2, 2.3], { metadata: { site: ['A', 'B'] } });
-  const marked = await n4a.setTag(data, 'checked', ['s1'], true);
+  const marked = await n4a.set_tag(data, 'checked', ['s1'], true);
   const { position } = await n4a.rows(marked, { checked: true });
   assert.deepEqual(position, [1]);
   assert.deepEqual(await n4a.x(marked, { checked: true }), position.map((i) => block[i]));
-  assert.deepEqual(await n4a.xRows(marked, ['s1', 's0']), [block[1], block[0]]);
+  assert.deepEqual(await n4a.x_rows(marked, ['s1', 's0']), [block[1], block[0]]);
   assert.deepEqual(marked.toJSON().dataset.sources[0].array.values, block);
 });

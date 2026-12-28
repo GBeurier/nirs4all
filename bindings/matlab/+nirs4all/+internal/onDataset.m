@@ -39,10 +39,10 @@ end
 flags = struct('methods_library', nirs4all.internal.library());
 reference = one('');
 if isfield(o, 'options')
-    answer = nirs4all.internal.call('conformal-pipeline', nirs4all.internal.ask('audit'), make('dataset', data, 'points', reference, pairs{:}));
+    answer = nirs4all.internal.call('calibrate', nirs4all.internal.ask('audit'), make('dataset', data, 'points', reference, pairs{:}));
 else
     cases = cellfun(@one, nirs4all.internal.parts(o.scenarios), 'UniformOutput', false);
-    answer = nirs4all.internal.call('robustness-predictions', flags, make('dataset', data, 'mode', o.mode, 'slice_by', o.slice_by, ...
+    answer = nirs4all.internal.call('robustness_report', flags, make('dataset', data, 'mode', o.mode, 'slice_by', o.slice_by, ...
         'training_ids', o.training_ids, 'calibration', o.calibration, 'calibrated', o.calibrated, 'reference', reference, 'scenarios', ['[' strjoin(cases, ',') ']']));
 end
 answer = nirs4all.internal.warn(answer);
@@ -51,7 +51,7 @@ answer = nirs4all.internal.warn(answer);
         count = 1 + (numel(records) == 2 && (isempty(scenario) || matched));
         given = make('datasets', ['[' strjoin(records(1:count), ',') ']'], 'partitions', nirs4all.internal.list(parts(1:count)), ...
             'scenario', scenario, 'sources', sources);
-        result = nirs4all.internal.call('robustness-datasets', flags, given);
+        result = nirs4all.internal.call('change_spectra', flags, given);
         rows = nirs4all.internal.cells(result.datasets);
         text = points(model, rows{1});
         if isfield(o, 'options'), return; end
@@ -61,7 +61,7 @@ answer = nirs4all.internal.warn(answer);
 end
 
 function text = points(model, rows)
-info = struct('sampleIds', {rows.sample_ids}, 'numberedRows', rows.numbered_rows, 'groups', {rows.groups}, 'metadata', rows.metadata);
+info = struct('sample_ids', {rows.sample_ids}, 'numbered_rows', rows.numbered_rows, 'groups', {rows.groups}, 'metadata', rows.metadata);
 if nargin(model) == 1, values = model(rows.x); else, values = model(rows.x, info); end
 classes = '';
 if isstruct(values), classes = nirs4all.internal.list(values.classes); values = values.values; end

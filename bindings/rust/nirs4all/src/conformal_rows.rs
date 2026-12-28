@@ -705,10 +705,36 @@ impl ConformalRequest {
 }
 
 pub fn conformal_request(request: &str) -> Result<Value, String> {
-    let mut request: ConformalRequest = serde_json::from_str(request).map_err(text)?;
-    match (request.options.take(), request.calibration.take()) {
-        (Some(options), None) => Ok(json!(calibrate_predictions(&request.rows, &options)?)),
-        (None, Some(stored)) => request.apply(PredictionCalibration::from_value(stored)?),
-        _ => Err("give either options or a calibration".into()),
+    serde_json::from_str::<ConformalRequest>(request)
+        .map_err(text)?
+        .answer()
+}
+
+/// Apply a stored calibration to the supplied predictions.
+pub fn apply_calibration(
+    calibration: &PredictionCalibration,
+    rows: &ConformalRows,
+) -> Result<Value, String> {
+    calibration.apply(rows)
+}
+
+impl ConformalRequest {
+    pub(crate) fn read(command: &str, request: &str) -> Result<Self, String> {
+        let asked: Self = serde_json::from_str(request).map_err(text)?;
+        if asked.options.is_some() != (command == "calibrate_predictions") {
+            return Err(
+                "give options to calibrate_predictions and a calibration to apply_calibration"
+                    .into(),
+            );
+        }
+        Ok(asked)
+    }
+
+    pub(crate) fn answer(mut self) -> Result<Value, String> {
+        match (self.options.take(), self.calibration.take()) {
+            (Some(options), None) => Ok(json!(calibrate_predictions(&self.rows, &options)?)),
+            (None, Some(stored)) => self.apply(PredictionCalibration::from_value(stored)?),
+            _ => Err("give either options or a calibration".into()),
+        }
     }
 }

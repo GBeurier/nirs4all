@@ -6,8 +6,9 @@ use crate::dataset_read::{read_dataset, summary};
 pub(super) fn options(command: &str) -> Option<&'static [&'static str]> {
     match command {
         "dataset-signal" => Some(&["input", "output", "matrix", "methods-library"]),
-        "dataset-read" => Some(&["input", "output", "record"]),
-        "dataset-view" => Some(&["input", "output"]),
+        "dataset" => Some(&["input", "output", "record"]),
+        "signal_type" => Some(&["input", "output", "methods-library"]),
+        name if crate::dataset_read::view_command(name).is_some() => Some(&["input", "output"]),
         _ => None,
     }
 }
@@ -26,8 +27,11 @@ pub(super) fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Res
             crate::dataset_read::dataset_signal(&serde_json::from_str(&request)?, &matrix)?;
         return emit_json(values, &answer);
     }
-    if command == "dataset-view" {
-        let answer = nirs4all_io_core::dataset_view::dataset_view(serde_json::from_str(&request)?)?;
+    if let Some(view) = crate::dataset_read::view_command(command) {
+        if let Some(path) = values.get("methods-library") {
+            crate::methods::configure_methods_runtime_for_source(Path::new(path))?;
+        }
+        let answer = view(serde_json::from_str(&request)?)?;
         return emit_json(values, &answer);
     }
     let (mut answer, warnings) = read_dataset(serde_json::from_str(&request)?)?;

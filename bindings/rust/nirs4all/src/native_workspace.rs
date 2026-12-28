@@ -3,7 +3,7 @@
 mod experiment;
 mod failed_runs;
 mod installation;
-pub(crate) use installation::bind_training;
+pub use installation::bind_training;
 mod merge;
 mod predictions;
 mod recipes;

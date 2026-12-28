@@ -71,7 +71,7 @@ fn new_rows(record: &Value, data: &Value) -> Vec<f64> {
     let stored =
         crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string()).unwrap();
     let request = json!({"model": stored, "sample_ids": ids, "x": x});
-    let replay = predict_pipeline(&request, &library(), "stack-replay").unwrap();
+    let replay = crate::pipeline_workflow::predict(&request, &library(), "stack-replay").unwrap();
     let block = &replay["outputs"][0]["predictions"][0];
     assert_eq!(block["sample_ids"], json!(ids));
     let values: Vec<Vec<f64>> = serde_json::from_value(block["values"].clone()).unwrap();
@@ -227,7 +227,8 @@ fn an_average_gives_the_values_of_scikit_learn() {
         assert_near(error(&rows, &data), 0.876060831528);
         assert_rows(&new_rows(&record, &data), &expected);
         let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
-        let again = run_pipeline(&again, "spectra", &library(), "mean-retrain").unwrap();
+        let again =
+            crate::pipeline_workflow::run(&again, "spectra", &library(), "mean-retrain").unwrap();
         assert_eq!(held_out(&again), rows);
         assert_eq!(new_rows(&again, &data), new_rows(&record, &data));
         // The file needs the fitted model of each branch.
@@ -267,7 +268,8 @@ fn a_stack_is_trained_again_on_the_same_and_on_other_rows() {
     let data = spectra();
     let record = run(stack(pls(2)), &data).unwrap();
     let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
-    let again = run_pipeline(&again, "spectra", &library(), "stack-retrain").unwrap();
+    let again =
+        crate::pipeline_workflow::run(&again, "spectra", &library(), "stack-retrain").unwrap();
     assert_eq!(held_out(&again), held_out(&record));
     assert_eq!(new_rows(&again, &data), new_rows(&record, &data));
 
@@ -297,7 +299,8 @@ fn a_stack_is_trained_again_on_the_same_and_on_other_rows() {
     pick(&mut some["origin_ids"]);
     some["fold_ids"] = json!(vec![Value::Null; 24]);
     let other = json!({"dataset": some, "pipeline": record["config"]["pipeline"]});
-    let other = run_pipeline(&other, "spectra", &library(), "stack-other").unwrap();
+    let other =
+        crate::pipeline_workflow::run(&other, "spectra", &library(), "stack-other").unwrap();
     assert_near(error(&held_out(&other), &some), 0.215986115270);
     let expected = [1.060395284, 0.213963709, 0.308507314, 0.930348085];
     assert_rows(&new_rows(&other, &data), &expected);
@@ -554,7 +557,7 @@ fn assert_anchor(name: &str, dsl: Value, data: &str, query: &str) -> Value {
         crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string()).unwrap();
     let mut request = query;
     request["model"] = json!(stored);
-    let replay = predict_pipeline(&request, &library(), "anchor-replay").unwrap();
+    let replay = crate::pipeline_workflow::predict(&request, &library(), "anchor-replay").unwrap();
     let values = replay["outputs"][0]["predictions"][0]["values"].clone();
     let values: Vec<Vec<f64>> = serde_json::from_value(values).unwrap();
     let values = values.iter().map(|value| value[0]).collect::<Vec<_>>();
@@ -1046,7 +1049,7 @@ fn new_classes(record: &Value, data: &Value) -> (Vec<String>, Vec<Vec<f64>>) {
     let stored =
         crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string()).unwrap();
     let request = json!({"model": stored, "sample_ids": ids, "x": x});
-    let replay = predict_pipeline(&request, &library(), "classes-replay").unwrap();
+    let replay = crate::pipeline_workflow::predict(&request, &library(), "classes-replay").unwrap();
     let labels = serde_json::from_value(replay["labels"].clone()).unwrap();
     let block = &replay["classification_probabilities"][0]["values"];
     (
@@ -1101,7 +1104,8 @@ fn a_stack_of_classifiers_gives_the_values_of_scikit_learn() {
         assert_eq!(new.1.len(), 4);
         assert_rows(&new.1[0], &first);
         let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
-        let again = run_pipeline(&again, "spectra", &library(), "classes-retrain").unwrap();
+        let again = crate::pipeline_workflow::run(&again, "spectra", &library(), "classes-retrain")
+            .unwrap();
         assert_eq!(held_out(&again), held_out(&record));
         assert_eq!(new_classes(&again, data), new);
     }
@@ -1269,7 +1273,8 @@ fn a_stack_in_a_branch_gives_the_values_of_the_hand_version() {
     assert_rows(&new.1[0], &[0.009963877, 0.990036123]);
     assert_rows(&new.1[3], &[0.011469481, 0.988530519]);
     let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
-    let again = run_pipeline(&again, "spectra", &library(), "nested-retrain").unwrap();
+    let again =
+        crate::pipeline_workflow::run(&again, "spectra", &library(), "nested-retrain").unwrap();
     assert_eq!(new_classes(&again, &data), new);
     // Three rows of a class are enough for one level and too few for two.
     let few = few_low_rows(3);

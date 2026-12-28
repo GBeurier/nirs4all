@@ -35,18 +35,18 @@ as `nirs4all`.
 
 ## Train and use a recipe
 
-Use `run_pipeline` in Python Core and Rust, `nirs4all_run` in R and `run` in
+Use `run` in Python and Rust, `nirs4all_run` in R and `run` in
 MATLAB/Octave and JavaScript. Put preprocessing, model choices and `tuning`
 in the [recipe](native_pipeline_contract.md). A trial scores each fold and
 takes the mean. Use the same storage file with `resume` to continue a search.
 
-The program runs the recipe with `pipeline-run` and replays it with
-`pipeline-predict`. Use `conformal-pipeline` with separate labelled rows to
+The program runs the recipe with `run` and replays it with
+`predict`. Use `calibrate` with separate labelled rows to
 calibrate the model. The resulting `.n4a` includes `conformal/calibration.json`.
 Use the same command on the calibrated file to get intervals or class sets.
-`robustness-pipeline` includes `sample_ids`, `point_predictions` and `intervals`
+`robustness` includes `sample_ids`, `point_predictions` and `intervals`
 in the reference and each scenario. For predictions supplied by the caller,
-use `conformal-predictions` and `robustness-predictions`.
+use `calibrate_predictions` and `robustness_report`.
 
 The [execution profiles](EXECUTION_PROFILES.md) also describe the readers
 for DAG-ML Packages V2 and V3 in a Core container.
@@ -157,14 +157,14 @@ paths. Every `n4a-*` command accepts `--memory-budget-bytes <decimal u64>`.
 - The JS portable runner, its coefficient DTOs and execution exports are retired.
   Original source/tests remain non-executable historical references under
   `tests/parity/reference/core-js-runner/`; no compatibility replay is provided.
-- `run`, `loadModel`, `predict` and the functions around them are the functions of Core: its
+- `run`, `load_model`, `predict` and the functions around them are the functions of Core: its
   WebAssembly module on a page, its program in Node.js. `command` calls any other command of Core,
   such as `portable-pipeline-run`, which gives the evidence of each candidate and the decision.
-- `loadPipelineDefinition` retains JSON/YAML text and array / `pipeline` / `steps`
+- `load_pipeline_definition` retains JSON/YAML text and array / `pipeline` / `steps`
   envelopes, augmentation parsing and manifest-resolved `n4m:<method id>` roles.
-  Legacy class aliases are refused. `portableClassNames` extracts supplied names,
+  Legacy class aliases are refused. `portable_class_names` extracts supplied names,
   not supported capabilities.
-- `capabilityManifest()` is the authoritative custom-host signal for the
+- `capability_manifest()` is the authoritative custom-host signal for the
   supported native profiles; retirement changes none of those declarations.
 - `nirs4all-web` consumes this package; UI code does not live here.
 - Current upstream package candidates prefer the target scoped names

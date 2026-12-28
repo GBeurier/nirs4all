@@ -39,7 +39,7 @@ function fitInputs(item, data, rows) {
   const read = {
     axis: () => ({ axis: data.axis.values }),
     groups: () => ({ groups: pick(codes(data.groups), rows) }),
-    sample_weight: () => ({ sampleWeight: pick(data.sample_weight, rows) }),
+    sample_weight: () => ({ sample_weight: pick(data.sample_weight, rows) }),
     blocks: () => ({ blocks: data.blocks }),
     feature_groups: () => ({ featureGroups: data.featureGroups }),
     target_domain: () => ({ XTarget: matrix(pick(data.x_target, rows)) }),
@@ -153,7 +153,7 @@ export function pipelineCase(node, item, downstream) {
   const steps = ['regressor', 'classifier'].includes(role) ? [step]
     : [step, { method_id: downstream.method_id, role: 'regressor', params: downstream.parameters }];
   return { recipe: { steps, candidates: [{}] }, options: {
-    ...(Object.keys(operands).length > 0 && { operands }), ...(data.y_columns && { predictionNames: ['risk'] }) } };
+    ...(Object.keys(operands).length > 0 && { operands }), ...(data.y_columns && { prediction_names: ['risk'] }) } };
 }
 
 export const byId = (ids, values) => Object.fromEntries(ids.map((id, i) => [id, values[i]]));

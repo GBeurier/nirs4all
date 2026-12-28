@@ -145,7 +145,7 @@ def prediction_rows(datasets: list[Any], partitions: list[Any], scenario: Any = 
     from .._native_pipeline import _invoke, _library, _record
 
     request = {"datasets": [_record(data) for data in datasets], "partitions": partitions, "scenario": scenario, "sources": sources}
-    answer = _invoke(None, "robustness-datasets", request, methods_library=_library(None))
+    answer = _invoke(None, "change_spectra", request, methods_library=_library(None))
     return answer["datasets"]
 
 
@@ -155,4 +155,4 @@ def calibrate_points(data: Any, points: dict[str, Any], *, repetition: str | Non
     from .._native_pipeline import _invoke, _library, _record, _warned
 
     request = {"dataset": _record(data), "points": points, "repetition": repetition, "options": _options(**options)}
-    return _warned(_invoke(None, "conformal-pipeline", request, methods_library=_library(None), run_id="run:calibrate"))
+    return _warned(_invoke(None, "calibrate", request, methods_library=_library(None), run_id="run:calibrate"))

@@ -3,7 +3,7 @@ function progress()
 here = fileparts(mfilename('fullpath')); addpath(fileparts(here));
 if isempty(getenv('NIRS4ALL_CORE_CLI')) || isempty(getenv('N4M_LIBRARY_PATH')), disp('progress: needs NIRS4ALL_CORE_CLI and N4M_LIBRARY_PATH'); return; end
 global seen %#ok<GVMIS>
-X = reshape(sin((1:120) .^ 1.5), 24, 5); data = struct('X', X, 'y', X * [2; -1; 0.5; 0; 0]); quiet = {'saveArtifacts', false, 'randomState', 3};
+X = reshape(sin((1:120) .^ 1.5), 24, 5); data = struct('X', X, 'y', X * [2; -1; 0.5; 0; 0]); quiet = {'save_artifacts', false, 'random_state', 3};
 model = struct('model', nirs4all.operator('n4m:models.regularized.ridge', 'alpha', 0.1), 'name', 'ridge');
 recipe = {struct('split', 'kfold', 'params', struct('n_splits', 3)), model};
 

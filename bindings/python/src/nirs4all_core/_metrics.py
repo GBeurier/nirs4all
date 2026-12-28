@@ -125,3 +125,8 @@ def validation_diagnostics(
     rows = [{key: _array(value) for key, value in fold.items()} for fold in folds]
     scores = _scores(task=task, metric=metric, folds=rows)
     return scores["pooled"], scores["mean"]
+
+
+def diagnostics(request: Mapping[str, Any]) -> dict[str, Any]:
+    """Score observations and predictions or the supplied folds."""
+    return _scores(**{name: _array(value) for name, value in request.items()})

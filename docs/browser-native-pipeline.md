@@ -13,31 +13,31 @@ const recipe = [
   { split: 'n4m:splitters.spxy_fold', params: { n_splits: 3 } },
   { model: { class: 'n4m:models.regularized.ridge', params: { alpha: { _or_: [0.1, 1] } } } },
 ];
-const model = await run(recipe, { X, y }, { randomState: 3 });
+const model = await run(recipe, { X, y }, { random_state: 3 });
 const [best] = await results(model);
 const bytes = await save(model); // a .n4a file, for a download or for IndexedDB
 const prediction = await predict(bytes, X.slice(0, 2));
 ```
 
 The page needs `@nirs4all/methods`, `dag-ml-wasm` and `@nirs4all/io-wasm`. When your bundler gives the module of
-Methods, pass it with `useWasm({ methods })`.
+Methods, pass it with `use_wasm({ methods })`.
 
 ## What needs Node.js
 
 | Function | On a page |
 | --- | --- |
 | `storage` of `tuning`, which saves a search and resumes it | run the whole search on the page |
-| paths of files, `workspacePath`, `checkpoint`, `resultsPath` | give values, and keep the bytes of `export` |
-| `openWorkspace` and `workspace` | `openExperiment(files)` with the files of one experiment |
-| `calibrate(..., { archive })`, which writes a file | `calibrate` without `archive`; the answer holds the calibration, and `nativeJSON` its text. A page reads a file that holds one |
+| paths of files, `workspace_path`, `checkpoint`, `results_path` | give values, and keep the bytes of `export` |
+| `open_workspace` and `workspace` | `open_experiment(files)` with the files of one experiment |
+| `calibrate(..., { archive })`, which writes a file | `calibrate` without `archive`; the answer holds the calibration, and `native_json` its text. A page reads a file that holds one |
 | `chart(..., { file })` | `chart(..., { format: 'svg' })`, which gives the text of the picture. A page draws no PNG |
-| `runMultimodal`, several workers | no replacement yet |
-| a model of JavaScript named in a recipe | `createJsEstimatorController`, which DAG-ML calls in the page: see [classical models](CLASSIC_ML_JS.md) |
+| `run_multimodal`, several workers | no replacement yet |
+| a model of JavaScript named in a recipe | `create_js_estimator_controller`, which DAG-ML calls in the page: see [classical models](CLASSIC_ML_JS.md) |
 
 ## Search and explain
 
 `tuning` and `finetune_params` give the trials, the scores and the winner of the other languages for the same
-seed. `progressCallback` receives the finished trials after each new one, and its `false` stops the search. The page
+seed. `progress_callback` receives the finished trials after each new one, and its `false` stops the search. The page
 does not answer while a run computes: run it in a worker.
 
 ```js
@@ -50,7 +50,7 @@ const search = [
 const tuning = {
   n_trials: 20, metric: 'rmse', space: { 'ridge.alpha': { type: 'float', low: 0.001, high: 10, log: true } },
 };
-const best = await run(search, { X, y }, { randomState: 3, tuning });
+const best = await run(search, { X, y }, { random_state: 3, tuning });
 const values = await explain(best, X.slice(0, 5), { method: 'linear' });
 const svg = await chart('observed_predicted', { result: best, format: 'svg' });
 ```
@@ -58,15 +58,15 @@ const svg = await chart('observed_predicted', { result: best, format: 'svg' });
 ## Copies of training rows
 
 An augmentation is a step before the model. Core makes its copies from the training rows of each fold, and validation
-and prediction use the original rows. `onTrainingAugmentation` receives the names and the weights of the rows of each
+and prediction use the original rows. `on_training_augmentation` receives the names and the weights of the rows of each
 copy:
 
 ```js
-import { useWasm, run } from 'nirs4all';
+import { use_wasm, run } from 'nirs4all';
 
-useWasm({ onTrainingAugmentation: (receipt) => keep(receipt) });
+use_wasm({ on_training_augmentation: (receipt) => keep(receipt) });
 const model = await run([
   { sample_augmentation: { transformers: [{ class: 'n4m:augmentation.noise.gaussian_noise', params: { sigma: 0.01 } }] } },
   { model: { class: 'n4m:models.regularized.ridge', params: { alpha: 0.1 } } },
-], { X, y }, { randomState: 3 });
+], { X, y }, { random_state: 3 });
 ```

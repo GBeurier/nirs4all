@@ -6,7 +6,7 @@
    "stage": "pipeline",
    "message": "predicted 1 targets for 2 target names",
    "kind": "owner limit",
-   "reason": "A run selects by a score and a survival risk has none. The command `pipeline-run` of Core with `prediction_names` returns the risk per fold."
+   "reason": "A run selects by a score and a survival risk has none. The command `run` of Core with `prediction_names` returns the risk per fold."
   }
  }
 }

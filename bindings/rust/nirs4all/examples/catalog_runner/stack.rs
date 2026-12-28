@@ -58,7 +58,7 @@ pub fn direct_run(case: &Value, data: Direct) -> Output {
 
 pub fn sdk(case: &Value, record: &Value, path: &std::path::Path) -> Output {
     let source = &case["dataset"]["dataset"];
-    let replay = nirs4all::pipeline_workflow::predict_pipeline(
+    let replay = nirs4all::pipeline_workflow::predict(
         &json!({"model":record,"sample_ids":source["sample_ids"],"x":source["sources"][0]["array"]["values"]}),
         path,
         "cold",

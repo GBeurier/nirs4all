@@ -56,7 +56,7 @@ The installed gate also runs [a native snapshot exchange](native_snapshot.py).
 Python fits the shared dense PLS fixture once, saves a native experiment and
 packs and unpacks the whole project as `.n4w`. The installed Python, R and
 Octave handles query the same restored project. Node reads the exact
-archive members through `openWorkspace` and replays with Methods WASM.
+archive members through `open_workspace` and replays with Methods WASM.
 All four readers check the same prediction rows and replay 12 fresh
 samples in explicit order against the original native model's predictions.
 Node also checks that a corrupted experiment member is refused.
@@ -177,7 +177,7 @@ export must match the registered dataset fingerprint on append. Node and Octave 
 two-target recipe. All four hosts replay each exported model on both
 cohorts and explicitly retrain every export after prediction.
 For Node training, pass the recipe's original JSON text to
-`runMultimodal` so numeric parameter
+`run_multimodal` so numeric parameter
 types such as `1.0` survive transport. A JavaScript object can lose this
 distinction. The workspace checks recipe identity on append. The Node example and the optional Go reader
 (`workspace.py --go`, tested with Go 1.22) read the same responses using

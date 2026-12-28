@@ -1,4 +1,4 @@
-use nirs4all::pipeline_workflow::{native_pipeline_training_request, run_pipeline};
+use nirs4all::pipeline_workflow::{native_pipeline_training_request, run};
 use nirs4all::{
     formats, load_spectrum_dataset_package, load_spectrum_methods_provider, DatasetPackage,
     FormatsIoError,
@@ -95,7 +95,7 @@ fn real_spectrum_file_trains_archive_reloads_and_fresh_predicts() {
     request["pipeline"] = json!({"schema":"dag-ml.pipeline-dsl.v1","dsl":[
         {"model":{"class":"n4m:models.pls.pls_regression","params":{"n_components":1}}}
     ]});
-    let run = run_pipeline(&request, "", &library, "run:spectrum").unwrap();
+    let run = run(&request, "", &library, "run:spectrum").unwrap();
     let archive = nirs4all::n4a_owner_native::recipe_archive(&run, Default::default()).unwrap();
     let model = directory.path().join("model.n4a");
     fs::write(&model, archive.archive_bytes()).unwrap();

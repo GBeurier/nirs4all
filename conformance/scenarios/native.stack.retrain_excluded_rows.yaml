@@ -4,7 +4,7 @@ title: Retrain a reloaded moment stack after changing the spectra and labels of 
 families: [T01, T14]
 origin:
   kind: catalogue
-  ref: nirs4all-core/tests/parity/workflows/stacking.py (retained-test-intervention, CLI pipeline-retrain)
+  ref: nirs4all-core/tests/parity/workflows/stacking.py (retained-test-intervention, CLI retrain)
   adaptation: The driver retrains through the Core CLI only; here every host retrains through its public API.
 route: native-stack
 data: data/native_dense_14x3.json
