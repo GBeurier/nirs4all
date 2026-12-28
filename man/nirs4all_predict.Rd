@@ -11,7 +11,9 @@ nirs4all_predict(model, data, sample_ids = NULL)
 
 \item{data}{The new rows: a matrix, \code{list(X = X, sample_ids = ids, metadata = columns)}, or a dataset as in
 \code{\link[=nirs4all_run]{nirs4all_run()}}. Several sources need a dataset, and give it no target. Columns with names are matched to those of
-the training data, in any order. Without names they are read by position.}
+the training data, in any order. A matrix without column names or a file without a header is read by position.
+Default names V1 through Vn match reordered column numbers in the training by number. After training
+without names, a complete set of column numbers in any order also matches by number.}
 
 \item{sample_ids}{The names of the rows of a matrix. By default those of the metadata column \code{sample_id}, or else
 \code{predict:1}, \code{predict:2}..., and \code{s0}, \code{s1}... for a matrix with names of columns.}

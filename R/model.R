@@ -96,7 +96,9 @@ nirs4all_load_model <- function(path) {
 #' @param model The result of [nirs4all_run()], a session, or the path of a `.n4a` file.
 #' @param data The new rows: a matrix, `list(X = X, sample_ids = ids, metadata = columns)`, or a dataset as in
 #'   [nirs4all_run()]. Several sources need a dataset, and give it no target. Columns with names are matched to those of
-#'   the training data, in any order. Without names they are read by position.
+#'   the training data, in any order. A matrix without column names or a file without a header is read by position.
+#'   Default names V1 through Vn match reordered column numbers in the training by number. After training
+#'   without names, a complete set of column numbers in any order also matches by number.
 #' @param sample_ids The names of the rows of a matrix. By default those of the metadata column `sample_id`, or else
 #'   `predict:1`, `predict:2`..., and `s0`, `s1`... for a matrix with names of columns.
 #' @return A list with `sample_ids`, `target_names`, the numbers in `raw_values` and the predictions in `y_pred`,
@@ -282,9 +284,11 @@ nirs4all_training_columns <- function(object, data) {
 #' @export
 nirs4all_scoring_targets <- function(prediction, values, validity_mask = NULL) {
   rows <- function(table) .nirs4all_json(unname(as.matrix(table)))
-  scoring <- .nirs4all_call("scoring_targets", record = .nirs4all_object(
-    prediction = attr(prediction, "native_json"), values = rows(values), target_names = .nirs4all_column_names(values),
-    validity_mask = .nirs4all_maybe(validity_mask, rows), mask_names = .nirs4all_column_names(validity_mask)))$scoring
+  labels <- .nirs4all_column_names(values)
+  mask <- .nirs4all_column_names(validity_mask)
+  scoring <- .nirs4all_warn(.nirs4all_call("scoring_targets", record = .nirs4all_object(
+    prediction = attr(prediction, "native_json"), values = rows(values), target_names = labels$names, counted_targets = labels$counted,
+    validity_mask = .nirs4all_maybe(validity_mask, rows), mask_names = mask$names, counted_mask = mask$counted)))$scoring
   if (is.null(scoring)) return(NULL)
   scoring[c("values", "validity_mask")] <- lapply(scoring[c("values", "validity_mask")], .nirs4all_bound)
   scoring

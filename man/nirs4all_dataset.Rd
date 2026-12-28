@@ -30,7 +30,8 @@ nirs4all_dataset(
 several sources. Or files, which IO reads: the path of a table or of a file of an instrument, of a folder, or of a
 configuration in YAML or JSON; several paths; or the configuration as a list, as \code{list(train_x = "X.csv", train_y = "y.csv")}.
 Or the record of IO, as a list or as JSON text. \code{NA} is a missing value, which the \code{na_policy} of a recipe reads.
-Numeric column names give wavelengths in nm. Other column names name the features.}
+Numeric column names normally give wavelengths in nm. IO treats V1 through Vn in order as column numbers
+for both bands and targets. Other orders keep their names, such as V2, V1.}
 
 \item{y}{The target: numbers (\code{NA} when not measured), or the classes as a factor, text or
 logical values. A matrix or a data frame has one column for each target.}
