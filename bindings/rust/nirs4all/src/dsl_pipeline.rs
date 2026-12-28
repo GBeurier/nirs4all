@@ -946,12 +946,12 @@ pub(crate) fn run_dsl_fields(
     };
     let run = || match fit_dsl_fields(dataset, recipe, source_id, library, run_id, Purpose::Run)? {
         DslFit::Scored(mut run) => {
-            let recipe = run["config"]["pipeline"].clone();
-            let facts = &mut run["results"]["manifest"]["run"];
+            let recipe = run.0["config"]["pipeline"].clone();
+            let facts = &mut run.1.manifest["run"];
             facts["recipe"] = recipe;
             facts["started_at"] = json!(started);
             facts["completed_at"] = json!(crate::clock::now());
-            Ok(*run)
+            Ok::<_, RunError>(*run)
         }
         _ => unreachable!("the purpose is a run"),
     };
@@ -959,12 +959,23 @@ pub(crate) fn run_dsl_fields(
     let _ = name;
     #[cfg(not(target_arch = "wasm32"))]
     let run = || crate::run_workspace::kept(run_id, &name, &dataset_name, run);
-    run()
+    let (mut record, results, _) = run()?;
+    record["results"] = results.into_value().map_err(|e| e.to_string())?;
+    Ok(record)
 }
+
+pub(crate) type ScoredRun = (
+    Value,
+    dag_ml_results::NativeResultsView,
+    Option<(
+        dag_ml_core::ValidatedOwnerArtifact,
+        dag_ml_core::ValidatedOwnerArtifact,
+    )>,
+);
 
 pub(crate) enum DslFit {
     /// The record of a run.
-    Scored(Box<Value>),
+    Scored(Box<ScoredRun>),
     /// One fit on every training row, its recipe, and what it did not use.
     Unscored(
         Box<dag_ml_core::InitialFullRefitPackage>,
@@ -2006,9 +2017,31 @@ fn fit_dsl_fields(
             package,
         ))
     };
-    let mut run = record(&training, format!("package:{run_id}"))?;
-    drop(training);
-    run["results"] = results.into_value().map_err(|e| e.to_string())?;
+    let id = format!("package:{run_id}");
+    #[cfg(not(target_arch = "wasm32"))]
+    let saving =
+        crate::run_options::workspace().is_some() || crate::run_options::results_path().is_some();
+    #[cfg(target_arch = "wasm32")]
+    let saving = false;
+    // Keep the typed model until its archive is written.
+    let (mut run, proofs) = if saving && top_k > 0 {
+        let proofs = training
+            .into_predictor_proofs(
+                id,
+                dag_ml_core::FittedArtifactMode::PortableRequired,
+                dag_ml_core::ArtifactLoadMode::NativePortable,
+            )
+            .map_err(|e| e.to_string())?;
+        let run = crate::run_states::trained_record(
+            DSL_PIPELINE_SCHEMA,
+            config.clone(),
+            proofs.0.training_outcome().unwrap(),
+            proofs.1.predictor_package(),
+        );
+        (run, Some(proofs))
+    } else {
+        (record(&training, id)?, None)
+    };
     if drawn_rows.is_some() {
         // For the caller only: a workspace keeps the results, not the spectra.
         run["charts"] = json!(pictures);
@@ -2019,7 +2052,7 @@ fn fit_dsl_fields(
             others.map(|(rank, member)| record(member, format!("package:{run_id}:rank:{rank}")));
         run["other_refits"] = others.collect::<Result<_, _>>()?;
     }
-    Ok(DslFit::Scored(Box::new(run)))
+    Ok(DslFit::Scored(Box::new((run, results, proofs))))
 }
 
 /// The names of the splitters of this step, when none of them reads groups.

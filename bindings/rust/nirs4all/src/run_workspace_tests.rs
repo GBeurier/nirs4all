@@ -298,6 +298,47 @@ fn a_stopped_run_and_an_unsupported_recipe_are_no_failed_runs() {
         .contains("DAG-ML DSL"));
 }
 
+#[test]
+fn the_folder_and_workspace_get_the_same_archive_once() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("workspace");
+    let folder = temp.path().join("results");
+    let request = json!({"dataset":data(),"pipeline":recipe("both",1),"workspace":root,"results_path":folder});
+    crate::n4a::WRITES.set(0);
+    let record = run(&request, "run:both").unwrap();
+    assert_eq!(crate::n4a::WRITES.get(), 1);
+    let run = folder.join("run-both");
+    let exported = crate::n4a_owner_native::recipe_archive(&record, Default::default()).unwrap();
+    assert_eq!(
+        std::fs::read(run.join("model.n4a")).unwrap(),
+        exported.archive_bytes()
+    );
+    let saved = call(&root, json!({"name":"list","verify_objects":true})).unwrap();
+    let members = saved["result"]["runs"][0]["members"].as_object().unwrap();
+    assert_eq!(members.len(), 5);
+    for (name, member) in members {
+        let file = root
+            .join("objects")
+            .join(member["sha256"].as_str().unwrap());
+        assert_eq!(
+            std::fs::read(run.join(name)).unwrap(),
+            std::fs::read(file).unwrap()
+        );
+    }
+    let blocked = folder.join("run-blocked");
+    std::fs::write(&blocked, "occupied").unwrap();
+    let answer = self::run(&request, "run:blocked").unwrap();
+    assert!(answer["results"]["manifest"]["run"]["warnings"]
+        .to_string()
+        .contains("the results are not written"));
+    let saved = call(&root, json!({"name":"list","verify_objects":true})).unwrap();
+    assert_eq!(saved["result"]["runs"].as_array().unwrap().len(), 2);
+    assert_eq!(std::fs::read_to_string(blocked).unwrap(), "occupied");
+}
+
 /// A folder without a catalog gets one experiment for each run, which a workspace imports.
 #[test]
 fn a_folder_of_results_gets_one_experiment_for_each_run() {
@@ -364,10 +405,14 @@ fn a_run_that_cannot_be_written_keeps_its_result_with_a_warning() {
             kept("run:a", &Value::Null, &Value::Null, || {
                 let _ = std::fs::remove_dir_all(&folder);
                 std::fs::write(&folder, "a file").unwrap();
-                Ok(plain.clone())
+                let native = crate::results_read::results_view(&plain["results"]).unwrap();
+                let proofs = crate::n4a_owner_native::recipe_archive::proofs(&plain).unwrap();
+                Ok((plain.clone(), native, Some(proofs)))
             })
         });
-        let made = made.unwrap_or_else(|error| panic!("{option}: {}", error.message));
+        let (mut made, native, _) =
+            made.unwrap_or_else(|error| panic!("{option}: {}", error.message));
+        made["results"] = native.into_value().unwrap();
         let warnings = &made["results"]["manifest"]["run"]["warnings"];
         let warnings = warnings.as_array().unwrap();
         let last = warnings.last().unwrap().as_str().unwrap();

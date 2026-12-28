@@ -238,29 +238,33 @@ pub(super) fn import(
     host: Option<Option<Vec<super::installation::Inventory>>>,
     expected: Option<i64>,
 ) -> Result<(i64, Value)> {
-    regular_file(&source.join(INDEX))?;
-    let index = fs::read(source.join(INDEX))?;
-    let declared: Value = serde_json::from_slice(&index)?;
     let objects = root.join("objects");
-    let stage = tempfile::tempdir_in(&objects)?;
-    fs::create_dir(stage.path().join("results"))?;
     let mut files = Vec::new();
-    // Validate the very files we will publish, not a second read of mutable inputs.
-    // Temporary hard links give the reader its fixed names without duplicating data.
-    for name in members(!declared["model_archive"].is_null()) {
+    // Validate the same bytes we stage, even when the caller can change the input.
+    let mut read = |name: &str| -> Result<Vec<u8>> {
+        use std::io::Write;
+        let path = source.join(name);
+        regular_file(&path)?;
+        let bytes = fs::read(path)?;
         let mut file = tempfile::NamedTempFile::new_in(&objects)?;
-        if name == INDEX {
-            use std::io::Write;
-            file.write_all(&index)?;
-        } else {
-            let input = source.join(&name);
-            regular_file(&input)?;
-            std::io::copy(&mut fs::File::open(input)?, &mut file)?;
-        }
-        link_or_copy(file.path(), &stage.path().join(&name))?;
-        files.push((name, file));
-    }
-    let verified = open_experiment_results(stage.path())?;
+        file.write_all(&bytes)?;
+        files.push((name.to_owned(), file));
+        Ok(bytes)
+    };
+    let index = read(INDEX)?;
+    let declared: Value = serde_json::from_slice(&index)?;
+    let model = (!declared["model_archive"].is_null())
+        .then(|| read(MODEL))
+        .transpose()?;
+    let [manifest, scores, predictions] = RESULT_FILES.map(|name| read(&format!("results/{name}")));
+    let verified = crate::results::read_indexed(
+        source,
+        declared,
+        &manifest?,
+        &scores?,
+        predictions?,
+        model.as_deref(),
+    )?;
     identifier(&verified.run_id)?;
     let index_hash = digest(&index);
     if host.is_some() != verified.native.manifest.get("host_refit").is_some() {
@@ -282,13 +286,7 @@ pub(super) fn import(
         None
     };
     for (name, file) in files {
-        let hash = match name.as_str() {
-            INDEX => &index_hash,
-            MODEL => reference(&declared["model_archive"])?,
-            _ => declared["results"][name.trim_start_matches("results/")]
-                .as_str()
-                .ok_or("invalid_reference")?,
-        };
+        let hash = member_hash(&verified.index, &index_hash, &name)?;
         publish_file(file, &objects.join(hash), hash, true)?;
         inventory[name] = json!({"sha256":hash});
     }
@@ -299,15 +297,14 @@ pub(super) fn import(
     let (tx, next) = super::publication(db, root, expected)?;
     // Both indexes have passed the owner reader. Admit exactly one complementary
     // retention choice, only for the same byte-identical result triple.
-    let entry = catalog_entry(&verified, &index_hash, inventory, refit);
-    let complementary = super::lookup_optional(&tx, &verified.run_id, "run")?
-        .is_some_and(|first| complementary(&first, &entry));
-    let (key, kind) = if complementary {
-        (variant_key(&verified.run_id), VARIANT)
-    } else {
-        (verified.run_id.clone(), "run")
-    };
-    let revision = insert_entry(&tx, next, &key, kind, entry)?;
+    let entry = catalog_entry(
+        &verified.index,
+        &index_hash,
+        inventory,
+        refit,
+        &verified.native.manifest,
+    );
+    let (revision, complementary) = insert_run(&tx, next, &verified.run_id, entry)?;
     let supplemental = prediction
         .map(|staged| staged.insert(&tx, next, None, !complementary && revision == next))
         .transpose()?;
@@ -320,6 +317,62 @@ pub(super) fn import(
         supplemental.map_or(revision, |(published, _)| published.max(revision)),
         receipt,
     ))
+}
+
+fn member_hash<'a>(index: &'a Value, index_hash: &'a str, name: &str) -> Result<&'a str> {
+    match name {
+        INDEX => Ok(index_hash),
+        MODEL => reference(&index["model_archive"]),
+        _ => index["results"][name.trim_start_matches("results/")]
+            .as_str()
+            .ok_or_else(|| "invalid_reference".into()),
+    }
+}
+
+/// Publish a run in the process that trained it, without an intermediate folder.
+pub(crate) fn save<'a>(
+    root: &Path,
+    index: &Value,
+    mut files: impl Iterator<Item = (String, &'a [u8])>,
+) -> Result<()> {
+    super::refuse_old_workspace(root)?;
+    let mut db = Connection::open_with_flags(
+        root.join(super::CATALOG),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?;
+    super::catalog_layout(&db)?;
+    let id = index["run_id"].as_str().unwrap();
+    identifier(id)?;
+    let (_, bytes) = files.next().unwrap();
+    let hash = digest(bytes);
+    super::publish(root, bytes, &hash)?;
+    let mut inventory = json!({INDEX:{"sha256":hash}});
+    for (name, bytes) in files {
+        let sha = member_hash(index, &hash, &name)?;
+        super::publish(root, bytes, sha)?;
+        inventory[name] = json!({"sha256":sha});
+    }
+    let entry = catalog_entry(index, &hash, inventory, None, &Value::Null);
+    let (tx, next) = super::publication(&mut db, root, None)?;
+    insert_run(&tx, next, id, entry)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn insert_run(
+    tx: &rusqlite::Transaction<'_>,
+    next: i64,
+    id: &str,
+    entry: Value,
+) -> Result<(i64, bool)> {
+    let complementary =
+        super::lookup_optional(tx, id, "run")?.is_some_and(|first| complementary(&first, &entry));
+    let (key, kind) = if complementary {
+        (variant_key(id), VARIANT)
+    } else {
+        (id.to_string(), "run")
+    };
+    Ok((insert_entry(tx, next, &key, kind, entry)?, complementary))
 }
 
 fn complementary(first: &Value, other: &Value) -> bool {
@@ -336,15 +389,16 @@ fn complementary(first: &Value, other: &Value) -> bool {
 }
 
 fn catalog_entry(
-    verified: &crate::results::ExperimentResults,
+    index: &Value,
     index_hash: &str,
     inventory: Value,
     refit: Option<HostRefit>,
+    manifest: &Value,
 ) -> Value {
-    let with_model = verified.model_archive.is_some() || refit.is_some();
+    let with_model = !index["model_archive"].is_null() || refit.is_some();
     let mut entry = json!({
-        "run_id": verified.run_id, "profile": PROFILE, "sha256": index_hash,
-        "winner_variant_id": verified.winner_variant_id, "members": inventory,
+        "run_id": index["run_id"], "profile": PROFILE, "sha256": index_hash,
+        "winner_variant_id": index["winner_variant_id"], "members": inventory,
         "model_retained": with_model,
         "validation_level": if with_model {
             "native_results_and_model_prediction_closure"
@@ -352,13 +406,13 @@ fn catalog_entry(
         "unattested_display_fields": ["dataset", "task_type"]
     });
     if let Some(state) = refit {
-        entry["host_refit"] = verified.native.manifest["host_refit"].clone();
+        entry["host_refit"] = manifest["host_refit"].clone();
         entry["controllers"] = json!(state.controllers);
         entry["requirements"] = json!(state.requirements.into_values().collect::<Vec<_>>());
         if let Some(items) = state.inventories {
             entry["inventories"] = items;
         }
-        entry["validation_level"] = if verified.native.manifest.get("refit_lineage").is_some() {
+        entry["validation_level"] = if manifest.get("refit_lineage").is_some() {
             json!("native_results_and_unmeasured_host_refit")
         } else {
             json!("native_results_and_opaque_host_bytes")
@@ -407,7 +461,14 @@ pub(super) fn admit_snapshot(
         None
     };
     let hash = reference(&entry["members"][INDEX])?;
-    if &catalog_entry(&verified, hash, inventory, refit) != entry {
+    if &catalog_entry(
+        &verified.index,
+        hash,
+        inventory,
+        refit,
+        &verified.native.manifest,
+    ) != entry
+    {
         return Err("experiment_inventory_mismatch".into());
     }
     Ok(())

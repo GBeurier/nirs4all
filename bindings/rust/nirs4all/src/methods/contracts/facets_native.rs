@@ -205,11 +205,10 @@ fn native_records(
     Ok(())
 }
 
-fn native_predictor(
+pub(crate) fn native_predictor(
     outcome: &TrainingOutcome,
     package: &PortablePredictorPackage,
 ) -> FacetResult<()> {
-    crate::methods_contracts::validate_methods_training_controls(outcome)?;
     // Both values come from current owner proofs. build_training_proofs below
     // additionally enforces their exact cross-links before publishing facets.
     if package.schema_version != 2 || outcome.schema_version != 2 {
@@ -307,12 +306,18 @@ fn native_predictor_facets(
     package_bytes: &[u8],
     states: &StatesBeside,
 ) -> FacetResult<ArtifactFacetExport> {
-    let outcome = native_proof(FACET_TRAINING_OUTCOME, 2, outcome_bytes, states)?;
-    let package = native_proof(FACET_PREDICTOR_PACKAGE, 2, package_bytes, states)?;
+    let (outcome, package) = trained_owner_proofs(outcome_bytes, package_bytes, states)?;
+    for proof in [&outcome, &package] {
+        if proof.content_type().version != 2 {
+            return Err(unsupported_payload(proof.content_type().id.clone()));
+        }
+    }
+    let training = outcome
+        .training_outcome()
+        .ok_or_else(|| error("expected training outcome"))?;
+    crate::methods_contracts::validate_methods_training_controls(training)?;
     native_predictor(
-        outcome
-            .training_outcome()
-            .ok_or_else(|| error("expected training outcome"))?,
+        training,
         package
             .predictor_package()
             .ok_or_else(|| error("expected predictor package"))?,
@@ -329,25 +334,15 @@ fn native_refit_facets(
     package_bytes: &[u8],
     states: &StatesBeside,
 ) -> FacetResult<ArtifactFacetExport> {
-    let proof = native_proof(FACET_REFIT_V3, 3, package_bytes, states)?;
+    let proof = trained_owner_proof(FACET_REFIT_V3, package_bytes, states)?;
+    if proof.content_type().version != 3 {
+        return Err(unsupported_payload(FACET_REFIT_V3));
+    }
     let package = proof
         .refit_package()
         .ok_or_else(|| error("expected refit package"))?;
     native_refit(package)?;
     build_standalone_refit_proofs(proof)
-}
-
-fn native_proof(
-    id: &str,
-    version: u32,
-    bytes: &[u8],
-    states: &StatesBeside,
-) -> FacetResult<ValidatedOwnerArtifact> {
-    let proof = trained_owner_proof(id, bytes, states)?;
-    if proof.content_type().version != version {
-        return Err(unsupported_payload(id));
-    }
-    Ok(proof)
 }
 
 fn embedded_root<'a>(graph: &'a ArtifactFacetGraph, id: &str) -> FacetResult<&'a str> {
@@ -435,12 +430,12 @@ pub fn validate_selected_native_closure(
             }
             let proof = &expected.context.owner_proofs[&actual.id];
             let actual_proof;
-            let proof = if matches!(actual.id.as_str(), "model" | "full_refit" | "result") {
-                if *proof.original_bytes() != *members[root_member] {
-                    return Err(mismatch("native root/evidence exact bytes changed"));
-                }
+            let proof = if proof.original_bytes() == &*members[root_member] {
                 proof
             } else {
+                if matches!(actual.id.as_str(), "model" | "full_refit" | "result") {
+                    return Err(mismatch("native root/evidence exact bytes changed"));
+                }
                 let json = &members[root_member];
                 actual_proof = validate_owner_facet_beside(&actual.content_type, json, &states)?
                     .ok_or_else(|| unsupported_payload(actual.content_type.id.clone()))?;
