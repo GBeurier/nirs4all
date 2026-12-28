@@ -213,17 +213,22 @@ observe <- function(plan, work) {
   }
   if (identical(plan$route, "native-robustness")) {
     recipe <- plan$recipe
-    model <- quietly(as.character(to_json(recipe$pipeline)), data_text, save_artifacts = FALSE)
+    calls <- 0L
+    model <- if ("callback" %in% plan$operations) function(X, sample_ids) {
+      calls <<- calls + 1L
+      values <- rep(calls, nrow(X))
+      if ("reversed" %in% plan$operations) list(values = values, sample_ids = rev(sample_ids)) else values
+    } else quietly(as.character(to_json(recipe$pipeline)), data_text, save_artifacts = FALSE)
     held <- if (!is.null(plan$calibration)) list(data = read_text(plan$calibration), coverages = unlist(recipe$coverages))
     report <- nirs4all_robustness(model, read_text(plan$query_record), recipe$scenarios, mode = recipe$mode,
-                                  slice_by = unlist(recipe$slice_by), calibration = held)
+                                  slice_by = unlist(recipe$slice_by), calibration = held, random_state = if (is.null(recipe$random_state)) 0 else recipe$random_state)
     return(list(fit = owner(report), replay = none))
   }
   if (identical(plan$route, "conformal-rows")) {
     data <- json_of(plan$data)
     options <- plan$recipe
     values <- function(rows) if (!is.null(rows$truth)) {
-      if (length(options$classes)) vapply(rows$truth, function(row) as.character(row[[1L]]), "") else do.call(rbind, lapply(rows$truth, unlist))
+      do.call(rbind, lapply(rows$truth, unlist))
     }
     points <- function(rows) do.call(rbind, lapply(rows$predictions, unlist))
     columns <- function(rows) c(list(y_true = values(rows), y_pred = points(rows)),
@@ -232,6 +237,13 @@ observe <- function(plan, work) {
     calibration <- do.call(nirs4all_calibrate_predictions, c(
       columns(calibrated), list(augmented = unlist(calibrated$augmented)), options[names(options) != "coverages"],
       list(coverages = unlist(options$coverages))))
+    if ("conformal_metrics" %in% plan$operations) {
+      query <- columns(data$query)
+      prediction <- nirs4all_predict_calibrated(calibration, query$y_pred, query$sample_ids, query$unit_ids, query$groups)
+      metrics <- nirs4all_conformal_metrics(prediction, query$y_true)
+      open <- with(prediction$intervals, lower == -Inf & upper == Inf)
+      return(list(fit = owner(calibration), replay = to_json(list(unit_coverage = lapply(metrics, `[[`, "unit_coverage"), unbounded = sum(open)))))
+    }
     applied <- do.call(nirs4all_apply_calibration, c(list(calibration), columns(data$query)))
     return(list(fit = owner(calibration), replay = owner(applied)))
   }

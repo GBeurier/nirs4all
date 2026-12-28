@@ -98,6 +98,7 @@ test_that("intervals follow the calibration, also of the predictions of another 
   error <- seq(0.1, 2, by = 0.1)
   calibration <- suppressWarnings(nirs4all_calibrate_predictions(truth, truth + error, ids, coverages = 0.8))
   # The interval is the 17th of the 20 sorted errors: ceiling(0.8 * 21).
+  expect_error(nirs4all_predict_calibrated(calibration, c(b = 10, a = 20), c("a", "b")), "not aligned")
   found <- nirs4all_predict_calibrated(calibration, c(10, 20), c("a", "b"))
   expect_equal(found$intervals$upper - c(10, 20), rep(1.7, 2L), tolerance = 1e-9)
   metrics <- nirs4all_conformal_metrics(found, c(10, 30))

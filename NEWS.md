@@ -1,5 +1,7 @@
 # nirs4all 0.12.0
 
+- Robustness calls a function on calibration rows before evaluation rows. A function that returns sample IDs must keep the requested order.
+- Calibration refuses two class columns. `nirs4all_conformal_metrics()` uses the units and groups of the prediction when omitted.
 - `nirs4all_run()` gives each recipe its own tuning budget on each dataset. Use `refit = list()` to skip the final fit.
 
 - A factor keeps its labels beside numeric targets. Logical targets give 0 and 1. Sample IDs can mix text and integers. A single group name selects a metadata column even for one row.

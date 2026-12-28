@@ -19,16 +19,27 @@
   stored <- .nirs4all_is_path(model)
   if (!is.null(destination) && !stored)
     stop("write the model to a .n4a file with nirs4all_export(), and give this file as the model", call. = FALSE)
-  if (!stored) {
+  callback <- NULL
+  if (.nirs4all_foreign(model)) {
+    callback <- "0"
+  } else if (!stored) {
     model <- .nirs4all_as_model(model)
     if (inherits(model, "nirs4all_fitted"))
       return(.nirs4all_with_archive(model, function(path) .nirs4all_on_dataset(command, path, data, selector, members)))
     if (!inherits(model, "nirs4all_run")) stop("this needs the model of a run", call. = FALSE)
+    members$model <- model$native_json
   }
   flags <- c(.nirs4all_ask("audit"), list(archive = if (stored) normalizePath(model, mustWork = TRUE), destination = .nirs4all_full_path(destination)))
-  .nirs4all_warn(.nirs4all_call(command, flags, do.call(.nirs4all_object, c(
-    list(model = if (!stored) model$native_json, dataset = .nirs4all_dataset_text(data),
-         selector = .nirs4all_maybe(selector, .nirs4all_json)), members))))
+  members$dataset <- .nirs4all_dataset_text(data)
+  members$selector <- .nirs4all_maybe(selector, .nirs4all_json)
+  answers <- list()
+  repeat {
+    members$callback <- callback
+    answer <- .nirs4all_call(command, flags, do.call(.nirs4all_object, members))
+    if (is.null(answer[["predict"]])) return(.nirs4all_warn(answer))
+    for (batch in answer$predict) answers[[length(answers) + 1L]] <- .nirs4all_points(model, batch)
+    callback <- .nirs4all_json(if (is.null(answer[["next"]])) answers else answer[["next"]])
+  }
 }
 
 # Predict in this R process. Core supplies the selected rows, also after a change of spectra.
@@ -41,6 +52,7 @@
   if (is.function(model)) {
     values <- .nirs4all_asked(model, list(X), list(numbered_rows = rows$numbered_rows), rows)
     if (is.list(values) && !is.data.frame(values)) {
+      if (!is.null(values$sample_ids)) rows$sample_ids <- .nirs4all_names(values$sample_ids)
       classes <- values$classes
       values <- values$values
     }
@@ -65,20 +77,6 @@
   answer <- list(sample_ids = rows$sample_ids, values = .nirs4all_rows(unname(values), "predictions"))
   if (!is.null(classes)) answer$classes <- as.list(classes)
   answer
-}
-
-.nirs4all_case <- function(model, data, selector, scenario = NULL, sources = NULL, calibration = NULL, random_state = 0) {
-  records <- .nirs4all_dataset_text(data)
-  parts <- list(selector)
-  if (is.list(calibration) && !is.null(calibration$data)) {
-    records <- c(records, .nirs4all_dataset_text(calibration$data))
-    parts <- list(selector, calibration$selector)
-  }
-  rows <- .nirs4all_call("change_spectra", list(methods_library = .nirs4all_library()),
-    .nirs4all_object(datasets = .nirs4all_list(records), selectors = .nirs4all_json(parts), random_state = .nirs4all_json(random_state),
-                     scenario = .nirs4all_maybe(scenario), sources = .nirs4all_maybe(sources, function(x) .nirs4all_json(as.list(x)))))
-  made <- lapply(rows$datasets, function(batch) .nirs4all_points(model, batch))
-  list(scenario = scenario, points = made[[1L]], calibration = if (length(made) > 1L) made[[2L]])
 }
 
 #' Calibrate the prediction intervals of a model
@@ -121,36 +119,33 @@ nirs4all_calibrate <- function(model, data, coverages = 0.9, unit = NULL, group_
   data <- .nirs4all_as_dataset(data)
   options <- .nirs4all_json(.nirs4all_calibration_options(
     coverages, multi_target_policy, small_sample_policy, unit, group_by, training_unit_ids, training_ids))
-  if (is.null(archive) && .nirs4all_foreign(model)) {
-    points <- .nirs4all_case(model, data, selector)$points
-    return(.nirs4all_warn(.nirs4all_call("calibrate", .nirs4all_ask("audit"),
-      .nirs4all_object(options = options, dataset = data$record, repetition = data$repetition, points = .nirs4all_json(points)))))
-  }
-  .nirs4all_on_dataset("calibrate", if (is.null(archive)) .nirs4all_as_model(model) else model, data, selector,
+  if (is.null(archive) && !.nirs4all_foreign(model)) model <- .nirs4all_as_model(model)
+  .nirs4all_on_dataset("calibrate", model, data, selector,
     list(options = options, repetition = data$repetition), archive)
 }
 
-# The rows of a matrix as lists of numbers.
-.nirs4all_rows <- function(values, what, ids = NULL) {
+# Rows of numbers, or the observed classes.
+.nirs4all_rows <- function(values, what, ids = NULL, text = FALSE) {
   values <- .nirs4all_numbers(values, what)
   .nirs4all_check_row_names(values, ids, what)
   if (is.list(values) && !is.data.frame(values)) values <- unlist(values)
   values <- as.matrix(values)
-  if (!is.numeric(values) || !nrow(values) || !all(is.finite(values))) stop(what, " must hold finite numeric values", call. = FALSE)
+  if (!(text && is.character(values)) && (!is.numeric(values) || !nrow(values) || !all(is.finite(values))))
+    stop(what, " must hold finite numeric values", call. = FALSE)
   lapply(seq_len(nrow(values)), function(i) as.list(unname(values[i, ])))
 }
 
 # One entry per row in every column. Repeated scans of a sample repeat its ID.
-.nirs4all_conformal_rows <- function(y_pred, sample_ids, y_true = NULL, classes = NULL, unit_ids = NULL, groups = NULL,
-                                     origin_ids = NULL, augmented = NULL) {
+.nirs4all_conformal_rows <- function(y_pred, sample_ids, y_true = NULL, unit_ids = NULL, groups = NULL,
+                                     origin_ids = NULL, augmented = NULL, given_ids = NULL) {
   n <- NROW(y_pred)
   names_of <- function(ids, label) if (!is.null(ids)) as.list(.nirs4all_id_strings(ids, n, label, unique = FALSE))
   cells <- function(values, label) if (is.numeric(values) && !is.object(values)) as.list(unname(values)) else names_of(values, label)
   ids <- names_of(sample_ids, "sample_ids")
-  rows <- list(sample_ids = ids, predictions = .nirs4all_rows(y_pred, "y_pred", unlist(ids)),
+  labels <- if (is.null(ids)) given_ids else unlist(ids)
+  rows <- list(sample_ids = ids, predictions = .nirs4all_rows(y_pred, "y_pred", labels),
                unit_ids = names_of(unit_ids, "unit_ids"), origin_ids = names_of(origin_ids, "origin_ids"))
-  if (!is.null(y_true)) rows$truth <- if (is.null(classes)) .nirs4all_rows(y_true, "y_true", unlist(ids)) else
-    lapply(cells(if (is.null(dim(y_true))) y_true else y_true[, 1L], "y_true"), list)
+  if (!is.null(y_true)) rows$truth <- .nirs4all_rows(y_true, "y_true", labels, text = TRUE)
   if (!is.null(augmented)) rows$augmented <- as.list(as.logical(augmented))
   if (length(groups)) rows$groups <- Map(cells, as.list(groups), names(groups))
   rows[!vapply(rows, is.null, logical(1))]
@@ -179,7 +174,7 @@ nirs4all_calibrate_predictions <- function(y_true, y_pred, sample_ids, coverages
                                            training_ids = NULL, training_unit_ids = NULL, row_identity = NULL, model = NULL, archive = NULL) {
   options <- .nirs4all_calibration_options(coverages, multi_target_policy, small_sample_policy, unit, group_by, training_unit_ids, training_ids)
   options$classes <- if (is.numeric(classes)) as.list(classes) else as.list(as.character(classes))
-  rows <- .nirs4all_conformal_rows(y_pred, sample_ids, y_true, classes, unit_ids, groups, origin_ids, augmented)
+  rows <- .nirs4all_conformal_rows(y_pred, sample_ids, y_true, unit_ids, groups, origin_ids, augmented)
   rows$row_identity <- row_identity
   .nirs4all_warn(.nirs4all_call("calibrate_predictions",
     list(archive = if (!is.null(model)) normalizePath(model, mustWork = TRUE), destination = .nirs4all_full_path(archive)),
@@ -190,19 +185,18 @@ nirs4all_calibrate_predictions <- function(y_true, y_pred, sample_ids, coverages
 #' @export
 nirs4all_apply_calibration <- function(calibration, y_pred, sample_ids, y_true = NULL, unit_ids = NULL, groups = NULL,
                                        origin_ids = NULL, row_identity = NULL, given_ids = NULL) {
+  .nirs4all_apply(calibration, y_pred, sample_ids, y_true, unit_ids, groups, origin_ids, row_identity, given_ids)
+}
+
+.nirs4all_apply <- function(calibration, y_pred, sample_ids, y_true, unit_ids, groups, origin_ids, row_identity, given_ids,
+                             view = "cells", columns = NULL) {
   if (!is.null(given_ids)) given_ids <- .nirs4all_id_strings(given_ids, NROW(y_pred))
-  if (is.null(sample_ids)) {
-    if (is.null(given_ids)) stop("give `sample_ids`, the names of the new samples", call. = FALSE)
-    sample_ids <- given_ids
-    given_ids <- NULL
-  }
   stored <- .nirs4all_is_path(calibration)
-  classes <- if (!stored && length(calibration$options$classes)) calibration$options$classes
-  if (stored && !is.numeric(y_true)) classes <- y_true
-  rows <- .nirs4all_conformal_rows(y_pred, sample_ids, y_true, classes, unit_ids, groups, origin_ids)
+  rows <- .nirs4all_conformal_rows(y_pred, sample_ids, y_true, unit_ids, groups, origin_ids, given_ids = given_ids)
   rows$row_identity <- row_identity
   .nirs4all_call("apply_calibration", list(archive = if (stored) normalizePath(calibration, mustWork = TRUE)),
     .nirs4all_object(rows = .nirs4all_json(rows), given_ids = .nirs4all_maybe(.nirs4all_names(given_ids)),
+                     view = .nirs4all_quote(view), calibration_columns = .nirs4all_maybe(columns),
                      calibration = if (!stored) .nirs4all_untouched(calibration)))
 }
 
@@ -218,18 +212,15 @@ nirs4all_apply_calibration <- function(calibration, y_pred, sample_ids, y_true =
 #' @export
 nirs4all_predict_calibrated <- function(calibration, prediction, sample_ids = NULL, unit_ids = NULL, groups = NULL) {
   if (!inherits(prediction, "nirs4all_prediction")) prediction <- structure(list(y_pred = prediction), class = "nirs4all_prediction")
-  applied <- nirs4all_apply_calibration(calibration, prediction$y_pred, prediction$sample_ids, given_ids = sample_ids, unit_ids = unit_ids, groups = groups,
-                                        row_identity = prediction$row_identity)
-  if (length(applied$classes)) stop("this calibration gives sets of classes: use nirs4all_apply_calibration()", call. = FALSE)
-  limit <- function(value, missing) if (is.null(value)) missing else value
-  prediction$sample_ids <- ids <- as.character(unlist(applied$sample_ids))
+  applied <- .nirs4all_apply(calibration, prediction$y_pred, prediction$sample_ids, NULL, unit_ids, groups, NULL,
+                              prediction$row_identity, sample_ids, "intervals")
+  prediction$sample_ids <- as.character(unlist(applied$sample_ids))
   prediction$row_identity <- applied$row_identity
-  prediction$intervals <- do.call(rbind, lapply(applied$results, function(result) do.call(rbind, lapply(seq_along(result$columns), function(i) {
-    cells <- lapply(result$cells, `[[`, i)
-    data.frame(sample_id = ids, target = result$columns[[i]] + 1L, coverage = result$coverage,
-               lower = vapply(cells, function(cell) limit(cell$lower, -Inf), 0), upper = vapply(cells, function(cell) limit(cell$upper, Inf), 0))
-  }))))
-  prediction$calibration <- calibration
+  prediction$intervals <- do.call(rbind, lapply(applied$intervals, function(band)
+    data.frame(sample_id = prediction$sample_ids, target = band$target + 1L, coverage = band$coverage,
+               lower = vapply(band$lower, as.numeric, 0), upper = vapply(band$upper, as.numeric, 0))))
+  prediction$calibration <- .nirs4all_with_text(.nirs4all_decode(applied$calibration_json), applied$calibration_json)
+  prediction$calibration_columns <- applied$calibration_columns
   prediction
 }
 
@@ -237,9 +228,8 @@ nirs4all_predict_calibrated <- function(calibration, prediction, sample_ids = NU
 #' @export
 nirs4all_conformal_metrics <- function(prediction, y_true, sample_ids = NULL, unit_ids = NULL, groups = NULL) {
   if (is.null(prediction$calibration)) stop("this prediction has no calibration: use the result of nirs4all_predict_calibrated()", call. = FALSE)
-  applied <- nirs4all_apply_calibration(prediction$calibration, prediction$y_pred, prediction$sample_ids, given_ids = sample_ids,
-                                        y_true = y_true, unit_ids = unit_ids, groups = groups, row_identity = prediction$row_identity)
-  lapply(applied$results, function(result) result[names(result) != "cells"])
+  .nirs4all_apply(prediction$calibration, prediction$y_pred, prediction$sample_ids, y_true, unit_ids, groups, NULL,
+                   prediction$row_identity, sample_ids, "metrics", prediction$calibration_columns)$results
 }
 
 # The members of a robustness request that say how the errors are read.
@@ -278,17 +268,6 @@ nirs4all_conformal_metrics <- function(prediction, y_true, sample_ids = NULL, un
 #' @export
 nirs4all_robustness <- function(model, data, scenarios = list(), mode = "clean_frozen", slice_by = NULL, calibration = NULL,
                                 training = NULL, training_ids = NULL, selector = NULL, sources = NULL, operands = NULL, random_state = 0) {
-  if (.nirs4all_foreign(model)) {
-    if (!is.null(training) || !is.null(operands) || mode == "structural_refit") stop("structural_refit needs a model of a run", call. = FALSE)
-    data <- .nirs4all_as_dataset(data)
-    if (is.list(calibration) && !is.null(calibration$data)) calibration$data <- .nirs4all_as_dataset(calibration$data)
-    reference <- .nirs4all_case(model, data, selector, calibration = calibration)
-    cases <- lapply(scenarios, function(change) .nirs4all_case(model, data, selector, change, sources,
-      if (mode == "matched_recalibration") calibration, random_state))
-    return(.nirs4all_warn(.nirs4all_call("robustness_report", list(methods_library = .nirs4all_library()), do.call(.nirs4all_object, c(
-      list(dataset = data$record, random_state = .nirs4all_json(random_state), mode = .nirs4all_quote(mode), reference = .nirs4all_json(reference), scenarios = .nirs4all_json(unname(cases))),
-      .nirs4all_audit_members(calibration, slice_by, training_ids))))))
-  }
   .nirs4all_on_dataset("robustness", model, data, selector, c(
     list(mode = .nirs4all_quote(mode), random_state = .nirs4all_json(random_state), scenarios = .nirs4all_json(unname(scenarios)), sources = .nirs4all_maybe(sources, function(names) .nirs4all_json(as.list(names))),
          operands = .nirs4all_maybe(operands), training = .nirs4all_maybe(training, .nirs4all_dataset_text)),
