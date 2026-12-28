@@ -73,9 +73,6 @@ def _record(place: str, data: Any) -> dict[str, Any]:
     """The rows of an option as a record, from arrays or from some rows of a dataset. The models decide the task.
     IO joins the measured targets to those of the training rows and Core checks their identity."""
     if isinstance(data, (tuple, list)):
-        if len(data) == 2 and data[0] is not None and data[1] is not None:
-            x, y = data
-            return record_of((x.astype(float) if isinstance(x, pd.DataFrame) else x, y))
         data = dict(zip(ROWS, data, strict=False)) if 2 <= len(data) <= len(ROWS) else {}
     if not (isinstance(data, Mapping) and ("X" in data or "selector" in data)):
         raise ValueError(f"`{place}` takes arrays, as `(X, y)` or a mapping with `X` and `y`, or `{{'dataset': ..., 'selector': ...}}`.")

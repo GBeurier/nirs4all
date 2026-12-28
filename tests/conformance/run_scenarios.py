@@ -338,7 +338,7 @@ def observe(plan: dict, work: Path) -> dict:
                 data.add_targets(pd.DataFrame({"b": more["b"], "a": more["a"]}))
             records[name] = record_of(data)
             if "run" in plan["operations"]:
-                train = nirs4all.dataset(plan["data"]) if case.get("files") else nirs4all.dataset(np.array(recipe["train"]["x"]), recipe["train"]["y"])
+                train = nirs4all.dataset(plan["data"]) if case.get("train_file") else nirs4all.dataset(np.array(recipe["train"]["x"]), recipe["train"]["y"])
                 quiet = dict(save_artifacts=False, save_charts=False, verbose=0)
                 run = nirs4all.run(recipe["pipeline"], train, test_data=data, **quiet)
                 tuning = dict(recipe["tuning"], score_data={"dataset": data, "selector": {}})

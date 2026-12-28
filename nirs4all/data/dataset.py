@@ -181,7 +181,7 @@ class SpectroDataset:
             blocks = [real_array(table) for table in tables]
             blocks = [block[:, 0] if block.ndim == 3 and block.shape[1] == 1 else block for block in blocks]
         else:
-            blocks = matrices_of(tables)
+            blocks = matrices_of(data)
         sources = sources_of(tables, named)
         if named and self._x:
             options["current_names"] = [self.source_name(i) for i in range(len(self._x))]

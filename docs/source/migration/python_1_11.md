@@ -49,9 +49,21 @@ The dataset operations take their dataset as the receiver. For example, `data.ro
 | `partition="test"` in calibration or robustness | `selector={"partition": "test"}`. As in `rows`, use `{"sample": ["a", "b"]}` for names or `{"site": "north"}` for metadata. |
 | `seed=7` in `explain`, `generate`, `expand_recipe`, `generate_variants` or `robustness` | `random_state=7`, as in `run` and `retrain`. Keep `_seed_`, `finetune_params.seed` and `tuning.seed` inside recipes. |
 
-A pandas DataFrame passed as `X` gives the same bands during training and replay. Numeric column labels are wavelengths in nm.
-Other labels are feature names. Whole numbers from 0 or 1, such as the default pandas column index, count the columns: they are names and no wavelengths, unless you give `header_unit`. A CSV header or an explicit column label such as `"0"` names a band or a target. Give `sample_ids` to name rows. The DataFrame index is ignored.
-To replace the column labels, pass either `wavelengths` or `feature_names`. Giving both raises an error.
+IO takes column names from file headers, explicit DataFrame labels and the name of a Series. Digits count too.
+Headerless files, lists, NumPy arrays and the default pandas `RangeIndex(0, n)` have no column names.
+Use `feature_names` or `wavelengths` for bands and `target_names` for targets to supply your own.
+Numeric band labels normally give wavelengths in nm. Whole numbers from 0 or 1 are names unless you declare a unit with `header_unit`.
+
+| Names on the new rows | Names in training | How bands and targets match |
+|---|---|---|
+| Yes | Yes | IO looks up each training name. A missing name raises an error listing both sets, even for one target. |
+| Yes | No | A complete set of numbers from 0, in any order, matches by number. Targets also accept `y` or `y0`, `y1`, … . Other labels keep their positions. |
+| No | Either | Columns keep their positions. |
+
+Matching by position requires the same number of columns. IO warns when it pairs equally wide files by position because their band names differ.
+It also warns when target files in one dataset configuration have no names in common and the same number of columns.
+A transfer keeps fitted steps, so its bands follow the same rules. A full retraining learns from the new data alone and takes its bands. Both take the targets of the new data. Scoring uses the names on a validity mask to match it to the measured values.
+Give `sample_ids` to name rows. The DataFrame row index is ignored.
 For sample IDs at or above 2⁵³, use integers or text so that no digits are lost.
 
 `dataset` accepts step inputs in `operands`. Pass a data frame or a mapping of column names to values to `metadata` or `add_metadata`.
