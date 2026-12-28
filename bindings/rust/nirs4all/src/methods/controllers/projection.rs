@@ -41,6 +41,8 @@ impl<'a> From<&'a NodeTask> for Scope<'a> {
 #[derive(Clone, Default)]
 pub(super) struct Layout {
     pub data: Arc<MethodsDatasetOperands>,
+    /// The one row whose masks make up this prediction batch.
+    pub(super) masked: Option<SampleId>,
     pub(super) columns: Option<Vec<String>>,
     // Physical coordinates from the fitted owner are distinct from raw feature IDs.
     pub(super) derived_axis: Option<Arc<(String, Vec<f64>)>>,
@@ -347,6 +349,7 @@ impl Layout {
         };
         Ok(Self {
             data: first.data.clone(),
+            masked: first.masked.clone(),
             columns: aligned.then_some(columns),
             blocks: Some(branches.iter().map(|b| b.fit.x.cols as i64).collect()),
             parents: first.parents.clone(),

@@ -29,6 +29,7 @@ const CENTER: &str = "toy:lib.Center";
 /// mean, `lib.Net` is one of these two after its role, `lib.Halves` splits in two,
 /// `lib.Broken` refuses. `lib.Few` is a line that was asked for two components. `lib.Own` doubles the rows of its fit and leaves the others. `lib.Read` makes the sum of an image, or the number and one mark for
 /// "clay" of each row of a table. `lib.Fusion` is a line that takes its sources apart.
+/// `lib.Labelled` takes its slope from the name and group and its offset from metadata.
 struct Toy {
     language: &'static str,
     /// Version of `toy-lib`; 3 does not read an older state.
@@ -87,6 +88,11 @@ fn operator(name: &str) -> Option<Value> {
             "regressor",
             json!(["warm_start"][usize::from(name != "lib.Line")..]),
             json!({"y": "required", "sample_weight": "optional", "groups": "optional"}),
+        ),
+        "lib.Labelled" => (
+            "regressor",
+            json!(["labelled_rows"]),
+            json!({"y": "required"}),
         ),
         "lib.Nearest" => (
             "classifier",
@@ -151,7 +157,7 @@ impl Toy {
         let mut answer = HostAnswer::default();
         let model = match acting(call) {
             "lib.Shift" => vec![(call.task.seed.unwrap() % 7) as f64 + mean(column(x, 0))],
-            "lib.Root" | "lib.Read" | "lib.Site" => vec![],
+            "lib.Root" | "lib.Read" | "lib.Site" | "lib.Labelled" => vec![],
             "lib.Own" => {
                 let values = x.values.iter().map(|v| 2. * v).collect();
                 answer.values = Some(NumericMatrix { values, ..*x });
@@ -260,6 +266,17 @@ impl Toy {
                 let sign = f64::from(action == HostAction::InverseTransform) * 2. - 1.;
                 let shift = |(i, v): (usize, &f64)| v + sign * model[i % x.cols];
                 (x.cols, x.values.iter().enumerate().map(shift).collect())
+            }
+            ("lib.Labelled", _) => {
+                let rows = &call.rows;
+                let predict = |(i, value): (usize, f64)| {
+                    let name = rows.sample_ids[i].as_str();
+                    let group = rows.group_names.as_ref().unwrap()[i];
+                    let slope = name[1..].parse::<f64>().unwrap() + group.parse::<f64>().unwrap();
+                    let offset = rows.metadata["offset"][i].as_str().unwrap();
+                    slope * value + offset.parse::<f64>().unwrap()
+                };
+                (1, column(x, 0).enumerate().map(predict).collect())
             }
             ("lib.Nearest", action) => {
                 let pairs = model.chunks(2).collect::<Vec<_>>();

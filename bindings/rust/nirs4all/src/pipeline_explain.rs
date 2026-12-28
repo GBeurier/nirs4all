@@ -150,20 +150,10 @@ struct Predicted {
 struct Model<'a> {
     pipeline: FittedPipeline,
     rows: &'a NewRows,
-    labelled: bool,
     run_id: &'a str,
 }
 
 impl Model<'_> {
-    // Two masks with the same sample name cannot share a prediction batch.
-    fn batch_rows(&self) -> usize {
-        if self.labelled {
-            1
-        } else {
-            ShapOptions::default().max_batch_rows
-        }
-    }
-
     fn masked_metadata(&self, row: Option<usize>, count: usize) -> Value {
         match (row, self.rows.metadata.as_object()) {
             (Some(at), Some(columns)) => {
@@ -179,25 +169,24 @@ impl Model<'_> {
     fn masked(&mut self, x: NumericMatrix, row: Option<usize>) -> Result<Predicted, String> {
         let count = x.rows;
         let original = self.rows;
-        let at = row.filter(|_| self.labelled);
-        let sample_ids = match at {
-            Some(at) => vec![original.sample_ids[at].clone()],
-            None => (0..count).map(|row| format!("explain:{row}")).collect(),
-        };
+        let at = row.filter(|_| self.pipeline.reads_labels());
+        let repeat =
+            |column: &Option<Vec<String>>| Some(vec![column.as_ref()?[at?].clone(); count]);
         let metadata = self.masked_metadata(row, count);
-        self.predict(NewRows {
-            sample_ids,
+        let masks = NewRows {
+            sample_ids: (0..count).map(|row| format!("explain:{row}")).collect(),
             numbered_rows: at.is_none() || original.numbered_rows,
-            units: at.and_then(|i| original.units.as_ref().map(|u| vec![u[i].clone()])),
-            groups: at.and_then(|i| original.groups.as_ref().map(|g| vec![g[i].clone()])),
+            units: repeat(&original.units),
+            groups: repeat(&original.groups),
             x,
             metadata,
             warnings: Vec::new(),
             columns: Columns::default(),
-        })
+        };
+        self.predict(masks, at.map(|i| original.sample_ids[i].as_str()))
     }
 
-    fn predict(&mut self, rows: NewRows) -> Result<Predicted, String> {
+    fn predict(&mut self, rows: NewRows, masked: Option<&str>) -> Result<Predicted, String> {
         let count = rows.x.rows;
         let places = rows
             .sample_ids
@@ -205,7 +194,7 @@ impl Model<'_> {
             .cloned()
             .zip(0usize..)
             .collect::<BTreeMap<_, _>>();
-        let outcome = self.pipeline.predict(rows, self.run_id)?;
+        let outcome = self.pipeline.predict(rows, self.run_id, masked)?;
         let package = self.pipeline.package();
         let names = package.output_bindings[0].class_labels.concat();
         let mut classes = false;
@@ -493,8 +482,7 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         }
     }
     let graph = &package.effective_plan.graph_plan.graph;
-    let labelled = crate::methods::reads_labels(graph).map_err(|error| error.to_string())?;
-    let by_row = labelled
+    let by_row = pipeline.reads_labels()
         || graph
             .nodes
             .iter()
@@ -503,7 +491,6 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         pipeline,
         run_id,
         rows: &rows,
-        labelled,
     };
     let columns = rows.x.cols;
     if columns == 0 {
@@ -575,7 +562,7 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
                 spectra(positions).as_ref(),
                 background_x.as_ref(),
                 AFFINE_TOLERANCE,
-                model.batch_rows(),
+                ShapOptions::default().max_batch_rows,
                 answers(&mut model, row, &mut Range::new(), &mut refused),
             );
             let Some(form) = form.map_err(|error| refused.unwrap_or_else(|| native(error)))? else {
@@ -632,7 +619,7 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     }
     let grouped = (groups.len() < columns).then_some((codes.as_slice(), groups.len()));
 
-    let shown = model.predict(rows.clone())?;
+    let shown = model.predict(rows.clone(), None)?;
     let outputs = shown.values.cols;
     if shown.classes {
         warnings.push("this classifier has no probabilities: the values explain the number of the predicted class".into());
@@ -653,7 +640,8 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     for (part, positions) in parts.enumerate() {
         let own = spectra(positions);
         let answer = if let Some(name) = external {
-            let id = labelled.then(|| rows.sample_ids[positions[0]].as_str());
+            let named = model.pipeline.reads_labels();
+            let id = named.then(|| rows.sample_ids[positions[0]].as_str());
             let metadata = model.masked_metadata(row_of(positions), 1);
             let (answer, version) =
                 explain_package(name, &options, own, &background_x, &shown, id, metadata)?;
@@ -1036,7 +1024,7 @@ fn sampled(
         lime_kernel_width: options.lime_kernel_width,
         lime_ridge: options.lime_ridge,
         seed: options.seed,
-        max_batch_rows: model.batch_rows(),
+        ..ShapOptions::default()
     };
     let coded = |table: &Matrix| Matrix {
         data: table
