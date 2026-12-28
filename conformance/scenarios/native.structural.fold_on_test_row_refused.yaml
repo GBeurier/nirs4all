@@ -18,4 +18,3 @@ expect:
   outcome:
     refused:
       default: "Only training samples can declare folds"
-      python: "Only training samples may declare CV fold_ids"

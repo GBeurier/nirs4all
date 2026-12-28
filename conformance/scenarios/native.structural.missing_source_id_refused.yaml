@@ -18,4 +18,3 @@ expect:
   outcome:
     refused:
       default: "Source identity alignment mismatch"
-      python: "sample IDs do not match the cohort"
