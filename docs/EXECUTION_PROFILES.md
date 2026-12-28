@@ -216,8 +216,7 @@ returns its answer synchronously.
 ## Qualification receipt
 
 `scripts/qualify_execution_profiles.py` writes a receipt with schema
-`nirs4all.execution-profile-qualification.v1`, separate from
-`compat/local-qualification.json`. Each step ends in one status:
+`nirs4all.execution-profile-qualification.v1`. Each step ends in one status:
 
 - `executed`: the command ran, passed, and a non-zero number of test bodies
   ran (counts are recorded; skipped, TODO and expected-failure bodies are never

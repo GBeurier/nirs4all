@@ -58,21 +58,10 @@ smokes. A Windows package smoke does not establish full scientific parity.
 Use the [cross-language results](PARITY.md#cross-language-results-for-core-09)
 to identify the directed workflows to repeat on the assembled cohort.
 
-Since Core 0.5.0, the historical machine-specific local receipt is no longer a
-publication prerequisite. `qualification/policy.json`,
-`compat/local-qualification.json`, their retained evidence and the verifier
-describe their original source/cohort. They remain available for historical
-inspection:
-
-```bash
-python scripts/verify_local_qualification.py --project core --receipt compat/local-qualification.json --root .
-```
-
-The verifier rejects changed source scopes and stale evidence; it must not be
-made to relabel historical results as qualification of a new cohort. Current
-publication channels enforce their package, version, source and authentication
-guards and bounded platform smokes. Record scientific checks and any unexecuted
-platform or parity checks explicitly in each release's evidence.
+Publication channels enforce their package, version, source and authentication
+guards and bounded platform smokes. The logs of the checks before Core 0.5.0 are
+in the history of Git, under `qualification/`. Record scientific checks and any
+unexecuted platform or parity checks explicitly in each release's evidence.
 
 Run the complete Python suite with `python -m pytest bindings/python/tests`;
 `unittest discover` alone omits the native workspace and CLI function tests.

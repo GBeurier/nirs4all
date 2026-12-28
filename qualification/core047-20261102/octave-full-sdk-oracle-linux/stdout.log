@@ -1,6 +1,0 @@
-NIRS4ALL_CORE_PARITY_ORACLE=/home/delete/nirs4all/_audits/2026-11-02-core047/source/tests/parity/expected/portable_python_oracle.json \
-NIRS4ALL_CORE_PARITY_FIXTURES=/home/delete/nirs4all/_audits/2026-11-02-core047/source/tests/parity/fixtures \
-NIRS4ALL_METHODS_MATLAB_PATH=/home/delete/nirs4all/_audits/2026-11-02-core047/methods-mex-source/bindings/matlab \
-NIRS4ALL_CORE_REQUIRE_METHODS_PARITY=1 \
-octave --quiet --eval "addpath('bindings/matlab/tests'); parity"
-nirs4all MATLAB/Octave execution parity passed

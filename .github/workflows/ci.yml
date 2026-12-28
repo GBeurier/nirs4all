@@ -148,7 +148,7 @@ jobs:
           cargo test --locked -p nirs4all durability::tests::directory_metadata_can_be_flushed_after_publication
           cargo test --locked -p nirs4all n4a_file_publishes_a_relative_target_without_cleanup_error
           cargo test --locked -p nirs4all production_roundtrip_exact_bytes_hashes_and_borrowed_ranges
-      - name: Build the Windows workflow CLI for local qualification
+      - name: Build the Windows workflow CLI
         run: cargo build --locked --release -p nirs4all --bin nirs4all-core-archive
       - uses: actions/upload-artifact@v7.0.1
         with:

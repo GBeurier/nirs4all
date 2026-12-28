@@ -1,6 +1,0 @@
-test_python_binding_execution_matches_full_nirs4all_oracle (__main__.ExecutionParityTests.test_python_binding_execution_matches_full_nirs4all_oracle) ... ok
-
-----------------------------------------------------------------------
-Ran 1 test in 29.144s
-
-OK

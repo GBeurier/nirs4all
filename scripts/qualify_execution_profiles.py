@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Qualify the native execution-profile metadata contract and write a receipt.
 
-Receipt schema: ``nirs4all.execution-profile-qualification.v1`` (separate from
-``compat/local-qualification.json`` and its verifier, which this never touches).
+Receipt schema: ``nirs4all.execution-profile-qualification.v1``.
 
 The receipt reports the METADATA SOURCE contract: the TOML owner registry,
 the data generated from it, the host APIs that return it and the entrypoint

@@ -4,5 +4,4 @@
 *.py text eol=lf
 *.toml text eol=lf
 *.rs text eol=lf
-qualification/** -text -eol
 conformance/archives/*/** -text -eol

@@ -281,8 +281,6 @@ class ReleaseMetadataTests(unittest.TestCase):
                 workflow = _load_workflow_yaml(name)
                 workflow_text = _load_workflow(name)
                 self.assertIn(publisher, workflow["jobs"])
-                self.assertNotIn("scripts/verify_local_qualification.py", workflow_text)
-                self.assertNotIn("compat/local-qualification.json", workflow_text)
                 self.assertNotIn("continue-on-error", workflow_text)
                 self.assertNotIn("npm test --prefix bindings/wasm", workflow_text)
                 self.assertNotIn("make test-matlab-parity", workflow_text)
@@ -300,7 +298,6 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertIn("scripts/bump_version.sh --check", guard["run"])
         self.assertIn("expected_version", guard["run"])
         matlab = _load_workflow_yaml("release-matlab.yml")["jobs"]
-        self.assertNotIn("local-qualification", matlab)
         self.assertNotIn("needs", matlab["matlab-package"])
 
     def test_wasm_package_locks_typechecked_optional_peers(self) -> None:
