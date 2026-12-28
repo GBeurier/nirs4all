@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
@@ -47,10 +48,10 @@ def _write_json(path: Path, payload: Any) -> None:
 def _ensure_python_paths() -> None:
     src = _core_root() / "bindings" / "python" / "src"
     methods_src = _workspace_root() / "nirs4all-methods" / "bindings" / "python" / "src"
-    for path in (src, methods_src):
-        src_text = str(path)
-        if path.is_dir() and src_text not in sys.path:
-            sys.path.insert(0, src_text)
+    for name, path in (("nirs4all_core", src), ("n4m", methods_src)):
+        # An installed package has its native module, which the sources lack.
+        if importlib.util.find_spec(name) is None and path.is_dir():
+            sys.path.insert(0, str(path))
 
 
 def _stable_hash(payload: Any) -> str:

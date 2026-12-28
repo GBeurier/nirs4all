@@ -9,9 +9,8 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PYTHON_SRC = ROOT / "bindings/python/src"
-if str(PYTHON_SRC) not in sys.path:
-    sys.path.insert(0, str(PYTHON_SRC))
+if importlib.util.find_spec("nirs4all_core") is None:
+    sys.path.insert(0, str(ROOT / "bindings/python/src"))
 
 SCRIPT = ROOT / "scripts/e2e/run_custom_app_host.py"
 SPEC = importlib.util.spec_from_file_location("run_custom_app_host", SCRIPT)
