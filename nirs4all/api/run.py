@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeAlias, TypedDict, TypeGuard, Unpack
+from typing import TYPE_CHECKING, Any, TypeAlias, TypedDict, TypeGuard, Unpack, overload
 
 import numpy as np
-from nirs4all_core import RunResult
+from nirs4all_core import NativePipeline, RunResult
 from nirs4all_io import DataProvider, MultimodalDataset
 
 from nirs4all.core.logging import configure_run_logging
@@ -43,7 +43,15 @@ class RunOptions(TypedDict, total=False):
     progress: Callable[[dict[str, Any]], None] | None
 
 
-def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: str = "", session: Session | None = None, **options: Unpack[RunOptions]) -> RunResult:
+@overload
+def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: str = "", session: Session | None = None, prediction_names: list[str], **options: Unpack[RunOptions]) -> list[NativePipeline]: ...
+
+
+@overload
+def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: str = "", session: Session | None = None, prediction_names: None = None, **options: Unpack[RunOptions]) -> RunResult: ...
+
+
+def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: str = "", session: Session | None = None, prediction_names: list[str] | None = None, **options: Unpack[RunOptions]) -> RunResult | list[NativePipeline]:
     """Train a recipe on a dataset: folds, variants, selection, final model and scores.
 
     Args:
@@ -54,6 +62,8 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
             ``DataProvider`` that makes one. A list gives several datasets.
         name: A name for the recipe, in the results.
         session: A session, whose options apply unless they are given here.
+        prediction_names: Names of the unscored outputs of one fixed model with ``candidates``. Returns the runs in dataset order.
+            Use ``save_artifacts=False`` and read each run's ``to_dict()["blocks"]``.
         **options: More options.
 
             - ``verbose``: 0 prints warnings only, 1 what Core reports of the run too (default), and 2 the details.
@@ -102,7 +112,7 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
     result = run_on_core(
         list(pipeline) if not searches and _are_recipes(pipeline) else [pipeline],
         list(dataset) if not searches and _are_datasets(dataset) else [dataset],
-        given, name=name, random_state=given.pop("random_state", None), refit=(given.pop("refit") or False) if "refit" in given else None, charts=charts or visible, visible=visible,
+        given, prediction_names=prediction_names, name=name, random_state=given.pop("random_state", None), refit=(given.pop("refit") or False) if "refit" in given else None, charts=charts or visible, visible=visible,
         workspace=folder if keep else None, pictures=folder if charts else None,
     )
     if visible:

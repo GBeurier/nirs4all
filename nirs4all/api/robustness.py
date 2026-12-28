@@ -103,9 +103,9 @@ def save_workspace_robustness_report(
     workspace_path: str | Path, report: Mapping[str, Any], *, name: str = "", robustness_id: str | None = None, metadata: Mapping[str, Any] | None = None,
 ) -> str:
     """Save a report in a workspace, and return its identifier. ``metadata`` can hold what you want to keep with it."""
-    return save_record(workspace_path, PROFILE, report, record_id=robustness_id, name=name, metadata=metadata)
+    return save_record(workspace_path, "robustness", report, record_id=robustness_id, name=name, metadata=metadata)
 
 
 def load_workspace_robustness_report(workspace_path: str | Path, robustness_id: str) -> dict[str, Any]:
     """Read a report of a workspace by its identifier."""
-    return read_record(workspace_path, PROFILE, robustness_id)
+    return read_record(workspace_path, "robustness", robustness_id)
