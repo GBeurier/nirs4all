@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `nirs4all.compare_preprocessings` replaces `PreprocPCAEvaluator`. Pass its answer to `chart` or read the ranking in `answer["summary"]`.
 - A chart keeps the supplied run when the dataset has folds. Spectral SHAP bars use the mean absolute contributions of Core.
 
+- Calibration and robustness match DataFrame columns by target or class name. Predictions from a fitted model keep their target names for intervals and coverage.
 - Install and import `nirs4all` for all Python functions. The compiled wheel is internal and the `n4a` import is gone.
 
 - `inspect_n4a` can read a native training archive that requires the Web host to run.

@@ -85,7 +85,10 @@ average over the possible calibration sets. This is true when three conditions h
 | `archive="calibrated.n4a"` | With the `.n4a` file of a model: a new file with the model and its calibration. `predict_calibrated("calibrated.n4a", ...)` reads it. |
 
 When you only have predictions, `nirs4all.calibrate_predictions(y, y_pred, sample_ids)` calibrates
-them. With `classes=` and one probability for each class, it gives sets of classes for a classifier.
+them. DataFrame columns match by name, so you can change their order between calibration and
+prediction. With several targets and names on only one side, IO warns when it reads by position.
+For a classifier, give one probability column per class. With a single observed class column,
+the probability headings give the classes. Use `classes=` to declare their order for an array.
 
 In a workspace, `save_workspace_calibrated_result("ws", calibration, conformal_id="leaves")` stores a
 calibration, and `load_workspace_calibrated_result("ws", "leaves")` reads it.

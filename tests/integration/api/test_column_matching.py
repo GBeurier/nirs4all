@@ -347,3 +347,35 @@ def test_append_close_bands():
                 data.augment_samples(more, "replicate")
             else:
                 data.add_samples(more)
+
+
+def test_calibrated_predictions_keep_the_training_names(tmp_path):
+    truth = pd.DataFrame(Y, columns=["ash", "oil"])
+    calibration = n.calibrate_predictions(truth + [1, 10], truth, list(map(str, range(len(Y)))), coverages=.75, training_ids=[])
+    for i, targets in enumerate((truth[["oil", "ash"]], Y)):
+        run = n.run([KFold(2), Ridge()], (X, targets), **QUIET)
+        if not isinstance(targets, pd.DataFrame):
+            held = n.dataset(X, truth, sample_ids=[f"new-{j}" for j in range(len(X))])
+            with pytest.warns(UserWarning, match="columns are read by position"):
+                fitted = n.calibrate(run, held, coverages=.75)
+            assert fitted["target_names"] == list(truth)
+        for source in (run, run.export(tmp_path / f"model-{i}.n4a")):
+            prediction = n.predict(source, X[:2])
+            if isinstance(targets, pd.DataFrame):
+                found = n.predict_calibrated(calibration, prediction, ["a", "b"])
+                radii = [10, 1]
+            else:
+                with pytest.warns(UserWarning, match="columns are read by position") as notices:
+                    found = n.predict_calibrated(calibration, prediction, ["a", "b"])
+                assert len(notices) == 1
+                radii = [1, 10]
+            np.testing.assert_allclose(found.interval(.75).upper, prediction.y_pred + radii)
+
+
+def test_robustness_reads_the_names_of_predictions():
+    truth = pd.DataFrame(Y, columns=["ash", "oil"])
+    ids = list(map(str, range(len(Y))))
+    data = n.dataset(X, truth, sample_ids=ids)
+    points = {"sample_ids": ids, "values": truth[["oil", "ash"]]}
+    report = n.robustness_report(data, {"points": points}, [], training_ids=[])
+    assert [row["metrics"]["rmse"] for row in report["reference"]["metrics"]] == [0, 0]

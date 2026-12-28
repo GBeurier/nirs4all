@@ -9,12 +9,12 @@ from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
-from nirs4all_core._conformal import _apply, calibrate_pipeline
+from nirs4all_core._conformal import _apply, _labels, calibrate_pipeline
 
 from nirs4all.hosts import PythonHost
 from nirs4all._workspace.records import read_record, save_record
 
-from ._model_rows import model_source, points, rows_of_a_run
+from ._model_rows import model_source, points, prediction_columns, rows_of_a_run
 from .results import PredictionInterval, PredictResult, row_names
 
 #: The profile of the calibrations in a workspace.
@@ -100,11 +100,18 @@ def predict_calibrated(
         The predictions, with ``interval(coverage)``. ``conformal_guarantee_status`` says if the coverage is still
         promised.
     """
-    result = prediction if isinstance(prediction, PredictResult) else PredictResult(y_pred=np.asarray(prediction))
+    if isinstance(prediction, PredictResult):
+        result = prediction
+    else:
+        labels = _labels(prediction)
+        result = PredictResult(y_pred=np.asarray(prediction), metadata={
+            "target_names": labels["prediction_names"], "counted_predictions": labels["counted_predictions"],
+        })
     if result.y_pred.dtype.kind not in "iuf":
         raise ValueError(f"prediction intervals need predictions that are numbers, not {result.y_pred.dtype}")
     given = None if sample_ids is None else row_names(sample_ids, len(result))
     applied = _apply(calibration, result.y_pred, result.sample_ids, view="intervals", given_ids=given,
+                     **prediction_columns(result),
                      row_identity=result.metadata.get("row_identity"), unit_ids=unit_ids, groups=groups)
     shape = result.y_pred.shape
     applied_width = int(np.prod(shape[1:]))
@@ -126,7 +133,7 @@ def conformal_metrics(prediction: PredictResult, y_true: Any, *, sample_ids: Any
 
     Args:
         prediction: The result of :func:`predict_calibrated`.
-        y_true: The measured values, in the order of the predictions.
+        y_true: The measured values. Named columns match by name. Arrays follow the prediction order.
         sample_ids: The names of the measured samples. When given, they must match those of the predictions.
         unit_ids: Units of the measured rows.
         groups: Grouping columns of the measured rows.
@@ -140,6 +147,7 @@ def conformal_metrics(prediction: PredictResult, y_true: Any, *, sample_ids: Any
         raise ValueError("this prediction has no calibration or no sample_ids: use the result of nirs4all.predict_calibrated")
     given = None if sample_ids is None else row_names(sample_ids, len(prediction))
     applied = _apply(calibration, prediction.y_pred, prediction.sample_ids, view="metrics", given_ids=given, y_true=y_true,
+                     **prediction_columns(prediction),
                      row_identity=prediction.metadata.get("row_identity"), calibration_columns=prediction.metadata["calibration_columns"],
                      unit_ids=unit_ids, groups=groups)
     return cast(list[dict[str, Any]], applied["results"])
