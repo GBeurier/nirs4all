@@ -1,5 +1,6 @@
 # nirs4all 0.12.0
 
+- `nirs4all_chart()` keeps the training and validation samples of each declared fold and draws explanations with input rows.
 - `nirs4all_compare_preprocessings()` ranks changes in the distances between datasets and gives the results to `nirs4all_chart()`.
 
 - A stack given as an R list keeps its base models.

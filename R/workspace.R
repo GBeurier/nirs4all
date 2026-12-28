@@ -225,7 +225,7 @@ nirs4all_chart <- function(name, result = NULL, dataset = NULL, file = NULL, ...
     options <- list(...)
     options$renderer <- renderer
     data <- if (.nirs4all_is_path(dataset) && !startsWith(trimws(dataset), "{")) .nirs4all_quote(dataset) else
-      .nirs4all_maybe(dataset, .nirs4all_dataset_text)
+      .nirs4all_maybe(dataset, function(data) do.call(.nirs4all_object, .nirs4all_dataset_members(data)))
     if (!is.null(result) && is.null(attr(result, "native_json"))) result <- .nirs4all_as_model(result)
     request <- .nirs4all_object(chart = .nirs4all_quote(name), options = if (length(options)) .nirs4all_json(options) else "{}",
       result = .nirs4all_maybe(result, nirs4all_native_json), dataset = data)

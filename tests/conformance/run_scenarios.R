@@ -185,6 +185,7 @@ dataset_calls <- function(recipe) {
     args <- step$args
     if (!is.null(args$X)) args$X <- matrix_rows(args$X)
     if (!is.null(args$values)) args$values <- unlist(lapply(args$values, function(v) if (is.null(v)) NA else v))
+    if (step$call == "chart") args$dataset <- data
     if (step$first == "data") args$data <- data
     if (step$first == "datasets") args$datasets <- list(data)
     if (step$first == "prediction") {
