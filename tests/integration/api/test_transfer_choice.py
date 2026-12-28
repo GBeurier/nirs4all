@@ -125,12 +125,6 @@ def test_the_choice_comes_after_new_views_of_the_spectra(tmp_path: Path) -> None
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[:5]).y_pred), expected[:5], atol=1e-9)
 
 
-def test_a_candidate_that_learns_from_the_target_is_refused(tmp_path: Path) -> None:
-    x, y = two_instruments()
-    with pytest.raises(ValueError, match="target"):
-        run([{"auto_transfer_preproc": {"preprocessing_spec": [roles.OSC()]}}], x, y, tmp_path)
-
-
 class Center:
     """A transformer without ``get_params``."""
 

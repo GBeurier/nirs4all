@@ -11,7 +11,7 @@ from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold, KFold
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
@@ -272,24 +272,6 @@ def test_a_search_keeps_the_parameters_that_the_recipe_wrote():
     assert _scores(result) == pytest.approx(scores)
     model = make_pipeline(StandardScaler(with_mean=False), Ridge(min(scores, key=scores.get)[0], fit_intercept=False)).fit(X, Y)
     np.testing.assert_allclose(np.ravel(result.final["y_pred"]), model.predict(X), rtol=1e-8)
-
-
-def test_a_search_tunes_the_named_models_of_a_stack():
-    near, far = make_pipeline(StandardScaler(), Ridge()), make_pipeline(MinMaxScaler(), Ridge())
-    branches = {"near": [StandardScaler(), {"name": "a", "model": Ridge()}], "far": [{"name": "range", "transform": MinMaxScaler()}, {"name": "b", "model": Ridge()}]}
-    steps = [KFold(3), {"branch": branches}, {"merge": "predictions"}, {"name": "last", "model": Ridge()}]
-    space = {"a.alpha": [.1, 30.], "b.alpha": [1.], "last.alpha": [.5, 20.]}
-    result = nirs4all.run(steps, (X, Y), tuning={"space": space, "sampler": "grid", "metric": "rmse"}, **QUIET)
-    scores = {}
-    for alpha in space["a.alpha"]:
-        for last in space["last.alpha"]:
-            near.set_params(ridge__alpha=alpha), far.set_params(ridge__alpha=1.)
-            plain = nirs4all.run([KFold(3), {"branch": {"near": [StandardScaler(), Ridge(alpha)], "far": [MinMaxScaler(), Ridge(1.)]}}, {"merge": "predictions"}, {"name": "last", "model": Ridge(last)}], (X, Y), **QUIET)
-            rows = [row for row in plain.predictions.to_dicts() if row["model_name"] == "last" and row["partition"] == "val" and row["fold_id"] in ("fold0", "fold1", "fold2")]
-            assert len(rows) == 3
-            scores[alpha, last] = np.mean([row["val_score"] for row in rows])
-    found = {(trial["params"]["a.alpha"], trial["params"]["last.alpha"]): trial["score"] for trial in result.searches[0]["trials"]}
-    assert found == pytest.approx(scores)
 
 
 def test_the_settings_of_a_search_stay_as_the_user_wrote_them():

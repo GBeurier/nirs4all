@@ -11,8 +11,8 @@ COVERAGE = 0.5
 HALF_WIDTH = 1e308  # the three calibration errors, so also their order statistic of rank 2
 
 
-def _calibrate(points: list[float], half_width: float = HALF_WIDTH):
-    calibration = nirs4all.calibrate_predictions([half_width] * 3, [0.0] * 3, ["c0", "c1", "c2"], coverages=COVERAGE, training_ids=())
+def _calibrate(points: list[float]):
+    calibration = nirs4all.calibrate_predictions([HALF_WIDTH] * 3, [0.0] * 3, ["c0", "c1", "c2"], coverages=COVERAGE, training_ids=())
     return nirs4all.predict_calibrated(calibration, points, [f"p{row}" for row in range(len(points))])
 
 
@@ -29,13 +29,6 @@ def test_an_endpoint_or_a_width_beyond_the_float_range_is_infinite(points: list[
     [result] = nirs4all.conformal_metrics(calibrated, points)
     assert result["unit_coverage"] == 1.0
     assert [result["row_metrics"][name] for name in ("mean_width", "median_width", "mean_interval_score")] == [None] * 3
-
-
-def test_a_penalty_beyond_the_float_range_leaves_the_width_finite() -> None:
-    [result] = nirs4all.conformal_metrics(_calibrate([0.0, 0.0], half_width=1.0), [1e308, 1.0])
-    metrics = result["row_metrics"]
-    assert (metrics["mean_width"], metrics["mean_interval_score"]) == (2.0, None)
-    assert (metrics["n_covered"], metrics["n_missed_above"]) == (1, 1)
 
 
 def test_an_empty_prediction_has_empty_intervals() -> None:

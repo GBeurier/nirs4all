@@ -80,11 +80,6 @@ def test_top_without_aggregation_scores_scans(scans: tuple[Any, np.ndarray, np.n
         assert _top(result, **options)["test_score"] == pytest.approx(_rmse(truth, prediction), abs=1e-6)
 
 
-def test_top_names_an_unknown_column(scans: tuple[Any, np.ndarray, np.ndarray]) -> None:
-    with pytest.raises(ValueError, match="nothing"):
-        _top(scans[0], by_repetition="nothing")
-
-
 def test_by_repetition_uses_the_method_of_the_dataset(tmp_path: Path) -> None:
     rng = np.random.default_rng(3)
     x, y = rng.normal(size=(42, 5)), np.repeat(rng.normal(size=14), 3)

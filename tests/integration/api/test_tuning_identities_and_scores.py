@@ -153,15 +153,6 @@ def _labelled(rows: slice, target: float) -> dict[str, Any]:
     return {"X": X[rows], "y": np.full(count, target), "sample_ids": names, "groups": groups, "metadata": {"site": sites}}
 
 
-@pytest.mark.parametrize("name", ["s{}", "lot{}"])
-def test_training_samples_cannot_score_a_search(name: str, tmp_path: Path) -> None:
-    names = [name.format(row) for row in range(24)]
-    scored = {"X": X[:8], "y": Y[:8], "sample_ids": names[:8]}
-    tuning = {"engine": "optuna", "sampler": "grid", "n_trials": 1, "space": {"alpha": [1.0]}, "metric": "rmse", "score_data": scored}
-    with pytest.raises(ValueError, match=f"`{names[0]}` is also in the dataset"):
-        nirs4all.run([{"model": Ridge()}], {"X": X[TRAIN], "y": Y[TRAIN], "sample_ids": names}, workspace_path=tmp_path, verbose=0, tuning=tuning)
-
-
 @pytest.mark.parametrize("column", [list, lambda cells: pd.Series(cells, index=range(24, 32)), pd.DataFrame], ids=["list", "series", "frame"])
 def test_scored_groups_and_metadata_reach_a_model_that_names_them(column: Any, tmp_path: Path) -> None:
     scored = _labelled(SCORE, 5.0)

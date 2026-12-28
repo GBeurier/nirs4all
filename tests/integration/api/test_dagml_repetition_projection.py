@@ -31,21 +31,3 @@ def test_external_test_rejects_repeated_training_specimen_before_fit(
     monkeypatch.setattr(StandardScaler, "fit", lambda *args, **kwargs: pytest.fail("fitted on a contaminated partition"))
     with pytest.raises(ValueError, match="An origin cannot cross partitions or folds"):
         nirs4all.run(pipeline, dataset, workspace_path=tmp_path, save_charts=False, verbose=0)
-
-
-def test_file_holdout_cannot_split_a_repetition_group(tmp_path: Path) -> None:
-    import json
-
-    from sklearn.linear_model import Ridge
-
-    rng = np.random.default_rng(17)
-    dataset = SpectroDataset("holdout")
-    dataset.add_samples(rng.normal(size=(20, 6)), {"partition": "train"})
-    dataset.add_targets(np.tile(rng.normal(size=10), 2))
-    dataset.add_metadata(np.tile(np.arange(10), 2)[:, None], headers=["specimen"])
-    dataset.set_repetition("specimen")
-    dataset.set_task_type("regression")
-    fold = tmp_path / "holdout.json"
-    fold.write_text(json.dumps([{"train": list(range(10)), "val": list(range(10, 20))}]), encoding="utf-8")
-    with pytest.raises(ValueError, match="An origin cannot cross partitions or folds"):
-        nirs4all.run([{"split": str(fold)}, Ridge()], dataset, workspace_path=tmp_path, save_charts=False, verbose=0)

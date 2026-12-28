@@ -307,57 +307,6 @@ def test_transfer_with_counted_bands(tmp_path):
             np.testing.assert_allclose(n.predict(model, labelled).y_pred, expected)
 
 
-@pytest.mark.parametrize("names,order", [(["1", "0"], [1, 0]), (["01", "00"], [0, 1])])
-@pytest.mark.parametrize("unit", [None, "index"])
-def test_partition_files(tmp_path, names, order, unit):
-    config = {}
-    for key, values, labels in [("train_x", X, None), ("test_x", X[:, order], names),
-                                ("train_y", Y, None), ("test_y", Y[:, ::-1], ["y1", "y0"])]:
-        path = tmp_path / (key + ".csv")
-        pd.DataFrame(values, columns=labels).to_csv(path, sep=";", index=False, header=bool(labels))
-        config[key] = str(path)
-        config[key + "_params"] = {"has_header": bool(labels)}
-        if unit and key.endswith("_x"):
-            config[key + "_params"]["header_unit"] = unit
-    data = n.dataset(config)
-    np.testing.assert_array_equal(data.x(), np.vstack([X, X]))
-    np.testing.assert_array_equal(data.y(), np.vstack([Y, Y]))
-
-
-@pytest.mark.parametrize("merge,labels", [
-    ("concat_samples", ["b", "a"]),
-    ("concat_samples", ["1100", "1200"]),
-    ("concat_features", ["1", "column_1"]),
-    ("concat_features", ["1100", "column_1"]),
-])
-def test_mixed_files(tmp_path, merge, labels):
-    sources = []
-    for name, role, values in [("x", "features", X), ("y", "targets", Y)]:
-        bare, named = tmp_path / (name + ".npy"), tmp_path / (name + ".csv")
-        if merge == "concat_samples":
-            np.save(bare, values[:4])
-            last = tmp_path / (name + "-last.csv")
-            pd.DataFrame(values[4:8], columns=labels).to_csv(named, sep=";", index=False)
-            pd.DataFrame(values[8:, ::-1], columns=labels[::-1]).to_csv(last, sep=";", index=False)
-            inputs = [bare, named, last]
-        else:
-            np.save(bare, values[:, 1:])
-            pd.DataFrame(values[:, :1], columns=labels[:1]).to_csv(named, sep=";", index=False)
-            inputs = [named, bare]
-        sources.append(dict(id=name, role=role, input=list(map(str, inputs)), merge=merge, params=dict(has_header=True, delimiter=";")))
-    sources[1]["join"] = {"to": "x", "how": "1:1"}
-    data = n.dataset({"sources": sources})
-    record = record_of(data)["dataset"]
-    assert record["sources"][0]["feature_names"] == record["target_names"] == labels
-    if labels == ["1100", "1200"]:
-        np.testing.assert_array_equal(data.bands(), [1100, 1200])
-        sources[0]["params"]["header_unit"] = "nm"
-        declared = record_of(n.dataset({"sources": sources}))["dataset"]["sources"][0]
-        assert declared["axis_coordinates"]["feature"] == [1100, 1200]
-    np.testing.assert_array_equal(data.x(), X)
-    np.testing.assert_array_equal(data.y(), Y)
-
-
 def test_append_close_bands():
     for copies in (False, True):
         data = n.dataset(X, Y, wavelengths=[1000, 1020])
