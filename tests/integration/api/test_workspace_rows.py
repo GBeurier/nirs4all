@@ -28,9 +28,10 @@ def test_each_saved_row_uses_its_own_model(saved, tmp_path):
     x, y, session, workspace, experiment = saved
     rows = n4a.results(workspace, n=2)
     assert len(rows) == 2
+    archive = n4a.export(session, tmp_path / "run.n4a")
     for row in rows[::-1]:
         expected = Ridge(row["params"]["alpha"]).fit(x, y).predict(x)
-        for source in (workspace, session, experiment, experiment.path):
+        for source in (workspace, session, experiment, experiment.path, archive, archive.read_bytes()):
             np.testing.assert_allclose(n4a.predict(n4a.model(source, row), x).y_pred, expected)
         np.testing.assert_allclose(n4a.predict(row, x).y_pred, expected)
         path = workspace.export_model(row, tmp_path / f'{row["params"]["alpha"]}.n4a')

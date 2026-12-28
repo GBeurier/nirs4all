@@ -328,7 +328,7 @@ another order.
 | `retrain(..., name="2027")` | The name of the data: `SpectroDataset("2027")`, or `name:` in the dataset file. `result.per_dataset` has this key |
 | `verbose`, `save_artifacts` of `retrain` | Remove them: `retrain` prints nothing, and gives a model that you `export` |
 | `retrain(..., results_path="new")` | `retrain(model, data).export("new.n4a")` |
-| `predict("model.n4a", X, output="output:nir")` of a file with a model for each source or branch | A file has one model. Write one for each: `result.export("nir.n4a", source=row)`, with the row `final` of its model in `result.filter(fold_id="final")`, then `predict("nir.n4a", X)` |
+| `predict("model.n4a", X, output="output:nir")` of a file with a model for each source or branch | `predict(nirs4all.model("model.n4a", row), X)` with the row of this model in `result.filter(fold_id="final")` |
 | `verbose`, `name`, `workspace_path`, `all_predictions` of `predict` | Remove them: `predict` prints nothing, writes nothing, and answers with one model |
 | `PredictResult(..., preprocessing_steps=[...])` | Remove it. `result.best["steps"]` lists the steps of a model |
 | `ExplainResult(shap_values=..., feature_names=...)`, `explanation.shap_values` | `nirs4all.explain` makes the object. Its numbers are `explanation.values` |

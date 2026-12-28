@@ -38,6 +38,11 @@ def core_model(source: Any, row: Any = None) -> NativePipeline | NativeMultimoda
             return core_model(source.export_model(row, Path(folder) / "model.n4a"))
     if isinstance(source, Experiment):
         source = source.path
+    if isinstance(source, bytes):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "model.n4a"
+            path.write_bytes(source)
+            return core_model(path, row)
     if isinstance(source, (str, Path)):
         if not Path(source).exists():
             raise FileNotFoundError(f"There is no model file `{source}`.")
@@ -45,11 +50,9 @@ def core_model(source: Any, row: Any = None) -> NativePipeline | NativeMultimoda
     if row is not None:
         if isinstance(row, str):
             row = {"run_id": row}
-        if isinstance(source, NativePipeline):
-            source = RunResult(source)
-        if isinstance(source, RunResult):
+        if isinstance(source, (NativePipeline, RunResult)):
             return source.model_of(row)
-        raise ValueError("Give a run, an experiment or a workspace with the row")
+        raise ValueError("Give a run, its .n4a file, an experiment or a workspace with the row")
     if isinstance(source, RunResult):
         return source.pipeline
     if isinstance(source, (NativePipeline, NativeMultimodal, FittedModel)):

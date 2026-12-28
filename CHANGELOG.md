@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.11.0] - Unreleased
 
 - `change_spectra` accepts datasets created with `nirs4all.dataset`.
+- `model(path, row)` and `model(data, row)` select the refitted pipeline of a result row from the path or bytes of a run’s `.n4a` file.
 - A row of workspace or experiment results selects its own refitted model. `robustness` accepts an experiment folder and `explain` accepts DataFrame sample IDs just as `predict` does.
 - `calibrate`, `robustness` and tuning read the same `X` and `y` mappings as `run`, including `independent_unit_ids`. DataFrames keep explicit integer labels when columns move.
 - Search data keep DataFrame band names. NumPy masks and missing pandas values now reach the model as missing cells.
