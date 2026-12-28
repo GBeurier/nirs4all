@@ -27,12 +27,21 @@ use dag_ml_core::{
 use sha2::{Digest, Sha256};
 use wasm_bindgen::prelude::*;
 
+#[path = "../../rust/nirs4all/src/capabilities.rs"]
+mod capabilities;
+
 // The shared contract also re-exports recipe types for the native crate's
 // public API; this projection consumes only its validators.
 #[allow(dead_code, unused_imports)]
 #[path = "../../rust/nirs4all/src/native_pipeline_contract.rs"]
 mod native_pipeline_contract;
 mod public_generation;
+
+#[wasm_bindgen]
+pub fn capability_manifest_json() -> String {
+    capabilities::capability_manifest().to_string()
+}
+
 #[path = "../../rust/nirs4all/src/run_states.rs"]
 mod run_states;
 #[cfg(target_arch = "wasm32")]

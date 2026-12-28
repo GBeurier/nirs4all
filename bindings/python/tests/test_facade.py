@@ -62,7 +62,6 @@ class FacadeImportSurfaceTests(unittest.TestCase):
             "predict_intervals",
             "classification_diagnostics",
             "regression_diagnostics",
-            "validation_diagnostics",
             "bind_training_runtimes",
             "command",
             "diagnostics",

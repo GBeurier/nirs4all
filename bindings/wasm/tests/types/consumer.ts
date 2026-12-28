@@ -34,7 +34,7 @@ void [common, model, serve];
 
 const definition: PipelineDefinition = await load_pipeline_definition({ name: 'typed-consumer', pipeline: ['n4m:preprocessing.scatter.snv'] }, { methods: { methodClass: () => class {} } });
 const classes: string[] = await portable_class_names(definition), peers: readonly Upstream[] = upstreams;
-const manifest: CapabilityManifest = capability_manifest(), profiles: ExecutionProfiles = manifest.execution_profiles;
+const manifest: CapabilityManifest = await capability_manifest(), profiles: ExecutionProfiles = manifest.execution_profiles;
 const io: Promise<{ formats: unknown; io: unknown }> = load_data_io_wasm();
 const predictors: Promise<readonly NativePredictorDescriptorV1[]> = inspect_methods_archive_v2_predictors(new Uint8Array());
 const payloads: Promise<PortableArchiveV2Payloads> = read_portable_archive_v2(new Uint8Array(), { entrypoint: 'predict-external' });

@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Generate host-embedded execution-profile data from compat/capabilities.toml.
-
-``compat/capabilities.toml`` is the single owner of the versioned execution
-profiles. This script validates the registry and emits the same JSON payload as
-embedded constants for each host whose users read it (Python, JavaScript/WASM,
-Rust), so no host needs the TOML file or a sibling checkout at runtime.
+"""Validate compat/capabilities.toml and generate the Rust registry shared by all bindings.
 
     python3.11 scripts/generate_capability_profiles.py            # rewrite
     python3.11 scripts/generate_capability_profiles.py --check    # drift gate
@@ -37,9 +32,6 @@ ROOT = Path(__file__).resolve().parents[1]
 TOML_PATH = ROOT / "compat/capabilities.toml"
 SOURCE_LABEL = "compat/capabilities.toml"
 
-CANONICAL_JSON = "tests/parity/expected/capability_profiles.json"
-PYTHON_TARGET = "bindings/python/src/nirs4all_core/_capability_profiles.py"
-WASM_TARGET = "bindings/wasm/src/capability-profiles.js"
 RUST_TARGET = "bindings/rust/nirs4all/src/capability_profiles_data.rs"
 WEB_TARGET = "web-app/src/engine/core-execution-profiles.generated.ts"
 
@@ -308,31 +300,6 @@ def _lines(text: str) -> list[str]:
     return text.splitlines(keepends=True)
 
 
-def render_python(text: str) -> str:
-    body = "".join(f"    {json.dumps(line)},\n" for line in _lines(text))
-    return (
-        f'"""{HEADER}"""\n\n'
-        "from __future__ import annotations\n\n"
-        "_EXECUTION_PROFILES_LINES: tuple[str, ...] = (\n"
-        f"{body})\n\n"
-        'EXECUTION_PROFILES_JSON: str = "".join(_EXECUTION_PROFILES_LINES)\n'
-    )
-
-
-def render_wasm(text: str) -> str:
-    return (
-        f"// {HEADER}\n\n"
-        "function deepFreeze(value) {\n"
-        "  if (value && typeof value === 'object' && !Object.isFrozen(value)) {\n"
-        "    Object.freeze(value);\n"
-        "    for (const child of Object.values(value)) deepFreeze(child);\n"
-        "  }\n"
-        "  return value;\n"
-        "}\n\n"
-        f"export const executionProfilesData = deepFreeze({text.rstrip()});\n"
-    )
-
-
 def render_rust(text: str) -> str:
     return (
         f"// {HEADER}\n\n"
@@ -362,9 +329,6 @@ def targets(
 ) -> dict[str, tuple[Path, str]]:
     text = canonical_text(payload)
     out = {
-        "canonical": (ROOT / CANONICAL_JSON, text),
-        "python": (ROOT / PYTHON_TARGET, render_python(text)),
-        "wasm": (ROOT / WASM_TARGET, render_wasm(text)),
         "rust": (ROOT / RUST_TARGET, render_rust(text)),
     }
     if web_root is not None:

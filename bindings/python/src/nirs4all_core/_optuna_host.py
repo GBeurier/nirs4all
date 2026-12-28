@@ -26,9 +26,8 @@ class OptunaStudy:
             "hyperband": optuna.pruners.HyperbandPruner,
         }
         self._optuna = optuna
-        self._options = options
-        self._parameters = {one["name"]: one for one in options["parameters"]}
-        self._phase = 0
+        self._structures = options["structures"]
+        self._parameters = options["parameters"]
         self._complete = False
         self._trials: dict[int, Any] = {}
         direction, pruner = options["direction"], pruners[options["pruner"]]()
@@ -36,7 +35,7 @@ class OptunaStudy:
         level = optuna.logging.get_verbosity()
         optuna.logging.set_verbosity(max(level, optuna.logging.WARNING))
         try:
-            self._study = optuna.create_study(study_name="nirs4all", direction=direction, sampler=self._sampler(options["sampler"], 0), pruner=pruner)
+            self._study = optuna.create_study(study_name="nirs4all", direction=direction, sampler=self._sampler(options["sampler"], options["seed"]), pruner=pruner)
         finally:
             optuna.logging.set_verbosity(level)
         # A complete grid stops the study, which here has no loop of its own.
@@ -50,58 +49,39 @@ class OptunaStudy:
     def _stop(self) -> None:
         self._complete = True
 
-    def _sampler(self, name: str, phase: int) -> Any:
-        """Another seed for each phase: with the same one, a phase repeats the first values of the one before."""
-        samplers, seed = self._optuna.samplers, self._options["seed"] + phase
+    def _sampler(self, name: str, seed: int | None) -> Any:
+        samplers = self._optuna.samplers
         if name == "grid":
             space = {name: range(len(one["labels"])) if one["labels"] else one["grid"] for name, one in self._parameters.items()}
-            structures = self._options["structures"]
-            space |= {STRUCTURE: range(len(structures))} if len(structures) > 1 else {}
+            if self._structures > 1:
+                space[STRUCTURE] = range(self._structures)
             return samplers.GridSampler(space, seed=seed)
         return {"tpe": samplers.TPESampler, "random": samplers.RandomSampler, "cmaes": samplers.CmaEsSampler}[name](seed=seed)
 
-    def ask(self, trial: int, phase: int | None) -> dict[str, Any] | None:
-        """The place of the structure and the values of its parameters, or None when the grid is complete."""
-        phases, at = self._options["phases"], max(phase or 0, self._phase)
-        if self._complete and at == self._phase:  # The trials that a complete grid leaves go to the next phase.
-            at += 1
-            if at >= len(phases):
-                return None
-        if at != self._phase:
-            self._phase, self._complete = at, False
-            self._study.sampler = self._sampler(phases[at], at)
+    def ask(self, trial: int, name: str | None = None, sampler: str | None = None, seed: int | None = None) -> Any:
+        """Open a trial or suggest a value in it. A stopped grid has no next trial."""
+        if name is not None:
+            return self._suggest(self._trials[trial], name)
+        if sampler is not None:
+            self._study.sampler = self._sampler(sampler, seed)
+            self._complete = False
+        if self._complete:
+            return None
         asked = self._trials[trial] = self._study.ask()
-        structures, structure = self._options["structures"], 0
-        if len(structures) > 1:
-            structure = asked.suggest_categorical(STRUCTURE, range(len(structures)))
-        found: dict[str, Any] = {}
-        for name in structures[structure]["parameters"]:
-            self._suggest(asked, name, structures[structure]["parameters"], found)
-        return {STRUCTURE: structure, "params": {name: value for name, value in found.items() if value is not None}}
+        return asked.suggest_categorical(STRUCTURE, range(self._structures)) if self._structures > 1 else 0
 
-    def _suggest(self, trial: Any, name: str, names: list[str], found: dict[str, Any]) -> Any:
-        """The value of one parameter, None when its condition is not met."""
-        if name in found or name not in names:
-            return found.get(name)
+    def _suggest(self, trial: Any, name: str) -> Any:
         parameter = self._parameters[name]
-        if parameter["condition"] is not None:
-            parent, labels = parameter["condition"]
-            chosen = self._suggest(trial, parent, names, found)
-            if chosen is None or self._parameters[parent]["labels"][chosen] not in labels:
-                found[name] = None
-                return None
         values = parameter["values"]
         if parameter["labels"]:
-            found[name] = trial.suggest_categorical(name, range(len(parameter["labels"])))
-        elif values["type"] == "sorted_tuple":
+            return trial.suggest_categorical(name, range(len(parameter["labels"])))
+        if values["type"] == "sorted_tuple":
             length = values["length"]
             if isinstance(length, list):
                 length = trial.suggest_int(f"{name}_length", int(length[1]), int(length[2]))
             values = {**values, "type": values["element_type"]}
-            found[name] = sorted(self._number(trial, f"{name}_{index}", values) for index in range(length))
-        else:
-            found[name] = self._number(trial, name, values)
-        return found[name]
+            return [self._number(trial, f"{name}_{index}", values) for index in range(length)]
+        return self._number(trial, name, values)
 
     @staticmethod
     def _number(trial: Any, name: str, values: Mapping[str, Any]) -> Any:

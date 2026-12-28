@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any, Literal
 
 
@@ -100,31 +100,6 @@ def classification_diagnostics(
     return _scores(task="classification", truth=_array(truth), predicted=_array(predicted),
                    prediction_kind=prediction_kind, class_labels=_array(class_labels),
                    multiclass=multiclass, decisions_only=decisions_only)
-
-
-def validation_diagnostics(
-    folds: Sequence[Mapping[str, Any]], *, task: str, metric: str
-) -> tuple[float | None, float | None]:
-    """Report a pooled diagnostic and a separate mean of complete fold scores.
-
-    Each fold supplies paired ``truth`` and ``predicted`` matrices, and may
-    supply ``score``, ``sample_ids``, ``probabilities`` and ``class_labels``.
-    The input is a single producer's validation data. Each fold appearance
-    contributes once to this report. Repeated validation for model selection
-    uses DAG-ML's scored population instead. A missing operand on any fold
-    makes the pooled diagnostic unavailable.
-
-    Folds may list different classes in ``class_labels``, for example when a
-    training fold misses a rare class. Columns are then matched by label. A
-    class that a fold model never saw has probability zero in that fold. In a
-    report on labels, a class seen only in validation counts as errors.
-
-    For ``task="regression"`` the pooled value is always the RMSE of all
-    target cells, whatever ``metric`` names the fold scores.
-    """
-    rows = [{key: _array(value) for key, value in fold.items()} for fold in folds]
-    scores = _scores(task=task, metric=metric, folds=rows)
-    return scores["pooled"], scores["mean"]
 
 
 def diagnostics(request: Mapping[str, Any]) -> dict[str, Any]:

@@ -57,6 +57,12 @@ mod tests {
         .unwrap();
         assert_eq!(regression["rmse"], 14.400170718815701);
         assert_eq!(regression["spearman_r"], 0.);
+        let folds = diagnostics(&json!({"task":"regression","metric":"mae","folds":[{
+            "truth":[[0,2],[4,6],[8,10],[12,14]],"predicted":[[1,4],[5,8],[9,12],[13,16]],
+            "score":0.5,"sample_ids":[0,1,2,3]}]}))
+        .unwrap();
+        assert_eq!(folds["pooled"], 2.5_f64.sqrt());
+        assert_eq!(folds["mean"], 0.5);
         let folds=diagnostics(&json!({"task":"multiclass_classification","metric":"roc_auc","folds":[
             {"truth":["a","b","b"],"probabilities":[[0.7,0.3],[0.2,0.8],[0.6,0.4]],"class_labels":["a","b"]},
             {"truth":["a","c","b"],"probabilities":[[0.1,0.9],[0.65,0.35],[0.75,0.25]],"class_labels":["c","a"]}]})).unwrap();

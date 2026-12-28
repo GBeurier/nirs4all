@@ -412,7 +412,7 @@ export interface ArchiveV2ReplayResult {
 }
 
 export const upstreams: readonly Upstream[];
-export function capability_manifest(): CapabilityManifest;
+export function capability_manifest(): Promise<CapabilityManifest>;
 export function load_methods_wasm(): Promise<unknown>;
 export function methods_wasm(): unknown;
 export function load_dag_ml_wasm(): Promise<unknown>;
