@@ -671,6 +671,140 @@ fn each_source_has_its_own_final_model() {
     }
 }
 
+#[test]
+fn choices_in_one_source_do_not_repeat_models_of_the_other() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let scale = json!({"class": SCALE});
+    let normalize = json!({"class": "n4m:preprocessing.scaling.normalize"});
+    let choice = json!({"_or_": [scale, normalize]});
+    let chain = json!({"_chain_": [scale, normalize]});
+    let snv = json!({"class": SNV});
+    let product = |options: Value| json!({"_cartesian_": [choice, {"_or_": options}]});
+    let params =
+        |values: Value| json!({"model": {"class": RIDGE, "params": {"alpha": {"_or_": values}}}});
+    let both = json!([choice, ridge()]);
+    let first = |steps: Value| json!({"swir": steps, "nir": [scale, ridge()]});
+    let data = no_labels(two());
+    // Two pairs of alternatives make four chains within a source. Across sources
+    // each choice belongs to its own source, including when both share the list.
+    for (steps, counts) in [
+        (first(both.clone()), [2, 1]),
+        (first(json!([product(json!([null, snv])), ridge()])), [4, 1]),
+        (first(json!([product(json!([snv, null])), ridge()])), [4, 1]),
+        (first(json!([chain, ridge()])), [2, 1]),
+        (first(json!([scale, params(json!([0.1, 1.0]))])), [2, 1]),
+        (
+            first(json!([scale, params(json!([0.1, 1.0, 10.0]))])),
+            [3, 1],
+        ),
+        (json!({"swir": both, "nir": both}), [2, 2]),
+        (both, [2, 2]),
+    ] {
+        let dsl = json!([{"y_processing": scale}, {"split": "shuffle_split", "n_splits": 2},
+            by_source(steps), {"merge": {"sources": "concat"}}]);
+        let record = fit(dsl, &data).unwrap();
+        let rows = crate::results(&record["results"], &json!({"name": "query"})).unwrap();
+        for (name, count) in ["swir", "nir"].into_iter().zip(counts) {
+            let own = rows.iter().filter(|row| row["branch_name"] == name);
+            let scores = own
+                .clone()
+                .filter(|row| row["partition"] == "val" && row["fold_id"] == "avg")
+                .map(|row| {
+                    (
+                        row["variant_id"].as_str().unwrap(),
+                        row["val_score"].as_f64().unwrap(),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>();
+            assert_eq!(scores.len(), count);
+            let (best, _) = scores
+                .into_iter()
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap();
+            let finals = own
+                .filter(|row| row["fold_id"] == "final")
+                .map(|row| row["variant_id"].as_str().unwrap())
+                .collect::<BTreeSet<_>>();
+            assert_eq!(finals, BTreeSet::from([best]));
+        }
+    }
+}
+
+#[test]
+fn two_ranked_variants_and_the_winner_of_each_source_are_refitted() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let steps = json!([{"_or_": [{"class": SCALE}, {"class": "n4m:preprocessing.scaling.normalize"}]},
+          {"model": {"class": RIDGE, "params": {"alpha": 0.001}}}]);
+    let dsl = json!([{"split": "shuffle_split", "n_splits": 2}, by_source(json!({"swir": steps, "nir": steps})), {"merge": {"sources": "concat"}}]);
+    let mut data = no_labels(two());
+    // The target follows the first source. The best two scores should both belong to it.
+    data["dataset"]["y"]["values"] = (0..12)
+        .map(|i| data["dataset"]["sources"][0]["array"]["values"][i][0].clone())
+        .collect();
+    let request = json!({"dataset": data, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl, "refit": {"top_k": 2}}});
+    let record = crate::pipeline_workflow::run(&request, "", &library(), "ranked").unwrap();
+    let rows = crate::results(&record["results"], &json!({"name": "query"})).unwrap();
+    let ranked = crate::read_run::read_run(&record, &json!({"name": "top"})).unwrap();
+    assert_eq!(ranked.len(), 4);
+    assert_eq!(ranked[0]["branch_name"], ranked[1]["branch_name"]);
+    let mut expected = BTreeSet::from(
+        [&ranked[0]["variant_id"], &ranked[1]["variant_id"]].map(|v| v.as_str().unwrap()),
+    );
+    for name in ["swir", "nir"] {
+        let best = ranked.iter().find(|r| r["branch_name"] == name).unwrap();
+        expected.insert(best["variant_id"].as_str().unwrap());
+    }
+    let finals = rows
+        .iter()
+        .filter(|r| r["fold_id"] == "final")
+        .map(|r| r["variant_id"].as_str().unwrap())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(finals, expected);
+}
+
+#[test]
+fn automatic_merges_keep_the_scores_of_both_sources() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let models = json!([{"class": SCALE}, ridge()]);
+    let branch = by_source(json!({"swir": models, "nir": models}));
+    let data = no_labels(two());
+    for merge in [json!("auto"), json!(true), json!({"branch": "auto"})] {
+        let dsl = json!([{"y_processing": {"class": SCALE}}, {"split": "shuffle_split", "n_splits": 2}, branch, {"merge": merge}]);
+        let record = fit(dsl, &data).unwrap();
+        let rows = crate::results(
+            &record["results"],
+            &json!({"name": "query", "arrays": true}),
+        )
+        .unwrap();
+        let names = rows
+            .iter()
+            .map(|r| r["branch_name"].as_str().unwrap())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(names, BTreeSet::from(["swir", "nir"]));
+        let validation = rows.iter().filter(|r| r["partition"] == "val");
+        for row in validation.clone() {
+            let count = row["y_pred"].as_array().unwrap().len();
+            assert!(count > 0 && row["val_score"].as_f64().unwrap().is_finite());
+            assert_eq!(count, row["y_true"].as_array().unwrap().len());
+        }
+        for fold in ["avg", "w_avg"] {
+            let sources = validation
+                .clone()
+                .filter(|r| r["fold_id"] == fold)
+                .map(|r| r["branch_name"].as_str().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(sources.len(), 2);
+            assert_eq!(sources.into_iter().collect::<BTreeSet<_>>(), names);
+        }
+    }
+}
+
 /// The blocks are the columns that each source has after its own steps.
 #[test]
 fn a_model_of_several_blocks_reads_one_for_each_source() {
@@ -878,4 +1012,44 @@ fn the_axis_notice_names_only_the_source_that_the_step_reads() {
     let notices = run["results"]["manifest"]["run"]["notices"].to_string();
     assert!(notices.contains("source `a` has no unit"), "{notices}");
     assert!(!notices.contains("source `a/z` has no unit"), "{notices}");
+}
+
+#[test]
+fn each_preprocessing_branch_of_several_sources_has_its_own_name_and_scores() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = no_labels(data());
+    let rows = (0..12).collect::<Vec<_>>();
+    data["dataset"]["sources"] = json!([
+        source(&data, "vis", 0..5, &rows),
+        source(&data, "nir", 1..6, &rows),
+        source(&data, "swir", 2..7, &rows)
+    ]);
+    let snv = json!({"class": SNV});
+    let smooth =
+        json!({"class": SAVGOL, "params": {"window_length": 5, "polyorder": 3, "mode": "interp"}});
+    let derivative = json!({"class": "n4m:preprocessing.derivatives.first_derivative"});
+    let split = json!({"split": "shuffle_split", "n_splits": 2, "random_state": 42});
+    let scale = json!({"class": SCALE});
+    let model = json!({"model": {"class": PLS, "params": {"n_components": 5}}});
+    let unnamed =
+        json!([scale, {"y_processing": scale}, split, {"branch": [[snv], [smooth]]}, model]);
+    let named = json!([scale, split, {"branch": {
+        "snv": [snv], "savgol": [smooth], "deriv": [derivative]}}, model]);
+    for (steps, count) in [(unnamed, 2), (named, 3)] {
+        let record = fit(steps, &data).unwrap();
+        let rows = crate::results(&record["results"], &json!({"name": "query"})).unwrap();
+        let mut branches = BTreeSet::new();
+        for row in &rows {
+            branches.insert(row["branch_name"].as_str().unwrap());
+            assert!(["val_score", "test_score"]
+                .iter()
+                .any(|key| row[key].as_f64().is_some_and(f64::is_finite)));
+        }
+        assert_eq!(branches.len(), count);
+        if count == 3 {
+            assert_eq!(branches, BTreeSet::from(["snv", "savgol", "deriv"]));
+        }
+    }
 }

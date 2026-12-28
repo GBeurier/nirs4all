@@ -356,6 +356,26 @@ fn generated_preprocessing_equals_one_run_for_each_choice() {
     }
 }
 
+#[test]
+fn choices_without_a_splitter_have_distinct_configuration_names() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let model = json!({"class": RIDGE, "params": {"scale_x": false}});
+    for step in [
+        json!({"model": model, "_zip_": {"center_y": [true, false], "alpha": [0.1, 5.0]}}),
+        json!({"model": model, "_grid_": {"alpha": [0.1, 5.0]}}),
+    ] {
+        let run = run(json!([step]), &no_labels(data())).unwrap();
+        let rows = crate::results(&run["results"], &json!({"name": "query"})).unwrap();
+        let names = rows
+            .iter()
+            .map(|r| r["config_name"].as_str().unwrap())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(names.len(), 2);
+    }
+}
+
 /// The data has 7 bands, so 8 and 11 components cannot be fitted.
 #[test]
 fn a_range_of_components_beyond_the_bands_gives_the_best_possible_model() {
@@ -1106,14 +1126,38 @@ fn a_tag_routes_rows_or_only_counts_them() {
     assert_eq!(predict(&tagged), predict(&filtered));
     assert_eq!(flagged(&tagged), flagged(&filtered));
 
+    let names = |record: &Value| {
+        let report = crate::results(&record["results"], &json!({"name": "report"})).unwrap();
+        report[0]["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|step| step["operator"].as_str().unwrap().contains(":filters."))
+            .map(|step| step["name"].as_str().unwrap().to_string())
+            .collect::<BTreeSet<_>>()
+    };
+    let filter =
+        json!({"class": "n4m:filters.y_outlier", "params": {"method": "iqr", "threshold": 1.5}});
+    let exclude = json!({"sample_filter": {"filters": [filter], "mode": "any"}});
+    let tagged = run(
+        json!([{"tag": {"y_outliers": filter}}, exclude, {"class": SCALE}, model]),
+        &data,
+    )
+    .unwrap();
+    let excluded = run(json!([exclude, {"class": SCALE}, model]), &data).unwrap();
+    assert_eq!(average(&tagged).1, average(&excluded).1);
+    assert!(names(&tagged).contains("y_outliers"));
+
     // A filter that reads y, and one that stores no state, can only count.
     let plain = run(json!([{"class": SCALE}, model]), &data).unwrap();
-    for filter in ["filters.y_outlier", "filters.x_outlier"] {
-        let filter = json!({"class": format!("n4m:{filter}")});
+    for name in ["y_outlier", "x_outlier"] {
+        let filter = json!({"class": format!("n4m:filters.{name}")});
         let counted = run(json!([{"tag": filter}, {"class": SCALE}, model]), &data).unwrap();
         assert_eq!(oof(&counted), oof(&plain));
         assert_eq!(predict(&counted), predict(&plain));
         assert_eq!(flagged(&counted).len(), 4);
+        assert_eq!(average(&counted).1, average(&plain).1);
+        assert_eq!(names(&counted), BTreeSet::from([name.to_string()]));
         let scale = json!([{"class": SCALE}]);
         run(by_filter(filter, scale.clone(), scale), &data).unwrap_err();
     }
@@ -1126,6 +1170,12 @@ fn a_tag_routes_rows_or_only_counts_them() {
         let counted = run(json!([{"tag": tags}, {"class": SCALE}, model]), &data).unwrap();
         assert_eq!(oof(&counted), oof(&plain));
         assert_eq!(predict(&counted), predict(&plain));
+        if tags.is_object() {
+            assert_eq!(
+                names(&counted),
+                BTreeSet::from(["far".into(), "odd".into()])
+            );
+        }
         let lineage = counted["training_outcome"]["lineage"].as_array().unwrap();
         let counts = lineage
             .iter()

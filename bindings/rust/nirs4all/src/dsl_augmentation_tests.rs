@@ -295,6 +295,123 @@ fn the_order_of_the_rows_changes_no_copy_and_no_score() {
     }
 }
 
+fn gaussian_copy() -> Value {
+    json!({"sample_augmentation": {
+        "transformers": [{"class": NOISE, "params": {"sigma": 0.01}}],
+        "selection": "all", "count": 1, "random_state": 42
+    }})
+}
+
+#[test]
+fn consecutive_copies_leave_one_score_for_the_original_rows() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let record = run(
+        json!([gaussian_copy(), gaussian_copy(), {"split": "kfold", "n_splits": 3, "shuffle": true},
+        {"model": {"class": PLS, "params": {"n_components": 3}}}]),
+        &no_labels(data()),
+    )
+    .unwrap();
+    let reports = record["training_outcome"]["score_set"]["reports"]
+        .as_array()
+        .unwrap();
+    let mut scores = reports
+        .iter()
+        .filter(|row| row["partition"] == "validation" && row["fold_id"] == "avg");
+    let score = scores.next().unwrap();
+    assert!(scores.next().is_none());
+    assert!(score["metrics"]["rmse"].as_f64().unwrap().is_finite());
+    // Each of the twelve original spectra is held out once. Neither copy is scored.
+    assert_eq!(score["row_count"], 12);
+}
+
+#[test]
+fn copies_keep_each_group_on_one_side_of_the_split() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = repetitions::scanned(2);
+    data["fold_ids"] = json!(vec![Value::Null; 24]);
+    let leaves = &data["dataset"]["metadata"]["leaf"];
+    data["dataset"]["groups"] = json!({"dtype": "<U3", "shape": [24], "values": leaves});
+    for exclude in [false, true] {
+        let mut steps = vec![];
+        if exclude {
+            steps.push(json!({"exclude": [{"class": "n4m:filters.y_outlier", "params": {"method": "iqr", "threshold": 1.0}}]}));
+        }
+        steps.extend([
+            gaussian_copy(),
+            json!({"split": "kfold", "shuffle": true, "n_splits": 3}),
+            ridge(),
+        ]);
+        let record = run_with(
+            json!(steps),
+            &data,
+            json!({"aggregate": {"column": "leaf"}}),
+        )
+        .unwrap();
+        assert!(average(&record).1.is_finite());
+        let rows = record["results"]["predictions"].as_array().unwrap();
+        for fold in ["fold0_agg", "fold1_agg", "fold2_agg"] {
+            let ids = |part: &str| {
+                let mut matches = rows
+                    .iter()
+                    .filter(|r| r["fold_id"] == fold && r["partition"] == part);
+                let row = matches.next().unwrap();
+                assert!(matches.next().is_none());
+                row["sample_ids"].as_array().unwrap()
+            };
+            let (train, val) = (ids("train"), ids("val"));
+            assert!(!val.is_empty() && val.iter().all(|id| !train.contains(id)));
+            assert_eq!(val.len(), 4);
+        }
+    }
+}
+
+#[test]
+fn a_filter_after_the_copies_scores_only_kept_originals_on_train() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = no_labels(data());
+    // In each 8-row training set the upper quartile is at most 31.75.
+    // With one IQR on each side only 100 and 101 are outside the fences.
+    let y = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 100, 101];
+    data["dataset"]["y"]["values"] = json!(y);
+    let exclude = json!({"exclude": [{"class": "n4m:filters.y_outlier", "params": {"method": "iqr", "threshold": 1.0}}]});
+    let split = json!({"split": "kfold", "n_splits": 3, "shuffle": true, "random_state": 42});
+    let model = json!({"model": {"class": PLS, "params": {"n_components": 3}}});
+    let record = run(json!([gaussian_copy(), exclude, split, model]), &data).unwrap();
+    let rows = record["results"]["predictions"].as_array().unwrap();
+    // Validation rows of sklearn KFold(3, shuffle=True, random_state=42).split(y).
+    let folds = [[0, 8, 9, 10], [1, 2, 5, 11], [3, 4, 6, 7]];
+    for (fold, held) in folds.into_iter().enumerate() {
+        for part in ["train", "val"] {
+            let row = rows
+                .iter()
+                .find(|r| r["fold_id"] == format!("fold{fold}") && r["partition"] == part)
+                .unwrap();
+            let expected = y
+                .into_iter()
+                .enumerate()
+                .filter(|(i, v)| {
+                    if part == "train" {
+                        !held.contains(i) && *v < 100
+                    } else {
+                        held.contains(i)
+                    }
+                })
+                .map(|(_, v)| v as f64)
+                .collect::<Vec<_>>();
+            let mut found = serde_json::from_value::<Vec<f64>>(row["y_true"].clone()).unwrap();
+            found.sort_by(f64::total_cmp);
+            assert_eq!(found, expected);
+            assert_eq!(row["y_pred"].as_array().unwrap().len(), expected.len());
+        }
+    }
+}
+
 /// Without the place of the augmenter or of the step in the seed, both comparisons hold.
 #[test]
 fn two_augmenters_or_two_steps_without_a_seed_make_different_copies() {
@@ -776,5 +893,100 @@ fn a_transformer_that_reads_the_target_makes_copies_that_balance() {
         let (steps, models) = made(&record);
         // Seven rows of a class and five of the other: two copies in the refit.
         assert_eq!((steps["refit"][0].len(), models["refit"]), (2, 14.0));
+    }
+}
+
+#[test]
+fn environmental_copies_leave_the_test_rows_intact() {
+    use crate::run_result::tests::{data, TEST};
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    let source = &mut data["dataset"]["sources"][0];
+    source["axis_units"] = json!({"wavelength": "nm"});
+    source["axis_coordinates"] = json!({"wavelength": [1100, 1300, 1450, 1550, 1800, 1940, 2100]});
+    let copy = |class: &str, params: Value| {
+        json!({"sample_augmentation": {
+        "transformers": [{"class": class, "params": params}], "count": 1}})
+    };
+    let temperature = "n4m:augmentation.environmental.temperature";
+    let moisture = "n4m:augmentation.environmental.moisture";
+    let size = "n4m:augmentation.scattering.particle_size";
+    let emsc = "n4m:augmentation.scattering.emsc_distort";
+    let warm = copy(
+        temperature,
+        json!({"use_temp_range": true, "temp_low": -5, "temp_high": 10, "seed": 42}),
+    );
+    for mut steps in [
+        vec![warm.clone()],
+        vec![copy(
+            moisture,
+            json!({"use_aw_range": true, "aw_low": -0.2, "aw_high": 0.2, "seed": 42}),
+        )],
+        vec![copy(
+            size,
+            json!({"use_size_range": true, "size_range_low_um": 20, "size_range_high_um": 100, "seed": 42}),
+        )],
+        vec![copy(emsc, json!({"polynomial_order": 2, "seed": 42}))],
+        vec![
+            copy(temperature, json!({"temperature_delta": 5.0, "seed": 42})),
+            copy(moisture, json!({"water_activity_delta": 0.1, "seed": 43})),
+            copy(size, json!({"mean_size_um": 40.0, "seed": 44})),
+        ],
+        vec![
+            warm,
+            copy(emsc, json!({"mult_low": 0.9, "mult_high": 1.1, "seed": 43})),
+            json!({"class": SNV}),
+        ],
+    ] {
+        steps.push(
+            json!({"split": "shuffle_split", "n_splits": 2, "test_size": 0.25, "random_state": 42}),
+        );
+        steps.push(json!({"model": {"class": PLS, "params": {"n_components": 5}}}));
+        let record = run(json!(steps), &data).unwrap();
+        let rows = record["results"]["predictions"].as_array().unwrap();
+        let row = rows
+            .iter()
+            .find(|r| r["partition"] == "test" && r["fold_id"] == "final")
+            .unwrap();
+        assert_eq!(row["sample_indices"], json!(TEST));
+        assert_eq!(row["sample_ids"], json!(["s2", "s5", "s11"]));
+        assert_eq!(
+            row["y_true"],
+            json!(TEST.map(|i| &data["dataset"]["y"]["values"][i]))
+        );
+        let predicted = row["y_pred"].as_array().unwrap();
+        assert_eq!(predicted.len(), TEST.len());
+        assert!(predicted.iter().all(|v| v.as_f64().unwrap().is_finite()));
+    }
+}
+
+#[test]
+fn copies_before_a_fold_file_keep_the_test_rows_in_both_folds_and_their_averages() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = no_labels(data());
+    for row in [10, 11] {
+        data["dataset"]["partitions"]["values"][row] = json!("test");
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("folds.json");
+    let folds = json!([{"train": [5, 6, 7, 8, 9], "val": [0, 1, 2, 3, 4]},
+                       {"train": [0, 1, 2, 3, 4], "val": [5, 6, 7, 8, 9]}]);
+    std::fs::write(&path, folds.to_string()).unwrap();
+    let pipeline = json!({"schema": "dag-ml.pipeline-dsl.v1", "refit": false,
+        "dsl": [gaussian_copy(), {"split": path}, ridge()]});
+    let record = run_with(Value::Null, &data, json!({"pipeline": pipeline})).unwrap();
+    assert!(average(&record).1.is_finite());
+    let rows = record["results"]["predictions"].as_array().unwrap();
+    for fold in ["fold0", "fold1", "avg", "w_avg"] {
+        let row = rows
+            .iter()
+            .find(|r| r["partition"] == "test" && r["fold_id"] == fold)
+            .unwrap();
+        assert!(row["test_score"].as_f64().unwrap().is_finite());
+        assert_eq!(row["sample_indices"], json!([10, 11]));
     }
 }

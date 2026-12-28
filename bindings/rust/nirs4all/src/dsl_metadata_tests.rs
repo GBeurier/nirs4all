@@ -560,6 +560,41 @@ fn one_model_for_each_group_is_the_model_of_the_rows_of_the_group() {
     }
 }
 
+#[test]
+fn group_models_keep_the_rows_of_their_site_without_a_merge() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = grouped();
+    data["fold_ids"] = json!(vec![Value::Null; residual::ROWS]);
+    let split =
+        json!({"split": "shuffle_split", "n_splits": 2, "random_state": 42, "test_size": 0.3});
+    let record = run(
+        json!([split, {"branch": {"by_metadata": "site", "steps": [ridge()]}}]),
+        &data,
+    )
+    .unwrap();
+    let rows = crate::results(
+        &record["results"],
+        &json!({"name": "query", "arrays": true}),
+    )
+    .unwrap();
+    let mut groups = BTreeSet::new();
+    for row in rows.iter().filter(|row| {
+        row["partition"] == "val" && row["fold_id"].as_str().unwrap().starts_with("fold")
+    }) {
+        if let Some(site) = row["branch_name"].as_str() {
+            groups.insert(site);
+            let samples = row["sample_indices"].as_array().unwrap();
+            assert!(!samples.is_empty());
+            for sample in samples {
+                assert_eq!(site, group(sample.as_u64().unwrap() as usize));
+            }
+        }
+    }
+    assert_eq!(groups, BTreeSet::from(["A 1", "B", "Lot é"]));
+}
+
 /// A step on the target comes before the branch, so it learns from the training rows of
 /// every group.
 #[test]
