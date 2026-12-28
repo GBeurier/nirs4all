@@ -431,7 +431,6 @@ export function load_archive_v2_native(): Promise<{
   n4m_host_controller_specs_json(manifest: string): string;
   n4m_terminal_procedure_refs_json(manifest: string): string;
   n4m_terminal_procedure_role_refs_json(manifest: string): string;
-  lower_staged_selection_recipe_json(recipe: string): string;
 }>;
 /** Host-authorized call options; the optional memory budget is the only bound on a call. */
 export interface NativePackageReadOptions {

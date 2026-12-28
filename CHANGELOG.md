@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+- Removed unused Rust helpers for staged selection, PLS, tuning, file conversion and archive updates, along with unused Python and WebAssembly calls. The recipe and archive formats are unchanged.
+
 - Octave keeps missing cells when adding or updating text metadata.
 - Saved experiments and workspaces keep every refitted pipeline. Selecting a result row returns its own model or tells you how to refit it. Robustness also opens experiment folders.
 - Direct scoring applies each learned cut to its named measurement, including reordered columns and a single target from a saved model.

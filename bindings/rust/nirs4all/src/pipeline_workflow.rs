@@ -52,7 +52,7 @@ use nirs4all_io_core::public_dataset::{unnamed_rows, NUMBERED};
 pub use pipeline_explain::explain;
 pub(crate) use pipeline_explain::explanation_summary;
 pub use pipeline_result::*;
-pub use pipeline_steps::{transform, transform_pipeline_matrix, STEP_ROWS_SCHEMA};
+pub use pipeline_steps::{transform, STEP_ROWS_SCHEMA};
 #[cfg(not(target_arch = "wasm32"))]
 pub use stack_recipe::export_stack_affine;
 pub use stack_recipe::{run_stack, StackKind, StackRecipe};
@@ -84,19 +84,6 @@ use crate::n4a_owner_portable::{
     UnscoredRetrain, CLASS_LABELS_METADATA, PREDICTION_NAMES_METADATA, TRANSFER_OF_METADATA,
 };
 use crate::{DatasetPackage, DatasetPackageMethodsProvider};
-
-/// Execute a ranked selection pipeline from its JSON recipe, using the
-/// registered host controller for the owner fits. DAG validates and schedules
-/// every stage against the recipe's calibration FoldSet.
-pub fn run_staged_selection_pipeline(
-    recipe: &str,
-    invoke: impl FnMut(
-        dag_ml_core::StagedSelectionTask<'_>,
-    ) -> dag_ml_core::Result<dag_ml_core::StagedSelectionResult>,
-) -> dag_ml_core::Result<dag_ml_core::StagedSelectionOutcome> {
-    let request = crate::methods_contracts::parse_staged_selection_request(recipe)?;
-    dag_ml_core::execute_staged_selection(&request, invoke)
-}
 
 /// Complete native producer output before container composition. DAG builds
 /// every scientific facet/link and retains the exact fitted-state payloads.
@@ -334,11 +321,9 @@ fn provider_training_request(
     crate::methods_contracts::validate_model_request(request, recipe)
 }
 
-/// Prepare the canonical single-source CV producer using IO's public record
-/// projection. This separate path never changes the legacy transport request.
-/// The returned package is the same package whose provider attests training.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn native_pipeline_export_training_request(
+/// A request for tests that edit the plan before execution.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn native_pipeline_export_training_request(
     dataset_record: &Value,
     source_id: &str,
     recipe: &NativePipelineRecipe,
@@ -785,17 +770,6 @@ fn rerun(
     with_options(&request, || run_record(&request, &source, library, run_id))
 }
 
-/// Execute an IO dataset and a catalog recipe, preserving the typed
-/// analytical entries, row identities, masks and native training results.
-pub fn run_pipeline_typed(
-    record: &Value,
-    source_id: &str,
-    library: &Path,
-    run_id: &str,
-) -> Result<NativePipelineRun, String> {
-    execute_native(record, source_id, library, run_id, None)
-}
-
 fn execute_native(
     record: &Value,
     source_id: &str,
@@ -1131,98 +1105,6 @@ fn read_rows(
 mod request_transition;
 
 #[cfg(test)]
-mod staged_selection_tests {
-    use dag_ml_core::{
-        ControllerId, HandleKind, HandleRef, StagedScore, StagedSelectionResult,
-        StagedSelectionTask,
-    };
-    use serde_json::json;
-
-    fn recipe() -> String {
-        json!({
-            "schema_version": 1,
-            "fold_set": {
-                "id": "staged-calibration",
-                "sample_ids": ["sample:a", "sample:b"],
-                "folds": [
-                    {"fold_id": "fold:0", "train_sample_ids": ["sample:b"], "validation_sample_ids": ["sample:a"]},
-                    {"fold_id": "fold:1", "train_sample_ids": ["sample:a"], "validation_sample_ids": ["sample:b"]}
-                ]
-            },
-            "bank": [
-                {"id": "r0", "group": "ridge", "params": {"alpha": 0.125}},
-                {"id": "r1", "group": "ridge", "params": {"alpha": 1}}
-            ],
-            "screens": [
-                {"id": "a", "candidates": ["r0", "r1"], "batch_size": 2, "top_k": 2, "per_group_top_k": 2, "policy": {}}
-            ],
-            "refit_top_k": 1, "refit_per_group_top_k": 1, "exact_batch_size": 2
-        })
-        .to_string()
-    }
-
-    #[test]
-    fn the_recipe_runs_through_the_dag_staged_coordinator() {
-        let mut refits = Vec::new();
-        let outcome = super::run_staged_selection_pipeline(&recipe(), |task| match task {
-            StagedSelectionTask::Plan {
-                fold_set_fingerprint,
-                ..
-            } => Ok(StagedSelectionResult::Ready {
-                fold_set_fingerprint: fold_set_fingerprint.into(),
-            }),
-            StagedSelectionTask::Screen {
-                fold_set_fingerprint,
-                candidates,
-                ..
-            }
-            | StagedSelectionTask::ExactScore {
-                fold_set_fingerprint,
-                candidates,
-            } => Ok(StagedSelectionResult::Scores {
-                fold_set_fingerprint: fold_set_fingerprint.into(),
-                scores: candidates
-                    .iter()
-                    .map(|candidate| StagedScore {
-                        candidate_id: candidate.id.clone(),
-                        loss: if candidate.id == "r1" { 0.5 } else { 1.0 },
-                    })
-                    .collect(),
-            }),
-            StagedSelectionTask::Refit {
-                fold_set_fingerprint,
-                candidate,
-            } => {
-                refits.push(candidate.id.clone());
-                Ok(StagedSelectionResult::Fitted {
-                    fold_set_fingerprint: fold_set_fingerprint.into(),
-                    candidate_id: candidate.id.clone(),
-                    model: HandleRef {
-                        handle: 1,
-                        kind: HandleKind::Model,
-                        owner_controller: ControllerId::new("controller:core.test").unwrap(),
-                    },
-                })
-            }
-        })
-        .unwrap();
-        assert_eq!(outcome.winner.candidate_id, "r1");
-        assert_eq!(refits, ["r1"]);
-    }
-
-    #[test]
-    fn dag_refuses_an_invalid_recipe_before_any_task() {
-        let mut recipe: serde_json::Value = serde_json::from_str(&recipe()).unwrap();
-        recipe["screens"][0]["candidates"] = json!(["r0", "unknown"]);
-        let error = super::run_staged_selection_pipeline(&recipe.to_string(), |_| {
-            panic!("no task may run for an invalid recipe")
-        })
-        .unwrap_err();
-        assert!(!error.to_string().is_empty());
-    }
-}
-
-#[cfg(test)]
 mod operand_tests {
     use super::*;
     use serde_json::json;
@@ -1483,12 +1365,9 @@ mod operand_tests {
         let mut model = FittedPipeline::open(&named, Path::new(&library), "names").unwrap();
         let replay = model.replay(rows, "names").unwrap();
         assert_eq!(json!(replay.outputs), answer["outputs"]);
-        let refusal = crate::n4a_owner_portable::io_package_provider::refuse_text_classes(
-            &replay.outputs[0].binding,
-        );
-        assert_eq!(
-            refusal.unwrap_err(),
-            "Conformal intervals need a regression model"
+        assert_ne!(
+            replay.outputs[0].binding.prediction_kind,
+            dag_ml_core::PredictionKind::RegressionPoint
         );
     }
 
@@ -1614,7 +1493,13 @@ mod operand_tests {
         let rows =
             crate::result_projection::project_training_predictions(&training, "d", "regression")
                 .unwrap();
-        assert!(!rows.is_empty());
+        let selected = rows
+            .iter()
+            .filter(|row| row["refit_context"] == "selected_output")
+            .collect::<Vec<_>>();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0]["fold_id"], "");
+        assert_eq!(selected[0]["y_true"], json!([]));
         for row in &rows {
             for (i, id) in row["sample_ids"].as_array().unwrap().iter().enumerate() {
                 let position = trained[row["sample_indices"][i].as_u64().unwrap() as usize];

@@ -9,8 +9,6 @@ use sha2::{Digest, Sha256};
 
 use dag_ml_core::{ArtifactBackend, DagMlError, ExecutionPlan, RefitArtifactRecord, Result};
 
-pub const METHODS_MULTIMODAL_SEMANTIC_PROFILE: &str =
-    "dagml_methods_multimodal_pipeline_raw_sha256";
 pub const METHODS_MULTIMODAL_SCHEMA: &str = "dagml.methods.multimodal.v1";
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

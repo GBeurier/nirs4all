@@ -7,8 +7,7 @@ use serde_json::{json, Value};
 pub(crate) use crate::conformal_rows::CALIBRATION_MEMBER;
 use crate::conformal_rows::{calibrate_container, ConformalRequest};
 pub use crate::conformal_rows::{
-    calibrate_predictions, conformal_request, ConformalOptions, ConformalRows,
-    PredictionCalibration,
+    calibrate_predictions, ConformalOptions, ConformalRows, PredictionCalibration,
 };
 use crate::n4a::N4aMemoryBudget;
 use crate::n4a_file::{
@@ -47,22 +46,6 @@ pub fn load_n4a_calibration(
 ) -> Result<PredictionCalibration, String> {
     let file = open_n4a_file(path, budget).map_err(|e| e.to_string())?;
     PredictionCalibration::of_file(&file)
-}
-
-/// [`conformal_request`] with a `.n4a`: `options` calibrate its model and write both to
-/// `destination`, and rows alone receive the calibration that `archive` holds.
-pub fn conformal_archive_request(
-    request: &str,
-    archive: &Path,
-    destination: Option<&Path>,
-    budget: N4aMemoryBudget,
-) -> Result<Value, String> {
-    on_archive(
-        serde_json::from_str(request).map_err(|e| e.to_string())?,
-        archive,
-        destination,
-        budget,
-    )
 }
 
 pub(crate) fn on_archive(

@@ -1,8 +1,5 @@
 use nirs4all::pipeline_workflow::{native_pipeline_training_request, run};
-use nirs4all::{
-    formats, load_spectrum_dataset_package, load_spectrum_methods_provider, DatasetPackage,
-    FormatsIoError,
-};
+use nirs4all::{formats, DatasetPackage};
 use nirs4all_io_crate::core::{
     materialize::{assemble_in_memory, InMemorySource, SourcePayload},
     spec::DatasetSpec,
@@ -11,7 +8,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::PathBuf;
 #[test]
-fn real_delimited_format_reaches_io_package_and_core_provider() {
+fn real_delimited_format_preserves_its_rows() {
     let directory = tempfile::tempdir().expect("temporary fixture directory");
     let path = directory.path().join("tiny_nirs.csv");
     fs::write(
@@ -28,29 +25,6 @@ fn real_delimited_format_reaches_io_package_and_core_provider() {
     let parsed = formats::open_path(&path).expect("Formats parses the fixture");
     assert_eq!(parsed.len(), 3);
     assert_eq!(parsed[0].provenance.format, "delimited-text");
-
-    let loaded = load_spectrum_dataset_package(&path).expect("Formats records assemble through IO");
-    assert_eq!(loaded.format, "delimited-text");
-    assert_eq!(loaded.record_count, 3);
-    assert!(!loaded.package.row_position_fallback.used);
-    assert_eq!(
-        loaded.package.identity.sample_id.as_deref(),
-        Some("sample_id")
-    );
-    let partition = loaded
-        .package
-        .partitions
-        .get("train")
-        .expect("train partition");
-    assert_eq!(partition.n_samples, 3);
-    assert_eq!(
-        partition.source_ids.as_slice(),
-        std::slice::from_ref(&loaded.source_id)
-    );
-
-    let provider = load_spectrum_methods_provider(&path).expect("IO package reaches Core provider");
-    assert_eq!(provider.source_id(), loaded.source_id);
-    assert_eq!(provider.relations().records.len(), 3);
 }
 
 #[test]
@@ -59,11 +33,8 @@ fn unsupported_format_refuses_without_fallback() {
     let path = directory.path().join("not-a-spectrum.bin");
     fs::write(&path, b"not a supported spectral format").expect("write refusal fixture");
 
-    let error = load_spectrum_dataset_package(&path).expect_err("unknown format must fail closed");
-    assert!(matches!(
-        error,
-        FormatsIoError::Format(formats::Error::UnsupportedFormat { .. })
-    ));
+    let error = formats::open_path(&path).expect_err("unknown format must fail closed");
+    assert!(matches!(error, formats::Error::UnsupportedFormat { .. }));
 }
 
 #[test]

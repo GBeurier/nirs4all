@@ -56,28 +56,11 @@ def pls_recipe():
 
 def saved_run(path, run_id, data=None):
     """The signed training rows of a recipe, for the native results reader."""
-    import hashlib
-
-    import dag_ml
-    from nirs4all_core import _native
+    from nirs4all_core import RunResult
 
     model = run_pipeline(data or fixture(), pls_recipe(), run_id=run_id)
     archive = model.export(path / "model.n4a")
-    record = model.to_dict()
-    outcome = record["training_outcome"]
-    bundle = outcome["execution_bundle"]
-    bundle["raw_artifact_payloads"] = {
-        item["artifact"]["id"]: record["states"][item["artifact"]["content_fingerprint"]]
-        for item in bundle["refit_artifacts"]
-    }
-    rows = json.loads(_native.project_training_predictions_json(json.dumps(outcome), "fixture", "regression"))
-    manifest = record["results"]["manifest"]
-    del manifest["run"], manifest["score_links"]
-    scores = outcome["score_set"]
-    manifest["score_set_hash"] = hashlib.sha256(json.dumps(scores, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    directory = path / "results"
-    directory.mkdir()
-    dag_ml.write_native_results_v2(directory, manifest, scores, rows)
+    directory = Path(RunResult(model).save(path / "experiment")["path"]) / "results"
     return directory, archive
 
 

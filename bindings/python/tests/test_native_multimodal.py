@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-from nirs4all_core import NativeMultimodal, _native, chart, native_workspace, run_multimodal, run_pipeline
+from nirs4all_core import NativeMultimodal, chart, native_workspace, run_multimodal, run_pipeline
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 from test_native_pipeline import fixture
@@ -157,12 +157,6 @@ class NativeMultimodalTest(unittest.TestCase):
         for part in (outcome, model["package"]):
             part["execution_bundle"]["raw_artifact_payloads"] = states
         text = json.dumps(outcome)
-        rows = json.loads(_native.project_training_predictions_json(text, "fixture", "regression"))
-        truth = dict(zip(data["origin_ids"], (row[0] for row in data["dataset"]["y"]["values"])))
-        measured = [truth[sample] for sample in rows[0]["sample_ids"]]
-        self.assertEqual(rows[0]["y_true_mask"], [value is not None for value in measured])
-        self.assertEqual(rows[0]["y_true"], [value or 0.0 for value in measured])
-
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             project = root / "project"
@@ -186,7 +180,12 @@ class NativeMultimodalTest(unittest.TestCase):
                 read_only=True, expected_revision=1,
             )["result"]
             self.assertEqual(view["blocks"], outcome["oof_averages"] + outcome.get("ensemble_averages", []))
-            mask = view["blocks"][0]["y_true"]["validity_masks"]
+            block = view["blocks"][0]
+            truth = dict(zip(data["origin_ids"], (row[0] for row in data["dataset"]["y"]["values"])))
+            measured = [truth[unit["id"]] for unit in block["predictions"]["unit_ids"]]
+            mask = block["y_true"]["validity_masks"]
+            self.assertEqual(mask, [[value is not None] for value in measured])
+            self.assertEqual(block["y_true"]["values"], [[value or 0.0] for value in measured])
             self.assertEqual(mask.count([False]), 3)
 
     def test_the_charts_show_the_measured_targets_only(self):

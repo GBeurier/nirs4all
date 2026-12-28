@@ -3,52 +3,6 @@ use dag_ml_core::facet_refusal::*;
 use dag_ml_core::ArtifactLoadMode;
 
 use std::collections::{BTreeMap, BTreeSet};
-/// Explicit optional native inspection. A configured actual MethodsRuntime is
-/// required; the existing inspector calls inspect_n4mm and never hydrates.
-pub fn inspect_facet_model_states_with_methods(
-    proof: &ValidatedOwnerArtifact,
-    runtime: &crate::methods::MethodsRuntime,
-) -> FacetResult<Vec<FacetModelStateInspection>> {
-    runtime
-        .ensure_process_binding()
-        .map_err(|source| FacetRefusal::RuntimeUnavailable {
-            source: Box::new(source),
-        })?;
-    let mut report = inspect_facet_model_states(proof)?;
-    let raw = raw_model_payloads(proof)?;
-    for (item, record) in report.iter_mut().zip(facet_model_records(proof)?) {
-        if record.artifact.kind != "n4m_model" {
-            item.verdict=FacetLinkVerdict::unverified("native facet inspector does not support this owner state family; bytes remain opaque");
-            continue;
-        }
-        let Some(bytes) = raw.get(&record.artifact.id) else {
-            item.verdict = FacetLinkVerdict::unverified(
-                "native state bytes are unresolved; metadata alone cannot establish state facts",
-            );
-            continue;
-        };
-        let descriptor = crate::methods::inspect_methods_native_predictor_descriptor_v1(
-            &record.artifact,
-            bytes,
-        )?;
-        if record
-            .artifact
-            .native_predictor_descriptor
-            .as_ref()
-            .is_some_and(|declared| declared != &descriptor)
-        {
-            return Err(mismatch(
-                "actual Methods state inspection mismatches supplied descriptor",
-            ));
-        }
-        item.native_descriptor = Some(descriptor);
-        item.verdict = FacetLinkVerdict::comparison(
-            true,
-            "native state facts reported by actual Methods inspect_n4mm through the configured immutable process library (no hydration)",
-        );
-    }
-    Ok(report)
-}
 
 /// Configure an actual owner runtime, preserving availability failures as a
 /// distinct typed refusal. This does not hydrate or inspect model state.
