@@ -329,7 +329,8 @@ impl ConformalOptions {
         let number = |row: usize, value: &Value| {
             if classes.is_empty() {
                 let refusal = || format!("truth of row {row} is not a number: {value}");
-                return value.as_f64().ok_or_else(refusal);
+                return nirs4all_io_core::training_record::measured_value(value)
+                    .ok_or_else(refusal);
             }
             let name = label(value)?;
             let found = classes.iter().position(|class| *class == name);

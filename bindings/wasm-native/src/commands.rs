@@ -109,6 +109,14 @@ fn execute(
         let chart = charts::chart_json(request, format)?;
         return Ok((String::from_utf8(chart).map_err(text)?, None));
     }
+    if command == "dataset-signal" {
+        let matrix = archive.ok_or("dataset-signal needs a matrix")?;
+        let info = serde_json::from_str(request).map_err(text)?;
+        return Ok((
+            dataset_read::dataset_signal(&info, &matrix)?.to_string(),
+            None,
+        ));
+    }
     let archive = archive.map(open).transpose().map_err(text)?;
     let mut input: Value = match request {
         "" => json!({}),
@@ -160,6 +168,7 @@ fn execute(
             let request = serde_json::from_value(input).map_err(text)?;
             procedure_charts::run_numerical_procedure(&request).map_err(text)?
         }
+        "dataset-view" => nirs4all_io_core::dataset_view::dataset_view(input)?,
         "dataset-read" => {
             let (mut answer, warnings) = dataset_read::read_dataset(input)?;
             answer["summary"] = dataset_read::summary(&answer["dataset"]);

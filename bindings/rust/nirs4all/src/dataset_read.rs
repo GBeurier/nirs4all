@@ -26,9 +26,16 @@ pub fn read_dataset(mut request: Value) -> Result<(Value, Vec<String>), String> 
             #[serde(default)]
             rows: serde_json::Map<String, Value>,
             matrices: Vec<Matrix>,
+            #[serde(default)]
+            editable: bool,
         }
         let arrays: Arrays = serde_json::from_value(request).map_err(wrong)?;
-        dataset_item(declared_rows(arrays.rows, arrays.matrices)?)?
+        let make = if arrays.editable {
+            nirs4all_io_core::dataset_item::editable_dataset
+        } else {
+            dataset_item
+        };
+        make(declared_rows(arrays.rows, arrays.matrices)?)?
     };
     let mut item = made.item;
     if let Some(given) = given.filter(|given| !given.is_null()) {
@@ -85,4 +92,25 @@ pub fn summary(record: &Value) -> Value {
         "targets": data["target_names"],
         "metadata": metadata.map(|(name, _)| name).collect::<Vec<_>>(),
     })
+}
+
+/// Run the detector of Methods with the training positions and axis of IO.
+pub fn dataset_signal(info: &Value, bytes: &[u8]) -> Result<Value, String> {
+    use crate::procedure_charts::{run_procedure, ProcedureChartSource};
+    use nirs4all_io_core::dataset_view::{signal_request, signal_result};
+    let mut request = signal_request(info);
+    let decode = |e: serde_json::Error| e.to_string();
+    let source = ProcedureChartSource {
+        sample_ids: serde_json::from_value(request["sample_ids"].take()).map_err(decode)?,
+        cols: serde_json::from_value(request["cols"].take()).map_err(decode)?,
+        axis: serde_json::from_value(request["axis"].take()).map_err(decode)?,
+        x: bytes
+            .chunks_exact(8)
+            .map(|v| f64::from_le_bytes(v.try_into().expect("binary64 width")))
+            .collect(),
+    };
+    let operation = serde_json::from_value(request["operation"].take()).map_err(decode)?;
+    let result = run_procedure(&source, &operation, "dataset:signal").map_err(|e| e.to_string())?;
+    let record: Value = serde_json::from_str(&result.record_json).map_err(decode)?;
+    signal_result(&record["procedure_results"][0]["outputs"])
 }

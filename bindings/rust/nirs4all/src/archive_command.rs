@@ -556,7 +556,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     if datasets::options(command).is_some() {
-        return datasets::execute(values);
+        return datasets::execute(command, values);
     }
     #[cfg(not(target_arch = "wasm32"))]
     if models::options(command).is_some() {

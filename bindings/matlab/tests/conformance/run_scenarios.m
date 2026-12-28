@@ -130,6 +130,13 @@ else
     steps = ['[' object('model', object('class', jsonencode(['n4m:' jsondecode(member(recipe, 'method_id'))]), 'params', member(recipe, 'params'))) ']'];
 end
 if isempty(strfind(steps, '"split"')), data.folds = folds; end %#ok<STREMP>
+if isfield(plan.recipe, 'dataset_view')
+    view = plan.recipe.dataset_view;
+    table = nirs4all.dataset(data.X, data.y, 'sampleIds', data.sampleIds);
+    data = nirs4all.declare(nirs4all.addMetadata(table, data.metadata), 'repetition', view.column);
+    selected = nirs4all.rows(data, view.column, view.value);
+    assert(isequal(selected.sample, view.samples));
+end
 result = nirs4all.run(steps, data, 'saveArtifacts', false, options{:});
 best = nirs4all.results(result, 'best');
 found = nirs4all.results(result, 'query', 'filters', struct('partition', 'val', 'variant_id', best.cv.variant_id, 'model_name', best.cv.model_name));

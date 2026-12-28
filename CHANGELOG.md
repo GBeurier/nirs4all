@@ -6,6 +6,8 @@ Python Core now uses recipes for Methods training, stacking, multimodal predicti
 - Explanations keep the names, groups and metadata of masked rows and compare contributions with the model's prediction.
 - Classification robustness scores use the rows with a measured label.
 - Searches check parameter names before fitting, including ml.js options and the steps of a scikit-learn Pipeline. Python estimators can take extra constructor arguments through `**kwargs`.
+Regression calibration accepts measured targets written as numeric text and names the first unreadable row.
+Datasets in Octave and JavaScript now support row selection, tags, copies, metadata edits and declarations before training.
 
 Train with a recipe in every language. Search trials now use the mean of the fold scores.
 Robustness reports include `sample_ids`, `point_predictions` and `intervals` for the reference and each scenario.

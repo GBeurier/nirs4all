@@ -94,3 +94,14 @@ test('a step names its method as a class, and a stack keeps its own', async () =
   assert.deepEqual(JSON.parse(await recipeText(stack)), stack);
   assert.deepEqual(JSON.parse(await recipeText([{ method_id: 'models.regularized.ridge', params: { alpha: 1 } }])), [{ class: 'n4m:models.regularized.ridge', params: { alpha: 1 } }]);
 });
+
+test('positions index the original blocks and edits keep their precision', { skip }, async () => {
+  const block = [[1 / 3, 1e17], [Math.PI, 1e-300]];
+  const data = await n4a.dataset(block, [1.2, 2.3], { metadata: { site: ['A', 'B'] } });
+  const marked = await n4a.setTag(data, 'checked', ['s1'], true);
+  const { position } = await n4a.rows(marked, { checked: true });
+  assert.deepEqual(position, [1]);
+  assert.deepEqual(await n4a.x(marked, { checked: true }), position.map((i) => block[i]));
+  assert.deepEqual(await n4a.xRows(marked, ['s1', 's0']), [block[1], block[0]]);
+  assert.deepEqual(marked.toJSON().dataset.sources[0].array.values, block);
+});

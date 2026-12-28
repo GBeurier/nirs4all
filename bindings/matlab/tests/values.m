@@ -53,6 +53,14 @@ folds = struct('fold_id', 'mine', 'train_sample_ids', {{'s0', 's1'}}, 'validatio
 found = jsondecode(data.beside.folds); assert(strcmp(found.fold_id, 'mine') && isequal(cellstr(found.validation_sample_ids), {'s2'}));
 refused(@() nirs4all.dataset(data.record, [1 2 3]), 'already holds');
 
+% Positions index the original Octave matrix, including a selection of one row.
+block = [1/3 1e17; pi 1e-300];
+marked = nirs4all.setTag(nirs4all.dataset(block), 'checked', {'s1'}, true);
+selected = nirs4all.rows(marked, 'checked', true);
+assert(isequal(selected.position, 2));
+assert(isequal(nirs4all.xRows(marked, {'s1', 's0'}), block(2:-1:1, :)));
+assert(isequal(nirs4all.x(marked, 'checked', true), block(selected.position, :)));
+
 % Core gives back every digit, and names in UTF-8.
 digits = [1 / 3, 1 + 2^-52, 2^-60, pi * 1e-300]; name = ['bl' char([195 169]) '"1"'];
 back = nirs4all.changeSpectra({nirs4all.dataset(digits, 1, 'sampleIds', {name})}, struct('kind', 'spectral_offset', 'severity', 0));
