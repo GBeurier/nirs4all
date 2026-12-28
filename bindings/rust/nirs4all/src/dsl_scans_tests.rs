@@ -329,7 +329,11 @@ fn a_stack_over_the_rows_of_scans_predicts_new_samples_as_the_run() {
     let kept = rows_of(&[0, 1], &["N0", "N1"], &[], how.clone());
     let kept_names = BTreeMap::from([("N0", 0), ("N1", 1)]);
     let expected = stacked(&train);
-    let again = super::super::retrain_pipeline(&run, &other, None, None, &library(), "scans-again");
+    let again = super::super::retrain_pipeline(
+        json!({"model": &run, "dataset": &other}),
+        &library(),
+        "scans-again",
+    );
     let bytes = serde_json::to_vec(&other).unwrap();
     let made = retrain_model(
         ModelSource::Archive(&archive),

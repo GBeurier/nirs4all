@@ -28,6 +28,7 @@ state = nirs4all.results(runs, 'validate'); assert(isempty(nirs4all.results(runs
 % Each final model predicts; its record and its archive predict the same.
 best = nirs4all.model(runs, rows{1}); second = nirs4all.model(runs, rows{2}); overall = nirs4all.model(runs);
 assert(overall.run.random_state.seed == wanted.seed && strcmp(overall.outcome.selected_variant_id, wanted.best_variant));
+predicts(runs, text('new'), wanted.predict.best);
 predicts(best, text('new'), wanted.predict.best); predicts(second, text('new'), wanted.predict.second);
 fold = nirs4all.results(runs, 'query', 'filters', struct('partition', 'val', 'fold_id', 'fold0')); told = '';
 try, nirs4all.model(runs, fold{1}); catch refusal, told = refusal.message; end

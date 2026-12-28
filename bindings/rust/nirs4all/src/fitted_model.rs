@@ -134,6 +134,49 @@ pub fn retrain_request(
     retrain_model(source, &rows, mode, seed, library, run_id)
 }
 
+/// The program and a page take the same fields for a model.
+pub(crate) fn model_fields(command: &str, input: &Value) -> Result<(), String> {
+    let allowed: &[&str] = match command {
+        "pipeline-model" => &["model", "row"],
+        "model-predict" => &["model", "dataset", "x", "sample_ids", "metadata"],
+        "pipeline-transform" => &["model", "dataset", "x", "sample_ids", "metadata", "step"],
+        "model-retrain" => &["model", "dataset", "mode", "new_model", "random_state"],
+        _ => return Ok(()),
+    };
+    let fields = input.as_object().ok_or("the input is not an object")?;
+    if let Some(name) = fields.keys().find(|name| !allowed.contains(&name.as_str())) {
+        return Err(format!("the input of {command} has no `{name}`"));
+    }
+    Ok(())
+}
+
+/// Predict with a file, a run or the models of a multimodal recipe.
+pub fn predict_request(
+    archive: Option<&OwnedN4a>,
+    mut input: Value,
+    library: &Path,
+    run_id: &str,
+) -> Result<Value, String> {
+    match (archive, input.get("model")) {
+        (Some(file), None) => {
+            predict_rows(file, &input, library, run_id).map_err(|e| e.to_string())
+        }
+        (None, Some(model)) => {
+            if model["schema"] == "nirs4all.native-multimodal.v1" {
+                #[cfg(not(target_arch = "wasm32"))]
+                return crate::multimodal_workflow::predict_multimodal(&input, library, run_id);
+                #[cfg(target_arch = "wasm32")]
+                return Err("a page does not run native-multimodal-predict".into());
+            }
+            if model.get("runs").is_some() {
+                input["model"] = crate::read_run::final_model(model, None)?;
+            }
+            crate::pipeline_workflow::predict_pipeline(&input, library, run_id)
+        }
+        _ => Err("give the model as an archive or in the request, and not both".into()),
+    }
+}
+
 /// Predict new rows with the model of an archive, as `pipeline-predict` does with the one of a
 /// run. `rows` has the record `dataset`, whose rows are all read without the name of a `partition`,
 /// or `x` with `sample_ids` and `metadata`.
@@ -146,6 +189,7 @@ pub fn predict_rows(
     let mut answer = answer_rows(container, rows, library, run_id)?;
     let count = rows["x"].as_array().map_or(0, Vec::len);
     RowIdentity::of_new_rows(rows, count).write_to(&mut answer);
+    crate::pipeline_workflow::prediction_columns(&mut answer);
     Ok(answer)
 }
 

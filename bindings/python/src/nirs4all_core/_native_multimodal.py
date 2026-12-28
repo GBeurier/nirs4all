@@ -51,7 +51,7 @@ class NativeMultimodal:
     ) -> dict[str, Any]:
         return _invoke(
             cli or self._cli,
-            "native-multimodal-predict",
+            "model-predict",
             {"model": self._record, "dataset": dataset(data).to_dict()},
             methods_library=_library(
                 methods_library_path or self._methods_library_path
@@ -74,15 +74,23 @@ class NativeMultimodal:
         data: Any,
         *,
         methods_library_path: str | Path | None = None,
+        mode: str = "full",
+        new_model: Any = None,
+        random_state: int | None = None,
         run_id: str | None = None,
         cli: str | Path | None = None,
     ) -> NativeMultimodal:
         cli = cli or self._cli
         library = _library(methods_library_path or self._methods_library_path)
+        request = {"model": self._record, "dataset": dataset(data).to_dict(), "mode": mode}
+        if new_model is not None:
+            request["new_model"] = new_model
+        if random_state is not None:
+            request["random_state"] = random_state
         record = _invoke(
             cli,
             "native-multimodal-retrain",
-            {"model": self._record, "dataset": dataset(data).to_dict()},
+            request,
             methods_library=library,
             run_id=run_id or "run:multimodal:" + uuid4().hex,
         )

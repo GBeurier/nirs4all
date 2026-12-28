@@ -404,10 +404,7 @@ fn a_calibration_has_one_score_for_each_sample() {
     let other = other.unwrap();
     assert_eq!(other["guarantee"], "active", "{}", other["warnings"]);
     let again = crate::pipeline_workflow::retrain_pipeline(
-        &named,
-        &new,
-        None,
-        None,
+        json!({"model": &named, "dataset": &new}),
         &library(),
         "other-name",
     );

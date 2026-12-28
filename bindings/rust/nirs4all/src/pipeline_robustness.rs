@@ -558,8 +558,11 @@ pub fn robustness_pipeline(
                 };
                 let rows = &changed[datasets.len() - 1];
                 let run = format!("{run_id}:refit:{at}");
-                let model =
-                    retrain_pipeline(model, rows, request.operands.as_ref(), None, library, &run)?;
+                let mut input = json!({"model": model, "dataset": rows});
+                if let Some(operands) = &request.operands {
+                    input["operands"] = operands.clone();
+                }
+                let model = retrain_pipeline(input, library, &run)?;
                 Some(Model::run(model, library, &run)?)
             }
             false => None,

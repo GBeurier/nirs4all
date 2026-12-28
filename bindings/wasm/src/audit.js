@@ -161,7 +161,7 @@ export async function changeSpectra(datasets, scenario, given) {
 }
 
 /** Keep a calibration or a report in a workspace, and read it again, in every language. */
-export const saveWorkspaceCalibratedResult = (workspace, calibration, given) => saveRecord(workspace, 'nirs4all.python.conformal-result.v1', calibration, given);
-export const loadWorkspaceCalibratedResult = (workspace, id) => loadRecord(workspace, 'nirs4all.python.conformal-result.v1', id);
-export const saveWorkspaceRobustnessReport = (workspace, report, given) => saveRecord(workspace, 'nirs4all.python.robustness-result.v1', report, given);
-export const loadWorkspaceRobustnessReport = (workspace, id) => loadRecord(workspace, 'nirs4all.python.robustness-result.v1', id);
+export const saveWorkspaceCalibratedResult = (workspace, calibration, given) => saveRecord(workspace, 'conformal', calibration, given);
+export const loadWorkspaceCalibratedResult = (workspace, id) => loadRecord(workspace, 'conformal', id);
+export const saveWorkspaceRobustnessReport = (workspace, report, given) => saveRecord(workspace, 'robustness', report, given);
+export const loadWorkspaceRobustnessReport = (workspace, id) => loadRecord(workspace, 'robustness', id);

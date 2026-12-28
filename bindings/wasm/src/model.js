@@ -20,7 +20,7 @@ export class Model {
   /** The warnings, the notices, the seeds and the searches of the run. */
   get run() { return this.#answer.results?.manifest.run; }
   /** The rows after the steps of a recipe without a model. */
-  get blocks() { return this.#answer.blocks; }
+  get blocks() { return this.kind === 'runs' ? this.#answer.runs.map((run) => run.blocks) : this.#answer.blocks; }
   /** The recipes whose operator failed in cross-validation, with places from 0. */
   get failed() { return this.#answer.failed; }
   get text() { return this.#text; }
@@ -50,14 +50,14 @@ export function nativeJSON(value) {
 }
 
 /** The model that a user gives: a result, a session, or the path or the bytes of a `.n4a` file. */
-export async function asModel(value) {
+export async function asModel(value, select = true) {
   if (value instanceof Session) {
     if (!value.model) throw new TypeError('This session has no model yet: call session.run(dataset)');
     value = value.model;
   }
   if (isPath(value) || value instanceof Uint8Array) value = await loadModel(value);
   if (!(value instanceof Model)) throw new TypeError('The model is the result of run, a session, or a .n4a file');
-  return value.kind === 'runs' ? model(value) : value;
+  return select && value.kind === 'runs' ? model(value) : value;
 }
 
 /** The members of a request that name a model, and its file when it is a model of one fit. */
@@ -82,7 +82,7 @@ export async function run(pipeline, data, given) {
   const recipes = !o.tuning && Array.isArray(pipeline) && pipeline.length && pipeline.every(isRecipe) ? pipeline : [pipeline];
   const datasets = Array.isArray(data) && data.length && !isNumeric(data[0]) ? data : [data];
   const texts = await Promise.all(recipes.map(recipeText));
-  const beside = { name: optional(o.name), random_state: optional(o.randomState), refit: o.refit === undefined ? undefined : exactJson(o.refit ?? false), selection: optional(o.selection),
+  const beside = { prediction_names: o.predictionNames && list(o.predictionNames), name: optional(o.name), random_state: optional(o.randomState), refit: o.refit === undefined ? undefined : exactJson(o.refit ?? false), selection: optional(o.selection),
     tuning: o.tuning && exactJson(tuning) };
   const workspace = saveArtifacts ? await fullPath(o.workspacePath ?? await getActiveWorkspace()) : undefined;
   const extra = {
@@ -92,7 +92,7 @@ export async function run(pipeline, data, given) {
   const items = await Promise.all(datasets.map(async (one) => ({ ...await members(one), ...extra })));
   const computing = { n_jobs: optional(nJobs), checkpoint: optional(await fullPath(checkpoint)), workspace: optional(workspace), results_path: optional(await fullPath(resultsPath)) };
   let request;
-  if (texts.length === 1 && items.length === 1) request = { ...items[0], pipeline: texts[0], prediction_names: o.predictionNames && list(o.predictionNames), ...beside, ...computing };
+  if (texts.length === 1 && items.length === 1) request = { ...items[0], pipeline: texts[0], ...beside, ...computing };
   else request = { datasets: `[${items.map(object)}]`, pipelines: `[${texts}]`, ...beside, ...computing };
   const { text } = await ask('pipeline-run', request, { flags: { source_id: o.sourceId }, follow });
   const made = new Model('datasets' in request ? 'runs' : 'run', { text });
@@ -131,34 +131,11 @@ const rowsOf = async (data, given) => {
   const { sampleIds } = options(given, ['sampleIds']);
   return newRows(sampleIds ? { X: data, sampleIds } : data);
 };
-const shaped = (values, count) => {
-  if (!Array.isArray(values) || !values.length || Array.isArray(values[0]) && values[0].length > 1) return values;
-  return values.length === count ? values.flat() : values;
-};
 
-// The rows of an answer: one value for each, or one list for each when the model has several targets.
-function prediction(answer) {
-  const block = answer.outputs[0].predictions[0], count = block.sample_ids.length, scores = answer.classification_probabilities?.[0];
-  return Object.assign(answer, {
-    y_pred: shaped(answer.labels ?? block.values, count), sample_ids: block.sample_ids, target_names: block.target_names,
-    y_proba: scores?.values, class_names: scores && answer.class_labels,
-  });
-}
-
-/** Predict new rows: a matrix with `sampleIds`, `{ X, sampleIds, metadata }`, or a dataset. The answer has
- * `y_pred`, `sample_ids` and, for a classifier, `y_proba` and `class_names`. */
+/** Predict new rows. `raw_values` holds the numbers and `y_pred` gives the class labels when available. */
 export async function predict(value, data, given) {
-  const { kind, model: text, archive } = await source(value);
-  if (kind === 'multimodal') {
-    const { sampleIds } = options(given, ['sampleIds']);
-    const answer = await call('native-multimodal-predict', { model: text, dataset: await datasetText(sampleIds ? { X: data, sampleIds } : data) });
-    const parts = answer.target_results.map(({ replay }) => prediction({ ...replay }));
-    return Object.assign(answer, { ...parts[0], outputs: undefined, target_names: answer.target_results.map(({ target_name: name }) => name),
-      y_pred: parts.length === 1 ? parts[0].y_pred : parts[0].sample_ids.map((_, row) => parts.map(({ y_pred }) => y_pred[row])) });
-  }
-  const rows = await rowsOf(data, given);
-  const answer = kind === 'fit' ? call('model-predict', rows, { archive }) : call('pipeline-predict', { model: text, ...rows });
-  return prediction(warned(await answer));
+  const { text: model, archive } = await asModel(value, false);
+  return warned(await call('model-predict', { model, ...await rowsOf(data, given) }, { archive }));
 }
 
 /** The rows after the fitted steps of a model, as each model of the recipe reads them. `step` names one of
@@ -173,16 +150,15 @@ export async function transform(value, data, step, given) {
  * `newModel`, a step of the recipe language. `randomState` is the seed of a full training. */
 export async function retrain(value, data, given) {
   const { mode = 'full', newModel, randomState } = options(given, ['mode', 'newModel', 'randomState']), { kind, model: text, archive } = await source(value);
-  const { record, beside: { operands } } = await asDataset(data);
+  const { record, beside: { operands, folds } } = await asDataset(data);
+  const request = { mode: optional(mode), model: text, dataset: record, operands, folds, new_model: newModel === undefined ? undefined : await recipeText(newModel), random_state: optional(randomState) };
   let made;
   if (kind === 'multimodal') {
-    if (mode !== 'full') throw new TypeError('A multimodal model has no transfer');
-    if (randomState !== undefined) throw new TypeError('A multimodal model takes no randomState');
-    made = new Model(kind, await ask('native-multimodal-retrain', { model: text, dataset: record }));
-  } else if (kind === 'run' && mode === 'full' && newModel === undefined) {
-    made = new Model(kind, await ask('pipeline-retrain', { model: text, dataset: record, operands, random_state: optional(randomState) }));
+    made = new Model(kind, await ask('native-multimodal-retrain', request));
+  } else if (kind === 'run' && mode === 'full') {
+    made = new Model(kind, await ask('pipeline-retrain', request));
   } else {
-    const answer = await ask('model-retrain', { mode: optional(mode), model: text, dataset: record, new_model: newModel && await recipeText(newModel), random_state: optional(randomState) }, { archive, makes: true });
+    const answer = await ask('model-retrain', request, { archive, makes: true });
     warned(JSON.parse(answer.text));
     made = new Model('fit', { archive: answer.made });
   }
@@ -215,10 +191,7 @@ export async function results(object_, what = 'top', given = {}) {
 }
 
 async function stored(space) {
-  const { workspace } = await import('./workspace.js');
-  const { runs } = await workspace(space, 'list', { readOnly: true });
-  const runId = runs.filter(({ profile }) => profile === 'nirs4all.experiment.v2').map(({ run_id: id }) => id);
-  return runId.length ? textOf(await workspace(space, 'query', { runId, readOnly: true })) : '[]';
+  return (await ask('workspace-results', undefined, { flags: { workspace: space.path } })).text;
 }
 
 // Several targets or classes give one list for each row, and a target that nobody knows is null.

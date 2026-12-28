@@ -59,16 +59,31 @@ pub fn n4m_host_controller_specs_json(manifest_json: &js_sys::JsString) -> Resul
     Ok(serde_json::to_string(&specs)?)
 }
 
-/// Read the owner's result members. Core adds no second Parquet reader.
+#[allow(dead_code, unused_imports)]
+#[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/results.rs"]
+mod results;
+
+/// Open an experiment from its files.
+#[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub fn read_native_results_json(
+    index: &[u8],
     manifest: &[u8],
     score_set: &[u8],
     predictions: Vec<u8>,
+    model: Option<Vec<u8>>,
 ) -> Result<String, JsError> {
-    let view = dag_ml_results::read_native_results_bytes(manifest, score_set, predictions, false)
-        .map_err(|error| JsError::new(&error.to_string()))?;
-    Ok(serde_json::to_string(&view)?)
+    let experiment = results::read_experiment(
+        std::path::Path::new(""),
+        index,
+        manifest,
+        score_set,
+        predictions,
+        model.as_deref(),
+    )
+    .map_err(|error| JsError::new(&error))?;
+    Ok(serde_json::to_string(&experiment.native)?)
 }
 
 /// Synchronous artifact hashing for native DAG controller callbacks.

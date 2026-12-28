@@ -35,9 +35,7 @@ pub(crate) mod native_methods_replay {
     ) -> dag_ml_core::artifact_facets::FacetResult<super::methods::MethodsRuntime> {
         super::facets::configure_facet_methods_runtime(path)
     }
-    pub(crate) fn configure_methods_runtime_for_source(_: &std::path::Path) -> Result<(), String> {
-        Ok(())
-    }
+    pub(crate) use super::methods::configure_methods_runtime_for_source;
 }
 #[path = "../../rust/nirs4all/src/methods/controllers/pls.rs"]
 mod pls;

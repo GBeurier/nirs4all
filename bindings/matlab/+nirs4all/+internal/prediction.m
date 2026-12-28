@@ -1,26 +1,17 @@
 function found = prediction(answer)
 %PREDICTION The predictions of an answer of Core.
-block = first(answer.outputs); block = first(block.predictions);
-found = struct('y_pred', [], 'sample_ids', {nirs4all.internal.cells(block.sample_ids).'}, 'target_names', {nirs4all.internal.cells(block.target_names)}, ...
-    'y_proba', [], 'class_names', []);
-found.y_pred = shaped(block.values, numel(found.sample_ids));
-if isfield(answer, 'labels') && ~isempty(answer.labels)
-    labels = answer.labels; if iscell(labels) && all(cellfun(@iscell, labels(:))), labels = cellfun(@(row) row(:).', labels(:), 'UniformOutput', false); labels = vertcat(labels{:}); end
-    found.y_pred = shaped(labels, numel(found.sample_ids));
+found = struct('sample_ids', {nirs4all.internal.cells(answer.sample_ids).'}, 'target_names', {nirs4all.internal.cells(answer.target_names)}, ...
+    'y_proba', [], 'class_names', [], 'native_json', answer.native_json, 'row_identity', nirs4all.internal.member(answer.native_json, 'row_identity'));
+rows = numel(found.sample_ids);
+values = answer.y_pred;
+if iscell(values) && all(cellfun(@iscell, values(:)))
+    values = cellfun(@(row) row(:).', values(:), 'UniformOutput', false); values = vertcat(values{:});
 end
-if isfield(answer, 'classification_probabilities') && ~isempty(answer.classification_probabilities)
-    scores = first(answer.classification_probabilities);
-    found.y_proba = shaped(scores.values, numel(found.sample_ids)); found.class_names = answer.class_labels;
-    if ~isnumeric(found.class_names), found.class_names = nirs4all.internal.cells(found.class_names); end
+found.y_pred = reshape(values, rows, []);
+found.raw_values = reshape(answer.raw_values, rows, []);
+if isfield(answer, 'class_names'), found.class_names = answer.class_names; end
+if isfield(answer, 'y_proba')
+    found.y_proba = answer.y_proba;
+    if numel(found.target_names) == 1, found.y_proba = reshape(found.y_proba, rows, []); end
 end
-if isfield(answer, 'native_json'), found.native_json = answer.native_json; found.row_identity = nirs4all.internal.member(answer.native_json, 'row_identity'); end
-end
-
-function item = first(items)
-if iscell(items), item = items{1}; else, item = items(1); end
-end
-
-% One row for each sample, also for one sample.
-function values = shaped(values, rows)
-values = reshape(values, rows, []);
 end

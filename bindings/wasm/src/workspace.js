@@ -55,7 +55,7 @@ export async function saveExperiment(run, destination, modelArchive) {
 }
 
 /** Open this folder. `results` reads its scores, and `model` is the path of its `.n4a` file. A page
- * gives the bytes of its files: `{ 'results/manifest.json': bytes, ... }`. */
+ * gives the bytes of experiment.json, the three files under results/ and model.n4a when the index names it. */
 export async function openExperiment(from) {
   if (typeof from !== 'string') {
     const { pageResults } = await import('./page.js');
@@ -69,16 +69,13 @@ export async function openExperiment(from) {
 /** Keep an answer of Core in a workspace, with the profile that every language reads. Gives the name of the record. */
 export async function saveRecord(space, profile, value, { name = '', id, metadata = {} } = {}) {
   needsNode('a workspace');
-  const [{ createHash, randomUUID }, { existsSync }] = await Promise.all([import('node:crypto'), import('node:fs')]);
-  const path = typeof space === 'string' ? space : space.path, recordId = id ?? `r-${randomUUID()}`;
-  if (!existsSync(`${path}/catalog.sqlite`)) await createWorkspace(path);
-  const payload = object({ name: JSON.stringify(name), metadata: exactJson(metadata, true), result: textOf(value) });
-  await workspace(path, 'append_record', { profile, recordId, payloadJson: payload, fingerprint: createHash('sha256').update(payload).digest('hex') });
-  return recordId;
+  const flags = { workspace: await fullPath(space.path ?? space), profile };
+  const input = { record_id: optional(id), name: JSON.stringify(name), metadata: exactJson(metadata, true), result: textOf(value) };
+  return (await call('workspace-save-result', input, { flags })).record_id;
 }
 
 export async function loadRecord(space, profile, recordId) {
-  const record = await workspace(space, 'read_record', { profile, recordId, readOnly: true });
-  if (!record) throw new Error(`The workspace has no record ${recordId} of ${profile}`);
-  return answered(exactJson(tokens(record.payload_json).result));
+  needsNode('a workspace');
+  const flags = { workspace: await fullPath(space.path ?? space), profile, record_id: recordId };
+  return call('workspace-load-result', undefined, { flags });
 }

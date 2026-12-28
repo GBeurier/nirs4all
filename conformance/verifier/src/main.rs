@@ -1317,7 +1317,28 @@ fn check_multimodal(observation: &Value, scenario: &Value, scenario_path: &Path,
     let models = observation["fit"]["target_models"].as_array().cloned().unwrap_or_default();
     let got: Vec<String> = models.iter().filter_map(|m| m["target_name"].as_str().map(str::to_owned)).collect();
     push(checks, "targets.declared_order", !names.is_empty() && got == names, format!("{got:?}"));
-    let replays = observation["replay"]["target_results"].as_array().cloned().unwrap_or_default();
+    let replay = &observation["replay"];
+    if expect["replay"]["joined_classes"] == true {
+        let classes: Vec<_> = (0..names.len()).map(|index| {
+            let (mut classes, count) = class_names(data, Some(index));
+            classes.truncate(count);
+            classes
+        }).collect();
+        let columns = &anchor["targets"];
+        let ids = &columns[&names[0]]["replay"]["sample_ids"];
+        let mut raw = Vec::new();
+        let mut labels = Vec::new();
+        for row in 0..strings(ids).len() {
+            let values: Vec<_> = names.iter().map(|name| &columns[name]["replay"]["values"][row]).collect();
+            labels.push(values.iter().zip(&classes).map(|(value, names)| &names[value.as_f64().unwrap() as usize]).collect::<Vec<_>>());
+            raw.push(values);
+        }
+        for (field, expected) in [("sample_ids", ids.clone()), ("target_names", json!(names)), ("class_names", json!(classes)),
+                                  ("raw_values", json!(raw)), ("y_pred", json!(labels))] {
+            push(checks, &format!("joined.{field}"), replay[field] == expected, format!("{}", replay[field]));
+        }
+    }
+    let replays = replay["target_results"].as_array().cloned().unwrap_or_default();
     for (index, name) in names.iter().enumerate() {
         let mut own = Checks::new();
         let empty = Value::Null;
@@ -1440,6 +1461,16 @@ fn check_columns(fit: &Value, spec: &Value, checks: &mut Checks) {
 /// Judge an executed run.
 fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks: &mut Checks) {
     let expect = &scenario["expect"];
+    if let Some(names) = expect.get("prediction_names") {
+        let runs = observation["fit"]["runs"].as_array().cloned().unwrap_or_default();
+        push(checks, "batch.count", json!(runs.len()) == scenario["recipe"]["datasets"], format!("{}", runs.len()));
+        for (index, run) in runs.iter().enumerate() {
+            let blocks = run["blocks"].as_array().into_iter().flatten();
+            let found: Vec<_> = blocks.map(|block| &block["prediction_names"]).collect();
+            push(checks, &format!("batch.{index}.names"), !found.is_empty() && found.iter().all(|given| *given == names), format!("{found:?}"));
+        }
+        return;
+    }
     // The only route whose data is a file of a user.
     if scenario["route"] == "dataset" {
         let file = relative(scenario_path, &scenario["data"]).unwrap_or_default();
@@ -1449,6 +1480,10 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
         return check_columns(&observation["fit"], &expect["columns"], checks);
     }
     let input = |value: &Value| relative(scenario_path, value).map(|p| read_json(&p)).unwrap_or(Value::Null);
+    if scenario["route"] == "workspace-record" {
+        push(checks, "workspace.result", observation["fit"] == input(&scenario["data"]), observation["fit"].to_string());
+        return;
+    }
     // A host with a declared difference has its own expected values.
     let difference = &scenario["hosts"][observation["host"].as_str().unwrap_or("")]["difference"];
     let own = &difference["anchor"];
@@ -1473,7 +1508,14 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
                 let host = observation["host"].as_str().unwrap_or("");
                 check_workspaces(outcome, &observation["replay"], host, &scenario["recipe"], &expect["workspace"], checks);
             }
-            if expect.get("retrain").is_some() {
+            if expect["retrain"]["same_folds"] == true {
+                let mut again = Checks::new();
+                check_outcome(training_outcome(&observation["retrain"]), &anchor, &data, &labels(&data, None), expect, &mut again);
+                for mut check in again {
+                    check["check"] = json!(format!("retrain.{}", check["check"].as_str().unwrap_or("")));
+                    checks.push(check);
+                }
+            } else if expect.get("retrain").is_some() {
                 check_retrain(&observation["fit"], &observation["retrain"], &data, &input(&scenario["retrain_data"]), &expect["retrain"], checks);
             }
         }

@@ -1,0 +1,17 @@
+schema: nirs4all.test-scenario.v0
+id: native.workspace.result_metadata
+title: "Metadata named result preserves the unsigned seed in the stored answer"
+families: [T10]
+origin:
+  kind: new
+  ref: "The seed is the largest unsigned 64-bit integer"
+route: workspace-record
+data: data/unsigned_seed.json
+operations: [workspace]
+recipe:
+  metadata: {result: note}
+expect:
+  outcome: run
+hosts:
+  browser:
+    pending: {refused: "A page has no folder", gap: "Saving the fixture needs a folder"}

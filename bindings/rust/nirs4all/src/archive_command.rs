@@ -931,42 +931,11 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
         let result = match command {
             "pipeline-retrain" | "native-multimodal-retrain" => {
-                if record.get("mode").or(record.get("new_model")).is_some() {
-                    return Err(format!(
-                        "{command} fits every step again; a transfer needs a .n4a file"
-                    )
-                    .into());
-                }
-                if record.as_object().is_none_or(|fields| {
-                    let beside = ["operands", "random_state"].iter();
-                    let beside = beside.filter(|name| fields.contains_key(**name));
-                    fields.len() != 2 + beside.filter(|_| command == "pipeline-retrain").count()
-                        || !fields.contains_key("model")
-                        || !fields.contains_key("dataset")
-                }) {
-                    return Err("native retrain requires exactly model and dataset".into());
-                }
-                let model = &record["model"];
-                let library = Path::new(required(values, "methods-library")?);
-                let run_id = text_option(values, "run-id")?;
-                if command == "pipeline-retrain" {
-                    crate::pipeline_workflow::retrain_pipeline(
-                        model,
-                        &record["dataset"],
-                        record.get("operands"),
-                        record.get("random_state"),
-                        library,
-                        run_id,
-                    )?
-                } else {
-                    crate::multimodal_workflow::validate_multimodal(model)?;
-                    crate::multimodal_workflow::run_multimodal(
-                        &json!({"dataset":record["dataset"], "pipeline":model["config"]["pipeline"],
-                            "source_policies":model["config"]["source_policies"]}),
-                        library,
-                        run_id,
-                    )?
-                }
+                crate::pipeline_workflow::retrain_pipeline(
+                    record,
+                    Path::new(required(values, "methods-library")?),
+                    text_option(values, "run-id")?,
+                )?
             }
             "native-multimodal-run" => crate::multimodal_workflow::run_multimodal(
                 &record,

@@ -41,7 +41,7 @@ function result = run(pipeline, dataset, varargin)
 %     found = nirs4all.predict(result, X(1:3, :)); found.y_pred
 o = nirs4all.internal.options(struct('name', '', 'randomState', [], 'refit', 'of the recipe', 'selection', [], 'tuning', [], 'nJobs', [], ...
     'checkpoint', '', 'saveArtifacts', true, 'workspacePath', '', 'saveCharts', true, 'resultsPath', '', ...
-    'testData', [], 'sourceId', '', 'predictionNames', {{}}, 'progress', []), varargin);
+    'testData', [], 'sourceId', '', 'predictionNames', [], 'progress', []), varargin);
 follow = struct(); if ~isempty(o.progress), follow.task = o.progress; end
 extra = struct('score_data', '', 'calibration_data', '');
 if isfield(o.tuning, 'progress_callback')
@@ -57,7 +57,10 @@ recipes = {pipeline}; if isempty(o.tuning) && areRecipes(pipeline), recipes = pi
 datasets = {dataset}; if iscell(dataset), datasets = dataset; end
 texts = cellfun(@nirs4all.internal.recipeText, recipes(:).', 'UniformOutput', false); refit = '';
 if isempty(o.refit), refit = 'false'; elseif ~isequal(o.refit, 'of the recipe'), refit = nirs4all.internal.toJSON(o.refit); end
-beside = {'name', jsonencode(char(o.name)), 'random_state', nirs4all.internal.optional(o.randomState), 'refit', refit, ...
+names = '';
+if iscell(o.predictionNames) || ~isempty(o.predictionNames), names = nirs4all.internal.list(o.predictionNames); end
+beside = {'prediction_names', names, ...
+    'name', jsonencode(char(o.name)), 'random_state', nirs4all.internal.optional(o.randomState), 'refit', refit, ...
     'selection', nirs4all.internal.optional(o.selection), 'tuning', nirs4all.internal.optional(o.tuning)};
 workspace = '';
 if o.saveArtifacts, workspace = o.workspacePath; if isempty(workspace), workspace = nirs4all.getActiveWorkspace(); end, end
@@ -70,7 +73,7 @@ computing = {'n_jobs', nirs4all.internal.optional(o.nJobs), 'checkpoint', nirs4a
     'results_path', nirs4all.internal.pathJSON(o.resultsPath)};
 single = isscalar(texts) && isscalar(items);
 if single
-    request = nirs4all.internal.object(items{1}{:}, 'pipeline', texts{1}, 'prediction_names', nirs4all.internal.optional(o.predictionNames, @nirs4all.internal.list), beside{:}, computing{:});
+    request = nirs4all.internal.object(items{1}{:}, 'pipeline', texts{1}, beside{:}, computing{:});
 else
     items = cellfun(@(item) nirs4all.internal.object(item{:}), items, 'UniformOutput', false);
     request = nirs4all.internal.object('datasets', ['[' strjoin(items, ',') ']'], 'pipelines', ['[' strjoin(texts, ',') ']'], beside{:}, computing{:});

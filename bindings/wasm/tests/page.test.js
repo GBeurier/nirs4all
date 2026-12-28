@@ -138,12 +138,15 @@ test('a page opens the files of an experiment', { skip: both }, async () => {
   n4a.useWasm(false);
   try {
     const run = await n4a.run(recipe, { X, y }, { saveArtifacts: false }), saved = await n4a.saveExperiment(run, join(folder, 'one'));
-    const files = Object.fromEntries(['results/manifest.json', 'results/score_set.json', 'results/predictions.parquet', 'model.n4a']
+    const files = Object.fromEntries(['experiment.json', 'results/manifest.json', 'results/score_set.json', 'results/predictions.parquet', 'model.n4a']
       .map((name) => [name, new Uint8Array(readFileSync(join(saved.path, name)))]));
     n4a.useWasm({ methods });
     const opened = await n4a.openExperiment(files);
     assert.deepEqual((await n4a.results(opened, 'best')).final.y_pred, (await n4a.results(run, 'best')).final.y_pred);
     near((await n4a.predict(opened.model, queries)).y_pred, (await n4a.predict(run, queries)).y_pred);
+    await assert.rejects(n4a.openExperiment({ ...files, 'model.n4a': undefined }), /missing model/);
+    files['model.n4a'][0] ^= 1;
+    await assert.rejects(n4a.openExperiment(files), /model archive hash mismatch/);
     await assert.rejects(n4a.openExperiment({}), /results\/manifest\.json/);
   } finally { n4a.useWasm({ methods }); await rm(folder, { recursive: true }); }
 });
