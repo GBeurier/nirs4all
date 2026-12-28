@@ -59,8 +59,8 @@ jobs:
         } >> "$GITHUB_ENV"
     - name: Run the shared scenarios
       run: PYTHON=python tests/conformance/run.sh "$RUNNER_TEMP/conformance"
-    - name: Compare the node pack with the Core pack
-      run: python -m pytest -q -rs tests/batteries/test_pack_copy.py
+    - name: Compare the node pack and the public names with Core
+      run: python -m pytest -q -rs tests/batteries/test_pack_copy.py tests/regression/test_public_names.py
     - uses: actions/upload-artifact@v7
       if: always()
       with:
