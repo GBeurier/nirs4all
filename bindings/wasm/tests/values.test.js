@@ -84,6 +84,7 @@ test('IO reads files, and has the rules on groups and partitions', { skip }, asy
   const folds = [{ fold_id: 'mine', train_sample_ids: ['s0', 's1'], validation_sample_ids: ['s2'] }];
   assert.deepEqual(JSON.parse((await n4a.dataset(X, y, { folds })).beside.folds), folds);
   await refused([await n4a.dataset(X, y), y], /already holds/);
+  assert.equal((await n4a.dataset({ X, y, folds })).record, (await n4a.dataset(X, y, { folds })).record);
 });
 
 test('Core gives back every digit, and names in UTF-8', { skip }, async () => {

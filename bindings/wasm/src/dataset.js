@@ -108,6 +108,8 @@ const NAMES = ['sample_ids', 'metadata', 'groups', 'repetition', 'independent_un
   'task_type', 'folds', 'aggregate', 'operands', 'target', 'name'];
 const HELD = ['sample_ids', 'metadata', 'groups', 'independent_unit_ids', 'partition', 'target', 'wavelengths', 'feature_names', 'target_names'];
 const BESIDE = ['folds', 'operands', 'aggregate', 'repetition', 'row_numbers'];
+// The arguments of `dataset` in one object.
+const inOneObject = (value) => Boolean(value) && !(value instanceof Dataset) && !isList(value) && value.X !== undefined;
 const isRecord = (value) => typeof value?.schema === 'string' && value.dataset !== undefined;
 
 // The text of a record: the record itself, its JSON text, or a dataset of nirs4all-io.
@@ -126,6 +128,7 @@ function files(X) {
 /** The rows of a run: spectra `X`, the target `y` and what else is known of the samples. Or the files that hold
  * them, which IO reads. IO has the rules on names, targets, groups, partitions and folds. */
 export async function dataset(X, y, options) {
+  if (arguments.length === 1 && inOneObject(X)) return asDataset(X);
   const o = check_options(options, NAMES), { folds, operands, aggregate, repetition } = o;
   const held = X instanceof Dataset ? undefined : recordText(X);
   if (X instanceof Dataset || held !== undefined) {
@@ -164,7 +167,7 @@ export async function asDataset(value) {
     if (!value.edit) return value;
     return readDataset({ rows: await query(value, 'dataset_declared') }, value.matrices, value.operands, value.view);
   }
-  if (value && !isList(value) && value.X !== undefined) {
+  if (inOneObject(value)) {
     const { X, y, ...rest } = value;
     return dataset(X, y, rest);
   }
