@@ -2,13 +2,13 @@
 D03 - PCA Geometry: Preprocessing Quality Analysis
 ===================================================
 
-PreprocPCAEvaluator analyzes how preprocessing affects the
+``compare_preprocessings`` shows how preprocessing affects the
 geometric structure of spectral data using PCA.
 
 This tutorial covers:
 
 * PCA geometry preservation metrics
-* PreprocPCAEvaluator usage
+* Comparing measurements from two instruments
 * Comparing preprocessing methods
 * Visualization of PCA spread
 
@@ -30,11 +30,12 @@ import argparse
 
 # Third-party imports
 import numpy as np
+import pandas as pd
 from n4m import roles
 from n4m.roles import FirstDerivative
 from sklearn.decomposition import PCA
 
-# NIRS4All imports
+from nirs4all import chart, compare_preprocessings
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D03 PCA Geometry Example')
@@ -55,48 +56,8 @@ Good preprocessing should:
   2. Preserve chemical information (geometry)
   3. Reduce unwanted variance (scatter, baseline)
 
-PreprocPCAEvaluator measures these effects using PCA:
-  - Variance explained by top components
-  - Spread in PCA space (sample separation)
-  - Eigenvalue spectrum analysis
+We will compare the same spectra with and without a baseline shift.
 """)
-
-# =============================================================================
-# Section 1: PreprocPCAEvaluator Basics
-# =============================================================================
-print("\n" + "-" * 60)
-print("Example 1: PreprocPCAEvaluator Basics")
-print("-" * 60)
-
-print("""
-PreprocPCAEvaluator compares preprocessing effects:
-
-    from nirs4all.visualization.analysis import PreprocPCAEvaluator
-
-    evaluator = PreprocPCAEvaluator(r_components=10, knn=10)
-
-    evaluator.fit(
-        raw_data={'instrument_a': X_raw},
-        pp_data={'snv': {'instrument_a': X_snv}}
-    )
-""")
-
-try:
-    from nirs4all.visualization.analysis import PreprocPCAEvaluator
-
-    evaluator = PreprocPCAEvaluator(r_components=10, knn=10)
-    print("PreprocPCAEvaluator created")
-
-except ImportError:
-    print("PreprocPCAEvaluator not available in this installation")
-    print("Demonstrating concepts manually...")
-
-# =============================================================================
-# Section 2: Manual PCA Analysis
-# =============================================================================
-print("\n" + "-" * 60)
-print("Example 2: Manual PCA Analysis")
-print("-" * 60)
 
 # Generate sample data
 np.random.seed(42)
@@ -111,7 +72,31 @@ X = np.random.uniform(0.7, 1.3, (n_samples, 1)) * X + np.random.uniform(0, 0.5, 
 
 print(f"Sample data: {X.shape}")
 
-# Compare preprocessing effects on PCA
+# Section 1: Compare the signals of two instruments
+raw = {"A": X, "B": X + 0.2}
+preprocessed = {
+    "SNV": {name: roles.SNV().fit_transform(rows) for name, rows in raw.items()},
+    "MSC": {name: roles.MSC().fit_transform(rows) for name, rows in raw.items()},
+    "detrend": {name: roles.Detrend().fit_transform(rows) for name, rows in raw.items()},
+}
+answer = compare_preprocessings(raw, preprocessed, components=10, neighbors=10)
+print("Structure kept in each dataset")
+print(pd.DataFrame(answer["measures"]))
+print("Distance between the instruments before and after each preprocessing")
+print(pd.DataFrame(answer["pairs"]))
+print("Mean fraction of the centroid distance removed, largest first")
+print(pd.DataFrame(answer["summary"]))
+print("With one pair there is no sample deviation. Distances depend on the scale of the spectra.")
+
+if args.plots or args.show:
+    for kind in ("preprocessing_planes", "preprocessing_measures", "dataset_distances"):
+        picture = chart(kind, answer)
+        if args.plots:
+            picture.save(f"{kind}.svg")
+        if args.show:
+            picture.figure()
+
+# Section 2: Inspect the components of instrument A alone
 preprocessings = {
     'raw': None,
     'snv': roles.SNV(),
@@ -275,63 +260,13 @@ print("""
 """)
 
 # =============================================================================
-# Section 8: Integration with Pipeline
-# =============================================================================
-print("\n" + "-" * 60)
-print("Example 8: Integration with Pipeline")
-print("-" * 60)
-
-print("""
-Use PCA analysis to select preprocessing:
-
-    raw_data = {'batch_a': X}
-    pp_data = {
-        'snv': {'batch_a': SNV().fit_transform(X)},
-        'msc': {'batch_a': MSC().fit_transform(X)},
-        'detrend': {'batch_a': Detrend().fit_transform(X)},
-    }
-
-    evaluator = PreprocPCAEvaluator(r_components=10, knn=10).fit(raw_data, pp_data)
-    scores = evaluator.df_.sort_values('trustworthiness', ascending=False)
-    best_preproc = scores.iloc[0]['preproc']
-
-    pipeline = [
-        best_preproc,
-        PLSRegression(n_components=10)
-    ]
-""")
-
-# =============================================================================
 # Summary
 # =============================================================================
-print("\n" + "=" * 60)
-print("Summary")
-print("=" * 60)
-
-# Find overall best
-best_overall = max(pca_results.items(),
-                   key=lambda x: x[1]['var_explained'] + x[1]['spread_pc1']/10)
-
-print(f"""
-What we learned:
-1. PCA reveals preprocessing effects on data structure
-2. Variance explained shows information concentration
-3. PCA spread indicates sample separation
-4. Eigenvalue spectrum reveals complexity
-
-Key metrics:
-- Variance in top PCs: higher = more concentrated info
-- PC spread: higher = better sample differentiation
-- Eigenvalue decay: faster = lower dimensionality
-
-Best preprocessing by combined metrics: {best_overall[0]}
-
-Usage:
-    evaluator = PreprocPCAEvaluator(r_components=10, knn=10)
-    evaluator.fit(raw_data, pp_data)
-    chart("preprocessing_planes", evaluator).save("planes.svg")
-
-Next: 05_advanced_features/D01_metadata_branching.py - Metadata-based partitioning
+print("""
+Use the common plane to see whether the instruments move closer together.
+Check how much of each dataset's structure remains in the measures table.
+A smaller distance can also come from a change of scale. Check the effect
+on prediction with validation samples before choosing a preprocessing.
 """)
 
 if args.show:

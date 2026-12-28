@@ -67,6 +67,9 @@ def test_fields_and_options() -> None:
     columns = nirs4all.pipeline_columns([nirs4all.operator("n4m:preprocessing.scatter.snv")], 5)
     assert set(columns) == set(API["pipeline_columns"]["fields"])
     assert set(nirs4all.operator("n4m:preprocessing.scatter.snv")) == set(API["operator"]["fields"])
+    raw = {"A": [[-1, 0], [1, 0], [0, -1], [0, 1]]}
+    answer = nirs4all.compare_preprocessings(raw, {"same": raw}, components=2, neighbors=1)
+    assert set(answer) == set(API["compare_preprocessings"]["fields"])
 
 
 def test_dataset_arguments() -> None:
@@ -158,8 +161,9 @@ def test_core_only_exports_product_functions() -> None:
 
 
 def test_binding_functions_have_one_implementation() -> None:
-    from nirs4all_core import _generator, _native_workspace, _results, _robustness, _workspace
+    from nirs4all_core import _charts, _generator, _native_workspace, _results, _robustness, _workspace
 
+    assert nirs4all.compare_preprocessings is _charts.compare_preprocessings
     assert nirs4all.get_keyword_registry is _generator.get_keyword_registry
     assert nirs4all.workspace is _native_workspace.workspace
     assert nirs4all.robustness_rows is _robustness.robustness_rows

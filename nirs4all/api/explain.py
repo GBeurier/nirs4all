@@ -231,6 +231,7 @@ def _draw(result: ExplainResult, x: np.ndarray | None, folder: Path, figures: Se
 
     drawing = ExplanationFigures(
         values=result.values,
+        mean_abs=result.mean_abs_shap,
         data=np.stack([x[:, group["feature_start"]:group["feature_end"]].mean(axis=1) for group in groups], axis=1),
         base_value=float(np.ravel(result.base_value)[0]),  # `waterfall` and `force` draw the first row
         names=result.feature_names,

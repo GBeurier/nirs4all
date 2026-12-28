@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 __version__ = "1.11.0"
 
 if TYPE_CHECKING:
+    from nirs4all_core._charts import compare_preprocessings
     from nirs4all_core._conformal import apply_calibration, calibrate_predictions
     from nirs4all_core._generator import expand_recipe, generate_variants, get_keyword_registry
     from nirs4all_core._metrics import diagnostics
@@ -98,6 +99,7 @@ __all__ = [
     "change_spectra",
     "chart",
     "command",
+    "compare_preprocessings",
     "conformal_metrics",
     "controller",
     "create_workspace",
@@ -161,6 +163,7 @@ _MODULES = {
     "bind_training_runtimes": "nirs4all_core._native_pipeline",
     "calibrate_predictions": "nirs4all_core._conformal",
     "command": "nirs4all_core._native_pipeline",
+    "compare_preprocessings": "nirs4all_core._charts",
     "create_workspace": "nirs4all_core._workspace",
     "diagnostics": "nirs4all_core._metrics",
     "expand_recipe": "nirs4all_core._generator",

@@ -91,23 +91,24 @@ chart("candlestick", result, scope="cv", partition="val")
 
 ## Compare preprocessings
 
-`PreprocPCAEvaluator` compares datasets before and after some preprocessings, without a target or a model.
+`compare_preprocessings` compares datasets before and after some preprocessings, without a target or a model.
 
 ```python
 from n4m import roles
-from nirs4all import chart
-from nirs4all.visualization.analysis import PreprocPCAEvaluator
+import pandas
+from nirs4all import chart, compare_preprocessings
 
 raw = {"instrument A": X_a, "instrument B": X_b}
 preprocessed = {
     "SNV": {name: roles.SNV().fit_transform(X) for name, X in raw.items()},
     "detrend": {name: roles.Detrend().fit_transform(X) for name, X in raw.items()},
 }
-evaluator = PreprocPCAEvaluator(r_components=10, knn=10).fit(raw, preprocessed)
+answer = compare_preprocessings(raw, preprocessed, components=10, neighbors=10)
 
-evaluator.df_                         # each dataset before and after
-evaluator.cross_dataset_df_           # the distances between the datasets
-chart("preprocessing_planes", evaluator)
+pandas.DataFrame(answer["measures"])  # each dataset before and after
+pandas.DataFrame(answer["pairs"])     # distances side by side
+pandas.DataFrame(answer["summary"])   # mean improvements, best first
+chart("preprocessing_planes", answer)
 ```
 
 | Chart | Shows |
@@ -116,9 +117,14 @@ chart("preprocessing_planes", evaluator)
 | `preprocessing_measures` | How much of the structure of a dataset each preprocessing keeps: 1 is all of it |
 | `dataset_distances` | The distance between two datasets, raw and after each preprocessing |
 
+Keep the samples of each dataset in the same order. Each dataset needs more than twice as many rows
+as `neighbors`. The ranking uses `centroid_improvement` by default. Pass `metric="spread_improvement"`
+to rank by spread. An improvement of 0.25 means the distance fell by a quarter. A zero raw distance
+has no ratio. The mean omits those pairs and the sample deviation needs at least two ratios.
+
 A distance is in the unit of the spectra. SNV gives values near 1 and a derivative gives small ones, so a
 derivative has small distances whatever it does. Compare preprocessings that give values of the same size.
-A distance is measured on the `r_components` common components: it does not count a difference outside them.
+A distance is measured on the `components` common components: it does not count a difference outside them.
 
 ## The diagram of a run
 

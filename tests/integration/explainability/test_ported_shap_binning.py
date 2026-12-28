@@ -107,3 +107,16 @@ def test_every_figure_is_written(explained: Any, tmp_path: Path) -> None:
     assert all(Path(result.visualizations[figure]).stat().st_size > 1000 for figure in figures)
     with pytest.raises(ValueError, match="bin_aggregation is 'median'. Use one of sum, mean, sum_abs, mean_abs"):
         nirs4all.explain(archive, x, method="linear", plots_visible=False, verbose=0, visualizations=["beeswarm"], bin_aggregation="median", output_dir=tmp_path)
+
+
+def test_spectral_bars_use_the_summary_of_core(explained: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import matplotlib.axes
+
+    archive, x, _, _ = explained
+    bars = []
+    draw = matplotlib.axes.Axes.bar
+    monkeypatch.setattr(matplotlib.axes.Axes, "bar", lambda self, x, height, *a, **k: (bars.append(height), draw(self, x, height, *a, **k))[1])
+    importance = np.arange(60.)
+    monkeypatch.setattr(nirs4all.ExplainResult, "mean_abs_shap", property(lambda self: importance))
+    nirs4all.explain(archive, x, method="linear", verbose=0, plots_visible=False, output_dir=tmp_path, visualizations=["spectral"], bin_size=10, bin_stride=10)
+    np.testing.assert_array_equal(bars[0], importance.reshape(6, 10).sum(axis=1))
