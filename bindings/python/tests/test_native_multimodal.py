@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-from nirs4all_core import NativeMultimodal, chart, native_workspace, run_multimodal, run_pipeline
+from nirs4all_core import NativeMultimodal, native_workspace, run_multimodal, run_pipeline
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 from test_native_pipeline import fixture
@@ -187,18 +187,6 @@ class NativeMultimodalTest(unittest.TestCase):
             self.assertEqual(mask, [[value is not None] for value in measured])
             self.assertEqual(block["y_true"]["values"], [[value or 0.0] for value in measured])
             self.assertEqual(mask.count([False]), 3)
-
-    def test_the_charts_show_the_measured_targets_only(self):
-        data, _, pipeline, *_ = ragged_fixture()
-        data["dataset"]["sources"].pop()
-        pipeline["steps"][-1]["fit_inputs"] = {"y": {"target": "protein"}}
-        model = run_pipeline(data, pipeline)
-        measured = [row[0] for row in data["dataset"]["y"]["values"] if row[0] is not None]
-        self.assertEqual(len(measured), 9)
-        panel, = chart("observed_predicted", result=model)["panels"]
-        train, validation = [series for series in panel["series"] if series["kind"] == "points"]
-        for points in (train, validation):
-            np.testing.assert_allclose(sorted(points["x"]), sorted(measured), rtol=1e-12)
 
     def test_ragged_missing_modality_partial_multiy_and_independent_cold_oracles(self):
         data, policies, pipeline, x, y, mask = ragged_fixture()

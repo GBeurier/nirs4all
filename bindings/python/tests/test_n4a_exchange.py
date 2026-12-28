@@ -118,17 +118,6 @@ class N4aExchangeTests(unittest.TestCase):
         self.assertEqual(stored["container_id"], "container:host.opaque.v1")
         self.assertEqual(stored["members"][0]["sha256"], _sha(self.files[0][1]))
 
-    def test_view_is_storage_only_and_unknown_owners_stay_opaque(self) -> None:
-        archive = self.written()
-        view = core.open_n4a_container(archive).view()
-        self.assertEqual(view["executability"], "not_evaluated")
-        self.assertEqual(view["readability"]["storage"], "verified")
-        self.assertEqual(view["readability"]["container_sha256"], _sha(archive))
-        self.assertEqual(view["readability"]["training_view"]["status"], "not_available")
-        semantics = view["readability"]["semantics"]
-        self.assertEqual(semantics["status"], "report_only")
-        self.assertTrue(all(item["content"] == "opaque" for item in semantics["artifacts"]))
-
     def test_the_native_model_inspector_still_refuses_a_host_container(self) -> None:
         with self.assertRaises(ValueError):
             core.inspect_n4a_bytes(self.written())

@@ -633,3 +633,162 @@ pub(super) fn read(root: &Path, id: &str, entry: &Value) -> Result<Value> {
     }
     Ok(value)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native_workspace::{create, execute, SCHEMA};
+
+    fn call(root: &Path, operation: &Value, options: Value) -> Result<Value> {
+        let mut request = options;
+        request["operation"] = operation.clone();
+        request["schema"] = json!(SCHEMA);
+        execute(root, &request.to_string(), None)
+    }
+
+    fn prediction() -> Result<Value> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tests/parity/fixtures/standalone_prediction.json");
+        let mut fixture: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        fixture["name"] = json!("append_prediction");
+        for key in ["profile", "reference"] {
+            fixture.as_object_mut().unwrap().remove(key);
+        }
+        Ok(fixture)
+    }
+
+    #[test]
+    fn points_without_calibration_have_no_intervals() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        create(root, "conformal", true)?;
+        let points = json!({"schema_version":1,"target_names":null,"sample_labels":null,
+                            "points":[[-2.0],[1.25]],"calibration":null});
+        call(
+            root,
+            &json!({"name":"append_prediction","prediction_id":"points","prediction":points}),
+            json!({}),
+        )?;
+        let stored = call(
+            root,
+            &json!({"name":"read_prediction","prediction_id":"points"}),
+            json!({"read_only":true}),
+        )?;
+        let result = &stored["result"];
+        assert_eq!(result["prediction"], points);
+        assert_eq!(result["intervals"], json!([]));
+        assert!(result["annotation"].is_null());
+        Ok(())
+    }
+
+    #[test]
+    fn a_radius_smaller_than_one_step_at_the_point_survives_storage() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        create(root, "conformal", true)?;
+        let mut request = prediction()?;
+        request.as_object_mut().unwrap().remove("annotation");
+        request["prediction_id"] = json!("tiny-radius");
+        let point = &mut request["prediction"];
+        point["target_names"] = json!(["zinc"]);
+        point["sample_labels"] = json!(["Thé vert n° 12"]);
+        point["points"] = json!([[1000.0]]);
+        point["calibration"]["source"]["fingerprint"] = json!(digest(b"[[0],[5e-14],[6e-14]]"));
+        point["calibration"]["quantiles"] = json!([{"coverage":0.5,"radii":[5e-14]}]);
+        // Both 1000 +/- 5e-14 round to 1000 in binary64.
+        request["bounds"] =
+            json!([{"coverage":0.5,"bounds":{"lower":[[1000.0]],"upper":[[1000.0]]}}]);
+        call(root, &request, json!({}))?;
+        let stored = call(
+            root,
+            &json!({"name":"read_prediction","prediction_id":"tiny-radius"}),
+            json!({"read_only":true}),
+        )?;
+        assert_eq!(stored["result"]["prediction"], request["prediction"]);
+        assert_eq!(stored["result"]["intervals"], request["bounds"]);
+        Ok(())
+    }
+
+    #[test]
+    fn prediction_retries_keep_the_revision_and_ignore_materialized_bounds() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        create(root, "conformal", true)?;
+        let mut request = prediction()?;
+        let list = || call(root, &json!({"name":"list"}), json!({"read_only":true}));
+        assert_eq!(
+            call(root, &request, json!({"expected_revision":0}))?["revision"],
+            1
+        );
+        let before = list()?;
+        assert_eq!(
+            call(root, &request, json!({"expected_revision":1}))?["revision"],
+            1
+        );
+        let mut plain = request.clone();
+        plain.as_object_mut().unwrap().remove("bounds");
+        assert_eq!(call(root, &plain, json!({}))?["revision"], 1);
+        let stale = call(root, &request, json!({"expected_revision":0})).unwrap_err();
+        assert!(stale.to_string().contains("revision_conflict"));
+        let mut changed = request.clone();
+        changed["annotation"] = json!({"profile":"fixture.v1","payload":{"dataset":"other"}});
+        assert!(call(root, &changed, json!({}))
+            .unwrap_err()
+            .to_string()
+            .contains("identity_conflict"));
+        request["prediction_id"] = json!("batch.2");
+        assert!(call(root, &request, json!({"read_only":true}))
+            .unwrap_err()
+            .to_string()
+            .contains("read_only"));
+        assert_eq!(list()?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn bulk_reads_follow_publication_order_and_verify_only_selected_objects() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        create(root, "conformal", true)?;
+        let read = |id: Option<&str>, revision: Option<u64>| {
+            let mut op = json!({"name":"read_predictions"});
+            if let Some(id) = id {
+                op["prediction_id"] = json!(id);
+            }
+            let mut options = json!({"read_only":true});
+            if let Some(n) = revision {
+                options["expected_revision"] = json!(n);
+            }
+            call(root, &op, options)
+        };
+        assert_eq!(read(None, None)?["result"], json!([]));
+        let mut request = prediction()?;
+        request["prediction_id"] = json!("z");
+        call(root, &request, json!({}))?;
+        request["prediction_id"] = json!("a");
+        let receipt = call(root, &request, json!({}))?;
+        let batch = read(None, Some(2))?;
+        assert_eq!(batch["revision"], 2);
+        let rows = batch["result"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for (row, id) in rows.iter().zip(["z", "a"]) {
+            assert_eq!(row["prediction_id"], id);
+            assert_eq!(read(Some(id), None)?["result"], json!([row]));
+        }
+        assert_eq!(read(Some("missing"), None)?["result"], json!([]));
+        assert!(read(None, Some(1))
+            .unwrap_err()
+            .to_string()
+            .contains("revision_conflict"));
+        let object = root
+            .join("objects")
+            .join(receipt["result"]["sha256"].as_str().unwrap());
+        std::fs::write(object, b"damaged")?;
+        assert_eq!(read(Some("z"), None)?["result"], json!([rows[0]]));
+        assert!(read(None, None)
+            .unwrap_err()
+            .to_string()
+            .contains("object_integrity"));
+        Ok(())
+    }
+}

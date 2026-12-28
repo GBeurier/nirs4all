@@ -763,3 +763,47 @@ impl<'a> Labelled<'a> {
         at.iter().map(cell).collect()
     }
 }
+
+#[test]
+fn validation_rows_can_calibrate_only_when_they_did_not_choose_the_model() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+    let library = Path::new(&library);
+    let data = crate::test_fixture::dense_training_record();
+    let split = json!({"id":"split:rows","refit_scope":"holdout_train",
+        "params":{"class":"n4m:splitters.kennard_stone","test_size":0.5}});
+    for (alphas, guarantee) in [
+        (json!([1.0]), "active"),
+        (json!([1.0, 10.0]), "invalidated"),
+    ] {
+        let model = json!({"class":"n4m:models.regularized.ridge","params":{"scale_x":false,"alpha":{"_or_":alphas}}});
+        let recipe = json!({"schema":"dag-ml.pipeline-dsl.v1",
+            "dsl":{"split_invocation":split,"pipeline":[{"model":model}]}});
+        let request = json!({"dataset":data,"pipeline":recipe});
+        let run = crate::pipeline_workflow::run(&request, "spectra", library, "train").unwrap();
+        let query =
+            json!({"name":"query","filters":{"partition":"val","fold_id":"avg"},"arrays":true});
+        let rows = crate::results_read::read_results(&run["results"], &query).unwrap();
+        let measured = rows[0]["sample_ids"].as_array().unwrap();
+        let mut held = data.clone();
+        for (i, id) in data["origin_ids"].as_array().unwrap().iter().enumerate() {
+            if measured.contains(id) {
+                held["dataset"]["partitions"]["values"][i] = json!("test");
+            }
+        }
+        let request = json!({"dataset":held,"model":run,"selector":{"partition":"test"},
+            "options":{"coverages":[0.8],"multi_target_policy":"marginal","small_sample_policy":"error"}});
+        let answer = calibrate(
+            &request.to_string(),
+            None,
+            None,
+            library,
+            "calibrate",
+            N4aMemoryBudget::default(),
+        )
+        .unwrap();
+        assert_eq!(answer["guarantee"], guarantee);
+    }
+}

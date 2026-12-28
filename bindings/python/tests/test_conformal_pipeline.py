@@ -102,23 +102,6 @@ def test_the_run_knows_the_samples_that_made_its_model(data):
         assert core.calibrate_pipeline(result, record("c", x[::3], y[::3]))["guarantee"] == "active"
 
 
-@pytest.mark.parametrize("alphas, guarantee", [([1.0], "active"), ([1.0, 10.0], "invalidated")])
-def test_validation_rows_that_chose_the_model_do_not_calibrate(data, alphas, guarantee):
-    whole = record("t", *data["train"])
-    # The models learn from 22 rows. The other 8 rows measure the model, and choose it when there are two.
-    split = {"id": "split:rows", "params": {"class": "n4m:splitters.kennard_stone"}, "refit_scope": "holdout_train"}
-    model = {"class": NATIVE["class"], "params": {"scale_x": False, "alpha": {"_or_": alphas}}}
-    recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": {"split_invocation": split, "pipeline": [{"model": model}]}}
-    result = core.run_pipeline(whole, recipe)
-    measured = core.RunResult(result).filter(partition="val", fold_id="avg")[0]["sample_ids"]
-    held = record("t", *data["train"])
-    held["dataset"]["partitions"]["values"] = ["test" if name in measured else "train" for name in held["origin_ids"]]
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        calibration = core.calibrate_pipeline(result, held, coverages=0.8, selector={"partition": "test"})
-    assert calibration["guarantee"] == guarantee
-
-
 def test_the_scans_that_a_dataset_declares_are_one_unit(data):
     known = record("t", *data["train"])
     x, y = data["calibration"]

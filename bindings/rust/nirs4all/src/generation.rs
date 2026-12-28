@@ -416,8 +416,12 @@ mod tests {
         assert_eq!(result, generate_variants_json(&random.to_string()).unwrap());
         let sampled: Vec<Value> = serde_json::from_str(&result).unwrap();
         assert_eq!(sampled.len(), 2);
+        assert_ne!(sampled[0]["variant_id"], sampled[1]["variant_id"]);
         assert!(sampled.iter().all(|variant| all.contains(variant)));
         random["count"] = 4.into();
-        assert!(generate_variants_json(&random.to_string()).is_err());
+        for seed in [17, 0] {
+            random["random_state"] = seed.into();
+            assert!(generate_variants_json(&random.to_string()).is_err());
+        }
     }
 }

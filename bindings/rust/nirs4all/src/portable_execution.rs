@@ -1211,6 +1211,99 @@ mod tests {
         assert!(plan(&json!({"schema_version":1,"definition":[],"dataset":{}})).is_err());
     }
     #[test]
+    fn portable_plan_keeps_scaling_controls_and_component_ranges() {
+        let mut recipes = std::collections::BTreeSet::new();
+        for with_std in [true, false] {
+            for scale in [true, false] {
+                let request = json!({"schema_version":1,"definition":{"pipeline":[
+                    {"class":"nirs4all.operators.transforms.SNV","params":{"with_std":with_std}},
+                    {"model":{"class":"sklearn.cross_decomposition.PLSRegression","params":{"n_components":2,"scale":scale}}}
+                ]}});
+                let result = plan(&request).unwrap();
+                assert_eq!(result["mode"], "training");
+                let recipe = &result["recipe"];
+                assert_eq!(recipe[0]["params"]["with_std"], with_std);
+                let model = &recipe[1]["params"];
+                assert_eq!(model["scale_x"], scale);
+                assert_eq!(model["scale_y"], scale);
+                assert_eq!(model["solver"], "simpls");
+                assert!(recipes.insert(recipe.to_string()));
+            }
+        }
+        let request = json!({"schema_version":1,"definition":{"pipeline":[
+            {"class":"n4m.SNV","params":{"with_std":false,"ddof":3}},
+            {"model":{"class":"sklearn.cross_decomposition.PLSRegression","params":{"n_components":5,"scale":false}},
+             "param":"n_components","_range_":[1,3,1]}
+        ]}});
+        let result = plan(&request).unwrap();
+        assert_eq!(result["nComponents"], json!([1, 2, 3]));
+        assert_eq!(result["recipe"][0]["params"]["ddof"], 3);
+        assert_eq!(result["recipe"][0]["params"]["with_std"], false);
+        for key in ["scale_x", "scale_y"] {
+            assert_eq!(result["recipe"][1]["params"][key], false);
+        }
+    }
+
+    #[test]
+    fn portable_run_evaluates_every_training_row_without_a_splitter() {
+        if !crate::methods::test_runtime::available() {
+            return;
+        }
+        let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+        let oracle: Value = serde_json::from_str(include_str!(
+            "../tests/parity/expected/portable_python_oracle.json"
+        ))
+        .unwrap();
+        let data = &oracle["dataset"];
+        let rows = data["rows"].as_u64().unwrap();
+        for (snv, params, components) in [
+            (
+                json!({"with_std":false,"ddof":3}),
+                json!({"n_components":2}),
+                json!([2]),
+            ),
+            (
+                json!({}),
+                json!({"n_components":5,"scale":false}),
+                json!([1, 2, 3]),
+            ),
+        ] {
+            let mut model = json!({"model":{"class":"sklearn.cross_decomposition.PLSRegression","params":params}});
+            if components.as_array().unwrap().len() > 1 {
+                model["param"] = json!("n_components");
+                model["_range_"] = json!([1, 3, 1]);
+            }
+            let mut request = json!({"schema_version":1,"definition":{"pipeline":[{"class":"n4m.SNV","params":snv},model]}});
+            let plan = plan(&request).unwrap();
+            request["dataset"] =
+                json!({"X":data["X"],"y":data["y"],"rows":rows,"cols":data["cols"]});
+            let answer = run(&request, Path::new(&library)).unwrap();
+            assert_eq!(plan["nComponents"], components);
+            assert_eq!(answer["preprocessing"], plan["preprocessing"]);
+            let variants = answer["variants"].as_array().unwrap();
+            assert_eq!(
+                variants
+                    .iter()
+                    .map(|v| v["n_components"].clone())
+                    .collect::<Vec<_>>(),
+                *components.as_array().unwrap()
+            );
+            assert_eq!(
+                answer["evaluation"],
+                json!({"scope":"training","independent_test":false})
+            );
+            assert_eq!(answer["targets"], data["y"]);
+            for key in ["trainIndices", "testIndices"] {
+                assert_eq!(answer["split"][key], json!((0..rows).collect::<Vec<_>>()));
+            }
+            assert!(variants.contains(&answer["selected"]));
+            assert!(answer["owner"]["decision"]
+                .as_object()
+                .is_some_and(|s| !s.is_empty()));
+        }
+    }
+
+    #[test]
     fn split_geometry_has_a_single_calibration_view() {
         for (alias, expected) in [
             ("n4m.KennardStone", "KennardStone"),

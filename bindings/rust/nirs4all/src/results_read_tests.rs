@@ -1140,14 +1140,22 @@ fn a_weighted_average_has_the_weight_of_each_fold() {
     let averages = rows(&results, json!({"partition": "val", "fold_id": "avg"}));
     assert_eq!(averages.len(), 2);
     for average in averages {
-        weights_of(&results, &average["variant_id"]);
+        weights_of(&results, json!({"variant_id":average["variant_id"]}));
     }
+
+    let ridge = json!({"model":{"class":"n4m:models.regularized.ridge","params":{"alpha":1.0,"scale_x":false}}});
+    let steps =
+        json!([{"branch":{"raw":[SCALE,ridge],"flat":["n4m:preprocessing.scatter.snv",ridge]}}]);
+    let results = run(steps, &data());
+    weights_of(&results["results"], json!({"branch_name":"raw"}));
 }
 
-/// The weights of the variant that the run chose, and those of the other one.
-fn weights_of(results: &Value, variant: &Value) {
+/// Each variant or branch has its own weights.
+fn weights_of(results: &Value, selection: Value) {
     let row = |partition: &str, fold: &str| {
-        let filters = json!({"variant_id": variant, "partition": partition, "fold_id": fold});
+        let mut filters = selection.clone();
+        filters["partition"] = json!(partition);
+        filters["fold_id"] = json!(fold);
         rows(results, filters).remove(0)
     };
     let folds = ["f0", "f1", "f2"];
@@ -1162,10 +1170,16 @@ fn weights_of(results: &Value, variant: &Value) {
         }
     }
     let average = row("test", "w_avg");
+    let weights = average["weights"].as_object().unwrap();
+    let sum = weights.values().map(|w| w.as_f64().unwrap()).sum::<f64>();
+    assert!((sum - 1.0).abs() < 1e-12);
     let single = folds.map(|fold| numbers(&row("test", fold)["y_pred"]));
     for (at, value) in numbers(&average["y_pred"]).iter().enumerate() {
         let own = single.iter().zip(inverse);
         let own = own.map(|(row, inverse)| row[at] * inverse / total);
+        assert!((value - own.sum::<f64>()).abs() < 1e-12);
+        let own = single.iter().zip(folds);
+        let own = own.map(|(row, fold)| row[at] * weights[fold].as_f64().unwrap());
         assert!((value - own.sum::<f64>()).abs() < 1e-12);
     }
     // One model holds each validation row out, so that average has no weights.

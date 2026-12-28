@@ -854,3 +854,129 @@ pub fn change_spectra(request: &str, library: &Path) -> Result<Value, String> {
 #[cfg(test)]
 #[path = "scoring_tests.rs"]
 mod scoring_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pipeline_uncertainty::calibrate;
+    use crate::test_fixture::dense_training_record;
+
+    #[test]
+    fn only_augmentation_operators_change_spectra() {
+        if !crate::methods::test_runtime::available() {
+            return;
+        }
+        let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+        let data = dense_training_record();
+        let apply = |scenario: Value| {
+            let request = json!({"datasets":[data],"scenario":scenario});
+            change_spectra(&request.to_string(), Path::new(&library))
+        };
+        let drift = json!({"class":"n4m:augmentation.drift.linear_drift",
+            "params":{"offset_min":0.2,"offset_max":0.2,"slope_min":0.0,"slope_max":0.0}});
+        let changed = apply(json!({"operator":drift})).unwrap();
+        let rows = |data: &Value| {
+            serde_json::from_value::<Vec<Vec<f64>>>(
+                data["dataset"]["sources"][0]["array"]["values"].clone(),
+            )
+            .unwrap()
+        };
+        let mut expected = rows(&data);
+        for value in expected.iter_mut().flatten() {
+            *value += 0.2;
+        }
+        let actual = rows(&changed["datasets"][0]);
+        assert_eq!(actual.len(), expected.len());
+        for (row, wanted) in actual.iter().zip(expected) {
+            assert_eq!(row.len(), wanted.len());
+            for (cell, value) in row.iter().zip(wanted) {
+                assert!((cell - value).abs() <= 1e-12 + 1e-7 * value.abs());
+            }
+        }
+        for (scenario, message) in [
+            (
+                json!({"operator":"n4m:preprocessing.scatter.snv"}),
+                "needs an augmentation operator",
+            ),
+            (
+                json!({"kind":"prediction_bias","severity":1.0}),
+                "unknown scenario kind prediction_bias; use spectral_noise",
+            ),
+        ] {
+            assert!(apply(scenario).unwrap_err().contains(message));
+        }
+    }
+
+    #[test]
+    fn a_file_keeps_the_calibration_of_the_selected_model() {
+        if !crate::methods::test_runtime::available() {
+            return;
+        }
+        let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+        let library = Path::new(&library);
+        let budget = N4aMemoryBudget::default();
+        let rows = |prefix: &str| {
+            let mut rows = dense_training_record();
+            let ids = (0..12).map(|i| format!("{prefix}s{i}")).collect::<Vec<_>>();
+            rows["origin_ids"] = json!(ids);
+            rows["dataset"]["sample_ids"] = json!(ids);
+            rows["dataset"]["sources"][0]["sample_ids"] = json!(ids);
+            rows
+        };
+        let tuned = json!({"schema":"dag-ml.pipeline-dsl.v1",
+            "dsl":[{"model":{"class":"n4m:models.pls.pls_regression"}}],
+            "tuning":{"n_trials":2,"sampler":"random","seed":91,"space":{"model.n_components":[1,2]}}});
+        let ridge = json!({"schema":"dag-ml.pipeline-dsl.v1",
+            "dsl":[{"model":{"class":"n4m:models.regularized.ridge","params":{"alpha":1.0,"scale_x":false}}}]});
+        let noise = json!({"kind":"spectral_noise","severity":0.01,"random_state":1});
+        let shift = json!({"kind":"spectral_shift","severity":1.0});
+        for (recipe, scenario) in [(tuned, noise), (ridge, shift)] {
+            let dir = tempfile::tempdir().unwrap();
+            let model = dir.path().join("model.n4a");
+            let calibrated = dir.path().join("calibrated.n4a");
+            let request = json!({"dataset":rows(""),"pipeline":recipe});
+            let run = crate::pipeline_workflow::run(&request, "spectra", library, "train").unwrap();
+            let archive = crate::n4a_owner_native::recipe_archive(&run, budget).unwrap();
+            std::fs::write(&model, archive.archive_bytes()).unwrap();
+            let request = json!({"dataset":rows("cal."),"options":{"coverages":[0.8],
+                "multi_target_policy":"marginal","small_sample_policy":"error"}});
+            calibrate(
+                &request.to_string(),
+                Some(&model),
+                Some(&calibrated),
+                library,
+                "calibrate",
+                budget,
+            )
+            .unwrap();
+            let query = rows("fresh.");
+            let request = json!({"dataset":query});
+            let prediction = calibrate(
+                &request.to_string(),
+                Some(&calibrated),
+                None,
+                library,
+                "predict",
+                budget,
+            )
+            .unwrap();
+            let request =
+                json!({"dataset":query,"mode":"clean_frozen","scenarios":[scenario]}).to_string();
+            let report =
+                |path: &Path| robustness(&request, Some(path), library, "report", budget).unwrap();
+            assert!(report(&model)["reference"].get("conformal").is_none());
+            let found = report(&calibrated);
+            let reference = &found["reference"];
+            assert_eq!(reference["sample_ids"], prediction["sample_ids"]);
+            assert_eq!(reference["point_predictions"], prediction["predictions"]);
+            assert_eq!(
+                reference["intervals"][0]["cells"],
+                prediction["results"][0]["cells"]
+            );
+            assert_eq!(
+                found["scenarios"][0]["conformal"]["guarantee"],
+                "invalidated"
+            );
+        }
+    }
+}
