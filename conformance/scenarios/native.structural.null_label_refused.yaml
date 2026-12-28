@@ -18,4 +18,3 @@ expect:
   outcome:
     refused:
       default: "Array scalar incompatible with dtype"
-      python: "y.values must contain numbers for dtype float64"

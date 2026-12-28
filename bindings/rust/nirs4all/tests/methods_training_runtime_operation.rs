@@ -4,8 +4,7 @@ use dag_ml_core::*;
 use nirs4all::methods::{
     build_native_predictor_facets, build_native_refit_facets,
     execute_loaded_methods_portable_refit_replay_v3, execute_loaded_methods_predictor_replay,
-    inspect_methods_role_pipeline_params, methods_estimator_host_controller_specs,
-    methods_pls_role_pipeline_contract, register_methods, validate_methods_training_controls,
+    methods_estimator_host_controller_specs, register_methods, validate_methods_training_controls,
     validate_selected_native_closure, FacetMemberSource, MethodsHpoController,
     MethodsNativeRegressionController, MethodsPlsController, MethodsPortablePredictorReplayInput,
     MethodsPortableRefitReplayInputV3, MethodsRuntime, NativePackageClosure,
@@ -1218,20 +1217,14 @@ fn controllers(
 
 fn use_native_pls_phase_profile(fixture: &mut Fixture, trials: Option<u32>) {
     use_portable_methods_pipeline(fixture);
-    let params = BTreeMap::from([
-        (
-            "native_profile".into(),
-            serde_json::json!(METHODS_PLS_ROLE_PROFILE),
-        ),
-        ("n_components".into(), serde_json::json!(1)),
-        ("scale".into(), serde_json::json!(true)),
-    ]);
-    let contract = methods_pls_role_pipeline_contract(&params).unwrap();
+    let source = TrainingRequest::from_json(include_str!(
+        "fixtures/methods/artifact_facets/native_role/source_training_request.json"
+    ))
+    .unwrap();
     let model = fixture.request.graph.nodes.first_mut().unwrap();
-    model.operator = Some(contract["operator"].clone());
-    model.params = params;
-    let manifest: ControllerManifest =
-        serde_json::from_value(contract["manifest"].clone()).unwrap();
+    model.operator = source.graph.nodes[0].operator.clone();
+    model.params = source.graph.nodes[0].params.clone();
+    let manifest = source.controller_manifests[0].clone();
     fixture.request.controller_manifests = vec![manifest.clone()];
     if let Some(trials) = trials {
         let mut old = self::fixture(true, false);
@@ -1355,12 +1348,13 @@ fn native_pls_fixed_phase_controls_validate_without_hpo_selection_influence() {
     without_hpo.validate().unwrap();
     assert_eq!(outcome.parameter_patches, fixture.request.parameter_patches);
     let artifact = &outcome.execution_bundle.refit_artifacts[0].artifact;
-    let inspected = inspect_methods_role_pipeline_params(
-        &outcome.execution_bundle.raw_artifact_payloads[&artifact.id],
-        &methods_runtime(),
-    )
-    .unwrap();
-    assert_eq!(inspected["model_params"]["scale"], serde_json::json!(true));
+    let saved: serde_json::Value =
+        serde_json::from_slice(&outcome.execution_bundle.raw_artifact_payloads[&artifact.id])
+            .unwrap();
+    assert_eq!(
+        saved["steps"][0]["params"]["scale_x"],
+        serde_json::json!(true)
+    );
     TrainingOutcome::from_json(&serde_json::to_string(&outcome).unwrap()).unwrap();
     let mut tampered = outcome;
     tampered
@@ -1522,13 +1516,12 @@ fn native_fold_hpo_uses_distinct_outer_winners_and_independent_refit_raw() {
     }
     assert_eq!(outcome.execution_bundle.refit_artifacts.len(), 1);
     let artifact = &outcome.execution_bundle.refit_artifacts[0];
-    let inspected = inspect_methods_role_pipeline_params(
+    let saved: serde_json::Value = serde_json::from_slice(
         &outcome.execution_bundle.raw_artifact_payloads[&artifact.artifact.id],
-        &methods_runtime(),
     )
     .unwrap();
     assert_eq!(
-        inspected["model_params"]["scale"],
+        saved["steps"][0]["params"]["scale_x"],
         state.refit_scope.winner_params["scale"]
     );
     TrainingOutcome::from_json(&serde_json::to_string(&outcome).unwrap()).unwrap();
@@ -1627,13 +1620,12 @@ fn native_fold_hpo_refit_override_changes_raw_recipe_without_changing_inner_sele
         state.refit_scope.params_fingerprint,
         artifact.params_fingerprint
     );
-    let inspected = inspect_methods_role_pipeline_params(
+    let saved: serde_json::Value = serde_json::from_slice(
         &overridden.execution_bundle.raw_artifact_payloads[&artifact.artifact.id],
-        &methods_runtime(),
     )
     .unwrap();
     assert_eq!(
-        inspected["model_params"]["scale"],
+        saved["steps"][0]["params"]["scale_x"],
         serde_json::json!(!winner)
     );
     overridden.validate().unwrap();
@@ -4011,15 +4003,12 @@ mod xl03_native_refit_families {
                 Some("dagml.methods.native.regression")
             );
             assert_eq!(record.artifact.plugin_version.as_deref(), Some("1.0.0"));
-            let inspected = inspect_methods_role_pipeline_params(raw, &methods_runtime()).unwrap();
-            assert_eq!(
-                inspected["steps"][0]["methodId"],
-                "models.pls.pls_regression"
-            );
-            assert_eq!(
-                inspected["model_params"],
-                serde_json::json!({"n_components":1,"scale":true})
-            );
+            let saved: serde_json::Value = serde_json::from_slice(raw).unwrap();
+            let step = &saved["steps"][0];
+            assert_eq!(step["methodId"], "models.pls.pls_regression");
+            assert_eq!(step["params"]["n_components"], 1);
+            assert_eq!(step["params"]["scale_x"], true);
+            assert_eq!(step["params"]["scale_y"], true);
         } else {
             assert!(raw.starts_with(b"N4ME"));
             assert_eq!(record.artifact.abi_major, Some(2));

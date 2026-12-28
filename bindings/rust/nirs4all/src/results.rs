@@ -30,6 +30,17 @@ pub struct ExperimentResults {
 }
 
 impl ExperimentResults {
+    fn new(path: &Path, index: Value, native: NativeResultsView) -> Self {
+        Self {
+            run_id: index["run_id"].as_str().unwrap().into(),
+            winner_variant_id: index["winner_variant_id"].as_str().unwrap().into(),
+            model_archive: (!index["model_archive"].is_null()).then(|| path.join("model.n4a")),
+            path: path.to_owned(),
+            index,
+            native,
+        }
+    }
+
     /// A workspace has already verified the members and selected the revision.
     pub fn from_workspace(path: PathBuf, run_id: String, view: &Value) -> Result<Self, String> {
         let native = crate::results_read::results_view(view)?;
@@ -37,14 +48,7 @@ impl ExperimentResults {
         let index = serde_json::json!({"schema":SCHEMA,"run_id":run_id,
             "winner_variant_id":winner_variant_id,"model_archive":null});
         checked(&native, &run_id, &winner_variant_id)?;
-        Ok(Self {
-            path,
-            index,
-            run_id,
-            winner_variant_id,
-            native,
-            model_archive: None,
-        })
+        Ok(Self::new(&path, index, native))
     }
 
     pub fn summary(&self) -> Value {
@@ -205,12 +209,6 @@ pub(crate) fn regular_file(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn sha256(path: &Path) -> Result<String, String> {
-    regular_file(path)?;
-    let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
-}
-
 fn required<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
     value[key]
         .as_str()
@@ -220,14 +218,19 @@ fn required<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
 /// Whether the scores of an experiment hold those of its model. A run with `top_k` also has
 /// the scores of its other final models.
 fn holds_scores(all: &Value, model: &Value) -> bool {
-    let reports = |scores: &Value| scores["reports"].as_array().cloned().unwrap_or_default();
-    let all_reports = reports(all);
-    let mut rest = all.clone();
-    rest["reports"] = model["reports"].clone();
-    rest == *model
-        && reports(model)
-            .iter()
-            .all(|report| all_reports.contains(report))
+    let (Some(a), Some(b)) = (all.as_object(), model.as_object()) else {
+        return false;
+    };
+    let Some(reports) = all["reports"].as_array() else {
+        return false;
+    };
+    a.len() == b.len()
+        && b.iter().all(|(key, value)| match key.as_str() {
+            "reports" => value
+                .as_array()
+                .is_some_and(|model| model.iter().all(|r| reports.contains(r))),
+            _ => a.get(key) == Some(value),
+        })
 }
 
 /// Reopen a Python/Core-created experiment and revalidate its native triple.
@@ -267,6 +270,17 @@ pub(crate) fn read_experiment(
 ) -> Result<ExperimentResults, String> {
     let index: Value = serde_json::from_slice(index)
         .map_err(|error| format!("invalid experiment index: {error}"))?;
+    read_indexed(path, index, manifest, scores, predictions, archive)
+}
+
+pub(crate) fn read_indexed(
+    path: &Path,
+    index: Value,
+    manifest: &[u8],
+    scores: &[u8],
+    predictions: Vec<u8>,
+    archive: Option<&[u8]>,
+) -> Result<ExperimentResults, String> {
     let schema = required(&index, "schema")?;
     if schema != SCHEMA {
         return Err(format!("unsupported experiment schema: {schema}"));
@@ -300,74 +314,85 @@ pub(crate) fn read_experiment(
     if index.get("model_archive").is_none() {
         return Err("missing experiment model_archive".into());
     }
-    let model_archive = if index["model_archive"].is_null() {
+    if index["model_archive"].is_null() {
         if archive.is_some() {
             return Err(invalid("experiment has an undeclared model.n4a"));
         }
-        None
     } else {
         let model = &index["model_archive"];
         if required(model, "path")? != "model.n4a" || model.as_object().unwrap().len() != 2 {
             return Err(invalid("invalid model archive path"));
         }
-        let model_path = path.join("model.n4a");
         let bytes = archive.ok_or("experiment is missing model.n4a")?;
-        let model_hash = format!("{:x}", Sha256::digest(bytes));
-        if Some(model_hash.as_str()) != model["sha256"].as_str() {
-            return Err(invalid("experiment model archive hash mismatch"));
+        read_model(bytes, Some(&model["sha256"]), &native)?;
+    }
+    Ok(ExperimentResults::new(path, index, native))
+}
+
+fn read_model(
+    bytes: &[u8],
+    expected: Option<&Value>,
+    native: &NativeResultsView,
+) -> Result<String, String> {
+    let opened = crate::n4a::open_n4a_bytes(bytes, crate::n4a::N4aMemoryBudget::host_allocator());
+    if let Some(expected) = expected {
+        // Keep the experiment's hash refusal first, even for a broken container.
+        let hash = match &opened {
+            Ok(container) => &container.receipt().container_sha256,
+            Err(_) => &format!("{:x}", Sha256::digest(bytes)),
+        };
+        if expected.as_str() != Some(hash.as_str()) {
+            return Err("experiment model archive hash mismatch".into());
         }
-        let archive = crate::n4a_native_package::load_native_package_bytes(
-            bytes,
-            None,
-            crate::n4a::N4aMemoryBudget::host_allocator(),
-        )
-        .map_err(|error| error.to_string())?;
-        let package = archive
-            .predictor_package()
-            .map_err(|error| error.to_string())?;
-        let outcome = archive
-            .training_outcome()
-            .map_err(|error| error.to_string())?;
-        if outcome.run_id.as_str() != run_id
-            || outcome.selected_variant_id.as_str() != winner_variant_id
-            || native.manifest["training_outcome_fingerprint"].as_str()
-                != Some(outcome.outcome_fingerprint.as_str())
-            || !holds_scores(
-                &native.score_set,
-                &serde_json::to_value(&outcome.score_set).map_err(|error| error.to_string())?,
-            )
-            || package.training_outcome.outcome_fingerprint != outcome.outcome_fingerprint
-            || package
-                .execution_bundle
-                .selected_variant_id
-                .as_ref()
-                .map(|id| id.as_str())
-                != Some(winner_variant_id.as_str())
-        {
-            return Err(invalid(
-                "model archive does not close over experiment winner",
-            ));
-        }
-        // The rows of a recipe run name their reports in the score set, which is the one of
-        // the outcome: `read_native_results_bytes` compares them.
-        if native.manifest.get("run").is_none() {
-            let rows: Vec<Value> = native
-                .predictions
-                .iter()
-                .map(|row| serde_json::to_value(row).map_err(|error| error.to_string()))
-                .collect::<Result<_, _>>()?;
-            crate::result_projection::validate_training_predictions(outcome, &rows)?;
-        }
-        Some(model_path)
-    };
-    Ok(ExperimentResults {
-        index,
-        path: path.to_path_buf(),
-        run_id,
-        winner_variant_id,
+    }
+    let model =
+        crate::n4a_native_package::read_native_package(&opened.map_err(|e| e.to_string())?, None)
+            .map_err(|e| e.to_string())?;
+    check_model(
         native,
-        model_archive,
-    })
+        model.training_outcome().map_err(|e| e.to_string())?,
+        model.predictor_package().map_err(|e| e.to_string())?,
+    )?;
+    Ok(model.reference().archive_sha256().into())
+}
+
+fn check_model(
+    native: &NativeResultsView,
+    outcome: &dag_ml_core::TrainingOutcome,
+    package: &dag_ml_core::PortablePredictorPackage,
+) -> Result<(), String> {
+    let winner_variant_id = required(&native.manifest, "selected_variant_id")?;
+    if outcome.run_id.as_str() != required(&native.manifest, "run_id")?
+        || outcome.selected_variant_id.as_str() != winner_variant_id
+        || native.manifest["training_outcome_fingerprint"].as_str()
+            != Some(outcome.outcome_fingerprint.as_str())
+        || !holds_scores(
+            &native.score_set,
+            &serde_json::to_value(&outcome.score_set).map_err(|error| error.to_string())?,
+        )
+        || package.training_outcome.outcome_fingerprint != outcome.outcome_fingerprint
+        || package
+            .execution_bundle
+            .selected_variant_id
+            .as_ref()
+            .map(|id| id.as_str())
+            != Some(winner_variant_id)
+    {
+        return Err(invalid(
+            "model archive does not close over experiment winner",
+        ));
+    }
+    // The rows of a recipe run name their reports in the score set, which is the one of
+    // the outcome: `read_native_results_bytes` compares them.
+    if native.manifest.get("run").is_none() {
+        let rows: Vec<Value> = native
+            .predictions
+            .iter()
+            .map(|row| serde_json::to_value(row).map_err(|error| error.to_string()))
+            .collect::<Result<_, _>>()?;
+        crate::result_projection::validate_training_predictions(outcome, &rows)?;
+    }
+    Ok(())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -431,39 +456,140 @@ pub fn save_run(
     destination: impl AsRef<Path>,
 ) -> Result<ExperimentResults, String> {
     let results = record.get("results").ok_or("the record has no results")?;
-    let view = crate::results_read::results_view(results)?;
-    let native = tempfile::tempdir().map_err(|error| error.to_string())?;
-    let files = native.path();
-    dag_ml_results::write_native_results(files, view.manifest, view.score_set, view.predictions)
-        .map_err(|error| error.to_string())?;
-    // A recipe with `refit: false` has scores and no model.
-    let model = files.join("model.n4a");
-    let has_model = !record["package"].is_null();
-    if has_model {
-        let budget = crate::n4a::N4aMemoryBudget::host_allocator();
-        let archive = crate::n4a_owner_native::recipe_archive(record, budget);
-        publish_archive(&archive.map_err(|error| error.to_string())?, &model)?;
+    let mut native = crate::results_read::results_view(results)?;
+    let files = native.to_bytes().map_err(|e| e.to_string())?;
+    let proofs = (!record["package"].is_null())
+        .then(|| crate::n4a_owner_native::recipe_archive::proofs(record))
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let path = destination.as_ref();
+    checked_native(&native, None)?;
+    if let Some((result, model)) = &proofs {
+        let outcome = result.training_outcome().unwrap();
+        let package = model.predictor_package().unwrap();
+        crate::methods_contracts::native_predictor(outcome, package).map_err(|e| {
+            format!("n4a manifest refusal: DAG native package closure refused: {e}")
+        })?;
+        check_model(&native, outcome, package)?;
     }
-    let save =
-        |target: &Path| save_experiment_results(files, target, has_model.then_some(&model), None);
-    let target = destination.as_ref();
-    if !target.join("experiment.json").is_file() {
-        return save(target);
+    let index = write_run(record, &native, files, proofs, Some(path), None)?;
+    Ok(ExperimentResults::new(path, index, native))
+}
+
+/// The same bytes go to the requested folder and the workspace.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_run(
+    record: &Value,
+    native: &NativeResultsView,
+    files: [Vec<u8>; 3],
+    proofs: Option<(
+        dag_ml_core::ValidatedOwnerArtifact,
+        dag_ml_core::ValidatedOwnerArtifact,
+    )>,
+    folder: Option<&Path>,
+    workspace: Option<&Path>,
+) -> Result<Value, String> {
+    let model = proofs
+        .map(|parts| {
+            crate::n4a_owner_native::recipe_archive::archive_from_proofs(
+                record,
+                parts,
+                crate::n4a::N4aMemoryBudget::host_allocator(),
+            )
+        })
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let hash = model
+        .as_ref()
+        .map(|m| m.receipt().container_sha256.as_str());
+    let mut inventory = serde_json::Map::new();
+    for (name, bytes) in RESULT_FILES.into_iter().zip(&files) {
+        inventory.insert(
+            name.into(),
+            if name == "score_set.json" {
+                native.manifest["score_set_hash"].clone()
+            } else {
+                format!("{:x}", Sha256::digest(bytes)).into()
+            },
+        );
     }
-    let text = |error: std::io::Error| error.to_string();
-    let parent = target.parent().filter(|path| !path.as_os_str().is_empty());
-    let aside = tempfile::tempdir_in(parent.unwrap_or(Path::new("."))).map_err(text)?;
+    let index = experiment_index(native, inventory, hash);
+    let text = serde_json::to_vec(&index).map_err(|e| e.to_string())?;
+    let members = std::iter::once(("experiment.json".to_string(), text.as_slice()))
+        .chain(
+            model
+                .as_ref()
+                .map(|m| ("model.n4a".into(), m.archive_bytes())),
+        )
+        .chain(
+            RESULT_FILES
+                .into_iter()
+                .zip(&files)
+                .map(|(name, data)| (format!("results/{name}"), data.as_slice())),
+        );
+    let write_folder = |target: &Path| -> Result<(), String> {
+        let stage = stage_experiment(target)?;
+        for (name, data) in members.clone() {
+            fs::write(stage.path().join(name), data).map_err(|e| e.to_string())?;
+        }
+        if target.join("experiment.json").is_file() {
+            replace_experiment(stage.path(), target)?;
+        } else {
+            if fs::symlink_metadata(target).is_ok() {
+                return Err("experiment destination already exists".into());
+            }
+            crate::publish_directory_noreplace(stage.path(), target)?;
+        }
+        Ok(())
+    };
+    // A folder that cannot be written must not cost the workspace its copy.
+    let written = folder.map(write_folder).transpose();
+    if let Some(root) = workspace {
+        crate::native_workspace::experiment::save(root, &index, members)
+            .map_err(|e| format!("the workspace {}: {e}", root.display()))?;
+    }
+    written?;
+    Ok(index)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn experiment_index(
+    native: &NativeResultsView,
+    inventory: serde_json::Map<String, Value>,
+    model: Option<&str>,
+) -> Value {
+    serde_json::json!({"schema":SCHEMA,"run_id":native.manifest["run_id"],"winner_variant_id":native.manifest["selected_variant_id"],
+        "results":inventory,"model_archive":model.map(|sha|serde_json::json!({"path":"model.n4a","sha256":sha}))})
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn stage_experiment(target: &Path) -> Result<tempfile::TempDir, String> {
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let temporary = tempfile::Builder::new()
+        .prefix(".nirs4all-experiment-")
+        .tempdir_in(parent)
+        .map_err(|e| e.to_string())?;
+    fs::create_dir(temporary.path().join("results")).map_err(|e| e.to_string())?;
+    Ok(temporary)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn replace_experiment(stage: &Path, target: &Path) -> Result<(), String> {
+    let aside = tempfile::tempdir_in(stage.parent().unwrap()).map_err(|e| e.to_string())?;
     let older = aside.path().join("older");
-    fs::rename(target, &older).map_err(text)?;
-    let saved = save(target);
+    fs::rename(target, &older).map_err(|e| e.to_string())?;
+    let saved = crate::publish_directory_noreplace(stage, target);
     if saved.is_err() {
-        fs::rename(&older, target).map_err(text)?;
+        fs::rename(older, target).map_err(|e| e.to_string())?;
     }
     saved
 }
 
 /// Atomically save a native result and optional selected Core Archive V2.
-/// Native run and winner identity are read from the result manifest.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn save_experiment_results(
     native_directory: impl AsRef<Path>,
@@ -471,64 +597,63 @@ pub fn save_experiment_results(
     model_archive: Option<&Path>,
     expected: Option<(&str, &str)>,
 ) -> Result<ExperimentResults, String> {
-    let source = native_directory.as_ref();
     let target = destination.as_ref();
     if fs::symlink_metadata(target).is_ok() {
         return Err("experiment destination already exists".into());
     }
-    let parent = target
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    let temporary = tempfile::Builder::new()
-        .prefix(".nirs4all-experiment-")
-        .tempdir_in(parent)
-        .map_err(|error| error.to_string())?;
-    let result_directory = temporary.path().join("results");
-    fs::create_dir(&result_directory).map_err(|error| error.to_string())?;
+    let temporary = stage_experiment(target)?;
+    let stage = temporary.path();
+    let copy = |source: &Path, name: &str| {
+        regular_file(source)?;
+        let bytes = fs::read(source).map_err(|e| e.to_string())?;
+        fs::write(stage.join(name), &bytes).map_err(|e| e.to_string())?;
+        Ok::<_, String>(bytes)
+    };
     let mut inventory = serde_json::Map::new();
-    for name in RESULT_FILES {
-        regular_file(&source.join(name))?;
-        let member = result_directory.join(name);
-        fs::copy(source.join(name), &member).map_err(|error| error.to_string())?;
-        inventory.insert(name.into(), Value::String(sha256(&member)?));
-    }
-    let manifest: Value;
-    let (run, winner) = if let Some(ids) = expected {
-        ids
-    } else {
-        manifest = serde_json::from_slice(
-            &fs::read(result_directory.join("manifest.json")).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| format!("invalid native manifest: {e}"))?;
-        (
-            required(&manifest, "run_id")?,
-            required(&manifest, "selected_variant_id")?,
-        )
-    };
-    let model = if let Some(archive) = model_archive {
-        regular_file(archive)?;
-        let member = temporary.path().join("model.n4a");
-        fs::copy(archive, &member).map_err(|error| error.to_string())?;
-        serde_json::json!({"path": "model.n4a", "sha256": sha256(&member)?})
-    } else {
-        Value::Null
-    };
-    let index = serde_json::json!({
-        "schema": SCHEMA, "run_id": run,
-        "winner_variant_id": winner,
-        "results": inventory, "model_archive": model
+    let [manifest, scores, predictions] = RESULT_FILES.map(|name| {
+        let bytes = copy(
+            &native_directory.as_ref().join(name),
+            &format!("results/{name}"),
+        )?;
+        inventory.insert(name.into(), format!("{:x}", Sha256::digest(&bytes)).into());
+        Ok::<_, String>(bytes)
     });
-    fs::write(
-        temporary.path().join("experiment.json"),
-        serde_json::to_vec(&index).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())?;
-    // Verify the copied files once. The publication renames the same files.
-    let mut saved = open_experiment_results(temporary.path())?;
-    crate::publish_directory_noreplace(temporary.path(), target)?;
-    saved.path = target.to_path_buf();
-    saved.model_archive = saved.model_archive.map(|_| target.join("model.n4a"));
-    Ok(saved)
+    let manifest = manifest?;
+    let native =
+        dag_ml_results::read_native_results_bytes(&manifest, &scores?, predictions?, false)
+            .map_err(|error| {
+                // When the manifest supplies the IDs, report a malformed manifest first.
+                if expected.is_none() {
+                    if let Err(cause) = serde_json::from_slice::<Value>(&manifest) {
+                        return format!("invalid native manifest: {cause}");
+                    }
+                }
+                error.to_string()
+            })?;
+    checked_native(&native, expected)?;
+    let hash = model_archive
+        .map(|source| read_model(&copy(source, "model.n4a")?, None, &native))
+        .transpose()?;
+    let index = experiment_index(&native, inventory, hash.as_deref());
+    fs::write(stage.join("experiment.json"), index.to_string()).map_err(|e| e.to_string())?;
+    crate::publish_directory_noreplace(stage, target)?;
+    Ok(ExperimentResults::new(target, index, native))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn checked_native(
+    native: &NativeResultsView,
+    expected: Option<(&str, &str)>,
+) -> Result<(), String> {
+    let (run, winner) = match expected {
+        Some(ids) => ids,
+        None => (
+            required(&native.manifest, "run_id")?,
+            required(&native.manifest, "selected_variant_id")?,
+        ),
+    };
+    if run.is_empty() || winner.is_empty() {
+        return Err("experiment run and winner IDs must be nonempty".into());
+    }
+    checked(native, run, winner)
 }

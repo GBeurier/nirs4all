@@ -3,6 +3,6 @@ function data = update_metadata(data, column, values, selector, include_augmente
 if nargin < 4, selector = struct(); end
 if nargin < 5, include_augmented = true; end
 options = struct('selector', selector, 'include_augmented', include_augmented);
-options.column = column; options.values = nirs4all.internal.cells(values);
+options.column = column; options.values = nirs4all.internal.cells(values, NaN);
 data = nirs4all.internal.datasetEdit(data, 'update_metadata', options);
 end

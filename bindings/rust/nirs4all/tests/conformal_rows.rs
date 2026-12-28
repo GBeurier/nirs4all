@@ -1,10 +1,6 @@
 //! Calibration from the predictions of any model. Every quantile here is read by hand.
-use nirs4all::conformal::{conformal_request, PredictionCalibration};
+use nirs4all::conformal::{calibrate_predictions, PredictionCalibration};
 use serde_json::{json, Value};
-
-fn request(value: Value) -> Result<Value, String> {
-    conformal_request(&value.to_string())
-}
 
 fn options(coverages: Value) -> Value {
     json!({"coverages": coverages, "multi_target_policy": "marginal",
@@ -19,11 +15,14 @@ fn with(mut value: Value, changes: Value) -> Value {
 }
 
 fn calibrate(rows: &Value, options: &Value) -> Result<Value, String> {
-    request(json!({"rows": rows, "options": options}))
+    let rows = serde_json::from_value(rows.clone()).map_err(|e| e.to_string())?;
+    let options = serde_json::from_value(options.clone()).map_err(|e| e.to_string())?;
+    Ok(json!(calibrate_predictions(&rows, &options)?))
 }
 
 fn apply(calibration: &Value, rows: Value) -> Result<Value, String> {
-    request(json!({"calibration": calibration, "rows": rows}))
+    let rows = serde_json::from_value(rows).map_err(|e| e.to_string())?;
+    PredictionCalibration::from_value(calibration.clone())?.apply(&rows)
 }
 
 /// Three samples, two scans each. The errors are 1 5, 2 2 and 3 4.
@@ -544,7 +543,7 @@ mod test_fixture;
 
 #[test]
 fn a_file_keeps_the_calibration_with_its_model() {
-    use nirs4all::conformal::conformal_archive_request;
+    use nirs4all::conformal::{calibrate_n4a_predictions, load_n4a_calibration};
     let library = std::env::var_os("N4M_LIBRARY_PATH").expect("exact Methods library");
     let library = std::fs::canonicalize(library).unwrap();
     let directory = tempfile::tempdir().unwrap();
@@ -558,20 +557,21 @@ fn a_file_keeps_the_calibration_with_its_model() {
     let model = nirs4all::n4a_owner_native::recipe_archive(&run, Default::default()).unwrap();
     std::fs::write(path("model.n4a"), model.archive_bytes()).unwrap();
     let keep = |rows: Value, source: &str, target: &str| {
-        let request = json!({"rows": rows, "options": options(json!([0.5]))}).to_string();
-        conformal_archive_request(
-            &request,
+        let calibration = calibrate_n4a_predictions(
             &path(source),
-            Some(&path(target)),
+            &serde_json::from_value(rows).unwrap(),
+            serde_json::from_value(options(json!([0.5]))).unwrap(),
+            &path(target),
             Default::default(),
-        )
+        )?;
+        Ok::<_, String>(json!(calibration))
     };
     let calibration = keep(scans(), "model.n4a", "calibrated.n4a").unwrap();
     assert_eq!(calibration["training_overlap"], "none");
     let new = json!({"sample_ids": ["d"], "predictions": [[0.0]]});
     let read = |file: &str| {
-        let request = json!({"rows": new}).to_string();
-        conformal_archive_request(&request, &path(file), None, Default::default())
+        load_n4a_calibration(&path(file), Default::default())?
+            .apply(&serde_json::from_value(new.clone()).unwrap())
     };
     assert_eq!(read("calibrated.n4a"), apply(&calibration, new.clone()));
     assert!(read("model.n4a")

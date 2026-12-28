@@ -49,22 +49,6 @@ pub fn load_n4a_calibration(
     PredictionCalibration::of_file(&file)
 }
 
-/// [`conformal_request`] with a `.n4a`: `options` calibrate its model and write both to
-/// `destination`, and rows alone receive the calibration that `archive` holds.
-pub fn conformal_archive_request(
-    request: &str,
-    archive: &Path,
-    destination: Option<&Path>,
-    budget: N4aMemoryBudget,
-) -> Result<Value, String> {
-    on_archive(
-        serde_json::from_str(request).map_err(|e| e.to_string())?,
-        archive,
-        destination,
-        budget,
-    )
-}
-
 pub(crate) fn on_archive(
     mut request: ConformalRequest,
     archive: &Path,

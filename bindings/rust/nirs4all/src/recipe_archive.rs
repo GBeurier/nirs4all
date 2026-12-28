@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use super::*;
-use crate::n4a::{write_n4a_owned, N4aMember, N4aMemberBytes, N4aMemberInput, N4aWriteRequest};
+use crate::n4a::N4aMemberBytes;
 use crate::n4a_native_package::read_native_package;
 use crate::native_pipeline_contract::{validate_parts, validate_run, DSL_PIPELINE_SCHEMA};
 use crate::pipeline_workflow::dsl_pipeline::{fit_dsl_pipeline, DslFit};
@@ -11,80 +11,119 @@ use crate::pipeline_workflow::dsl_rows::{first_rows, recipe_for_rows};
 use crate::pipeline_workflow::run;
 use dag_ml_core::{DslTrainingRecipe, GraphSpec, NodeKind, StateBytes, DSL_TRAINING_RECIPE_SCHEMA};
 use nirs4all_io_core::source_scans::joined_record;
-use serde::Deserialize;
+use serde::{Deserialize, Serializer};
 use serde_json::{json, Value};
 
 fn untrained(error: impl std::fmt::Display) -> NativeActionError {
     NativeActionError::Producer(NativePipelineProducerError::Training(error.to_string()))
 }
 
-/// The members of the archive: the outcome with its scores, the recipe, and one member for
-/// each fitted state, of Methods or of a host.
-fn facets(record: &Value) -> ActionResult<(TrainingOutcome, ArtifactFacetExport)> {
+/// The signed parts of a record supplied by the caller.
+pub(crate) fn proofs(
+    record: &Value,
+) -> ActionResult<(ValidatedOwnerArtifact, ValidatedOwnerArtifact)> {
     if record["schema"] != DSL_PIPELINE_SCHEMA {
         return Err(unsupported(
             "only the run of a DAG-ML recipe has this archive; n4a-produce writes the one of `steps` with `candidates`",
         ));
     }
-    let (outcome, package) = validate_run(record).map_err(untrained)?;
-    let facets = build_training_artifact_facets(&outcome, &package)?;
-    Ok((outcome, facets))
+    crate::native_pipeline_contract::validate_envelope(record).map_err(untrained)?;
+    let states = crate::run_states::read(record).map_err(untrained)?;
+    let (result, model) =
+        training_proofs_from_record(&record["training_outcome"], &record["package"], &states)
+            .map_err(untrained)?;
+    validate_parts(
+        record,
+        result.training_outcome().unwrap(),
+        model.predictor_package().unwrap(),
+    )
+    .map_err(untrained)?;
+    Ok((result, model))
 }
 
 /// The archive of a run. It holds no row of the dataset beyond the predictions of the run.
 pub fn recipe_archive(record: &Value, budget: N4aMemoryBudget) -> ActionResult<OwnedN4a> {
-    let (outcome, facets) = facets(record)?;
-    let id = format!("archive:{}", outcome.run_id);
-    drop(outcome);
-    let archive = seal_model_facets(&[], &Value::Null, facets, &id, false, budget)?;
-    with_recipe(archive, &record["config"]["pipeline"], budget)
+    archive_from_proofs(record, proofs(record)?, budget)
 }
 
-/// Add the recipe as the user wrote it.
-fn with_recipe(
-    archive: OwnedN4a,
-    recipe: &Value,
+pub(crate) fn archive_from_proofs(
+    record: &Value,
+    (outcome, package): (ValidatedOwnerArtifact, ValidatedOwnerArtifact),
     budget: N4aMemoryBudget,
 ) -> ActionResult<OwnedN4a> {
-    let bytes = serde_json::to_vec(recipe).map_err(untrained)?;
-    let sha256 = crate::archive_codec::sha256(&bytes);
-    let mut manifest = archive.manifest().clone();
-    let artifact = json!({
-        "id": "recipe-as-written", "kind": "attachment", "owner": "nirs4all-core",
-        "content_type": {"id": DSL_TRAINING_RECIPE_SCHEMA, "version": 1},
-        "identity": {"owner": "nirs4all-core", "schema": DSL_TRAINING_RECIPE_SCHEMA,
-            "schema_version": 1, "fingerprint_profile": "sha256", "fingerprint": sha256},
-        "storage": {"kind": "embedded", "root_member": RECIPE_MEMBER,
-            "member_paths": [RECIPE_MEMBER]},
-        "requirements": null,
-    });
-    let artifact = serde_json::from_value(artifact).map_err(untrained)?;
-    manifest.artifacts.push(artifact);
-    manifest.members.push(N4aMember {
-        path: RECIPE_MEMBER.into(),
-        byte_length: bytes.len() as u64,
-        sha256,
-    });
-    let stored = archive
-        .manifest()
-        .members
-        .iter()
-        .map(|member| N4aMemberInput {
-            path: &member.path,
-            bytes: archive
-                .member(&member.path)
-                .expect("a member of the archive")
-                .bytes,
-        });
-    let added = N4aMemberInput {
-        path: RECIPE_MEMBER,
-        bytes: &bytes,
-    };
-    let members = stored.chain([added]).collect();
-    Ok(write_n4a_owned(
-        N4aWriteRequest { manifest, members },
+    let id = format!("archive:{}", outcome.training_outcome().unwrap().run_id);
+    let facets = build_training_proofs(outcome, package)?;
+    compose(
+        None,
+        facets,
+        &id,
         budget,
-    )?)
+        None,
+        attachments(&record["config"]["pipeline"], record.get("other_refits"))?,
+    )
+}
+
+const REFITS_MEMBER: &str = "other_refits.json";
+
+/// Keep the recipe and any other final models beside the selected model.
+fn attachments(
+    recipe: &Value,
+    others: Option<&Value>,
+) -> ActionResult<Vec<(N4aArtifact, &'static str, StateBytes)>> {
+    let mut attachments = vec![(
+        "recipe-as-written",
+        DSL_TRAINING_RECIPE_SCHEMA,
+        RECIPE_MEMBER,
+        serde_json::to_vec(recipe).map_err(untrained)?,
+    )];
+    if let Some(others) = others {
+        let Some(models) = others.as_array() else {
+            return Err(untrained(Vec::<Value>::deserialize(others).unwrap_err()));
+        };
+        let mut bytes = vec![b'['];
+        for (i, model) in models.iter().enumerate() {
+            if i != 0 {
+                bytes.push(b',');
+            }
+            // Only the states need to change form. Borrow both large signed fields.
+            let mut fields = json!({"states": model["states"]});
+            if let Some(nested) = model.get("other_refits") {
+                fields["other_refits"] = nested.clone();
+            }
+            let fields = crate::run_states::complete(fields).map_err(untrained)?;
+            let record = model.as_object().unwrap().iter();
+            serde_json::Serializer::new(&mut bytes)
+                .collect_map(record.map(|(k, v)| (k, fields.get(k).unwrap_or(v))))
+                .map_err(untrained)?;
+        }
+        bytes.push(b']');
+        attachments.push((
+            "other-refits",
+            "nirs4all.other-refits.v1",
+            REFITS_MEMBER,
+            bytes,
+        ));
+    }
+    attachments
+        .into_iter()
+        .map(|(id, schema, path, bytes)| {
+            let bytes = StateBytes::from(bytes);
+            let sha256 = bytes.sha256();
+            let artifact = json!({
+                "id": id, "kind": "attachment", "owner": "nirs4all-core",
+                "content_type": {"id": schema, "version": 1},
+                "identity": {"owner": "nirs4all-core", "schema": schema,
+                    "schema_version": 1, "fingerprint_profile": "sha256", "fingerprint": sha256},
+                "storage": {"kind": "embedded", "root_member": path, "member_paths": [path]},
+                "requirements": null,
+            });
+            Ok((
+                serde_json::from_value(artifact).map_err(untrained)?,
+                path,
+                bytes,
+            ))
+        })
+        .collect()
 }
 
 /// The record of the run that made this archive, without its result rows.
@@ -101,8 +140,16 @@ pub fn recipe_record<C: N4aMemberBytes>(container: &C) -> ActionResult<Value> {
     };
     let (_, source_id) = recipe.bindings(campaign)?;
     let outcome = archive.training_outcome()?;
-    let record = recipe.record(package, outcome, source_id);
+    let mut record = recipe.record(package, outcome, source_id);
     validate_parts(&record, outcome, package).map_err(untrained)?;
+    if container.metadata().member_digest(REFITS_MEMBER).is_some() {
+        let models: Vec<Value> =
+            serde_json::from_slice(&container.member_bytes(REFITS_MEMBER)?).map_err(untrained)?;
+        for model in &models {
+            validate_run(model).map_err(untrained)?;
+        }
+        record["other_refits"] = Value::Array(models);
+    }
     Ok(record)
 }
 
@@ -260,17 +307,18 @@ fn refit(
     let DslFit::Unscored(package, recipe, warnings) = fit.map_err(untrained)? else {
         unreachable!("a fit without folds has no score")
     };
-    let container = seal_model_facets(
-        request.record,
-        value,
-        build_initial_refit_artifact_facets(&package)?,
-        request.container_id,
-        request.embed_training_record,
-        request.memory_budget,
-    )?;
     let recipe = serde_json::to_value(recipe).map_err(untrained)?;
     Ok(NativeRetrained {
-        container: with_recipe(container, &recipe, request.memory_budget)?,
+        container: compose(
+            None,
+            build_initial_refit_artifact_facets(&package)?,
+            request.container_id,
+            request.memory_budget,
+            request
+                .embed_training_record
+                .then_some((request.record, value)),
+            attachments(&recipe, None)?,
+        )?,
         source_id: stored.source_id.clone(),
         outcome: None,
         warnings,
@@ -338,16 +386,18 @@ pub(super) fn retrain(
         Some(node) => crate::read_run::with_output(&run, node.as_str()).map_err(untrained)?,
         None => run,
     };
-    let (outcome, facets) = facets(&run)?;
-    let container = seal_model_facets(
-        request.record,
-        &value,
+    let (outcome, package) = validate_run(&run).map_err(untrained)?;
+    let facets = build_training_artifact_facets(&outcome, &package)?;
+    let container = compose(
+        None,
         facets,
         request.container_id,
-        request.embed_training_record,
         request.memory_budget,
+        request
+            .embed_training_record
+            .then_some((request.record, &value)),
+        attachments(recipe, run.get("other_refits"))?,
     )?;
-    let container = with_recipe(container, recipe, request.memory_budget)?;
     let mut warnings = outcome.warnings.clone();
     warnings.extend(other_folds);
     if scored > 0 {

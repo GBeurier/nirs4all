@@ -1,5 +1,5 @@
 //! Numbers of the chart descriptions, against values computed by hand or with NumPy 2.4.6.
-use nirs4all::charts::{chart_json, describe, draw_svg, Chart, Color, Marks};
+use nirs4all::charts::{chart_json, describe, Chart, Color, Marks};
 use serde_json::{json, Value};
 
 /// Bins, means and quantiles come from Methods.
@@ -482,11 +482,11 @@ fn a_description_draws_the_same_svg_after_its_json() {
     let request = json!({"chart": "spectra", "dataset": regression()});
     let mut drawn = chart(request);
     drawn.title = "a < b & c".into();
-    let svg = draw_svg(&drawn).unwrap();
+    let json = serde_json::to_string(&drawn).unwrap();
+    let svg = String::from_utf8(chart_json(&json, "svg").unwrap()).unwrap();
     assert!(svg.starts_with("<svg") && svg.trim_end().ends_with("</svg>"));
     assert!(svg.contains("a &lt; b &amp; c") && svg.contains("Wavenumber (cm-1)"));
-    let json = serde_json::to_string(&drawn).unwrap();
-    assert_eq!(chart_json(&json, "svg").unwrap(), svg.as_bytes());
+
     assert_eq!(chart_json(&json, "description").unwrap(), json.as_bytes());
     let png = chart_json(&json, "png").unwrap();
     assert_eq!(png[..8], *b"\x89PNG\r\n\x1a\n");
@@ -656,7 +656,11 @@ fn a_preprocessing_is_compared_with_the_raw_spectra_and_between_datasets() {
         "dataset_distances",
     ] {
         assert!(
-            draw_svg(&draw(name)).unwrap().contains("ten times"),
+            String::from_utf8(
+                chart_json(&json!({"chart": name, "result": found}).to_string(), "svg").unwrap()
+            )
+            .unwrap()
+            .contains("ten times"),
             "{name}"
         );
     }

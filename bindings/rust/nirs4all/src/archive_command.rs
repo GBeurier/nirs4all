@@ -30,7 +30,7 @@ use sha2::{Digest, Sha256};
 #[cfg(not(target_arch = "wasm32"))]
 mod datasets;
 #[cfg(not(target_arch = "wasm32"))]
-mod models;
+pub(crate) mod models;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod project;
 mod roles;
@@ -1085,9 +1085,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                     if request.get("model").is_some() {
                         return Err("give the model as --archive or in the input, not both".into());
                     }
-                    let budget = N4aMemoryBudget::host_allocator();
-                    let archive = crate::n4a_file::open_n4a_file(Path::new(path), budget)?;
-                    let model = crate::n4a_owner_native::recipe_record(&archive)?;
+                    let model = models::load(Path::new(path), false)?.unwrap();
                     let fields = request.as_object_mut();
                     let fields = fields.ok_or("the input of explain is an object")?;
                     fields.insert("model".into(), model);

@@ -16,4 +16,4 @@ recipe:
     - {}
 expect:
   outcome:
-    refused: {default: "cannot cross partitions or folds", python: "A group cannot cross folds"}
+    refused: {default: "cannot cross partitions or folds"}

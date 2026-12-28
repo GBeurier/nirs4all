@@ -46,6 +46,7 @@ test('packed arguments and their defaults follow the Core table', () => {
     const actual = [...options.matchAll(/'(\w+)'/g)].map(match => match[1]);
     if (options.includes('...AUDIT')) actual.push(...auditKeys);
     assert.deepEqual(actual.sort(), keys.sort(), name);
+    if (name.startsWith('calibrate')) continue; // Core supplies the defaults of a calibration.
     for (const arg of arguments_) {
       const [key, value] = arg.split(/:\w+=/);
       if (value === 'null') continue;

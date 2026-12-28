@@ -21,6 +21,13 @@ pub fn validate_pipeline(record: &Value) -> Result<PortablePredictorPackage, Str
 pub(crate) fn validate_run(
     record: &Value,
 ) -> Result<(TrainingOutcome, PortablePredictorPackage), String> {
+    validate_envelope(record)?;
+    let (outcome, package) = crate::run_states::trained(record)?;
+    validate_parts(record, &outcome, &package)?;
+    Ok((outcome, package))
+}
+
+pub(crate) fn validate_envelope(record: &Value) -> Result<(), String> {
     let stack = record["schema"] == "nirs4all.native-stack.v1";
     let dsl = record["schema"] == DSL_PIPELINE_SCHEMA;
     let keys = [
@@ -55,9 +62,7 @@ pub(crate) fn validate_run(
     for other in record["other_refits"].as_array().into_iter().flatten() {
         validate_pipeline(other)?;
     }
-    let (outcome, package) = crate::run_states::trained(record)?;
-    validate_parts(record, &outcome, &package)?;
-    Ok((outcome, package))
+    Ok(())
 }
 
 /// The rules of a record whose outcome and package DAG-ML has read.
@@ -70,7 +75,7 @@ pub(crate) fn validate_parts(
     let dsl = record["schema"] == DSL_PIPELINE_SCHEMA;
     crate::methods_contracts::validate_methods_training_controls(outcome)
         .map_err(|e| e.to_string())?;
-    if package.training_outcome != outcome.to_reference().map_err(|e| e.to_string())?
+    if package.training_outcome != outcome.validated_reference().map_err(|e| e.to_string())?
         || package.execution_bundle != outcome.execution_bundle
         || package.effective_plan != outcome.effective_plan
     {
@@ -173,7 +178,8 @@ pub(crate) fn validate_parts(
 }
 
 /// Native parse/validation preserves uint64 values before any host presentation.
-pub fn parse_native_pipeline_record(input: &str) -> Result<Value, String> {
+#[cfg(test)]
+pub(crate) fn parse_native_pipeline_record(input: &str) -> Result<Value, String> {
     let record: Value = serde_json::from_str(input).map_err(|e| e.to_string())?;
     validate_pipeline(&record)?;
     Ok(record)

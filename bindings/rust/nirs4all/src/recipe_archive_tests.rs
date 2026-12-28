@@ -795,7 +795,10 @@ fn a_second_save_replaces_the_experiment_and_no_other_folder() {
     let folder = tempfile::tempdir().unwrap();
     let place = folder.path().join("experiment");
     let save = |record: &Value, place: &std::path::Path| crate::results::save_run(record, place);
-    save(&run("first"), &place).unwrap();
+    let first = run("first");
+    crate::n4a::WRITES.set(0);
+    save(&first, &place).unwrap();
+    assert_eq!(crate::n4a::WRITES.get(), 1);
     let record = run("second");
     let saved = save(&record, &place).unwrap();
     assert!(saved.model_archive.unwrap().is_file());
@@ -880,16 +883,25 @@ fn a_base_model_of_a_stack_answers_from_its_file() {
         .filter(|(_, model)| model["feeds_model"] == true);
     let bases = Vec::from_iter(bases.map(|(id, _)| id));
     assert_eq!(bases.len(), 2, "{bases:?}");
-    for (id, alone) in bases
+    let folder = tempfile::tempdir().unwrap();
+    let call = saved(&record, folder.path());
+    for (i, (id, alone)) in bases
         .iter()
         .zip([json!([scale_y, SNV, pls]), json!([scale_y, SCALE, last])])
+        .enumerate()
     {
         let row = json!({"run_id": results["run_id"], "model_id": id,
             "variant_id": record["training_outcome"]["selected_variant_id"]});
         let base = crate::read_run::final_model(&record, Some(&row)).unwrap();
         let expected = in_the_run(&run(alone, &data).unwrap());
         series::close(&by_the_record(&base, &data), &expected);
-        let archive = sealed(&base);
+        let path = folder.path().join(format!("{i}.n4a"));
+        call(
+            json!({"name":"export_model","run_id":results["run_id"],"row":row,"destination":path}),
+        )
+        .unwrap();
+        let bytes = std::fs::read(path).unwrap();
+        let archive = crate::n4a::open_owned_n4a_bytes(bytes.into(), Default::default()).unwrap();
         series::close(&replayed(&archive, &data).unwrap().0, &expected);
         assert_eq!(base["config"], record["config"]);
         let again_all = again(&archive, &data, RetrainMode::Full).unwrap();
@@ -1016,5 +1028,120 @@ fn the_rows_of_a_matrix_have_the_names_that_io_reads() {
             assert_eq!(ids, names);
             assert_eq!(answer["row_identity"]["numbered_rows"], unnamed);
         }
+    }
+}
+
+#[test]
+fn a_workspace_row_exports_its_own_refit() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let steps = |alpha: Value| {
+        let mut model = ridge();
+        model["params"]["alpha"] = alpha;
+        json!([{"model": model}])
+    };
+    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "refit": {"top_k": 2},
+        "dsl": steps(json!({"_or_": [0.1, 1000., 10.]}))});
+    let record = run_with(Value::Null, &data, json!({"pipeline": recipe})).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let call = saved(&record, folder.path());
+    let view = call(json!({"name":"query","run_id":"dsl-test"})).unwrap();
+    let rows = crate::results(&view, &json!({"name":"top"})).unwrap();
+    assert_eq!(rows.len(), 3);
+    for (i, row) in rows.iter().enumerate() {
+        let path = folder.path().join(format!("{i}.n4a"));
+        let answer =
+            call(json!({"name":"export_model","run_id":"dsl-test","row":row,"destination":path}));
+        if i == 2 {
+            assert!(answer.unwrap_err().contains("top_k"));
+            assert!(!path.exists());
+            continue;
+        }
+        answer.unwrap();
+        let bytes = std::fs::read(path).unwrap();
+        let archive = crate::n4a::open_owned_n4a_bytes(bytes.into(), Default::default()).unwrap();
+        let direct = run(steps(row["params"]["alpha"].clone()), &data).unwrap();
+        series::close(&replayed(&archive, &data).unwrap().0, &in_the_run(&direct));
+    }
+}
+
+#[test]
+fn a_result_row_selects_the_same_refit_in_every_copy_of_the_run() {
+    use crate::archive_command::models::load;
+    use crate::read_run::{final_model, read_run};
+
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    data["dataset"]["metadata"] = json!({"site": (["A", "B"].repeat(6))});
+    let one = |alpha| json!({"model": {"class": RIDGE, "params": {"alpha": alpha}}});
+    let stack = json!([{"branch": [[one(0.1)], [one(10.)]]}, {"merge":"predictions"}, one(0.2)]);
+    let groups = json!([{"branch":{"by_metadata":"site","steps":[one(0.5)]}}, {"merge":"concat"}]);
+    let recipe = json!({"schema":"dag-ml.pipeline-dsl.v1", "refit":{"top_k":3},
+        "dsl":[{"_or_":[stack,groups,[one(1.)],[one(1e8)]]}]});
+    let run = run_with(Value::Null, &data, json!({"pipeline":recipe})).unwrap();
+    assert_eq!(run["other_refits"].as_array().unwrap().len(), 2);
+    let folder = tempfile::tempdir().unwrap();
+    let call = saved(&run, folder.path());
+    let place = folder.path().join("experiment");
+    let experiment = load(&place, false).unwrap().unwrap();
+    let file = load(&place.join("model.n4a"), false).unwrap().unwrap();
+    assert!(file.get("results").is_none());
+    assert_eq!(by_the_record(&file, &data), by_the_record(&run, &data));
+    let workspace = |row: &Value, name: &str| {
+        let path = folder.path().join(name);
+        call(json!({"name":"export_model","run_id":"dsl-test","row":row,"destination":path}))?;
+        Ok::<_, String>(load(&path, false).unwrap().unwrap())
+    };
+    let mut rows = read_run(
+        &run,
+        &json!({"name":"query", "filters":{"partition":"val","fold_id":"avg"}}),
+    )
+    .unwrap();
+    let missing = rows.remove(
+        rows.iter()
+            .position(|row| row["params"]["alpha"] == 1e8)
+            .unwrap(),
+    );
+    assert_eq!(rows.len(), 7); // Two bases and a stack, two groups and their join, one ridge.
+    let bits = |model: &Value| {
+        by_the_record(model, &data)
+            .into_values()
+            .flatten()
+            .map(f64::to_bits)
+            .collect::<Vec<_>>()
+    };
+    for (i, row) in rows.iter().enumerate() {
+        let expected = final_model(&run, Some(row)).unwrap();
+        let values = bits(&expected);
+        for selected in [
+            final_model(&experiment, Some(row)).unwrap(),
+            final_model(&file, Some(row)).unwrap(),
+            workspace(row, &format!("{i}.n4a")).unwrap(),
+        ] {
+            assert_eq!(bits(&selected), values);
+            assert_eq!(
+                crate::read_run::model_name(&selected),
+                crate::read_run::model_name(&expected)
+            );
+        }
+    }
+    let mut foreign = rows[0].clone();
+    foreign["run_id"] = json!("another");
+    let folds = read_run(&run, &json!({"name":"top","scope":"folds"})).unwrap();
+    for (row, reason) in [
+        (&foreign, "no final model"),
+        (&missing, "top_k"),
+        (&folds[0], "single fold"),
+    ] {
+        let refusal = final_model(&run, Some(row)).unwrap_err();
+        assert!(refusal.contains(reason), "{refusal}");
+        for other in [&experiment, &file] {
+            assert_eq!(final_model(other, Some(row)).unwrap_err(), refusal);
+        }
+        assert_eq!(workspace(row, "refused.n4a").unwrap_err(), refusal);
     }
 }

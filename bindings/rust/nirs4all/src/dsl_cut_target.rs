@@ -177,8 +177,20 @@ pub fn scoring_targets(request: &Value) -> Result<Value, String> {
     if points.is_null() {
         return Ok(json!({"scoring": null}));
     }
-    let points: Vec<Vec<f64>> =
+    let mut points: Vec<Vec<f64>> =
         Deserialize::deserialize(points).map_err(|e| format!("`{CUT_POINTS}`: {e}"))?;
+    if let (Some(names), Some(learned)) = (
+        request.get("target_names"),
+        request["prediction"].get(CUT_TARGETS),
+    ) {
+        let names = Vec::<String>::deserialize(names).map_err(|e| e.to_string())?;
+        let learned = Vec::<String>::deserialize(learned).map_err(|e| e.to_string())?;
+        if learned.len() != points.len() {
+            return Err("each cut needs its target name".into());
+        }
+        let columns = nirs4all_io_core::training_record::target_columns(&names, &learned)?;
+        points = columns.into_iter().map(|at| points[at].clone()).collect();
+    }
     let mut values = request["values"].clone();
     let rows = values.as_array().ok_or("`values` is a list of rows")?;
     let predicted = request["prediction"]["outputs"][0]["predictions"][0]["values"].as_array();

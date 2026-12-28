@@ -128,10 +128,51 @@ async function userRun(plan, recipe, work) {
   return { fit, replay: block(await n4a.predict(file, x, { sample_ids })) };
 }
 
+async function datasetCalls({ dataset: { X, y, ...options }, steps, pipeline }) {
+  let data = await n4a.dataset(X, y, options), replay;
+  const fit = {};
+  for (const { call: name, first, args, result, fields, answer } of steps) {
+    if (first === 'prediction') {
+      const run = await n4a.run(pipeline, data, { save_artifacts: false, save_charts: false });
+      replay = (await n4a.results(run, 'best')).cv.rank_score;
+      args.prediction = await n4a.predict(run, args.prediction);
+    }
+    const inputs = Object.values(args);
+    if (first === 'data') inputs.unshift(data);
+    if (first === 'datasets') inputs.unshift([data]);
+    let value = await n4a[name](...inputs);
+    if (!answer) { data = value; continue; }
+    if (result === 'Datasets') value = JSON.parse(value[0]).dataset.sources[0].array.values;
+    if (result === 'Variants') value = value.map(({ choices }) => Object.fromEntries(Object.entries(choices).map(([key, choice]) => [key, choice.value])));
+    fit[answer] = fields ? Object.fromEntries(fields.map(key => [key, value[key]])) : value;
+  }
+  return { fit, replay };
+}
+
 async function observe(plan, recipe, work) {
   const asks = (name) => plan.operations.includes(name), { route } = plan;
   if (route === 'archive') return savedFile(plan, work);
   if (route === 'host' || route === 'fold-cv') return userRun(plan, recipe, work);
+  if (route === 'workspace-rows') {
+    const { x, targets, pipeline, query, refit } = plan.recipe, fit = {};
+    const train = await Promise.all(Object.entries(targets).map(([name, y]) => n4a.dataset(x, y, { name, sample_ids: plan.recipe.sample_ids })));
+    const data = await n4a.dataset(query.x, query.y, { sample_ids: query.sample_ids });
+    const path = join(work, `${host}.workspace`);
+    await n4a.run(pipeline, train, { refit, workspace_path: path, save_charts: false });
+    const space = await n4a.open_workspace(path);
+    for (const row of await n4a.results(space, 'top', { group_by: ['dataset'] })) {
+      const model = await n4a.model(space, row), key = row.dataset + row.params.alpha;
+      const file = await n4a.export(model, join(work, `${host}.${key}.n4a`));
+      const first = async (m) => (await n4a.predict(m, data)).y_pred[0];
+      const why = await n4a.explain(model, data, { method: 'exact' });
+      const cal = await n4a.calibrate(model, data, { coverages: .5 });
+      const report = await n4a.robustness(model, data);
+      const again = await n4a.retrain(model, data, { mode: 'transfer' });
+      fit[key] = [await first(model), await first(await n4a.load_model(file)), why.prediction[0][0],
+        cal.calibrators[0]['[]'].radii[0].value, report.reference.metrics[0].metrics.rmse, await first(again)];
+    }
+    return { fit };
+  }
   if (route === 'workspace-record') {
     const path = join(work, `${host}.workspace`), saved = exact(read(plan.data));
     const id = await n4a.save_workspace_calibrated_result(path, saved, recipe);
@@ -142,6 +183,7 @@ async function observe(plan, recipe, work) {
     return { fit: await portable(given, exact(read(plan.data))) };
   }
   if (route === 'columns') return { fit: owner(await n4a.pipeline_columns(recipe.pipeline, JSON.parse(encode(recipe.columns)))) };
+  if (route === 'dataset-calls') return datasetCalls(plan.recipe);
   if (route === 'dataset-records') {
     const fit = {}, replay = {}, { x, y, cases, append, train, pipeline, tuning } = plan.recipe;
     for (const [name, entry] of Object.entries(cases)) {
@@ -159,7 +201,7 @@ async function observe(plan, recipe, work) {
         targets = entry.targets ? { amount: Float64Array.from(targets.amount) } : Float64Array.from(y.flat());
       }
       let data;
-      try { data = await n4a.dataset(table, targets, options); }
+      try { data = entry.files ? await n4a.dataset(plan.query) : await n4a.dataset(table, targets, options); }
       catch (error) { fit[name] = { refusal: error.message }; continue; }
       if (entry.metadata) data = await n4a.add_metadata(data, entry.metadata);
       if (entry.declare) data = await n4a.declare(data, entry.declare);
@@ -169,7 +211,7 @@ async function observe(plan, recipe, work) {
       }
       fit[name] = exact(data.record);
       if (asks('run')) {
-        const rows = await n4a.dataset(train.x, train.y), quiet = { save_artifacts: false, save_charts: false };
+        const rows = entry.files ? await n4a.dataset(plan.data) : await n4a.dataset(train.x, train.y), quiet = { save_artifacts: false, save_charts: false };
         const run = await n4a.run(pipeline, rows, { ...quiet, test_data: data });
         const search = await n4a.run(pipeline.slice(1), rows, { ...quiet, tuning: { ...tuning, score_data: data } });
         const cal = await n4a.calibrate(run, data, { coverages: .5 });

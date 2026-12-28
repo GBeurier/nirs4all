@@ -549,11 +549,15 @@ fn check_run(case: &Value, run: &Value) {
 fn check_calibration(case: &Value, calibration: Value, prediction: &Value) {
     use crate::conformal_rows::ConformalRows;
     if case["classes"].is_array() {
-        // Class 0 is first on rows 9 and 11 and last on row 10.
+        // The true class ranks first on rows 9 and 11. Only the two-cut case gets row 10 right.
         let scores = &calibration["calibrators"][0]["[]"]["scores"];
         assert_eq!(scores[0], 0.);
         assert_eq!(scores[2], 0.);
-        let other = 1. - prediction["y_proba"][1][0].as_f64().unwrap();
+        let other = if case["truth"][10] == 1 {
+            0.
+        } else {
+            1. - prediction["y_proba"][1][0].as_f64().unwrap()
+        };
         assert!((scores[1].as_f64().unwrap() - other).abs() < 1e-11);
     }
     let read = PredictionCalibration::from_value(calibration).unwrap();
@@ -761,7 +765,20 @@ fn check_operations(case: &Value, library: &Path) {
             } else {
                 json!(["second"])
             };
-            queries.push(selected(&other, Some(&json!({"partition":"test"}))).unwrap());
+            let query = selected(&other, Some(&json!({"partition":"test"}))).unwrap();
+            let measured = &query["dataset"];
+            let scored = crate::scoring_targets(&json!({
+                "prediction":pred, "values":measured["y"]["values"], "target_names":measured["target_names"]
+            })).unwrap();
+            for (row, want) in scored["scoring"]["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(&case["truth"].as_array().unwrap()[9..])
+            {
+                assert_eq!(row.get(0).unwrap_or(row), want);
+            }
+            queries.push(query);
         }
     }
     for (i, (test, file)) in queries

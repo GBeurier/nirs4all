@@ -22,7 +22,6 @@ pub mod conformal_rows;
 pub mod dataset_read;
 pub mod diagnostics;
 mod durability;
-mod formats_io;
 pub mod generation;
 mod package_training;
 pub use n4a_owner_portable::io_package_provider::DatasetPackageMethodsProvider;
@@ -139,10 +138,6 @@ mod written_recipe;
 pub use crate::methods::{MethodsRuntime, MethodsRuntimeIdentity, MethodsRuntimeLinkage};
 pub use archive_storage::ArchiveStoreError;
 pub use dag_ml_core::NativePredictorDescriptorV1;
-pub use formats_io::{
-    load_spectrum_dataset_package, load_spectrum_methods_provider, FormatsIoError,
-    LoadedSpectrumDataset,
-};
 pub use n4m_roles::{
     manifest_role_capabilities, n4m_role_capabilities, resolve_n4m_role, role_inputs, role_steps,
     CalibrationRetention, ClassLabel, ComponentScores, IntegerRowValues, N4mRolePipeline,

@@ -180,6 +180,8 @@ def _warned(replay: dict[str, Any]) -> dict[str, Any]:
     """Show the warnings of a prediction, such as another version of the library of a model."""
     for text in replay.get("warnings") or []:
         warnings.warn(text, stacklevel=4)
+    if "cut_targets" in replay:
+        replay["cut_points"] = dict(zip(replay.pop("cut_targets"), replay["cut_points"], strict=True))
     return replay
 
 
@@ -233,6 +235,13 @@ class NativePipeline:
         and one list for each target when there are several."""
         request = {"model": self._record, "request": {"name": "classes"}}
         return list(_invoke(self._cli, "results", request)["rows"])
+
+    def model_of(self, row: Mapping[str, Any]) -> NativePipeline:
+        """Select a refitted model of this run, including a run read from its file."""
+        from ._run_result import _model_row
+
+        record = _invoke(self._cli, "model", {"model": self._record, "row": _model_row(row)})
+        return NativePipeline(record, self._cli, self._methods_library_path, self._hosts)
 
     @property
     def refits(self) -> list[NativePipeline]:

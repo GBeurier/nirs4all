@@ -184,10 +184,81 @@ values = repmat(nirs4all_calls, size(X, 1), 1);
 if nirs4all_reverse, values = struct('values', values, 'sample_ids', {info.sample_ids(end:-1:1)}); end
 end
 
+function [fit, replay] = dataset_calls(recipe)
+r = nirs4all.internal.fromJSON(recipe, 'makeValidName', false);
+options = rmfield(r.dataset, {'X', 'y'});
+pairs = [fieldnames(options) struct2cell(options)].';
+data = nirs4all.dataset(r.dataset.X, r.dataset.y, pairs{:});
+answers = {};
+for item = cells(r.steps)
+    step = item{1}; args = step.args;
+    if strcmp(step.first, 'prediction')
+        run = nirs4all.run(member(recipe, 'pipeline'), data, 'save_artifacts', false, 'save_charts', false);
+        best = nirs4all.results(run, 'best');
+        replay = nirs4all.internal.toJSON(best.cv.rank_score);
+        args.prediction = nirs4all.predict(run, args.prediction);
+    end
+    inputs = struct2cell(args).';
+    if strcmp(step.first, 'data'), inputs = [{data} inputs]; end
+    if strcmp(step.first, 'datasets'), inputs = [{{data}} inputs]; end
+    value = feval(['nirs4all.' step.call], inputs{:});
+    if ~isfield(step, 'answer'), data = value; continue; end
+    if isfield(step, 'fields'), value = rmfield(value, setdiff(fieldnames(value), step.fields)); end
+    if isfield(value, 'position'), value.position = value.position - 1; end
+    if strcmp(step.result, 'Datasets')
+        changed = jsondecode(value{1});
+        value = changed.dataset.sources(1).array.values;
+    elseif strcmp(step.result, 'Variants')
+        value = arrayfun(@(plan) structfun(@(choice) choice.value, plan.choices, 'UniformOutput', false), value, 'UniformOutput', false);
+    end
+    if strcmp(step.result, 'Targets')
+        text = nirs4all.internal.matrixJSON(value);
+    elseif strcmp(step.first, 'prediction') && isempty(value)
+        text = 'null';
+    elseif isfield(value, 'position') || strcmp(step.result, 'Table')
+        text = nirs4all.internal.metadataText(value);
+    elseif isfield(value, 'how')
+        text = object('values', jsonencode(value.values), 'how', object('method', jsonencode(value.how.method), 'classes', nirs4all.internal.list(value.how.classes)));
+    elseif iscell(value)
+        text = nirs4all.internal.list(value);
+    else
+        text = jsonencode(value);
+    end
+    answers = [answers {step.answer, text}]; %#ok<AGROW>
+end
+fit = object(answers{:});
+end
+
 function [fit, replay, retrain, dataset] = observe(plan, plan_text, work)
 replay = 'null'; retrain = 'null'; dataset = ''; recipe = member(plan_text, 'recipe');
 if strcmp(plan.route, 'archive'), fit = saved_file(plan, work); return; end
 if any(strcmp(plan.route, {'host', 'fold-cv'})), [fit, replay] = user_run(plan, recipe, work); return; end
+if strcmp(plan.route, 'dataset-calls'), [fit, replay] = dataset_calls(recipe); return; end
+if strcmp(plan.route, 'workspace-rows')
+    spec = plan.recipe; train = {}; scores = {};
+    for name = fieldnames(spec.targets).'
+        train{end+1} = nirs4all.dataset(spec.x, spec.targets.(name{1}), 'name', name{1}, 'sample_ids', spec.sample_ids);
+    end
+    query = spec.query; data = nirs4all.dataset(query.x, query.y, 'sample_ids', query.sample_ids);
+    folder = fullfile(work, 'octave.workspace');
+    nirs4all.run(member(recipe, 'pipeline'), train, 'refit', spec.refit, 'workspace_path', folder, 'save_charts', false);
+    space = nirs4all.open_workspace(folder);
+    rows = nirs4all.results(space, 'top', 'group_by', 'dataset');
+    for k = 1:numel(rows)
+        row = rows{k}; model = nirs4all.model(space, row);
+        key = [row.dataset num2str(row.params.alpha)];
+        path = nirs4all.export(model, fullfile(work, ['octave.' key '.n4a']));
+        predicted = nirs4all.predict(model, data); loaded = nirs4all.predict(nirs4all.load_model(path), data);
+        why = nirs4all.explain(model, data, 'method', 'exact');
+        cal = nirs4all.calibrate(model, data, 'coverages', .5); groups = fieldnames(cal.calibrators);
+        report = nirs4all.robustness(model, data);
+        again = nirs4all.predict(nirs4all.retrain(model, data, 'mode', 'transfer'), data);
+        values = [predicted.y_pred(1), loaded.y_pred(1), why.prediction(1), cal.calibrators.(groups{1}).radii.value, ...
+                  report.reference.metrics.metrics.rmse, again.y_pred(1)];
+        scores = [scores {key,jsonencode(values)}];
+    end
+    fit = object(scores{:}); return
+end
 if strcmp(plan.route, 'dataset-records')
     records = {}; scores = {};
     for key = fieldnames(plan.recipe.cases).'
@@ -212,7 +283,8 @@ if strcmp(plan.route, 'dataset-records')
             end
         end
         try
-            table = nirs4all.dataset(X, y, args{:});
+            if isfield(entry, 'files'), table = nirs4all.dataset(plan.query);
+            else, table = nirs4all.dataset(X, y, args{:}); end
         catch err
             records = [records {key{1}, object('refusal', jsonencode(err.message))}];
             continue
@@ -226,7 +298,8 @@ if strcmp(plan.route, 'dataset-records')
         end
         records = [records {key{1}, nirs4all.internal.datasetText(table)}];
         if asks(plan, 'run')
-            rows = nirs4all.dataset(plan.recipe.train.x, plan.recipe.train.y);
+            if isfield(entry, 'files'), rows = nirs4all.dataset(plan.data);
+            else, rows = nirs4all.dataset(plan.recipe.train.x, plan.recipe.train.y); end
             quiet = {'save_artifacts',false,'save_charts',false};
             run = nirs4all.run(member(recipe,'pipeline'),rows,'test_data',table,quiet{:});
             tuning = plan.recipe.tuning; tuning.score_data = table;
@@ -236,7 +309,7 @@ if strcmp(plan.route, 'dataset-records')
             cal = nirs4all.calibrate(run,table,'coverages',.5);
             groups = fieldnames(cal.calibrators);
             report = nirs4all.robustness(run,table);
-            values = [best.final.test_score, search.run.searches.trials.score, cal.calibrators.(groups{1}).radii.value, report.reference.metrics.metrics.rmse];
+            values = [best.final.test_score, search.run.searches.trials.score, cal.calibrators(1).(groups{1}).radii(1).value, report.reference.metrics(1).metrics.rmse];
             scores = [scores {key{1},jsonencode(values)}];
         end
     end

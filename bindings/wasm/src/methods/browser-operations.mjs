@@ -70,11 +70,11 @@ function receipt(text, X, Y) {
   const { mixing, ...r } = parseExact(text);
   return {
     ...r,
-    evaluationIds: r.evaluationIds ?? [],
+    evaluation_ids: r.evaluation_ids ?? [],
     spectra: rows(X),
     targets: rows(Y),
-    parentIds: r.calibrationIds.map((id, i) => (mixing ? [id, mixing[i].partner] : [id])),
-    parentWeights: r.calibrationIds.map((_, i) =>
+    parent_ids: r.calibration_ids.map((id, i) => (mixing ? [id, mixing[i].partner] : [id])),
+    parent_weights: r.calibration_ids.map((_, i) =>
       mixing ? [mixing[i].primary_weight, 1 - mixing[i].primary_weight] : [1],
     ),
   };

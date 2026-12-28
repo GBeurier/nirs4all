@@ -2,7 +2,7 @@
 //! of one or several runs, and the final model of one row of them.
 use std::collections::BTreeSet;
 
-use dag_ml_core::{without_states, NodeId};
+use dag_ml_core::{without_states, GraphSpec, NodeId};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -48,28 +48,23 @@ fn classes(run: &Value) -> Vec<Value> {
     }
 }
 
+/// A saved run has the graph of each refit, even without the table of results.
+fn fitted_description(run: &Value, id: &str) -> Option<Value> {
+    let graph = GraphSpec::deserialize(&run["package"]["template"]["graph"]).ok()?;
+    let node = graph.nodes.iter().find(|node| node.id.as_str() == id)?;
+    crate::run_result::models(&graph, [&node.id], &Value::Null).remove(id)
+}
+
 /// The name of the output, including a join or a base model selected by row.
 pub(crate) fn model_name(run: &Value) -> String {
     let output = &run["package"]["output_bindings"][0]["node_id"];
-    if let Some(id) = output.as_str() {
-        if let Some(name) = run["results"]["manifest"]["run"]["models"][id]["name"].as_str() {
-            return name.into();
-        }
+    let Some(id) = output.as_str() else {
+        return String::new();
+    };
+    if let Some(name) = run["results"]["manifest"]["run"]["models"][id]["name"].as_str() {
+        return name.into();
     }
-    // A saved model has its fitted graph even without the results of the run.
-    let nodes = &run["package"]["template"]["graph"]["nodes"];
-    let mut models = nodes
-        .as_array()
-        .into_iter()
-        .flatten()
-        .rev()
-        .filter(|node| node["kind"] == "model");
-    models
-        .clone()
-        .find(|node| node["id"] == *output)
-        .or_else(|| models.next())
-        .and_then(|node| dag_ml_core::NodeSpec::deserialize(node).ok())
-        .and_then(|node| crate::run_result::described(&node, &Value::Null))
+    fitted_description(run, id)
         .and_then(|model| model["name"].as_str().map(str::to_owned))
         .unwrap_or_default()
 }
@@ -187,63 +182,67 @@ pub fn final_model(answer: &Value, row: Option<&Value>) -> Result<Value, String>
         }
     };
     let wanted = row.unwrap_or(&best);
-    let of_run = |run: &&&Value| run["results"]["manifest"]["run_id"] == wanted["run_id"];
-    let run = runs.iter().find(of_run);
+    let run = runs
+        .into_iter()
+        .find(|run| run["training_outcome"]["run_id"] == wanted["run_id"]);
     if row.is_none() || wanted["variant_id"].is_null() {
-        let run = run.ok_or("no run has this `run_id`, or no run has a score")?;
-        return Ok((**run).clone());
+        return run
+            .cloned()
+            .ok_or_else(|| "no run has this `run_id`, or no run has a score".into());
     }
-    let mut first = run.map_or(Value::Null, |run| (**run).clone());
-    let others = first
-        .as_object_mut()
-        .and_then(|run| run.remove("other_refits"));
-    let others = others.as_ref().and_then(Value::as_array);
-    let named = wanted["model_id"].as_str().unwrap_or_default();
-    let facts = &first["results"]["manifest"]["run"]["models"][named];
-    // The model of a group comes with those of the other groups.
-    let node = facts["group_of"].as_str().unwrap_or(named);
-    let of_one = |name: &&str| ![REFIT, "avg", "w_avg", "macro"].contains(name);
-    let plain = |name: &'_ str| name.strip_suffix("_agg").unwrap_or(name).to_owned();
-    let fold = plain(wanted["fold_id"].as_str().unwrap_or(REFIT));
-    let rows = first["results"]["predictions"].as_array();
-    let folds = rows.into_iter().flatten();
-    let folds = folds.filter_map(|row| Some(plain(row["fold_id"].as_str()?)));
-    let folds = BTreeSet::from_iter(folds.filter(|name| of_one(&name.as_str())));
-    let inner = fold.contains('.');
-    if row.is_some() && of_one(&fold.as_str()) && (folds.len() > 1 || inner) {
+    let first = run.unwrap_or(&Value::Null);
+    let reports = first["training_outcome"]["score_set"]["reports"].as_array();
+    let mut reports = reports
+        .into_iter()
+        .flatten()
+        .filter(|r| r["level"] == "sample" && r["partition"] != "train_pool");
+    let of_one = |name: &str| ![REFIT, "avg", "w_avg", "macro"].contains(&name);
+    let fold = wanted["fold_id"].as_str().unwrap_or(REFIT);
+    let fold = fold.strip_suffix("_agg").unwrap_or(fold);
+    let folds = reports.clone().filter_map(|r| r["fold_id"].as_str());
+    let folds = BTreeSet::from_iter(folds.filter(|name| of_one(name)));
+    if of_one(fold) && (folds.len() > 1 || fold.contains('.')) {
         return Err(format!(
             "this row is the model of the fold `{fold}` alone, and a run keeps no model of a single \
              fold. Take the row `{REFIT}` or `avg` of this pipeline: its model learned every \
              training row"
         ));
     }
-    let models = std::iter::once(&first).chain(others.into_iter().flatten());
+    let others = first["other_refits"].as_array();
+    let models = std::iter::once(first).chain(others.into_iter().flatten());
     let models = models.filter(|model| {
         !model["package"].is_null()
             && model["training_outcome"]["selected_variant_id"] == wanted["variant_id"]
     });
+    let named = wanted["model_id"].as_str().unwrap_or_default();
     let last =
-        |model: &Value| model["training_outcome"]["outputs"][0]["binding"]["node_id"] == node;
-    let models = models.collect::<Vec<_>>();
-    if facts["feeds_model"] == true && !models.iter().any(|model| last(model)) {
-        // The last model of the row is another one, which reads the predictions of this one.
-        let has_node = |model: &&Value| {
-            let graph = &model["package"]["template"]["graph"];
-            let mut nodes = graph["nodes"].as_array().into_iter().flatten();
-            nodes.any(|other| other["id"] == node)
-        };
-        if let Some(model) = models.iter().copied().find(has_node) {
-            return with_output(model, node);
+        |model: &&Value| model["training_outcome"]["outputs"][0]["binding"]["node_id"] == named;
+    let mut selected = models.clone().find(last).cloned();
+    if selected.is_none() && reports.any(|r| r["producer_node"] == named) {
+        for model in models {
+            let Some(facts) = fitted_description(model, named) else {
+                continue;
+            };
+            // A group answers with the other groups. A base of a stack answers alone.
+            if facts["group_of"] == model["training_outcome"]["outputs"][0]["binding"]["node_id"] {
+                selected = Some(model.clone());
+                break;
+            }
+            if facts["feeds_model"] == true {
+                selected = Some(with_output(model, named)?);
+                break;
+            }
         }
     }
-    let model = models.into_iter().find(|model| last(model));
-    model.cloned().ok_or_else(|| {
+    let mut model = selected.ok_or_else(|| {
         let name = wanted["model_name"].as_str().unwrap_or("the model");
         format!(
             "`{name}` of this row has no final model of its own. A run refits its best pipeline, \
              and several with `\"refit\": {{\"top_k\": 3}}`."
         )
-    })
+    })?;
+    model.as_object_mut().unwrap().remove("other_refits");
+    Ok(model)
 }
 
 /// The model that answers in the record `model`, when another model of its recipe is the last one.

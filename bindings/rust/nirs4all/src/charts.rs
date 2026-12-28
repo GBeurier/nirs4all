@@ -1,7 +1,7 @@
 //! Charts of results and datasets, in one form that every host can draw.
 //!
 //! [`describe`] turns stored results or a dataset into a [`Chart`]: the numbers, axes, units and
-//! colours of the picture. [`draw_svg`] and [`draw_png`] draw it. A host with its own renderer reads the same
+//! colours of the picture. [`chart_json`] draws it as SVG or PNG. A host with its own renderer reads the same
 //! description and computes nothing. Only `charts/draw.rs` knows the drawing library.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -316,17 +316,6 @@ pub fn chart_output(input: &str, format: &str) -> Result<(String, Vec<u8>)> {
         return Ok((format.into(), serde_json::to_vec(&chart).map_err(json)?));
     }
     picture(&chart, format)
-}
-
-/// Draw a description as SVG text.
-pub fn draw_svg(chart: &Chart) -> Result<String> {
-    String::from_utf8(picture(chart, "svg")?.1).map_err(|error| error.to_string())
-}
-
-/// Draw a description as PNG.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn draw_png(chart: &Chart) -> Result<Vec<u8>> {
-    picture(chart, "png").map(|(_, bytes)| bytes)
 }
 
 fn picture(chart: &Chart, asked: &str) -> Result<(String, Vec<u8>)> {

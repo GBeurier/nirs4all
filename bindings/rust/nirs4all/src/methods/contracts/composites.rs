@@ -27,14 +27,6 @@ pub(super) fn validate_record_composite(
 }
 
 /// Validate owner wrappers after DAG-ML has proved the generic facet and references.
-pub fn validate_methods_facet_bytes(
-    content_type: &FacetContentType,
-    bytes: &[u8],
-) -> FacetResult<Option<ValidatedOwnerArtifact>> {
-    validate_methods_facet_beside(content_type, bytes, &StatesBeside::new())
-}
-
-/// [`validate_methods_facet_bytes`] of a content whose fitted states are other members.
 pub fn validate_methods_facet_beside(
     content_type: &FacetContentType,
     bytes: &[u8],

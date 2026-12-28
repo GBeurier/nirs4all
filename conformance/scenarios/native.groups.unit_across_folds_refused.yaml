@@ -16,4 +16,4 @@ recipe:
     - {}
 # Every row has its own group. Only the unit shows that two rows are repetitions.
 expect:
-  outcome: {refused: {default: "unit cannot cross partitions or folds", python: "cannot cross folds"}}
+  outcome: {refused: {default: "unit cannot cross partitions or folds"}}

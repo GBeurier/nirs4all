@@ -133,6 +133,8 @@ when hosts word it differently.
 | `conformal-rows` | Calibration and its application to the predictions of any model. `data` holds the rows of both, and `recipe` the options |
 | `portable` | Portable pipeline document on a dense dataset or a dataset record |
 | `fold-cv` | Cross-validation on a fold list given by the user, refit, replay |
+| `dataset-calls` | Call the public functions in `recipe.steps` with arguments in the order of `api.yaml`. Edits supply the next dataset. Reads put named answers in `fit`. The prediction step trains on the edited dataset and puts the validation RMSE in `replay`. |
+| `workspace-rows` | Reopen a workspace and compare each row's prediction, export, explanation, calibration, robustness and transfer to the Ridge fits in `tools/derive_workspace_rows.py`. |
 | `dataset-records` | Build and edit each dataset in `recipe.cases`. Compare the complete IO records in `fit`, including matrix values. With `run`, check the test and search scores, calibration radius and robustness score in `replay` against `expect.scores`. |
 | `dataset` | The reading of a file of a user, `data`, with the request in `recipe`. `fit` is `{"dataset", "warnings"}`: the record and what the reading said |
 | `columns` | The number of columns after each step, without a fit. `recipe` holds the `pipeline` and the `columns` of the sources |

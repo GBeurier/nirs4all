@@ -31,7 +31,7 @@ pub use crate::n4a_owner_portable::{
     NATIVE_ACTION_FEATURES,
 };
 use crate::native_methods_replay::configure_attested_methods_runtime;
-use crate::pipeline_workflow::dsl_cut_target::CUT_POINTS;
+use crate::pipeline_workflow::dsl_cut_target::{CUT_POINTS, CUT_TARGETS};
 use crate::pipeline_workflow::{
     fit_unscored_pipeline, train_native_pipeline_for_export, NativePipelineRecipe,
     NativePipelineStep,
@@ -39,7 +39,7 @@ use crate::pipeline_workflow::{
 use crate::DatasetPackageMethodsProvider;
 
 #[path = "recipe_archive.rs"]
-mod recipe_archive;
+pub(crate) mod recipe_archive;
 pub use recipe_archive::{recipe_archive, recipe_record};
 #[path = "fitted_model.rs"]
 mod fitted_model;
@@ -286,6 +286,8 @@ pub struct ModelPrediction {
     pub class_labels: Vec<Vec<String>>,
     /// The points where a step of the model cuts its measured target into classes.
     pub cut_points: Option<serde_json::Value>,
+    /// The targets in the order of the learned cuts.
+    pub cut_targets: Option<serde_json::Value>,
 }
 
 impl ModelPrediction {
@@ -330,15 +332,15 @@ pub(crate) fn predict_prepared_model(
 ) -> ActionResult<ModelPrediction> {
     let (prepared, replay) = execute(prepared, request_id, run_id, runtime)?;
     let model = &prepared.snapshot.context.owner_proofs[&prepared.root_id];
-    let mut cut_points = None;
+    let mut cuts = None;
     let class_labels = match (model.predictor_package(), model.initial_refit_package()) {
         (Some(package), _) => {
-            cut_points = package.template.campaign.metadata.get(CUT_POINTS);
+            cuts = Some(&package.template.campaign.metadata);
             package.output_bindings[0].class_labels.clone()
         }
         (_, Some(package)) => {
             let metadata = &package.effective_plan.campaign.metadata;
-            cut_points = metadata.get(CUT_POINTS);
+            cuts = Some(metadata);
             let names = metadata.get(CLASS_LABELS_METADATA).cloned();
             serde_json::from_value(names.unwrap_or_else(|| serde_json::json!([])))
                 .map_err(FacetRefusal::from)?
@@ -348,7 +350,8 @@ pub(crate) fn predict_prepared_model(
     Ok(ModelPrediction {
         replay,
         class_labels,
-        cut_points: cut_points.cloned(),
+        cut_points: cuts.and_then(|m| m.get(CUT_POINTS)).cloned(),
+        cut_targets: cuts.and_then(|m| m.get(CUT_TARGETS)).cloned(),
         receipt: prepared.receipt,
         sample_ids: prepared.sample_ids,
     })
@@ -374,13 +377,15 @@ pub fn produce_unscored_n4a_native(
         request.run_id,
     )
     .map_err(|e| NativeActionError::Producer(NativePipelineProducerError::Training(e)))?;
-    seal_model_facets(
-        request.record,
-        &value,
+    compose(
+        None,
         build_initial_refit_artifact_facets(&package)?,
         request.container_id,
-        request.embed_training_record,
         request.memory_budget,
+        request
+            .embed_training_record
+            .then_some((request.record, &value)),
+        vec![],
     )
 }
 
@@ -434,11 +439,12 @@ pub fn calibrate_n4a_native(
         },
     )?;
     let container = compose(
-        Some(container),
-        &before,
+        Some((container, &before)),
         fresh,
         container_id,
         request.memory_budget,
+        None,
+        vec![],
     )?;
     Ok(NativeCalibration {
         container,
@@ -701,13 +707,15 @@ fn retrain_rows(
     )
     .map_err(|e| NativeActionError::Producer(NativePipelineProducerError::Training(e)))?;
     Ok(NativeRetrained {
-        container: seal_model_facets(
-            request.record,
-            &value,
+        container: compose(
+            None,
             build_initial_refit_artifact_facets(&package)?,
             request.container_id,
-            request.embed_training_record,
             request.memory_budget,
+            request
+                .embed_training_record
+                .then_some((request.record, &value)),
+            vec![],
         )?,
         source_id: stored.source_id.clone(),
         outcome: None,

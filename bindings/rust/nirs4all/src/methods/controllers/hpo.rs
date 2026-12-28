@@ -7,10 +7,6 @@ use dag_ml_core::hpo::{
     HPO_MANIFEST_SCHEMA_VERSION,
 };
 use dag_ml_core::{hpo::MAX_HPO_CHECKPOINT_BYTES, parse_typed_json};
-use dag_ml_core::{
-    FoldSet, InMemoryLineageRecorder, RefitStrategy, ScoreSet, SelectionPolicy,
-    TrainingInfluenceKind, TrainingInfluenceManifest,
-};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -122,116 +118,12 @@ pub struct HpoBestTrial {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
-pub enum HpoEvent {
-    Asked {
-        trial_id: i64,
-    },
-    Intermediate {
-        trial_id: i64,
-        step: i32,
-        score: f64,
-        should_prune: bool,
-    },
-    Terminal {
-        trial_id: i64,
-        status: HpoTrialStatus,
-        score: Option<f64>,
-        failure: Option<HpoFailure>,
-    },
-}
-
-/// Explicit evaluator boundary. It exposes DAG-ML's real ownership primitives,
-/// not marker enums; the optimizer cannot manufacture folds, scores, lineage,
-/// a selection decision, or a refit. Native finetuning remains selection-only.
-pub struct HpoEvaluationBoundary<'a> {
-    pub folds: &'a FoldSet,
-    pub influence: &'a TrainingInfluenceManifest,
-    pub lineage: &'a mut InMemoryLineageRecorder,
-    pub scores: &'a mut ScoreSet,
-    pub selection: &'a SelectionPolicy,
-    pub refit_strategy: Option<RefitStrategy>,
-}
-
-impl HpoEvaluationBoundary<'_> {
-    pub fn validate(&self) -> HpoResult<()> {
-        self.folds
-            .validate()
-            .map_err(|error| HpoError::Evaluation {
-                reason: error.to_string(),
-            })?;
-        self.scores
-            .validate()
-            .map_err(|error| HpoError::Evaluation {
-                reason: error.to_string(),
-            })?;
-        self.selection
-            .validate()
-            .map_err(|error| HpoError::Evaluation {
-                reason: error.to_string(),
-            })?;
-        self.influence
-            .validate()
-            .map_err(|error| HpoError::Evaluation {
-                reason: error.to_string(),
-            })?;
-        if !self
-            .influence
-            .entries
-            .iter()
-            .any(|entry| entry.kind == TrainingInfluenceKind::HpoSelection)
-        {
-            return Err(HpoError::Evaluation {
-                reason: "training influence manifest has no hpo_selection entry".to_string(),
-            });
-        }
-        Ok(())
-    }
-}
-
-pub trait HpoEvaluator {
-    fn evaluate(
-        &mut self,
-        trial: &HpoTrial,
-        boundary: &mut HpoEvaluationBoundary<'_>,
-    ) -> HpoResult<HpoTerminal>;
-
-    /// Override when evaluation has epochs/resources to report. The default
-    /// preserves simple evaluators while allowing native pruning to be decided
-    /// by Methods during the trial rather than after a leaked final score.
-    fn evaluate_with_reporter(
-        &mut self,
-        trial: &HpoTrial,
-        boundary: &mut HpoEvaluationBoundary<'_>,
-        _reporter: &mut dyn HpoIntermediateReporter,
-    ) -> HpoResult<HpoTerminal> {
-        self.evaluate(trial, boundary)
-    }
-}
-
-pub trait HpoIntermediateReporter {
-    fn report(&mut self, step: i32, score: f64) -> HpoResult<HpoReportOutcome>;
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum HpoReportOutcome {
-    Continue,
-    Pruned(HpoTrial),
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum HpoTerminal {
     Completed { score: f64 },
     Failed { failure: HpoFailure },
     Pruned { failure: HpoFailure },
     Cancelled { failure: HpoFailure },
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct HpoBatch {
-    pub trials: Vec<HpoTrial>,
-    pub native_error: Option<HpoNativeError>,
 }
 
 fn payload_sha256(payload: &[u8]) -> String {
@@ -835,36 +727,6 @@ pub(crate) fn register_methods_for_graph(
     crate::methods::register_host_feature_store(registry, runtime, operands, None, None, graph)
 }
 
-/// Register the complete native Methods controller set for one process.
-///
-/// The caller supplies the already-configured runtime and the controller id
-/// attested by its native HPO campaign.  Registration is preflighted before
-/// mutating the registry, so a duplicate id cannot leave a half-registered
-/// Methods runtime behind.  No study, model, or artifact handle is created by
-/// this operation.
-pub fn register_methods_runtime_controllers(
-    registry: &mut dag_ml_core::runtime::RuntimeControllerRegistry,
-    hpo_controller_id: dag_ml_core::ControllerId,
-    runtime: MethodsRuntime,
-) -> dag_ml_core::Result<()> {
-    if methods_native_controller_ids().contains(&hpo_controller_id) {
-        return Err(dag_ml_core::DagMlError::RuntimeValidation(
-            "Methods HPO controller id must differ from the native Methods model and estimator controller ids"
-                .to_string(),
-        ));
-    }
-    if registry.get(&hpo_controller_id).is_some() {
-        return Err(dag_ml_core::DagMlError::RuntimeValidation(format!(
-            "duplicate runtime controller `{hpo_controller_id}`"
-        )));
-    }
-    register_methods(registry, runtime.clone())?;
-    registry.register(Box::new(MethodsHpoController::new(
-        hpo_controller_id,
-        runtime,
-    )))
-}
-
 mod native {
     use super::*;
     use n4m::{
@@ -877,38 +739,6 @@ mod native {
         backend_abi: String,
         _context: n4m::Context,
         optimizer: Optimizer,
-        events: Vec<HpoEvent>,
-    }
-
-    // This adapter preserves the direct reporter lifecycle for the official
-    // binding's focused native tests; production scheduler operation uses the
-    // explicit RuntimeTunerSession bridge below instead.
-    #[allow(dead_code)]
-    struct MethodsHpoReporter<'a> {
-        study: &'a mut MethodsHpoStudy,
-        trial_id: i64,
-        pruned: Option<HpoTrial>,
-    }
-
-    impl HpoIntermediateReporter for MethodsHpoReporter<'_> {
-        fn report(&mut self, step: i32, score: f64) -> HpoResult<HpoReportOutcome> {
-            if self.pruned.is_some() {
-                return Err(HpoError::InvalidTrial {
-                    reason: "cannot report after native pruning terminalized the trial".to_string(),
-                });
-            }
-            if self.study.report_intermediate(self.trial_id, step, score)? {
-                let snapshot = self.study.snapshot_for(self.trial_id)?;
-                if snapshot.status != HpoTrialStatus::Pruned {
-                    return Err(HpoError::InvalidTrial {
-                        reason: "native pruner returned true without a PRUNED snapshot".to_string(),
-                    });
-                }
-                self.pruned = Some(snapshot.clone());
-                return Ok(HpoReportOutcome::Pruned(snapshot));
-            }
-            Ok(HpoReportOutcome::Continue)
-        }
     }
 
     impl MethodsHpoStudy {
@@ -937,7 +767,6 @@ mod native {
                 backend_abi,
                 _context: context,
                 optimizer,
-                events: Vec::new(),
             })
         }
         pub(super) fn restore(
@@ -974,16 +803,7 @@ mod native {
                 backend_abi,
                 _context: context,
                 optimizer,
-                events: Vec::new(),
             })
-        }
-        #[allow(dead_code)]
-        pub fn manifest(&self) -> &MethodsHpoControllerManifest {
-            &self.manifest
-        }
-        #[allow(dead_code)]
-        pub fn events(&self) -> &[HpoEvent] {
-            &self.events
         }
         pub fn ask(&mut self) -> HpoResult<HpoTrial> {
             let id = self
@@ -991,60 +811,7 @@ mod native {
                 .ask()
                 .and_then(|trial| trial.id())
                 .map_err(|error| native_error("ask", error))?;
-            let trial = self.snapshot_for(id)?;
-            self.events.push(HpoEvent::Asked { trial_id: trial.id });
-            Ok(trial)
-        }
-        #[allow(dead_code)]
-        pub fn ask_batch(&mut self, count: i32) -> HpoResult<HpoBatch> {
-            match self.optimizer.ask_batch(count) {
-                Ok(native_trials) => {
-                    let ids = native_trials
-                        .iter()
-                        .map(|trial| {
-                            trial
-                                .id()
-                                .map_err(|error| native_error("trial_get_id", error))
-                        })
-                        .collect::<HpoResult<Vec<_>>>()?;
-                    let trials = ids
-                        .into_iter()
-                        .map(|id| self.snapshot_for(id))
-                        .collect::<HpoResult<Vec<_>>>()?;
-                    for trial in &trials {
-                        self.events.push(HpoEvent::Asked { trial_id: trial.id });
-                    }
-                    Ok(HpoBatch {
-                        trials,
-                        native_error: None,
-                    })
-                }
-                Err(n4m::AskBatchError::Partial {
-                    error,
-                    trials: native_trials,
-                }) => {
-                    let ids = native_trials
-                        .iter()
-                        .map(|trial| {
-                            trial
-                                .id()
-                                .map_err(|error| native_error("trial_get_id", error))
-                        })
-                        .collect::<HpoResult<Vec<_>>>()?;
-                    let trials = ids
-                        .into_iter()
-                        .map(|id| self.snapshot_for(id))
-                        .collect::<HpoResult<Vec<_>>>()?;
-                    for trial in &trials {
-                        self.events.push(HpoEvent::Asked { trial_id: trial.id });
-                    }
-                    Ok(HpoBatch {
-                        trials,
-                        native_error: Some(to_native_error(error)),
-                    })
-                }
-                Err(n4m::AskBatchError::Error(error)) => Err(native_error("ask_batch", error)),
-            }
+            self.snapshot_for(id)
         }
         pub fn report_intermediate(
             &mut self,
@@ -1057,27 +824,9 @@ mod native {
                     reason: "intermediate score must be finite".to_string(),
                 });
             }
-            let should_prune = self
-                .optimizer
+            self.optimizer
                 .tell_intermediate(trial_id, step, score)
-                .map_err(|error| native_error("tell_intermediate", error))?;
-            self.events.push(HpoEvent::Intermediate {
-                trial_id,
-                step,
-                score,
-                should_prune,
-            });
-            // libn4m terminalizes a pruned trial as part of the intermediate
-            // operation. Calling tell_result(PRUNED) afterwards is invalid.
-            if should_prune {
-                self.events.push(HpoEvent::Terminal {
-                    trial_id,
-                    status: HpoTrialStatus::Pruned,
-                    score: None,
-                    failure: None,
-                });
-            }
-            Ok(should_prune)
+                .map_err(|error| native_error("tell_intermediate", error))
         }
         /// Terminalize natively and return the post-`tell` native snapshot.
         /// Returning the pre-tell `RUNNING` proposal would make persistence and
@@ -1109,57 +858,7 @@ mod native {
             self.optimizer
                 .tell_result(trial_id, status, score, native_failure.as_ref())
                 .map_err(|error| native_error("tell_result", error))?;
-            let snapshot = self.snapshot_for(trial_id)?;
-            self.events.push(HpoEvent::Terminal {
-                trial_id,
-                status: snapshot.status,
-                score: snapshot.score,
-                failure: snapshot.failure.clone(),
-            });
-            Ok(snapshot)
-        }
-        #[allow(dead_code)]
-        pub fn evaluate_one<E: HpoEvaluator>(
-            &mut self,
-            evaluator: &mut E,
-            boundary: &mut HpoEvaluationBoundary<'_>,
-        ) -> HpoResult<HpoTrial> {
-            boundary.validate()?;
-            let trial = self.ask()?;
-            let (terminal, pruned) = {
-                let mut reporter = MethodsHpoReporter {
-                    study: self,
-                    trial_id: trial.id,
-                    pruned: None,
-                };
-                let terminal = evaluator.evaluate_with_reporter(&trial, boundary, &mut reporter);
-                (terminal, reporter.pruned.take())
-            };
-            let terminal = match terminal {
-                Ok(terminal) => terminal,
-                Err(error) => {
-                    if pruned.is_some() {
-                        // The reporter's native intermediate call already
-                        // terminalized the trial; never issue a second tell.
-                        return Err(error);
-                    }
-                    let failure = HpoFailure {
-                        code: "HPO_EVALUATION".to_string(),
-                        message: error.to_string(),
-                        retryable: true,
-                    };
-                    // Do not strand a native RUNNING trial when the DAG-ML
-                    // evaluator itself fails. Preserve the original error.
-                    let _ = self.tell(trial.id, HpoTerminal::Failed { failure });
-                    return Err(error);
-                }
-            };
-            if let Some(snapshot) = pruned {
-                // Pruning is terminalized by tell_intermediate. The evaluator
-                // must not turn that native decision into a later tell result.
-                return Ok(snapshot);
-            }
-            self.tell(trial.id, terminal)
+            self.snapshot_for(trial_id)
         }
         pub fn best(&self) -> HpoResult<Option<HpoBestTrial>> {
             let Some((trial, score)) = self
@@ -1396,11 +1095,9 @@ pub(crate) use native::{create_options, create_space};
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::methods::inspect_methods_native_predictor_bytes_v1;
     use crate::methods::{
         controllers::pls::validate_methods_pls_descriptor_against_params, MethodsRuntimeLinkage,
-    };
-    use crate::methods::{
-        inspect_methods_native_predictor_bytes_v1, validate_methods_pls_node_params,
     };
     use dag_ml_core::controller::{
         ArtifactPolicy, ControllerCapability, ControllerFitScope, ControllerManifest,
@@ -1573,42 +1270,23 @@ mod tests {
     }
 
     #[test]
-    fn methods_pls_refuses_noncanonical_historical_sklearn_defaults() {
-        let mut params: BTreeMap<String, serde_json::Value> = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/methods/package/studio_pls_regression_v1_params.json"
-        ))
-        .unwrap();
-        params.insert("scale".to_string(), serde_json::json!(false));
-
-        assert!(validate_methods_pls_node_params(&params)
-            .unwrap_err()
-            .to_string()
-            .contains("historical sklearn parameters must keep canonical defaults"));
-    }
-
-    #[test]
     fn methods_runtime_registers_all_controllers_atomically() {
         if !crate::methods::test_runtime::available() {
             return;
         }
         let runtime = native_runtime();
-        let hpo_id = dag_ml_core::ControllerId::new("controller:tuner.methods").unwrap();
         let mut registry = RuntimeControllerRegistry::new();
 
-        register_methods_runtime_controllers(&mut registry, hpo_id.clone(), runtime.clone())
-            .unwrap();
+        register_methods(&mut registry, runtime.clone()).unwrap();
         let pls_id = dag_ml_core::ControllerId::new(METHODS_PLS_CONTROLLER_ID).unwrap();
         let ridge_id = dag_ml_core::ControllerId::new(METHODS_RIDGE_CONTROLLER_ID).unwrap();
         assert!(registry.get(&pls_id).is_some());
         assert!(registry.get(&ridge_id).is_some());
-        assert!(registry.get(&hpo_id).is_some());
 
-        let error = register_methods_runtime_controllers(&mut registry, hpo_id.clone(), runtime)
-            .unwrap_err();
+        let error = register_methods(&mut registry, runtime).unwrap_err();
         assert!(error.to_string().contains("duplicate runtime controller"));
         assert!(registry.get(&pls_id).is_some());
         assert!(registry.get(&ridge_id).is_some());
-        assert!(registry.get(&hpo_id).is_some());
     }
 
     #[test]
@@ -1663,6 +1341,20 @@ mod tests {
             params_fingerprint: "params:methods-pls.release".to_string(),
             training_loss_fingerprint: None,
         };
+
+        let mut changed = request.clone();
+        let descriptor = changed
+            .artifact
+            .native_predictor_descriptor
+            .as_mut()
+            .unwrap();
+        descriptor.writer_abi.patch += 1;
+        descriptor.descriptor_fingerprint = descriptor.compute_fingerprint().unwrap();
+        assert!(controller
+            .hydrate_artifact_payload(&changed, &payload)
+            .unwrap_err()
+            .to_string()
+            .contains("does not match its inspected predictor descriptor"));
 
         let first = controller
             .hydrate_artifact_payload(&request, &payload)
@@ -2383,28 +2075,25 @@ mod tests {
     }
 
     #[test]
-    fn real_n4m_lifecycle_batch_trials_best_and_checkpoint() {
+    fn real_n4m_lifecycle_trials_best_and_checkpoint() {
         if !crate::methods::test_runtime::available() {
             return;
         }
         let _runtime = native_runtime();
         let config = native_config();
         let mut study = MethodsHpoStudy::create(config.clone()).unwrap();
-        let batch = study.ask_batch(2).unwrap();
-        assert_eq!(batch.trials.len(), 2);
-        assert!(batch.native_error.is_none());
-        assert!(batch.trials.iter().all(|trial| trial.id >= 0));
-        assert_eq!(batch.trials[0].parameter_order, vec!["n_components"]);
+        let first = study.ask().unwrap();
+        let second = study.ask().unwrap();
+        assert!(first.id >= 0 && second.id >= 0);
+        assert_eq!(first.parameter_order, vec!["n_components"]);
 
+        study.report_intermediate(first.id, 0, 2.0).unwrap();
         study
-            .report_intermediate(batch.trials[0].id, 0, 2.0)
-            .unwrap();
-        study
-            .tell(batch.trials[0].id, HpoTerminal::Completed { score: 1.0 })
+            .tell(first.id, HpoTerminal::Completed { score: 1.0 })
             .unwrap();
         study
             .tell(
-                batch.trials[1].id,
+                second.id,
                 HpoTerminal::Failed {
                     failure: HpoFailure {
                         code: "EVALUATION_FAILED".into(),
@@ -2422,10 +2111,8 @@ mod tests {
         assert_eq!(trials[1].status, HpoTrialStatus::Failed);
         assert!(trials[1].failure.as_ref().unwrap().retryable);
         assert_eq!(study.best().unwrap().unwrap().score, 1.0);
-        assert!(study
-            .events()
-            .iter()
-            .any(|event| matches!(event, HpoEvent::Intermediate { step: 0, .. })));
+        assert_eq!(trials[0].intermediates[0].step, 0);
+        assert_eq!(trials[0].intermediates[0].score, 2.0);
 
         let checkpoint = study.save_checkpoint().unwrap();
         let restored = MethodsHpoStudy::restore(config, &checkpoint).unwrap();
@@ -2483,12 +2170,9 @@ mod tests {
             .intermediates
             .iter()
             .any(|item| item.step == 0 && item.score == 9.0 && item.should_prune));
-        assert!(study.events().iter().any(|event| {
-            matches!(event, HpoEvent::Terminal { trial_id, status: HpoTrialStatus::Failed, .. } if *trial_id == failed.id)
-        }));
-        assert!(study.events().iter().any(|event| {
-            matches!(event, HpoEvent::Terminal { trial_id, status: HpoTrialStatus::Pruned, .. } if *trial_id == third.id)
-        }));
+        assert!(trials
+            .iter()
+            .any(|trial| trial.id == failed.id && trial.status == HpoTrialStatus::Failed));
 
         let checkpoint = study.save_checkpoint().unwrap();
         // The bundle stores the opaque N4MOPT member through serde JSON, so

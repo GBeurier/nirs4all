@@ -85,7 +85,7 @@ export function transform(model: ModelSource, data: Data, step?: string, options
 export function retrain(source: ModelSource, data: Data, options?: { mode?: 'full' | 'transfer'; new_model?: Recipe; random_state?: number | bigint }): Promise<Model>;
 export type ResultKind = 'top' | 'best' | 'query' | 'report' | 'models' | 'classes' | 'notes' | 'validate' | 'compare' | 'summary' | 'steps';
 export function results(object: Model | Session | Workspace | Experiment, what?: ResultKind, options?: Record<string, unknown>): Promise<any>;
-export function model(object: Model | Session | Workspace, row?: string | Answer): Promise<Model>;
+export function model(object: ModelSource | Workspace | Experiment, row?: string | Answer): Promise<Model>;
 export interface ExplainOptions {
   method?: string; n_background?: number; background_indices?: Numbers; sample_indices?: Numbers; output?: number | string;
   feature_names?: readonly string[]; group_width?: number; group_ranges?: readonly (readonly [number, number])[];
@@ -431,7 +431,6 @@ export function load_archive_v2_native(): Promise<{
   n4m_host_controller_specs_json(manifest: string): string;
   n4m_terminal_procedure_refs_json(manifest: string): string;
   n4m_terminal_procedure_role_refs_json(manifest: string): string;
-  lower_staged_selection_recipe_json(recipe: string): string;
 }>;
 /** Host-authorized call options; the optional memory budget is the only bound on a call. */
 export interface NativePackageReadOptions {

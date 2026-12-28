@@ -57,8 +57,8 @@ def test_ordered_pages_equal_dag_rows_and_preserve_scope(tmp_path, monkeypatch):
     assert a[0]["sample_ids"] != a[-1]["sample_ids"]
     for rows in (a, b):
         assert "s10" in rows[0]["sample_ids"]
-        assert sum(row["fold_id"] == "" for row in rows) == 1
-        assert rows[-1]["fold_id"] == "" and not rows[-1]["y_true"]
+        assert sum(row["fold_id"] == "final" for row in rows) == 1
+        assert next(row for row in rows if row["fold_id"] == "final")["y_true"]
 
     # Only the index and DAG triple are needed at query time.
     entry = native_workspace(workspace, "list")["result"]["runs"][0]
@@ -86,12 +86,13 @@ def test_ordered_pages_equal_dag_rows_and_preserve_scope(tmp_path, monkeypatch):
     for key in filters:
         empty = query(workspace, run_ids, filters=filters | {key: "absent"})
         assert empty["result"] == {"rows": [], "next_cursor": None}
-    final = {"fold_id": ""}
+    final = {"fold_id": "final"}
+    first, second = [entry for entry in expected if entry["prediction"]["fold_id"] == "final"]
     page = query(workspace, run_ids, limit=1, filters=final)["result"]
-    assert page["rows"] == [expected[len(b) - 1]]
+    assert page["rows"] == [first]
     assert page["next_cursor"] is not None
     last = query(workspace, run_ids, limit=1, filters=final, cursor=page["next_cursor"])
-    assert last["result"] == {"rows": [expected[-1]], "next_cursor": None}
+    assert last["result"] == {"rows": [second], "next_cursor": None}
 
     # A short page entirely within the first requested run leaves later files alone.
     manifest = entry["members"]["results/manifest.json"]
@@ -200,8 +201,13 @@ def test_refuse_unsupported_dag_blocks_before_filtering(tmp_path, field, value, 
     workspace = tmp_path / "workspace"
     native_workspace(workspace, "create", project_id="predictions")
     triple, _ = saved_run(tmp_path / "first", "first")
+    # Use unlinked rows so score validation at import cannot catch the damaged block first.
+    manifest_path = triple / "manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    del manifest["run"], manifest["score_links"]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     path = triple / "predictions.parquet"
-    table = parquet.read_table(path)
+    table = parquet.read_table(path).drop(["score_links"])
     rows = table.to_pylist()
     assert len(rows) > 2
     rows[-1][field] = value

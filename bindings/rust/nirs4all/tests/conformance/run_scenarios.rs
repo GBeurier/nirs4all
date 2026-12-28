@@ -633,8 +633,181 @@ impl Scenario<'_> {
         Ok([fit, Value::Null, Value::Null])
     }
 
+    /// The public commands have the names in the table. Rust keeps the matrix beside the view.
+    fn dataset_calls(&self) -> Result<Observed> {
+        use nirs4all::io::core::dataset_view::DatasetView;
+
+        let recipe = &self.plan["recipe"];
+        let data = &recipe["dataset"];
+        let mut x = data["X"].as_array().unwrap().clone();
+        let rows = json!({"sample_ids":data["sample_ids"], "wavelengths":data["wavelengths"], "targets":[data["y"]]});
+        let mut view =
+            read_dataset(json!({"rows":rows, "matrices":[x], "editable":true}))?.0["view"].take();
+        let mut answers = json!({});
+        let mut rmse = Value::Null;
+        for step in recipe["steps"].as_array().unwrap() {
+            let name = step["call"].as_str().unwrap();
+            let mut args = step["args"].clone();
+            let mut flags = json!({});
+            let mut value = if step["first"] == "data" {
+                let options = args.as_object_mut().unwrap();
+                if let Some(more) = options.remove("X") {
+                    if let Some(indexes) = options.remove("indexes") {
+                        options.extend(indexes.as_object().unwrap().clone());
+                    }
+                    let more = more.as_array().unwrap();
+                    options.insert(
+                        "shapes".into(),
+                        json!([[more.len(), more[0].as_array().unwrap().len()]]),
+                    );
+                    x.extend_from_slice(more);
+                } else if let Some(settings) = options.remove("settings") {
+                    args = settings;
+                } else if let Some(columns) = options.remove("metadata") {
+                    args = json!({"columns":columns});
+                } else if options.contains_key("name") && options.contains_key("sample_ids") {
+                    args["sample"] = args["sample_ids"].take();
+                } else if options.len() == 1 && options.contains_key("values") {
+                    args = json!({"columns":[args["values"]]});
+                }
+                let request = json!({"view":view, "options":args, "matrices":[x]});
+                let mut answer = command(name, &request, &flags)?;
+                if step["result"] == "Dataset" {
+                    view = answer["view"].take();
+                    continue;
+                }
+                answer.get_mut("answer").map(Value::take).unwrap_or(answer)
+            } else {
+                let dataset = || -> Result<Value> {
+                    let table: DatasetView = serde_json::from_str(view.as_str().unwrap())?;
+                    Ok(read_dataset(json!({"rows":table.declared(), "matrices":[x]}))?.0)
+                };
+                match step["first"].as_str().unwrap() {
+                    "datasets" => {
+                        args["datasets"] = json!([dataset()?["dataset"]]);
+                        flags["methods-library"] = json!(self.library);
+                    }
+                    "prediction" => {
+                        let mut request = dataset()?;
+                        request["pipeline"] = recipe["pipeline"].clone();
+                        let model = run(&request, "", self.library, RUN)?;
+                        let best = nirs4all::results(&model["results"], &json!({"name":"best"}))?;
+                        rmse = best[0]["cv"]["rank_score"].clone();
+                        let rows = &args["prediction"];
+                        let query = read_dataset(json!({"rows":{"wavelengths":rows["wavelengths"]}, "matrices":[rows["X"]]}))?.0;
+                        let query = json!({"model":model, "dataset":query["dataset"]});
+                        args["prediction"] = predict(&query, self.library, RUN)?;
+                    }
+                    "choices" => args["strategy"] = json!("cartesian"),
+                    _ => {}
+                }
+                let mut answer = command(name, &args, &flags)?;
+                match step["result"].as_str().unwrap() {
+                    "Datasets" => {
+                        answer["datasets"][0]["dataset"]["sources"][0]["array"]["values"].take()
+                    }
+                    "Variants" => answer["variants"]
+                        .as_array_mut()
+                        .unwrap()
+                        .iter_mut()
+                        .map(|plan| {
+                            let mut choices = plan["choices"].take();
+                            for choice in choices.as_object_mut().unwrap().values_mut() {
+                                *choice = choice["value"].take();
+                            }
+                            choices
+                        })
+                        .collect(),
+                    "Record" => answer["scoring"].take(),
+                    _ => answer,
+                }
+            };
+            if let Some(fields) = step["fields"].as_array() {
+                value
+                    .as_object_mut()
+                    .unwrap()
+                    .retain(|key, _| fields.contains(&json!(key)));
+            }
+            answers[step["answer"].as_str().unwrap()] = value;
+        }
+        Ok([answers, rmse, Value::Null])
+    }
+
+    fn workspace_rows(&self) -> Result<Observed> {
+        let recipe = &self.plan["recipe"];
+        let folder = self.file("workspace");
+        let mut datasets = Vec::new();
+        for (name, y) in recipe["targets"].as_object().unwrap() {
+            let item = json!({"rows":{"name":name,"targets":[y],"sample_ids":recipe["sample_ids"]}, "matrices":[recipe["x"]]});
+            datasets.push(read_dataset(item)?.0);
+        }
+        let request = json!({"datasets":datasets, "workspace":folder, "save_charts":false,
+            "pipeline":recipe["pipeline"], "refit":recipe["refit"]});
+        run(&request, "", self.library, RUN)?;
+        let results = ask_workspace(&folder, &json!({"name":"query"}))?;
+        let rows = nirs4all::results(&results, &json!({"name":"top","group_by":["dataset"]}))?;
+        let data = arrays(&recipe["query"])?["dataset"].take();
+        let flags = json!({"methods-library":self.library,"run-id":RUN});
+        let mut found = json!({});
+        for row in rows {
+            let key = format!(
+                "{}{}",
+                row["dataset"].as_str().unwrap(),
+                row["params"]["alpha"].as_f64().unwrap()
+            );
+            let path = self.file(&format!("{key}.n4a"));
+            ask_workspace(
+                &folder,
+                &json!({"name":"export_model","run_id":row["run_id"],"row":row,"destination":path}),
+            )?;
+            let model = command("load_model", &Value::Null, &json!({"archive":path}))?;
+            let query = json!({"model":model,"dataset":data});
+            let prediction = command("predict", &query, &flags)?;
+            let again = self.file("again.n4a");
+            command("export", &model, &json!({"destination":again}))?;
+            let replay = |path: &Path| {
+                let mut options = flags.clone();
+                options["archive"] = json!(path);
+                command("predict", &json!({"dataset":data}), &options)
+            };
+            let loaded = replay(&again)?;
+            let why = command(
+                "explain",
+                &json!({"model":model,"dataset":data,"options":{"method":"exact"}}),
+                &flags,
+            )?;
+            let cal = command(
+                "calibrate",
+                &json!({"model":model,"dataset":data,"options":{"coverages":[0.5]}}),
+                &flags,
+            )?;
+            let report = command(
+                "robustness",
+                &json!({"model":model,"dataset":data,"scenarios":[]}),
+                &flags,
+            )?;
+            let mut options = flags.clone();
+            options["destination"] = json!(again);
+            command(
+                "retrain",
+                &json!({"model":model,"dataset":data,"mode":"transfer"}),
+                &options,
+            )?;
+            found[key] = json!([
+                prediction["y_pred"][0],
+                loaded["y_pred"][0],
+                why["prediction"][0][0],
+                cal["calibrators"][0]["[]"]["radii"][0]["value"],
+                report["reference"]["metrics"][0]["metrics"]["rmse"],
+                replay(&again)?["y_pred"][0]
+            ]);
+        }
+        Ok([found, Value::Null, Value::Null])
+    }
+
     fn observe(&self) -> Result<Observed> {
         match self.plan["route"].as_str().unwrap_or_default() {
+            "workspace-rows" => self.workspace_rows(),
             "workspace-record" => {
                 let mut flags = json!({"workspace": self.file("workspace")});
                 let mut request = self.recipe()?;
@@ -692,6 +865,7 @@ impl Scenario<'_> {
             "conformal-rows" => self.conformal_rows(),
             "portable" => self.portable(),
             "archive" => self.saved_file(),
+            "dataset-calls" => self.dataset_calls(),
             "dataset-records" => {
                 use nirs4all::io::core::{
                     dataset_item::{dataset_item, declared_rows},
@@ -700,7 +874,16 @@ impl Scenario<'_> {
                 let recipe = &self.plan["recipe"];
                 let mut records = json!({});
                 let mut replay = Value::Null;
-                for (name, case) in recipe["cases"].as_object().unwrap() {
+                let cases = recipe["cases"].as_object().unwrap();
+                let file = |key: &str| {
+                    read_dataset(json!({"input": self.plan[key]}))
+                        .map(|(mut item, _)| item["dataset"].take())
+                };
+                for (name, case) in cases {
+                    if case["files"] == true {
+                        records[name] = file("query")?;
+                        continue;
+                    }
                     let mut rows = case["options"].as_object().cloned().unwrap_or_default();
                     rows.entry("name").or_insert(json!("dataset"));
                     if let Some(parts) = rows.remove("partition") {
@@ -753,9 +936,15 @@ impl Scenario<'_> {
                     }
                     read.rows = view.declared().clone();
                     records[name] = dataset_item(read)?.item["dataset"].take();
-                    if self.runs("run") {
+                }
+                if self.runs("run") {
+                    for (name, case) in cases {
                         let data = &records[name];
-                        let train = arrays(&recipe["train"])?["dataset"].take();
+                        let train = if case["files"] == true {
+                            file("data")?
+                        } else {
+                            arrays(&recipe["train"])?["dataset"].take()
+                        };
                         let steps = &recipe["pipeline"];
                         let model = run(
                             &json!({"dataset":train, "pipeline":steps, "test_data":data}),

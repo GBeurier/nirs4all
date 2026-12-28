@@ -1,0 +1,152 @@
+schema: nirs4all.test-scenario.v0
+id: host.dataset.calls
+title: "Read and edit named samples, then train with their folds and one copy"
+families: [T01, T05]
+origin:
+  kind: definition
+  ref: "Dataset selectors, sorted metadata classes and pooled validation RMSE"
+  # import numpy as np
+  # from sklearn.linear_model import Ridge
+  # from sklearn.metrics import root_mean_squared_error
+  # X = np.array([[0,0],[1,1],[2,4],[3,2],[4,2],[5,4],[1,2]])
+  # y = np.array([1,2,4,4,5,7,2])
+  # p = np.empty(6)
+  # for t,v in [([0,1,2,6],[3,4,5]), ([3,4,5],[0,1,2])]:
+  #     p[v] = Ridge(alpha=1).fit(X[t], y[t]).predict(X[v])
+  # root_mean_squared_error(y[:6], p)
+route: dataset-calls
+operations: [dataset, run, predict, scoring_targets, generate_variants, generate]
+recipe:
+  dataset:
+    X: [[0, 0], [1, 1], [2, 4], [3, 2], [4, 2], [5, 4]]
+    y: [1, 2, 4, 4, 5, 7]
+    sample_ids: [zed, ash, elm, oak, fir, birch]
+    wavelengths: [1000, 1250]
+  # Arguments follow the public signature. Without an answer the step edits the dataset.
+  steps:
+    - call: add_samples
+      args: {X: [[6, 1], [7, 0]], indexes: {partition: test, sample: [pine, beech]}}
+    - call: add_targets
+      args: {values: [7, 9]}
+    - call: declare
+      args: {settings: {task_type: regression, signal_type: absorbance}}
+    - call: change_spectra
+      args: {scenario: {kind: spectral_offset, severity: 0.5}}
+      answer: shifted
+    - call: add_metadata
+      args: {metadata: {lot: [west, east, east, null, east, west, north, east]}}
+    - call: add_metadata_column
+      args: {column: mass, values: [10, null, 12, 13, 14, 15, 16, 17]}
+    - call: metadata
+      args: {selector: {sample: [oak, ash]}}
+      answer: before
+    - call: update_metadata
+      args: {column: lot, values: [null, west], selector: {sample: [oak, ash]}}
+    - call: augment_samples
+      args: {X: [[1, 2]], augmentation: drift, selector: {sample: ash}}
+    - call: update_metadata
+      args: {column: mass, values: [21, 23], selector: {sample: [oak, ash]}, include_augmented: false}
+    - call: set_tag
+      args: {name: grade, sample_ids: [oak, ash], values: [high, low]}
+    - call: get_tag
+      args: {name: grade, selector: {partition: train, sample: [pine, oak, ash, zed]}}
+      answer: grades
+    - call: bands
+      args: {unit: cm-1}
+      answer: bands
+    - call: signal_type
+      args: {}
+      answer: signal
+    - call: x
+      args: {selector: {partition: train, sample: [pine, oak, ash, zed]}, include_augmented: false}
+      answer: spectra
+    - call: x_rows
+      args: {sample_ids: [pine, 'ash:copy0', oak, zed]}
+      answer: requested
+    - call: y
+      args: {selector: {partition: train, sample: [pine, oak, ash, zed]}, include_augmented: false}
+      answer: targets
+    - call: y
+      args: {selector: {partition: test}}
+      answer: appended
+    - call: rows
+      args: {selector: {partition: train, sample: [pine, oak, ash, zed]}, include_augmented: false}
+      answer: rows
+    - call: rows
+      args: {selector: {partition: train, sample: [pine, oak, ash, zed]}}
+      answer: copies
+    - call: metadata
+      args: {selector: {partition: train, sample: [pine, oak, ash, zed]}, include_augmented: false}
+      answer: metadata
+    - call: metadata_numeric
+      args: {column: lot, selector: {partition: train, sample: [pine, oak, ash, zed]}, method: label, include_augmented: false}
+      answer: labels
+    - call: metadata_numeric
+      args: {column: lot, selector: {partition: train, sample: [pine, oak, ash, zed]}, method: onehot}
+      answer: indicators
+    - call: set_folds
+      args:
+        folds:
+          - {fold_id: fold0, train_sample_ids: [zed, ash, elm], validation_sample_ids: [oak, fir, birch]}
+          - {fold_id: fold1, train_sample_ids: [oak, fir, birch], validation_sample_ids: [zed, ash, elm]}
+    - call: dataset_summary
+      args: {}
+      fields: [num_samples, partitions, copies, n_sources, num_features, num_targets, task_type, task_type_declared, metadata_columns, tags]
+      answer: summary
+    - call: generate_variants
+      args: {recipe: {model: {_or_: [ridge, pls]}, alpha: {_range_: [1, 2]}}}
+      answer: variants
+    - call: generate
+      args: {choices: {alpha: [1, 2], model: [ridge, pls]}}
+      answer: choices
+    - call: scoring_targets
+      args: {prediction: {X: [[6, 1], [7, 0]], wavelengths: [1000, 1250]}, values: [7, 9]}
+      answer: cuts
+  pipeline:
+    - model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}
+expect:
+  outcome: run
+  spectra: [shifted, spectra, requested]
+  answers:
+    shifted: [[0.5, 0.5], [1.5, 1.5], [2.5, 4.5], [3.5, 2.5], [4.5, 2.5], [5.5, 4.5], [6.5, 1.5], [7.5, 0.5]]
+    grades: [null, low, high]
+    bands: [10000, 8000]
+    signal: absorbance
+    spectra: [[0, 0], [1, 1], [3, 2]]
+    requested: [[6, 1], [1, 2], [3, 2], [0, 0]]
+    targets: [[1], [2], [4]]
+    appended: [[7], [9]]
+    before: {lot: [east, null], mass: [null, 13]}
+    rows:
+      position: [0, 1, 3]
+      sample: [zed, ash, oak]
+      partition: [train, train, train]
+      origin: [zed, ash, oak]
+      augmentation: [null, null, null]
+    copies:
+      position: [0, 1, 3, 8]
+      sample: [zed, ash, oak, 'ash:copy0']
+      partition: [train, train, train, train]
+      origin: [zed, ash, oak, ash]
+      augmentation: [null, null, null, drift]
+    metadata: {lot: [west, null, west], mass: [10, 21, 23]}
+    labels: {values: [2, 3, 2], how: {method: label, classes: [east, north, west, null]}}
+    indicators:
+      values: [[0, 0, 1, 0], [0, 0, 0, 1], [0, 0, 1, 0], [0, 0, 0, 1]]
+      how: {method: onehot, classes: [east, north, west, null]}
+    summary:
+      num_samples: 9
+      partitions: {train: 6, test: 2}
+      copies: 1
+      n_sources: 1
+      num_features: 2
+      num_targets: 1
+      task_type: regression
+      task_type_declared: true
+      metadata_columns: [lot, mass]
+      tags: [grade]
+    variants: [{model: ridge, alpha: 1}, {model: ridge, alpha: 2}, {model: pls, alpha: 1}, {model: pls, alpha: 2}]
+    choices: [{alpha: 1, model: ridge}, {alpha: 1, model: pls}, {alpha: 2, model: ridge}, {alpha: 2, model: pls}]
+    cuts: null  # Ridge leaves measured targets unchanged.
+  rmse: 1.305472901824812
+  cross_host: {numeric_atol: 1.0e-10}

@@ -99,7 +99,7 @@
       "refuses": "Invalid selector, missing column or incompatible row counts.",
       "method": "SpectroDataset",
       "python": "data X indexes=None wavelengths=None unit='nm' feature_names=None",
-      "r": "data X indexes=list() wavelengths=NULL unit=\"nm\"",
+      "r": "data X indexes=list() wavelengths=NULL unit=\"nm\" feature_names=NULL",
       "javascript": "data, X, indexes = {}, bands = {}",
       "command": "add_samples",
       "octave": "data X indexes varargin",

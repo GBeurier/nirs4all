@@ -527,24 +527,6 @@ pub fn register_host_feature_store(
     Ok(FeatureStore(shared))
 }
 
-/// Inspect complete N4ME bytes and derive their descriptor. The method id and
-/// capabilities come from the imported native state, the roles from the
-/// native manifest of that method.
-pub fn inspect_methods_native_estimator_bytes_v1(
-    owner_controller: &ControllerId,
-    payload: &[u8],
-) -> Result<NativeEstimatorDescriptorV1> {
-    inspect_descriptor(&NativeCatalog::live()?, owner_controller, payload)
-}
-
-/// Inspect a declared estimator using its controller identity.
-pub fn inspect_methods_native_estimator_descriptor_v1(
-    artifact: &ArtifactRef,
-    payload: &[u8],
-) -> Result<NativeEstimatorDescriptorV1> {
-    inspect_estimator_artifact(&NativeCatalog::live()?, artifact, payload)
-}
-
 fn inspect_estimator_artifact(
     catalog: &NativeCatalog,
     artifact: &ArtifactRef,
@@ -1855,10 +1837,6 @@ impl MethodsEstimatorController {
         Ok(())
     }
 
-    pub fn role(&self) -> N4mRole {
-        self.role
-    }
-
     fn handle(&self, kind: HandleKind) -> HandleRef {
         HandleRef {
             handle: self.shared.next_handle.fetch_add(1, Ordering::SeqCst) + 1,
@@ -2594,9 +2572,9 @@ impl MethodsEstimatorController {
                         let copies = (fit.x.rows..appended.x.rows).collect::<Vec<_>>();
                         let copies = pick_rows(&appended, &copies);
                         crate::bridge::call("augmentation",&[serde_json::json!({
-                            "methodId":params.get(ESTIMATOR_METHOD_PARAM),"seed":params.get("seed"),"nodeId":node_id,
-                            "phase":task.phase,"foldId":task.fold_id,"calibrationIds":origins,
-                            "evaluationIds":features.validation.as_ref().or(features.test.as_ref()).map(|p|&p.sample_ids),
+                            "method_id":params.get(ESTIMATOR_METHOD_PARAM),"seed":params.get("seed"),"node_id":node_id,
+                            "phase":task.phase,"fold_id":task.fold_id,"calibration_ids":origins,
+                            "evaluation_ids":features.validation.as_ref().or(features.test.as_ref()).map(|p|&p.sample_ids),
                             "mixing":mixing
                         }).to_string().into(),matrix(&copies.x)?.into(), copies.y.as_ref().map(matrix).transpose()?.map(Into::into).unwrap_or_default()]).map_err(invalid)?;
                     }
@@ -6175,8 +6153,12 @@ mod tests {
             assert_eq!(descriptor.format, "N4ME");
             assert_eq!(
                 descriptor,
-                &inspect_methods_native_estimator_descriptor_v1(&record.artifact, &payload)
-                    .unwrap()
+                &inspect_estimator_artifact(
+                    &NativeCatalog::live().unwrap(),
+                    &record.artifact,
+                    &payload
+                )
+                .unwrap()
             );
             payloads.insert(record.artifact.id.clone(), payload);
         }
@@ -6792,8 +6774,12 @@ mod tests {
         );
         let node = &plan.node_plans[&NodeId::new("model:cppls").unwrap()];
         let payload = base64(case["n4me_base64"].as_str().unwrap());
-        let descriptor =
-            inspect_methods_native_estimator_bytes_v1(&node.controller_id, &payload).unwrap();
+        let descriptor = inspect_descriptor(
+            &NativeCatalog::live().unwrap(),
+            &node.controller_id,
+            &payload,
+        )
+        .unwrap();
         let artifact = ArtifactRef {
             id: ArtifactId::new("artifact:n4m:model:cppls:python").unwrap(),
             kind: NATIVE_ESTIMATOR_ARTIFACT_KIND.to_string(),
@@ -6991,7 +6977,12 @@ mod tests {
             ]}, {"merge":"features"},
             {"model":{"class":"n4m.PLS","params":{"n_components":1,"scale":false}}}
         ])).unwrap();
-        preflight_methods_feature_graph(&admission.recipe, &admission.candidates).unwrap();
+        preflight_methods_feature_graph_for(
+            crate::methods::PORTABLE_FEATURE_PROFILE,
+            &admission.recipe,
+            &admission.candidates,
+        )
+        .unwrap();
         let envelope = envelope();
         let binding: DataBinding = serde_json::from_value(json!({"node_id":"model:portable","input_name":"x","request_id":"nir-to-tabular",
             "schema_fingerprint":envelope.schema_fingerprint,"plan_fingerprint":envelope.plan_fingerprint,"relation_fingerprint":envelope.relation_fingerprint,
@@ -7250,8 +7241,12 @@ mod tests {
         let admission =
             crate::methods::admit_portable_pipeline(&definition(json!([2, 2, 4, 0.01, 1.0, 0])))
                 .unwrap();
-        let resolved =
-            preflight_methods_feature_graph(&admission.recipe, &admission.candidates).unwrap();
+        let resolved = preflight_methods_feature_graph_for(
+            crate::methods::PORTABLE_FEATURE_PROFILE,
+            &admission.recipe,
+            &admission.candidates,
+        )
+        .unwrap();
         assert_eq!(resolved[0]["methodId"], "augmentation.noise.gaussian_noise");
         assert_eq!(resolved[0]["params"], json!({"sigma":0.05,"seed":11}));
         assert_eq!(resolved[1]["methodId"], "augmentation.scattering.dead_band");
@@ -7293,23 +7288,36 @@ mod tests {
             let mut declared =
                 crate::methods::admit_portable_pipeline(&definition(values)).unwrap();
             declared.recipe[1]["train_augmentation"]["params"]["kind"] = json!(kind);
-            let error = preflight_methods_feature_graph(&declared.recipe, &declared.candidates)
-                .unwrap_err()
-                .to_string();
+            let error = preflight_methods_feature_graph_for(
+                crate::methods::PORTABLE_FEATURE_PROFILE,
+                &declared.recipe,
+                &declared.candidates,
+            )
+            .unwrap_err()
+            .to_string();
             assert!(error.contains(expected), "{expected}: {error}");
         }
         // One of the four R spline renames resolves by unique live leaf.
         let mut spline = admission.clone();
         spline.recipe[1] = train_augmentation("spline_y_perturb", json!([-1, 0.005]), json!(3));
-        let renamed = preflight_methods_feature_graph(&spline.recipe, &spline.candidates).unwrap();
+        let renamed = preflight_methods_feature_graph_for(
+            crate::methods::PORTABLE_FEATURE_PROFILE,
+            &spline.recipe,
+            &spline.candidates,
+        )
+        .unwrap();
         assert_eq!(
             renamed[1]["methodId"],
             "augmentation.splines.spline_y_perturbations"
         );
         // A positional bool (`uniform`, after `spline_points`) is exactly 0 or 1.
         spline.recipe[1] = train_augmentation("spline_x_simplify", json!([8, 1]), json!(3));
-        let simplified =
-            preflight_methods_feature_graph(&spline.recipe, &spline.candidates).unwrap();
+        let simplified = preflight_methods_feature_graph_for(
+            crate::methods::PORTABLE_FEATURE_PROFILE,
+            &spline.recipe,
+            &spline.candidates,
+        )
+        .unwrap();
         assert_eq!(
             simplified[1]["methodId"],
             "augmentation.splines.spline_x_simplification"
@@ -7319,9 +7327,13 @@ mod tests {
             json!({"spline_points":8,"uniform":true,"seed":3})
         );
         spline.recipe[1] = train_augmentation("spline_x_simplify", json!([8, 2]), json!(3));
-        let error = preflight_methods_feature_graph(&spline.recipe, &spline.candidates)
-            .unwrap_err()
-            .to_string();
+        let error = preflight_methods_feature_graph_for(
+            crate::methods::PORTABLE_FEATURE_PROFILE,
+            &spline.recipe,
+            &spline.candidates,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             error.contains("$.recipe[1].train_augmentation.params.values[1]"),
             "{error}"
@@ -7335,9 +7347,13 @@ mod tests {
             {"model":{"class":"n4m.PLS","params":{"scale":false}}}
         ]))
         .unwrap();
-        let error = preflight_methods_feature_graph(&variance.recipe, &variance.candidates)
-            .unwrap_err()
-            .to_string();
+        let error = preflight_methods_feature_graph_for(
+            crate::methods::PORTABLE_FEATURE_PROFILE,
+            &variance.recipe,
+            &variance.candidates,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             error.contains("$.recipe[1]: train augmentation + feature selector"),
             "{error}"
@@ -7574,7 +7590,12 @@ mod tests {
             let admission = admit(model);
             // The carrier supplies the required input; nothing is resolved.
             assert_eq!(
-                preflight_methods_feature_graph(&admission.recipe, &admission.candidates).unwrap(),
+                preflight_methods_feature_graph_for(
+                    crate::methods::PORTABLE_FEATURE_PROFILE,
+                    &admission.recipe,
+                    &admission.candidates
+                )
+                .unwrap(),
                 admission.recipe
             );
             let (ctx, _) =
@@ -7623,7 +7644,12 @@ mod tests {
             ),
         ] {
             let admission = admit(model);
-            preflight_methods_feature_graph(&admission.recipe, &admission.candidates).unwrap();
+            preflight_methods_feature_graph_for(
+                crate::methods::PORTABLE_FEATURE_PROFILE,
+                &admission.recipe,
+                &admission.candidates,
+            )
+            .unwrap();
             let error = run_portable_graph_fold(&admission, &provider, &ids, nfit, 0, 7)
                 .expect_err("Methods refuses this fit input")
                 .to_string();
@@ -7643,9 +7669,13 @@ mod tests {
         }
         unused.profile = crate::methods::PORTABLE_FEATURE_PROFILE.into();
         unused.owner_profile = "feature_graph.v1".into();
-        let error = preflight_methods_feature_graph(&unused.recipe, &unused.candidates)
-            .expect_err("unused input")
-            .to_string();
+        let error = preflight_methods_feature_graph_for(
+            crate::methods::PORTABLE_FEATURE_PROFILE,
+            &unused.recipe,
+            &unused.candidates,
+        )
+        .expect_err("unused input")
+        .to_string();
         assert!(error.contains("not used by this method"), "{error}");
         // A carrier key outside the closed set is refused before any fit.
         for candidate in &mut unused.candidates {
@@ -7654,9 +7684,13 @@ mod tests {
                 json!({"groups":[0, 1]}),
             );
         }
-        let error = preflight_methods_feature_graph(&unused.recipe, &unused.candidates)
-            .unwrap_err()
-            .to_string();
+        let error = preflight_methods_feature_graph_for(
+            crate::methods::PORTABLE_FEATURE_PROFILE,
+            &unused.recipe,
+            &unused.candidates,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("unknown fit input `groups`"), "{error}");
     }
 }
@@ -7748,19 +7782,6 @@ fn retain_feature_store(
 /// becomes `{"train_augmentation": <declared>, "methodId", "params"}`; the
 /// declared recipe stays the canonical identity. No numerical operation or
 /// estimator fit occurs here.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn preflight_methods_feature_graph(
-    recipe: &[serde_json::Value],
-    candidates: &[BTreeMap<String, serde_json::Value>],
-) -> Result<Vec<serde_json::Value>> {
-    preflight_methods_feature_graph_for(
-        crate::methods::PORTABLE_FEATURE_PROFILE,
-        recipe,
-        candidates,
-    )
-}
-
-/// The declared profile selects the terminal role; the live manifest validates it.
 pub fn preflight_methods_feature_graph_for(
     profile: &str,
     recipe: &[serde_json::Value],

@@ -6,17 +6,17 @@ export interface EstimatorFeatureResolution {
   axis?: number[] | Float64Array;
 }
 export interface TrainingAugmentationReceipt {
-  methodId: string;
+  method_id: string;
   seed: number | null;
   node_id: string;
   phase: 'FIT_CV' | 'REFIT';
   fold_id: string | null;
-  calibrationIds: string[];
-  evaluationIds: string[];
+  calibration_ids: string[];
+  evaluation_ids: string[];
   spectra: number[][];
   targets: number[][];
-  parentIds: string[][];
-  parentWeights: number[][];
+  parent_ids: string[][];
+  parent_weights: number[][];
 }
 export interface EstimatorControllerOptions {
   methods: object;

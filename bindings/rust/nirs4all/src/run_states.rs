@@ -62,7 +62,7 @@ pub(crate) fn write(states: StatesBeside) -> Value {
 }
 
 /// The states of a record.
-fn read(record: &Value) -> Result<StatesBeside, String> {
+pub(crate) fn read(record: &Value) -> Result<StatesBeside, String> {
     let states = record["states"]
         .as_object()
         .ok_or("the record of a run needs its fitted states")?
@@ -87,7 +87,6 @@ fn read(record: &Value) -> Result<StatesBeside, String> {
 }
 
 /// The record with the text of each state, for a file.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn complete(mut record: Value) -> Result<Value, String> {
     if record.get("states").is_some() {
         let mut texts = Map::new();
@@ -114,14 +113,10 @@ pub(crate) fn complete(mut record: Value) -> Result<Value, String> {
     Ok(record)
 }
 
-fn text(part: &Value) -> Result<String, String> {
-    serde_json::to_string(part).map_err(|error| error.to_string())
-}
-
 /// The outcome of a record, with its states.
 pub fn outcome(record: &Value) -> Result<TrainingOutcome, String> {
-    let text = text(&record["training_outcome"])?;
-    TrainingOutcome::from_json_beside(&text, &read(record)?).map_err(|error| error.to_string())
+    TrainingOutcome::from_value_beside(&record["training_outcome"], &read(record)?)
+        .map_err(|error| error.to_string())
 }
 
 /// The outcome and the package of a record, with their states.
@@ -129,14 +124,12 @@ pub(crate) fn trained(
     record: &Value,
 ) -> Result<(TrainingOutcome, PortablePredictorPackage), String> {
     let states = read(record)?;
-    let package = text(&record["package"])?;
-    let package = PortablePredictorPackage::from_json_beside(&package, &states);
-    let outcome = text(&record["training_outcome"])?;
-    let outcome = TrainingOutcome::from_json_beside(&outcome, &states);
-    Ok((
-        outcome.map_err(|error| error.to_string())?,
-        package.map_err(|error| error.to_string())?,
-    ))
+    PortablePredictorPackage::from_record_beside(
+        &record["training_outcome"],
+        &record["package"],
+        &states,
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// The record of a run, without its results.

@@ -11,10 +11,18 @@ const PACKAGE: &[u8] =
 const CHILD: &[u8] = include_bytes!("fixtures/native_package_transport_v1/child_refit_v3.json");
 
 fn source() -> OwnedN4a {
-    native_package_container(
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("model.n4a");
+    write_native_package_file(
+        &path,
         Some(OUTCOME),
         PACKAGE,
         "transport:role",
+        N4aMemoryBudget::default(),
+    )
+    .unwrap();
+    open_owned_n4a_bytes(
+        std::fs::read(path).unwrap().into(),
         N4aMemoryBudget::default(),
     )
     .unwrap()
@@ -119,8 +127,21 @@ fn package_and_outcome_bytes_survive_without_legacy_zip_or_uri_aliases() {
 
 #[test]
 fn standalone_child_uses_full_refit_without_fabricated_parent_or_score() {
-    let base = native_package_container(None, CHILD, "transport:child", N4aMemoryBudget::default())
-        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("child.n4a");
+    write_native_package_file(
+        &path,
+        None,
+        CHILD,
+        "transport:child",
+        N4aMemoryBudget::default(),
+    )
+    .unwrap();
+    let base = open_owned_n4a_bytes(
+        std::fs::read(path).unwrap().into(),
+        N4aMemoryBudget::default(),
+    )
+    .unwrap();
     let loaded = read_native_package(&base, None).unwrap();
     assert_eq!(loaded.portable_refit_package().unwrap(), CHILD);
     assert!(loaded.training_outcome_bytes().is_err());
@@ -274,7 +295,9 @@ fn fixed_native_root_collision_is_explicit_and_generic_storage_remains_open() {
 fn opaque_package2_evidence_refuses_native_and_conformal_admission_before_methods_runtime() {
     let outcome = b"opaque:dagml/training_outcome.json";
     let package = b"opaque:dagml/portable_predictor_package.json";
-    let error = native_package_container(
+    let directory = tempfile::tempdir().unwrap();
+    let error = write_native_package_file(
+        &directory.path().join("opaque.n4a"),
         Some(outcome),
         package,
         "native:storage-fixture",
@@ -300,7 +323,9 @@ fn opaque_package2_evidence_refuses_native_and_conformal_admission_before_method
 #[test]
 fn opaque_package3_refuses_native_admission_before_methods_runtime() {
     let package = b"opaque:dagml/portable_refit_package.json";
-    let error = native_package_container(
+    let directory = tempfile::tempdir().unwrap();
+    let error = write_native_package_file(
+        &directory.path().join("opaque.n4a"),
         None,
         package,
         "native:v3-storage-fixture",
