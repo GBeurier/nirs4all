@@ -62,7 +62,7 @@ Numeric band labels normally give wavelengths in nm. Whole numbers from 0 or 1 a
 
 Matching by position requires the same number of columns. IO warns when it pairs equally wide files by position because their band names differ.
 It also warns when target files in one dataset configuration have no names in common and the same number of columns.
-The same rules apply when retraining. Scoring uses the names on a validity mask to match it to the measured values.
+A transfer keeps fitted steps, so its bands follow the same rules. A full retraining learns from the new data alone and takes its bands. Both take the targets of the new data. Scoring uses the names on a validity mask to match it to the measured values.
 Give `sample_ids` to name rows. The DataFrame row index is ignored.
 For sample IDs at or above 2⁵³, use integers or text so that no digits are lost.
 

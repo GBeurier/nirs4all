@@ -81,7 +81,7 @@ def test_matching(tmp_path, old, new, bands, targets, more, labels, order):
     if (old, new) == ("list", "dataset"):
         archive = run.export(tmp_path / "unnamed.n4a")
         np.testing.assert_allclose(n.predict(archive, held).y_pred, expected)
-        np.testing.assert_allclose(n.predict(n.retrain(archive, held, mode="transfer"), x).y_pred, Ridge().fit(x, y).predict(x))
+        np.testing.assert_allclose(n.predict(n.retrain(archive, held, mode="transfer"), x).y_pred, Ridge().fit(x, y).predict(x)[:, order])
     if (old, new) not in [("csv", "bare"), ("numpy", "integer"), ("frame", "dataset")]:
         return
     archive = run.export(tmp_path / "model.n4a")
@@ -95,7 +95,7 @@ def test_matching(tmp_path, old, new, bands, targets, more, labels, order):
         assert n.robustness(model, data)["reference"]["metrics"][0]["metrics"]["rmse"] == pytest.approx(error)
     for mode in ["full", "transfer"]:
         again = n.retrain(run, held, mode=mode)
-        np.testing.assert_allclose(n.predict(again, x).y_pred, Ridge().fit(x, y).predict(x))
+        np.testing.assert_allclose(n.predict(again, held).y_pred, Ridge().fit(x, y).predict(x)[:, order])
     data = n.dataset(*train) if isinstance(train, tuple) else n.dataset(train)
     data.add_samples(pd.DataFrame(x[:, order], columns=more))
     data.add_targets(pd.DataFrame(y[:, order], columns=labels))
@@ -109,6 +109,26 @@ def test_missing_target(labels):
     held = pd.DataFrame(Y[:, :len(labels)], columns=labels)
     with pytest.raises(ValueError, match="target.*0.*1"):
         train.add_targets(held)
+
+
+def test_a_retraining_takes_the_columns_of_the_new_data(tmp_path):
+    """Nothing learned is used again by a full retraining. A transfer keeps steps, and so their bands."""
+    def frame(labels): return pd.DataFrame(np.random.default_rng(len(labels)).normal(size=(12, len(labels))), columns=labels)
+    x, other = frame(["1100", "1110"]), frame(["2000", "2010", "2020"])
+    y = pd.Series(x.sum(axis=1), name="protein")
+    run = n.run([KFold(2), Ridge()], (x, y), **QUIET)
+    archive = run.export(tmp_path / "protein.n4a")
+    for name, new in [("moisture", y * 2), ("protein", y * 3)]:
+        new.name = name
+        for source in (run, archive):
+            for mode, bands in [("full", x), ("full", other), ("transfer", x)]:
+                again = n.retrain(source, (bands, new), mode=mode)
+                np.testing.assert_allclose(n.predict(again, bands).y_pred, Ridge().fit(bands, new).predict(bands))
+                assert n.calibrate(again, (bands, new), coverages=.5)["calibrators"]
+                with pytest.raises(ValueError, match=name):
+                    n.calibrate(again, (bands, new.rename("starch")), coverages=.5)
+    with pytest.raises(ValueError, match="1100"):
+        n.retrain(run, (other, y), mode="transfer")
 
 
 def test_one_target_in_records_and_archives(tmp_path):
