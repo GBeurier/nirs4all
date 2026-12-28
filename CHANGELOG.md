@@ -7,6 +7,7 @@
 - The Core CLI retrains classifiers with text labels and names the missing host when a saved recipe needs another language. The release check exchanges fresh files between Python, R, Octave and Node.
 - `compare_preprocessings` gives distances side by side in `pairs` and ranks mean improvements in `summary` in Python, R, Octave and JavaScript.
 
+- Calibration, coverage and robustness match named targets and class probabilities across tables. Octave and Node.js can read partition tables in memory in a dataset configuration.
 - The export of a model from a workspace writes over an older file and makes a missing folder, like the export of a run.
 - Install and import `nirs4all` for all Python functions. The compiled wheel is internal and the `n4a` import is gone.
 

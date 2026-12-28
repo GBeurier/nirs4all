@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 
 use crate::conformal::{calibrate_n4a_predictions, load_n4a_calibration, CALIBRATION_MEMBER};
 use crate::conformal_rows::{
-    calibrate_predictions, ConformalOptions, ConformalRows, PredictionCalibration, RowIdentity,
+    calibrate_predictions, infer_classes, label, probability_columns, ConformalOptions,
+    ConformalRows, PredictionCalibration, RowIdentity,
 };
 use crate::n4a::{N4aMemoryBudget, OwnedN4a};
 use crate::n4a_file::open_n4a_file;
@@ -192,9 +193,7 @@ impl ModelCalibration {
             Points::of(pipeline, &self.dataset, self.selector.as_ref(), run_id)?;
         points.row_identity.dataset = RowIdentity::dataset_of(&self.dataset);
         let rows = points.rows(&record, None, &mut options, &[])?.rows;
-        let mut answer = calibration.apply(&rows)?;
-        answer["warnings"] = json!(rows.warnings);
-        Ok(answer)
+        calibration.apply(&rows)
     }
 }
 
@@ -357,6 +356,11 @@ pub(crate) struct Points {
     pub sample_ids: Vec<String>,
     /// One number per target, or one probability per class.
     pub values: Vec<Vec<f64>>,
+    /// Headings of a table supplied by the host.
+    #[serde(default)]
+    pub prediction_names: Vec<String>,
+    #[serde(default)]
+    pub counted_predictions: bool,
     /// Class of each column. Empty for a regression.
     #[serde(default)]
     pub classes: Vec<Value>,
@@ -519,12 +523,16 @@ impl Points {
             ));
         }
         let labels_only = labels.is_some() && self.values.first().is_some_and(Vec::is_empty);
+        let targets = self.targets(record);
+        let mut classes = self.classes.clone();
+        let names = &self.prediction_names;
+        infer_classes(&mut classes, names, targets.len());
         let width = if labels_only {
             0
-        } else if self.classes.is_empty() && labels.is_none() {
-            self.targets(record).len()
+        } else if classes.is_empty() && labels.is_none() {
+            targets.len()
         } else {
-            self.classes.len()
+            classes.len()
         };
         if self.values.iter().any(|row| row.len() != width) {
             return Err(format!("each prediction needs {width} values"));
@@ -537,11 +545,50 @@ impl Points {
             Value::Bool(value) => json!(u8::from(*value)),
             value => value.clone(),
         };
-        options.classes = self.classes.iter().map(class).collect();
+        options.classes = classes.iter().map(class).collect();
         let labelled = Labelled::of(record)?;
         let (mut at, mut rows) = (Vec::new(), ConformalRows::default());
         rows.warnings.clone_from(&self.warnings);
         rows.row_identity.clone_from(&self.row_identity);
+        let order = if width == 0 {
+            vec![]
+        } else if !classes.is_empty() {
+            rows.prediction_names = options
+                .classes
+                .iter()
+                .map(label)
+                .collect::<Result<_, _>>()?;
+            probability_columns(
+                &classes,
+                names,
+                self.counted_predictions,
+                &mut rows.warnings,
+            )?
+        } else if self.target_names.is_some() {
+            if !self.unnamed_targets {
+                rows.prediction_names = targets;
+            }
+            (0..width).collect()
+        } else {
+            // Outside predictions follow the order of the dataset for scoring.
+            use nirs4all_io_core::training_record::{target_columns, target_labels};
+            let wanted = target_labels(labelled.raw).0;
+            nirs4all_io_core::dataset_rows::check_target_names(names, width)?;
+            let order = target_columns(
+                &wanted,
+                width,
+                names,
+                width,
+                self.counted_predictions,
+                &mut rows.warnings,
+            )?;
+            rows.prediction_names = if wanted.is_empty() && !names.is_empty() {
+                order.iter().map(|&i| names[i].clone()).collect()
+            } else {
+                wanted
+            };
+            order
+        };
         let keep = selector
             .map(|s| nirs4all_io_core::dataset_view::row_mask(record, s))
             .transpose()?;
@@ -558,7 +605,8 @@ impl Points {
                 }
                 at.push(row);
                 rows.sample_ids.push(name.clone());
-                rows.predictions.push(values.clone());
+                rows.predictions
+                    .push(order.iter().map(|&i| values[i]).collect());
                 seen.extend(labels.map(|labels| class(&labels[place])));
             }
         }
@@ -574,7 +622,7 @@ impl Points {
             return Err("the dataset has none of these rows".into());
         }
         rows.origin_ids = Some(at.iter().map(|at| labelled.origins[*at].clone()).collect());
-        rows.truth = labelled.truth(&at, self, &mut rows.warnings)?;
+        rows.truth = labelled.truth(&at, self, &mut rows)?;
         rows.unit_ids = match &options.unit {
             Some(unit) => Some(labelled.units(&at, unit)?),
             None if labelled.raw["independent_unit_ids"].is_array() => {
@@ -633,6 +681,10 @@ impl Observed {
         let groups = rows.groups.iter();
         Self {
             rows: ConformalRows {
+                prediction_names: rows.prediction_names.clone(),
+                truth_names: rows.truth_names.clone(),
+                counted_predictions: rows.counted_predictions,
+                counted_truth: rows.counted_truth,
                 warnings: Vec::new(),
                 row_identity: rows.row_identity.clone(),
                 sample_ids: part(&rows.sample_ids, at),
@@ -680,7 +732,7 @@ fn text(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
-fn names(value: &Value) -> Vec<String> {
+pub(crate) fn names(value: &Value) -> Vec<String> {
     let names = value.as_array().into_iter().flatten();
     names.filter_map(Value::as_str).map(String::from).collect()
 }
@@ -709,7 +761,7 @@ impl<'a> Labelled<'a> {
         &self,
         at: &[usize],
         points: &Points,
-        warnings: &mut Vec<String>,
+        rows: &mut ConformalRows,
     ) -> Result<Option<Vec<Vec<Value>>>, String> {
         let values = &self.raw["y"]["values"];
         if values.is_null() {
@@ -726,8 +778,13 @@ impl<'a> Labelled<'a> {
             &known,
             width,
             self.raw["counted_targets"] == true,
-            warnings,
+            &mut rows.warnings,
         )?;
+        // Keep the names of the measured columns when the model had none.
+        if points.unnamed_targets && !known.is_empty() && rows.prediction_names.is_empty() {
+            rows.prediction_names = columns.iter().map(|&i| known[i].clone()).collect();
+        }
+        rows.truth_names.clone_from(&rows.prediction_names);
         let mask = &self.raw["target_mask"]["values"];
         let cell = |values: &Value, row: usize, column: usize| match &values[row] {
             Value::Array(cells) => cells[column].clone(),

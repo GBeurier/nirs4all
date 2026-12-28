@@ -1,6 +1,6 @@
 // The values of a user as JSON. IO makes the record of a dataset, nirs4all.dataset.v1, from them or from files.
 import { answered, exactJson, isAnswer, list, object, optional, textOf, tokens } from './json.js';
-import { ask, call, isPath, needsNode, warned } from './core.js';
+import { ask, call, isPath, needsNode, onPage, warned } from './core.js';
 
 /** The options of a function. An unknown name is refused, so that no misspelled one is lost. */
 export function check_options(given, known) {
@@ -70,6 +70,16 @@ export function targets(y, { task_type, target_names }) {
     target_dtype: arrays.every((array) => array instanceof Float32Array) ? 'float32' : undefined,
     target_names: target_names ?? (named ? Object.keys(y) : y.columns?.map(String)), task_type,
   };
+}
+
+/** Row values and their headings, also for an object of columns. */
+export function targetRows(table, key) {
+  const { targets: columns, target_names } = targets(table, {});
+  if (!columns.length && isList(table)) return { rows: Array.from(table, () => []) };
+  if (columns.some(column => column.length !== columns[0].length)) {
+    throw new TypeError(`${key} columns need the same length, got ${columns.map(column => column.length).join(', ')}`);
+  }
+  return { rows: Array.from(columns[0] ?? [], (_, i) => columns.map(column => column[i])), columns: target_names };
 }
 
 function sourcesOf(X, { wavelengths, unit, feature_names }) {
@@ -142,6 +152,18 @@ export async function dataset(X, y, options) {
     for (const key of BESIDE) if (o[key] !== undefined) beside[key] = optional(o[key]);
     return new Dataset(held ?? X.record, beside);
   }
+  const tables = [];
+  if (X && !isTable(X) && typeof X === 'object') {
+    X = { ...X };
+    for (const [key, table] of Object.entries(X)) {
+      if (!/^(?:(?:train|val|test)_(?:x|y|groups?|m|(sample)?meta(?:data)?)|metadata)$/.test(key) || !table || typeof table !== 'object') continue;
+      if (isList(table) && (typeof table[0] === 'string' || table[0]?.input !== undefined)) continue;
+      if (!isTable(table) && !Object.values(table).every(isList)) continue;
+      if (onPage()) throw new TypeError('A page cannot read a dataset configuration. Use { X, y } or run it on Node.js');
+      X[key] = `<${key}>`;
+      tables.push({ name: X[key], ...targetRows(table, key) });
+    }
+  }
   const input = files(X), { matrices, ...sources } = input ? { wavelengths: o.wavelengths, feature_names: o.feature_names } : sourcesOf(X, o);
   if (input) needsNode('the files of a dataset');
   const rows = {
@@ -149,7 +171,7 @@ export async function dataset(X, y, options) {
     metadata: o.metadata && columns(o.metadata), groups: isList(o.groups) ? cells(o.groups) : o.groups, repetition, independent_unit_ids: o.independent_unit_ids,
     partitions: typeof o.partition === 'string' ? [o.partition] : o.partition, folds, aggregate,
   };
-  return readDataset({ input, target: optional(o.target), rows: exactJson(rows, true), editable: 'true' }, matrices, optional(operands));
+  return readDataset({ input, tables: tables.length ? optional(tables) : undefined, target: optional(o.target), rows: exactJson(rows, true), editable: 'true' }, matrices, optional(operands));
 }
 
 async function readDataset(request, matrices, operands, view) {
@@ -195,16 +217,15 @@ export async function newRows(data, ids) {
 }
 
 /** Rows with their predictions, for a calibration. */
-export function predictedRows(y_pred, sample_ids, y_true, { unit_ids, origin_ids, groups, augmented, row_identity }) {
-  const rows = matrix(isList(y_pred) && !isList(y_pred[0]) ? Array.from(y_pred, value => [value]) : y_pred, 'y_pred');
+export function predictedRows(y_pred, sample_ids, y_true, { unit_ids, origin_ids, groups, augmented, row_identity, target_names }) {
+  const predicted = targetRows(y_pred, 'y_pred'), rows = matrix(predicted.rows, 'y_pred');
   if (rows.some(row => row.includes(null))) throw new TypeError('y_pred has a missing value');
   const named = (ids, what) => (ids?.length ? list(namesOf(ids, what)) : undefined);
-  const cell = value => typeof value === 'number' ? number(value, 'y_true') : value;
-  const truth = y_true == null ? undefined : isBlock(y_true) ? matrix(y_true, 'y_true')
-    : Array.from(y_true, value => isList(value) ? Array.from(value, cell) : [cell(value)]);
+  const truth = y_true == null ? {} : targetRows(y_true, 'y_true');
   return object({
     sample_ids: named(sample_ids, 'sample_ids'), predictions: exactJson(rows), unit_ids: named(unit_ids, 'unit_ids'), origin_ids: named(origin_ids, 'origin_ids'),
-    truth: optional(truth), augmented: augmented && list(Array.from(augmented, Boolean)), groups: groups && optional(columns(groups)),
+    prediction_names: optional(target_names ?? predicted.columns), truth_names: optional(truth.columns),
+    truth: optional(truth.rows), augmented: augmented && list(Array.from(augmented, Boolean)), groups: groups && optional(columns(groups)),
     row_identity: optional(row_identity),
   });
 }

@@ -288,6 +288,8 @@ pub struct ModelPrediction {
     pub cut_points: Option<serde_json::Value>,
     /// The targets in the order of the learned cuts.
     pub cut_targets: Option<serde_json::Value>,
+    /// The displayed target names are column numbers.
+    pub unnamed_targets: bool,
 }
 
 impl ModelPrediction {
@@ -352,6 +354,8 @@ pub(crate) fn predict_prepared_model(
         class_labels,
         cut_points: cuts.and_then(|m| m.get(CUT_POINTS)).cloned(),
         cut_targets: cuts.and_then(|m| m.get(CUT_TARGETS)).cloned(),
+        unnamed_targets: cuts
+            .is_some_and(|m| m.contains_key(nirs4all_io_core::public_dataset::UNNAMED_TARGETS)),
         receipt: prepared.receipt,
         sample_ids: prepared.sample_ids,
     })

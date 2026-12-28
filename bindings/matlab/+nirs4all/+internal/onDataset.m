@@ -36,11 +36,12 @@ function text = points(model, rows)
 info = struct('sample_ids', {rows.sample_ids}, 'numbered_rows', rows.numbered_rows, 'groups', {rows.groups}, 'metadata', rows.metadata);
 if nargin(model) == 1, values = model(rows.x); else, values = model(rows.x, info); end
 classes = '';
-if isstruct(values)
+if isstruct(values) && isfield(values, 'values')
     if isfield(values, 'sample_ids'), rows.sample_ids = values.sample_ids; end
     if isfield(values, 'classes'), classes = nirs4all.internal.list(values.classes); end
     values = values.values;
 end
+[values, names] = nirs4all.internal.tableColumns(values);
 if isrow(values) && numel(rows.sample_ids) > 1, values = values(:); end
-text = nirs4all.internal.object('sample_ids', nirs4all.internal.list(rows.sample_ids), 'values', nirs4all.internal.matrixJSON(values), 'classes', classes);
+text = nirs4all.internal.object('sample_ids', nirs4all.internal.list(rows.sample_ids), 'values', nirs4all.internal.matrixJSON(values), 'classes', classes, 'prediction_names', names);
 end

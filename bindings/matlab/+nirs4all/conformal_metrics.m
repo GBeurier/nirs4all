@@ -5,6 +5,7 @@ o = nirs4all.internal.options(struct('sample_ids', {{}}, 'unit_ids', {{}}, 'grou
 if ~isfield(prediction, 'calibration'), error('nirs4all:Argument', 'This prediction has no calibration: use the result of nirs4all.predict_calibrated'); end
 o.given_ids = o.sample_ids; o.origin_ids = {}; o.y_true = y_true; o.row_identity = prediction.row_identity;
 o.calibration_columns = prediction.calibration_columns;
+if isfield(prediction, 'target_names') && ~prediction.unnamed_targets, o.target_names = prediction.target_names; end
 applied = nirs4all.internal.applyCalibration(prediction.calibration, prediction.y_pred, prediction.sample_ids, o, 'metrics');
 metrics = nirs4all.internal.cells(applied.results);
 end

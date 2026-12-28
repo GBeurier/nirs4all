@@ -2,6 +2,7 @@ function found = prediction(answer)
 %PREDICTION The predictions of an answer of Core.
 found = struct('sample_ids', {nirs4all.internal.cells(answer.sample_ids).'}, 'target_names', {nirs4all.internal.cells(answer.target_names)}, ...
     'y_proba', [], 'class_names', [], 'native_json', answer.native_json, 'row_identity', nirs4all.internal.member(answer.native_json, 'row_identity'));
+found.unnamed_targets = isfield(answer, 'unnamed_targets') && answer.unnamed_targets;
 rows = numel(found.sample_ids);
 values = answer.y_pred;
 if iscell(values) && all(cellfun(@iscell, values(:)))

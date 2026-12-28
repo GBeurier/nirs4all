@@ -236,8 +236,7 @@ pub fn scoring_targets(request: &Value) -> Result<Value, String> {
             names.clone()
         };
         if counted && !learned.is_empty() {
-            let places =
-                target_columns(&[], targets, &learned, learned.len(), false, &mut warnings)?;
+            let places = target_columns(&[], targets, &learned, learned.len(), false, &mut vec![])?;
             wanted = places.iter().map(|&at| learned[at].clone()).collect();
         }
         let width = if masks.is_empty() {
@@ -311,6 +310,16 @@ mod tests {
         let prediction = json!({"cut_points": [[10.0, 20.0]]});
         let request = json!({"prediction": prediction, "values": values, "validity_mask": mask});
         scoring_targets(&request).map(|mut answer| answer["scoring"].take())
+    }
+
+    #[test]
+    fn counted_measurements_and_mask_warn_once() {
+        let request = json!({
+            "prediction":{"cut_points":[[1.],[100.]],"cut_targets":["ash","oil"]},
+            "values":[[2.,3.]],"validity_mask":[[true,true]],"counted_targets":true,"counted_mask":true
+        });
+        let answer = scoring_targets(&request).unwrap();
+        assert_eq!(answer["warnings"].as_array().unwrap().len(), 1);
     }
 
     #[test]

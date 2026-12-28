@@ -1,6 +1,6 @@
 // How far a model can be trusted: intervals, class sets and robustness. Core calculates them.
 import { ask, call, fullPath, onPage, warned } from './core.js';
-import { asDataset, datasetText, matrix, namesOf, check_options, predictedRows } from './dataset.js';
+import { asDataset, datasetText, matrix, targetRows, namesOf, check_options, predictedRows } from './dataset.js';
 import { answered, exactJson, list, object, optional, textOf, tokens } from './json.js';
 import { isModelFile, source } from './model.js';
 import { saveRecord, loadRecord } from './workspace.js';
@@ -62,19 +62,19 @@ export async function apply_calibration(calibration, y_pred, sample_ids, options
   return apply(calibration, y_pred, sample_ids, check_options(options, ['y_true', 'unit_ids', 'groups', 'origin_ids', 'row_identity', 'given_ids']));
 }
 
-function apply(calibration, values, ids, options, view, calibration_columns) {
+async function apply(calibration, values, ids, options, view, calibration_columns) {
   const stored = isModelFile(calibration);
   const given_ids = options.given_ids && list(namesOf(options.given_ids, 'sample_ids'));
-  return call('apply_calibration', { view: optional(view), given_ids, rows: predictedRows(values, ids, options.y_true, options),
-    calibration_columns: optional(calibration_columns), calibration: stored ? undefined : textOf(calibration) }, { archive: stored ? calibration : undefined });
+  return warned(await call('apply_calibration', { view: optional(view), given_ids, rows: predictedRows(values, ids, options.y_true, options),
+    calibration_columns: optional(calibration_columns), calibration: stored ? undefined : textOf(calibration) }, { archive: stored ? calibration : undefined }));
 }
 
 /** Predictions, of `predict` or of your own, with their `intervals`: one item for each coverage and target. */
 export async function predict_calibrated(calibration, prediction, options) {
   const { sample_ids, unit_ids, groups } = check_options(options, ['sample_ids', 'unit_ids', 'groups']);
-  const found = Array.isArray(prediction) || ArrayBuffer.isView(prediction) ? { y_pred: prediction } : prediction;
+  const found = prediction.y_pred === undefined ? { y_pred: prediction } : prediction;
   const { intervals, calibration_json, ...fields } = await apply(calibration, found.y_pred, found.sample_ids,
-    { given_ids: sample_ids, unit_ids, groups, row_identity: found.row_identity }, 'intervals');
+    { given_ids: sample_ids, unit_ids, groups, target_names: found.unnamed_targets ? undefined : found.target_names, row_identity: found.row_identity }, 'intervals');
   return { ...found, ...fields, calibration: answered(calibration_json),
     intervals: intervals.map(band => ({ ...band, lower: band.lower.map(Number), upper: band.upper.map(Number) })) };
 }
@@ -84,7 +84,7 @@ export async function conformal_metrics(prediction, y_true, options) {
   const { sample_ids, unit_ids, groups } = check_options(options, ['sample_ids', 'unit_ids', 'groups']);
   if (!prediction.calibration) throw new TypeError('This prediction has no calibration: use the result of predict_calibrated');
   const applied = await apply(prediction.calibration, prediction.y_pred, prediction.sample_ids,
-    { given_ids: sample_ids, y_true, unit_ids, groups, row_identity: prediction.row_identity }, 'metrics', prediction.calibration_columns);
+    { given_ids: sample_ids, y_true, unit_ids, groups, target_names: prediction.unnamed_targets ? undefined : prediction.target_names, row_identity: prediction.row_identity }, 'metrics', prediction.calibration_columns);
   return applied.results;
 }
 
@@ -121,7 +121,7 @@ async function onPredictor(command, predict, members) {
     if (!reply.predict) return warned(reply);
     for (const { x, sample_ids, groups, metadata, numbered_rows } of reply.predict) {
       const answer = await predict(x, { sample_ids, groups, metadata: metadata ?? {}, numbered_rows });
-      const result = Array.isArray(answer) || ArrayBuffer.isView(answer) || answer.data ? { values: answer } : answer;
+      const result = Array.isArray(answer) || ArrayBuffer.isView(answer) || answer.data || answer.values === undefined ? { values: answer } : answer;
       answers.push(points({ sample_ids, ...result }));
     }
     callback = reply.next === undefined ? `[${answers}]` : exactJson(reply.next);
@@ -129,8 +129,8 @@ async function onPredictor(command, predict, members) {
 }
 
 const points = ({ sample_ids: ids, values, classes, labels }) => {
-  const rows = matrix(Array.isArray(values[0]) || ArrayBuffer.isView(values[0]) || values.data ? values : Array.from(values, (value) => [value]), 'values');
-  return object({ sample_ids: list(namesOf(ids, 'sample_ids')), values: exactJson(rows), classes: some(classes), labels: some(labels) });
+  const { rows, columns } = targetRows(values, 'values');
+  return object({ sample_ids: list(namesOf(ids, 'sample_ids')), values: exactJson(matrix(rows, 'values')), prediction_names: optional(columns), classes: some(classes), labels: some(labels) });
 };
 const caseText = ({ scenario, points: made, calibration }) => object({ scenario: optional(scenario), points: made && points(made), calibration: calibration && points(calibration) });
 

@@ -5,7 +5,8 @@ function data = dataset(X, y, varargin)
 %   X is a matrix with one row for each sample (NaN is a missing value) or a struct of matrices for several
 %   sources. Or X names files: the path of a table, of a file of an instrument, of a folder or of a
 %   configuration in YAML or JSON; a cell array of paths; or a configuration, as
-%   struct('train_x', 'X.csv', 'train_y', 'y.csv'). Or X is the record of IO, as a struct or as JSON text.
+%   struct('train_x', 'X.csv', 'train_y', 'y.csv'). Matrices, tables and structs of columns can take the
+%   place of these files. Or X is the record of IO, as a struct or as JSON text.
 %   Y has numbers (NaN when not measured), or classes as text or logical values ('' when missing), with one
 %   column for each target; or a struct with one field for each target.
 %
@@ -37,6 +38,9 @@ function data = dataset(X, y, varargin)
 %                   keep these rows together too
 %     operands      other inputs of the steps, by name, as the recipe language describes them
 %     name          the name of the dataset in the results. By default that of the file
+if nargin == 1 && isstruct(X) && isscalar(X) && isfield(X, 'X')
+    data = nirs4all.internal.asDataset(X); return
+end
 held = isstruct(X) && isscalar(X) && isfield(X, 'kind') && strcmp(X.kind, 'dataset');
 if held && nargin == 1, data = X; return; end
 if nargin < 2, y = []; end
@@ -67,7 +71,7 @@ if held || ~isempty(text)
     data = nirs4all.internal.asDataset(changed);
     data.view = changed.view; return
 end
-input = files(X); sources = ''; matrices = {}; count = 0;
+[input, tables] = files(X); sources = ''; matrices = {}; count = 0;
 if isempty(input)
     [described, matrices] = nirs4all.internal.datasetSources(X);
     sources = nirs4all.internal.toJSON(described); count = size(matrices{1}, 1);
@@ -82,7 +86,7 @@ rows = nirs4all.internal.object('name', some(o.name, quoted), 'sources', sources
     'wavelengths', some(o.wavelengths, @nirs4all.internal.list), 'feature_names', some(o.feature_names, @nirs4all.internal.list), ...
     'unit', some(unit, quoted), 'targets', columns, 'target_dtype', single_, 'target_names', names, 'task_type', some(o.task_type, quoted), 'metadata', metadata, 'groups', groups, 'repetition', beside.repetition, ...
     'independent_unit_ids', some(o.independent_unit_ids, quoted), 'partitions', some(o.partition, @partitions), 'folds', beside.folds, 'aggregate', beside.aggregate);
-data = nirs4all.internal.readDataset(rows, matrices, beside, input, some(o.target, quoted));
+data = nirs4all.internal.readDataset(rows, matrices, beside, input, some(o.target, quoted), tables);
 end
 
 % The text of a record, or '' for matrices and files.
@@ -97,15 +101,35 @@ end
 end
 
 % What IO reads: one path or several, or a configuration. '' for matrices.
-function text = files(X)
-text = '';
+function [text, tables] = files(X)
+text = ''; tables = '';
 if isstring(X), X = cellstr(X); if isscalar(X), X = X{1}; end, end
 if ischar(X)
     text = X; if nirs4all.internal.isPath(X), text = jsonencode(X); end
 elseif iscell(X)
     text = nirs4all.internal.list(X);
-elseif isstruct(X) && isscalar(X) && ~all(structfun(@(v) isnumeric(v) || isa(v, 'table'), X))
-    text = nirs4all.internal.toJSON(X);
+elseif isstruct(X) && isscalar(X)
+    parts = {}; input = X;
+    for key = fieldnames(X).'
+        name = key{1}; value = X.(name);
+        if isempty(regexp(name, '^((train|val|test)_(x|y|groups?|m|(sample)?meta(data)?)|metadata)$', 'once')) || ischar(value) || isstring(value) || iscell(value), continue; end
+        if isstruct(value) && any(isfield(value, {'input', 'path', 'file'})), continue; end
+        [values, columns] = nirs4all.internal.tableColumns(value);
+        if isempty(columns) && isrow(values) && ~endsWith(name, '_x')
+            spectra = [strtok(name, '_') '_x'];
+            if ~isfield(input, spectra) || size(input.(spectra), 1) ~= 1, values = values(:); end
+        end
+        if iscell(values) || islogical(values)
+            rows = arrayfun(@(i) nirs4all.internal.list(values(i, :)), 1:size(values, 1), 'UniformOutput', false);
+            rows = ['[' strjoin(rows, ',') ']'];
+        else
+            rows = nirs4all.internal.matrixJSON(values);
+        end
+        X.(name) = ['<' name '>'];
+        parts{end+1} = nirs4all.internal.object('name', jsonencode(X.(name)), 'columns', columns, 'rows', rows); %#ok<AGROW>
+    end
+    if ~isempty(parts), tables = ['[' strjoin(parts, ',') ']']; end
+    if ~all(structfun(@(v) isnumeric(v) || isa(v, 'table'), X)), text = nirs4all.internal.toJSON(X); end
 end
 end
 

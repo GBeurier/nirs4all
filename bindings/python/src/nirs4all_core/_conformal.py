@@ -9,7 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 from ._dataset import dataset
-from ._native_pipeline import NativePipeline, _hosts, _invoke, _library
+from ._native_pipeline import NativePipeline, _hosts, _invoke, _library, _warned
 from ._run_result import RunResult
 
 
@@ -22,14 +22,23 @@ def _column(values: Any) -> Any:
 
 
 def _matrix(values: Any) -> list[list[Any]] | None:
-    rows = _column(values)
+    rows = _column(values.to_numpy() if hasattr(values, "to_numpy") else values)
     return rows and [row if isinstance(row, list) else [row] for row in rows]
+
+
+def _labels(values: Any, what: str = "prediction") -> dict[str, Any]:
+    from nirs4all_io import column_names, counted_columns
+
+    names, counted = column_names(values) or [], counted_columns(values)
+    if what == "truth":
+        return {"truth_names": names, "counted_truth": counted}
+    return {"prediction_names": names, "counted_predictions": counted}
 
 
 def _rows(y_pred: Any, sample_ids: Any, y_true: Any, row_identity: Any = None, **columns: Any) -> dict[str, Any]:
     groups = {name: _column(values) for name, values in (columns.pop("groups") or {}).items()}
     columns = {name: _column(values) for name, values in columns.items()}
-    return {"predictions": _matrix(y_pred), "sample_ids": _column(sample_ids),
+    return {**_labels(y_pred), **_labels(y_true, "truth"), "predictions": _matrix(y_pred), "sample_ids": _column(sample_ids),
             "truth": _matrix(y_true), "groups": groups, **columns, **({"row_identity": row_identity} if row_identity else {})}
 
 
@@ -45,7 +54,8 @@ def calibrate_predictions(y_true: Any, y_pred: Any, sample_ids: Any, *, coverage
     Rows of one ``sample_ids`` value are repeated scans and give one score. ``unit`` names a
     larger independent unit, such as ``"plot"``, that ``unit_ids`` holds. ``group_by`` names
     columns of ``groups`` whose values have their own radius. With ``classes``, ``y_pred``
-    holds one probability per class. ``training_ids`` are the samples of the model, which
+    holds one probability per class. Named probability columns can supply the classes.
+    ``training_ids`` are the samples of the model, which
     invalidate the guarantee when they are calibration rows too. ``row_identity`` is as in ``apply_calibration``. With ``model``, a ``.n4a``,
     the calibration is written with it to ``archive``.
     """
@@ -53,11 +63,7 @@ def calibrate_predictions(y_true: Any, y_pred: Any, sample_ids: Any, *, coverage
     options["classes"] = _column(classes)
     rows = _rows(y_pred, sample_ids, y_true, unit_ids=unit_ids, groups=groups,
                  origin_ids=origin_ids, augmented=augmented, row_identity=row_identity)
-    calibration = _invoke(cli, "calibrate_predictions", {"rows": rows, "options": options},
-                          archive=model, destination=archive)
-    for message in calibration["warnings"]:
-        warnings.warn(message, UserWarning, stacklevel=2)
-    return calibration
+    return _warned(_invoke(cli, "calibrate_predictions", {"rows": rows, "options": options}, archive=model, destination=archive))
 
 
 def apply_calibration(calibration: dict[str, Any] | str | Path, y_pred: Any, sample_ids: Any, *, y_true: Any = None,
@@ -75,12 +81,15 @@ def apply_calibration(calibration: dict[str, Any] | str | Path, y_pred: Any, sam
 
 def _apply(calibration: Any, y_pred: Any, sample_ids: Any, *, view: str = "cells", y_true: Any = None,
            unit_ids: Any = None, groups: Any = None, origin_ids: Any = None, row_identity: Any = None,
-           given_ids: Any = None, calibration_columns: Any = None, cli: Any = None) -> dict[str, Any]:
+           given_ids: Any = None, calibration_columns: Any = None, prediction_names: Any = None, counted_predictions: bool = False, cli: Any = None) -> dict[str, Any]:
     rows = _rows(y_pred, [] if sample_ids is None else sample_ids, y_true, unit_ids=unit_ids, groups=groups, origin_ids=origin_ids, row_identity=row_identity)
+    if prediction_names is not None:
+        rows.update(prediction_names=list(prediction_names), counted_predictions=counted_predictions)
     request = {"view": view, "rows": rows, "given_ids": _column(given_ids), "calibration_columns": calibration_columns}
-    if isinstance(calibration, (str, Path)):
-        return _invoke(cli, "apply_calibration", request, archive=calibration)
-    return _invoke(cli, "apply_calibration", {**request, "calibration": calibration})
+    archive = calibration if isinstance(calibration, (str, Path)) else None
+    if archive is None:
+        request["calibration"] = calibration
+    return _warned(_invoke(cli, "apply_calibration", request, archive=archive))
 
 
 def _on_dataset(model: Any, data: Any, selector: dict[str, Any] | None, host: Any, cli: Any, library: Any,

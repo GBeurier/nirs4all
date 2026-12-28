@@ -101,7 +101,7 @@ impl FittedPipeline {
         let labels = &self.package().output_bindings[0].class_labels;
         let names = class_names(&answer, &sample_ids, labels)?;
         answer.as_object_mut().unwrap().extend(names);
-        for key in [CUT_POINTS, CUT_TARGETS] {
+        for key in [CUT_POINTS, CUT_TARGETS, UNNAMED_TARGETS] {
             if let Some(value) = self.package().template.campaign.metadata.get(key) {
                 answer[key] = value.clone();
             }

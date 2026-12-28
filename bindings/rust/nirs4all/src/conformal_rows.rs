@@ -7,7 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use dag_ml_core::conformal::aligned::{self, CalibrationScores};
 use dag_ml_core::conformal::minimum_conformal_sample_count;
 use dag_ml_core::{ConformalMultiTargetPolicy, ConformalRadius, ConformalSmallSamplePolicy};
+use nirs4all_io_core::dataset_rows::check_target_names;
 use nirs4all_io_core::public_dataset as io;
+use nirs4all_io_core::training_record::target_columns;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -92,6 +94,11 @@ pub struct ConformalRows {
     pub row_identity: RowIdentity,
     /// Measured sample. Repeated scans of one sample repeat its name.
     pub sample_ids: Vec<String>,
+    /// Labels supplied by the host. A counted table displays column numbers.
+    pub prediction_names: Vec<String>,
+    pub counted_predictions: bool,
+    pub truth_names: Vec<String>,
+    pub counted_truth: bool,
     /// One number per target, or one probability per class.
     pub predictions: Vec<Vec<f64>>,
     /// One number per target, or the observed class.
@@ -155,6 +162,8 @@ pub struct ConformalOptions {
 pub struct PredictionCalibration {
     pub schema: String,
     pub options: ConformalOptions,
+    /// Regression targets in the order of the calibrators.
+    pub target_names: Vec<String>,
     /// Number of targets or of classes.
     pub width: usize,
     /// One map per target, or a single one for `joint_max` and for classes. Its keys are the
@@ -223,6 +232,33 @@ fn check_width<T>(matrix: &[Vec<T>], width: usize, what: &str) -> Result<(), Str
         Some(row) => Err(format!("row {row} of {what} needs {width} values")),
         None => Ok(()),
     }
+}
+
+/// A single observed class and several named probability columns can supply
+/// the class list when the caller has none.
+pub(crate) fn infer_classes(classes: &mut Vec<Value>, names: &[String], targets: usize) {
+    if classes.is_empty() && targets == 1 && names.len() > 1 {
+        classes.extend(names.iter().cloned().map(Value::String));
+    }
+}
+
+/// Column of each class in a table of probabilities. Without headings, classes
+/// explicitly declares the order.
+pub(crate) fn probability_columns(
+    classes: &[Value],
+    names: &[String],
+    counted: bool,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<usize>, String> {
+    let labels = classes.iter().map(label).collect::<Result<Vec<_>, _>>()?;
+    let width = labels.len();
+    check_target_names(&labels, width)?;
+    check_target_names(names, width)?;
+    if names.is_empty() && !counted {
+        return Ok((0..width).collect());
+    }
+    target_columns(&labels, width, names, width, counted, warnings)
+        .map_err(|_| format!("the probability columns {names:?} must name the classes {labels:?}"))
 }
 
 fn select(matrix: &[Vec<f64>], columns: &[usize]) -> Vec<Vec<f64>> {
@@ -318,14 +354,72 @@ impl ConformalOptions {
         }
     }
 
-    /// Measured values of a regression, or the column of each observed class.
-    fn truth(&self, truth: &[Vec<Value>], width: usize) -> Result<Vec<Vec<f64>>, String> {
+    /// The places in the original predictions, in calibration order.
+    fn prediction_order(
+        &self,
+        rows: &ConformalRows,
+        targets: &[String],
+        width: usize,
+        warnings: &mut Vec<String>,
+    ) -> Result<Vec<usize>, String> {
+        check_width(&rows.predictions, width, "predictions")?;
+        let names = &rows.prediction_names;
+        if !self.classes.is_empty() {
+            return probability_columns(&self.classes, names, rows.counted_predictions, warnings);
+        }
+        check_target_names(names, width)?;
+        check_target_names(&rows.truth_names, width)?;
+        target_columns(
+            targets,
+            width,
+            names,
+            width,
+            rows.counted_predictions,
+            warnings,
+        )
+    }
+
+    /// Measured values in calibration order, or the column of each observed class.
+    fn truth(
+        &self,
+        rows: &ConformalRows,
+        targets: &[String],
+        order: &[usize],
+        warnings: &mut Vec<String>,
+    ) -> Result<Option<Vec<Vec<f64>>>, String> {
+        let Some(truth) = &rows.truth else {
+            return Ok(None);
+        };
         let classes = self
             .classes
             .iter()
             .map(label)
             .collect::<Result<Vec<_>, _>>()?;
-        check_width(truth, if classes.is_empty() { width } else { 1 }, "truth")?;
+        let width = if classes.is_empty() { order.len() } else { 1 };
+        check_width(truth, width, "truth")?;
+        let columns = if classes.is_empty() {
+            // Even when the calibration has no names, the two new tables can have them.
+            let given;
+            let wanted = if targets.is_empty() && !rows.prediction_names.is_empty() {
+                given = order
+                    .iter()
+                    .map(|&i| rows.prediction_names[i].clone())
+                    .collect::<Vec<_>>();
+                &given
+            } else {
+                targets
+            };
+            target_columns(
+                wanted,
+                width,
+                &rows.truth_names,
+                width,
+                rows.counted_truth,
+                warnings,
+            )?
+        } else {
+            vec![0]
+        };
         let number = |row: usize, value: &Value| {
             if classes.is_empty() {
                 let refusal = || format!("truth of row {row} is not a number: {value}");
@@ -338,9 +432,14 @@ impl ConformalOptions {
             Ok(found.ok_or_else(refusal)? as f64)
         };
         let row = |(row, cells): (usize, &Vec<Value>)| {
-            cells.iter().map(|cell| number(row, cell)).collect()
+            columns.iter().map(|&i| number(row, &cells[i])).collect()
         };
-        truth.iter().enumerate().map(row).collect()
+        truth
+            .iter()
+            .enumerate()
+            .map(row)
+            .collect::<Result<_, _>>()
+            .map(Some)
     }
 }
 
@@ -367,23 +466,39 @@ pub fn calibrate_predictions(
     let training: Option<BTreeSet<String>> = options.training_ids.take().map(clean);
     let training_units: Option<BTreeSet<String>> = options.training_unit_ids.take().map(clean);
     let (levels, groups) = (&options.coverages, Some(ids.groups.as_slice()));
-    let truth = rows.truth.as_ref();
-    let truth = truth.ok_or("a calibration needs the measured truth")?;
-    let points = &rows.predictions;
-    let width = match options.classes.len() {
-        0 => points.first().map_or(0, Vec::len),
-        classes => classes,
+    let observed = rows.truth.as_ref().and_then(|truth| truth.first());
+    infer_classes(
+        &mut options.classes,
+        &rows.prediction_names,
+        observed.map_or(0, Vec::len),
+    );
+    let target_names = if !options.classes.is_empty() {
+        vec![]
+    } else if rows.prediction_names.is_empty() {
+        rows.truth_names.clone()
+    } else {
+        rows.prediction_names.clone()
     };
-    check_width(points, width, "predictions")?;
-    let truth = options.truth(truth, width)?;
+    let width = if options.classes.is_empty() {
+        rows.predictions.first().map_or(0, Vec::len)
+    } else {
+        options.classes.len()
+    };
+    let mut notices = rows.warnings.clone();
+    let order = options.prediction_order(rows, &target_names, width, &mut notices)?;
+    let truth = options
+        .truth(rows, &target_names, &order, &mut notices)?
+        .ok_or("a calibration needs the measured truth")?;
     let mut calibrators = Vec::new();
     for columns in options.columns(width) {
         let part = if options.classes.is_empty() {
-            let (truth, points) = (select(&truth, &columns), select(points, &columns));
+            let truth = select(&truth, &columns);
+            let places = columns.iter().map(|&i| order[i]).collect::<Vec<_>>();
+            let points = select(&rows.predictions, &places);
             let joint = ConformalMultiTargetPolicy::JointMax;
             aligned::calibrate_units(&truth, &points, levels, joint, groups, ids.units)
         } else {
-            let scores = aligned::class_scores(points).map_err(text)?;
+            let scores = aligned::class_scores(&select(&rows.predictions, &order)).map_err(text)?;
             let scores = scores.iter().zip(&truth);
             let scores = scores.map(|(row, class)| row[class[0] as usize]);
             let scores = scores.collect::<Vec<_>>();
@@ -439,7 +554,7 @@ pub fn calibrate_predictions(
         warnings.push("nobody could check whether the calibration samples trained this model. If they did, the intervals can cover far fewer new samples than requested".into());
         ("active", "not checked".into())
     };
-    warnings.extend(rows.warnings.iter().cloned());
+    warnings.extend(notices);
     let identity = &rows.row_identity;
     let numbered = sample_ids
         .iter()
@@ -448,6 +563,7 @@ pub fn calibrate_predictions(
     let mut made = PredictionCalibration {
         schema: PREDICTION_CALIBRATION_SCHEMA.into(),
         options,
+        target_names,
         width,
         calibrators,
         sample_ids,
@@ -598,7 +714,7 @@ impl PredictionCalibration {
     }
 
     fn evaluate(&self, rows: &ConformalRows, view: View) -> Result<Value, String> {
-        let (options, points) = (&self.options, &rows.predictions);
+        let options = &self.options;
         if view != View::Cells && !options.classes.is_empty() {
             return Err("this calibration gives sets of classes: use apply_calibration".into());
         }
@@ -606,7 +722,13 @@ impl PredictionCalibration {
             return Err("conformal_metrics needs the measured truth".into());
         }
         let ids = options.identities(rows)?;
-        check_width(points, self.width, "predictions")?;
+        let mut warnings = rows.warnings.clone();
+        let order =
+            options.prediction_order(rows, &self.target_names, self.width, &mut warnings)?;
+        let truth = options.truth(rows, &self.target_names, &order, &mut warnings)?;
+        let probabilities =
+            (!options.classes.is_empty()).then(|| select(&rows.predictions, &order));
+        let points = probabilities.as_ref().unwrap_or(&rows.predictions);
         let here = rows.row_identity.is_of(self.dataset.as_ref());
         let numbers = [&self.numbered_rows, &rows.row_identity.numbered_rows];
         let same = |id: &&String| here || !numbers.iter().any(|names| names.contains(*id));
@@ -622,10 +744,6 @@ impl PredictionCalibration {
                 "{seen} samples or units were used to calibrate: {names}"
             ));
         }
-        let truth = rows.truth.as_ref();
-        let truth = truth
-            .map(|truth| options.truth(truth, self.width))
-            .transpose()?;
         let mut results = Vec::new();
         for (part, columns) in self.calibrators.iter().zip(options.columns(self.width)) {
             for (index, coverage) in options.coverages.iter().enumerate() {
@@ -635,14 +753,16 @@ impl PredictionCalibration {
                 let radii = radii.collect::<BTreeMap<_, _>>();
                 let groups = Some((ids.groups.as_slice(), &radii));
                 let shared = ConformalRadius::Unbounded;
-                let mut result = json!({"columns": columns, "coverage": coverage});
+                let mut result = json!({"coverage": coverage});
                 let covered = if options.classes.is_empty() {
-                    let points = select(points, &columns);
+                    let places = columns.iter().map(|&i| order[i]).collect::<Vec<_>>();
+                    result["columns"] = json!(places);
+                    let points = select(points, &places);
                     let interval = aligned::apply(&points, *coverage, shared, groups);
                     let interval = interval.map_err(text)?;
                     if view == View::Intervals {
                         // JSON has no infinities. Keep the signs for the host's numeric type.
-                        for (at, target) in columns.iter().enumerate() {
+                        for (at, target) in places.iter().enumerate() {
                             let mut lower = Vec::new();
                             let mut upper = Vec::new();
                             for row in &interval.cells {
@@ -670,6 +790,7 @@ impl PredictionCalibration {
                     }
                     truth.map(|truth| aligned::covered_rows(&truth, &interval))
                 } else {
+                    result["columns"] = json!(columns);
                     let sets = aligned::class_sets(points, shared, groups).map_err(text)?;
                     result["sets"] = json!(sets);
                     let rows = truth.as_ref().map(|truth| sets.iter().zip(truth));
@@ -698,20 +819,22 @@ impl PredictionCalibration {
             }
         }
         if view == View::Metrics {
-            return Ok(json!({"results": results}));
+            return Ok(json!({"results": results, "warnings": warnings}));
         }
         if view == View::Intervals {
             // Keep the exact calibration even if the file is replaced before scoring.
-            return Ok(json!({"sample_ids": rows.sample_ids, "intervals": results,
+            return Ok(
+                json!({"sample_ids": rows.sample_ids, "intervals": results, "warnings": warnings,
                 "calibration_json": serde_json::to_string(self).map_err(text)?,
                 "calibration_columns": {"unit_ids": rows.unit_ids, "groups": rows.groups},
                 "conformal_guarantee_status": {"status": self.guarantee, "coverages": options.coverages,
-                    "training_overlap": self.training_overlap}}));
+                    "training_overlap": self.training_overlap}}),
+            );
         }
         let schema = "nirs4all.conformal.prediction.v1";
         Ok(
             json!({"schema": schema, "sample_ids": rows.sample_ids, "classes": options.classes,
-            "predictions": points, "results": results, "guarantee": self.guarantee,
+            "predictions": points, "warnings": warnings, "results": results, "guarantee": self.guarantee,
             "training_overlap": self.training_overlap}),
         )
     }
@@ -811,4 +934,38 @@ impl ConformalRequest {
             _ => Err("give either options or a calibration".into()),
         }
     }
+}
+
+#[test]
+fn named_calibration_columns() {
+    let rows = json!({"sample_ids":["a","b","c"], "predictions":[[1.,101.],[2.,102.],[3.,103.]],
+        "prediction_names":["ash","oil"], "truth_names":["oil","ash"], "truth":[[111.,2.],[112.,3.],[113.,4.]]});
+    let options = json!({"coverages":[0.75],"training_ids":[]});
+    let cal = conformal_request(&json!({"rows":rows,"options":options}).to_string()).unwrap();
+    assert_eq!(cal["target_names"], json!(["ash", "oil"]));
+    let query = json!({"sample_ids":["d"], "predictions":[[104.,4.]], "prediction_names":["oil","ash"],
+        "truth":[[5.,114.]], "truth_names":["ash","oil"]});
+    let answer = conformal_request(&json!({"rows":query,"calibration":cal}).to_string()).unwrap();
+    for result in answer["results"].as_array().unwrap() {
+        assert_eq!(result["unit_coverage"], 1.);
+    }
+    let probabilities = json!({"sample_ids":["a","b","c"],"truth":[["a"],["b"],["a"]],
+        "prediction_names":["b","a"],"predictions":[[0.,1.],[1.,0.],[0.,1.]]});
+    let fit = |classes: Value| {
+        conformal_request(
+            &json!({"rows":probabilities,
+        "options":{"classes":classes,"coverages":[0.75],"training_ids":[]}})
+            .to_string(),
+        )
+    };
+    let inferred = fit(json!([])).unwrap();
+    assert_eq!(inferred["options"]["classes"], json!(["b", "a"]));
+    let explicit = fit(json!(["a", "b"])).unwrap();
+    assert_eq!(explicit["calibrators"], inferred["calibrators"]);
+    assert!(fit(json!(["a", "c"])).is_err());
+    let query = json!({"sample_ids":["d"], "predictions":[[0.,1.]], "prediction_names":["b","a"], "truth":[["a"]]});
+    let answer =
+        conformal_request(&json!({"rows":query,"calibration":explicit}).to_string()).unwrap();
+    assert_eq!(answer["predictions"], json!([[1., 0.]]));
+    assert_eq!(answer["results"][0]["sets"], json!([[true, false]]));
 }
