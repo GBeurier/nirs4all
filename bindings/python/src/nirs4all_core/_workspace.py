@@ -116,11 +116,6 @@ class Workspace:
         """The scored rows of these runs, or of every finished run, to rank and filter together."""
         return Predictions(self._read("query", run_id=list(run_ids) or None)["result"], self._cli)
 
-    def import_run(self, experiment: Experiment | str | Path) -> None:
-        """Add a saved run: the folder that `RunResult.save` writes."""
-        source = experiment.path if isinstance(experiment, Experiment) else experiment
-        self._write("import_experiment", artifact=str(Path(source).absolute()))
-
     def export_model(self, run_id: str, destination: str | Path) -> Path:
         """Write the model of a run to a new `.n4a` file."""
         target = _new_path(destination).absolute()

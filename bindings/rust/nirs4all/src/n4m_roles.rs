@@ -76,6 +76,7 @@ const OPERATION_OUTPUTS: &[(&str, &str)] = &[
     ("decision_function", "decisions"),
     ("selected_indices", "selected_indices"),
     ("apply_mask", "mask"),
+    ("fit_result", "fit_result"),
 ];
 
 /// Manifest entry of an `n4m:<id>` class name.
@@ -90,6 +91,11 @@ pub fn resolve_n4m_role(class_name: &str) -> Result<MethodInfo, String> {
 pub fn n4m_role_capabilities() -> Result<Value, String> {
     let manifest: Value = serde_json::from_str(&roles::manifest_json().map_err(native)?)
         .map_err(|error| error.to_string())?;
+    manifest_role_capabilities(&manifest)
+}
+
+/// Read the catalog of the Methods runtime used by the host.
+pub fn manifest_role_capabilities(manifest: &Value) -> Result<Value, String> {
     let methods = manifest["methods"]
         .as_array()
         .ok_or("Missing Methods manifest entries")?;
@@ -102,14 +108,10 @@ pub fn n4m_role_capabilities() -> Result<Value, String> {
                 })
             })
             .map(|info| {
+                let offered = info["capabilities"].as_array().into_iter().flatten().filter_map(Value::as_str);
                 let mut operations = vec!["fit"];
-                let mut outputs = Vec::new();
-                for (operation, output) in OPERATION_OUTPUTS {
-                    if info["capabilities"].as_array().is_some_and(|caps| caps.iter().any(|cap| cap == operation)) {
-                        operations.push(operation);
-                        outputs.push(output);
-                    }
-                }
+                operations.extend(offered.filter(|op| OPERATION_OUTPUTS.iter().any(|(name, _)| name == op)));
+                let outputs = OPERATION_OUTPUTS.iter().filter_map(|(op, output)| operations.contains(op).then_some(*output)).collect::<Vec<_>>();
                 let mut inputs = info["inputs"].as_object().cloned().unwrap_or_default();
                 inputs.retain(|_, usage| usage != "none");
                 json!({
@@ -211,8 +213,8 @@ pub enum RolePredictions {
     ClassIds(Vec<i64>),
 }
 
-/// Method id and native parameters of one recipe token.
-pub(crate) fn recipe_step(ctx: &Context, token: &Value) -> Result<(String, Params), String> {
+/// The class and written parameters of one recipe token.
+fn role_token(token: &Value) -> Result<(&str, &Value), String> {
     let (class_name, values) = match token {
         Value::String(name) => (name.as_str(), &Value::Null),
         Value::Object(map) => (
@@ -228,6 +230,11 @@ pub(crate) fn recipe_step(ctx: &Context, token: &Value) -> Result<(String, Param
             "portable n4m role recipes contain n4m:<method id> steps only, got {token}"
         ));
     }
+    Ok((class_name, values))
+}
+
+pub(crate) fn recipe_step(ctx: &Context, token: &Value) -> Result<(String, Params), String> {
+    let (class_name, values) = role_token(token)?;
     let info = resolve_n4m_role(class_name)?;
     let params = match values {
         Value::Null => Params::new(ctx, &info.method_id).map_err(native)?,
@@ -342,6 +349,211 @@ fn strings(value: &Value) -> Option<Vec<String>> {
 
 const RETENTION_ONLY: &str = "the recipe holds sample filters only (a retention recipe): it keeps \
      no fitted state and has no version 8 envelope; its result is calibration_retention()";
+
+/// The Methods tokens that a host passes to its native role pipeline.
+pub fn role_steps(recipe: &Value) -> Result<&[Value], String> {
+    let steps = recipe
+        .get("pipeline")
+        .and_then(Value::as_array)
+        .ok_or("an n4m role recipe is {\"pipeline\": [steps]}")?;
+    for token in steps {
+        role_token(token)?;
+    }
+    Ok(steps)
+}
+
+/// Unwrap the named operands of a Methods fit or transform in the given sample order.
+pub fn role_inputs(
+    rows: usize,
+    width: usize,
+    ids: Option<&[String]>,
+    mut inputs: Value,
+) -> Result<Value, String> {
+    let check_ids = |ids: &[String], n, name: &str| {
+        if ids.len() != n
+            || ids.iter().any(String::is_empty)
+            || ids.iter().collect::<std::collections::BTreeSet<_>>().len() != n
+        {
+            return Err(format!(
+                "{name} requires one unique nonempty sample ID per row"
+            ));
+        }
+        Ok(())
+    };
+    if let Some(ids) = ids {
+        check_ids(ids, rows, "input")?;
+    }
+    for (name, item) in inputs.as_object_mut().ok_or("Expected Methods inputs")? {
+        match name.as_str() {
+            "feature_groups" | "blocks" | "axis" => continue,
+            "sample_weight" | "groups" | "fold_ids" | "external_parameter" | "draws"
+            | "X_target" => {}
+            _ => return Err(format!("Unknown Methods fit inputs: {name}")),
+        }
+        if let Some(ids) = ids {
+            let target = name == "X_target";
+            let keys = item.as_object().map_or(0, |v| v.len());
+            if keys != if target { 3 } else { 2 } || item.get("values").is_none() {
+                return Err(format!("{name} requires sample_ids and values"));
+            }
+            let given = strings(&item["sample_ids"])
+                .ok_or_else(|| format!("{name} requires sample IDs"))?;
+            let paired = if target {
+                check_ids(&given, item["values"].as_array().map_or(0, Vec::len), name)?;
+                match item["alignment"].as_str() {
+                    Some("paired") => true,
+                    Some("independent") => false,
+                    _ => return Err("X_target alignment must be paired or independent".into()),
+                }
+            } else {
+                true
+            };
+            if paired && given != ids {
+                return Err(format!(
+                    "{name} sample IDs must match the input sample IDs in order"
+                ));
+            }
+            *item = item["values"].take();
+        }
+        if name == "draws"
+            && !item.as_array().is_some_and(|records| {
+                !records.is_empty()
+                    && records.iter().all(|v| {
+                        v.as_array()
+                            .is_some_and(|r| !r.is_empty() && r.iter().all(Value::is_number))
+                    })
+            })
+        {
+            return Err(
+                "draws requires nonempty ordered one-dimensional numeric draw records".into(),
+            );
+        }
+        if name == "X_target"
+            && !item.as_array().is_some_and(|rows| {
+                !rows.is_empty()
+                    && rows
+                        .iter()
+                        .all(|r| r.as_array().is_some_and(|v| v.len() == width))
+            })
+        {
+            return Err("X_target must have the fit feature width".into());
+        }
+    }
+    Ok(inputs)
+}
+
+/// The v8 fields shared by native and host Methods pipelines.
+pub struct RoleEnvelope {
+    pub recipe: Value,
+    pub feature_names: Option<Vec<String>>,
+    pub class_names: Option<Vec<ClassLabel>>,
+    pub payloads: Vec<Vec<u8>>,
+    n_features: u64,
+    states: Vec<(String, Option<bool>)>,
+}
+
+impl RoleEnvelope {
+    /// Decode the states before giving them to Methods.
+    pub fn read(text: &str) -> Result<Self, String> {
+        let document: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
+        if document.get("schema").and_then(Value::as_str) != Some(N4M_TRAINED_PIPELINE_SCHEMA) {
+            return Err("unsupported trained n4m pipeline envelope".into());
+        }
+        let recipe = document
+            .get("recipe")
+            .ok_or_else(|| "envelope has no recipe".to_string())?;
+        let n_features = document.get("n_features").unwrap_or(&Value::Null);
+        let n_features = n_features.as_u64().filter(|&n| n > 0).ok_or_else(|| {
+            format!("n_features must be a positive JSON integer, got {n_features}")
+        })?;
+        let states = document
+            .get("states")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "envelope has no states".to_string())?;
+        let feature_names = document
+            .get("feature_names")
+            .map(|names| strings(names).ok_or("feature_names must be an array of strings"))
+            .transpose()?;
+        let class_names = states
+            .last()
+            .and_then(|state| state.get("class_names"))
+            .map(label_table)
+            .transpose()?;
+        let mut payloads = Vec::with_capacity(states.len());
+        let mut declared = Vec::with_capacity(states.len());
+        for state in states {
+            let field = |key: &str| {
+                state.get(key).and_then(Value::as_str).ok_or_else(|| {
+                    format!("a state of the trained n4m pipeline envelope lacks {key}")
+                })
+            };
+            let method = field("method_id")?;
+            let payload = STANDARD
+                .decode(field("n4me_base64")?)
+                .map_err(|error| format!("N4ME state of {method} is not base64: {error}"))?;
+            if field("sha256")? != format!("{:x}", Sha256::digest(&payload)) {
+                return Err(format!("N4ME state of {method} fails its checksum"));
+            }
+            declared.push((method.to_owned(), state["contains_training_rows"].as_bool()));
+            payloads.push(payload);
+        }
+        Ok(Self {
+            recipe: recipe.clone(),
+            feature_names,
+            class_names,
+            n_features,
+            payloads,
+            states: declared,
+        })
+    }
+
+    /// Check the declarations against the states imported by Methods.
+    pub fn check<'a>(
+        &self,
+        width: usize,
+        steps: impl Iterator<Item = (&'a str, bool)>,
+    ) -> Result<(), String> {
+        for ((method, retained), (name, flag)) in steps.zip(&self.states) {
+            if name != method {
+                return Err(format!("N4ME state {name} does not match its recipe step"));
+            }
+            if *flag != Some(retained) {
+                return Err(format!(
+                    "contains_training_rows of {method} contradicts its N4ME state"
+                ));
+            }
+        }
+        if width as u64 != self.n_features {
+            return Err(format!(
+                "n_features is {} but the states take {width} columns",
+                self.n_features
+            ));
+        }
+        Ok(())
+    }
+
+    /// The states have already passed the export permissions of Methods.
+    pub fn write<'a>(
+        recipe: &Value,
+        n_features: usize,
+        feature_names: Option<&[String]>,
+        states: impl Iterator<Item = (&'a str, &'a [u8], bool)>,
+        labels: Value,
+    ) -> Value {
+        let mut states: Vec<_> = states.map(|(method, payload, retained)| json!({
+            "method_id":method, "n4me_base64":STANDARD.encode(payload),
+            "sha256":format!("{:x}", Sha256::digest(payload)), "contains_training_rows":retained,
+        })).collect();
+        if let (Value::Array(names), Some(state)) = (labels, states.last_mut()) {
+            state["class_names"] = Value::Array(names);
+        }
+        let mut document = json!({"schema":N4M_TRAINED_PIPELINE_SCHEMA,"recipe":recipe,"n_features":n_features,"states":states});
+        if let Some(names) = feature_names {
+            document["feature_names"] = json!(names);
+        }
+        document
+    }
+}
 
 /// A fitted recipe of n4m role steps, portable as N4ME states.
 pub struct N4mRolePipeline {
@@ -469,83 +681,23 @@ impl N4mRolePipeline {
     /// Read a version 8 envelope and rebuild its fitted pipeline from the
     /// N4ME states.
     pub fn from_json(text: &str) -> Result<Self, String> {
-        let document: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
-        if document.get("schema").and_then(Value::as_str) != Some(N4M_TRAINED_PIPELINE_SCHEMA) {
-            return Err("unsupported trained n4m pipeline envelope".into());
-        }
-        let recipe = document
-            .get("recipe")
-            .ok_or_else(|| "envelope has no recipe".to_string())?;
-        let n_features = document.get("n_features").unwrap_or(&Value::Null);
-        let n_features = n_features.as_u64().filter(|&n| n > 0).ok_or_else(|| {
-            format!("n_features must be a positive JSON integer, got {n_features}")
-        })?;
-        let states = document
-            .get("states")
-            .and_then(Value::as_array)
-            .ok_or_else(|| "envelope has no states".to_string())?;
-        let feature_names = document
-            .get("feature_names")
-            .map(|names| strings(names).ok_or("feature_names must be an array of strings"))
-            .transpose()?;
-        let class_names = states
-            .last()
-            .and_then(|state| state.get("class_names"))
-            .map(label_table)
-            .transpose()?;
-        let mut payloads = Vec::with_capacity(states.len());
-        for state in states {
-            let method_id = state
-                .get("method_id")
-                .and_then(Value::as_str)
-                .ok_or_else(|| "N4ME state has no method_id".to_string())?;
-            let payload = STANDARD
-                .decode(
-                    state
-                        .get("n4me_base64")
-                        .and_then(Value::as_str)
-                        .unwrap_or(""),
-                )
-                .map_err(|error| format!("N4ME state of {method_id} is not base64: {error}"))?;
-            let digest = format!("{:x}", Sha256::digest(&payload));
-            if state.get("sha256").and_then(Value::as_str) != Some(digest.as_str()) {
-                return Err(format!("N4ME state of {method_id} fails its checksum"));
-            }
-            payloads.push(payload);
-        }
-
+        let envelope = RoleEnvelope::read(text)?;
+        let recipe = &envelope.recipe;
         let ctx = Context::new().map_err(native)?;
         let mut pipeline = role_pipeline(&ctx, recipe)?;
-        if let Some(names) = &feature_names {
+        if let Some(names) = &envelope.feature_names {
             let names: Vec<&str> = names.iter().map(String::as_str).collect();
             pipeline.set_feature_names(&ctx, &names).map_err(native)?;
         }
-        let payloads: Vec<&[u8]> = payloads.iter().map(Vec::as_slice).collect();
+        let payloads: Vec<&[u8]> = envelope.payloads.iter().map(Vec::as_slice).collect();
         pipeline.import_states(&ctx, &payloads).map_err(native)?;
         let steps = pipeline.steps().map_err(native)?;
         let stateful = steps.iter().filter(|step| step.state_index.is_some());
-        for (step, state) in stateful.zip(states) {
-            let method_id = state.get("method_id").and_then(Value::as_str);
-            if method_id != Some(step.method_id.as_str()) {
-                return Err(format!(
-                    "N4ME state {} does not match its recipe step",
-                    method_id.unwrap_or_default()
-                ));
-            }
-            if state["contains_training_rows"].as_bool() != Some(step.contains_training_rows) {
-                return Err(format!(
-                    "contains_training_rows of {} contradicts its N4ME state",
-                    step.method_id
-                ));
-            }
-        }
-        let fitted = Self::fitted(recipe, pipeline, class_names)?;
-        if fitted.n_features as u64 != n_features {
-            return Err(format!(
-                "n_features is {n_features} but the states take {} columns",
-                fitted.n_features
-            ));
-        }
+        envelope.check(
+            pipeline.n_features_in().map_err(native)?,
+            stateful.map(|step| (step.method_id.as_str(), step.contains_training_rows)),
+        )?;
+        let fitted = Self::fitted(recipe, pipeline, envelope.class_names)?;
         if let Some(names) = &fitted.class_names {
             if !fitted.classifier {
                 return Err("class_names label the classes of a final classifier".into());
@@ -574,31 +726,21 @@ impl N4mRolePipeline {
             .export_states(&ctx, allow_training_rows)
             .map_err(native)?;
         let steps = self.pipeline.steps().map_err(native)?;
-        let mut states: Vec<Value> = steps
-            .iter()
-            .filter(|step| step.state_index.is_some())
-            .zip(&payloads)
-            .map(|(step, payload)| {
-                json!({
-                    "method_id": step.method_id,
-                    "n4me_base64": STANDARD.encode(payload),
-                    "sha256": format!("{:x}", Sha256::digest(payload)),
-                    "contains_training_rows": step.contains_training_rows,
-                })
-            })
-            .collect();
-        if let (Some(names), Some(state)) = (&self.class_names, states.last_mut()) {
-            state["class_names"] = json!(names);
-        }
-        let mut document = json!({
-            "schema": N4M_TRAINED_PIPELINE_SCHEMA,
-            "recipe": self.recipe,
-            "n_features": self.n_features,
-            "states": states,
+        let stateful = steps.iter().filter(|step| step.state_index.is_some());
+        let states = stateful.zip(&payloads).map(|(step, payload)| {
+            (
+                step.method_id.as_str(),
+                payload.as_slice(),
+                step.contains_training_rows,
+            )
         });
-        if let Some(names) = &self.feature_names {
-            document["feature_names"] = json!(names);
-        }
+        let document = RoleEnvelope::write(
+            &self.recipe,
+            self.n_features,
+            self.feature_names.as_deref(),
+            states,
+            json!(self.class_names),
+        );
         serde_json::to_string_pretty(&document).map_err(|error| error.to_string())
     }
 
@@ -1328,6 +1470,34 @@ mod tests {
     }
 
     #[test]
+    fn identified_operands_require_the_fit_order_and_finite_draw_records() {
+        let ids = ["A".to_string(), "B".to_string()];
+        let read = |input| role_inputs(2, 1, Some(&ids), input);
+        let draws = json!({"sample_ids":ids,"values":[[0.2,0.8],[1,0]]});
+        assert_eq!(
+            read(json!({"draws":draws})).unwrap()["draws"],
+            draws["values"]
+        );
+        for records in [
+            json!([]),
+            json!([[]]),
+            json!([[null]]),
+            json!([[true]]),
+            json!([[[1]]]),
+        ] {
+            assert!(read(json!({"draws":{"sample_ids":ids,"values":records}})).is_err());
+        }
+        let mut target = json!({"sample_ids":["B","A"],"values":[[1],[2]],"alignment":"paired"});
+        assert!(read(json!({"X_target":target})).is_err());
+        target["alignment"] = "independent".into();
+        assert_eq!(
+            read(json!({"X_target":target})).unwrap()["X_target"],
+            target["values"]
+        );
+        assert!(read(json!({"groups":{"sample_ids":["B","A"],"values":[1,2]}})).is_err());
+    }
+
+    #[test]
     fn tampered_or_foreign_envelopes_are_refused() {
         if !configured() {
             return;
@@ -1341,6 +1511,18 @@ mod tests {
         assert_refused(
             &fails(N4mRolePipeline::from_json(&other.to_string())),
             "unsupported trained n4m pipeline envelope",
+        );
+        let mut extended = source.clone();
+        extended["later_field"] = json!(1);
+        extended["states"][0]["later_field"] = json!(1);
+        N4mRolePipeline::from_json(&extended.to_string()).unwrap();
+        extended["states"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("sha256");
+        assert_refused(
+            &fails(N4mRolePipeline::from_json(&extended.to_string())),
+            "envelope lacks sha256",
         );
         let mut tampered = source.clone();
         tampered["states"][0]["sha256"] = json!("0".repeat(64));

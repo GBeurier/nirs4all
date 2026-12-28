@@ -363,29 +363,12 @@ def test_the_groups_of_bands_are_a_parameter_of_the_short_name():
     np.testing.assert_array_equal(held_out(short), held_out(full))
 
 
-def test_a_tuple_of_two_numbers_is_a_range_and_the_choices_of_a_search_are_values():
-    def written(values):
-        recipe = [{"model": "n4m:models.pls", "finetune_params": {"model_params": {"choices": values, "inner": {"k": values}}}}]
-        params = write_recipe(recipe, None)[0]["finetune_params"]["model_params"]
-        assert params["choices"] == params["inner"]["k"]
-        return json.loads(json.dumps(params["choices"]))
-
-    whole = {"type": "int", "low": 1, "high": 6}
-    assert written((1, 6)) == written((np.int64(1), np.int64(6))) == whole
-    assert written((np.float64(0.5), 2)) == {"type": "float", "low": 0.5, "high": 2}
-    assert written(("int", 1, 6)) == ["int", 1, 6]
-    assert written([1, 6]) == [1, 6]
-    assert written((True, False)) == [True, False]
-    assert written({"type": "categorical", "choices": (1, 6)}) == {"type": "categorical", "choices": [1, 6]}
-    tuples = {"type": "sorted_tuple", "low": 0.0, "high": 1.0}
-    assert written({**tuples, "length": (2, 4)}) == {**tuples, "length": {"type": "int", "low": 2, "high": 4}}
-
-
-def test_a_tuple_inside_a_training_setting_is_a_value_beside_a_searched_one():
-    recipe = [{"model": "n4m:models.pls", "finetune_params": {
-        "model_params": {"n_components": [1, 2]}, "train_params": {"optimizer": {"betas": (0.9, 0.999)}, "rate": (0.1, 1.0)}}}]
-    params = write_recipe(recipe, None)[0]["finetune_params"]["train_params"]
-    assert params == {"optimizer": {"betas": {"tuple": [0.9, 0.999]}}, "rate": {"type": "float", "low": 0.1, "high": 1.0}}
+def test_search_keeps_python_tuples_distinct_from_lists():
+    recipe = [{"finetune_params": {"model_params": {"k": (np.int64(1), np.int64(6)), "choices": [1, 6]},
+                                   "train_params": {"optimizer": {"betas": (0.9, 0.999)}, "rate": (0.1, 1.0)}}}]
+    params = json.loads(json.dumps(write_recipe(recipe, None)))[0]["finetune_params"]
+    assert params["model_params"] == {"k": {"tuple": [1, 6]}, "choices": [1, 6]}
+    assert params["train_params"] == {"optimizer": {"betas": {"tuple": [0.9, 0.999]}}, "rate": {"tuple": [0.1, 1.0]}}
 
 
 def test_a_classifier_gives_its_probabilities():

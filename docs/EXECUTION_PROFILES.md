@@ -202,18 +202,16 @@ python3.11 scripts/generate_capability_profiles.py          # regenerate
 python3.11 scripts/generate_capability_profiles.py --check  # drift gate
 ```
 
-to refresh the embedded copies (Python, JavaScript, Rust, MATLAB, the canonical
-fixture `tests/parity/expected/capability_profiles.json`) and the optional
-external targets (the `nirs4all-r` data file and the `nirs4all-web` metadata
-snapshot) together. `--check` fails on any drift and reports an absent optional
+to refresh the Rust registry that Python and WebAssembly query (and, with
+`--include-web`, the optional external Web metadata snapshot) together. `--check` fails on any drift and reports an absent optional
 checkout as `unavailable`. The Web snapshot is a metadata definition only: it
 does not certify what the pinned numerical shim staged in Web exports.
 
 `bindings/python/tests/test_capability_matrix.py` parses the TOML owner, rebuilds
-the payload, and compares it structurally with every embedded copy, with the
+the payload, and compares it structurally with the Rust registry, with the
 returned manifests, and with the source files that define each claimed
-entrypoint. The JavaScript, Rust, MATLAB and R suites compare their live return
-values with the same fixture.
+entrypoint. JavaScript initializes Core at import so `capability_manifest()`
+returns its answer synchronously.
 
 ## Qualification receipt
 

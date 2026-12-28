@@ -1,12 +1,10 @@
 //! Recipe execution, Methods procedures and operator descriptions.
-use std::collections::BTreeMap;
 
 use dag_ml_core::{DagMlError as CoreDagMlError, SampleId};
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedBytes;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use serde_json::Value;
 
 fn parse_strict_json<T>(json: &str, label: &str) -> PyResult<T>
 where
@@ -32,30 +30,6 @@ fn parse_strict_value(json: &str, label: &str) -> PyResult<serde_json::Value> {
 
 fn serialize_json<T: Serialize>(value: &T) -> PyResult<String> {
     serde_json::to_string(value).map_err(py_serde_error)
-}
-
-#[pyfunction]
-pub fn methods_pls_role_pipeline_contract_json(params_json: &str) -> PyResult<String> {
-    dag_ml_core::canonical::parse_typed_json(params_json)
-        .map_err(|e| py_core_error(dag_ml_core::DagMlError::RuntimeValidation(e.to_string())))?;
-    let params: BTreeMap<String, Value> =
-        serde_json::from_str(params_json).map_err(|e| py_core_error(e.into()))?;
-    let contract =
-        nirs4all::methods::methods_pls_role_pipeline_contract(&params).map_err(py_core_error)?;
-    serde_json::to_string(&contract).map_err(|e| py_core_error(e.into()))
-}
-
-#[pyfunction]
-pub fn inspect_methods_role_pipeline_params_json(
-    payload_bytes: Vec<u8>,
-    methods_library_path: &str,
-) -> PyResult<String> {
-    let runtime =
-        runtime_from_source(std::path::Path::new(methods_library_path)).map_err(py_core_error)?;
-    let inspected =
-        nirs4all::methods::inspect_methods_role_pipeline_params(&payload_bytes, &runtime)
-            .map_err(py_core_error)?;
-    serde_json::to_string(&inspected).map_err(|e| py_core_error(e.into()))
 }
 
 /// Write each matrix of the caller where the request names it.
@@ -331,13 +305,6 @@ fn generated_sample_ids_json(node_id: &str, parents: &str, mixing: &str) -> PyRe
     )
 }
 
-#[pyfunction]
-fn n4m_host_controller_specs_json(manifest_json: &str) -> PyResult<String> {
-    let specs =
-        nirs4all::methods::n4m_host_controller_specs(manifest_json).map_err(py_core_error)?;
-    serde_json::to_string(&specs).map_err(py_serde_error)
-}
-
 /// `n4m:<method_id>` references of the X-only generic procedures of an n4m
 /// method manifest, for a controller manifest's `terminal_procedures`.
 #[pyfunction]
@@ -416,15 +383,6 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(transform_pipeline_json, module)?)?;
     module.add_function(wrap_pyfunction!(run_procedure_json, module)?)?;
     module.add_function(wrap_pyfunction!(generated_sample_ids_json, module)?)?;
-    module.add_function(wrap_pyfunction!(
-        methods_pls_role_pipeline_contract_json,
-        module
-    )?)?;
-    module.add_function(wrap_pyfunction!(
-        inspect_methods_role_pipeline_params_json,
-        module
-    )?)?;
-    module.add_function(wrap_pyfunction!(n4m_host_controller_specs_json, module)?)?;
     module.add_function(wrap_pyfunction!(n4m_terminal_procedure_refs_json, module)?)?;
     module.add_function(wrap_pyfunction!(
         n4m_terminal_procedure_role_refs_json,

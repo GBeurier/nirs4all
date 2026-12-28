@@ -14,6 +14,7 @@ mod generation;
 mod host;
 mod methods;
 mod onnx_linear;
+mod roles;
 use std::borrow::Cow;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -29,8 +30,7 @@ use nirs4all::n4a_file::{
     N4aMemberReader, N4aMemberSource, N4aStreamBase, N4aStreamInput, N4aStreamRequest,
 };
 use nirs4all::n4a_native_package::{
-    read_native_package_from_file, write_calibrated_native_package_file, write_native_package_file,
-    LoadedNativePackage,
+    read_native_package_from_file, write_native_package_file, LoadedNativePackage,
 };
 use nirs4all::n4a_owner_portable::{n4a_container_view, n4a_view_json};
 use nirs4all::{
@@ -359,24 +359,18 @@ fn replay_json_input(
     }
 }
 
-/// One retained native proof, selected binding and original immutable source.
-/// This process-local handle has no persisted schema or scientific validator.
-struct NativePackageState {
-    archive: LoadedNativePackage,
-    file: N4aFile,
-}
-
+/// The selected binding and its process-local native proof.
 #[pyclass(name = "NativePackage", frozen, from_py_object)]
 #[derive(Clone)]
 struct NativePackageHandle {
-    state: Arc<NativePackageState>,
+    archive: Arc<LoadedNativePackage>,
     budget: N4aMemoryBudget,
 }
 
 impl std::ops::Deref for NativePackageHandle {
     type Target = LoadedNativePackage;
     fn deref(&self) -> &Self::Target {
-        &self.state.archive
+        &self.archive
     }
 }
 
@@ -426,7 +420,7 @@ fn complete_json(proof: &dag_ml_core::ValidatedOwnerArtifact) -> PyResult<Cow<'_
 #[pymethods]
 impl NativePackageHandle {
     fn view<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        native_view(py, &self.state.archive)
+        native_view(py, &self.archive)
     }
     fn package_bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         Ok(PyBytes::new(py, &complete_json(self.closure().root())?))
@@ -435,14 +429,13 @@ impl NativePackageHandle {
         Ok(PyBytes::new(
             py,
             &self
-                .state
                 .archive
                 .training_outcome_bytes()
                 .map_err(archive_error)?,
         ))
     }
     fn payloads<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        native_payloads(py, &self.state.archive)
+        native_payloads(py, &self.archive)
     }
 }
 
@@ -470,7 +463,7 @@ fn native_package_for_operation(
             .admit_memory_budget(budget)
             .map_err(archive_error)?;
         return Ok(NativePackageHandle {
-            state: Arc::clone(&retained.state),
+            archive: Arc::clone(&retained.archive),
             budget,
         });
     }
@@ -482,7 +475,7 @@ fn native_package_for_operation(
             read_native_package_from_file(&file, entrypoint.as_deref(), &operation, budget)
                 .map_err(archive_error)?;
         Ok(NativePackageHandle {
-            state: Arc::new(NativePackageState { archive, file }),
+            archive: Arc::new(archive),
             budget,
         })
     })
@@ -562,7 +555,7 @@ fn read_archive_v2_payloads<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let archive = native_package_input(py, path, entrypoint, memory_budget_bytes)?;
     archive.predictor_package().map_err(archive_error)?;
-    native_payloads(py, &archive.state.archive)
+    native_payloads(py, &archive)
 }
 
 /// Inspect every native predictor in a validated Archive V2.
@@ -700,45 +693,6 @@ fn write_native_refit_package(
             memory_budget(memory_budget_bytes),
         )
         .map_err(archive_v3_error)?;
-        Ok((
-            reference.archive_id().to_owned(),
-            reference.archive_sha256().to_owned(),
-        ))
-    })
-}
-
-/// Persist a DAG-produced calibration while retaining the exact immutable base.
-#[pyfunction]
-#[pyo3(signature = (path, base, outcome, package, *, container_id, entrypoint=None, memory_budget_bytes=None))]
-#[allow(clippy::too_many_arguments)]
-fn write_calibrated_native_package(
-    py: Python<'_>,
-    path: PathBuf,
-    base: &Bound<'_, PyAny>,
-    outcome: Vec<u8>,
-    package: Vec<u8>,
-    container_id: String,
-    entrypoint: Option<&str>,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<(String, String)> {
-    let before = native_package_for_operation(
-        py,
-        base,
-        entrypoint,
-        "calibrate-external",
-        memory_budget_bytes,
-    )?;
-    py.detach(move || {
-        let reference = write_calibrated_native_package_file(
-            &path,
-            &before.state.file,
-            &before.state.archive,
-            &outcome,
-            &package,
-            &container_id,
-            before.budget,
-        )
-        .map_err(archive_error)?;
         Ok((
             reference.archive_id().to_owned(),
             reference.archive_sha256().to_owned(),
@@ -981,12 +935,6 @@ fn project_training_predictions_json(
         task_type_label,
     )
     .map_err(PyValueError::new_err)
-}
-
-#[pyfunction]
-fn validate_training_predictions_json(outcome_json: &str, predictions_json: &str) -> PyResult<()> {
-    nirs4all::result_projection::validate_training_predictions_json(outcome_json, predictions_json)
-        .map_err(PyValueError::new_err)
 }
 
 mod experiment;
@@ -1598,15 +1546,12 @@ fn write_n4a_file<'py>(
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     methods::register(module)?;
+    roles::register(module)?;
     onnx_linear::register(module)?;
     module.add_function(wrap_pyfunction!(chart_json, module)?)?;
     module.add_function(wrap_pyfunction!(compare_preprocessings_json, module)?)?;
     module.add_function(wrap_pyfunction!(execute_archive_command, module)?)?;
     module.add_function(wrap_pyfunction!(project_training_predictions_json, module)?)?;
-    module.add_function(wrap_pyfunction!(
-        validate_training_predictions_json,
-        module
-    )?)?;
     generation::register(module)?;
     fitted::register(module)?;
     module.add_class::<experiment::Experiment>()?;
@@ -1630,7 +1575,6 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(write_native_predictor_package, module)?)?;
     module.add_function(wrap_pyfunction!(write_native_refit_package, module)?)?;
-    module.add_function(wrap_pyfunction!(write_calibrated_native_package, module)?)?;
     module.add_function(wrap_pyfunction!(
         inspect_methods_archive_v2_predictors_json,
         module
