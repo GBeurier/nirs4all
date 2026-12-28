@@ -11,11 +11,11 @@ F = TypeVar("F", bound=Callable)
 _LIBRARIES = ("torch", "tensorflow", "jax")
 
 
-def framework(name: str) -> Callable[[F], F]:
+def framework(framework_name: str) -> Callable[[F], F]:
     """Mark a function that builds a network with its library, so that a run can take the function as a model.
 
     Args:
-        name: `"pytorch"`, `"tensorflow"` or `"jax"`.
+        framework_name: `"pytorch"`, `"tensorflow"` or `"jax"`.
 
     Example:
         >>> @framework("tensorflow")
@@ -24,15 +24,15 @@ def framework(name: str) -> Callable[[F], F]:
     """
 
     def mark(function: F) -> F:
-        cast(Any, function).framework = name
+        cast(Any, function).framework = framework_name
         return function
 
     return mark
 
 
-def is_available(library: str) -> bool:
+def is_available(backend: str) -> bool:
     """Whether a library is installed, such as `"torch"` or `"xgboost"`. `"PyTorch"` is `"torch"`, and `"NumPy"` is `"numpy"`."""
-    names = (library, library.lower().replace("pytorch", "torch"))
+    names = (backend, backend.lower().replace("pytorch", "torch"))
     return any(importlib.util.find_spec(name) is not None for name in names)
 
 
@@ -41,15 +41,15 @@ def is_tensorflow_available() -> bool:
     return is_available("tensorflow")
 
 
-def is_gpu_available(library: str | None = None) -> bool:
+def is_gpu_available(backend: str | None = None) -> bool:
     """Whether a library of networks finds a GPU. This imports the library.
 
     Args:
-        library: `"torch"`, `"tensorflow"` or `"jax"`. By default, any of them.
+        backend: `"torch"`, `"tensorflow"` or `"jax"`. By default, any of them.
     """
-    if library is None:
+    if backend is None:
         return any(map(_finds_gpu, _LIBRARIES))
-    return _finds_gpu("torch" if library == "pytorch" else library)
+    return _finds_gpu("torch" if backend == "pytorch" else backend)
 
 
 @cache

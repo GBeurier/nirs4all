@@ -51,8 +51,8 @@ def explain_with(engine: str, model: NativePipeline, x: np.ndarray, *, method: s
 
             def predict(values: np.ndarray) -> np.ndarray:
                 values = np.asarray(values, dtype=float)
-                request = {"model": fitted._record, "mask": params["mask"]}
-                answer = fitted._ask_rows("predict", values, request, None, None)
+                request = {"model": fitted._record, "x": values, "mask": params["mask"]}
+                answer = fitted._ask_rows("predict", request, None, None)
                 return np.asarray(answer["values"]).reshape(len(values), params["outputs"])
 
             seed, outputs = params["seed"], params["outputs"]

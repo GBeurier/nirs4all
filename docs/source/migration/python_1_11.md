@@ -83,7 +83,7 @@ to change. No other engine tries it.
 
 | 1.10 | 1.11 |
 | --- | --- |
-| `engine="legacy"`, `"native"` or `"dag-ml"`, and `NIRS4ALL_ENGINE` | Remove them. There is one engine |
+| `engine="legacy"`, `"native"` or `"dag-ml"`, `allow_fallback`, and `NIRS4ALL_ENGINE` | Remove them. There is one engine |
 | `cache`, `project`, `max_generation_count`, `continue_on_error`, `report_naming`, `keep_datasets`, `gpu_devices` in `run` | Remove them. `workspace_path` is the folder of the workspace |
 | `should_stop=function` in `run` | `progress=function`: Core calls it after each fold, and an error that it raises stops the run |
 | `store_run_id` in `run` | Remove it. Each run is an entry of its own in the workspace, and `open_workspace(path).predictions(run_1, run_2)` reads several |
@@ -97,7 +97,7 @@ to change. No other engine tries it.
 | `register_controller`, `OperatorController`, `nirs4all.controllers` | A class with `fit` and `transform` or `predict`: see {doc}`/developer/architecture` |
 | `nirs4all.pipeline.config.generator` | `nirs4all.generate_variants(spec)` returns values. `nirs4all.expand_recipe(recipe, changes=True)` includes choices and changes |
 | `nirs4all.core.metrics`: `eval`, `eval_multi`, `eval_list` | `nirs4all.diagnostics({"task": "regression", "truth": y, "predicted": predicted})` returns the scores. For classes, use `"classification"`. `balanced_precision` and `balanced_recall` are `precision_macro` and `recall_macro` |
-| `eval_multi(y, probabilities, "binary_classification")` on rows of one class | Name the two classes: `classification_diagnostics(y, probabilities, prediction_kind="probabilities", class_labels=[0, 1])` |
+| `eval_multi(y, probabilities, "binary_classification")` on rows of one class | Name the two classes: `nirs4all.diagnostics({"task": "classification", "truth": y, "predicted": probabilities, "prediction_kind": "probabilities", "class_labels": [0, 1]})` |
 | `eval(y, predicted, "r2")` with one value in all of `y`: -5e27 for ten times 39.1 predicted as 39.6 | 0, as scikit-learn defines it, and 1 for an exact prediction. A validation fold with such targets has no `r2` |
 | `get_default_metrics("regression")` of `nirs4all.core.metrics` | Each row has all the scores of its task: `list(result.best["scores"]["test"])`. {doc}`/reference/metrics` lists them |
 | `is_higher_better("r2")`, `infer_ascending("r2")` | `any(word["name"] == "r2" and word["place"] == "metric" and "highest" in word["text"] for word in nirs4all.get_keyword_registry())`. It is `False` for a name that nirs4all does not know |
@@ -266,7 +266,7 @@ another order.
 | `result.report()` with a line for the specimens | The report scores the scans. The rows by specimen are `result.predictions.filter_predictions(partition="test", fold_id="final_agg")` for the final models, and `avg_agg` for the mean of the folds |
 | `score_summary(by_repetition="leaf")` | `chart("branch_summary", result, by_repetition="leaf", scope="cv")`, or `result.top(None, score_scope="folds", by_repetition="leaf")` for one row for each fold |
 | `result.validate(nan_threshold=...)`, `check_nan_metrics`, `check_empty` | `result.validate()`. It has the option `raise_on_failure` only |
-| `feature_lineage`, `get_feature_lineage`, `explanation_level`, the `relation_...` manifests | `row["steps"]` lists the steps of a model. The other records have no replacement |
+| `feature_lineage`, `get_feature_lineage`, `lineage_warning`, `explanation_level`, the `relation_...` manifests | `row["steps"]` lists the steps of a model. The other records have no replacement |
 | `top(3, group_by="branch_name")` gave a mapping | It gives one list, with up to three rows for each branch, and `row["rank"]` in its branch. Group it by `row["branch_name"]` |
 | `row["branch_name"]` of a row without a branch | The key is always there, and its value is `None`. `row.get("branch_name", "none")` then gives `None`: write `row["branch_name"] or "none"` |
 | `row["dataset_name"]` | `row["dataset"]` |
@@ -445,7 +445,9 @@ another order.
 | `nirs4all.runtime.from_native_dir(folder)` | Read the three files: `json.load` for `manifest.json` and `score_set.json`, and `pandas.read_parquet` for `predictions.parquet` |
 | `nirs4all.runtime.RtRunRequest(...).to_dict()` | The arguments of `nirs4all.run`: the recipe with its folds, the dataset, and the options. Keep the recipe in a JSON or YAML file and the options in a dictionary |
 | `nirs4all.runtime.list_controller_manifests()` | Removed: Core has no list of controllers. `nirs4all.get_keyword_registry()` lists what a recipe can say |
-| `ExecutionTrace`, `TraceRecorder`, `PredictionResolver`, `MinimalPipeline` and the other `Minimal...`, `BundleMetadata`, `RunConfig`, `RunSummary`, `RelationReplayManifest`, `execute_training`, `run_host_hpo_search`, `fit_native_pipeline`, `NativeMethods...`, `studio_scientific_job_...`, `..._portable_predictor_archive_v2`, `..._schema_json` | Removed: the insides of 1.10. `nirs4all.run`, `predict`, `retrain` and `inspect_n4a` do this work |
+| `ExecutionTrace`, `TraceRecorder`, `PredictionResolver`, `MinimalPipeline` and the other `Minimal...`, `BundleMetadata`, `RunConfig`, `RunSummary`, `RelationReplayManifest`, `execute_training`, `run_host_hpo_search`, `fit_native_pipeline`, `NativeMethods...`, `studio_scientific_job_...`, `..._portable_predictor_archive_v2`, `CONTROLLER_REGISTRY`, `RunStatus`, `get_..._schema`, `..._schema_json` | Removed: the insides of 1.10. `nirs4all.run`, `predict`, `retrain` and `inspect_n4a` do this work |
+| `get_keyword_registry()["entries"]`, `keyword_registry_json()` | `nirs4all.get_keyword_registry()` is a list. Each word has `name`, `place`, `status` and `text`. `json.dumps` writes it |
+| `generate_run_id()` | Each run has a new `result.run_id`. For another name, `uuid.uuid4().hex` |
 | `CONFORMAL_...`, `FINETUNE_...`, `ROBUSTNESS_...`, `TUNING_...` and the types of the same names | Removed. An unknown value stops the run, and the message lists the values |
 
 ## What stops at once
@@ -524,13 +526,13 @@ result.interval(0.9).lower, result.interval(0.9).upper
 | `predict("calibrated.n4a", data, coverage=0.9)` | `predict_calibrated("calibrated.n4a", predict("calibrated.n4a", data))` |
 | `conformal_metrics(result, y_true=y)[0.9].observed_coverage` | `conformal_metrics(result, y)[0]["unit_coverage"]` |
 | Infinite intervals when there are too few samples, for example two samples for a coverage of 0.95 | An error. `calibrate(..., small_sample_policy="unbounded")` gives the infinite intervals |
-| `workspace_path="ws"`, `workspace_conformal_id="a"` | `save_workspace_calibrated_result("ws", calibration, conformal_id="a")` |
+| `workspace_path="ws"`, `workspace_name`, `workspace_conformal_id="a"`, `store_path`, `overwrite_store` | `save_workspace_calibrated_result("ws", calibration, conformal_id="a")` |
 | `load_workspace_calibrated_predict_result(...)` | `predict_calibrated(load_workspace_calibrated_result("ws", "a"), y_pred, ids)` |
 | A dataset without `selector` was refused | All its partitions calibrate, the training rows too. Write `selector={"partition": "test"}` |
 | Predictions that you have, with a dataset and a `selector` | `s = {"partition": "test"}`, then `calibrate_predictions(d.y(s), y_pred, d.metadata_column("sample_id", s), coverages=0.9)`, with `y_pred` in the order of these rows |
 | A `PredictResult` or its dictionary, with `y_true` | `calibrate_predictions(y, prediction.y_pred, prediction.sample_ids, coverages=0.9)` |
 | Two rows with the same `sample_ids` were refused | They are two scans of one sample: one score, the larger error, and one unit in `unit_coverage`. Give two names to two samples |
-| `result_metadata=`, `target_name`, `predictor_fingerprint`, `run_id`, `pipeline_id`, `chain_id`, `prediction_id` | `save_workspace_calibrated_result("ws", calibration, metadata={"run_id": result.run_id, "target": "protein"})`. For a prediction, `PredictResult(y_pred, sample_ids=ids, metadata={...})` before `predict_calibrated`, which keeps them |
+| `result_metadata=`, `calibration_metadata=`, `prediction_metadata=`, `target_name`, `predictor_fingerprint`, `run_id`, `pipeline_id`, `chain_id`, `prediction_id` | `save_workspace_calibrated_result("ws", calibration, metadata={"run_id": result.run_id, "target": "protein"})`. For a prediction, `PredictResult(y_pred, sample_ids=ids, metadata={...})` before `predict_calibrated`, which keeps them |
 | `calibrate({"chain_id": ..., "workspace_path": "ws"})` | `open_workspace("ws").export_model(row, "model.n4a")`, then `calibrate("model.n4a", data)` |
 | `load_workspace_calibrated_result("ws", fingerprint)` | The identifier that `save_workspace_calibrated_result` returned |
 | The metadata of each calibration sample in the result | The calibration keeps their names in `sample_ids`. Keep the other columns in your own table |
