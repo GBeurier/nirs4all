@@ -202,6 +202,13 @@ test_that("an empty candidate stays an object in a list of recipes", {
   expect_length(made$blocks, 2L)
 })
 
+test_that("a stack keeps its bases when written as an R list", {
+  skip_without_core()
+  step <- list(method_id = "models.regularized.ridge", role = "regressor", params = list(alpha = 1))
+  stack <- list(method_id = "aom_pop.linear_ridge_stack", bases = list(step, step), inner_folds = 2L, ridge_lambda = 1)
+  expect_length(quiet_run(stack, nirs4all_dataset(example$X, example$y))$config$stack$bases, 2L)
+})
+
 test_that("a session keeps its options and its last model", {
   skip_without_core()
   data <- nirs4all_dataset(example$X, example$y, example$ids, folds = example_folds)
