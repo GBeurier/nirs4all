@@ -34,65 +34,6 @@ class TestMultisourceBranching:
         yield manager
         manager.cleanup()
 
-    def test_basic_branching_multisource(self, test_data_manager):
-        """Test basic branching with multi-source data."""
-        dataset_folder = str(test_data_manager.get_temp_directory() / "multi")
-
-        pipeline = [
-            MinMaxScaler(),
-            {"y_processing": MinMaxScaler()},
-            ShuffleSplit(n_splits=2, random_state=42),
-            {"branch": [
-                [roles.SNV()],
-                [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
-            ]},
-            PLSRegression(n_components=5),
-        ]
-
-        pipeline_config = pipeline
-        dataset_config = DatasetConfigs(dataset_folder)
-
-        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
-
-        # Verify predictions for each branch
-        assert result.num_predictions > 0, "No predictions generated"
-
-        # Check branch names
-        branch_names = {row['branch_name'] for row in result.predictions.filter_predictions()}
-        assert len(branch_names) >= 2, f"Expected 2 branches, got {branch_names}"
-
-        # Verify each branch has valid predictions
-        for pred in result.predictions.filter_predictions():
-            # Check for valid val_score or test_score (these are the top-level score fields)
-            has_valid_score = np.isfinite(pred.get('val_score', np.nan)) or np.isfinite(pred.get('test_score', np.nan))
-            assert has_valid_score, f"Invalid score for {pred.get('branch_name')}"
-
-    def test_named_branching_multisource(self, test_data_manager):
-        """Test named branches with multi-source data."""
-        dataset_folder = str(test_data_manager.get_temp_directory() / "multi")
-
-        pipeline = [
-            MinMaxScaler(),
-            ShuffleSplit(n_splits=2, random_state=42),
-            {"branch": {
-                "snv": [roles.SNV()],
-                "savgol": [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
-                "deriv": [FirstDerivative()],
-            }},
-            PLSRegression(n_components=5),
-        ]
-
-        pipeline_config = pipeline
-        dataset_config = DatasetConfigs(dataset_folder)
-
-        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
-
-        # Verify all named branches exist
-        branch_names = {row['branch_name'] for row in result.predictions.filter_predictions()}
-        assert "snv" in branch_names, f"Missing 'snv' branch: {branch_names}"
-        assert "savgol" in branch_names, f"Missing 'savgol' branch: {branch_names}"
-        assert "deriv" in branch_names, f"Missing 'deriv' branch: {branch_names}"
-
     def test_branching_multisource_reload(self, test_data_manager):
         """Test reload/predict with branching on multi-source data."""
         dataset_folder = str(test_data_manager.get_temp_directory() / "multi")

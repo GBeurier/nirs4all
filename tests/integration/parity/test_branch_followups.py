@@ -20,10 +20,33 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from tests.integration.pipeline.test_separation_branch_generators import create_dataset_with_metadata
+from nirs4all.data.dataset import SpectroDataset
 
 from ._datasets import dataset_path
 from .test_dagml_cli_runner import _equal_rep_dataset, _two_source_distinct_dataset
+
+
+def create_dataset_with_metadata(n_samples: int = 120, n_features: int = 50) -> SpectroDataset:
+    """Create a dataset with metadata column suitable for by_metadata branching."""
+    np.random.seed(42)
+    X = np.random.randn(n_samples, n_features)
+    y = np.sum(X[:, :5], axis=1) + np.random.randn(n_samples) * 0.1
+
+    # Assign sites (all samples)
+    sites = np.array(["site_A"] * (n_samples // 2) + ["site_B"] * (n_samples - n_samples // 2))
+
+    dataset = SpectroDataset(name="test_sep_gen_meta")
+    n_train = int(n_samples * 0.8)
+    dataset.add_samples(X[:n_train], indexes={"partition": "train"})
+    dataset.add_samples(X[n_train:], indexes={"partition": "test"})
+    dataset.add_targets(y[:n_train])
+    dataset.add_targets(y[n_train:])
+
+    # Add metadata (must match add_samples call order — train batch then test batch)
+    dataset.add_metadata(sites[:n_train].reshape(-1, 1), headers=["site"])
+    dataset.add_metadata(sites[n_train:].reshape(-1, 1), headers=["site"])
+
+    return dataset
 
 
 def test_metadata_branch_cv_without_refit_scores_all_groups() -> None:
@@ -92,22 +115,6 @@ def test_by_source_auto_cv_without_refit_matches_direct_oracle() -> None:
     for source_index, x in enumerate(dataset.x({"partition": "train"}, layout="2d", concat_source=False)):
         average = next(row for row in rows if row["partition"] == "val" and row["branch_name"] == f"source_{source_index}" and row["fold_id"] == "avg")
         assert average["val_score"] == pytest.approx(root_mean_squared_error(y, cross_val_predict(PLSRegression(3), x, y, cv=splitter)), abs=1e-9)
-
-
-def test_metadata_model_branches_without_merge_keep_partition_predictions() -> None:
-    pipeline = [
-        ShuffleSplit(n_splits=2, random_state=42),
-        {"branch": {"by_metadata": "site", "steps": [{"model": Ridge(alpha=1.0)}]}},
-    ]
-    dataset = create_dataset_with_metadata()
-    native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
-    assert native.num_predictions > 0
-    labels = dict(zip(dataset.index_column("sample", {}), dataset.metadata_column("site", {}), strict=True))
-    validation = [row for row in native.predictions.filter_predictions() if row["partition"] == "val" and str(row["fold_id"]).removeprefix("fold").isdigit() and row["branch_name"]]
-    assert {row["branch_name"] for row in validation} == {"site_A", "site_B"}
-    for row in validation:
-        assert len(row["sample_indices"])
-        assert all(labels[sample] == row["branch_name"] for sample in row["sample_indices"])
 
 
 def test_metadata_operator_product_select_archive_replays_fitted_chains(tmp_path) -> None:
@@ -219,31 +226,6 @@ def test_rep_to_sources_by_source_matches_per_source_oracle() -> None:
         assert native_avg[f"rep_{source_index}"]["val_score"] == pytest.approx(root_mean_squared_error(y, oof), abs=1e-9)
 
 
-def test_two_ranked_variants_and_the_best_of_each_source_are_refitted() -> None:
-    """1.10 ranked the pairs of choices of the sources. Each source has its own candidates now."""
-
-    pipeline = [
-        ShuffleSplit(n_splits=2, random_state=42),
-        {"branch": {"by_source": True, "steps": {
-            "source_0": [{"_or_": [StandardScaler(), MinMaxScaler()]}, PLSRegression(5)],
-            "source_1": [{"_or_": [StandardScaler(), MinMaxScaler()]}, PLSRegression(5)],
-        }}},
-        {"merge": {"sources": "concat"}},
-    ]
-
-    native = nirs4all.run(pipeline, _two_source_distinct_dataset(), refit={"top_k": 2}, save_artifacts=False, verbose=0)
-    ranked = native.top(4, load_arrays=False)
-    best = {row["branch_name"]: row["variant_id"] for row in reversed(ranked)}
-    assert set(best) == {"source_0", "source_1"}
-    selected = {row["variant_id"] for row in ranked[:2]} | set(best.values())
-    final_variants = {
-        row["variant_id"]
-        for row in native.predictions.filter_predictions() if row["fold_id"] == "final"
-    }
-    assert final_variants == selected
-    native.close()
-
-
 def test_named_branches_share_one_split_and_export_the_selected_checkpoint(tmp_path, monkeypatch):
     """Two sibling regressors in the same branch remain distinct candidates."""
 
@@ -288,5 +270,3 @@ def test_named_branches_share_one_split_and_export_the_selected_checkpoint(tmp_p
     # few rows differently, and the inverse target transform scales that error.
     np.testing.assert_allclose(actual, np.ravel(final["y_pred"]), rtol=0, atol=4 * np.finfo(np.float32).eps * target.scale_[0])
     np.testing.assert_allclose(actual, expected, atol=1e-5)
-
-

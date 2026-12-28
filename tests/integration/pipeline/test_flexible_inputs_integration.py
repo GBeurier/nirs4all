@@ -120,8 +120,8 @@ class TestFlexibleInputsIntegration:
 
         _assert_held_out(result, X, y, 70, alpha=0.5)
 
-    def test_numpy_arrays_without_partition_info(self, sample_numpy_data):
-        """Test using numpy arrays without explicit partition info."""
+    def test_numpy_arrays_with_a_training_count(self, sample_numpy_data):
+        """Use the rows after the first 80 as the test set."""
         X, y = sample_numpy_data
 
         pipeline_steps = [
@@ -129,11 +129,10 @@ class TestFlexibleInputsIntegration:
             Ridge(alpha=1.0)
         ]
 
-        # Need to provide at least train partition to avoid empty validation set
         result = _run(
             pipeline=pipeline_steps,
             dataset=(X, y, {"train": 80}),
-            name="no_partition"
+            name="training_count"
         )
 
         _assert_held_out(result, X, y, 80)
@@ -202,7 +201,7 @@ class TestFlexibleInputsIntegration:
                 np.testing.assert_allclose(np.asarray(record["y_pred"]).ravel(), expected, rtol=0, atol=1e-6)
 
     def test_minimal_numpy_input(self, sample_numpy_data):
-        """Test minimal input with just X and y."""
+        """Fit Ridge directly on the NumPy arrays with a training count."""
         X, y = sample_numpy_data
 
         pipeline = [Ridge(alpha=1.0)]

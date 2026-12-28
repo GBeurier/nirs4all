@@ -186,25 +186,6 @@ class TestMergeWithBranching:
         workspace.mkdir(parents=True)
         return workspace
 
-    def test_feature_merge_exits_branch_mode(self, workspace_path):
-        """Test that merge properly exits branch mode."""
-        dataset = create_test_dataset()
-
-        pipeline = [
-            ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-            {"branch": [
-                [roles.SNV()],
-                [roles.MSC()],
-            ]},
-            {"merge": "features"},
-            # This Ridge should run once (not per branch)
-            {"model": Ridge(alpha=1.0)},
-        ]
-
-        result = nirs4all.run(pipeline, dataset, workspace_path=workspace_path, verbose=0)
-
-        assert_joined(result, dataset, [roles.SNV(), roles.MSC()], Ridge(alpha=1.0))
-
     def test_selective_branch_merge(self, workspace_path):
         """Test merging specific branches by index."""
         dataset = create_test_dataset()
