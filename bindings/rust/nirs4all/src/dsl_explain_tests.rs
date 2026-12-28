@@ -442,7 +442,7 @@ fn the_command_explains_an_archive() {
     ] {
         command.extend([name.into(), value.into()]);
     }
-    crate::archive_command::execute_archive_command(command).unwrap();
+    crate::archive_command::execute_archive_command(command.clone()).unwrap();
     let answer: Value =
         serde_json::from_slice(&std::fs::read(path("output.json")).unwrap()).unwrap();
     assert_eq!(
@@ -452,6 +452,12 @@ fn the_command_explains_an_archive() {
     let groups = answer["groups"].as_array().unwrap();
     assert_eq!(groups.len(), 3);
     assert_eq!(groups[2]["label"], "f6");
+
+    std::fs::write(path("model.n4a"), b"PK").unwrap();
+    let error = crate::archive_command::execute_archive_command(command)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("is not a model file of nirs4all"), "{error}");
 }
 
 /// Columns without a name have the one of their position on the axis.

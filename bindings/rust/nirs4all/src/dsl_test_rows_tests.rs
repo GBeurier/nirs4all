@@ -111,7 +111,14 @@ fn a_test_row_without_a_class_is_predicted_and_not_scored() {
         return;
     }
     let model = json!([{"model": {"class": "n4m:models.classification.pls_lda"}}]);
-    let whole = test_rows(&run(model.clone(), &classes(&[])));
+    let record = run(model.clone(), &classes(&[]));
+    let reports = record["results"]["score_set"]["reports"]
+        .as_array()
+        .unwrap();
+    assert!(reports
+        .iter()
+        .any(|r| r["metrics"]["balanced_accuracy"].is_number()));
+    let whole = test_rows(&record);
     for hidden in [vec![5], TEST.to_vec()] {
         let record = run(model.clone(), &classes(&hidden));
         let rows = test_rows(&record);
@@ -145,6 +152,28 @@ fn test_rows_without_any_target_are_predicted_without_a_score() {
         assert_eq!(row["test_score"], Value::Null);
     }
     stored(&none["results"]);
+}
+
+#[test]
+fn a_file_without_a_target_says_how_to_name_it() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("all.csv");
+    std::fs::write(
+        &path,
+        "1000;protein;1010\n1;5;2\n2;7;3\n3;9;4\n4;11;5\n5;13;6\n",
+    )
+    .unwrap();
+    let (mut record, _) = crate::dataset_read::read_dataset(json!({"input":path})).unwrap();
+    record["pipeline"] = json!({"schema":"dag-ml.pipeline-dsl.v1","dsl":[
+        {"split":"kfold","n_splits":5},{"model":{"class":RIDGE}}
+    ]});
+    let error = crate::pipeline_workflow::run(&record, "", &library(), "run:unnamed")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("target_column"), "{error}");
 }
 
 /// A splitter places the rows that have a target. The run equals the one without the others.
@@ -183,6 +212,36 @@ fn a_training_row_without_a_target_is_in_no_fold_of_a_splitter() {
     let none = Vec::from_iter((0..12).filter(|row| !TEST.contains(row)));
     let refused = fit(&without_target(&none)).unwrap_err().to_string();
     assert!(refused.contains("target"), "{refused}");
+}
+
+#[test]
+fn successive_models_share_the_measured_rows_of_a_fold_file() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("folds.json");
+    let folds = json!([
+        {"train":[0,1,2,3,4,5],"val":[6,7,8,9,10,11]},
+        {"train":[6,7,8,9,10,11],"val":[0,1,2,3,4,5]}
+    ]);
+    std::fs::write(&file, folds.to_string()).unwrap();
+    let steps = json!([
+        {"split": file},
+        {"model": {"class": PLS, "params": {"n_components": 3}}},
+        {"model": {"class": RIDGE}}
+    ]);
+    let data = without_target_in(dense_training_record(), &[3, 10]);
+    let result = super::run(steps, &data).unwrap();
+    let rows = result["results"]["predictions"].as_array().unwrap().iter();
+    let averages = rows.filter(|r| r["partition"] == "val" && r["fold_id"] == "avg");
+    let held = averages.map(|r| {
+        let mut ids: Vec<usize> = serde_json::from_value(r["sample_indices"].clone()).unwrap();
+        ids.sort_unstable();
+        ids
+    });
+    let measured = vec![0, 1, 2, 4, 5, 6, 7, 8, 9, 11];
+    assert_eq!(held.collect::<Vec<_>>(), [measured.clone(), measured]);
 }
 
 /// A model of two targets learns from the rows that have both. The run equals the one without the

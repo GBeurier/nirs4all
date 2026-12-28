@@ -379,3 +379,22 @@ fn each_recipe_gets_the_budget_of_the_call() {
         assert_eq!(facts["searches"][0]["trials"].as_array().unwrap().len(), 2);
     }
 }
+
+#[test]
+fn an_empty_pipeline_names_the_missing_model() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let valid = json!([{"model":{"class":"n4m:models.regularized.ridge"}}]);
+    for request in [
+        json!({"dataset":data(),"pipeline":[]}),
+        json!({"dataset":data(),"pipeline":{"pipeline":[]}}),
+        json!({"datasets":[{"dataset":data()}],"pipelines":[[],valid]}),
+    ] {
+        let error = run(request).unwrap_err().to_string();
+        assert!(
+            error.contains("the pipeline is empty: write at least a model step"),
+            "{error}"
+        );
+    }
+}

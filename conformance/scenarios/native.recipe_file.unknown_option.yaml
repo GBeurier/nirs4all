@@ -1,0 +1,16 @@
+schema: nirs4all.test-scenario.v0
+id: native.recipe_file.unknown_option
+title: "A misspelled splitter option in a recipe file is refused by name"
+families: [T04]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/api/test_step_options.py::test_a_recipe_file_is_checked_too"
+route: native
+data: data/native_spectra_40x28.no_folds.json
+recipe_file: data/recipe.unknown_option.yaml
+operations: [fit]
+expect:
+  outcome: {refused: "shufle"}
+hosts:
+  browser:
+    pending: {refused: "A page has no folder", gap: "A page has no files: it gives the recipe as an object"}
