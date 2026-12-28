@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+- A search runs each recipe on each dataset. Prediction refuses a row from another run and a request that would silently skip a dataset.
 - Prediction, transformation and explanation read dataset tuples and mappings as training does, including the groups in `(X, y, {"groups": g})`.
 - `SpectroDataset.rows()` shows positions, sample ids, partitions and copy origins for the same selectors as `x()`. Use `set_groups()` and `set_header_unit()` to change those declarations.
 - `run()` accepts `prediction_names` for unscored outputs on several datasets and returns the runs in dataset order.

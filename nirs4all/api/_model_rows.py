@@ -10,12 +10,12 @@ from typing import Any
 
 import nirs4all_core as core
 import numpy as np
+from nirs4all_io.rows import prediction_names
 
-from nirs4all.data import DatasetConfigs
-from nirs4all.data.inputs import names_in_metadata, read_dataset
+from nirs4all.data.inputs import read_dataset
 
 from .core_model import core_model
-from .core_run import record_of, sample_names
+from .core_run import record_of
 from .results import PredictResult
 from .session import Session
 
@@ -48,9 +48,10 @@ def _given_arrays(data: Any) -> dict[str, Any] | None:
         raise ValueError(f"labelled rows accept X, y, sample_ids, groups and metadata, not {', '.join(map(str, unknown))}")
     if data.get("y") is None:
         raise ValueError("labelled rows need their measured targets in y")
-    column = names_in_metadata(data.get("metadata"), len(data["y"]))
-    if column is not None and data.get("sample_ids") is not None and column != [str(name) for name in data["sample_ids"]]:
-        raise ValueError("sample_ids and the metadata column sample_id give other names to the same rows: keep the right ones")
+    metadata = data.get("metadata")
+    if data.get("sample_ids") is not None and metadata is not None and "sample_id" in metadata:
+        column = np.asarray(metadata["sample_id"], dtype=object).tolist()
+        prediction_names({"rows": len(data["y"]), "sample_ids": list(map(str, data["sample_ids"])), "metadata": {"sample_id": column}})
     given = {name: part for name, part in data.items() if part is not None}
     if isinstance(given["X"], (list, tuple)) and given["X"] and np.ndim(given["X"][0]) == 1:
         given["X"] = np.asarray(given["X"])
@@ -67,13 +68,10 @@ def rows_of_a_run(data: Any, selector: Mapping[str, Any] | None = None) -> tuple
     chosen = dict(selector or {}) or None
     if isinstance(data, Mapping) and "schema" in data:  # A public dataset record holds the names that its author gave.
         return data, chosen, None
-    if isinstance(data, DatasetConfigs) and len(data.configs) != 1:
-        raise ValueError("give exactly one dataset")
     dataset = read_dataset(_given_arrays(data) or data)
     if chosen and chosen.keys() != {"partition"}:
-        names = sample_names(dataset)
-        rows = zip(dataset.index_column("sample", chosen), dataset.index_column("origin", chosen), strict=True)
-        chosen = {"samples": [names[sample] for sample, origin in rows if sample == origin]}
+        rows = dataset._view.ask("measured_rows", {"selector": dataset._selector(chosen)})
+        chosen = {"samples": rows["sample_ids"]}
     return record_of(dataset), chosen, dataset.repetition
 
 

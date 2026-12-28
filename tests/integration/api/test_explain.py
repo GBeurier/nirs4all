@@ -226,3 +226,20 @@ def test_a_stack_with_original_columns_is_explained_on_the_spectra(tmp_path):
         result = explained(model, x[:6], explainer_type="kernel")
         assert np.shape(result.values) == (6, 5)
         np.testing.assert_allclose(np.sum(result.values, axis=1) + result.base_value, predicted, rtol=1e-6)
+
+
+@pytest.mark.parametrize("engine", ["shap", "lime"])
+def test_packages_use_the_same_background_and_bands_as_methods(line, engine):
+    pytest.importorskip(engine)
+    model, x = line
+    data = SpectroDataset("new")
+    data.add_samples(x, {"partition": "test"}, headers=[str(1100 + i) for i in range(5)], header_unit="nm")
+    options = dict(sample_indices=[7, 2], background_indices=[1, 4, 10, 6, 8, 16], n_samples=4)
+    native = explained(model, data, **options).to_explanation_v1()
+    result = explained(model, data, engine=engine, **options)
+    record = result.to_explanation_v1()
+    for key in ("background", "rows", "axis", "groups", "output", "prediction"):
+        assert record[key] == native[key]
+    center = x[native["background"]["sample_indices"]].mean(axis=0)
+    expected = SLOPES * (x[[7, 2]] - center)
+    np.testing.assert_allclose(result.values, expected, atol=0.02 if engine == "lime" else 1e-7)

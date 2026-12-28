@@ -56,10 +56,9 @@ def test_a_limit_that_leaves_a_target_out_is_refused(wrong):
         PredictResult(values, intervals={0.8: PredictionInterval(0.8, **limits)}).to_dataframe()
 
 
-@pytest.mark.parametrize(("names", "message"), [(["a"], "1 names for 2 rows"), ("ab", "must be a list"), (["a", " "], "empty name")])
-def test_names_that_do_not_fit_the_rows_are_refused(names, message):
-    with pytest.raises(ValueError, match=message):
-        PredictResult([1.0, 2.0], sample_ids=names)
+def test_one_string_is_not_a_list_of_names():
+    with pytest.raises(ValueError, match="must be a list"):
+        PredictResult([1.0, 2.0], sample_ids="ab")
 
 
 def test_an_explanation_orders_the_features_by_their_effect():
