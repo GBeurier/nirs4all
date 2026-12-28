@@ -291,8 +291,7 @@ fn the_rows_that_validate_one_candidate_are_new_to_its_model() {
     for (steps, overlap) in [(one, "none"), (json!([ridge()]), "2 of 2")] {
         let model = run(steps, &data).unwrap();
         let archive = crate::n4a_owner_native::recipe_archive(&model, Default::default()).unwrap();
-        let asked =
-            json!({"model": model, "dataset": data, "partition": "val", "options": options});
+        let asked = json!({"model": model, "dataset": data, "selector": {"partition": "val"}, "options": options});
         let made = crate::pipeline_uncertainty::calibrate(
             &asked.to_string(),
             None,
@@ -361,7 +360,7 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
     let written = run(json!([ridge()]), &data()).unwrap();
     let names = run(json!([ridge()]), &named(data())).unwrap();
     let part =
-        json!({"partition": {"samples": data()["dataset"]["sample_ids"].as_array().unwrap()[..3]}});
+        json!({"selector": {"sample": data()["dataset"]["sample_ids"].as_array().unwrap()[..3]}});
     let same = json!({});
     for (model, rows, more, overlap, trained) in [
         (&numbers, unnamed(data()), &same, "12 of 12", json!(12)),

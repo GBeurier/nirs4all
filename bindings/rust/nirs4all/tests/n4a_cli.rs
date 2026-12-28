@@ -823,8 +823,8 @@ fn a_transfer_reports_no_score_and_needs_an_archive() {
         s(&pair),
         "--methods-library",
         library,
-        "--methods-library-sha256",
-        &runtime.sha256,
+        "--run-id",
+        "refused",
         "--output",
         s(&refused),
     ];

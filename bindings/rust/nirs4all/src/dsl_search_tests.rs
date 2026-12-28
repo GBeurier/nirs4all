@@ -1521,7 +1521,7 @@ fn the_intervals_of_a_search_have_one_score_for_each_unit() {
         let width = summary(&record)["best_value"].as_f64().unwrap();
 
         // The final model never saw these rows, so its calibration on them has the same width.
-        let mut request = json!({"model": record, "dataset": data, "partition": "test", "options":
+        let mut request = json!({"model": record, "dataset": data, "selector": {"partition": "test"}, "options":
             {"coverages": [0.6], "multi_target_policy": "marginal", "small_sample_policy": "error"}});
         request["dataset"]["dataset"]["partitions"]["values"] =
             column(&|i| if calibrates(i) { "test" } else { "train" }.into());
