@@ -428,6 +428,9 @@ elseif any(strcmp(plan.route, {'native', 'native-stack'}))
     if asks(plan, 'workspace'), saved = {'workspace_path', own}; end
     if given(plan, 'dataset_files'), data = plan.dataset_files; end
     if given(plan, 'recipe_file'), recipe = plan.recipe_file; end
+    if asks(plan, 'preview')
+        replay = owner(nirs4all.chart('folds', 'dataset', data, 'pipeline', recipe));
+    end
     data = nirs4all.dataset(data, [], more{:}); model = nirs4all.run(recipe, data, 'save_charts', false, saved{:});
     if given(plan, 'dataset_files'), dataset = data.record; end
 else

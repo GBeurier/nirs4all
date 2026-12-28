@@ -174,6 +174,19 @@ impl FeatureStore {
             if phase == Phase::FitCv && (plan.fold_set.is_none() || recipe.procedure().is_some()) {
                 continue;
             }
+            if phase == Phase::Refit && recipe.transformations_only() {
+                let rows = provider.dataset_rows().records.iter();
+                let held = rows.filter(|row| !row.tags.iter().any(|tag| tag == "partition:train"));
+                let ids = held
+                    .map(|row| row.sample_id.to_string())
+                    .collect::<Vec<_>>();
+                if !ids.is_empty() {
+                    let rows = provider
+                        .training_view(run_id, &ids, Phase::Predict)
+                        .map_err(DagMlError::RuntimeValidation)?;
+                    self.0.held_out.set(rows).expect("one final fit");
+                }
+            }
             let mut context = dag::RunContext::new(
                 RunId::new(format!("{run_id}:{}", phase.as_str()))?,
                 plan.campaign.root_seed,
@@ -189,6 +202,16 @@ impl FeatureStore {
                     &mut context,
                     phase,
                 )?;
+            if phase == Phase::Refit {
+                let mut failed = results
+                    .iter()
+                    .flat_map(|step| &step.rows_without_prediction);
+                if let Some((id, reason)) = failed.next() {
+                    return Err(DagMlError::RuntimeValidation(format!(
+                        "cannot transform `{id}`: {reason}"
+                    )));
+                }
+            }
             for result in results.iter().filter(|result| &result.node_id == last) {
                 if self.0.prediction_names.is_some() {
                     let partition = if phase == Phase::Refit {
@@ -315,7 +338,15 @@ impl FeatureStore {
                     }
                     None => {}
                 }
+                let axis = features.layout.source_axis();
                 blocks.push(OperationBlock::Data {
+                    coordinates: axis.as_ref().map(|axis| axis.1.clone()),
+                    unit: axis.as_ref().map(|axis| axis.0.clone()),
+                    held_out: features
+                        .test
+                        .as_ref()
+                        .filter(|_| phase == Phase::Refit)
+                        .map(materialize),
                     phase,
                     fold_id: result.lineage.fold_id.clone(),
                     training: materialize(rows),

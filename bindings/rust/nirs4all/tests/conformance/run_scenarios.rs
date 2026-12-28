@@ -214,6 +214,11 @@ impl Scenario<'_> {
         if shared {
             request["workspace"] = json!(own);
         }
+        if self.runs("preview") {
+            let input = json!({"chart":"folds", "dataset": request["dataset"], "options":{"pipeline":request[recipe]}});
+            let chart = command("chart", &input, &json!({"methods-library":self.library}))?;
+            return Ok([run(&request, "", self.library, RUN)?, chart, Value::Null]);
+        }
         let fit = run(&request, "", self.library, RUN)?;
         let flags = json!({"methods-library":self.library, "run-id":RUN});
         if self.runs("second_names") {

@@ -3,6 +3,7 @@ function drawn = chart(name, varargin)
 %   NAME is the name of a chart, as 'top_models', or a description that this function returned.
 %   Options: result (a result of nirs4all.run or an experiment), dataset, file (a .svg or .png file; without it
 %   DRAWN is the description), renderer (a host name or a named function handle) and the options of the chart.
+%   For 'folds', give a dataset, pipeline and optional random_state to read the fold assignments before training.
 %   Join scans with by_repetition (true or a metadata column name), repetition_method and
 %   repetition_exclude_outliers as in nirs4all.results. In a heatmap, aggregate combines scores in each cell.
 if mod(numel(varargin), 2), error('nirs4all:Argument', 'Give the options in pairs: a name and a value'); end
@@ -18,6 +19,7 @@ if ischar(name)
         data = nirs4all.internal.object(pairs{:});
     end
     shown = ''; if ~isempty(o.result), if ~isstruct(o.result), o.result = nirs4all.internal.asModel(o.result); end, shown = nirs4all.native_json(o.result); end
+    if isfield(rest, 'pipeline'), rest.pipeline = nirs4all.internal.recipeText(rest.pipeline); end
     request = nirs4all.internal.object('chart', jsonencode(name), 'options', nirs4all.internal.recipeText(rest), 'result', shown, 'dataset', data);
 else
     request = nirs4all.internal.untouched(name);

@@ -666,12 +666,16 @@ pub fn configure_methods_runtime_for_source(
     })
 }
 
+/// The source selected by the host for operations that also prepare a recipe.
+pub(crate) fn configured_source() -> Option<PathBuf> {
+    let library = CONFIGURED_METHODS_LIBRARY.get()?.lock().ok()?;
+    Some(library.as_ref()?.source_canonical_path.clone())
+}
+
 /// A question about a method comes before a run or after it. It selects the library of
 /// `N4M_LIBRARY_PATH` as the run does, because one process has one image of the library.
 pub(crate) fn select_methods_library() -> Result<(), String> {
-    let selected = CONFIGURED_METHODS_LIBRARY
-        .get()
-        .is_some_and(|lock| lock.lock().is_ok_and(|library| library.is_some()));
+    let selected = configured_source().is_some();
     match std::env::var_os("N4M_LIBRARY_PATH") {
         Some(path) if !selected => configure_methods_runtime_for_source(Path::new(&path))
             .map(|_| ())

@@ -412,6 +412,11 @@ impl NativePipelineRecipe {
         &self.steps[usize::from(self.splitter().is_some())
             ..self.steps.len() - usize::from(self.procedure().is_some())]
     }
+    pub(crate) fn transformations_only(&self) -> bool {
+        self.steps
+            .iter()
+            .all(|step| matches!(step.role.as_str(), "transformer" | "selector"))
+    }
     pub(crate) fn has_model(&self) -> bool {
         self.steps
             .last()

@@ -794,6 +794,30 @@ fn a_host_filter_removes_or_marks_rows() {
     assert!(later(&[&toy], &record).unwrap().is_finite());
 }
 
+#[test]
+fn fold_chart_previews_a_metadata_filter_without_fitting_the_model() {
+    let toy = toy("toy");
+    let mut data = data();
+    data["dataset"]["metadata"] = json!({"site": vec!["A"; 12]});
+    data["dataset"]["metadata"]["site"][0] = json!("B");
+    let exclude = json!({"exclude": {"class": "toy:lib.Site", "params": {"drop": "B"}}});
+    let steps = json!([exclude, {"split":"kfold", "n_splits":3}, {"model":LINE}]);
+    let preview = json!({"chart":"folds", "dataset":data, "options":{"pipeline":steps}});
+    let chart = with_toys(&[&toy], || {
+        crate::charts::describe(&serde_json::from_value(preview).unwrap())
+    })
+    .unwrap();
+    assert!(!calls(&toy, "fit")
+        .iter()
+        .any(|call| call["operator"] == "lib.Line"));
+    let record = hosted(&toy, steps, &data, json!({})).unwrap();
+    assert_eq!(
+        chart.folds,
+        record["training_outcome"]["effective_plan"]["fold_set"]["folds"]
+    );
+    assert!(!chart.folds.to_string().contains("s03"));
+}
+
 /// A filter that reads the metadata alone gives the run of a dataset without its rows. The
 /// cut of the target learns nothing from them either.
 #[test]

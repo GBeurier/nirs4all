@@ -170,6 +170,21 @@ pub fn run_stack(
     library: &Path,
     run_id: &str,
 ) -> Result<Value, String> {
+    let (stack, provider, request) = prepare(record, source_id, library)?;
+    let (training, package) = execute_provider_training(&provider, library, run_id, &request)?;
+    Ok(crate::run_states::trained_record(
+        "nirs4all.native-stack.v1",
+        json!({"stack": stack, "source_id": source_id}),
+        &training,
+        Some(&package),
+    ))
+}
+
+pub(super) fn prepare(
+    record: &Value,
+    source_id: &str,
+    library: &Path,
+) -> Result<(StackRecipe, DatasetPackageMethodsProvider, TrainingRequest), String> {
     check_fields(record, &["operands"])?;
     let mut input: Input =
         serde::Deserialize::deserialize(record).map_err(|e: serde_json::Error| e.to_string())?;
@@ -197,13 +212,7 @@ pub fn run_stack(
     let mut request = input.stack.request(&facts, library)?;
     dsl_units::count_once(&mut request, &provider)?;
     request.request_fingerprint = request.compute_fingerprint().map_err(|e| e.to_string())?;
-    let (training, package) = execute_provider_training(&provider, library, run_id, &request)?;
-    Ok(crate::run_states::trained_record(
-        "nirs4all.native-stack.v1",
-        json!({"stack": input.stack, "source_id": source_id}),
-        &training,
-        Some(&package),
-    ))
+    Ok((input.stack, provider, request))
 }
 
 /// Export an eligible stack as a single native predictor. Prediction through

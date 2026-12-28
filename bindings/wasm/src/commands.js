@@ -1,7 +1,8 @@
 // Every command of Core, its charts and its runtimes.
 import { ask, call, fullPath, isPath, onPage } from './core.js';
 import { check_options, matrix, members } from './dataset.js';
-import { answered, exactJson, isAnswer, object, optional, textOf } from './json.js';
+import { answered, exactJson, isAnswer, object, optional, textOf, tokens } from './json.js';
+import { recipeText } from './recipe.js';
 import { asModel, native_json } from './model.js';
 
 /** Run a command of Core by its name: `console.log(await command('help'))` lists them. The options `{ run_id: 'a' }`
@@ -25,6 +26,7 @@ export async function compare_preprocessings(raw, preprocessed, options) {
 /** A chart of a result or of a dataset, drawn by Core. `name` is the name of a chart, as `top_k`, or a
  * description that this function gave. The options are `result`, `dataset`, `renderer`, `file`, `format` and
  * those of the chart. The answer is the path, the SVG or HTML text, or without both the description.
+ * For `folds`, give a `dataset`, `pipeline` and optional `random_state` to read the assignments before training.
  * A page writes no file and starts no host program. */
 export async function chart(name, { result, dataset, file, format, ...rest } = {}) {
   if (file && onPage()) throw new TypeError("A page writes no file: leave out `file`, and `format: 'svg'` gives the text of the picture");
@@ -32,6 +34,7 @@ export async function chart(name, { result, dataset, file, format, ...rest } = {
   if (onPage() && (rest.renderer !== undefined || format && name.renderer))
     throw new TypeError("A page cannot start a chart renderer: use Node.js, or pass the description to your function in the page");
   if (typeof rest.renderer === 'function') throw new TypeError("Name an exported renderer, as javascript:./draw.js#bars, in Node.js");
+  if (rest.pipeline !== undefined) rest.pipeline = tokens(await recipeText(rest.pipeline));
   const request = typeof name !== 'string' ? textOf(rest.renderer === undefined ? name : { ...name, renderer: rest.renderer }) : {
     chart: optional(name), options: exactJson(rest, true),
     result: result && native_json(isAnswer(result) ? result : await asModel(result)),

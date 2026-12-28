@@ -464,6 +464,7 @@ pub fn register_host_feature_store(
         components: Mutex::default(),
         starts: Mutex::default(),
         only_fold: OnceLock::new(),
+        held_out: OnceLock::new(),
         shown: ShownSteps::asked(),
     });
     for role in METHODS_ESTIMATOR_EXECUTABLE_ROLES {
@@ -703,7 +704,10 @@ impl SharedState {
                 };
                 (data.prediction, test)
             } else {
-                (None, data.prediction)
+                (
+                    None,
+                    data.prediction.or_else(|| self.held_out.get().cloned()),
+                )
             };
             let mut layout = self.layout(&request.binding, &data.fit)?;
             let fit_scoring = if parents.is_empty() {
@@ -864,6 +868,8 @@ struct SharedState {
     only_fold: OnceLock<one_fit::OnlyFold>,
     /// What the charts of the recipe show.
     shown: OnceLock<Arc<ShownSteps>>,
+    /// Spectra to transform with a standalone operation. They have no score or model.
+    held_out: OnceLock<NumericView>,
 }
 
 type StartKey = (dag_ml_core::NodeId, Option<dag_ml_core::VariantId>);
@@ -3541,6 +3547,7 @@ mod tests {
             features: Mutex::default(),
             starts: Mutex::default(),
             only_fold: OnceLock::new(),
+            held_out: OnceLock::new(),
             shown: OnceLock::new(),
             exported: Mutex::default(),
             hydrated: Mutex::default(),

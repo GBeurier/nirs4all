@@ -562,7 +562,15 @@ fn the_first_of_two_splitters_chooses_the_test_rows() {
                 false => (*row, "train"),
             });
         let expected = dataset(&rows.collect::<Vec<_>>());
+        let preview = json!({"chart":"folds", "dataset":dataset(&every), "options":{"pipeline":with_first(place)}});
+        let chart = crate::charts::describe(&serde_json::from_value(preview).unwrap()).unwrap();
         let found = run(with_first(place), &dataset(&every)).unwrap();
+        assert_eq!(
+            chart.folds,
+            found["training_outcome"]["effective_plan"]["fold_set"]["folds"]
+        );
+        let test = chart.panels[0].series.last().unwrap();
+        assert_eq!(test.names.iter().cloned().collect::<BTreeSet<_>>(), held);
         same(&found, &run(split_ridge(), &expected).unwrap());
         assert!(learned(&found).is_disjoint(&held));
         assert!(oof(&found)
@@ -733,4 +741,100 @@ fn calibrated_intervals_keep_the_prediction_columns() {
     assert_eq!(metrics["results"][0]["unit_coverage"], 0.5);
     assert_eq!(metrics["results"][1]["unit_coverage"], 1.0);
     assert!(metrics["results"][0].get("cells").is_none());
+}
+
+#[test]
+fn fold_chart_previews_the_split_on_scaled_spectra() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = with_folds(mixed(Some("val"), Some("test")));
+    let known = (0..12).map(|row| row != TEST[0]).collect::<Vec<_>>();
+    data["dataset"]["target_mask"] = json!({"dtype":"bool","shape":[12],"values":known});
+    data["dataset"]["y"]["values"][TEST[0]] = Value::Null;
+    let request =
+        json!({"chart": "folds", "dataset": data, "options": {"pipeline": split_ridge()}});
+    let _runtime = crate::methods::configure_methods_runtime_for_source(&library()).unwrap();
+    let chart = crate::charts::chart_json(&request.to_string(), "description").unwrap();
+    let chart: Value = serde_json::from_slice(&chart).unwrap();
+    let trained = run(split_ridge(), &data).unwrap();
+    assert_eq!(
+        chart["folds"],
+        trained["training_outcome"]["effective_plan"]["fold_set"]["folds"]
+    );
+    assert_eq!(chart["panels"][0]["x"]["categories"][6], "Test (2)");
+}
+
+#[test]
+fn transformations_show_held_rows_and_bands_after_fitting_on_train() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = mixed(Some("val"), Some("test"));
+    let bands = json!([1100., 1200., 1300., 1400., 1500., 1600., 1700.]);
+    let source = &mut data["dataset"]["sources"][0];
+    source["axis_coordinates"]["wavelength"] = bands.clone();
+    source["axis_units"]["wavelength"] = json!("nm");
+    let scale = json!({"method_id":"preprocessing.scaling.standard_scale", "role":"transformer"});
+    let made = run_steps(json!([scale]), json!([{}]), &data);
+    let block = made["blocks"].as_array().unwrap().last().unwrap();
+    assert_eq!(block["sample_ids"].as_array().unwrap().len(), TRAIN.len());
+    let held = &block["held_out"];
+    let ids: BTreeSet<String> = serde_json::from_value(held["sample_ids"].clone()).unwrap();
+    assert_eq!(ids, names(&[1, 4, 7, 10]));
+    let values = &data["dataset"]["sources"][0]["array"]["values"];
+    let x = |row: usize| values[row][0].as_f64().unwrap();
+    let mean = TRAIN.map(x).iter().sum::<f64>() / TRAIN.len() as f64;
+    let variance = TRAIN.map(|i| (x(i) - mean).powi(2)).iter().sum::<f64>() / TRAIN.len() as f64;
+    for (i, id) in held["sample_ids"].as_array().unwrap().iter().enumerate() {
+        let row = (0..12).find(|row| *id == name(*row)).unwrap();
+        let value = held["values"][i][0].as_f64().unwrap();
+        assert!((value - (x(row) - mean) / variance.sqrt()).abs() < 1e-10);
+    }
+    assert_eq!(block["coordinates"], bands);
+    assert_eq!(block["unit"], "nm");
+    data["dataset"]["y"] = Value::Null;
+    data["dataset"]["partitions"]["values"][1] = json!("predict");
+    let other = run_steps(json!([scale]), json!([{}]), &data);
+    assert_eq!(other["blocks"].as_array().unwrap().last().unwrap(), block);
+}
+
+#[test]
+fn fold_chart_previews_repeated_and_grouped_rows() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let item = super::repetitions::declared_scans();
+    let split = json!({"split":"kfold", "n_splits":3, "shuffle":true, "n_repeats":2});
+    let pipeline = json!([split, {"model":{"class":RIDGE}}]);
+    let preview =
+        json!({"chart":"folds", "dataset":item, "options":{"pipeline":pipeline,"random_state":7}});
+    let chart = crate::charts::describe(&serde_json::from_value(preview).unwrap()).unwrap();
+    let mut request = item;
+    request["pipeline"] = pipeline;
+    request["random_state"] = json!(7);
+    let trained = crate::pipeline_workflow::run(&request, "", &library(), "compare").unwrap();
+    assert_eq!(
+        chart.folds,
+        trained["training_outcome"]["effective_plan"]["fold_set"]["folds"]
+    );
+    assert_eq!(chart.folds.as_array().unwrap().len(), 6);
+}
+
+#[test]
+fn fold_chart_previews_fixed_native_steps() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = mixed(None, Some("test"));
+    let steps = json!([{"method_id":"splitters.spxy_fold","role":"splitter","params":{"n_splits":3}},
+                       {"method_id":"models.regularized.ridge","role":"regressor"}]);
+    let pipeline = json!({"steps":steps,"candidates":[{}]});
+    let preview = json!({"chart":"folds", "dataset":data, "options":{"pipeline":pipeline}});
+    let chart = crate::charts::describe(&serde_json::from_value(preview).unwrap()).unwrap();
+    let trained = run_steps(steps, json!([{}]), &data);
+    assert_eq!(
+        chart.folds,
+        trained["training_outcome"]["effective_plan"]["fold_set"]["folds"]
+    );
 }

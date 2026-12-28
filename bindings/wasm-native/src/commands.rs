@@ -88,6 +88,9 @@ pub fn javascript_operators(request: &str) -> Result<Vec<String>, JsError> {
             _ => visit(pipeline)?,
         }
     }
+    if let Some(pipeline) = input.pointer_mut("/options/pipeline") {
+        visit(pipeline)?;
+    }
     if let Some(step) = input.get_mut("new_model") {
         visit(step)?;
     }

@@ -100,6 +100,40 @@ The run supplies both defaults, otherwise Core uses the mean and keeps all scans
 `compare` scores the scans common to both models. To rank sample scores already stored by a run
 with `aggregate`, use `aggregated: true` in `top`. In a heatmap, `aggregate` combines scores in each cell.
 
+## Preview the folds of a recipe
+
+Use the same dataset, recipe and optional seed as in `run`. Core prepares the rows and
+runs the splitter. If the splitter needs spectra, as SPXY and Kennard–Stone do, it
+gets the spectra prepared by the preceding steps. No model is fitted.
+
+| Language | Read the folds |
+| --- | --- |
+| Python | `chart("folds", dataset=data, pipeline=recipe, random_state=7).description["folds"]` |
+| R | `nirs4all_chart("folds", dataset=data, pipeline=recipe, random_state=7)$folds` |
+| Octave | `c = nirs4all.chart('folds', 'dataset', data, 'pipeline', recipe, 'random_state', 7); c.folds` |
+| JavaScript on Node.js or a page | `(await chart('folds', { dataset: data, pipeline: recipe, random_state: 7 })).folds` |
+
+Each entry has `fold_id`, `train_sample_ids` and `validation_sample_ids`. The first
+entry gives bars T0 and V0, the next T1 and V1, and so on. The Test bar is separate.
+The `names` of each series give its sample IDs. Without a pipeline, the chart reads
+the folds of the dataset or of a supplied result.
+
+## Plot the prepared spectra in two principal components
+
+Use the [transformed rows](native_pipeline_contract.md#run-transformations-alone)
+of the last block. Put the training and held-out values in the same order as their
+sample IDs. In JavaScript, the following draws the PCA of that matrix alone.
+
+```js
+const values = [...block.values, ...(block.held_out?.values ?? [])];
+const result = await compare_preprocessings({ prepared: values }, {});
+const plane = await chart('preprocessing_planes', { result });
+```
+
+To compare several preparations, give `compare_preprocessings` the raw matrices
+and the matrices of each preparation in the same row order. Each panel uses a
+common pair of principal components for all datasets in that panel.
+
 ## Name the folds in a recipe
 
 A recipe names the usual folds by a word. They need no library: DAG-ML makes them.

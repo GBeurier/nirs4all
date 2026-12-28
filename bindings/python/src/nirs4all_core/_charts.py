@@ -30,7 +30,7 @@ class _Description(dict[str, Any]):
 
 
 def chart(name: str, result: Any = None, dataset: Any = None, *,
-          renderer: Any = None, methods_library_path: str | Path | None = None, **options: Any) -> dict[str, Any]:
+          renderer: Any = None, host: Any = None, methods_library_path: str | Path | None = None, **options: Any) -> dict[str, Any]:
     """Describe a chart of a pipeline result, an experiment or a dataset (`nirs4all.chart.v1`).
 
     Names: observed_predicted, residuals, top_models, confusion_matrix, score_heatmap,
@@ -38,19 +38,23 @@ def chart(name: str, result: Any = None, dataset: Any = None, *,
     spectral_distribution, folds, targets and exclusion_chart, and those of
     ``compare_preprocessings``. ``options`` are those of Core's
     ``ChartOptions``. Core computes every number; bins, means and quantiles use Methods.
+    Give ``folds`` a ``pipeline`` to read the training and validation sample IDs of each fold before training.
     A ``result`` of several recipes or datasets shows the models of all its runs, and ``pipeline_diagram`` its
     best run. With a ``result``, ``dataset`` can be the name of the dataset to show.
     ``renderer`` is a host reference or a callable taking this description. Only ``draw_chart`` calls it.
     """
     from ._native import chart_json
 
-    host = SklearnHost() if callable(renderer) else None
+    if options.get("pipeline") is not None or callable(renderer):
+        host = host or SklearnHost()
+    if options.get("pipeline") is not None:
+        options["pipeline"] = host.recipe(options["pipeline"])
     if renderer is not None:
-        options["renderer"] = host.reference(renderer, "chart_renderer") if host else renderer
+        options["renderer"] = host.reference(renderer, "chart_renderer") if callable(renderer) else renderer
     request = {"chart": name, "options": options, "result": _record(result), "dataset": _record(dataset)}
     library = methods_library_path or os.environ.get("N4M_LIBRARY_PATH") or os.environ.get("N4M_LIB_PATH")
-    _, text = chart_json(json.dumps(request), "description", library and str(library))
-    if host is None:
+    _, text = chart_json(json.dumps(request), "description", library and str(library), hosts=_hosts(host))
+    if not callable(renderer):
         return json.loads(text)
     description = _Description(json.loads(text))
     description.host = host

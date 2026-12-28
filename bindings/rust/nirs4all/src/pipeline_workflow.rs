@@ -773,20 +773,64 @@ fn rerun(
     with_options(&request, || run_record(&request, &source, library, run_id))
 }
 
-fn execute_native(
+/// Prepare the rows and split of one run, before any model learns.
+pub(crate) fn fold_chart(
+    item: &Value,
+    pipeline: &Value,
+    seed: Option<u64>,
+    library: &Path,
+) -> Result<crate::charts::Chart, String> {
+    let options = serde_json::json!({"random_state": seed});
+    let written = crate::written_recipe::read(pipeline, &options)?;
+    if !is_native(pipeline) {
+        return dsl_pipeline::fold_chart(item, written, library).map_err(|error| error.to_string());
+    }
+    let mut record = if item.get("schema").is_some() {
+        serde_json::json!({"dataset": item})
+    } else {
+        item.clone()
+    };
+    record["pipeline"] = written.record;
+    let source = named_source(&record, "")?;
+    let request = if pipeline.get("bases").is_some() {
+        stack_recipe::prepare(&record, &source, library)?.2
+    } else {
+        let (_, provider, mut request) = prepare_native(&record, &source, library, None)?;
+        if needs_split(&request) {
+            prepare_operation(&mut request, &provider, library, None)?;
+        }
+        request
+    };
+    let split = request.campaign.split_invocation;
+    let folds = split
+        .and_then(|split| split.fold_set)
+        .ok_or("the recipe has no folds")?;
+    crate::charts::preview(&record["dataset"], folds, &BTreeMap::new())
+}
+
+fn prepare_native(
     record: &Value,
     source_id: &str,
     library: &Path,
-    run_id: &str,
-    contract: Option<&Value>,
-) -> Result<NativePipelineRun, String> {
+    names: Option<&[String]>,
+) -> Result<
+    (
+        NativePipelineRecipe,
+        DatasetPackageMethodsProvider,
+        TrainingRequest,
+    ),
+    String,
+> {
     check_fields(record, &["operands", "prediction_names", "folds"])?;
     let mut recipe: NativePipelineRecipe =
         serde_json::from_value(record["pipeline"].clone()).map_err(|e| e.to_string())?;
-    let (dataset, _) = nirs4all_io_core::public_dataset::masked_matrix_dataset_package(
-        &record["dataset"],
-        source_id,
-    )?;
+    use nirs4all_io_core::training_record::{partitions, rename_partition};
+    let mut rows = std::borrow::Cow::Borrowed(&record["dataset"]);
+    if recipe.transformations_only() && partitions(&rows).any(|part| part == "val") {
+        rename_partition(rows.to_mut(), "val", "test");
+    }
+    let (dataset, _) =
+        nirs4all_io_core::public_dataset::masked_matrix_dataset_package(&rows, source_id)?;
     let supplied: Option<crate::methods::MethodsDatasetOperands> = record
         .get("operands")
         .map(serde::Deserialize::deserialize)
@@ -819,14 +863,26 @@ fn execute_native(
     if recipe.has_model() {
         dsl_units::count_once(&mut request, &provider)?;
     }
+    if let Some(names) = names {
+        check_prediction_names(names, &recipe, &facts.target_names)?;
+    }
+    Ok((recipe, provider, request))
+}
+
+fn execute_native(
+    record: &Value,
+    source_id: &str,
+    library: &Path,
+    run_id: &str,
+    contract: Option<&Value>,
+) -> Result<NativePipelineRun, String> {
     let names: Option<Vec<String>> = record
         .get("prediction_names")
         .map(serde::Deserialize::deserialize)
         .transpose()
         .map_err(|e: serde_json::Error| e.to_string())?;
-    if let Some(names) = &names {
-        check_prediction_names(names, &recipe, &facts.target_names)?;
-    }
+    let (recipe, provider, mut request) =
+        prepare_native(record, source_id, library, names.as_deref())?;
     if record["dataset"]["dataset"][UNNAMED_TARGETS] == true {
         request
             .campaign

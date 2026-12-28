@@ -286,6 +286,10 @@ async function observe(plan, recipe, work) {
   else if (route === 'native' || route === 'native-stack') {
     const options = { operands, folds: plan.folds && json(plan.folds).folds };
     data = plan.dataset_files ? await fromFiles(plan.dataset_files, options) : await n4a.dataset(read(plan.data), undefined, options);
+    if (asks('preview')) {
+      const replay = await n4a.chart('folds', { dataset: data, pipeline: recipe });
+      return { fit: owner(await n4a.run(recipe, data, { save_artifacts: false })), replay };
+    }
     model = await n4a.run(plan.recipe_file ?? recipe, data, host === 'browser' && !asks('workspace') ? {} : { save_charts: false, ...asks('workspace') ? { workspace_path: folder } : { save_artifacts: false } });
   } else throw new Error(`unknown route ${route}`);
   const answer = { fit: owner(model), ...plan.dataset_files && { dataset: exact(data.record) } };

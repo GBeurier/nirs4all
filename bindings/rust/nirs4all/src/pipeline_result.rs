@@ -71,6 +71,12 @@ pub enum OperationBlock {
         training: OperationRows,
         feature_ids: Option<Vec<String>>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        coordinates: Option<Vec<f64>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        unit: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        held_out: Option<OperationRows>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         validation: Option<OperationRows>,
         #[serde(skip_serializing_if = "Option::is_none")]
         mask: Option<TrainingMask>,

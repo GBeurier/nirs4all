@@ -138,11 +138,8 @@ fn blocks(tables: &[Table]) -> Result<Vec<(&Table, &Block)>> {
     Ok(blocks)
 }
 
-/// Read a public dataset record. The colours come from the first target, or from the metadata
-/// column `by`.
-pub(super) fn read(record: &Value, by: Option<&str>) -> Result<Table> {
-    let record = normalize_dataset(record)
-        .map_err(|error| format!("this chart needs a public `dataset` record: {error}"))?;
+/// A run has already read the dataset. Its fold chart only needs the rows and their colours.
+pub(super) fn samples(record: &Value, by: Option<&str>) -> Result<Samples> {
     let data = &record["dataset"];
     let cells: Vec<Value> = match by {
         Some(column) => {
@@ -196,7 +193,7 @@ pub(super) fn read(record: &Value, by: Option<&str>) -> Result<Table> {
     };
     let values = cells.iter().map(|cell| code(cell).unwrap_or(f64::NAN));
     let target = strings(&data["target_names"]).into_iter().next();
-    let samples = Samples {
+    Ok(Samples {
         ids: strings(&data["sample_ids"]),
         values: values.collect(),
         classes: strings(&Value::Array(levels.clone())),
@@ -206,7 +203,16 @@ pub(super) fn read(record: &Value, by: Option<&str>) -> Result<Table> {
         removed: BTreeSet::new(),
         copies: BTreeMap::new(),
         changes: BTreeMap::new(),
-    };
+    })
+}
+
+/// Read a public dataset record. The colours come from the first target, or from the metadata
+/// column `by`.
+pub(super) fn read(record: &Value, by: Option<&str>) -> Result<Table> {
+    let record = normalize_dataset(record)
+        .map_err(|error| format!("this chart needs a public `dataset` record: {error}"))?;
+    let samples = samples(&record, by)?;
+    let data = &record["dataset"];
     let sources = items(&data["sources"]).iter().filter_map(|source| {
         let [_, width] = items(&source["array"]["shape"]) else {
             return None;
@@ -564,6 +570,11 @@ pub(super) fn exclusion(tables: &[Table]) -> Result<Chart> {
 pub(super) fn folds(mut samples: Samples, folds: &Value) -> Result<Chart> {
     let mut folds = samples.folds(folds);
     let mut test = samples.rows(Some("test"));
+    // A hidden target takes no part in a score, but its sample is still tested.
+    test.extend(
+        (0..samples.ids.len())
+            .filter(|&row| samples.partition(row) == "test" && !samples.values[row].is_finite()),
+    );
     if folds.is_empty() {
         let train = samples.rows(Some("train"));
         let mut only = [(String::new(), [train, std::mem::take(&mut test)])];
@@ -604,7 +615,15 @@ fn stacks(samples: &Samples, label: &str, title: String, bars: Vec<(String, Vec<
     let mut series = Vec::new();
     for (at, (_, rows)) in bars.iter().enumerate() {
         let mut from = 0;
-        for (rows, color) in samples.colored(rows) {
+        let known = rows.partition_point(|&row| samples.values[row].is_finite());
+        let mut sets = samples.colored(&rows[..known]);
+        if known < rows.len() {
+            sets.push((
+                rows[known..].to_vec(),
+                Color::Category("Missing target".into()),
+            ));
+        }
+        for (rows, color) in sets {
             let marks = Marks::Bars {
                 x: vec![at as f64; rows.len()],
                 width: 0.9,
@@ -615,7 +634,7 @@ fn stacks(samples: &Samples, label: &str, title: String, bars: Vec<(String, Vec<
             series.push(Series {
                 marks,
                 color,
-                names: vec![],
+                names: rows.iter().map(|row| samples.ids[*row].clone()).collect(),
             });
         }
     }
