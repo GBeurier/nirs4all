@@ -86,7 +86,6 @@ CORE_INPUTS = [
     "bindings/python/src/nirs4all_core/_capability_profiles.py",
     "bindings/python/src/nirs4all_core/_capabilities.py",
     "bindings/python/src/nirs4all_core/__init__.py",
-    "bindings/python/src/nirs4all_core/_topology.py",
     "bindings/python/src/nirs4all_core/_native_pipeline.py",
     "bindings/python/src/nirs4all_core/_conformal.py",
     "bindings/python/src/nirs4all_core/onnx_linear.py",

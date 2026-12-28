@@ -107,11 +107,9 @@ pub fn final_model(answer: &Value, row: Option<&Value>) -> Result<Value, String>
     let best = match row {
         Some(_) => Value::Null,
         None => {
-            let mut found = read_run(answer, &json!({"name": "best"}))?[0].take();
-            match found["final"].take() {
-                Value::Null => found["cv"].take(),
-                last => last,
-            }
+            let mut found = read_run(answer, &json!({"name": "best","with_scope":true}))?[0].take();
+            let scope = found["scope"].take();
+            found[scope.as_str().unwrap()].take()
         }
     };
     let wanted = row.unwrap_or(&best);

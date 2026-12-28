@@ -14,9 +14,8 @@ const origin = 'https://recipes.test', core = fileURLToPath(new URL('..', import
 
 /** Serve the package, its peers and nothing else. */
 function server() {
-  const roots = { core: resolve(core), methods: dirname(NIRS4ALL_METHODS_JS), dag: dirname(NIRS4ALL_DAG_JS), io: dirname(NIRS4ALL_IO_JS),
-    yaml: dirname(fileURLToPath(import.meta.resolve('yaml/package.json'))) };
-  const imports = { yaml: '/yaml/browser/index.js', nirs4all: '/core/src/index.js', '@nirs4all/methods': '/methods/index.js',
+  const roots = { core: resolve(core), methods: dirname(NIRS4ALL_METHODS_JS), dag: dirname(NIRS4ALL_DAG_JS), io: dirname(NIRS4ALL_IO_JS) };
+  const imports = { nirs4all: '/core/src/index.js', '@nirs4all/methods': '/methods/index.js',
     'dag-ml-wasm': '/dag/dag_ml_wasm.js', '@nirs4all/io-wasm/public-dataset': '/io/public-dataset.mjs' };
   return (route) => {
     const { origin: from, pathname } = new URL(route.request().url());

@@ -58,7 +58,7 @@ pub use spectra::{
     TransformedSpectra,
 };
 
-pub const N4M_ROLE_PREFIX: &str = "n4m:";
+use crate::{n4m_role_method_id, N4M_ROLE_PREFIX};
 pub const N4M_TRAINED_PIPELINE_SCHEMA: &str = "nirs4all.n4m.trained_pipeline.v8";
 
 const RECIPE_ROLES: &[(u32, &str)] = &[
@@ -77,11 +77,6 @@ const OPERATION_OUTPUTS: &[(&str, &str)] = &[
     ("selected_indices", "selected_indices"),
     ("apply_mask", "mask"),
 ];
-
-/// Catalog method id of an `n4m:<id>` class name.
-pub fn n4m_role_method_id(class_name: &str) -> Option<&str> {
-    class_name.strip_prefix(N4M_ROLE_PREFIX)
-}
 
 /// Manifest entry of an `n4m:<id>` class name.
 pub fn resolve_n4m_role(class_name: &str) -> Result<MethodInfo, String> {

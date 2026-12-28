@@ -46,7 +46,7 @@ fn result_fixture() -> (
     )
     .unwrap();
     let experiment = root.path().join("experiment");
-    save_experiment_results(&native, &experiment, Some(&archive)).unwrap();
+    save_experiment_results(&native, &experiment, Some(&archive), None).unwrap();
     (root, native, archive, experiment)
 }
 
@@ -70,6 +70,7 @@ fn native_experiment_cold_queries_and_copy_preserve_result() {
         std::path::Path::new(&fixture).join("results"),
         root.path().join("copy"),
         original.model_archive.as_deref(),
+        None,
     )
     .expect("native save");
     assert_eq!(original.native, copied.native);
@@ -195,6 +196,7 @@ fn native_model_closure_rejects_another_training_fingerprint() {
         &native,
         root.path().join("model-experiment"),
         Some(std::path::Path::new(&archive)),
+        None,
     )
     .expect("native model closes over native scores");
     assert!(saved.model_archive.is_some());
@@ -212,11 +214,15 @@ fn native_model_closure_rejects_another_training_fingerprint() {
     )
     .unwrap();
     let rejected = root.path().join("rejected");
-    let error =
-        match save_experiment_results(altered, &rejected, Some(std::path::Path::new(&archive))) {
-            Err(error) => error,
-            Ok(_) => panic!("mismatched model closure accepted"),
-        };
+    let error = match save_experiment_results(
+        altered,
+        &rejected,
+        Some(std::path::Path::new(&archive)),
+        None,
+    ) {
+        Err(error) => error,
+        Ok(_) => panic!("mismatched model closure accepted"),
+    };
     assert!(error.contains("does not close"), "{error}");
     assert!(
         !rejected.exists(),
@@ -260,12 +266,15 @@ fn model_closure_rejects_rewritten_native_prediction_arrays_and_identities() {
         )
         .unwrap();
         let rejected = root.path().join(format!("{field}-experiment"));
-        let error =
-            match save_experiment_results(&forged, &rejected, Some(std::path::Path::new(&archive)))
-            {
-                Err(error) => error,
-                Ok(_) => panic!("forged {field} accepted by model closure"),
-            };
+        let error = match save_experiment_results(
+            &forged,
+            &rejected,
+            Some(std::path::Path::new(&archive)),
+            None,
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("forged {field} accepted by model closure"),
+        };
         assert!(error.contains("predictions differ"), "{field}: {error}");
         assert!(!rejected.exists());
         eprintln!("native signed prediction closure rejects forged {field}");

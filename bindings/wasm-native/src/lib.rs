@@ -1396,6 +1396,12 @@ mod conformal_rows;
 #[path = "../../rust/nirs4all/src/dataset_read.rs"]
 mod dataset_read;
 #[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/diagnostics.rs"]
+mod diagnostics;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/pipeline_definition.rs"]
+mod pipeline_definition;
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/pipeline_robustness.rs"]
 mod pipeline_robustness;
 #[cfg(target_arch = "wasm32")]

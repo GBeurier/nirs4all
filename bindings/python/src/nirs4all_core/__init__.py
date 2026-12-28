@@ -66,15 +66,6 @@ from ._run_result import Predictions, RunResult
 from ._step_rows import StepRows
 from ._scoring_targets import scoring_targets
 from ._sklearn_host import SklearnHost
-from ._topology import (
-    CORE_FACADE_EXPORTS,
-    EXECUTION_ENGINE_EXPORTS,
-    TOPOLOGY_EXPORTS,
-    core_facade_exports,
-    execution_engine_exports,
-    release_topology_manifest,
-    validate_core_facade,
-)
 from ._training_columns import training_columns
 from ._upstreams import (
     LazyUpstream,
@@ -99,11 +90,8 @@ io = LazyUpstream("io")
 __aggregate_import__ = __name__
 
 __all__ = [
-    "CORE_FACADE_EXPORTS",
-    "EXECUTION_ENGINE_EXPORTS",
     "N4M_ROLE_PREFIX",
     "N4M_TRAINED_PIPELINE_SCHEMA",
-    "TOPOLOGY_EXPORTS",
     "Dataset",
     "Experiment",
     "FittedModel",
@@ -132,7 +120,6 @@ __all__ = [
     "calibrate_predictions",
     "capability_manifest",
     "chart",
-    "core_facade_exports",
     "create_workspace",
     "dag_ml",
     "dag_ml_data",
@@ -140,7 +127,6 @@ __all__ = [
     "datasets",
     "compare_preprocessings",
     "draw_chart",
-    "execution_engine_exports",
     "execution_profiles",
     "formats",
     "generate",
@@ -174,7 +160,6 @@ __all__ = [
     "produce_n4a_native",
     "read_archive_v2_payloads",
     "read_portable_predictor_package_v2",
-    "release_topology_manifest",
     "replay_methods_archive_v2",
     "require_upstream",
     "retrain_n4a_native",
@@ -195,7 +180,6 @@ __all__ = [
     "save_workspace",
     "upstream_status",
     "upstreams",
-    "validate_core_facade",
     "write_n4a_container",
     "write_n4a_file",
     "write_native_predictor_package",

@@ -172,3 +172,10 @@ test('a session keeps its options and its last model', { skip }, async () => {
   await assert.rejects(n4a.run([{ split: 'kfold', params: { n_splits: 3 } }, { model, name: 'ridge' }], { X, y }, { ...quiet, randomState: 3, tuning }), /cancelled/);
   assert.equal(counts.length, 2);
 });
+
+test('diagnostics accepts typed arrays and label strings', { skip }, async () => {
+  const scores = await n4a.diagnostics({
+    task: 'classification', truth: ['a', 'b'], predicted: Float64Array.of(.5, .5), predictionKind: 'probabilities',
+  });
+  assert.equal(typeof scores.roc_auc, 'number');
+});

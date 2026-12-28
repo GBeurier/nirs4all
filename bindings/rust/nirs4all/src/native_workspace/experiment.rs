@@ -441,14 +441,7 @@ pub(super) enum Rows {
     Matrix(Vec<Vec<f64>>, Vec<String>, Option<Value>),
 }
 
-/// Pure prediction from one retained native archive. The operation has no
-/// training input, host deserializer or write path into the catalog.
-pub(super) fn predict_matrix(
-    root: &Path,
-    entry: &Value,
-    library: Option<&Path>,
-    rows: Rows,
-) -> Result<Value> {
+pub(super) fn require_model(entry: &Value) -> Result<()> {
     if !super::is_experiment(entry)? {
         return Err("experiment_required".into());
     }
@@ -458,6 +451,18 @@ pub(super) fn predict_matrix(
     if entry["model_retained"] != true {
         return Err("model_not_retained".into());
     }
+    Ok(())
+}
+
+/// Pure prediction from one retained native archive. The operation has no
+/// training input, host deserializer or write path into the catalog.
+pub(super) fn predict_matrix(
+    root: &Path,
+    entry: &Value,
+    library: Option<&Path>,
+    rows: Rows,
+) -> Result<Value> {
+    require_model(entry)?;
     let index = super::read_json_object(root, entry)?;
     let hash = reference(&entry["members"][MODEL])?;
     if index["schema"] != PROFILE

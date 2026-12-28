@@ -2,6 +2,9 @@ function functions()
 % The functions on the result of a run, against the answers of the Python SDK on the same files:
 % conformance/functions, whose derive.py writes them.
 here = fileparts(mfilename('fullpath')); addpath(fileparts(here));
+scores = nirs4all.diagnostics(struct('task','classification','truth',{{'a','b'}}, ...
+    'predicted',[.5,.5],'prediction_kind','probabilities'));
+assert(isscalar(scores.roc_auc) && isnumeric(scores.roc_auc));
 data = fullfile(here, '..', '..', '..', 'conformance', 'functions');
 text = @(name) fileread(fullfile(data, [name '.json'])); part = @nirs4all.internal.member; cells = @nirs4all.internal.cells;
 all_ = text('cases'); cases = jsondecode(all_); wanted = cases.expected;

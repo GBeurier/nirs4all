@@ -167,7 +167,7 @@ export interface Upstream {
 export interface PipelineDefinition {
   name: string;
   description: string;
-  random_state?: number;
+  random_state?: number | bigint;
   pipeline: unknown[];
 }
 
@@ -418,9 +418,9 @@ export function loadDataIoWasm(): Promise<{ formats: unknown; io: unknown }>;
 export function loadPipelineDefinition(
   source: string | unknown[] | Record<string, unknown>,
   options?: { methods?: unknown },
-): PipelineDefinition;
+): Promise<PipelineDefinition>;
 /** Class names occurring in the supplied definition, not a supported-operator list. */
-export function portableClassNames(definition: PipelineDefinition | unknown[] | Record<string, unknown>): string[];
+export function portableClassNames(definition: PipelineDefinition | unknown[] | Record<string, unknown>): Promise<string[]>;
 export function loadArchiveV2Native(): Promise<{
   n4m_host_controller_specs_json(manifest: string): string;
   n4m_terminal_procedure_refs_json(manifest: string): string;
@@ -508,3 +508,11 @@ export function addTargets(data: Dataset, values: Targets): Promise<Dataset>;
 export function addSamples(data: Dataset, X: Matrix | Record<string, Matrix>, options?: Pick<DatasetOptions, 'partition' | 'sampleIds'>): Promise<Dataset>;
 export function augmentSamples(data: Dataset, X: Matrix | Record<string, Matrix>, augmentation: string, selector?: Selector, count?: number | Numbers): Promise<Dataset>;
 export function signalType(data: Dataset, src?: number, redetect?: boolean): Promise<string>;
+
+/** Descriptive scores for truth and predicted arrays, or pooled and mean scores for folds. */
+export function diagnostics(request: {
+  task: 'regression' | 'classification' | 'binary_classification' | 'multiclass_classification';
+  truth?: Targets; predicted?: Targets; metric?: string; folds?: readonly Answer[];
+  predictionKind?: 'labels' | 'probabilities' | 'binary_scores'; classLabels?: Names;
+  multiclass?: boolean; decisionsOnly?: boolean;
+}): Promise<Record<string, number | null>>;

@@ -19,6 +19,7 @@ mod clock;
 pub mod conformal;
 pub mod conformal_rows;
 pub mod dataset_read;
+pub mod diagnostics;
 mod durability;
 mod formats_io;
 pub mod generation;
@@ -102,10 +103,10 @@ pub use formats_io::{
     LoadedSpectrumDataset,
 };
 pub use n4m_roles::{
-    n4m_role_capabilities, n4m_role_method_id, resolve_n4m_role, CalibrationRetention, ClassLabel,
-    ComponentScores, IntegerRowValues, N4mRolePipeline, OrderedDraws, RolePredictions, RoleTarget,
-    RowInputs, RowValues, Spectra, SpectraFitInputs, SpectralAxisBasis, SpectralAxisStep,
-    TargetDomain, TransformedSpectra, N4M_ROLE_PREFIX, N4M_TRAINED_PIPELINE_SCHEMA,
+    n4m_role_capabilities, resolve_n4m_role, CalibrationRetention, ClassLabel, ComponentScores,
+    IntegerRowValues, N4mRolePipeline, OrderedDraws, RolePredictions, RoleTarget, RowInputs,
+    RowValues, Spectra, SpectraFitInputs, SpectralAxisBasis, SpectralAxisStep, TargetDomain,
+    TransformedSpectra, N4M_TRAINED_PIPELINE_SCHEMA,
 };
 pub use native_methods_replay::{
     inspect_methods_archive_v2_predictors, methods_runtime_attestation,
@@ -162,22 +163,6 @@ pub const UPSTREAMS: &[Upstream] = &[
     },
 ];
 
-// Private runner constant: the temporary portable runner/compiler still validates
-// against it until its callers migrate to owner APIs. It is not a capability claim.
-const PORTABLE_OPERATOR_CLASSES: &[&str] = &[
-    "nirs4all.operators.transforms.SNV",
-    "nirs4all.operators.transforms.StandardNormalVariate",
-    "nirs4all.operators.transforms.scalers.StandardNormalVariate",
-    "n4m.SNV",
-    "nirs4all.operators.transforms.SavitzkyGolay",
-    "nirs4all.operators.transforms.nirs.SavitzkyGolay",
-    "n4m.SavitzkyGolay",
-    "sklearn.cross_decomposition.PLSRegression",
-    "sklearn.cross_decomposition._pls.PLSRegression",
-    "n4m.PLS",
-    "n4m.PLSRegression",
-];
-
 pub const RUNTIME_SURFACES: &[&str] = &["python", "javascript_wasm", "rust", "matlab_octave"];
 
 /// Versioned native execution profiles and the external R federation record,
@@ -206,58 +191,16 @@ pub fn local_implementation_registry<T>() -> LocalImplementationRegistry<T> {
     LocalImplementationRegistry::new()
 }
 
-pub fn load_pipeline_definition_str(input: &str) -> Result<Value, String> {
-    let mut value = match serde_json::from_str::<Value>(input) {
-        Ok(value) => value,
-        Err(json_error) => {
-            let yaml_value =
-                serde_yaml::from_str::<serde_yaml::Value>(input).map_err(|yaml_error| {
-                    format!("invalid JSON ({json_error}) and YAML ({yaml_error})")
-                })?;
-            serde_json::to_value(yaml_value)
-                .map_err(|error| format!("could not normalize YAML to JSON value: {error}"))?
-        }
-    };
+mod pipeline_definition;
+pub use pipeline_definition::{n4m_role_method_id, portable_class_names, N4M_ROLE_PREFIX};
 
-    normalize_pipeline_root(&mut value)?;
-
-    let pipeline = value.get_mut("pipeline").ok_or_else(|| {
-        "pipeline definition must contain a 'pipeline' or 'steps' key".to_string()
-    })?;
-    if !pipeline.is_array() {
-        return Err(
-            "pipeline definition key 'pipeline' or 'steps' must contain an array of steps"
-                .to_string(),
-        );
-    }
-    written_recipe::strip_comments_in_place(pipeline);
-
-    let classes = portable_class_names(&value);
-    let mut unsupported = Vec::new();
-    for name in &classes {
-        if n4m_role_method_id(name).is_some() {
-            resolve_n4m_role(name)?;
-        } else if methods::distance_splitter(name).is_none()
-            && !PORTABLE_OPERATOR_CLASSES.contains(&name.as_str())
-        {
-            unsupported.push(name.clone());
-        }
-    }
-    if !unsupported.is_empty() {
-        return Err(format!(
-            "unsupported profile/operator {}",
-            unsupported.join(", ")
-        ));
-    }
-
-    Ok(value)
+/// The original document and the display view. Only execution admits a profile.
+pub fn pipeline_document(input: &str) -> Result<(Value, Value), String> {
+    pipeline_definition::read(input, |name| resolve_n4m_role(name).map(|_| ()))
 }
 
-pub fn portable_class_names(value: &Value) -> Vec<String> {
-    let root = value.get("pipeline").unwrap_or(value);
-    let mut classes = Vec::new();
-    collect_classes(root, &mut classes);
-    classes
+pub fn load_pipeline_definition_str(input: &str) -> Result<Value, String> {
+    pipeline_document(input).map(|(_, view)| view)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -683,56 +626,6 @@ pub mod io {
 
 pub mod methods;
 pub(crate) use methods::contracts as methods_contracts;
-
-fn normalize_pipeline_root(value: &mut Value) -> Result<(), String> {
-    match value {
-        Value::Array(items) => {
-            let pipeline = Value::Array(std::mem::take(items));
-            let mut root = serde_json::Map::new();
-            root.insert("pipeline".to_string(), pipeline);
-            *value = Value::Object(root);
-            Ok(())
-        }
-        Value::Object(map) => {
-            if !map.contains_key("pipeline") {
-                let steps = map.remove("steps").ok_or_else(|| {
-                    "invalid pipeline definition format: expected an array or an object with a 'pipeline' or 'steps' key"
-                        .to_string()
-                })?;
-                map.insert("pipeline".to_string(), steps);
-            }
-            Ok(())
-        }
-        _ => Err(
-            "pipeline definition must be an array or an object with a 'pipeline'/'steps' key"
-                .to_string(),
-        ),
-    }
-}
-
-fn collect_classes(value: &Value, output: &mut Vec<String>) {
-    match value {
-        Value::Array(items) => {
-            for item in items {
-                match item {
-                    Value::String(token) if n4m_role_method_id(token).is_some() => {
-                        output.push(token.clone())
-                    }
-                    _ => collect_classes(item, output),
-                }
-            }
-        }
-        Value::Object(map) => {
-            if let Some(Value::String(class_name)) = map.get("class") {
-                output.push(class_name.clone());
-            }
-            for item in map.values() {
-                collect_classes(item, output);
-            }
-        }
-        _ => {}
-    }
-}
 
 fn flatten_matrix(
     value: &Value,

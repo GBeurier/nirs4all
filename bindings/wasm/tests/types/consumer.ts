@@ -32,8 +32,8 @@ controller({ metadataOnly: true, keep: (_, x, y, { metadata }) => metadata.dry.m
 controller({ task: 'ranking' });
 void [common, model, serve];
 
-const definition: PipelineDefinition = loadPipelineDefinition({ name: 'typed-consumer', pipeline: ['n4m:preprocessing.scatter.snv'] }, { methods: { methodClass: () => class {} } });
-const classes: string[] = portableClassNames(definition), peers: readonly Upstream[] = upstreams;
+const definition: PipelineDefinition = await loadPipelineDefinition({ name: 'typed-consumer', pipeline: ['n4m:preprocessing.scatter.snv'] }, { methods: { methodClass: () => class {} } });
+const classes: string[] = await portableClassNames(definition), peers: readonly Upstream[] = upstreams;
 const manifest: CapabilityManifest = capabilityManifest(), profiles: ExecutionProfiles = manifest.executionProfiles;
 const io: Promise<{ formats: unknown; io: unknown }> = loadDataIoWasm();
 const predictors: Promise<readonly NativePredictorDescriptorV1[]> = inspectMethodsArchiveV2Predictors(new Uint8Array());

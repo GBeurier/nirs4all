@@ -175,3 +175,49 @@ fn each_model_of_the_recipe_has_a_final_model() {
     };
     assert_eq!(train(&rows), train(&finals(&alone)));
 }
+
+#[test]
+fn experiment_members_and_identity_are_checked_before_publication() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    use crate::results::{open_experiment_results, save_experiment_results, save_run};
+    use std::fs;
+    let root = tempfile::tempdir().unwrap();
+    let record = run(ridges(), json!(false)).unwrap();
+    let experiment = save_run(&record, root.path().join("saved")).unwrap();
+    let native = experiment.path.join("results");
+    let target = root.path().join("rejected");
+    for ids in [
+        ("wrong", experiment.winner_variant_id.as_str()),
+        (experiment.run_id.as_str(), "wrong"),
+    ] {
+        assert!(save_experiment_results(&native, &target, None, Some(ids)).is_err());
+        assert!(!target.exists());
+    }
+    assert_eq!(experiment.summary()["validation_level"], "native_results");
+    assert!(experiment
+        .scores(None, None)
+        .unwrap()
+        .iter()
+        .any(|r| r["is_winner"] == true));
+    let path = native.join("manifest.json");
+    for field in ["run_id", "selected_variant_id"] {
+        let mut manifest = experiment.native.manifest.clone();
+        manifest.as_object_mut().unwrap().remove(field);
+        fs::write(&path, manifest.to_string()).unwrap();
+        assert!(save_experiment_results(&native, &target, None, None).is_err());
+        assert!(!target.exists());
+    }
+    #[cfg(unix)]
+    {
+        let file = root.path().join("manifest.json");
+        fs::write(&file, experiment.native.manifest.to_string()).unwrap();
+        fs::rename(&path, root.path().join("original.json")).unwrap();
+        std::os::unix::fs::symlink(file, path).unwrap();
+        assert!(open_experiment_results(&experiment.path)
+            .err()
+            .unwrap()
+            .contains("regular file"));
+    }
+}

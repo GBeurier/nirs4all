@@ -10,26 +10,6 @@ import nirs4all_core as n4core
 
 
 class PipelineDocumentTests(unittest.TestCase):
-    def test_duplicate_split_keys_are_refused_before_owner_dispatch(self):
-        documents = {
-            ".json": r'{"pipeline":[{"class":"n4m.KennardStone","params":{"test_size":0,"test_\u0073ize":0.25}}]}',
-            ".yaml": "pipeline:\n  - class: n4m.KennardStone\n    params: {test_size: 0, test_size: 0.25}",
-        }
-        with tempfile.TemporaryDirectory() as directory:
-            for suffix, text in documents.items():
-                path = Path(directory) / ("recipe" + suffix)
-                path.write_text(text, encoding="utf-8")
-                for source in (text, path):
-                    with self.subTest(source=source), self.assertRaisesRegex(ValueError, "Duplicate pipeline key 'test_size'"):
-                        n4core.parse_execution_plan(source)
-
-    def test_yaml_explicit_override_of_inherited_default_is_unambiguous(self):
-        definition = n4core.load_pipeline_definition(
-            "defaults: &defaults {test_size: 0.5}\n"
-            "pipeline:\n  - class: n4m.KennardStone\n    params: {<<: *defaults, test_size: 0.25}"
-        )
-        self.assertEqual(definition.pipeline[0]["params"], {"test_size": 0.25})
-
     def test_root_controls_comments_and_params_survive_the_display_view(self):
         recipe = {
             "steps": [

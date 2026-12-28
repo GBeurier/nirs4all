@@ -1035,7 +1035,6 @@ pub(crate) fn check_json_keys(input: &str) -> Result<(), String> {
         })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn decode_definition(input: &str) -> Result<Value, String> {
     match serde_json::from_str(input) {
         Ok(value) => {
@@ -1044,7 +1043,10 @@ pub(crate) fn decode_definition(input: &str) -> Result<Value, String> {
         }
         Err(_) => serde_yaml::from_str::<serde_yaml::Value>(input)
             .map_err(|e| e.to_string())
-            .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
+            .and_then(|mut v| {
+                v.apply_merge().map_err(|e| e.to_string())?;
+                serde_json::to_value(v).map_err(|e| e.to_string())
+            }),
     }
 }
 

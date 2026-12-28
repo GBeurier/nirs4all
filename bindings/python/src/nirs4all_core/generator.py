@@ -28,8 +28,6 @@ __all__ = [
 _SLOT = "\x00nirs4all-slot"
 _KEY = "\x00nirs4all-key:"
 _COMPARISON = "\x00nirs4all-value"
-_SEQUENCES = frozenset({"pick", "arrange", "then_pick", "then_arrange", "_or_", "_weights_"})
-_CONSTRAINTS = frozenset({"_mutex_", "_requires_", "_exclude_"})
 _PAGE = 256
 
 
@@ -163,7 +161,7 @@ class _Projection:
         if _is_json(value):
             return value
         # The comparison uses the number. The variant gets the same NumPy scalar back, with its type.
-        slot: dict[str, Any] = {_SLOT: self._index(value)}
+        slot: dict[str, Any] = {_SLOT: self._index(value), _COMPARISON: None}
         scalar = _scalar(value)
         if scalar is not value and _is_json(scalar):
             slot[_COMPARISON] = scalar
@@ -179,26 +177,28 @@ class _Projection:
         return slot
 
     def _encode_mapping(self, node: Mapping[Any, Any], compare: bool | None) -> dict[str, Any]:
-        choices = node.get("_or_")
-        constrained = ("_or_" in node or "_cartesian_" in node) and any(node.get(key) for key in _CONSTRAINTS)
-        selects = ("_cartesian_" in node or node.get("pick") is not None or node.get("arrange") is not None
-                   or (isinstance(choices, (list, tuple)) and bool(choices) and isinstance(choices[0], list)))
+        from ._native import template_arguments
+
+        def shape(item: Any) -> tuple[bool, bool, bool]:
+            sequence = isinstance(item, (list, tuple))
+            return (not sequence or bool(item), sequence and bool(item) and isinstance(item[0], list), isinstance(item, tuple))
+
+        arguments = template_arguments({key: shape(item) for key, item in node.items() if type(key) is str and item is not None})
         kept = self._keep is not None and self._keep(node)
         encoded = {}
         for key, item in node.items():
             plain = type(key) is str and key not in (_SLOT, _COMPARISON) and not key.startswith((_KEY, "_") if kept else _KEY)
-            if key in _SEQUENCES and isinstance(item, tuple):
+            kind, compared = arguments.get(key, (None, None))
+            if kind == "list" and isinstance(item, tuple):
                 item = list(item)
-            elif key in _CONSTRAINTS and isinstance(item, (list, tuple)):
+            elif kind == "groups" and isinstance(item, (list, tuple)):
                 item = [list(group) if isinstance(group, tuple) else group for group in item]
-            elif key == "_sample_" and isinstance(item, dict) and isinstance(item.get("values"), tuple):
+            elif kind == "values" and isinstance(item, dict) and isinstance(item.get("values"), tuple):
                 item = {**item, "values": list(item["values"])}
-            elif key in ("_range_", "_log_range_"):
-                if isinstance(item, tuple):
-                    raise ValueError(f"{'Range' if key == '_range_' else 'Log range'} specification must be array or dict")
+            elif kind == "numbers":
                 item = _python_numbers(item)
-            members = constrained and (key in _CONSTRAINTS or key in ("_or_", "_cartesian_"))
-            encoded[key if plain else f"{_KEY}{self._index(key)}"] = self.encode(item, compare is True or selects if members else compare)
+            mode = compare if compare is True or compared is None else compared
+            encoded[key if plain else f"{_KEY}{self._index(key)}"] = self.encode(item, mode)
         return encoded
 
     def restore(self, value: Any) -> Any:
@@ -208,8 +208,6 @@ class _Projection:
         if not isinstance(value, dict):
             return value
         if _SLOT in value:
-            if len(value) != 1 + (_COMPARISON in value):
-                raise ValueError("Top-level '_or_' choices in a mixed dict must be dicts, not opaque Python objects")
             return self.objects[value[_SLOT]]
         return {self.objects[int(key[len(_KEY):])] if key.startswith(_KEY) else key: self.restore(item) for key, item in value.items()}
 
@@ -237,7 +235,7 @@ class _Projection:
         if seed is not None and type(seed) is not int:
             raise ValueError("seed must be an integer or None")
         request = {"template": self.encode(node), "constraint_key": _COMPARISON, "recipe": recipe,
-                   "seed": None if seed is None else abs(seed), "sample": sample}
+                   "seed": seed, "sample": sample}
         expansion = RecipeExpansion(_json(request))
         for text in expansion.warnings:
             warnings.warn(text, UserWarning, stacklevel=2)

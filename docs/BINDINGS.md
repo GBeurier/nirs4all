@@ -104,8 +104,7 @@ for DAG-ML Packages V2 and V3 in a Core container.
 - Do not shadow the full Python `nirs4all` package until the core replacement
   migration is intentional. The `n4a` / `nirs4all_core` facades are additive and
   intentionally do **not** define a top-level `nirs4all` Python module.
-- Keep `release_topology_manifest()` green against the package metadata before
-  changing distribution names, facade imports, or the core execution boundary.
+- Check package names and imports against `compat/upstreams.toml` and the binding manifests.
 
 Owner-neutral storage (`n4a-container@1`): `open_n4a_container` returns an
 immutable `N4aContainer` (validated once; `view`, `manifest_bytes`, `member`,

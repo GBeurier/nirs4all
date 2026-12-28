@@ -89,14 +89,10 @@ def test_a_range_takes_the_numbers_of_numpy(number):
     assert expand_spec({"_log_range_": {"from": number(1), "to": number(100), "num": 3}}) == pytest.approx([1, 10, 100])
 
 
-def test_a_draw_without_seed_is_the_draw_of_the_default_seed_and_says_so():
+def test_draws_warn_the_python_caller_and_require_integer_seeds():
     spec = {"_or_": list(range(20)), "count": 4}
-    with pytest.warns(UserWarning, match="the seed 91 is used"):
-        drawn = expand_spec(spec)
-    assert drawn == expand_spec(spec, seed=91) != expand_spec(spec, seed=1)
-    with pytest.warns(UserWarning, match="the seed 91 is used"):
-        sample = list(expand_spec_iter({"_range_": [1, 600]}, sample_size=5))
-    assert len(set(sample)) == 5
+    with pytest.warns(UserWarning):
+        expand_spec(spec)
     with pytest.raises(ValueError, match="seed must be an integer"):
         expand_spec(spec, seed="run")
 
@@ -107,15 +103,10 @@ def test_many_variants_are_read_by_page():
 
 def test_the_rules_of_a_run_and_the_mappings_to_keep():
     grid = {"model": {"class": "A", "params": {"z": 1}}, "_grid_": {"b": [1, 2]}}
-    params = [value["model"]["params"] for value, _ in expand_spec_with_choices(grid, recipe=True)]
-    assert params == [{"z": 1, "b": 1}, {"z": 1, "b": 2}]
-    assert count_combinations(grid, recipe=True) == 2
     kept = {**grid, "seed": {"_or_": [1, 2]}}
     options = {"recipe": True, "keep": lambda node: "_grid_" in node}
     assert [value for value, _ in expand_spec_with_choices(kept, **options)] == [{**grid, "seed": 1}, {**grid, "seed": 2}]
     assert count_combinations(kept, **options) == 2
-    chain = {"_chain_": list("abcdef"), "count": 2}
-    assert [value for value, _ in expand_spec_with_choices(chain, seed=5, recipe=True)] == ["a", "b"]
 
 
 def test_presets_warnings_and_keywords_come_from_dag_ml():

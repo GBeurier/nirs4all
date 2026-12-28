@@ -53,7 +53,32 @@ fn recipe_keywords_json() -> PyResult<String> {
     generation::recipe_keywords_json().map_err(PyValueError::new_err)
 }
 
+#[pyfunction]
+fn pipeline_document(input: &str) -> PyResult<String> {
+    let document = nirs4all::pipeline_document(input).map_err(PyValueError::new_err)?;
+    serde_json::to_string(&document).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+#[pyfunction]
+fn portable_class_names(input: &str) -> PyResult<Vec<String>> {
+    let value = serde_json::from_str(input).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(nirs4all::portable_class_names(&value))
+}
+
+#[pyfunction]
+fn template_arguments<'py>(
+    py: Python<'py>,
+    fields: std::collections::BTreeMap<String, (bool, bool, bool)>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let args = dag_ml_core::generation::template::template_arguments(&fields)
+        .map_err(PyValueError::new_err)?;
+    Ok(pythonize::pythonize(py, &args)?)
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(pipeline_document, module)?)?;
+    module.add_function(wrap_pyfunction!(portable_class_names, module)?)?;
+    module.add_function(wrap_pyfunction!(template_arguments, module)?)?;
     module.add_class::<RecipeExpansion>()?;
     module.add_function(wrap_pyfunction!(count_recipe, module)?)?;
     module.add_function(wrap_pyfunction!(resolve_presets_json, module)?)?;

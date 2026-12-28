@@ -9,7 +9,7 @@ export {
 } from './dataset.js';
 export { operator, expandRecipe, generateVariants, getKeywordRegistry, pipelineColumns } from './recipe.js';
 export {
-  session, run, runMultimodal, predict, transform, retrain, results, model, explain, exportModel as export, loadModel, loadSession,
+  session, diagnostics, run, runMultimodal, predict, transform, retrain, results, model, explain, exportModel as export, loadModel, loadSession,
   inspectN4a, trainedOn, trainingColumns, scoringTargets, nativeJSON, getActiveWorkspace, setActiveWorkspace,
 } from './model.js';
 export {

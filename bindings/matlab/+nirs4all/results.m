@@ -62,7 +62,7 @@ end
 % The arrays of a row, by samples and targets or classes. A row without a target has NaN.
 function row = shaped(row)
 if ~isstruct(row) || ~isscalar(row), return; end
-if isfield(row, 'best_params'), row.best_params = numbers(row.best_params); end
+if isfield(row, 'best_params'), row.best_params = nirs4all.internal.numbers(row.best_params); end
 for name = {'y_true', 'y_pred', 'y_proba'}
     if ~isfield(row, name{1}) || isempty(row.(name{1})), continue; end
     values = row.(name{1});
@@ -70,21 +70,5 @@ for name = {'y_true', 'y_pred', 'y_proba'}
     field = [name{1} '_shape'];
     if isfield(row, field) && numel(row.(field)) == 2, values = reshape(values, row.(field)(2), row.(field)(1)).'; end
     row.(name{1}) = values;
-end
-end
-
-function value = numbers(value)
-if iscell(value)
-    value = cellfun(@numbers, value, 'UniformOutput', false);
-elseif isstruct(value) && isscalar(value)
-    if isequal(fieldnames(value), {'float'}) && ischar(value.float)
-        switch value.float
-            case 'nan', value = NaN;
-            case 'inf', value = Inf;
-            case '-inf', value = -Inf;
-        end
-    else
-        value = structfun(@numbers, value, 'UniformOutput', false);
-    end
 end
 end
