@@ -116,7 +116,7 @@ user_run <- function(plan, work) {
   } else {
     dataset <- nirs4all_dataset(matrix_of(data), unlist(data$y), unlist(data$sample_ids))
     dataset <- nirs4all_add_metadata(dataset, lapply(data$metadata, unlist))
-    dataset <- nirs4all_declare(dataset, repetition = view$column)
+    dataset <- nirs4all_declare(dataset, list(repetition = view$column))
     selected <- do.call(nirs4all_rows, c(list(dataset), setNames(list(view$value), view$column)))
     stopifnot(identical(selected$sample, unlist(view$samples)))
   }
@@ -212,7 +212,7 @@ observe <- function(plan, work) {
                                   small_sample_policy = options$small_sample_policy, archive = calibrated)
     parts <- c(calibration = owner(receipt))
     if ("predict" %in% plan$operations) {
-      prediction <- nirs4all_command("conformal-pipeline", list(archive = calibrated, methods_library = methods, run_id = "run:predict"),
+      prediction <- nirs4all_command("calibrate", list(archive = calibrated, methods_library = methods, run_id = "run:predict"),
                                     record = list(dataset = json_of(plan$query_record)))
       parts["prediction"] <- owner(prediction)
       if ("metrics" %in% plan$operations) {
@@ -241,7 +241,7 @@ observe <- function(plan, work) {
   fit <- owner(model)
   if ("extra_field" %in% plan$operations) {
     request <- paste0('{"model":', nirs4all_native_json(model), ',"dataset":', data_text, ',"extra":true}')
-    nirs4all_command("pipeline-retrain", list(methods_library = Sys.getenv("N4M_LIBRARY_PATH"), run_id = "run:again"), request)
+    nirs4all_command("retrain", list(methods_library = Sys.getenv("N4M_LIBRARY_PATH"), run_id = "run:again"), request)
   }
   if ("changed_model" %in% plan$operations) {
     saved <- nirs4all_save_experiment(model, file_in(work, "experiment"))

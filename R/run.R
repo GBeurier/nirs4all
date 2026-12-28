@@ -76,7 +76,7 @@ nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_arti
   request <- c(if (single) c(members(items[[1L]]), list(pipeline = recipes[[1L]])) else
     list(datasets = .nirs4all_list(lapply(items, function(item) do.call(.nirs4all_object, members(item)))), pipelines = .nirs4all_list(recipes)),
     beside, computing)
-  answer <- .nirs4all_call("pipeline-run", list(source_id = source_id, methods_library = .nirs4all_library(), run_id = .nirs4all_run_id("pipeline")),
+  answer <- .nirs4all_call("run", list(source_id = source_id, methods_library = .nirs4all_library(), run_id = .nirs4all_run_id("pipeline")),
                            do.call(.nirs4all_object, request), follow = follow)
   result <- if (single) .nirs4all_run_of(answer) else .nirs4all_runs_of(answer)
   # The run is complete without its pictures.
@@ -136,6 +136,7 @@ nirs4all_session <- function(pipeline = NULL, name = "", ...) {
   wrong <- setdiff(names(options), setdiff(names(formals(nirs4all_run)), c("pipeline", "dataset", "session")))
   if (length(wrong)) stop("nirs4all_run() has no option `", wrong[[1L]], "`", call. = FALSE)
   session <- new.env(parent = emptyenv())
+  session$model <- NULL
   session$pipeline <- pipeline
   session$options <- c(list(name = name), options)
   session$run <- function(dataset, ...) {
@@ -229,7 +230,7 @@ nirs4all_results <- function(object, what = c("top", "best", "query", "report", 
     if (inherits(object, "nirs4all_experiment")) read$results <- .nirs4all_list(nirs4all_native_json(object)) else
     if (inherits(object, "nirs4all_workspace")) read$results <- .nirs4all_stored_results(object) else
     stop("object must be the result of nirs4all_run(), an experiment or a workspace", call. = FALSE)
-  rows <- .nirs4all_call("results-read", record = do.call(.nirs4all_object, read))$rows
+  rows <- .nirs4all_call("results", record = do.call(.nirs4all_object, read))$rows
   switch(what,
     best = lapply(rows[[1L]], .nirs4all_result_row),
     notes = list(warnings = as.character(unlist(rows[[1L]]$warnings)), notices = as.character(unlist(rows[[1L]]$notices)),

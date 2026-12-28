@@ -12,10 +12,10 @@ nirs4all_calibrate(
   group_by = NULL,
   multi_target_policy = "marginal",
   small_sample_policy = "error",
+  training_ids = NULL,
   training_unit_ids = NULL,
   partition = NULL,
-  archive = NULL,
-  training_ids = NULL
+  archive = NULL
 )
 }
 \arguments{

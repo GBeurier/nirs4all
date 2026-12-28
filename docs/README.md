@@ -15,7 +15,8 @@
 | Describe the data | `nirs4all_dataset()` |
 | Write a recipe | `nirs4all_operator()`, `nirs4all_controller()`, `nirs4all_recipes()`, `nirs4all_torch()` |
 | See its columns after each step | `nirs4all_pipeline_columns()` |
-| See its variants | `nirs4all_expand_recipe()`, `nirs4all_generate_variants()`, `nirs4all_get_keyword_registry()` |
+| See its variants | `nirs4all_generate()`, `nirs4all_expand_recipe()`, `nirs4all_generate_variants()`, `nirs4all_get_keyword_registry()` |
+| Score predictions or folds | `nirs4all_diagnostics(request)` |
 | Read the scores | `nirs4all_results()`, `nirs4all_chart()` |
 | Use a model | `nirs4all_model()`, `nirs4all_predict()`, `nirs4all_transform()`, `nirs4all_export()`, `nirs4all_load_model()`, `nirs4all_inspect_n4a()` |
 | Understand it | `nirs4all_explain()`, `nirs4all_trained_on()`, `nirs4all_training_columns()`, `nirs4all_scoring_targets()` |
@@ -25,6 +26,17 @@
 | Another command of Core | `nirs4all_command()` |
 
 ## Data
+
+Use a list for a selector. The dataset is always the first argument. An edit gives back a dataset.
+
+```r
+d <- nirs4all_dataset(matrix(1:8, 4), c(5, 6, 7, 8), sample_ids = letters[1:4])
+d <- nirs4all_set_tag(d, "checked", c("a", "b"), TRUE)
+nirs4all_rows(d, list(partition = "train"))
+nirs4all_x_rows(d, c("b", "a"))
+```
+
+See Core's `conformance/api.yaml` for the order of the arguments and their defaults.
 
 `nirs4all_run()` and `nirs4all_predict()` take `list(X = X, y = y)` with the arguments of `nirs4all_dataset()`.
 `X` has one row for each spectrum. Its column names are the names of the bands: new rows with names

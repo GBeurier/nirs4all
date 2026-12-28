@@ -4,10 +4,10 @@
 \alias{nirs4all_command}
 \title{Run a command of Core}
 \usage{
-nirs4all_command(command, options = list(), record = NULL)
+nirs4all_command(name, options = list(), record = NULL)
 }
 \arguments{
-\item{command}{The name of the command.}
+\item{name}{The name of the command.}
 
 \item{options}{A named list of its options: \code{list(run_id = "a")} is \verb{--run-id a}.}
 

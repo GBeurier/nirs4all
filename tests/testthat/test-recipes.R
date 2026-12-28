@@ -142,7 +142,7 @@ test_that("a number of a recipe keeps every digit, and an integer that R rounds 
   expect_identical(best(run)$cv$params$alpha, alpha)
   expect_error(nirs4all_generate_variants(list(pipeline = list(nirs4all_operator("n4m:a", seed = 2^53 + 2)))), "2\\^53|integer")
   text <- '{"pipeline": [{"class": "n4m:a", "params": {"seed": 9007199254740993}}]}'
-  expect_match(nirs4all_native_json(nirs4all_command("recipe-expand", record = paste0('{"template": ', text, "}"))), "9007199254740993", fixed = TRUE)
+  expect_match(nirs4all_native_json(nirs4all_command("expand_recipe", record = paste0('{"template": ', text, "}"))), "9007199254740993", fixed = TRUE)
 })
 
 test_that("generators give the variants", {

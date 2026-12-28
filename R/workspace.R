@@ -13,7 +13,7 @@ nirs4all_get_active_workspace <- function() {
 
 #' @rdname nirs4all_get_active_workspace
 #' @export
-nirs4all_set_active_workspace <- function(path) {
+nirs4all_set_active_workspace <- function(path = NULL) {
   if (is.null(path)) Sys.unsetenv("NIRS4ALL_WORKSPACE") else Sys.setenv(NIRS4ALL_WORKSPACE = .nirs4all_full_path(path))
   invisible(nirs4all_get_active_workspace())
 }
@@ -99,16 +99,16 @@ print.nirs4all_workspace <- function(x, ...) {
 
 .nirs4all_save_record <- function(path, profile, result, name, metadata, record_id) {
   if (inherits(path, "nirs4all_workspace")) path <- path$path
-  options <- list(workspace = .nirs4all_full_path(path), profile = profile)
+  options <- list(workspace = .nirs4all_full_path(path))
   input <- .nirs4all_object(record_id = .nirs4all_maybe(record_id, .nirs4all_quote), name = .nirs4all_quote(name),
                             metadata = if (length(metadata)) .nirs4all_json(metadata),
                             result = .nirs4all_untouched(result))
-  .nirs4all_call("workspace-save-result", options, input)$record_id
+  .nirs4all_call(if (profile == "conformal") "save_workspace_calibrated_result" else "save_workspace_robustness_report", options, input)$record_id
 }
 
 .nirs4all_load_record <- function(path, profile, record_id) {
   if (inherits(path, "nirs4all_workspace")) path <- path$path
-  .nirs4all_call("workspace-load-result", list(workspace = .nirs4all_full_path(path), profile = profile, record_id = record_id))
+  .nirs4all_call(if (profile == "conformal") "load_workspace_calibrated_result" else "load_workspace_robustness_report", list(workspace = .nirs4all_full_path(path), record_id = record_id))
 }
 
 #' Keep calibrations and robustness reports in a workspace
@@ -145,9 +145,9 @@ nirs4all_load_workspace_robustness_report <- function(workspace_path, robustness
 #' @export
 nirs4all_save_experiment <- function(object, destination, model_archive = NULL) {
   destination <- .nirs4all_full_path(destination)
-  if (.nirs4all_is_path(object)) .nirs4all_call("experiment-save", list(
+  if (.nirs4all_is_path(object)) .nirs4all_call("save_experiment", list(
     input = normalizePath(object, mustWork = TRUE), destination = destination, archive = .nirs4all_full_path(model_archive))) else
-    .nirs4all_call("pipeline-save", list(destination = destination), .nirs4all_as_model(object)$native_json)
+    .nirs4all_call("save_experiment", list(destination = destination), .nirs4all_as_model(object)$native_json)
   nirs4all_open_experiment(destination)
 }
 
@@ -155,7 +155,7 @@ nirs4all_save_experiment <- function(object, destination, model_archive = NULL) 
 #' @export
 nirs4all_open_experiment <- function(path) {
   path <- normalizePath(path, mustWork = TRUE)
-  native <- .nirs4all_call("experiment-open", list(input = path))
+  native <- .nirs4all_call("open_experiment", list(input = path))
   model <- file.path(path, "model.n4a")
   structure(c(unclass(native), list(path = path, model = if (file.exists(model)) model)),
             class = "nirs4all_experiment", native_json = attr(native, "native_json"))
@@ -235,29 +235,29 @@ NULL
 #' @rdname nirs4all_runtimes
 #' @export
 nirs4all_resolve_python_runtime <- function(requirements, python, uv, wheelhouse)
-  .nirs4all_call("runtime-resolve-python", list(python = python, uv = uv, wheelhouse = wheelhouse), requirements)
+  .nirs4all_call("resolve_python_runtime", list(python = python, uv = uv, wheelhouse = wheelhouse), requirements)
 
 #' @rdname nirs4all_runtimes
 #' @export
-nirs4all_resolve_r_runtime <- function(requirements, bundle) .nirs4all_call("runtime-resolve-r", list(bundle = bundle), requirements)
+nirs4all_resolve_r_runtime <- function(requirements, bundle) .nirs4all_call("resolve_r_runtime", list(bundle = bundle), requirements)
 
 #' @rdname nirs4all_runtimes
 #' @export
 nirs4all_prepare_python_runtime <- function(lock, destination, python, uv, wheelhouse, restore_inventory_sha256 = NULL)
-  .nirs4all_call("runtime-prepare-python", list(destination = destination, python = python, uv = uv, wheelhouse = wheelhouse,
+  .nirs4all_call("prepare_python_runtime", list(destination = destination, python = python, uv = uv, wheelhouse = wheelhouse,
                                                 restore_inventory_sha256 = restore_inventory_sha256), lock)
 
 #' @rdname nirs4all_runtimes
 #' @export
 nirs4all_prepare_r_runtime <- function(lock, destination, bundle, restore_inventory_sha256 = NULL)
-  .nirs4all_call("runtime-prepare-r", list(destination = destination, bundle = bundle, restore_inventory_sha256 = restore_inventory_sha256), lock)
+  .nirs4all_call("prepare_r_runtime", list(destination = destination, bundle = bundle, restore_inventory_sha256 = restore_inventory_sha256), lock)
 
 #' @rdname nirs4all_runtimes
 #' @export
 nirs4all_restore_runtimes <- function(workspace, request, destination)
-  .nirs4all_call("runtime-restore", list(workspace = workspace, destination = destination), request)
+  .nirs4all_call("restore_runtimes", list(workspace = workspace, destination = destination), request)
 
 #' @rdname nirs4all_runtimes
 #' @export
 nirs4all_bind_training_runtimes <- function(training_request, request)
-  .nirs4all_call("runtime-bind-training", list(training_request = training_request), request)
+  .nirs4all_call("bind_training_runtimes", list(training_request = training_request), request)

@@ -75,7 +75,7 @@ nirs4all_dataset <- function(X, y = NULL, sample_ids = NULL, metadata = NULL, gr
 .nirs4all_read_dataset <- function(rows, matrices, operands, files = NULL, target = NULL, editable = FALSE) {
   text <- tempfile(fileext = ".json")
   on.exit(unlink(text))
-  read <- .nirs4all_warn(.nirs4all_call("dataset-read", list(record = text), .nirs4all_object(input = files, target = target, rows = rows,
+  read <- .nirs4all_warn(.nirs4all_call("dataset", list(record = text), .nirs4all_object(input = files, target = target, rows = rows,
     matrices = if (length(matrices)) .nirs4all_list(vapply(matrices, .nirs4all_values, "")), operands = operands, editable = .nirs4all_json(editable))))
   if (length(read$order)) matrices <- lapply(matrices, function(X) X[unlist(read$order) + 1L, , drop = FALSE])
   beside <- lapply(read[intersect(c("folds", "operands", "aggregate", "repetition", "row_numbers"), names(read))],
@@ -112,7 +112,7 @@ print.nirs4all_dataset <- function(x, ...) {
 .nirs4all_as_dataset <- function(value) {
   if (inherits(value, "nirs4all_dataset")) {
     if (!is.null(value$record)) return(value)
-    return(.nirs4all_read_dataset(.nirs4all_dataset_ask(value, "declared"), attr(value, "matrices"), attr(value, "inputs")))
+    return(.nirs4all_read_dataset(.nirs4all_dataset_ask(value, "dataset_declared"), attr(value, "matrices"), attr(value, "inputs")))
   }
   if (is.list(value) && !is.data.frame(value) && "X" %in% names(value)) return(do.call(nirs4all_dataset, value))
   nirs4all_dataset(value)
@@ -202,7 +202,7 @@ print.nirs4all_dataset <- function(x, ...) {
 
 # The host keeps the matrices. IO selects row positions and edits the declarations.
 .nirs4all_dataset_ask <- function(data, ask, ...) {
-  .nirs4all_call("dataset-view", record = list(view = attr(data, "view"), ask = ask, options = list(...)))$answer
+  .nirs4all_call(ask, record = list(view = attr(data, "view"), options = list(...)))$answer
 }
 
 .nirs4all_matrices <- function(data) {
@@ -218,7 +218,7 @@ print.nirs4all_dataset <- function(x, ...) {
     more <- .nirs4all_sources(X, NULL, NULL)$matrices
     options$shapes <- lapply(more, dim)
   }
-  made <- .nirs4all_call("dataset-view", record = list(view = attr(data, "view"), change = change, options = options))
+  made <- .nirs4all_call(change, record = list(view = attr(data, "view"), options = options))
   for (message in c(made$warning, made$earlier)) warning(message, call. = FALSE)
   if (!is.null(X)) matrices <- Map(rbind, matrices, more)
   structure(list(), class = "nirs4all_dataset", view = made$view, matrices = matrices, inputs = attr(data, "inputs"))
@@ -229,10 +229,11 @@ print.nirs4all_dataset <- function(x, ...) {
 #' Read or change the rows of a dataset
 #'
 #' Positions start at one. Select by partition, sample id, tag or metadata column.
-#' Conditions in `...` must all hold. Use a vector for alternatives, or a comparison
+#' Conditions in `selector` must all hold. Use a vector for alternatives, or a comparison
 #' such as `">=2"` or `"1..3"` for numbers. Copies follow their originals.
 #' @param data A [nirs4all_dataset()].
-#' @param ... Named conditions, or settings for `nirs4all_declare` such as
+#' @param selector Named list of conditions.
+#' @param settings Named list of settings for `nirs4all_declare` such as
 #'   `repetition`, `aggregate`, `groups`, `independent_unit_ids`, `identity`, `task_type`,
 #'   `signal_type` or `header_unit`.
 #' @param include_augmented Include copies of the selected rows.
@@ -240,7 +241,7 @@ print.nirs4all_dataset <- function(x, ...) {
 #' @param values Values of the column, tag or targets.
 #' @param sample_ids Sample ids of the marked or added rows. For `nirs4all_x_rows`, the ids to read in the given order, including any copies.
 #' @param X Spectra to append, one matrix or a list of matrices.
-#' @param partition Partition of each added row or one for all.
+#' @param indexes Named list with partition and sample ids in `sample`.
 #' @param augmentation Name of the copies.
 #' @param count Number of copies per selected row.
 #' @param metadata Named columns, as for [nirs4all_dataset()].
@@ -254,27 +255,27 @@ print.nirs4all_dataset <- function(x, ...) {
 #' @examples
 #' \dontrun{
 #' d <- nirs4all_dataset(matrix(1:12, 4), metadata = list(site = c("A","A","B","B")))
-#' d <- nirs4all_declare(d, repetition = "site")
-#' nirs4all_rows(d, partition = "train", site = "A")
+#' d <- nirs4all_declare(d, list(repetition = "site"))
+#' nirs4all_rows(d, list(partition = "train", site = "A"))
 #' }
 #' @export
-nirs4all_rows <- function(data, ..., include_augmented = TRUE) {
-  table <- .nirs4all_table(.nirs4all_dataset_ask(data, "rows", selector = list(...), include_augmented = include_augmented))
+nirs4all_rows <- function(data, selector = list(), include_augmented = TRUE) {
+  table <- .nirs4all_table(.nirs4all_dataset_ask(data, "rows", selector = selector, include_augmented = include_augmented))
   table$position <- as.integer(table$position) + 1L
   table
 }
 
 #' @rdname nirs4all_rows
 #' @export
-nirs4all_x <- function(data, ..., include_augmented = TRUE) {
-  rows <- nirs4all_rows(data, ..., include_augmented = include_augmented)$position
+nirs4all_x <- function(data, selector = list(), include_augmented = TRUE) {
+  rows <- nirs4all_rows(data, selector, include_augmented = include_augmented)$position
   .nirs4all_spectra(data, rows)
 }
 
 #' @rdname nirs4all_rows
 #' @export
 nirs4all_x_rows <- function(data, sample_ids) {
-  rows <- .nirs4all_dataset_ask(data, "places", sample = as.list(sample_ids))
+  rows <- .nirs4all_dataset_ask(data, "dataset_places", sample = as.list(sample_ids))
   .nirs4all_spectra(data, as.integer(unlist(rows)) + 1L)
 }
 
@@ -285,27 +286,27 @@ nirs4all_x_rows <- function(data, sample_ids) {
 
 #' @rdname nirs4all_rows
 #' @export
-nirs4all_y <- function(data, ..., include_augmented = TRUE) {
-  rows <- .nirs4all_dataset_ask(data, "y", selector = list(...), include_augmented = include_augmented)
-  if (!length(rows)) return(matrix(numeric(), 0, .nirs4all_dataset_ask(data, "summary")$num_targets))
+nirs4all_y <- function(data, selector = list(), include_augmented = TRUE) {
+  rows <- .nirs4all_dataset_ask(data, "y", selector = selector, include_augmented = include_augmented)
+  if (!length(rows)) return(matrix(numeric(), 0, .nirs4all_dataset_ask(data, "dataset_summary")$num_targets))
   do.call(rbind, lapply(rows, .nirs4all_cells, what = "y"))
 }
 
 #' @rdname nirs4all_rows
 #' @export
-nirs4all_metadata <- function(data, ..., include_augmented = TRUE) {
-  .nirs4all_table(.nirs4all_dataset_ask(data, "metadata", selector = list(...), include_augmented = include_augmented))
+nirs4all_metadata <- function(data, selector = list(), include_augmented = TRUE) {
+  .nirs4all_table(.nirs4all_dataset_ask(data, "metadata", selector = selector, include_augmented = include_augmented))
 }
 
 #' @rdname nirs4all_rows
 #' @export
-nirs4all_metadata_numeric <- function(data, column, ..., method = "label", include_augmented = TRUE) {
-  .nirs4all_dataset_ask(data, "metadata_numeric", column = column, method = method, selector = list(...), include_augmented = include_augmented)
+nirs4all_metadata_numeric <- function(data, column, selector = list(), method = "label", include_augmented = TRUE) {
+  .nirs4all_dataset_ask(data, "metadata_numeric", column = column, method = method, selector = selector, include_augmented = include_augmented)
 }
 
 #' @rdname nirs4all_rows
 #' @export
-nirs4all_dataset_summary <- function(data) .nirs4all_dataset_ask(data, "summary")
+nirs4all_dataset_summary <- function(data) .nirs4all_dataset_ask(data, "dataset_summary")
 
 #' @rdname nirs4all_rows
 #' @export
@@ -313,7 +314,7 @@ nirs4all_bands <- function(data, unit = NULL, src = 1L) unlist(.nirs4all_dataset
 
 #' @rdname nirs4all_rows
 #' @export
-nirs4all_get_tag <- function(data, name, ...) .nirs4all_cells(.nirs4all_dataset_ask(data, "get_tag", name = name, selector = list(...)), name)
+nirs4all_get_tag <- function(data, name, selector = list()) .nirs4all_cells(.nirs4all_dataset_ask(data, "get_tag", name = name, selector = selector), name)
 
 #' @rdname nirs4all_rows
 #' @export
@@ -327,7 +328,10 @@ nirs4all_set_folds <- function(data, folds) .nirs4all_edit(data, "set_folds", li
 
 #' @rdname nirs4all_rows
 #' @export
-nirs4all_declare <- function(data, ..., src = 1L) .nirs4all_edit(data, "declare", list(..., src = src - 1L))
+nirs4all_declare <- function(data, settings) {
+  if (!is.null(settings$src)) settings$src <- settings$src - 1L
+  .nirs4all_edit(data, "declare", settings)
+}
 
 #' @rdname nirs4all_rows
 #' @export
@@ -341,9 +345,9 @@ nirs4all_add_metadata_column <- function(data, column, values) {
 
 #' @rdname nirs4all_rows
 #' @export
-nirs4all_update_metadata <- function(data, column, values, ..., include_augmented = TRUE) {
+nirs4all_update_metadata <- function(data, column, values, selector = list(), include_augmented = TRUE) {
   .nirs4all_edit(data, "update_metadata", list(column = column, values = as.list(.nirs4all_cells(values, column)),
-                                             selector = list(...), include_augmented = include_augmented))
+                                             selector = selector, include_augmented = include_augmented))
 }
 
 #' @rdname nirs4all_rows
@@ -352,21 +356,23 @@ nirs4all_add_targets <- function(data, values) .nirs4all_edit(data, "add_targets
 
 #' @rdname nirs4all_rows
 #' @export
-nirs4all_add_samples <- function(data, X, partition = "train", sample_ids = NULL) {
+nirs4all_add_samples <- function(data, X, indexes = list()) {
+  sample_ids <- indexes$sample
+  partition <- if (is.null(indexes$partition)) "train" else indexes$partition
   .nirs4all_edit(data, "add_samples", list(partition = partition, sample = if (!is.null(sample_ids)) as.list(as.character(sample_ids))), X)
 }
 
 #' @rdname nirs4all_rows
 #' @export
-nirs4all_augment_samples <- function(data, X, augmentation, ..., count = 1L) {
-  .nirs4all_edit(data, "augment_samples", list(augmentation = augmentation, count = count, selector = list(...)), X)
+nirs4all_augment_samples <- function(data, X, augmentation, selector = list(), count = 1L) {
+  .nirs4all_edit(data, "augment_samples", list(augmentation = augmentation, count = count, selector = selector), X)
 }
 
 #' @rdname nirs4all_rows
 #' @param redetect Ask Methods even if the source has a declared signal.
 #' @export
 nirs4all_signal_type <- function(data, src = 1L, redetect = FALSE) {
-  info <- .nirs4all_dataset_ask(data, "signal", src = src - 1L, redetect = redetect)
+  info <- .nirs4all_dataset_ask(data, "dataset_signal_info", src = src - 1L, redetect = redetect)
   if (!info$detect) return(info$signal)
   path <- tempfile()
   on.exit(unlink(path))

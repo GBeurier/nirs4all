@@ -74,7 +74,7 @@
     records <- c(records, .nirs4all_dataset_text(calibration$data))
     parts <- list(partition, calibration$partition)
   }
-  rows <- .nirs4all_call("robustness-datasets", list(methods_library = .nirs4all_library()),
+  rows <- .nirs4all_call("change_spectra", list(methods_library = .nirs4all_library()),
     .nirs4all_object(datasets = .nirs4all_list(records), partitions = .nirs4all_json(parts),
                      scenario = .nirs4all_maybe(scenario), sources = .nirs4all_maybe(sources, function(x) .nirs4all_json(as.list(x)))))
   made <- lapply(rows$datasets, function(batch) .nirs4all_points(model, batch))
@@ -117,16 +117,16 @@
 #' }
 #' @export
 nirs4all_calibrate <- function(model, data, coverages = 0.9, unit = NULL, group_by = NULL, multi_target_policy = "marginal",
-                               small_sample_policy = "error", training_unit_ids = NULL, partition = NULL, archive = NULL, training_ids = NULL) {
+                               small_sample_policy = "error", training_ids = NULL, training_unit_ids = NULL, partition = NULL, archive = NULL) {
   data <- .nirs4all_as_dataset(data)
   options <- .nirs4all_json(.nirs4all_calibration_options(
     coverages, multi_target_policy, small_sample_policy, unit, group_by, training_unit_ids, training_ids))
   if (is.null(archive) && .nirs4all_foreign(model)) {
     points <- .nirs4all_case(model, data, partition)$points
-    return(.nirs4all_warn(.nirs4all_call("conformal-pipeline", .nirs4all_ask("audit"),
+    return(.nirs4all_warn(.nirs4all_call("calibrate", .nirs4all_ask("audit"),
       .nirs4all_object(options = options, dataset = data$record, repetition = data$repetition, points = .nirs4all_json(points)))))
   }
-  .nirs4all_on_dataset("conformal-pipeline", if (is.null(archive)) .nirs4all_as_model(model) else model, data, partition,
+  .nirs4all_on_dataset("calibrate", if (is.null(archive)) .nirs4all_as_model(model) else model, data, partition,
     list(options = options, repetition = data$repetition), archive)
 }
 
@@ -180,7 +180,7 @@ nirs4all_calibrate_predictions <- function(y_true, y_pred, sample_ids, coverages
   options <- .nirs4all_calibration_options(coverages, multi_target_policy, small_sample_policy, unit, group_by, training_unit_ids, training_ids)
   options$classes <- if (is.numeric(classes)) as.list(classes) else as.list(as.character(classes))
   rows <- .nirs4all_conformal_rows(y_pred, sample_ids, y_true, classes, unit_ids, groups, origin_ids, augmented)
-  .nirs4all_warn(.nirs4all_call("conformal-predictions",
+  .nirs4all_warn(.nirs4all_call("calibrate_predictions",
     list(archive = if (!is.null(model)) normalizePath(model, mustWork = TRUE), destination = .nirs4all_full_path(archive)),
     list(rows = rows, options = options)))
 }
@@ -200,7 +200,7 @@ nirs4all_apply_calibration <- function(calibration, y_pred, sample_ids, y_true =
   if (stored && !is.numeric(y_true)) classes <- y_true
   rows <- .nirs4all_conformal_rows(y_pred, sample_ids, y_true, classes, unit_ids, groups, origin_ids)
   rows$row_identity <- row_identity
-  .nirs4all_call("conformal-predictions", list(archive = if (stored) normalizePath(calibration, mustWork = TRUE)),
+  .nirs4all_call("apply_calibration", list(archive = if (stored) normalizePath(calibration, mustWork = TRUE)),
     .nirs4all_object(rows = .nirs4all_json(rows), given_ids = .nirs4all_maybe(.nirs4all_names(given_ids)),
                      calibration = if (!stored) .nirs4all_untouched(calibration)))
 }
@@ -283,11 +283,11 @@ nirs4all_robustness <- function(model, data, scenarios = list(), mode = "clean_f
     reference <- .nirs4all_case(model, data, partition, calibration = calibration)
     cases <- lapply(scenarios, function(change) .nirs4all_case(model, data, partition, change, sources,
       if (mode == "matched_recalibration") calibration))
-    return(.nirs4all_warn(.nirs4all_call("robustness-predictions", list(methods_library = .nirs4all_library()), do.call(.nirs4all_object, c(
+    return(.nirs4all_warn(.nirs4all_call("robustness_report", list(methods_library = .nirs4all_library()), do.call(.nirs4all_object, c(
       list(dataset = data$record, mode = .nirs4all_quote(mode), reference = .nirs4all_json(reference), scenarios = .nirs4all_json(unname(cases))),
       .nirs4all_audit_members(calibration, slice_by, training_ids))))))
   }
-  .nirs4all_on_dataset("robustness-pipeline", model, data, partition, c(
+  .nirs4all_on_dataset("robustness", model, data, partition, c(
     list(mode = .nirs4all_quote(mode), scenarios = .nirs4all_json(unname(scenarios)), sources = .nirs4all_maybe(sources, function(names) .nirs4all_json(as.list(names))),
          operands = .nirs4all_maybe(operands), training = .nirs4all_maybe(training, .nirs4all_dataset_text)),
     .nirs4all_audit_members(calibration, slice_by, training_ids)))
@@ -296,7 +296,7 @@ nirs4all_robustness <- function(model, data, scenarios = list(), mode = "clean_f
 #' @rdname nirs4all_robustness
 #' @export
 nirs4all_robustness_rows <- function(report) {
-  rows <- .nirs4all_call("robustness-report", list(format = "json"), .nirs4all_untouched(report))$rows
+  rows <- .nirs4all_call("robustness_rows", list(format = "json"), .nirs4all_untouched(report))$rows
   columns <- unique(unlist(lapply(rows, names)))
   as.data.frame(stats::setNames(lapply(columns, function(column) unlist(lapply(rows, function(row)
     if (is.null(row[[column]])) NA else if (is.list(row[[column]])) .nirs4all_json(row[[column]]) else row[[column]]))), columns))
@@ -324,7 +324,7 @@ nirs4all_robustness_report <- function(data, reference, scenarios, mode = "clean
     part
   }
   case <- function(case) Filter(Negate(is.null), list(scenario = case$scenario, points = points(case$points), calibration = points(case$calibration)))
-  .nirs4all_warn(.nirs4all_call("robustness-predictions", list(methods_library = .nirs4all_library()), do.call(.nirs4all_object, c(
+  .nirs4all_warn(.nirs4all_call("robustness_report", list(methods_library = .nirs4all_library()), do.call(.nirs4all_object, c(
     list(dataset = .nirs4all_dataset_text(data), partition = .nirs4all_maybe(partition, .nirs4all_quote), mode = .nirs4all_quote(mode),
          reference = .nirs4all_json(case(reference)), scenarios = .nirs4all_json(lapply(scenarios, case))),
     .nirs4all_audit_members(calibration, slice_by, training_ids)))))
@@ -333,6 +333,6 @@ nirs4all_robustness_report <- function(data, reference, scenarios, mode = "clean
 #' @rdname nirs4all_robustness_report
 #' @export
 nirs4all_change_spectra <- function(datasets, scenario, sources = NULL)
-  .nirs4all_call("robustness-datasets", list(methods_library = .nirs4all_library()), .nirs4all_object(
+  .nirs4all_call("change_spectra", list(methods_library = .nirs4all_library()), .nirs4all_object(
     datasets = .nirs4all_list(vapply(datasets, .nirs4all_dataset_text, "")), scenario = .nirs4all_json(scenario),
     sources = .nirs4all_maybe(sources, function(names) .nirs4all_json(as.list(names)))))$datasets

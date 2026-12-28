@@ -58,9 +58,9 @@ nirs4all_apply_calibration(
 
 \item{calibration}{What a function of this page or \code{\link[=nirs4all_calibrate]{nirs4all_calibrate()}} returned, or the \code{.n4a} file that holds it.}
 
-\item{given_ids}{Names supplied after the prediction.}
-
 \item{row_identity}{The \code{row_identity} of the result of \code{\link[=nirs4all_predict]{nirs4all_predict()}}. It tells rows without names from the calibration rows.}
+
+\item{given_ids}{Names supplied after the prediction.}
 }
 \value{
 The calibration, or its intervals or sets of classes for each row in \code{results}.

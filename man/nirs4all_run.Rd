@@ -66,9 +66,9 @@ the place of folds, and \code{calibration_data} those that calibrate their inter
 \item{progress}{A function that receives each finished task as a list: its step in \code{node_id}, \code{phase}, \code{variant_id}, \code{fold_id},
 and \code{folds_done} of \code{folds_total}. An error of this function stops the run.}
 
-\item{prediction_names}{Names of the unscored outputs of one fixed model, for each dataset.}
-
 \item{source_id}{The name of the one source to read. By default a recipe reads every source.}
+
+\item{prediction_names}{Names of the unscored outputs of one fixed model, for each dataset.}
 }
 \value{
 The result: \code{\link[=nirs4all_results]{nirs4all_results()}} reads its scores, \code{\link[=nirs4all_predict]{nirs4all_predict()}} predicts with its model and

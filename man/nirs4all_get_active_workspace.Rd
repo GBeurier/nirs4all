@@ -7,7 +7,7 @@
 \usage{
 nirs4all_get_active_workspace()
 
-nirs4all_set_active_workspace(path)
+nirs4all_set_active_workspace(path = NULL)
 }
 \arguments{
 \item{path}{A folder, or \code{NULL} for none. The environment variable \code{NIRS4ALL_WORKSPACE} has the same effect.}

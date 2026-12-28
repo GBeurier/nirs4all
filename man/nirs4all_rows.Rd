@@ -22,20 +22,20 @@
 \alias{nirs4all_signal_type}
 \title{Read or change the rows of a dataset}
 \usage{
-nirs4all_rows(data, ..., include_augmented = TRUE)
+nirs4all_rows(data, selector = list(), include_augmented = TRUE)
 
-nirs4all_x(data, ..., include_augmented = TRUE)
+nirs4all_x(data, selector = list(), include_augmented = TRUE)
 
 nirs4all_x_rows(data, sample_ids)
 
-nirs4all_y(data, ..., include_augmented = TRUE)
+nirs4all_y(data, selector = list(), include_augmented = TRUE)
 
-nirs4all_metadata(data, ..., include_augmented = TRUE)
+nirs4all_metadata(data, selector = list(), include_augmented = TRUE)
 
 nirs4all_metadata_numeric(
   data,
   column,
-  ...,
+  selector = list(),
   method = "label",
   include_augmented = TRUE
 )
@@ -44,34 +44,38 @@ nirs4all_dataset_summary(data)
 
 nirs4all_bands(data, unit = NULL, src = 1L)
 
-nirs4all_get_tag(data, name, ...)
+nirs4all_get_tag(data, name, selector = list())
 
 nirs4all_set_tag(data, name, sample_ids, values)
 
 nirs4all_set_folds(data, folds)
 
-nirs4all_declare(data, ..., src = 1L)
+nirs4all_declare(data, settings)
 
 nirs4all_add_metadata(data, metadata)
 
 nirs4all_add_metadata_column(data, column, values)
 
-nirs4all_update_metadata(data, column, values, ..., include_augmented = TRUE)
+nirs4all_update_metadata(
+  data,
+  column,
+  values,
+  selector = list(),
+  include_augmented = TRUE
+)
 
 nirs4all_add_targets(data, values)
 
-nirs4all_add_samples(data, X, partition = "train", sample_ids = NULL)
+nirs4all_add_samples(data, X, indexes = list())
 
-nirs4all_augment_samples(data, X, augmentation, ..., count = 1L)
+nirs4all_augment_samples(data, X, augmentation, selector = list(), count = 1L)
 
 nirs4all_signal_type(data, src = 1L, redetect = FALSE)
 }
 \arguments{
 \item{data}{A \code{\link[=nirs4all_dataset]{nirs4all_dataset()}}.}
 
-\item{...}{Named conditions, or settings for \code{nirs4all_declare} such as
-\code{repetition}, \code{aggregate}, \code{groups}, \code{independent_unit_ids}, \code{identity}, \code{task_type},
-\code{signal_type} or \code{header_unit}.}
+\item{selector}{Named list of conditions.}
 
 \item{include_augmented}{Include copies of the selected rows.}
 
@@ -89,11 +93,15 @@ nirs4all_signal_type(data, src = 1L, redetect = FALSE)
 
 \item{folds}{Folds as for \code{\link[=nirs4all_dataset]{nirs4all_dataset()}}.}
 
+\item{settings}{Named list of settings for \code{nirs4all_declare} such as
+\code{repetition}, \code{aggregate}, \code{groups}, \code{independent_unit_ids}, \code{identity}, \code{task_type},
+\code{signal_type} or \code{header_unit}.}
+
 \item{metadata}{Named columns, as for \code{\link[=nirs4all_dataset]{nirs4all_dataset()}}.}
 
 \item{X}{Spectra to append, one matrix or a list of matrices.}
 
-\item{partition}{Partition of each added row or one for all.}
+\item{indexes}{Named list with partition and sample ids in \code{sample}.}
 
 \item{augmentation}{Name of the copies.}
 
@@ -108,13 +116,13 @@ a new dataset to pass to \code{\link[=nirs4all_run]{nirs4all_run()}}.
 }
 \description{
 Positions start at one. Select by partition, sample id, tag or metadata column.
-Conditions in \code{...} must all hold. Use a vector for alternatives, or a comparison
+Conditions in \code{selector} must all hold. Use a vector for alternatives, or a comparison
 such as \code{">=2"} or \code{"1..3"} for numbers. Copies follow their originals.
 }
 \examples{
 \dontrun{
 d <- nirs4all_dataset(matrix(1:12, 4), metadata = list(site = c("A","A","B","B")))
-d <- nirs4all_declare(d, repetition = "site")
-nirs4all_rows(d, partition = "train", site = "A")
+d <- nirs4all_declare(d, list(repetition = "site"))
+nirs4all_rows(d, list(partition = "train", site = "A"))
 }
 }

@@ -4,7 +4,14 @@
 \alias{nirs4all_chart}
 \title{Draw a chart}
 \usage{
-nirs4all_chart(name, result = NULL, dataset = NULL, file = NULL, ..., renderer = NULL)
+nirs4all_chart(
+  name,
+  result = NULL,
+  dataset = NULL,
+  file = NULL,
+  ...,
+  renderer = NULL
+)
 }
 \arguments{
 \item{name}{The chart: \code{observed_predicted}, \code{residuals}, \code{top_models}, \code{confusion_matrix}, \code{score_heatmap}, \code{score_distribution}, \code{candlestick},
