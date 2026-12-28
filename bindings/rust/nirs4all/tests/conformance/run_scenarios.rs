@@ -201,7 +201,30 @@ impl Scenario<'_> {
     /// A recipe of the user or a single Methods model on a list of folds.
     fn host(&self) -> Result<Observed> {
         let recipe = &self.plan["recipe"];
-        let mut request = arrays(&self.input("data")?)?;
+        let data = self.input("data")?;
+        let mut request = if let Some(view) = recipe.get("dataset_view") {
+            use nirs4all::io::core::{
+                dataset_item::{dataset_item, declared_rows},
+                dataset_view::DatasetView,
+            };
+            let rows = json!({"sample_ids":data["sample_ids"],"targets":[data["y"]]});
+            let mut read = declared_rows(
+                rows.as_object().unwrap().clone(),
+                serde_json::from_value(json!([data["x"]])).unwrap(),
+            )?;
+            let (mut table, _) = DatasetView::new(read.rows)?;
+            table.change("add_metadata", json!({"columns":data["metadata"]}))?;
+            table.change("declare", json!({"repetition":view["column"]}))?;
+            let key = view["column"].as_str().unwrap();
+            let selected = table.ask("rows", &json!({"selector":{(key):view["value"]}}))?;
+            if selected["sample"] != view["samples"] {
+                return Err("Different sample ids".into());
+            }
+            read.rows = table.declared().clone();
+            dataset_item(read)?.item
+        } else {
+            arrays(&data)?
+        };
         let folds = self.input("folds")?["folds"].take();
         let steps = match recipe["method_id"].as_str() {
             Some(id) => {

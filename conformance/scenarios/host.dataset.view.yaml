@@ -1,0 +1,23 @@
+schema: nirs4all.test-scenario.v0
+id: host.dataset.view
+title: "Add the leaf column, select oak scans and declare repeated scans before fitting"
+families: [T01, T05]
+origin:
+  kind: definition
+  ref: "The rows of dataset.aggregate_files; tools/derive_dataset_scenarios.py"
+route: host
+data: data/leaves.arrays.json
+folds: data/leaves.folds.json
+query: data/leaves.query.json
+operations: [fit, export, predict]
+recipe:
+  dataset_view: {column: leaf, value: oak, samples: [scan-03, scan-06, scan-01]}
+  pipeline:
+    - {split: kfold, n_splits: 3}
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 0.5, scale_x: false}}}
+# Folds that cut the leaves give another score: `other_scores` of the anchor.
+expect:
+  outcome: run
+  anchor: anchors/host.dataset.aggregate_arrays.json
+  host_run: {atol: 1.0e-10}
+  cross_host: {numeric_atol: 1.0e-10}

@@ -3,7 +3,10 @@
 import { executionProfilesData } from './capability-profiles.js';
 
 export { useWasm } from './core.js';
-export { dataset } from './dataset.js';
+export {
+  dataset, rows, datasetSummary, signalType, bands, x, xRows, y, metadata, metadataNumeric, getTag, setTag, setFolds,
+  declare, addMetadata, addMetadataColumn, updateMetadata, addTargets, addSamples, augmentSamples,
+} from './dataset.js';
 export { operator, expandRecipe, generateVariants, getKeywordRegistry, pipelineColumns } from './recipe.js';
 export {
   session, run, runMultimodal, predict, transform, retrain, results, model, explain, exportModel as export, loadModel, loadSession,

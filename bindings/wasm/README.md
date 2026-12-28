@@ -56,6 +56,31 @@ functions stops the run too.
 `run` keeps its results in a workspace, the folder that `await getActiveWorkspace()` names. `saveArtifacts: false`
 keeps them in memory only.
 
+## Select and edit rows
+
+```js
+import { dataset, rows, x, addMetadataColumn, declare } from 'nirs4all';
+
+let data = await dataset([[1, 3], [2, 4], [3, 5], [4, 6]], [1.2, 1.2, 3.2, 3.2], { metadata: { site: ['A', 'A', 'B', 'B'] } });
+data = await addMetadataColumn(data, 'plant', ['p', 'p', 'q', 'q']);
+data = await declare(data, { repetition: 'plant' });
+const which = { partition: 'train', plant: 'q' };
+console.log((await rows(data, which)).position);  // [2, 3]
+console.log(await x(data, which));                // [[3, 5], [4, 6]]
+```
+
+All conditions must hold. Use a list for alternatives or `'1..3'` for a closed numeric range.
+`rows` returns columns named `position`, `sample`, `partition`, `origin` and `augmentation`.
+Positions start at zero. Pass `false` as the third argument to omit copies. The same selection
+works with `x`, `y` and `metadata`. Use `xRows(data, ['s3', 's1'])` to take spectra in the order of the ids.
+Use `metadataNumeric` for label or one-hot encoding,
+`getTag` for marks, and `bands`, `signalType` and `datasetSummary` to inspect a dataset.
+
+Each edit returns a dataset you can pass to `run` or `predict`. Append rows with `addSamples`,
+`addTargets` and `addMetadata`, mark copies with `augmentSamples`, or use `updateMetadata`,
+`setTag` and `setFolds`. With `declare` you can set `repetition`, `aggregate`, `groups`,
+`independentUnitIds`, `identity`, `taskType`, `signalType` and `headerUnit`.
+
 ## Compare variants and search parameters
 
 ```js

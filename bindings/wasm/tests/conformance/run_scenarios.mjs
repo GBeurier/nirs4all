@@ -103,7 +103,14 @@ const block = ({ sample_ids, y_pred }) => ({ sample_ids, values: y_pred });
  * several retrains in a row; or one model on declared folds. */
 async function userRun(plan, recipe, work) {
   const { folds } = json(plan.folds), steps = recipe.method_id ? [{ model: { class: `n4m:${recipe.method_id}`, params: recipe.params } }] : recipe.pipeline;
-  const data = { ...rowsOf(plan.data), folds: steps.some((step) => step?.split) ? undefined : folds };
+  let data = { ...rowsOf(plan.data), folds: steps.some((step) => step?.split) ? undefined : folds };
+  if (plan.recipe.dataset_view) {
+    const { column, value, samples } = plan.recipe.dataset_view;
+    const table = await n4a.dataset(data.X, data.y, { sampleIds: data.sampleIds });
+    data = await n4a.declare(await n4a.addMetadata(table, data.metadata), { repetition: column });
+    const selected = await n4a.rows(data, { [column]: value });
+    if (JSON.stringify(selected.sample) !== JSON.stringify(samples)) throw new Error('Different sample ids');
+  }
   const made = await n4a.run(steps, data, { ...host === 'node' && { saveArtifacts: false }, ...camel(recipe.run ?? {}) });
   const { cv } = await n4a.results(made, 'best');
   const found = await n4a.results(made, 'query', { filters: { partition: 'val', variant_id: cv.variant_id, model_name: cv.model_name } });

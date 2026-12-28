@@ -483,3 +483,28 @@ export { writeOnnxLinear, inspectOnnxLinear, predictOnnxLinear } from './onnx-li
 export type { OnnxLinearAxes, OnnxLinearInput, OnnxLinearInspection, OnnxLinearOrt, OnnxLinearPrediction } from './onnx-linear.js';
 export type { N4aInspectionDocument, N4aInspectionPort, N4aInspectionArtifact, N4aOwnerPreview } from './n4a-inspection.js';
 export type { N4aBytes, N4aChunkStream, N4aContainerView, N4aMemberBytes, N4aMemoryOptions, N4aOpenOptions, N4aPrediction, N4aProduction, N4aRuntimeOptions, N4aRandomAccessSource, N4aSink, N4aSource, N4aTrainOptions, N4aView, N4aWriteOptions, N4aWriteReceipt, N4aWriteResult, PredictN4aOptions, ProduceN4aOptions } from './n4a.js';
+
+/** Partition, sample ids, tags and metadata conditions. */
+export type Selector = Record<string, unknown>;
+export interface DatasetRows {
+  position: number[]; sample: Names; partition: string[]; origin: Names; augmentation: (string | null)[];
+}
+export function rows(data: Dataset, selector?: Selector, includeAugmented?: boolean): Promise<DatasetRows>;
+export function datasetSummary(data: Dataset): Promise<Answer>;
+export function bands(data: Dataset, unit?: 'nm' | 'cm-1', src?: number): Promise<number[]>;
+export function x(data: Dataset, selector?: Selector, includeAugmented?: boolean): Promise<(number | null)[][]>;
+export function xRows(data: Dataset, sample: Names): Promise<(number | null)[][]>;
+export function y(data: Dataset, selector?: Selector, includeAugmented?: boolean): Promise<(number | string | null)[][]>;
+export function metadata(data: Dataset, selector?: Selector, includeAugmented?: boolean): Promise<Metadata>;
+export function metadataNumeric(data: Dataset, column: string, selector?: Selector, method?: 'label' | 'onehot', includeAugmented?: boolean): Promise<Answer>;
+export function getTag(data: Dataset, name: string, selector?: Selector): Promise<unknown[]>;
+export function setTag(data: Dataset, name: string, sample: Names, values: unknown): Promise<Dataset>;
+export function setFolds(data: Dataset, folds: Fold[]): Promise<Dataset>;
+export function declare(data: Dataset, settings: Record<string, unknown>): Promise<Dataset>;
+export function addMetadata(data: Dataset, table: Metadata): Promise<Dataset>;
+export function addMetadataColumn(data: Dataset, column: string, values: Metadata[string]): Promise<Dataset>;
+export function updateMetadata(data: Dataset, column: string, values: Metadata[string], selector?: Selector, includeAugmented?: boolean): Promise<Dataset>;
+export function addTargets(data: Dataset, values: Targets): Promise<Dataset>;
+export function addSamples(data: Dataset, X: Matrix | Record<string, Matrix>, options?: Pick<DatasetOptions, 'partition' | 'sampleIds'>): Promise<Dataset>;
+export function augmentSamples(data: Dataset, X: Matrix | Record<string, Matrix>, augmentation: string, selector?: Selector, count?: number | Numbers): Promise<Dataset>;
+export function signalType(data: Dataset, src?: number, redetect?: boolean): Promise<string>;

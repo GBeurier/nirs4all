@@ -26,19 +26,19 @@ export function library(needed = true) {
 
 const RUNS = new Set(['pipeline-run', 'pipeline-predict', 'pipeline-retrain', 'pipeline-transform', 'pipeline-explain', 'model-predict',
   'model-retrain', 'conformal-pipeline', 'robustness-pipeline', 'native-multimodal-run', 'native-multimodal-predict', 'native-multimodal-retrain']);
-const NUMERIC = new Set([...RUNS, 'pipeline-columns', 'robustness-datasets', 'robustness-predictions', 'chart', 'portable-pipeline-run', 'numerical-procedure-run', 'procedure-charts-run']);
+const NUMERIC = new Set([...RUNS, 'dataset-signal', 'pipeline-columns', 'robustness-datasets', 'robustness-predictions', 'chart', 'portable-pipeline-run', 'numerical-procedure-run', 'procedure-charts-run']);
 
 /** Ask Core. `request` is a JSON text, or the JSON texts of its members. `archive` is the path or the bytes of
  * a `.n4a` file, `makes` asks for the bytes of the file that the command writes, and `output` is a
  * path that takes the answer. `follow` has the functions that receive the finished tasks (`task`) and
  * the finished trials (`trials`) of a run. The result is `{ text, made }`. */
-export async function ask(command, request, { archive, makes, output, flags = {}, follow = {} } = {}) {
+export async function ask(command, request, { archive, matrix, makes, output, flags = {}, follow = {} } = {}) {
   const record = request !== null && typeof request === 'object' ? object(request) : request;
   const run = RUNS.has(command) ? `run:javascript:${command}:${globalThis.crypto.randomUUID()}` : undefined;
   if (onPage()) {
     if (typeof archive === 'string') throw new TypeError('A page reads a .n4a file from its bytes, a Uint8Array');
     const { pageCommand } = await import('./page.js');
-    return pageCommand(command, record ?? '', { archive, run, source: flags.source_id ?? flags.format, numeric: NUMERIC.has(command), settings: page ?? {}, follow });
+    return pageCommand(command, record ?? '', { archive: matrix ?? archive, run, source: flags.source_id ?? flags.format, numeric: NUMERIC.has(command), settings: page ?? {}, follow });
   }
   const [{ mkdtemp, writeFile, readFile, rm }, { tmpdir }, { join }] = await Promise.all([
     import('node:fs/promises'), import('node:os'), import('node:path')]);
@@ -47,6 +47,7 @@ export async function ask(command, request, { archive, makes, output, flags = {}
     const answer = output ?? join(folder, 'output'), given = { output: answer, run_id: run, ...flags };
     if (NUMERIC.has(command)) given.methods_library ??= library();
     if (record !== undefined) await writeFile(given.input = join(folder, 'input.json'), record);
+    if (matrix) await writeFile(given.matrix = join(folder, 'matrix'), matrix);
     if (typeof archive === 'string') given.archive = archive;
     else if (archive) await writeFile(given.archive = join(folder, 'model.n4a'), archive);
     if (makes) given.destination = join(folder, 'made.n4a');
