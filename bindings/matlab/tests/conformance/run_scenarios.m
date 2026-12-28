@@ -283,7 +283,8 @@ if strcmp(plan.route, 'dataset-records')
             end
         end
         try
-            table = nirs4all.dataset(X, y, args{:});
+            if isfield(entry, 'files'), table = nirs4all.dataset(plan.query);
+            else, table = nirs4all.dataset(X, y, args{:}); end
         catch err
             records = [records {key{1}, object('refusal', jsonencode(err.message))}];
             continue
@@ -297,7 +298,8 @@ if strcmp(plan.route, 'dataset-records')
         end
         records = [records {key{1}, nirs4all.internal.datasetText(table)}];
         if asks(plan, 'run')
-            rows = nirs4all.dataset(plan.recipe.train.x, plan.recipe.train.y);
+            if isfield(entry, 'files'), rows = nirs4all.dataset(plan.data);
+            else, rows = nirs4all.dataset(plan.recipe.train.x, plan.recipe.train.y); end
             quiet = {'save_artifacts',false,'save_charts',false};
             run = nirs4all.run(member(recipe,'pipeline'),rows,'test_data',table,quiet{:});
             tuning = plan.recipe.tuning; tuning.score_data = table;
@@ -307,7 +309,7 @@ if strcmp(plan.route, 'dataset-records')
             cal = nirs4all.calibrate(run,table,'coverages',.5);
             groups = fieldnames(cal.calibrators);
             report = nirs4all.robustness(run,table);
-            values = [best.final.test_score, search.run.searches.trials.score, cal.calibrators.(groups{1}).radii.value, report.reference.metrics.metrics.rmse];
+            values = [best.final.test_score, search.run.searches.trials.score, cal.calibrators(1).(groups{1}).radii(1).value, report.reference.metrics(1).metrics.rmse];
             scores = [scores {key{1},jsonencode(values)}];
         end
     end

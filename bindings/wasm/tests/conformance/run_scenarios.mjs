@@ -201,7 +201,7 @@ async function observe(plan, recipe, work) {
         targets = entry.targets ? { amount: Float64Array.from(targets.amount) } : Float64Array.from(y.flat());
       }
       let data;
-      try { data = await n4a.dataset(table, targets, options); }
+      try { data = entry.files ? await n4a.dataset(plan.query) : await n4a.dataset(table, targets, options); }
       catch (error) { fit[name] = { refusal: error.message }; continue; }
       if (entry.metadata) data = await n4a.add_metadata(data, entry.metadata);
       if (entry.declare) data = await n4a.declare(data, entry.declare);
@@ -211,7 +211,7 @@ async function observe(plan, recipe, work) {
       }
       fit[name] = exact(data.record);
       if (asks('run')) {
-        const rows = await n4a.dataset(train.x, train.y), quiet = { save_artifacts: false, save_charts: false };
+        const rows = entry.files ? await n4a.dataset(plan.data) : await n4a.dataset(train.x, train.y), quiet = { save_artifacts: false, save_charts: false };
         const run = await n4a.run(pipeline, rows, { ...quiet, test_data: data });
         const search = await n4a.run(pipeline.slice(1), rows, { ...quiet, tuning: { ...tuning, score_data: data } });
         const cal = await n4a.calibrate(run, data, { coverages: .5 });

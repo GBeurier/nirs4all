@@ -218,7 +218,14 @@ def recipes():
             if size == 2 and model == "pls_logistic":
                 common = dict(model=model, x=x[:, None].tolist(), classes=axis, truth=y.tolist(), expected=expected)
                 yield dict(common, name="text-measurement", kind="measured", targets=[measured.astype(str).tolist()])
-                yield dict(common, name="two-cuts", kind="cuts", targets=[(200 - measured).tolist(), measured.tolist()])
+                # The middle test row is above the second cut but below the first.
+                amounts = measured.copy()
+                amounts[10] = 12.1
+                truth = y.copy()
+                truth[10] = 1
+                final = classification(axis, truth[test].tolist(), decision[test].tolist(), proba[test].tolist())
+                yield dict(common, name="two-cuts", kind="cuts", targets=[(200 - amounts).tolist(), amounts.tolist()],
+                           truth=truth.tolist(), expected=dict(expected, final=final["expected"]))
                 known = test[1:]
                 final = classification(axis, y[known].tolist(), decision[known].tolist(), proba[known].tolist())
                 masked = y.tolist()

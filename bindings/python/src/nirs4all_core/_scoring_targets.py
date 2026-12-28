@@ -15,7 +15,7 @@ def _cells(values: Any) -> Any:
     return np.where(missing, None, cells).tolist()
 
 
-def scoring_targets(values: Any, cut_points: list[list[float]], validity_mask: Any = None, predicted: Any = None) -> dict[str, Any]:
+def scoring_targets(values: Any, cut_points: list[list[float]] | dict[str, list[float]], validity_mask: Any = None, predicted: Any = None) -> dict[str, Any]:
     """Cut measured `values` at the points of a training, `cut_points` of a prediction.
 
     False in `validity_mask` leaves a value out, as a missing or a masked value is. The answer has `values`, the class
@@ -24,6 +24,13 @@ def scoring_targets(values: Any, cut_points: list[list[float]], validity_mask: A
     """
     measured = np.ma.asarray(values, dtype=float)
     request = {"prediction": {"cut_points": cut_points}, "values": _cells(np.ma.masked_invalid(measured))}
+    if isinstance(cut_points, dict):
+        request["prediction"] = {"cut_points": list(cut_points.values()), "cut_targets": list(cut_points)}
+        if hasattr(values, "columns"):
+            from nirs4all_io import column_names
+
+            if names := column_names(values):
+                request["target_names"] = names
     if predicted is not None:
         request["prediction"]["outputs"] = [{"predictions": [{"values": _cells(predicted)}]}]
     if validity_mask is not None:

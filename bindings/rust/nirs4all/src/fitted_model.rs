@@ -8,7 +8,7 @@ use crate::n4a_native_package::NATIVE_PACKAGE_FEATURE;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::native_methods_replay::{matrix_request, read_methods_library_identity, replay_matrix};
 use crate::pipeline_workflow::class_names;
-use crate::pipeline_workflow::dsl_cut_target::CUT_POINTS;
+use crate::pipeline_workflow::dsl_cut_target::{CUT_POINTS, CUT_TARGETS};
 use crate::pipeline_workflow::dsl_sources::{
     names_of_new_rows, several_repetitions, sources_of_rows, with_unread,
 };
@@ -487,8 +487,13 @@ impl ModelPrediction {
         let fields = answer.as_object_mut().expect("an object");
         fields.extend(names);
         fields.insert("warnings".into(), replay["warnings"].take());
-        if let Some(points) = &self.cut_points {
-            fields.insert(CUT_POINTS.into(), points.clone());
+        for (key, value) in [
+            (CUT_POINTS, &self.cut_points),
+            (CUT_TARGETS, &self.cut_targets),
+        ] {
+            if let Some(value) = value {
+                fields.insert(key.into(), value.clone());
+            }
         }
         Ok(answer)
     }

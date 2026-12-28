@@ -874,7 +874,16 @@ impl Scenario<'_> {
                 let recipe = &self.plan["recipe"];
                 let mut records = json!({});
                 let mut replay = Value::Null;
-                for (name, case) in recipe["cases"].as_object().unwrap() {
+                let cases = recipe["cases"].as_object().unwrap();
+                let file = |key: &str| {
+                    read_dataset(json!({"input": self.plan[key]}))
+                        .map(|(mut item, _)| item["dataset"].take())
+                };
+                for (name, case) in cases {
+                    if case["files"] == true {
+                        records[name] = file("query")?;
+                        continue;
+                    }
                     let mut rows = case["options"].as_object().cloned().unwrap_or_default();
                     rows.entry("name").or_insert(json!("dataset"));
                     if let Some(parts) = rows.remove("partition") {
@@ -927,9 +936,15 @@ impl Scenario<'_> {
                     }
                     read.rows = view.declared().clone();
                     records[name] = dataset_item(read)?.item["dataset"].take();
-                    if self.runs("run") {
+                }
+                if self.runs("run") {
+                    for (name, case) in cases {
                         let data = &records[name];
-                        let train = arrays(&recipe["train"])?["dataset"].take();
+                        let train = if case["files"] == true {
+                            file("data")?
+                        } else {
+                            arrays(&recipe["train"])?["dataset"].take()
+                        };
                         let steps = &recipe["pipeline"];
                         let model = run(
                             &json!({"dataset":train, "pipeline":steps, "test_data":data}),

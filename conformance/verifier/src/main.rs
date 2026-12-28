@@ -1543,6 +1543,16 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
                 let found = &observation["replay"][name];
                 push(checks, &format!("dataset.{name}.scores"), close(found, scores, expect["cross_host"]["numeric_atol"].as_f64().unwrap()), found.to_string());
             }
+            if case["append"] == true {
+                let recipe = &scenario["recipe"];
+                let mut expected = recipe["y"].as_array().unwrap().clone();
+                let more = &recipe["append"];
+                for i in 0..more["x"].as_array().unwrap().len() {
+                    expected.push(json!([more["a"][i], more["b"][i]]));
+                }
+                let targets = &record["dataset"]["y"]["values"];
+                push(checks, &format!("dataset.{name}.targets"), close(targets, &json!(expected), 0.0), targets.to_string());
+            }
             if let Some(reason) = case.get("refusal") {
                 push(checks, &format!("dataset.{name}.refusal"), record["refusal"] == *reason, record["refusal"].to_string());
             } else {
