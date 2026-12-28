@@ -259,7 +259,7 @@ def observe(plan: dict, work: Path) -> dict:
         import pandas as pd
 
         recipe = plan["recipe"]
-        records = {}
+        records, replay = {}, {}
         for name, case in recipe["cases"].items():
             options = case.get("options", {})
             if case.get("integer64"):
@@ -280,7 +280,17 @@ def observe(plan: dict, work: Path) -> dict:
                 data.add_samples(np.array(more["x"]), {"partition": "test"}, feature_names=more["feature_names"])
                 data.add_targets(pd.DataFrame({"b": more["b"], "a": more["a"]}))
             records[name] = record_of(data)
-        return {"status": "ok", "message": "", "fit": records, "replay": None}
+            if "run" in plan["operations"]:
+                train = nirs4all.dataset(np.array(recipe["train"]["x"]), recipe["train"]["y"])
+                quiet = dict(save_artifacts=False, save_charts=False, verbose=0)
+                run = nirs4all.run(recipe["pipeline"], train, test_data=data, **quiet)
+                tuning = dict(recipe["tuning"], score_data={"dataset": data, "selector": {}})
+                search = nirs4all.run(recipe["pipeline"][1:], train, tuning=tuning, **quiet)
+                cal = nirs4all.calibrate(run, data, coverages=.5)
+                report = nirs4all.robustness(run, data)
+                replay[name] = [run.best["scores"]["test"]["rmse"], search.tuning_best_value,
+                                cal["calibrators"][0]["[]"]["radii"][0]["value"], report["reference"]["metrics"][0]["metrics"]["rmse"]]
+        return {"status": "ok", "message": "", "fit": records, "replay": replay or None}
     if route == "dataset":
         return read_file(plan)
     if route == "columns":
