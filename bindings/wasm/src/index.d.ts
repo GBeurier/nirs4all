@@ -163,7 +163,7 @@ export interface Upstream {
 export interface PipelineDefinition {
   name: string;
   description: string;
-  random_state?: number;
+  random_state?: number | bigint;
   pipeline: unknown[];
 }
 
@@ -414,9 +414,9 @@ export function loadDataIoWasm(): Promise<{ formats: unknown; io: unknown }>;
 export function loadPipelineDefinition(
   source: string | unknown[] | Record<string, unknown>,
   options?: { methods?: unknown },
-): PipelineDefinition;
+): Promise<PipelineDefinition>;
 /** Class names occurring in the supplied definition, not a supported-operator list. */
-export function portableClassNames(definition: PipelineDefinition | unknown[] | Record<string, unknown>): string[];
+export function portableClassNames(definition: PipelineDefinition | unknown[] | Record<string, unknown>): Promise<string[]>;
 export function loadArchiveV2Native(): Promise<{
   n4m_host_controller_specs_json(manifest: string): string;
   n4m_terminal_procedure_refs_json(manifest: string): string;
@@ -479,3 +479,11 @@ export { writeOnnxLinear, inspectOnnxLinear, predictOnnxLinear } from './onnx-li
 export type { OnnxLinearAxes, OnnxLinearInput, OnnxLinearInspection, OnnxLinearOrt, OnnxLinearPrediction } from './onnx-linear.js';
 export type { N4aInspectionDocument, N4aInspectionPort, N4aInspectionArtifact, N4aOwnerPreview } from './n4a-inspection.js';
 export type { N4aBytes, N4aChunkStream, N4aContainerView, N4aMemberBytes, N4aMemoryOptions, N4aOpenOptions, N4aPrediction, N4aProduction, N4aRuntimeOptions, N4aRandomAccessSource, N4aSink, N4aSource, N4aTrainOptions, N4aView, N4aWriteOptions, N4aWriteReceipt, N4aWriteResult, PredictN4aOptions, ProduceN4aOptions } from './n4a.js';
+
+/** Descriptive scores for truth and predicted arrays, or pooled and mean scores for folds. */
+export function diagnostics(request: {
+  task: 'regression' | 'classification' | 'binary_classification' | 'multiclass_classification';
+  truth?: Targets; predicted?: Targets; metric?: string; folds?: readonly Answer[];
+  predictionKind?: 'labels' | 'probabilities' | 'binary_scores'; classLabels?: Names;
+  multiclass?: boolean; decisionsOnly?: boolean;
+}): Promise<Record<string, number | null>>;

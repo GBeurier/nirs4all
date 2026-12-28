@@ -62,11 +62,6 @@ The facade is **additive and non-shadowing**: it does not define a top-level
 `nirs4all` Python module, so the full `nirs4all` library and the aggregate can
 continue to coexist during the production cutover.
 
-The package exposes `release_topology_manifest()` as a machine-checkable summary
-of this contract (schema `nirs4all-core.release-topology.v2`). It records that
-the current Python distribution is `nirs4all-core`, that `nirs4all_core` is the
-canonical import, and that `n4a` is an additive brand facade.
-
 ## `n4a` token disambiguation (GOV-004)
 
 The `n4a` stem is used in three different layers of the ecosystem. They are

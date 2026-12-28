@@ -267,3 +267,20 @@ def test_workspace_retains_the_calibration_with_the_model(tmp_path, trained):
             assert all(cell["status"] == status for row in block["cells"] for cell in row)
         with pytest.raises(RuntimeError, match="used to calibrate"):
             predict_intervals(model, fixture("cal."))
+
+
+@pytest.mark.parametrize("snapshot", [False, True])
+def test_writes_pass_the_revision_even_for_snapshot_handles(tmp_path, trained, snapshot):
+    root = tmp_path / "workspace"
+    recipe = ["n4m:preprocessing.scatter.snv"]
+    with save_workspace([], root) as writer, save_workspace([], tmp_path / "other") as other:
+        writer.save_recipe("one", recipe)
+        other.save_recipe("three", recipe)
+        with open_workspace(root, snapshot=snapshot) as stale:
+            writer.save_recipe("two", recipe)
+            for write, args in (
+                (stale.import_run, (trained,)), (stale.merge, (other,)),
+                (stale.save_recipe, ("three", recipe)), (stale.remove_recipe, ("one",)),
+            ):
+                with pytest.raises(RuntimeError, match="revision_conflict"):
+                    write(*args)

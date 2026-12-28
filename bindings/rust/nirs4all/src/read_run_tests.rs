@@ -131,3 +131,33 @@ fn a_row_names_its_final_model_and_the_notes_name_the_failed_recipe() {
         "{notices:?}"
     );
 }
+
+#[test]
+fn explicit_row_needs_no_ranking_between_different_targets() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    use crate::run_result::tests::{ridges, run_as};
+    let mut first = run_as("run:first", ridges(), &data());
+    first["results"]["manifest"]["run"]["searches"] =
+        json!([{"fold_id":"f0"},{"params":{"alpha":1}}]);
+    let row = read_run(&first, &json!({"name":"best","with_scope":true}))
+        .unwrap()
+        .remove(0);
+    assert_eq!(row["scope"], "final");
+    let mut other = data();
+    other["dataset"]["y"]["values"][0] = json!(1000.);
+    let second = run_as("run:second", ridges(), &other);
+    let all = json!({"runs":[first,second]});
+    assert!(final_model(&all, None).is_err());
+    let selected = final_model(&all, Some(&row["final"])).unwrap();
+    assert_eq!(selected["results"]["manifest"]["run_id"], "run:first");
+    let groups = read_run(&all, &json!({"name":"by_dataset"})).unwrap();
+    let datasets = read_run(&all, &json!({"name":"unique","field":"dataset"})).unwrap();
+    assert_eq!(groups[0][datasets[0].as_str().unwrap()], json!([0, 1]));
+    let searches = read_run(&all, &json!({"name":"searches","final_of":"run:first"})).unwrap();
+    assert_eq!(
+        searches,
+        [json!({"params":{"alpha":1},"run_id":"run:first"})]
+    );
+}

@@ -125,6 +125,7 @@ workspace_operations! {
         project_id: String,
         #[serde(default)]
         allow_existing_directory: bool,
+        experiments: Option<Vec<PathBuf>>,
     },
     write "register_dataset" => RegisterDataset {
         dataset_id: String,
@@ -231,8 +232,13 @@ workspace_operations! {
     read "find_runs" => FindRuns {
         dataset: Option<String>,
     },
+    read "experiment_entry" => ExperimentEntry {
+        run_id: String,
+        #[serde(default)]
+        session: bool,
+    },
     read "query" => Query {
-        run_id: RunIds,
+        run_id: Option<RunIds>,
         // Only an experiment has arrays. `false` leaves them out of its rows.
         arrays: Option<bool>,
     },
@@ -1052,7 +1058,24 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         Create {
             project_id,
             allow_existing_directory,
-        } => create(root, project_id, *allow_existing_directory)?,
+            experiments,
+        } => {
+            if let Some(paths) = experiments {
+                let scratch = tempfile::tempdir_in(parent_directory(root))?;
+                let stage = scratch.path().join("project");
+                create(&stage, project_id, false)?;
+                let mut db = Connection::open(stage.join(CATALOG))?;
+                for path in paths {
+                    experiment::import(&mut db, &stage, path, None, None, None, None)?;
+                }
+                if list(&db)?.runs.len() != paths.len() {
+                    return Err("Duplicate native workspace run".into());
+                }
+                backup(&stage, db, root)?;
+            } else {
+                create(root, project_id, *allow_existing_directory)?
+            }
+        }
         Unpack { archive } => snapshot::unpack(archive, root)?,
         _ if !root.join(CATALOG).try_exists()? => {
             return Err(format!("{} holds no workspace", root.display()).into());
@@ -1092,8 +1115,8 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
     };
     let expected_workspace_id = request.expected_workspace_id.as_deref();
     let result = match request.operation {
-        Create { .. } | Identity {} => Value::Null,
-        Unpack { .. } => {
+        Identity {} => Value::Null,
+        Create { .. } | Unpack { .. } => {
             revision = checked_revision(&db, None)?;
             Value::Null
         }
@@ -1433,23 +1456,41 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             let view = experiment::native_results(root, &entry)?;
             serde_json::to_value(view.linked_score_summaries()?)?
         }
-        Query { run_id, arrays } => {
-            let entries = match &run_id {
-                RunIds::One(run_id) => std::slice::from_ref(run_id),
-                RunIds::Several(run_ids) => run_ids,
+        ExperimentEntry { run_id, session } => {
+            let entry = experiment::select_for_prediction(&db, &run_id)?;
+            if session {
+                experiment::require_model(&entry)?;
             }
-            .iter()
-            .map(|run_id| lookup(&db, run_id, "run"))
-            .collect::<Result<Vec<_>>>()?;
-            drop(db);
+            if entry["members"].get(experiment::MODEL).is_some() {
+                entry["sha256"].clone()
+            } else {
+                Value::Null
+            }
+        }
+        Query { run_id, arrays } => {
             let arrays = arrays.unwrap_or(true);
-            match run_id {
-                RunIds::One(_) => query_run(root, &entries[0], arrays, false)?,
-                RunIds::Several(_) => entries
+            let one = matches!(run_id, Some(RunIds::One(_)));
+            let entries = match run_id {
+                Some(RunIds::One(id)) => vec![lookup(&db, &id, "run")?],
+                Some(RunIds::Several(ids)) => ids
+                    .iter()
+                    .map(|id| lookup(&db, id, "run"))
+                    .collect::<Result<Vec<_>>>()?,
+                None => list(&db)?
+                    .runs
+                    .into_iter()
+                    .filter(|row| row["profile"] == experiment::PROFILE)
+                    .collect(),
+            };
+            drop(db);
+            if one {
+                query_run(root, &entries[0], arrays, false)?
+            } else {
+                entries
                     .iter()
                     .map(|entry| query_run(root, entry, arrays, true))
                     .collect::<Result<Vec<_>>>()?
-                    .into(),
+                    .into()
             }
         }
         PredictMatrix {
@@ -1620,9 +1661,10 @@ mod tests {
         );
         assert_eq!(description["request_schema"], SCHEMA);
         let operations = &description["operations"];
-        assert_eq!(operations.as_object().unwrap().len(), 43);
+        assert_eq!(operations.as_object().unwrap().len(), 44);
         for (request, read_only) in [
             (json!({"name":"identity"}), true),
+            (json!({"name":"experiment_entry","run_id":"run"}), true),
             (
                 json!({"name":"append_prediction","prediction_id":"p","prediction":{"schema_version":1,"points":[[1.0]]}}),
                 false,

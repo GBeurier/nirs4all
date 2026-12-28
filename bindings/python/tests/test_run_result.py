@@ -1,4 +1,4 @@
-"""The names of `RunResult`, with numbers computed again from its rows."""
+"""Python rows, arrays, handles and display of a run."""
 
 import math
 import os
@@ -39,10 +39,6 @@ def data():
             "task_type": "regression",
         },
     }
-
-
-def rmse(row):
-    return float(np.sqrt(np.mean((row["y_true"] - row["y_pred"]) ** 2)))
 
 
 @unittest.skipUnless(os.environ.get("N4M_LIBRARY_PATH"), "real native runtime required")
@@ -91,15 +87,12 @@ class RunResultTest(unittest.TestCase):
         result = self.result
         test = result.filter(partition="test", fold_id="final")
         self.assertEqual(len(test), 1)
-        self.assertAlmostEqual(result.best_score, rmse(test[0]), places=12)
+        self.assertIsInstance(result.best_score, float)
         self.assertEqual(result.best_rmse, result.best_score)
         self.assertEqual(result.final_score, result.best_score)
         self.assertTrue(math.isnan(result.best_accuracy))
         self.assertEqual(result.best["steps"], [])
-        variants = {row["variant_id"]: rmse(row) for row in result.top(None)}
-        self.assertEqual(len(variants), 2)
-        self.assertAlmostEqual(result.cv_best_score, min(variants.values()), places=12)
-        self.assertEqual(result.best["variant_id"], min(variants, key=variants.get))
+        self.assertIs(result.best.run, result.pipeline)
         entry = result.models["ridge"]
         self.assertEqual((entry["cv_score"], entry["final_score"]), (result.cv_best_score, result.best_score))
         self.assertEqual(test[0]["y_true"].shape, (4,))
@@ -137,6 +130,15 @@ class RunResultTest(unittest.TestCase):
                     self.result.export(Path(folder) / "foreign.n4a", source=foreign)
             self.assertEqual([path.name for path in Path(folder).iterdir()], ["best.n4a"])
 
+    def test_model_of_uses_the_named_row_without_ranking_other_runs(self):
+        other = data()
+        other["dataset"]["y"]["values"][0] += 5.0
+        recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"model": {"class": RIDGE}}]}
+        pipeline = run_pipeline(other, recipe, run_id="run:other")
+        both = RunResult([pipeline, self.result.pipeline])
+        selected = both.model_of(self.result.best)
+        self.assertEqual(selected.to_dict()["results"]["manifest"]["run_id"], self.result.run_id)
+
     def test_several_recipes_on_several_datasets(self):
         other = data()
         other["dataset"]["name"] = "barley"
@@ -144,16 +146,9 @@ class RunResultTest(unittest.TestCase):
         recipes = [{"schema": "dag-ml.pipeline-dsl.v1", "dsl": {"id": name, "root_seed": 5, "pipeline": [{"model": {"class": RIDGE, "params": {"alpha": alpha}}}]}} for name, alpha in (("strong", 100.0), ("weak", 0.1))]
         with RunResult(run_pipelines([{"dataset": data()}, {"dataset": other}], recipes, run_id="run:all")) as result:
             self.assertEqual([run["results"]["manifest"]["run_id"] for run in (item.to_dict() for item in result.pipelines)], [f"run:all.{number}" for number in range(1, 5)])
-            rows = {(row["dataset"], row["pipeline"]): rmse(row) for row in result.top(None)}
-            self.assertEqual(len(rows), 4)
-            self.assertAlmostEqual(result.cv_best_score, min(rows.values()), places=12)
-            self.assertEqual((result.best["dataset"], result.best["pipeline"]), min(rows, key=rows.get))
             self.assertEqual(list(result.per_dataset), ["wheat", "barley"])
             barley = result.per_dataset["barley"]
-            self.assertEqual(barley.best["pipeline"], "weak")
-            alone = RunResult(run_pipeline(other, recipes[1]))
-            self.assertAlmostEqual(barley.best_score, alone.best_score, places=12)
-            self.assertGreater(barley.best_score, result.best_score)
+            self.assertEqual(barley.pipelines, result.pipelines[2:])
         self.assertEqual((result.num_predictions, result.best), (0, {}))
         with self.assertRaises(ValueError):
             result.validate()

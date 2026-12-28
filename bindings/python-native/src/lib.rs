@@ -1166,11 +1166,7 @@ fn validate_training_predictions_json(outcome_json: &str, predictions_json: &str
         .map_err(PyValueError::new_err)
 }
 
-#[pyfunction]
-fn publish_directory_noreplace(source: &str, target: &str) -> PyResult<()> {
-    nirs4all::publish_directory_noreplace(Path::new(source), Path::new(target))
-        .map_err(PyValueError::new_err)
-}
+mod experiment;
 
 /// The format and bytes of a chart description or picture.
 #[pyfunction]
@@ -1792,7 +1788,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     generation::register(module)?;
     fitted::register(module)?;
-    module.add_function(wrap_pyfunction!(publish_directory_noreplace, module)?)?;
+    module.add_class::<experiment::Experiment>()?;
     module.add_function(wrap_pyfunction!(produce_n4a_native_with_view, module)?)?;
     module.add_function(wrap_pyfunction!(retrain_n4a_native_with_view, module)?)?;
     module.add_function(wrap_pyfunction!(inspect_n4a_bytes, module)?)?;

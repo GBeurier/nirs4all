@@ -2,6 +2,14 @@
 
 ## [0.11.0] - Unreleased
 
+- The `diagnostics` command scores arrays and validation folds in Python, R, Octave and JavaScript.
+- Python and JavaScript read workspace `dsl` documents and require nonnegative integer seeds.
+  Use `await` with `loadPipelineDefinition` and `portableClassNames`. Display accepts host classes.
+- Saving and opening Python experiments no longer requires the DAG-ML Python package.
+- Python workspace writes refuse a stale handle. Selecting a model by row works across runs whose targets cannot be ranked together.
+- Python expansion and variant descriptions both refuse negative global seeds. A sample cannot hide an invalid mixed choice.
+- Python no longer exports the duplicate release topology manifest and facade lists. Use `__all__` for exports and `compat/upstreams.toml` for package names and roles.
+
 Train with a recipe in every language. Search trials now use the mean of the fold scores.
 Robustness reports include `sample_ids`, `point_predictions` and `intervals` for the reference and each scenario.
 

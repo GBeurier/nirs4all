@@ -347,3 +347,8 @@ export async function setActiveWorkspace(path) {
   if (path) process.env.NIRS4ALL_WORKSPACE = await fullPath(path); else delete process.env.NIRS4ALL_WORKSPACE;
   return getActiveWorkspace();
 }
+
+/** Descriptive scores of arrays, or the pooled and mean scores of validation folds. */
+export async function diagnostics(request) {
+  return numbers(await call('diagnostics', exactJson(snake(request), true)));
+}

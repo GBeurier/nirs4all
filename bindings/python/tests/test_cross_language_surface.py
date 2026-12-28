@@ -115,37 +115,6 @@ class VersionMetadataParityTests(unittest.TestCase):
         self.assertEqual(wasm_lock["packages"][""]["version"], cargo_version)
         self.assertEqual(wasm_native["package"]["version"], cargo_version)
 
-    def test_release_surface_version_metadata_covers_all_bindings(self) -> None:
-        manifest = n4core.release_topology_manifest()
-        surfaces = {item["ecosystem"]: item for item in manifest["v1_release_surfaces"]}
-        expected = {
-            "python": ("bindings/python/pyproject.toml:project.version", "pep440"),
-            "javascript_wasm": ("bindings/wasm/package.json:version", "cargo-semver"),
-            "rust": (
-                "bindings/rust/nirs4all/Cargo.toml:package.version",
-                "cargo-semver",
-            ),
-            "matlab_octave": (
-                "bindings/rust/nirs4all/Cargo.toml:package.version",
-                "derived-cargo-semver",
-            ),
-        }
-
-        self.assertEqual(set(surfaces), set(expected))
-        for ecosystem, (source, spelling) in expected.items():
-            with self.subTest(ecosystem=ecosystem):
-                surface = surfaces[ecosystem]
-                self.assertEqual(
-                    (surface["version_source"], surface["version_spelling"]),
-                    (source, spelling),
-                )
-                self.assertTrue((ROOT / surface["package_manifest"]).exists())
-
-        self.assertTrue(surfaces["rust"]["version_source_of_truth"])
-        self.assertEqual(
-            surfaces["matlab_octave"]["package_manifest"],
-            "bindings/matlab/README.md",
-        )
         self.assertTrue(MATLAB_README.exists())
         self.assertIn("bindings/rust/nirs4all/Cargo.toml", _read(MATLAB_BUILDER))
 

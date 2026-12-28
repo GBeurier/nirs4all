@@ -115,6 +115,7 @@ fn execute(
         _ => serde_json::from_str(request).map_err(text)?,
     };
     let answer = match command {
+        "diagnostics" => crate::diagnostics::diagnostics(&input)?,
         "pipeline-run" if follow => followed(|| run_pipeline(&input, source, library, run))?,
         "pipeline-run" => run_pipeline(&input, source, library, run)?,
         "pipeline-model" => {
@@ -289,4 +290,29 @@ fn refusal(command: &str) -> String {
         }
         _ => format!("a page does not run {command}: use the program of Core"),
     }
+}
+
+/// The display fields of a portable definition. The Methods module of the page resolves role names.
+#[wasm_bindgen]
+pub fn pipeline_document(text: &str, resolve: &Function) -> Result<String, JsError> {
+    let (_, view) = crate::pipeline_definition::read(text, |name| {
+        resolve
+            .call1(
+                &JsValue::NULL,
+                &crate::pipeline_definition::n4m_role_method_id(name)
+                    .unwrap()
+                    .into(),
+            )
+            .map(|_| ())
+            .map_err(|e| format!("unknown n4m role token {name}: {e:?}"))
+    })
+    .map_err(|e| JsError::new(&e))?;
+    Ok(view.to_string())
+}
+
+#[wasm_bindgen]
+pub fn portable_class_names(input: &str) -> Result<Vec<String>, JsError> {
+    Ok(crate::pipeline_definition::portable_class_names(
+        &serde_json::from_str(input)?,
+    ))
 }

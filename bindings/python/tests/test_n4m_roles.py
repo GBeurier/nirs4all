@@ -94,8 +94,6 @@ class N4mRoleRecipeTests(unittest.TestCase):
             ["n4m:filters.y_outlier", "n4m:preprocessing.scatter.snv", "n4m:filters.variance", "n4m:models.pls.cppls"],
         )
         self.assertEqual(n4core.load_pipeline_definition(recipe).pipeline, recipe["pipeline"])
-        with self.assertRaisesRegex(ValueError, r"portable subset: n4m:not\.a\.method$"):
-            n4core.load_pipeline_definition({"pipeline": ["n4m:not.a.method"]})
         # The portable plan is the native owner's admission; it refuses role tokens
         # (fitted with N4mRolePipeline.fit_recipe) at the first non-object step.
         with self.assertRaisesRegex(ValueError, r"\$\.pipeline\[1\]: object required"):

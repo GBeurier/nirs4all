@@ -109,6 +109,7 @@ fn options(
         "stack-export-affine"
         | "numerical-procedure-run"
         | "role-fit"
+        | "diagnostics"
         | "role-select"
         | "role-apply"
         | "methods-manifest" => &["input", "output", "methods-library"],
@@ -795,7 +796,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     }
     if matches!(
         command,
-        "role-fit" | "role-select" | "role-apply" | "methods-manifest"
+        "role-fit" | "role-select" | "role-apply" | "methods-manifest" | "diagnostics"
     ) {
         crate::methods::configure_methods_runtime_for_source(Path::new(required(
             values,
@@ -806,6 +807,12 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         } else {
             read_json_transport(Path::new(required(values, "input")?))?
         };
+        if command == "diagnostics" {
+            return emit_json(
+                values,
+                &crate::diagnostics::diagnostics(&serde_json::from_str(&input)?)?,
+            );
+        }
         return emit_json(values, &roles::run(command, &input)?);
     }
     if command == "numerical-procedure-run" {
@@ -947,6 +954,7 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             Path::new(required(values, "input")?),
             Path::new(required(values, "destination")?),
             values.get("archive").map(Path::new),
+            None,
         )
         .map_err(|error| format!("experiment publication refused: {error}"))?;
         return emit_json(values, &serde_json::to_value(experiment.native)?);

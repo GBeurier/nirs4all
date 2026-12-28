@@ -446,6 +446,15 @@ fn feature_graph_intent(step: &Value) -> bool {
     }
 }
 
+pub(crate) fn portable_seed(root: &Map<String, Value>) -> Result<Option<u64>> {
+    root.get("random_state")
+        .map(|v| {
+            v.as_u64()
+                .ok_or_else(|| refuse("$.random_state", "nonnegative integer required"))
+        })
+        .transpose()
+}
+
 fn admit(value: &Value, classification_allowed: bool) -> Result<PortableLinearAdmission> {
     let root = if value.is_array() {
         json!({"pipeline":value})
@@ -466,13 +475,7 @@ fn admit(value: &Value, classification_allowed: bool) -> Result<PortableLinearAd
         .or_else(|| root.get("steps"))
         .and_then(Value::as_array)
         .ok_or_else(|| refuse("$.pipeline", "step array required"))?;
-    let root_seed = root
-        .get("random_state")
-        .map(|v| {
-            v.as_u64()
-                .ok_or_else(|| refuse("$.random_state", "nonnegative integer required"))
-        })
-        .transpose()?;
+    let root_seed = portable_seed(&root)?;
     let mut splitter = None;
     let mut recipe = Vec::new();
     let mut preprocessing = Vec::new();

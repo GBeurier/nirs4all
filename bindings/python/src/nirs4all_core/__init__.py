@@ -81,15 +81,6 @@ from ._runtime_provider import (
 )
 from ._scoring_targets import scoring_targets
 from ._sklearn_host import SklearnHost
-from ._topology import (
-    CORE_FACADE_EXPORTS,
-    EXECUTION_ENGINE_EXPORTS,
-    TOPOLOGY_EXPORTS,
-    core_facade_exports,
-    execution_engine_exports,
-    release_topology_manifest,
-    validate_core_facade,
-)
 from ._training_columns import training_columns
 from ._upstreams import (
     LazyUpstream,
@@ -115,11 +106,8 @@ io = LazyUpstream("io")
 __aggregate_import__ = __name__
 
 __all__ = [
-    "CORE_FACADE_EXPORTS",
-    "EXECUTION_ENGINE_EXPORTS",
     "N4M_ROLE_PREFIX",
     "N4M_TRAINED_PIPELINE_SCHEMA",
-    "TOPOLOGY_EXPORTS",
     "Dataset",
     "Experiment",
     "FittedModel",
@@ -150,7 +138,6 @@ __all__ = [
     "calibrate_predictions",
     "capability_manifest",
     "chart",
-    "core_facade_exports",
     "create_workspace",
     "dag_ml",
     "dag_ml_data",
@@ -158,7 +145,6 @@ __all__ = [
     "datasets",
     "compare_preprocessings",
     "draw_chart",
-    "execution_engine_exports",
     "execution_profiles",
     "formats",
     "generate",
@@ -198,7 +184,6 @@ __all__ = [
     "read_archive_v3_view",
     "read_portable_predictor_package_v2",
     "read_portable_refit_package_v3",
-    "release_topology_manifest",
     "replay_methods_archive_v2",
     "replay_methods_archive_v2_conformal_presentation_v1",
     "replay_methods_archive_v2_conformal_presentation_v2",
@@ -225,7 +210,6 @@ __all__ = [
     "save_workspace",
     "upstream_status",
     "upstreams",
-    "validate_core_facade",
     "write_n4a_container",
     "write_n4a_file",
     "write_native_predictor_package",

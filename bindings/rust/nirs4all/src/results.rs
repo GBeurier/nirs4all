@@ -20,6 +20,7 @@ pub(crate) const RESULT_FILES: [&str; 3] =
 /// A closed, checked view of one persisted experiment.
 pub struct ExperimentResults {
     pub path: PathBuf,
+    pub index: Value,
     pub run_id: String,
     pub winner_variant_id: String,
     pub native: NativeResultsView,
@@ -27,6 +28,73 @@ pub struct ExperimentResults {
 }
 
 impl ExperimentResults {
+    /// A workspace has already verified the members and selected the revision.
+    pub fn from_workspace(path: PathBuf, run_id: String, view: &Value) -> Result<Self, String> {
+        let native = crate::results_read::results_view(view)?;
+        let winner_variant_id = required(&native.manifest, "selected_variant_id")?.to_owned();
+        let index = serde_json::json!({"schema":SCHEMA,"run_id":run_id,
+            "winner_variant_id":winner_variant_id,"model_archive":null});
+        checked(&native, &run_id, &winner_variant_id)?;
+        Ok(Self {
+            path,
+            index,
+            run_id,
+            winner_variant_id,
+            native,
+            model_archive: None,
+        })
+    }
+
+    pub fn summary(&self) -> Value {
+        serde_json::json!({
+            "schema":SCHEMA, "run_id": self.run_id, "winner_variant_id":self.winner_variant_id,
+            "variant_ids": variants(&self.native),
+            "score_report_count":self.native.score_set["reports"].as_array().map_or(0,Vec::len),
+            "prediction_row_count":self.native.predictions.len(),
+            "selection_metric":self.native.score_set["selection_metric"],
+            "model_archive":self.model_archive,
+            "validation_level":if self.model_archive.is_some() {"native_results_and_model_prediction_closure"}else{"native_results"},
+            "unattested_display_fields":["dataset","task_type"]
+        })
+    }
+
+    /// Show which of the stored reports describe the selected variant.
+    pub fn scores(
+        &self,
+        variant: Option<&str>,
+        partition: Option<&str>,
+    ) -> Result<Vec<Value>, String> {
+        Ok(self
+            .compare(variant, partition)?
+            .into_iter()
+            .map(|report| {
+                let mut shown = report.clone();
+                shown["is_winner"] = Value::Bool(report["variant_id"] == self.winner_variant_id);
+                shown
+            })
+            .collect())
+    }
+
+    /// Keep a projection without arrays as it was returned by the workspace.
+    pub fn rows(
+        &self,
+        variant: Option<&str>,
+        partition: Option<&str>,
+        fold: Option<&str>,
+        arrays: bool,
+    ) -> Result<Vec<Value>, String> {
+        self.predictions(variant, partition, fold)?
+            .into_iter()
+            .map(|row| {
+                let mut value = serde_json::to_value(row).map_err(|e| e.to_string())?;
+                if !arrays {
+                    crate::results_read::drop_arrays(&mut value);
+                }
+                Ok(value)
+            })
+            .collect()
+    }
+
     /// Native score reports in their stored partition/fold scope.
     pub fn compare(
         &self,
@@ -66,25 +134,38 @@ impl ExperimentResults {
     }
 
     fn check_variant(&self, variant_id: Option<&str>) -> Result<(), String> {
-        if let Some(id) = variant_id {
-            let present = self
-                .native
-                .predictions
-                .iter()
-                .any(|row| row.variant_id == id)
-                || self.native.score_set["reports"]
-                    .as_array()
-                    .is_some_and(|reports| {
-                        reports
-                            .iter()
-                            .any(|report| report["variant_id"].as_str() == Some(id))
-                    });
-            if !present {
-                return Err(format!("unknown variant_id {id:?}"));
-            }
+        if let Some(id) = variant_id.filter(|id| !variants(&self.native).contains(id)) {
+            return Err(format!("unknown variant_id {id:?}"));
         }
         Ok(())
     }
+}
+
+fn variants(native: &NativeResultsView) -> BTreeSet<&str> {
+    native
+        .predictions
+        .iter()
+        .map(|row| row.variant_id.as_str())
+        .chain(
+            native.score_set["reports"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|row| row["variant_id"].as_str()),
+        )
+        .collect()
+}
+
+fn checked(native: &NativeResultsView, run: &str, winner: &str) -> Result<(), String> {
+    if required(&native.manifest, "run_id")? != run
+        || required(&native.manifest, "selected_variant_id")? != winner
+    {
+        return Err("native result identity disagrees with experiment".into());
+    }
+    if !variants(native).contains(winner) {
+        return Err("winner is absent from native results".into());
+    }
+    Ok(())
 }
 
 fn invalid(message: impl Into<String>) -> String {
@@ -165,30 +246,15 @@ pub fn open_experiment_results(path: impl AsRef<Path>) -> Result<ExperimentResul
     let native =
         dag_ml_results::read_native_results_bytes(&manifest?, &scores?, predictions?, false)
             .map_err(|error| error.to_string())?;
-    if required(&native.manifest, "run_id")? != run_id
-        || required(&native.manifest, "selected_variant_id")? != winner_variant_id
-    {
-        return Err(invalid("native result identity disagrees with experiment"));
-    }
-    let present = native
-        .predictions
-        .iter()
-        .any(|row| row.variant_id == winner_variant_id)
-        || native.score_set["reports"]
-            .as_array()
-            .is_some_and(|reports| {
-                reports
-                    .iter()
-                    .any(|report| report["variant_id"].as_str() == Some(winner_variant_id.as_str()))
-            });
-    if !present {
-        return Err(invalid("winner is absent from native results"));
+    checked(&native, &run_id, &winner_variant_id)?;
+    if index.get("model_archive").is_none() {
+        return Err("missing experiment model_archive".into());
     }
     let model_archive = if index["model_archive"].is_null() {
         None
     } else {
         let model = &index["model_archive"];
-        if required(model, "path")? != "model.n4a" {
+        if required(model, "path")? != "model.n4a" || model.as_object().unwrap().len() != 2 {
             return Err(invalid("invalid model archive path"));
         }
         let model_path = path.join("model.n4a");
@@ -237,6 +303,7 @@ pub fn open_experiment_results(path: impl AsRef<Path>) -> Result<ExperimentResul
         Some(model_path)
     };
     Ok(ExperimentResults {
+        index,
         path: path.to_path_buf(),
         run_id,
         winner_variant_id,
@@ -316,7 +383,8 @@ pub fn save_run(
         let archive = crate::n4a_owner_native::recipe_archive(record, budget);
         publish_archive(&archive.map_err(|error| error.to_string())?, &model)?;
     }
-    let save = |target: &Path| save_experiment_results(files, target, has_model.then_some(&model));
+    let save =
+        |target: &Path| save_experiment_results(files, target, has_model.then_some(&model), None);
     let target = destination.as_ref();
     if !target.join("experiment.json").is_file() {
         return save(target);
@@ -339,6 +407,7 @@ pub fn save_experiment_results(
     native_directory: impl AsRef<Path>,
     destination: impl AsRef<Path>,
     model_archive: Option<&Path>,
+    expected: Option<(&str, &str)>,
 ) -> Result<ExperimentResults, String> {
     let source = native_directory.as_ref();
     let target = destination.as_ref();
@@ -363,10 +432,19 @@ pub fn save_experiment_results(
         fs::copy(source.join(name), &member).map_err(|error| error.to_string())?;
         inventory.insert(name.into(), Value::String(sha256(&member)?));
     }
-    let manifest: Value = serde_json::from_slice(
-        &fs::read(result_directory.join("manifest.json")).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| format!("invalid native manifest: {error}"))?;
+    let manifest: Value;
+    let (run, winner) = if let Some(ids) = expected {
+        ids
+    } else {
+        manifest = serde_json::from_slice(
+            &fs::read(result_directory.join("manifest.json")).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| format!("invalid native manifest: {e}"))?;
+        (
+            required(&manifest, "run_id")?,
+            required(&manifest, "selected_variant_id")?,
+        )
+    };
     let model = if let Some(archive) = model_archive {
         regular_file(archive)?;
         let member = temporary.path().join("model.n4a");
@@ -376,8 +454,8 @@ pub fn save_experiment_results(
         Value::Null
     };
     let index = serde_json::json!({
-        "schema": SCHEMA, "run_id": required(&manifest, "run_id")?,
-        "winner_variant_id": required(&manifest, "selected_variant_id")?,
+        "schema": SCHEMA, "run_id": run,
+        "winner_variant_id": winner,
         "results": inventory, "model_archive": model
     });
     fs::write(

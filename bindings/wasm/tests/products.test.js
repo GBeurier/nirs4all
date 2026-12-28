@@ -40,14 +40,14 @@ test('each loader gives the installed package of its owner, and one that is miss
   const methods = await import('@nirs4all/methods').catch(() => null);
   if (!methods) return assert.rejects(loadMethodsWasm(), /@nirs4all\/methods/);
   assert.throws(methodsWasm, /loadMethodsWasm/);
-  assert.throws(() => loadPipelineDefinition(roleRecipe), /resolve through the Methods manifest/);
+  await assert.rejects(loadPipelineDefinition(roleRecipe), /loadMethodsWasm/);
   assert.equal(await loadMethodsWasm(), methods);
   assert.equal(methodsWasm(), methods);
 });
 
-test('manifest-resolved role recipes normalize from JSON and YAML', () => {
-  const jsonPipeline = loadPipelineDefinition(JSON.stringify(roleRecipe), { methods: roleMethods });
-  const yamlPipeline = loadPipelineDefinition(`name: role-loader
+test('manifest-resolved role recipes normalize from JSON and YAML', async () => {
+  const jsonPipeline = await loadPipelineDefinition(JSON.stringify(roleRecipe), { methods: roleMethods });
+  const yamlPipeline = await loadPipelineDefinition(`name: role-loader
 pipeline:
   - n4m:preprocessing.scatter.snv
   - class: n4m:models.pls.cppls
@@ -55,41 +55,17 @@ pipeline:
       n_components: 2
 `, { methods: roleMethods });
   assert.deepEqual(jsonPipeline, yamlPipeline);
-  assert.deepEqual(portableClassNames(jsonPipeline), [
+  assert.deepEqual(await portableClassNames(jsonPipeline), [
     'n4m:preprocessing.scatter.snv', 'n4m:models.pls.cppls',
   ]);
   assert.equal(jsonPipeline.pipeline[1].params.n_components, 2);
 });
 
-test('legacy runner aliases are refused; class-name inspection is not admission', () => {
-  for (const name of [
-    'nirs4all.operators.transforms.StandardNormalVariate',
-    'sklearn.cross_decomposition.PLSRegression',
-    'n4m.KennardStone', 'n4m.SNV', 'n4m.PLSRegression',
-  ]) {
-    const source = { pipeline: [{ class: name }] };
-    assert.deepEqual(portableClassNames(source), [name]);
-    assert.throws(() => loadPipelineDefinition(source, { methods: roleMethods }),
-      /outside the current nirs4all-core portable subset/);
-  }
-  assert.throws(() => loadPipelineDefinition({ pipeline: ['n4m:not.a.method'] },
-    { methods: roleMethods }), /outside the current.*n4m:not\.a\.method$/);
-});
-
-test('role-loader envelopes, direct arrays and comments preserve recipe data', () => {
-  const options = { methods: roleMethods };
-  const definition = loadPipelineDefinition(roleRecipe, options);
-  assert.deepEqual(loadPipelineDefinition({ steps: definition.pipeline }, options).pipeline, definition.pipeline);
-  assert.deepEqual(loadPipelineDefinition(definition.pipeline, options).pipeline, definition.pipeline);
-  const commented = loadPipelineDefinition({
-    ...roleRecipe, description: 'Role recipe', random_state: 42,
-    pipeline: [{ _comment: 'Ignored step' }, roleRecipe.pipeline[0],
-      { ...roleRecipe.pipeline[1], _comment: 'Ignored annotation' }],
-  }, options);
-  assert.deepEqual(commented.pipeline, definition.pipeline);
-  assert.equal(commented.description, 'Role recipe');
-  assert.equal(commented.random_state, 42);
-  assert.throws(() => loadPipelineDefinition({ pipeline: {} }, options), /array of steps/);
+test('class names pass through the Methods module supplied by the page', async () => {
+  const definition = await loadPipelineDefinition({ dsl: { steps: roleRecipe.pipeline } }, { methods: roleMethods });
+  assert.deepEqual(definition.pipeline, roleRecipe.pipeline);
+  await assert.rejects(loadPipelineDefinition({ pipeline: ['n4m:not.a.method'] }, { methods: roleMethods }), /not.a.method/);
+  assert.deepEqual(await portableClassNames([{ class: 'n4m.SNV' }]), ['n4m.SNV']);
 });
 
 const profilesFixtureUrl = new URL('../../../tests/parity/expected/capability_profiles.json', import.meta.url);

@@ -35,9 +35,7 @@ pub(crate) mod native_methods_replay {
     ) -> dag_ml_core::artifact_facets::FacetResult<super::methods::MethodsRuntime> {
         super::facets::configure_facet_methods_runtime(path)
     }
-    pub(crate) fn configure_methods_runtime_for_source(_: &std::path::Path) -> Result<(), String> {
-        Ok(())
-    }
+    pub(crate) use super::methods::configure_methods_runtime_for_source;
 }
 #[path = "../../rust/nirs4all/src/methods/controllers/pls.rs"]
 mod pls;
@@ -561,11 +559,18 @@ pub(crate) mod n4m_roles {
     }
 
     pub(crate) fn scalars(result: &roles::MethodResult) -> Transport<Vec<(String, f64)>> {
-        let read: Vec<(String, Option<f64>)> =
-            decode(call("scalars", std::slice::from_ref(&result.0))?)?;
+        let read: Vec<(String, Value)> = decode(call("scalars", std::slice::from_ref(&result.0))?)?;
         let read = read.into_iter();
         Ok(read
-            .map(|(name, value)| (name, value.unwrap_or(f64::NAN)))
+            .map(|(name, value)| {
+                (
+                    name,
+                    value
+                        .as_f64()
+                        .or_else(|| value.as_str()?.parse().ok())
+                        .unwrap_or(f64::NAN),
+                )
+            })
             .collect())
     }
 

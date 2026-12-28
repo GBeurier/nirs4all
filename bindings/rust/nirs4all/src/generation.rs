@@ -288,6 +288,8 @@ mod tests {
         let request = |more: &str| {
             format!(r#"{{"template":{{"_or_":[1,2,3,4,5,6,7,8],"count":3}},"recipe":true{more}}}"#)
         };
+        assert!(RecipeExpansion::new(&request(r#","seed":-3"#)).is_err());
+        assert!(RecipeExpansion::new(&request(r#","seed":"run""#)).is_err());
         let (values, warnings) = expanded(&request(""));
         assert_eq!(values.len(), 3);
         assert!(warnings.len() == 1 && warnings[0].contains("the seed 91 is used"));

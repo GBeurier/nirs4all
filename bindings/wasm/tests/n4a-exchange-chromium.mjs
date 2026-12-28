@@ -1,21 +1,17 @@
 // A fresh browser per Rust job. Only the installed modules and the shared
 // qualification cases are served, with no network or workspace file access.
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
 import { basename, dirname, extname, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const origin = 'https://exchange.test';
 const core = process.cwd();
-const requireFromCore = createRequire(resolve(core, 'package.json'));
 const roots = {
   core,
-  yaml: dirname(requireFromCore.resolve('yaml/package.json')),
   methods: dirname(process.env.NIRS4ALL_METHODS_JS),
   dag: dirname(process.env.NIRS4ALL_DAG_JS),
 };
 const imports = {
-  yaml: '/yaml/browser/index.js',
   '@nirs4all/methods': '/methods/' + basename(process.env.NIRS4ALL_METHODS_JS),
   'dag-ml-wasm': '/dag/' + basename(process.env.NIRS4ALL_DAG_JS),
 };

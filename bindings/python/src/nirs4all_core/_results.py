@@ -7,83 +7,10 @@ Neither a checkpoint nor a legacy SDK workspace is interpreted here.
 
 from __future__ import annotations
 
-import hashlib
 import json
-import shutil
-import tempfile
-from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-
-_SCHEMA = "nirs4all.experiment.v2"
-_RESULT_FILES = ("manifest.json", "score_set.json", "predictions.parquet")
-_INDEX_FILE = "experiment.json"
-_MODEL_FILE = "model.n4a"
-
-
-def _native_view(run_dir: Path) -> dict[str, Any]:
-    try:
-        from dag_ml import read_native_results_v2
-    except ImportError as error:
-        raise RuntimeError("Reading experiments requires the dag-ml native Python binding") from error
-    view = read_native_results_v2(run_dir)
-    if not isinstance(view, dict) or not all(key in view for key in ("manifest", "score_set", "predictions")):
-        raise RuntimeError("dag-ml returned an invalid native results view")
-    return view
-
-
-def _digest(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for block in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def _regular_file(path: Path) -> None:
-    if path.is_symlink() or not path.is_file():
-        raise ValueError(f"experiment member must be a regular file: {path.name}")
-
-
-def _validate_id(value: str, label: str) -> str:
-    if not isinstance(value, str) or not value or len(value) > 256 or any(ord(char) < 33 or ord(char) == 127 for char in value):
-        raise ValueError(f"{label} must be a nonempty printable identifier")
-    return value
-
-
-def _variant_ids(view: dict[str, Any]) -> set[str]:
-    rows = view["predictions"]
-    reports = view["score_set"].get("reports", [])
-    if not isinstance(rows, list) or not isinstance(reports, list):
-        raise TypeError("native results prediction rows and score reports must be lists")
-    return {
-        value for value in [
-            *(row.get("variant_id") for row in rows if isinstance(row, dict)),
-            *(report.get("variant_id") for report in reports if isinstance(report, dict)),
-        ] if isinstance(value, str) and value
-    }
-
-
-def _check_winner(view: dict[str, Any], winner_variant_id: str) -> None:
-    _validate_id(winner_variant_id, "winner_variant_id")
-    variants = _variant_ids(view)
-    if winner_variant_id not in variants:
-        raise ValueError(f"winner_variant_id {winner_variant_id!r} is absent from native results")
-    recorded = view["manifest"].get("selected_variant_id")
-    _validate_id(recorded, "manifest selected_variant_id")
-    if recorded != winner_variant_id:
-        raise ValueError("winner_variant_id disagrees with native results manifest")
-
-
-def _check_archive(directory: Path) -> None:
-    """Core compares the model with the results: run, winner, scores and predictions."""
-    from ._native_pipeline import _invoke
-
-    try:
-        _invoke(None, "experiment-open", None, input=directory)
-    except RuntimeError as error:
-        raise ValueError(str(error)) from error
 
 
 @dataclass(frozen=True)
@@ -95,10 +22,15 @@ class Experiment:
     """
 
     path: Path
-    index: dict[str, Any]
+    _owner: Any
     view: dict[str, Any]
     workspace_id: str | None = None
     workspace_revision: int | None = None
+    _arrays: bool = True
+
+    @property
+    def index(self) -> dict[str, Any]:
+        return self._owner.index
 
     @property
     def winner_variant_id(self) -> str:
@@ -106,44 +38,19 @@ class Experiment:
 
     @property
     def model_archive(self) -> Path | None:
-        return self.path / _MODEL_FILE if self.index["model_archive"] is not None else None
+        return self._owner.model_archive
 
     def summary(self) -> dict[str, Any]:
         """Return identity and scope; no score is recomputed or aggregated."""
-        return {
-            "schema": _SCHEMA,
-            "run_id": self.index["run_id"],
-            "winner_variant_id": self.winner_variant_id,
-            "variant_ids": sorted(_variant_ids(self.view)),
-            "score_report_count": len(self.view["score_set"]["reports"]),
-            "prediction_row_count": len(self.view["predictions"]),
-            "selection_metric": self.view["score_set"].get("selection_metric"),
-            "model_archive": str(self.model_archive) if self.model_archive else None,
-            "validation_level": "native_results_and_model_prediction_closure" if self.model_archive else "native_results",
-            "unattested_display_fields": ["dataset", "task_type"],
-        }
+        return self._owner.summary()
 
     def compare(self, *, variant_id: str | None = None, partition: str | None = None) -> list[dict[str, Any]]:
         """Expose each native score report with its own fold and partition."""
-        if variant_id is not None and variant_id not in _variant_ids(self.view):
-            raise KeyError(f"unknown variant_id {variant_id!r}")
-        return [
-            {**deepcopy(report), "is_winner": report.get("variant_id") == self.winner_variant_id}
-            for report in self.view["score_set"]["reports"]
-            if (variant_id is None or report.get("variant_id") == variant_id)
-            and (partition is None or report.get("partition") == partition)
-        ]
+        return self._owner.compare(variant_id, partition)
 
     def predictions(self, *, variant_id: str | None = None, partition: str | None = None, fold_id: str | None = None) -> list[dict[str, Any]]:
         """Extract native prediction rows, including sample identity and shape."""
-        if variant_id is not None and variant_id not in _variant_ids(self.view):
-            raise KeyError(f"unknown variant_id {variant_id!r}")
-        return [
-            deepcopy(row) for row in self.view["predictions"]
-            if (variant_id is None or row["variant_id"] == variant_id)
-            and (partition is None or row["partition"] == partition)
-            and (fold_id is None or row["fold_id"] == fold_id)
-        ]
+        return self._owner.predictions(self._arrays, variant_id, partition, fold_id)
 
     def export(self, destination: str | Path, *, kind: str = "predictions", variant_id: str | None = None,
                partition: str | None = None, fold_id: str | None = None) -> Path:
@@ -171,83 +78,18 @@ def save_experiment(
     model_archive: str | Path | None = None,
 ) -> Experiment:
     """Copy a native result and optional verified Core Archive V2 atomically."""
-    _validate_id(run_id, "run_id")
-    _validate_id(winner_variant_id, "winner_variant_id")
-    source = Path(native_results_dir)
-    for name in _RESULT_FILES:
-        _regular_file(source / name)
-    archive = Path(model_archive) if model_archive is not None else None
-    if archive is not None:
-        _regular_file(archive)
+    from . import _native
 
-    target = Path(destination)
-    if target.exists() or target.is_symlink():
-        raise FileExistsError(f"experiment destination already exists: {target}")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = Path(tempfile.mkdtemp(prefix=f".{target.name}.", dir=target.parent))
-    try:
-        result_dir = temporary / "results"
-        result_dir.mkdir()
-        for name in _RESULT_FILES:
-            shutil.copyfile(source / name, result_dir / name)
-        model_hash = None
-        if archive is not None:
-            shutil.copyfile(archive, temporary / _MODEL_FILE)
-            model_hash = _digest(temporary / _MODEL_FILE)
-        index = {
-            "schema": _SCHEMA,
-            "run_id": run_id,
-            "winner_variant_id": winner_variant_id,
-            "results": {name: _digest(result_dir / name) for name in _RESULT_FILES},
-            "model_archive": {"path": _MODEL_FILE, "sha256": model_hash} if model_hash else None,
-        }
-        (temporary / _INDEX_FILE).write_text(json.dumps(index, sort_keys=True, separators=(",", ":"), allow_nan=False), encoding="utf-8")
-        # Verify the copied files once. The publication renames the same files.
-        saved = open_experiment(temporary)
-        from . import _native
-
-        _native.publish_directory_noreplace(str(temporary), str(target))
-    except BaseException:
-        shutil.rmtree(temporary)
-        raise
-    return replace(saved, path=target)
+    owner = _native.Experiment.save(native_results_dir, destination, run_id, winner_variant_id, model_archive)
+    return Experiment(Path(destination), owner, owner.view)
 
 
 def open_experiment(path: str | Path) -> Experiment:
     """Reopen a closed experiment after file hashes and native validation."""
-    directory = Path(path)
-    _regular_file(directory / _INDEX_FILE)
-    index = json.loads((directory / _INDEX_FILE).read_text(encoding="utf-8"))
-    if not isinstance(index, dict) or index.get("schema") != _SCHEMA:
-        raise ValueError(f"unsupported experiment index: {index.get('schema') if isinstance(index, dict) else index!r}")
-    if not {"run_id", "winner_variant_id", "results", "model_archive"} <= set(index):
-        raise ValueError("unsupported experiment index: a field is missing")
-    _validate_id(index["run_id"], "run_id")
-    _validate_id(index["winner_variant_id"], "winner_variant_id")
-    if not isinstance(index["results"], dict) or set(index["results"]) != set(_RESULT_FILES):
-        raise ValueError("experiment results inventory is invalid")
-    for name in _RESULT_FILES:
-        member = directory / "results" / name
-        _regular_file(member)
-        if _digest(member) != index["results"][name]:
-            raise ValueError(f"experiment result hash mismatch: {name}")
-    model = index["model_archive"]
-    if model is not None:
-        if not isinstance(model, dict) or set(model) != {"path", "sha256"} or model["path"] != _MODEL_FILE:
-            raise ValueError("experiment model archive reference is invalid")
-        member = directory / _MODEL_FILE
-        _regular_file(member)
-        if _digest(member) != model["sha256"]:
-            raise ValueError("experiment model archive hash mismatch")
-    view = _native_view(directory / "results")
-    _check_winner(view, index["winner_variant_id"])
-    recorded_run_id = view["manifest"].get("run_id")
-    _validate_id(recorded_run_id, "manifest run_id")
-    if recorded_run_id != index["run_id"]:
-        raise ValueError("experiment run_id disagrees with native results manifest")
-    if model is not None:
-        _check_archive(directory)
-    return Experiment(directory, index, view)
+    from . import _native
+
+    owner = _native.Experiment.open(path)
+    return Experiment(Path(path), owner, owner.view)
 
 
 def open_workspace_experiment(
@@ -268,6 +110,7 @@ def open_workspace_experiment(
     `at_revision` to read an earlier one after later writes. With `arrays`
     false, the rows have their scores and array shapes, without the arrays.
     """
+    from . import _native
     from ._native_workspace import native_workspace
 
     fields: dict[str, Any] = {} if arrays else {"arrays": False}
@@ -279,17 +122,5 @@ def open_workspace_experiment(
         fields["expected_workspace_id"] = expected_workspace_id
     receipt = native_workspace(path, "query", run_id=run_id, read_only=True, cli=cli, **fields)
     view = receipt["result"]
-    if not isinstance(view, dict) or set(view) != {"manifest", "score_set", "predictions"}:
-        raise ValueError(f"Workspace run {run_id!r} is not a closed experiment")
-    manifest = view["manifest"]
-    if not isinstance(manifest, dict) or manifest.get("run_id") != run_id:
-        raise ValueError("Workspace experiment run identity does not match the query")
-    winner = manifest.get("selected_variant_id")
-    _check_winner(view, winner)
-    return Experiment(
-        Path(path),
-        {"schema": _SCHEMA, "run_id": run_id, "winner_variant_id": winner, "model_archive": None},
-        view,
-        workspace_id=receipt["workspace_id"],
-        workspace_revision=receipt["revision"],
-    )
+    owner = _native.Experiment.from_workspace(path, run_id, view)
+    return Experiment(Path(path), owner, view, receipt["workspace_id"], receipt["revision"], arrays)

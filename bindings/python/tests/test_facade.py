@@ -81,19 +81,14 @@ class FacadeImportSurfaceTests(unittest.TestCase):
             "NativeArchiveUnavailableError",
             "PortableDataset",
             "PipelineDefinition",
-            "CORE_FACADE_EXPORTS",
-            "EXECUTION_ENGINE_EXPORTS",
-            "TOPOLOGY_EXPORTS",
             "Upstream",
             "available_upstreams",
             "capability_manifest",
-            "core_facade_exports",
             "execution_profiles",
             "dataset",
             "dag_ml",
             "dag_ml_data",
             "datasets",
-            "execution_engine_exports",
             "formats",
             "import_upstream",
             "inspect_methods_archive_v2_predictors",
@@ -115,7 +110,6 @@ class FacadeImportSurfaceTests(unittest.TestCase):
             "predict_methods_archive_v2_matrix",
             "predict_n4a_native",
             "produce_n4a_native",
-            "release_topology_manifest",
             "retrain_n4a_native",
             "write_n4a_container",
             "write_n4a_file",
@@ -137,7 +131,6 @@ class FacadeImportSurfaceTests(unittest.TestCase):
             "runtime_surfaces",
             "upstream_status",
             "upstreams",
-            "validate_core_facade",
         ]
 
         self.assertCountEqual(n4core.__all__, expected_exports)
@@ -152,17 +145,6 @@ class FacadeImportSurfaceTests(unittest.TestCase):
         for name in n4core.__all__:
             with self.subTest(name=name):
                 self.assertIs(getattr(n4a, name), getattr(n4core, name))
-
-    def test_core_advertises_the_complete_aggregate_contract(self) -> None:
-        expected = set(n4core.__all__)
-        self.assertEqual(set(nirs4all_core.__all__), expected)
-        self.assertTrue(
-            set(n4core.execution_engine_exports()) <= set(nirs4all_core.__all__)
-        )
-        self.assertEqual(
-            n4core.validate_core_facade(nirs4all_core),
-            {"missing_public_exports": (), "missing_execution_exports": ()},
-        )
 
     def test_facades_point_at_the_shipped_aggregate(self) -> None:
         for facade in (n4a, nirs4all_core):
