@@ -1,7 +1,7 @@
 # The model of a run, in memory or in a file. Core predicts, trains again and explains.
 
 #' The model of one row of the results
-#' @param object The result of [nirs4all_run()], a session, an experiment or a workspace.
+#' @param object The result of [nirs4all_run()], a session, an experiment, a workspace or the path or raw bytes of a `.n4a` file.
 #' @param row A row of [nirs4all_results()], or a run id. By default the best model; a workspace needs it.
 #' @return The run with this final model.
 #' @export
@@ -26,6 +26,7 @@ nirs4all_model <- function(object, row = NULL) {
     if (is.null(model$model)) stop("this session has no model yet: call session$run(dataset)", call. = FALSE)
     model <- model$model
   }
+  if (is.raw(model)) return(.nirs4all_with_archive(model, nirs4all_load_model))
   if (.nirs4all_is_path(model)) return(nirs4all_load_model(model))
   if (!inherits(model, c("nirs4all_run", "nirs4all_runs", "nirs4all_fitted", "nirs4all_multimodal")))
     stop("the model is the result of nirs4all_run(), a session, or the path of a .n4a file", call. = FALSE)
@@ -35,10 +36,11 @@ nirs4all_model <- function(object, row = NULL) {
 .nirs4all_fitted_of <- function(path) structure(list(archive = readBin(path, "raw", file.size(path))), class = "nirs4all_fitted")
 
 .nirs4all_with_archive <- function(model, call) {
-  if (!inherits(model, "nirs4all_fitted")) return(call(NULL))
+  if (inherits(model, "nirs4all_fitted")) model <- model$archive
+  if (!is.raw(model)) return(call(NULL))
   path <- tempfile(fileext = ".n4a")
   on.exit(unlink(path))
-  writeBin(model$archive, path)
+  writeBin(model, path)
   call(path)
 }
 
