@@ -190,6 +190,17 @@ fn no_fold_separates_a_group_of_a_metadata_column() {
         }
     }
 
+    // A group column for the split cannot hide a scan of a training leaf in the test set.
+    let mut scans = repetitions::declared_scans();
+    scans["dataset"]["dataset"]["partitions"]["values"][23] = json!("test");
+    scans["dataset"]["dataset"]["metadata"]["batch"] = json!(["A", "B", "C"].repeat(8));
+    scans["pipeline"] = json!({"schema":"dag-ml.pipeline-dsl.v1",
+        "dsl":[{"split":split, "group_by":"batch"}, ridge]});
+    let error = crate::pipeline_workflow::run(&scans, "", &library(), "partition")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("cannot cross partitions"), "{error}");
+
     let grouped = held(json!({"group_by": "batch"}));
     // Two of the six groups, of two rows each.
     assert_eq!(grouped.len(), 4);
@@ -544,15 +555,16 @@ fn a_split_reads_the_folds_of_a_file() {
     assert_eq!(record["config"]["pipeline"]["dsl"], recipe);
 
     // One scan of every specimen on each side of a file holdout.
-    let mut scans = repetitions::scanned(2);
-    scans["fold_ids"] = json!(vec![Value::Null; 24]);
-    scans["origin_ids"] = scans["dataset"]["metadata"]["leaf"].clone();
+    let mut scans = repetitions::declared_scans();
+    scans["pipeline"] = json!({"schema":"dag-ml.pipeline-dsl.v1", "dsl":recipe});
     std::fs::write(
         &path,
         json!([{"train": part(0..12), "val": part(12..24)}]).to_string(),
     )
     .unwrap();
-    let error = run(recipe.clone(), &scans).unwrap_err();
+    let error = crate::pipeline_workflow::run(&scans, "", &library(), "holdout")
+        .unwrap_err()
+        .to_string();
     assert!(
         error.contains("An origin cannot cross partitions or folds"),
         "{error}"

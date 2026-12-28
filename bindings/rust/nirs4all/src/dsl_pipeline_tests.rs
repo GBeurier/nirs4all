@@ -1108,7 +1108,7 @@ fn a_tag_routes_rows_or_only_counts_them() {
     if !crate::methods::test_runtime::available() {
         return;
     }
-    let data = data();
+    let mut data = data();
     let model = json!({"model": {"class": RIDGE, "params": {"alpha": 0.5}}});
     let (kept, high) = (
         json!([{"class": SNV}]),
@@ -1136,6 +1136,8 @@ fn a_tag_routes_rows_or_only_counts_them() {
             .map(|step| step["name"].as_str().unwrap().to_string())
             .collect::<BTreeSet<_>>()
     };
+    // Only row 0 lies beyond the IQR fences in the two folds that train on it.
+    data["dataset"]["y"]["values"][0] = json!(100.0);
     let filter =
         json!({"class": "n4m:filters.y_outlier", "params": {"method": "iqr", "threshold": 1.5}});
     let exclude = json!({"sample_filter": {"filters": [filter], "mode": "any"}});
@@ -1150,8 +1152,11 @@ fn a_tag_routes_rows_or_only_counts_them() {
 
     // A filter that reads y, and one that stores no state, can only count.
     let plain = run(json!([{"class": SCALE}, model]), &data).unwrap();
-    for name in ["y_outlier", "x_outlier"] {
-        let filter = json!({"class": format!("n4m:filters.{name}")});
+    assert_ne!(oof(&excluded), oof(&plain));
+    for (name, filter) in [
+        ("y_outlier", filter),
+        ("x_outlier", json!({"class": "n4m:filters.x_outlier"})),
+    ] {
         let counted = run(json!([{"tag": filter}, {"class": SCALE}, model]), &data).unwrap();
         assert_eq!(oof(&counted), oof(&plain));
         assert_eq!(predict(&counted), predict(&plain));
