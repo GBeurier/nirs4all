@@ -23,8 +23,8 @@ Distribution name `nirs4all-core`, imported as `nirs4all_core`.
 pip install nirs4all-core
 ```
 
-The base install declares only `PyYAML` as a Python package dependency and
-includes the compiled Rust archive bridge. Host-language upstream packages
+The base install needs no other Python package and includes the compiled Rust
+archive bridge. Host-language upstream packages
 are optional extras, so you choose what to bring in:
 
 ```bash
