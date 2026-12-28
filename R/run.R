@@ -59,7 +59,6 @@ nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_arti
   apart <- lapply(tuning[intersect(c("score_data", "calibration_data"), names(tuning))], .nirs4all_dataset_text)
   if (length(apart)) tuning[names(apart)] <- NULL
   if (!is.null(tuning$storage)) tuning$storage <- .nirs4all_full_path(tuning$storage)
-  recipe <- if (is.character(pipeline) && length(pipeline) > 1L) .nirs4all_quote(pipeline) else .nirs4all_recipe(pipeline)
   datasets <- if (.nirs4all_are_datasets(dataset)) as.list(dataset) else list(dataset)
   write <- function(value) .nirs4all_json(.nirs4all_write(value))
   beside <- list(prediction_names = .nirs4all_maybe(prediction_names, function(names) .nirs4all_quote(as.list(names))),
@@ -71,7 +70,7 @@ nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_arti
   path <- function(value) .nirs4all_maybe(.nirs4all_full_path(value), .nirs4all_quote)
   computing <- list(n_jobs = .nirs4all_maybe(n_jobs), checkpoint = path(checkpoint), workspace = path(workspace),
                     results_path = path(results_path))
-  request <- c(list(datasets = .nirs4all_list(items), pipeline = recipe, save_charts = write(save_charts)), apart, beside, computing)
+  request <- c(list(datasets = .nirs4all_list(items), pipeline = .nirs4all_recipe(pipeline, run = TRUE), save_charts = write(save_charts)), apart, beside, computing)
   answer <- .nirs4all_call("run", list(source_id = source_id, methods_library = .nirs4all_library(), run_id = .nirs4all_run_id("pipeline")),
                            do.call(.nirs4all_object, request), follow = follow)
   single <- is.null(answer$runs)

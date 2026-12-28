@@ -1,20 +1,17 @@
 # A recipe of R as JSON. Core reads it: nothing is interpreted here.
 
-.nirs4all_recipe <- function(recipe) {
-  if (.nirs4all_is_path(recipe)) return(.nirs4all_recipe_text(recipe))
-  .nirs4all_json(.nirs4all_write(if (.nirs4all_is_step(recipe)) list(recipe) else recipe))
+.nirs4all_recipe <- function(recipe, run = FALSE) {
+  if (.nirs4all_is_path(recipe)) return(.nirs4all_recipe_text(recipe, run))
+  .nirs4all_json(.nirs4all_write(if (.nirs4all_is_object(recipe)) list(recipe) else recipe))
 }
 
-.nirs4all_recipe_text <- function(recipe) {
+.nirs4all_recipe_text <- function(recipe, run = FALSE) {
   if (grepl("^\\s*[[{]", recipe)) return(recipe)
+  if (run) return(.nirs4all_quote(path.expand(recipe)))
   if (!file.exists(recipe)) stop("there is no recipe file `", recipe, "`", call. = FALSE)
   if (grepl("\\.json$", recipe, ignore.case = TRUE)) .nirs4all_read_text(recipe) else
     nirs4all_native_json(.nirs4all_call("recipe-read", list(input = .nirs4all_full_path(recipe))))
 }
-
-# One step by itself: an object of R, of n4m or of nirs4all_operator(), or a list with its class.
-.nirs4all_is_step <- function(value) .nirs4all_is_object(value) ||
-  is.list(value) && (inherits(value, "nirs4all_operator") || !is.null(value[["method_id"]]) || !is.null(value[["class"]]))
 
 # The same recipe without R objects. A model that stands alone in a list of steps goes under `model`, and folds under `split`.
 .nirs4all_write <- function(value, under = "") {
@@ -27,7 +24,7 @@
   }
   if (inherits(value, "nirs4all_operator"))
     return(list(class = value$class, params = .nirs4all_params(value$params)))
-  if (is.list(value) && is.character(value[["method_id"]]) && is.null(value[["role"]]))
+  if (is.list(value) && is.character(value[["method_id"]]) && is.null(value[["role"]]) && is.null(value[["bases"]]))
     return(list(class = paste0("n4m:", value$method_id), params = .nirs4all_params(value$params)))
   if (inherits(value, "integer64")) return(.nirs4all_numbers(value, "a parameter"))
   if (is.factor(value)) return(as.character(value))
