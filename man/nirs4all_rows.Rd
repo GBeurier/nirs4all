@@ -66,7 +66,13 @@ nirs4all_update_metadata(
 
 nirs4all_add_targets(data, values)
 
-nirs4all_add_samples(data, X, indexes = list())
+nirs4all_add_samples(
+  data,
+  X,
+  indexes = list(),
+  wavelengths = NULL,
+  unit = "nm"
+)
 
 nirs4all_augment_samples(data, X, augmentation, selector = list(), count = 1L)
 
@@ -102,6 +108,8 @@ nirs4all_signal_type(data, src = 1L, redetect = FALSE)
 \item{X}{Spectra to append, one matrix or a list of matrices.}
 
 \item{indexes}{Named list with partition and sample ids in \code{sample}.}
+
+\item{wavelengths, unit}{Positions of the columns of \code{X} and their unit, as for \code{\link[=nirs4all_dataset]{nirs4all_dataset()}}.}
 
 \item{augmentation}{Name of the copies.}
 
