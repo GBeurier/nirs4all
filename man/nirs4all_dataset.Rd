@@ -29,7 +29,7 @@ nirs4all_dataset(
 \item{X}{The spectra: a numeric matrix or data frame with one row for each sample, or a list of them for
 several sources. Or files, which IO reads: the path of a table or of a file of an instrument, of a folder, or of a
 configuration in YAML or JSON; several paths; or the configuration as a list, as \code{list(train_x = "X.csv", train_y = "y.csv")}.
-Or the record of IO, as a list or as JSON text. \code{NA} is a missing value, which the \code{na_policy} of a recipe reads.
+The configuration can also hold matrices or data frames in place of files. Or give the record of IO as a list or as JSON text. \code{NA} is a missing value, which the \code{na_policy} of a recipe reads.
 Numeric column names normally give wavelengths in nm. IO treats V1 through Vn in order as column numbers
 for both bands and targets. Other orders keep their names, such as V2, V1.}
 

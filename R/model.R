@@ -136,7 +136,7 @@ nirs4all_predict <- function(model, data, sample_ids = NULL) {
   structure(list(y_pred = .nirs4all_bound(answer$y_pred), raw_values = .nirs4all_bound(answer$raw_values),
                  sample_ids = as.character(unlist(answer$sample_ids)), target_names = as.character(unlist(answer$target_names)),
                  y_proba = proba, class_names = classes, row_identity = answer$row_identity),
-            class = "nirs4all_prediction", native_json = attr(answer, "native_json"))
+            class = "nirs4all_prediction", native_json = attr(answer, "native_json"), unnamed_targets = answer$unnamed_targets)
 }
 
 #' @export

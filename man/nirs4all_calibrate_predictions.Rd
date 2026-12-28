@@ -39,7 +39,7 @@ nirs4all_apply_calibration(
 )
 }
 \arguments{
-\item{y_true, y_pred}{The measured and the predicted values. For classes, the class of each row and the probability of each class.}
+\item{y_true, y_pred}{The measured and the predicted values. Named targets match by name. For classes, the class of each row and the probability of each class.}
 
 \item{sample_ids}{The names of the rows. Repeated scans of a sample repeat its name.}
 
@@ -49,7 +49,7 @@ nirs4all_apply_calibration(
 
 \item{groups, group_by}{Named columns, one value for each row, and the names of those with their own intervals.}
 
-\item{classes}{The classes, in the order of the columns of \code{y_pred}.}
+\item{classes}{The classes in the order of the result. Named probability columns of \code{y_pred} match them by name and supply them when omitted.}
 
 \item{origin_ids, augmented}{For rows made from others: the name of their origin, and whether each row is one.}
 

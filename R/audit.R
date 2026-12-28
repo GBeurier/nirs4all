@@ -74,7 +74,7 @@
     }
     values <- stats::predict(model, newdata = data)
   }
-  answer <- list(sample_ids = rows$sample_ids, values = .nirs4all_rows(unname(values), "predictions"))
+  answer <- c(list(sample_ids = rows$sample_ids, values = .nirs4all_rows(unname(values), "predictions")), .nirs4all_prediction_columns(values))
   if (!is.null(classes)) answer$classes <- as.list(classes)
   answer
 }
@@ -135,6 +135,12 @@ nirs4all_calibrate <- function(model, data, coverages = 0.9, unit = NULL, group_
   lapply(seq_len(nrow(values)), function(i) as.list(unname(values[i, ])))
 }
 
+.nirs4all_prediction_columns <- function(values) {
+  labels <- .nirs4all_column_names(values)
+  if (!is.null(labels$names)) return(list(prediction_names = .nirs4all_decode(labels$names)))
+  list(counted_predictions = !is.null(labels$counted))
+}
+
 # One entry per row in every column. Repeated scans of a sample repeat its ID.
 .nirs4all_conformal_rows <- function(y_pred, sample_ids, y_true = NULL, unit_ids = NULL, groups = NULL,
                                      origin_ids = NULL, augmented = NULL, given_ids = NULL) {
@@ -145,7 +151,13 @@ nirs4all_calibrate <- function(model, data, coverages = 0.9, unit = NULL, group_
   labels <- if (is.null(ids)) given_ids else unlist(ids)
   rows <- list(sample_ids = ids, predictions = .nirs4all_rows(y_pred, "y_pred", labels),
                unit_ids = names_of(unit_ids, "unit_ids"), origin_ids = names_of(origin_ids, "origin_ids"))
-  if (!is.null(y_true)) rows$truth <- .nirs4all_rows(y_true, "y_true", labels, text = TRUE)
+  rows <- c(rows, .nirs4all_prediction_columns(y_pred))
+  if (!is.null(y_true)) {
+    rows$truth <- .nirs4all_rows(y_true, "y_true", labels, text = TRUE)
+    known <- .nirs4all_column_names(y_true)
+    if (!is.null(known$names)) rows$truth_names <- .nirs4all_decode(known$names)
+    rows$counted_truth <- !is.null(known$counted)
+  }
   if (!is.null(augmented)) rows$augmented <- as.list(as.logical(augmented))
   if (length(groups)) rows$groups <- Map(cells, as.list(groups), names(groups))
   rows[!vapply(rows, is.null, logical(1))]
@@ -154,12 +166,12 @@ nirs4all_calibrate <- function(model, data, coverages = 0.9, unit = NULL, group_
 #' Calibrate from the predictions of any model
 #'
 #' [nirs4all_calibrate()] predicts for you. These functions take the held-out predictions of any model.
-#' @param y_true,y_pred The measured and the predicted values. For classes, the class of each row and the probability of each class.
+#' @param y_true,y_pred The measured and the predicted values. Named targets match by name. For classes, the class of each row and the probability of each class.
 #' @param sample_ids The names of the rows. Repeated scans of a sample repeat its name.
 #' @param coverages,multi_target_policy,small_sample_policy See [nirs4all_calibrate()].
 #' @param unit,unit_ids The name of a unit larger than the sample, and the unit of each row.
 #' @param groups,group_by Named columns, one value for each row, and the names of those with their own intervals.
-#' @param classes The classes, in the order of the columns of `y_pred`.
+#' @param classes The classes in the order of the result. Named probability columns of `y_pred` match them by name and supply them when omitted.
 #' @param origin_ids,augmented For rows made from others: the name of their origin, and whether each row is one.
 #' @param training_ids,training_unit_ids The samples and the units of the training, to check the guarantee.
 #' @param given_ids Names supplied after the prediction.
@@ -189,15 +201,16 @@ nirs4all_apply_calibration <- function(calibration, y_pred, sample_ids, y_true =
 }
 
 .nirs4all_apply <- function(calibration, y_pred, sample_ids, y_true, unit_ids, groups, origin_ids, row_identity, given_ids,
-                             view = "cells", columns = NULL) {
+                             view = "cells", columns = NULL, target_names = NULL) {
   if (!is.null(given_ids)) given_ids <- .nirs4all_id_strings(given_ids, NROW(y_pred))
   stored <- .nirs4all_is_path(calibration)
   rows <- .nirs4all_conformal_rows(y_pred, sample_ids, y_true, unit_ids, groups, origin_ids, given_ids = given_ids)
   rows$row_identity <- row_identity
-  .nirs4all_call("apply_calibration", list(archive = if (stored) normalizePath(calibration, mustWork = TRUE)),
+  if (length(target_names)) rows$prediction_names <- as.list(target_names)
+  .nirs4all_warn(.nirs4all_call("apply_calibration", list(archive = if (stored) normalizePath(calibration, mustWork = TRUE)),
     .nirs4all_object(rows = .nirs4all_json(rows), given_ids = .nirs4all_maybe(.nirs4all_names(given_ids)),
                      view = .nirs4all_quote(view), calibration_columns = .nirs4all_maybe(columns),
-                     calibration = if (!stored) .nirs4all_untouched(calibration)))
+                     calibration = if (!stored) .nirs4all_untouched(calibration))))
 }
 
 #' Prediction intervals of new samples
@@ -213,7 +226,7 @@ nirs4all_apply_calibration <- function(calibration, y_pred, sample_ids, y_true =
 nirs4all_predict_calibrated <- function(calibration, prediction, sample_ids = NULL, unit_ids = NULL, groups = NULL) {
   if (!inherits(prediction, "nirs4all_prediction")) prediction <- structure(list(y_pred = prediction), class = "nirs4all_prediction")
   applied <- .nirs4all_apply(calibration, prediction$y_pred, prediction$sample_ids, NULL, unit_ids, groups, NULL,
-                              prediction$row_identity, sample_ids, "intervals")
+                              prediction$row_identity, sample_ids, "intervals", target_names = if (!isTRUE(attr(prediction, "unnamed_targets"))) prediction$target_names)
   prediction$sample_ids <- as.character(unlist(applied$sample_ids))
   prediction$row_identity <- applied$row_identity
   prediction$intervals <- do.call(rbind, lapply(applied$intervals, function(band)
@@ -229,7 +242,8 @@ nirs4all_predict_calibrated <- function(calibration, prediction, sample_ids = NU
 nirs4all_conformal_metrics <- function(prediction, y_true, sample_ids = NULL, unit_ids = NULL, groups = NULL) {
   if (is.null(prediction$calibration)) stop("this prediction has no calibration: use the result of nirs4all_predict_calibrated()", call. = FALSE)
   .nirs4all_apply(prediction$calibration, prediction$y_pred, prediction$sample_ids, y_true, unit_ids, groups, NULL,
-                   prediction$row_identity, sample_ids, "metrics", prediction$calibration_columns)$results
+                   prediction$row_identity, sample_ids, "metrics", prediction$calibration_columns,
+                   if (!isTRUE(attr(prediction, "unnamed_targets"))) prediction$target_names)$results
 }
 
 # The members of a robustness request that say how the errors are read.
@@ -300,6 +314,7 @@ nirs4all_robustness_report <- function(data, reference, scenarios, mode = "clean
                                        calibration = NULL, training_ids = NULL) {
   points <- function(part) if (!is.null(part)) {
     part$sample_ids <- as.list(as.character(part$sample_ids))
+    part <- c(part, .nirs4all_prediction_columns(part$values))
     part$values <- .nirs4all_rows(part$values, "values")
     if (!is.null(part$classes)) part$classes <- as.list(part$classes)
     part

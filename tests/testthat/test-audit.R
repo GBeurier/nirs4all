@@ -80,3 +80,34 @@ test_that("a function recalibrates on the changed rows of a separate partition",
   expect_equal(report$scenarios[[1]]$conformal$results[[1]]$row_metrics$mean_width, 1.5)
   expect_equal(report$scenarios[[1]]$conformal$guarantee, "active")
 })
+
+test_that("calibration follows the names on each table", {
+  skip_without_core()
+  p <- data.frame(ash = 1:12, oil = 101:112)
+  ids <- paste0("s", 1:12)
+  for (columns in list(c("ash", "oil"), c("V1", "V2"))) {
+    names(p) <- columns
+    truth <- p
+    truth[[1]] <- truth[[1]] + 1
+    truth[[2]] <- truth[[2]] + 10
+    cal <- nirs4all_calibrate_predictions(truth[2:1], p, ids, coverages = .75, training_ids = "other")
+    found <- nirs4all_predict_calibrated(cal, p[1:2, 2:1], c("a", "b"))
+    limits <- found$intervals
+    expect_equal(limits$upper[limits$target == 1], 111:112)
+    expect_equal(limits$upper[limits$target == 2], 2:3)
+    scores <- nirs4all_conformal_metrics(found, truth[1:2, ])
+    expect_equal(vapply(scores, function(s) s$unit_coverage, 0), c(1, 1))
+  }
+})
+
+test_that("probability headings supply or match the classes", {
+  skip_without_core()
+  p <- data.frame(b = c(0, 1, 0), a = c(1, 0, 1))
+  fit <- function(classes = NULL) nirs4all_calibrate_predictions(
+    c("a", "b", "a"), p, letters[1:3], coverages = .75, training_ids = "other", classes = classes)
+  expect_equal(unlist(fit()$options$classes), c("b", "a"))
+  cal <- fit(c("a", "b"))
+  found <- nirs4all_apply_calibration(cal, p, letters[4:6])
+  expect_equal(unlist(found$predictions[[1]]), c(1, 0))
+  expect_error(fit(c("a", "c")), "must name the classes")
+})
