@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A search runs each recipe on each dataset. Prediction refuses a row from another run and a request that would silently skip a dataset.
 - Import charts, workspace functions and dataset construction from `nirs4all`. See the migration table for the renamed arguments and dataset methods.
 
+- `PredictResult.raw_values` holds the numbers of the model beside the classes of `y_pred`, as in R, JavaScript and Octave.
 - `SpectroDataset` aligns added rows and copies by source and band and refuses extra targets before a run.
 - Prediction, transformation and explanation read dataset tuples and mappings as training does, including the groups in `(X, y, {"groups": g})`.
 - `SpectroDataset.rows()` shows positions, sample ids, partitions and copy origins for the same selectors as `x()`. Use `set_groups()` and `set_header_unit()` to change those declarations.

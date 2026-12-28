@@ -49,6 +49,7 @@ def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
         sample_ids=None if answer["unnamed_matrix"] else answer["sample_ids"],
         y_proba=np.asarray(answer["y_proba"]) if "y_proba" in answer else None,
         class_names=answer.get("class_names"),
+        raw_values=np.asarray(answer["raw_values"]),
     )
 
 

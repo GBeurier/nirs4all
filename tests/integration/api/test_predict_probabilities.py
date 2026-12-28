@@ -113,6 +113,7 @@ def test_classifier_on_joined_sources(spectra: Any, tmp_path: Path) -> None:
     ).fit(x, y)
     predicted = nirs4all.predict(path, {"X": [new[:, :3], new[:, 3:]]})
     assert predicted.class_names == direct.classes_.tolist()
+    np.testing.assert_array_equal(np.asarray(predicted.class_names)[predicted.raw_values.astype(int)], predicted.y_pred)
     np.testing.assert_allclose(predicted.y_proba, direct.predict_proba(new), rtol=0, atol=1e-5)
 
 
@@ -236,5 +237,5 @@ def test_other_models_return_no_probabilities(spectra: Any, tmp_path: Path, mode
     x, y, new = spectra
     target = y if isinstance(model, LinearSVC) else x[:, 0]
     result = nirs4all.predict(exported([KFold(3), {"model": model}], x, target, tmp_path), new)
-    assert result.y_proba is None and result.class_names is None
+    assert result.y_proba is None and result.class_names == (np.unique(y).tolist() if isinstance(model, LinearSVC) else None)
     assert not [name for name in result.to_dataframe() if name.startswith("y_proba")]

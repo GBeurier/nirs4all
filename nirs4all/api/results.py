@@ -37,6 +37,7 @@ class PredictResult:
         y_proba: One column of probabilities for each class, for a classifier that has them.
         class_names: The class of each column of `y_proba`, as written in `y_pred`.
         intervals: The limits of :func:`nirs4all.predict_calibrated`, by coverage.
+        raw_values: The numbers that the model gives. For classes named by text, their positions in `class_names`.
 
     Examples:
         >>> result = nirs4all.predict("model.n4a", X_new)
@@ -54,6 +55,7 @@ class PredictResult:
     y_proba: np.ndarray | None = None
     class_names: list[Any] | None = None
     intervals: dict[float, PredictionInterval] = field(default_factory=dict)
+    raw_values: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         self.y_pred = np.asarray(self.y_pred)
