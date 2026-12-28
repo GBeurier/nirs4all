@@ -574,7 +574,7 @@ impl Points {
             return Err("the dataset has none of these rows".into());
         }
         rows.origin_ids = Some(at.iter().map(|at| labelled.origins[*at].clone()).collect());
-        rows.truth = labelled.truth(&at, self)?;
+        rows.truth = labelled.truth(&at, self, &mut rows.warnings)?;
         rows.unit_ids = match &options.unit {
             Some(unit) => Some(labelled.units(&at, unit)?),
             None if labelled.raw["independent_unit_ids"].is_array() => {
@@ -705,20 +705,29 @@ impl<'a> Labelled<'a> {
     }
 
     /// The measured values of the targets that the model predicts, or none without `y`.
-    fn truth(&self, at: &[usize], points: &Points) -> Result<Option<Vec<Vec<Value>>>, String> {
+    fn truth(
+        &self,
+        at: &[usize],
+        points: &Points,
+        warnings: &mut Vec<String>,
+    ) -> Result<Option<Vec<Vec<Value>>>, String> {
         let values = &self.raw["y"]["values"];
         if values.is_null() {
             return Ok(None);
         }
-        use nirs4all_io_core::training_record::{
-            check_order_of_unnamed, target_columns, target_labels,
-        };
+        use nirs4all_io_core::training_record::{target_columns, target_labels};
         let (known, width) = target_labels(self.raw);
         let targets = points.target_names.as_deref().unwrap_or(&known);
         let count = points.target_names.as_ref().map_or(width, Vec::len);
         let names = if points.unnamed_targets { &[] } else { targets };
-        check_order_of_unnamed(names, &known)?;
-        let columns = target_columns(names, count, &known, width)?;
+        let columns = target_columns(
+            names,
+            count,
+            &known,
+            width,
+            self.raw["counted_targets"] == true,
+            warnings,
+        )?;
         let mask = &self.raw["target_mask"]["values"];
         let cell = |values: &Value, row: usize, column: usize| match &values[row] {
             Value::Array(cells) => cells[column].clone(),

@@ -158,6 +158,13 @@ def _rows(x: Any, dataset: Any, sample_ids: Any, metadata: Mapping[str, Sequence
     """The fields of a prediction, including names given beside the data."""
     if (x is None) == (dataset is None):
         raise ValueError("Provide either x or dataset")
+    if hasattr(x, "columns"):
+        from nirs4all_io import dataset_item, load_rows
+
+        data = dataset_item(*load_rows({"X": x, "sample_ids": sample_ids, "metadata": metadata}))["dataset"]
+        source = data["dataset"]["sources"][0]
+        source["array"]["values"] = _cells(source["array"]["values"])
+        return {"dataset": data}
     rows = {"x": x} if dataset is None else {"dataset": _record(dataset)}
     if sample_ids is not None:
         rows["sample_ids"] = [str(name) for name in sample_ids]
@@ -270,7 +277,7 @@ class NativePipeline:
         `dataset` gives the rows with their sources, names and metadata. A model that reads
         several sources needs it. A matrix of NumPy crosses to the native library as it is.
         """
-        return self._ask_rows("predict", x, {"model": self._record, **_rows(x, dataset, sample_ids, metadata)}, methods_library_path, cli)
+        return self._ask_rows("predict", {"model": self._record, **_rows(x, dataset, sample_ids, metadata)}, methods_library_path, cli)
 
     def transform(
         self,
@@ -290,7 +297,7 @@ class NativePipeline:
         or sources have gives one table for each of them.
         """
         record = {"model": self._record, **_rows(x, dataset, sample_ids, metadata)} | ({} if step is None else {"step": step})
-        return step_rows(self._ask_rows("transform", x, record, methods_library_path, cli))
+        return step_rows(self._ask_rows("transform", record, methods_library_path, cli))
 
     @property
     def steps(self) -> list[dict[str, Any]]:
@@ -306,8 +313,9 @@ class NativePipeline:
         text = _states.dumps(self._record, states)
         return _unpickled(host_step_state(text, node, states))
 
-    def _ask_rows(self, what: str, x: Any, record: dict[str, Any], library: str | Path | None, cli: str | Path | None) -> dict[str, Any]:
+    def _ask_rows(self, what: str, record: dict[str, Any], library: str | Path | None, cli: str | Path | None) -> dict[str, Any]:
         """The answer of Core for new rows. A matrix of NumPy crosses to the native library as it is."""
+        x = record.get("x")
         if hasattr(x, "__array_interface__") and x.ndim == 2 and self._in_process(cli):
             record["x"] = {"matrix": 0}
             return self._ask(what, record, library, cli, [x if x.dtype == "float64" else x.astype("float64")])

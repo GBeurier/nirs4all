@@ -2003,4 +2003,62 @@ mod operand_tests {
             .insert("axis".into(), json!({"source":true}));
         assert!(recipe.admit(&manifest, &[]).is_err());
     }
+
+    #[test]
+    fn counted_columns_in_test_data() {
+        if !crate::methods::test_runtime::available() {
+            return;
+        }
+        let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+        let data = |bands: bool, test: bool| {
+            let mut record = crate::test_fixture::dense_training_record();
+            record["numbered_rows"] = true.into();
+            let raw = &mut record["dataset"];
+            let shift = if test { 0.5 } else { 0.0 };
+            let mut x = Vec::new();
+            let mut y = Vec::new();
+            for i in 0..12 {
+                let i = f64::from(i);
+                let mut row = [i + 0.3 + shift, i * i + 0.3];
+                let mut targets = [i + 0.25 + shift, i + 100.25 + shift];
+                if !test {
+                    if bands {
+                        row.reverse();
+                    } else {
+                        targets.reverse();
+                    }
+                }
+                x.push(row);
+                y.push(targets);
+            }
+            let source = &mut raw["sources"][0];
+            source["array"] = json!({"dtype":"float64","shape":[12,2],"values":x});
+            if test {
+                source["counted"] = true.into();
+                raw["counted_targets"] = true.into();
+            } else if bands {
+                source["feature_names"] = json!(["1", "0"]);
+            } else {
+                raw["target_names"] = json!(["V2", "V1"]);
+            }
+            raw["y"] = json!({"dtype":"float64","shape":[12,2],"values":y});
+            record
+        };
+        let model = json!({"model":{"class":"n4m:models.regularized.ridge","params":{"alpha":0.1,"scale_x":false}}});
+        for bands in [true, false] {
+            let request = json!({"dataset":data(bands,false),"test_data":data(bands,true),
+                "pipeline":{"schema":"dag-ml.pipeline-dsl.v1","dsl":[{"split":"kfold","n_splits":3},model]}});
+            let run = super::run(&request, "", Path::new(&library), "counted").unwrap();
+            let rows = run["results"]["predictions"].as_array().unwrap();
+            let row = rows
+                .iter()
+                .find(|r| r["partition"] == "test" && r["fold_id"] == "final")
+                .unwrap();
+            // Solve the two centred ridge equations separately: slopes 0.990329869 and 0.000816145.
+            let first = row["y_pred"][usize::from(!bands)].as_f64().unwrap();
+            assert!((first - 0.76393655).abs() < 1e-7, "{first}");
+            let rmse = row["test_score"].as_f64().unwrap();
+            assert!((rmse - 0.01015763).abs() < 1e-7, "{rmse}");
+        }
+    }
 }
