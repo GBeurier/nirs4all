@@ -1,5 +1,7 @@
 # nirs4all 0.12.0
 
+Wrapped models check forwarded arguments before fitting. For example, use `ncomp` for `pls::plsr` and `pls::pcr`.
+
 Corrected the options in the help for `nirs4all_explain()` and the retraining modes in the guide.
 
 A chart step or `nirs4all_chart()` can give `renderer` a function of the chart description or the name of a host operator.
