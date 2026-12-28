@@ -13,7 +13,7 @@ from uuid import uuid4
 import numpy as np
 from nirs4all_core import NativePipeline, RunResult
 
-from .core_model import core_model, name_of, rows_to_explain
+from .core_model import _given, core_model
 from .results import ExplainResult
 from .run import Data
 
@@ -127,28 +127,29 @@ def explain(
     for key in ("sample_indices", "background_indices"):
         if options.get(key) is not None:
             options[key] = np.asarray(options[key]).tolist()
-    x, given = rows_to_explain(fitted, data)
-    if x is None and figures:
-        raise ValueError(_ONE_SOURCE.format("`visualizations`"))
+    given = _given(data)
+    if figures or folder is not None:
+        if "dataset" not in given or len(given["dataset"]["dataset"]["sources"]) == 1:
+            options["include_rows"] = True
+        elif figures:
+            raise ValueError(_ONE_SOURCE.format("`visualizations`"))
     if engine == "n4m":
-        record = fitted.explain(None if "dataset" in given else x, **(given | options), method=explainer_type)
+        record = fitted.explain(**(given | options), method=explainer_type)
     else:
         from .explain_packages import explain_with
 
-        if x is None:
-            raise ValueError(_ONE_SOURCE.format(f"engine='{engine}'"))
-        if given.get("dataset", {}).get("dataset", {}).get("metadata"):
-            raise ValueError(f"engine='{engine}' reads the columns alone, without `metadata`; use the default engine.")
-        record = explain_with(engine, fitted, x, method=explainer_type, names=given.get("feature_names"), **options)
+        x = given.pop("x", None)
+        record = explain_with(engine, fitted, x, method=explainer_type, names=None, **(given | options))
 
+    inputs = record.pop("input_rows", None)
     index = record["output"]["index"]
-    base = np.asarray(record["expected_value"])[:, index]
+    base = record["summary"]["base_value"]
     result = ExplainResult(
         values=np.asarray(record["attributions"], dtype=float)[:, :, index],
         feature_names=[group["label"] for group in record["groups"]],
-        base_value=float(base[0]) if np.ptp(base) <= 1e-12 * max(1.0, abs(base[0])) else base,
+        base_value=np.asarray(base) if isinstance(base, list) else base,
         explainer_type=record["kind"],
-        model_name=name_of(fitted),
+        model_name=record["model_name"],
         n_samples=record["rows"]["count"],
         explanation=record,
     )
@@ -159,7 +160,7 @@ def explain(
         print(result.get_feature_importance(top_n=layout.get("max_display", 20)))
     if figures or folder is not None:
         target = Path(folder) if folder is not None else Path("workspace") / "explanations" / uuid4().hex
-        explained = None if x is None else x[record["rows"]["sample_indices"]]
+        explained = None if inputs is None else np.asarray(inputs, dtype=float)
         _write(result, explained, target)
         _draw(result, explained, target, figures, layout, plots_visible)
     return result

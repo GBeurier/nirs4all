@@ -108,10 +108,9 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
     workspace, keep = given.pop("workspace_path", None), given.pop("save_artifacts", True)
     visible, charts = given.pop("plots_visible", False), given.pop("save_charts", True)
     folder = Path(workspace or get_active_workspace())
-    searches = given.get("tuning") is not None
     result = run_on_core(
-        list(pipeline) if not searches and _are_recipes(pipeline) else [pipeline],
-        list(dataset) if not searches and _are_datasets(dataset) else [dataset],
+        list(pipeline) if _are_recipes(pipeline) else [pipeline],
+        list(dataset) if _are_datasets(dataset) else [dataset],
         given, prediction_names=prediction_names, name=name, random_state=given.pop("random_state", None), refit=(given.pop("refit") or False) if "refit" in given else None, charts=charts or visible, visible=visible,
         workspace=folder if keep else None, pictures=folder if charts else None,
     )
@@ -127,7 +126,7 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
 def _are_recipes(pipeline: Any) -> TypeGuard[list[Any]]:
     """Whether each item of a list is a complete recipe. A list of steps can hold a list too, next to other steps."""
     return isinstance(pipeline, list) and bool(pipeline) and all(
-        isinstance(item, (list, Path)) or isinstance(item, Mapping) and bool({"pipeline", "steps"} & item.keys())
+        isinstance(item, (list, Path)) or isinstance(item, Mapping) and bool({"pipeline", "steps", "dsl", "candidates", "bases"} & item.keys())
         or isinstance(item, str) and Path(item).suffix in (".json", ".yaml", ".yml")
         for item in pipeline
     )

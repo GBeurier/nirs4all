@@ -17,10 +17,10 @@ from typing import Any
 
 import n4m
 import numpy as np
-from nirs4all_core import NativePipeline, RunResult, load_pipeline_definition, run_pipelines, training_columns
+from nirs4all_core import NativePipeline, RunResult, load_pipeline_definition, run_pipelines
 from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
-from nirs4all_io import DataProvider, MultimodalDataset, class_labels, dataset_item, parent_of_rows, row_names, source_bands
+from nirs4all_io import DataProvider, MultimodalDataset, class_labels, dataset_item
 from nirs4all_io.multimodal import RaggedSeriesSource
 from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
@@ -88,11 +88,9 @@ def run_on_core(
     if tuning is not None:
         from .core_tuning import Tuning, searched_steps
 
-        if len(pipelines) != 1 or len(datasets) != 1:
-            raise UnsupportedRecipe("`tuning` takes one recipe and one dataset.")
         search = Tuning(tuning)
         beside["tuning"] = search.options
-        pipelines = [_with_steps(pipelines[0], searched_steps)]
+        pipelines = [_with_steps(pipeline, searched_steps) for pipeline in pipelines]
     if any(isinstance(data, MultimodalDataset) for data in datasets):
         pipelines = [_with_steps(pipeline, lambda steps: _named_columns(steps, datasets)) for pipeline in pipelines]
     records = [{**item, "charts": charts} for data in datasets for item in items_of(data)]
@@ -196,16 +194,6 @@ def _has_splitter(recipe: Any) -> bool:
     return not isinstance(recipe, (str, bytes)) and hasattr(recipe, "split") and not hasattr(recipe, "transform")
 
 
-def sample_names(data: SpectroDataset) -> dict[Any, str]:
-    """The name that a run gives to each sample id of `data`."""
-    return dict(zip(data.index_column("sample"), row_names(data.declared()[0])[0], strict=False))
-
-
-def origin_of(data: SpectroDataset, names: list[str]) -> dict[str, Any]:
-    """What the record of the rows of `data` with these names says about where they come from."""
-    return {"parent": parent_of_rows(record_of(data), names), "numbered_rows": not row_names(data.declared()[0])[1]}
-
-
 def record_of(data: Any) -> dict[str, Any]:
     """Write a dataset of the user as the record of IO."""
     return in_text(item_of(data)["dataset"])
@@ -240,11 +228,11 @@ def item_of(data: Any) -> dict[str, Any]:
     """Write a dataset for a run: its record, and the folds and the aggregation that it declares."""
     if isinstance(data, MultimodalDataset):
         return {"dataset": _multimodal(data)}
-    if isinstance(data, DatasetConfigs):
-        return items_of(data)[0]
-    if not isinstance(data, (SpectroDataset, str, Path, Mapping, tuple, list, np.ndarray, CatalogDataset)):
+    if not isinstance(data, (DatasetConfigs, SpectroDataset, str, Path, Mapping, tuple, list, np.ndarray, CatalogDataset)):
         raise UnsupportedRecipe(f"Core does not read a `{type(data).__name__}` as a dataset.")
-    return _item(rows_of(data), isinstance(data, SpectroDataset))
+    rows = rows_of(data)
+    preloaded = isinstance(data, DatasetConfigs) and "_preloaded_dataset" in data.configs[0][0]
+    return _item(rows, preloaded or isinstance(data, SpectroDataset))
 
 
 def _item(rows: Rows, targets_read: bool) -> dict[str, Any]:
@@ -308,14 +296,3 @@ def _multimodal(data: MultimodalDataset) -> dict[str, Any]:
     if inner["y"] is not None:
         inner["y"] = class_labels({key: inner.get(key) for key in ("task_type", "y", "target_mask")})
     return record
-
-
-def bands_in(rows: Rows, run: NativePipeline) -> Rows:
-    """These rows with the columns that hold the bands of a run of Core, in its order."""
-    declared, matrices = rows
-    kept = training_columns(source_bands(declared), run)
-    sources = [
-        {**source, "shape": [source["shape"][0], len(columns)], "headers": source["headers"] and [source["headers"][column] for column in columns]}
-        for source, columns in zip(declared["sources"], kept, strict=True)
-    ]
-    return {**declared, "sources": sources}, [matrix[:, columns] for matrix, columns in zip(matrices, kept, strict=True)]

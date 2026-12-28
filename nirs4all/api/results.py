@@ -11,6 +11,7 @@ from typing import Any
 import nirs4all_core
 import numpy as np
 import pandas as pd
+from nirs4all_io.rows import prediction_names
 
 
 @dataclass(frozen=True)
@@ -56,13 +57,9 @@ class PredictResult:
 
     def __post_init__(self) -> None:
         self.y_pred = np.asarray(self.y_pred)
-        if self.sample_ids is not None:
-            self.sample_ids = row_names(self.sample_ids, len(self))
-        if (known := self.metadata.get("sample_ids")) is not None:
-            known = row_names(known, len(self))
-            if self.sample_ids not in (None, known):
-                raise ValueError("sample_ids and metadata['sample_ids'] give other names to the same rows")
-            self.sample_ids = known
+        known = self.metadata.get("sample_ids")
+        if self.sample_ids is not None or known is not None:
+            self.sample_ids = prediction_names({"rows": len(self), "sample_ids": _names(self.sample_ids), "metadata": {"sample_ids": _names(known)}})
 
     def __len__(self) -> int:
         return len(self.y_pred)
@@ -155,14 +152,13 @@ class PredictResult:
 
 def row_names(given: Any, rows: int) -> list[str]:
     """The names of the rows, which are nonempty texts, one for each row."""
+    return prediction_names({"sample_ids": _names(given), "rows": rows})
+
+
+def _names(given: Any) -> list[str] | None:
     if isinstance(given, (str, bytes, set, frozenset, dict)):
         raise ValueError("sample_ids must be a list with one name for each row")
-    names = [str(name) for name in given]
-    if len(names) != rows:
-        raise ValueError(f"sample_ids has {len(names)} names for {rows} rows")
-    if any(not name.strip() for name in names):
-        raise ValueError("sample_ids has an empty name")
-    return names
+    return None if given is None else [str(name) for name in given]
 
 
 @dataclass
@@ -198,10 +194,18 @@ class ExplainResult:
         """The shape of `values`."""
         return tuple(self.values.shape)
 
+    def _summary(self) -> dict[str, Any]:
+        """Core also summarizes values supplied directly to ExplainResult."""
+        from nirs4all_core._native_pipeline import _invoke
+
+        if "summary" in self.explanation:
+            return self.explanation["summary"]
+        return _invoke(None, "explanation-summary", {"values": self.values.tolist()})
+
     @property
     def mean_abs_shap(self) -> np.ndarray:
         """The mean of the absolute values of each feature."""
-        return np.asarray(np.abs(self.values).mean(axis=0))
+        return np.asarray(self._summary()["mean_abs"])
 
     @property
     def top_features(self) -> list[str]:
@@ -215,11 +219,9 @@ class ExplainResult:
             top_n: Only this number of features.
             normalize: Give shares, whose sum is 1.
         """
-        importance = self.mean_abs_shap
-        if normalize and importance.sum() > 0:
-            importance = importance / importance.sum()
-        order = np.argsort(importance)[::-1][:top_n]
-        return {self.feature_names[at]: float(importance[at]) for at in order}
+        summary = self._summary()
+        importance = summary["shares" if normalize else "mean_abs"]
+        return {self.feature_names[at]: importance[at] for at in summary["order"][:top_n]}
 
     def get_sample_explanation(self, idx: int) -> dict[str, float]:
         """The value of each feature for one sample."""

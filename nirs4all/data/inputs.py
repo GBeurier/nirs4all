@@ -11,7 +11,6 @@ from typing import Any, Protocol, runtime_checkable
 
 import nirs4all_io as nio
 import numpy as np
-import pandas as pd
 
 from .config import DatasetConfigs
 from .dataset import Rows, SpectroDataset, matrices_of, view
@@ -53,7 +52,10 @@ def read_dataset(data: Any) -> SpectroDataset:
 def _configs(data: Any) -> DatasetConfigs:
     if isinstance(data, CatalogDataset):
         data = nio.to_spec(data)
-    return data if isinstance(data, DatasetConfigs) else DatasetConfigs(str(data) if isinstance(data, Path) else data)
+    configs = data if isinstance(data, DatasetConfigs) else DatasetConfigs(str(data) if isinstance(data, Path) else data)
+    if len(configs.configs) != 1:
+        raise ValueError("give exactly one dataset")
+    return configs
 
 
 def array_rows(
@@ -75,15 +77,6 @@ def array_rows(
         "metadata": columns, "groups": None if groups is None else "groups", "sample_ids": None if sample_ids is None else [str(one) for one in sample_ids],
     })
     return declared
-
-
-def names_in_metadata(metadata: Mapping[Any, Any] | pd.DataFrame | None, count: int) -> list[str] | None:
-    """The names of the rows in the metadata column `sample_id`, as a run reads them: None unless each row has another one."""
-    cells = None if metadata is None else metadata.get("sample_id")
-    if cells is None:
-        return None
-    names: list[str] | None = nio.name_samples({"sample_id": np.asarray(cells, dtype=object).tolist()}, ["sample_id"], count)[0]
-    return names
 
 
 def _positions(name: str, rows: Any, count: int) -> int | list[int]:
