@@ -178,14 +178,19 @@ observe <- function(plan, work) {
   if (identical(plan$route, "dataset-records")) {
     recipe <- plan$recipe
     matrix_of <- function(rows) do.call(rbind, lapply(rows, unlist))
-    records <- lapply(recipe$cases, function(case) {
+    replay <- list()
+    records <- lapply(names(recipe$cases), function(name) {
+      case <- recipe$cases[[name]]
       options <- lapply(case$options, unlist)
       if (!is.null(case$options$metadata)) options$metadata <- lapply(case$options$metadata, unlist)
       if (!is.null(case$options$sample_ids)) options$sample_ids <- case$options$sample_ids
+      if (isTRUE(case$factors)) options$metadata <- data.frame(lot = factor(options$metadata$lot))
       if (isTRUE(case$integer64)) options$sample_ids <- bit64::as.integer64(unlist(options$sample_ids))
       x <- matrix_of(recipe$x)
       if (!is.null(case$columns)) x <- setNames(as.data.frame(x), unlist(case$columns))
-      y <- if (is.null(case$targets)) matrix_of(recipe$y) else as.data.frame(lapply(case$targets, unlist), stringsAsFactors = TRUE)
+      if (isTRUE(case$typed)) storage.mode(x) <- "integer"
+      column <- function(values) unlist(lapply(values, function(v) if (is.null(v)) NA else v))
+      y <- if (is.null(case$targets)) matrix_of(recipe$y) else as.data.frame(lapply(case$targets, column), stringsAsFactors = TRUE)
       data <- tryCatch(do.call(nirs4all_dataset, c(list(x, y), options)), error = identity)
       if (inherits(data, "error")) return(list(refusal = conditionMessage(data)))
       if (!is.null(case$metadata)) data <- nirs4all_add_metadata(data, lapply(case$metadata, unlist))
@@ -195,9 +200,19 @@ observe <- function(plan, work) {
         data <- nirs4all_add_samples(data, matrix_of(more$x), list(partition = "test"), feature_names = unlist(more$feature_names))
         data <- nirs4all_add_targets(data, data.frame(b = unlist(more$b), a = unlist(more$a)))
       }
+      if ("run" %in% plan$operations) {
+        rows <- nirs4all_dataset(matrix_of(recipe$train$x), unlist(recipe$train$y))
+        run <- nirs4all_run(recipe$pipeline, rows, test_data = data, save_artifacts = FALSE, save_charts = FALSE)
+        search <- nirs4all_run(recipe$pipeline[-1], rows, tuning = c(recipe$tuning, list(score_data = data)), save_artifacts = FALSE, save_charts = FALSE)
+        cal <- nirs4all_calibrate(run, data, coverages = .5)
+        report <- nirs4all_robustness(run, data)
+        replay[[name]] <<- c(nirs4all_results(run, "best")$final$test_score, search$run$searches[[1]]$trials[[1]]$score,
+                            cal$calibrators[[1]][["[]"]]$radii[[1]]$value, report$reference$metrics[[1]]$metrics$rmse)
+      }
       raw(nirs4all:::.nirs4all_dataset_text(data))
     })
-    return(list(fit = to_json(records, json_verbatim = TRUE), replay = raw("null")))
+    names(records) <- names(recipe$cases)
+    return(list(fit = to_json(records, json_verbatim = TRUE), replay = if (length(replay)) to_json(replay) else raw("null")))
   }
   if (identical(plan$route, "dataset")) return(user_table(plan))
   if (identical(plan$route, "columns"))
