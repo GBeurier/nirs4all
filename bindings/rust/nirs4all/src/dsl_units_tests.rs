@@ -207,7 +207,12 @@ fn a_unit_with_several_rows_counts_once_in_the_fits_the_scores_and_the_choice() 
     let fields = alone["dataset"].as_object_mut().unwrap();
     fields.retain(|name, _| name != "independent_unit_ids" && name != "repetition_ids");
     for (rows, weight) in [(data(), &once as &dyn Fn(usize) -> f64), (alone, &|_| 1.0)] {
-        let again = retrain_pipeline(&run, &rows, None, None, &library(), "again").unwrap();
+        let again = retrain_pipeline(
+            json!({"model": &run, "dataset": &rows}),
+            &library(),
+            "again",
+        )
+        .unwrap();
         let ask = json!({"model": again, "sample_ids": ["q"], "x": [[X[14]]]});
         let answer = predict_pipeline(&ask, &library(), "predict").unwrap();
         let found = &answer["outputs"][0]["predictions"][0]["values"][0][0];

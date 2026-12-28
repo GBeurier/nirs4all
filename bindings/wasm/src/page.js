@@ -37,7 +37,8 @@ export async function pageCommand(command, request, { archive, run, source, nume
 
 /** The results of an experiment from the bytes of its files. */
 export async function pageResults(files) {
-  const read = ['manifest.json', 'score_set.json', 'predictions.parquet'].map((name) => files[`results/${name}`]);
-  if (!read.every((bytes) => bytes instanceof Uint8Array)) throw new TypeError('An experiment has the files results/manifest.json, results/score_set.json and results/predictions.parquet');
-  return (await loadArchiveV2Native()).read_native_results_json(...read);
+  const names = ['experiment.json', 'results/manifest.json', 'results/score_set.json', 'results/predictions.parquet'];
+  const read = names.map((name) => files[name]);
+  if (!read.every((bytes) => bytes instanceof Uint8Array)) throw new TypeError(`An experiment has the files ${names.join(', ')}`);
+  return (await loadArchiveV2Native()).read_native_results_json(...read, files['model.n4a']);
 }

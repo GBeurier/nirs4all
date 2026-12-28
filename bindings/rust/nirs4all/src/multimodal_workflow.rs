@@ -289,5 +289,8 @@ pub fn predict_multimodal(record: &Value, library: &Path, run_id: &str) -> Resul
         identity.write_to(&mut replay);
         results.push(json!({"target_name":entry["target_name"],"replay":replay}));
     }
-    Ok(json!({"target_results":results,"prediction_projection_provenance":provenance}))
+    let mut answer =
+        json!({"target_results":results,"prediction_projection_provenance":provenance});
+    crate::pipeline_workflow::prediction_columns(&mut answer);
+    Ok(answer)
 }

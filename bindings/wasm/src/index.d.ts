@@ -60,7 +60,7 @@ export interface RunOptions {
 }
 export interface Model {
   readonly kind: 'run' | 'runs' | 'fit' | 'multimodal'; readonly runId: string | string[] | undefined; readonly charts: string[];
-  readonly config: Answer | undefined; readonly outcome: Answer; readonly run: Answer | undefined; readonly blocks: Answer[] | undefined;
+  readonly config: Answer | undefined; readonly outcome: Answer; readonly run: Answer | undefined; readonly blocks: Answer[] | Answer[][] | undefined;
   readonly failed: Answer[] | undefined; toJSON(): Answer;
 }
 export interface Session {
@@ -75,7 +75,7 @@ export function session(pipeline?: Recipe, options?: RunOptions): Session;
 /** Which rows were predicted, when their names alone do not say it. Give it back as it is. */
 export interface RowIdentity { dataset: unknown; numbered_rows: string[] }
 export interface Prediction extends Answer {
-  y_pred: any[]; sample_ids: string[]; target_names: string[]; y_proba?: number[][]; class_names?: (string | number)[]; cut_points?: number[][];
+  y_pred: any[]; raw_values: number[] | number[][]; sample_ids: string[]; target_names: string[]; y_proba?: number[][] | number[][][]; class_names?: (string | number)[] | (string | number)[][]; cut_points?: number[][];
   row_identity?: RowIdentity; unnamed_matrix?: boolean;
 }
 export function predict(model: ModelSource, data: Data, options?: { sampleIds?: Names }): Promise<Prediction>;

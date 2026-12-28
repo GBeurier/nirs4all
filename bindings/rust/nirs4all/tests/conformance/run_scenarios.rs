@@ -130,6 +130,12 @@ impl Scenario<'_> {
                 input["operands"] = self.input("operands")?;
             }
             let flags = json!({"methods-library": self.library, "run-id": RUN});
+            if !self.plan["folds"].is_null() {
+                input["folds"] = self.input("folds")?["folds"].take();
+            }
+            if let Some(options) = self.plan["recipe"]["retrain"].as_object() {
+                input.as_object_mut().unwrap().extend(options.clone());
+            }
             retrain = command(&format!("{family}-retrain"), &input, &flags)?;
         }
         if self.runs("predict") {
@@ -155,12 +161,33 @@ impl Scenario<'_> {
         if !self.plan["folds"].is_null() {
             request["folds"] = self.input("folds")?["folds"].take();
         }
+        if let Some(count) = request[recipe]["datasets"].as_u64() {
+            let mut batch = request[recipe]["run"].take();
+            batch["pipelines"] = json!([request[recipe]["pipeline"]]);
+            batch["datasets"] = vec![json!({"dataset": request["dataset"]}); count as usize].into();
+            let fit = run_pipeline(&batch, "", self.library, RUN)?;
+            return Ok([fit, Value::Null, Value::Null]);
+        }
         let shared = self.runs("workspace");
         let own = self.file("workspace");
         if shared {
             request["workspace"] = json!(own);
         }
         let fit = run_pipeline(&request, "", self.library, RUN)?;
+        if self.runs("extra_field") {
+            let input = json!({"model": fit, "dataset": request["dataset"], "extra": true});
+            command(
+                "pipeline-retrain",
+                &input,
+                &json!({"methods-library":self.library, "run-id":RUN}),
+            )?;
+        }
+        if self.runs("changed_model") {
+            let folder = self.file("experiment");
+            nirs4all::results::save_run(&fit, &folder)?;
+            std::fs::write(folder.join("model.n4a"), b"changed")?;
+            open_experiment_results(folder)?;
+        }
         if shared {
             let recipe = json!({"name": "save_recipe", "recipe_id": "shared",
                 "pipeline": self.plan["recipe"]});
@@ -255,6 +282,7 @@ impl Scenario<'_> {
     fn multimodal(&self) -> Result<Observed> {
         let mut request = self.plan["recipe"].clone();
         request["dataset"] = self.input("data")?;
+        request.as_object_mut().unwrap().remove("retrain");
         let fit = run_multimodal(&request, self.library, RUN)?;
         let query = json!({"dataset": self.input("query_record")?});
         self.replay(fit, "native-multimodal", query, predict_multimodal)
@@ -472,6 +500,16 @@ impl Scenario<'_> {
 
     fn observe(&self) -> Result<Observed> {
         match self.plan["route"].as_str().unwrap_or_default() {
+            "workspace-record" => {
+                let mut flags =
+                    json!({"workspace": self.file("workspace"), "profile": "conformal"});
+                let mut request = self.recipe()?;
+                request["result"] = self.input("data")?;
+                let saved = command("workspace-save-result", &request, &flags)?;
+                flags["record-id"] = saved["record_id"].clone();
+                let found = command("workspace-load-result", &Value::Null, &flags)?;
+                Ok([found, Value::Null, Value::Null])
+            }
             "native" => self.native("pipeline"),
             "native-stack" => self.native("stack"),
             "native-multimodal" => self.multimodal(),

@@ -99,6 +99,21 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
         "List the parameter searches of the runs with their best parameters, or those of one run with their trials",
     ),
     (
+        "workspace-results",
+        &["workspace", "output"],
+        "Read the results of every finished experiment",
+    ),
+    (
+        "workspace-save-result",
+        &["workspace", "profile", "input", "output"],
+        "Keep a conformal or robustness result in a workspace",
+    ),
+    (
+        "workspace-load-result",
+        &["workspace", "profile", "record-id", "output"],
+        "Read a conformal or robustness result",
+    ),
+    (
         "workspace-records",
         &["workspace", "profile", "output"],
         "List the saved tuning, conformal and robustness results and the other records",
@@ -260,6 +275,7 @@ pub(super) fn execute(command: &str, values: &Values) -> Result<()> {
             json!({"same": differences.is_empty(), "differences": differences})
         }
         "robustness-report" => return robustness_report(values),
+        "workspace-save-result" => save_result(values)?,
         "workspace-create" => {
             let root = Path::new(required(values, "workspace")?);
             if root.join(CATALOG).exists() {
@@ -275,6 +291,22 @@ pub(super) fn execute(command: &str, values: &Values) -> Result<()> {
             match command {
                 "workspace-inspect" => workspace.inspect(),
                 "workspace-runs" => workspace.runs(values)?,
+                "workspace-results" => {
+                    let ids: Vec<_> = workspace
+                        .entries("runs")
+                        .filter(|run| run["profile"] == crate::results::SCHEMA)
+                        .map(|run| &run["run_id"])
+                        .collect();
+                    if ids.is_empty() {
+                        json!([])
+                    } else {
+                        workspace.read(json!({"name":"query", "run_id": ids}))?
+                    }
+                }
+                "workspace-load-result" => workspace.load_result(
+                    text_option(values, "profile")?,
+                    text_option(values, "record-id")?,
+                )?,
                 "workspace-best" => workspace.best(values)?,
                 "workspace-predictions" => workspace.predictions(values)?,
                 "workspace-statistics" => workspace.statistics(values)?,
@@ -467,26 +499,58 @@ fn differ(place: String, old: &Value, new: &Value, found: &mut Vec<Value>) {
     }
 }
 
+fn result_profile(kind: &str) -> Result<&'static str> {
+    match kind {
+        "conformal" => Ok("nirs4all.python.conformal-result.v1"),
+        "robustness" => Ok("nirs4all.python.robustness-result.v1"),
+        _ => Err(format!("unknown result profile {kind}").into()),
+    }
+}
+
+fn save_result(values: &Values) -> Result<Value> {
+    let root = Path::new(required(values, "workspace")?);
+    let profile = result_profile(text_option(values, "profile")?)?;
+    let input = read_json_transport(Path::new(required(values, "input")?))?;
+    let mut payload: Value = serde_json::from_str(&input)?;
+    let fields = payload
+        .as_object_mut()
+        .ok_or("give the result in an object")?;
+    if !fields.contains_key("result") {
+        return Err("give the result to save".into());
+    }
+    fields.entry("name").or_insert(json!(""));
+    fields.entry("metadata").or_insert(json!({}));
+    let id = match fields.remove("record_id") {
+        None | Some(Value::Null) => {
+            let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+            json!(format!("r-{}-{}", std::process::id(), time.as_nanos()))
+        }
+        Some(id) => id,
+    };
+    let payload = payload.to_string();
+    let fingerprint = format!("{:x}", Sha256::digest(&payload));
+    if !root.join(CATALOG).try_exists()? {
+        call(
+            root,
+            None,
+            json!({"name":"create","project_id":"workspace","allow_existing_directory":true}),
+        )?;
+    }
+    call(
+        root,
+        None,
+        json!({"name":"append_record", "profile":profile, "record_id":id,
+        "payload_json":payload, "fingerprint":fingerprint}),
+    )?;
+    Ok(json!({"record_id":id}))
+}
+
 /// A report of a file, or of a workspace, as a page.
 fn robustness_report(values: &Values) -> Result<()> {
     let report = match text(values, "record-id")? {
         Some(id) => {
             let workspace = Workspace::open(Path::new(required(values, "workspace")?))?;
-            let records = workspace.entries("records");
-            let mut records = records.filter(|record| record["record_id"] == id);
-            // Each language keeps its reports under its own profile.
-            let record = records.find(|record| {
-                let profile = record["profile"].as_str();
-                profile.is_some_and(|profile| profile.contains("robustness"))
-            });
-            let profile = &record.ok_or_else(|| {
-                format!("the workspace has no robustness report {id}: see workspace-records")
-            })?["profile"];
-            let read = json!({"name": "read_record", "profile": profile, "record_id": id});
-            let record = workspace.read(read)?;
-            let payload = record["payload_json"].as_str().unwrap_or_default();
-            // The record of an SDK has the report beside its name.
-            serde_json::from_str::<Value>(payload)?["result"].take()
+            workspace.load_result("robustness", id)?
         }
         None => document(Path::new(required(values, "input")?))?,
     };
@@ -777,6 +841,19 @@ impl<'a> Workspace<'a> {
             Ok(record)
         };
         records.map(described).collect()
+    }
+
+    fn load_result(&self, kind: &str, id: &str) -> Result<Value> {
+        let profile = result_profile(kind)?;
+        let record = self.read(json!({"name":"read_record", "profile":profile, "record_id":id}))?;
+        let payload = record["payload_json"]
+            .as_str()
+            .ok_or_else(|| format!("the workspace has no record `{id}` of {profile}"))?;
+        let mut payload: Value = serde_json::from_str(payload)?;
+        Ok(payload
+            .get_mut("result")
+            .ok_or("the record has no result")?
+            .take())
     }
 
     fn record(&self, values: &Values) -> Result<Value> {
@@ -1157,9 +1234,7 @@ mod tests {
             run("robustness-report", &given)
         };
         assert_eq!(&stored("leaves").unwrap()["rows"], rows);
-        assert!(stored("other")
-            .unwrap_err()
-            .contains("no robustness report other"));
+        assert!(stored("other").unwrap_err().contains("no record `other`"));
         assert!(page("pdf").unwrap_err().contains("markdown, html or json"));
         std::fs::write(place("report.json"), "{}").unwrap();
         assert!(page("other").unwrap_err().contains("no robustness report"));

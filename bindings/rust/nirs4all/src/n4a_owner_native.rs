@@ -43,9 +43,10 @@ mod recipe_archive;
 pub use recipe_archive::{recipe_archive, recipe_record};
 #[path = "fitted_model.rs"]
 mod fitted_model;
+pub(crate) use fitted_model::model_fields;
 pub use fitted_model::{
-    host_model, host_step, model_steps, predict_model, predict_rows, retrain_model,
-    retrain_request, transform_rows, ModelFile, ModelSource,
+    host_model, host_step, model_steps, predict_model, predict_request, predict_rows,
+    retrain_model, retrain_request, transform_rows, ModelFile, ModelSource,
 };
 
 /// Explicit runtime identity; evaluated only after all static checks.

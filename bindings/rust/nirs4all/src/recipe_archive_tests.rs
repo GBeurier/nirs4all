@@ -411,9 +411,13 @@ fn a_model_with_listed_folds_is_trained_again_on_other_rows() {
             json!([{"split": split}, SCALE, {"model": {"class": "n4m:models.regularized.ridge"}}]);
         for (first, second) in [(&named, &others), (&grouped("a"), &grouped("b"))] {
             let run = run(steps.clone(), first).unwrap();
-            let again = |rows| {
-                let made =
-                    retrain_pipeline(&run, rows, None, None, &library(), "folds-again").unwrap();
+            let again = |rows: &Value| {
+                let made = retrain_pipeline(
+                    json!({"model": &run, "dataset": rows}),
+                    &library(),
+                    "folds-again",
+                )
+                .unwrap();
                 made["training_outcome"]["warnings"].to_string()
             };
             let told = [
@@ -446,8 +450,12 @@ fn a_model_with_listed_folds_is_trained_again_on_other_rows() {
             }
         }
         for (rows, reason) in [(&one, "other samples than"), (&turned, "in another order")] {
-            let made =
-                retrain_pipeline(&first, rows, None, None, &library(), "folds-again").unwrap();
+            let made = retrain_pipeline(
+                json!({"model": &first, "dataset": rows}),
+                &library(),
+                "folds-again",
+            )
+            .unwrap();
             let told = made["training_outcome"]["warnings"].to_string();
             assert!(told.contains(reason), "{told}");
         }
@@ -472,8 +480,12 @@ fn a_training_again_takes_another_seed() {
     let scores = |run: &Value| run["training_outcome"]["score_set"]["reports"].clone();
     assert_ne!(scores(&first), scores(&other));
     let seed = json!(3);
-    let again = |seed| {
-        let made = retrain_pipeline(&first, &data, None, seed, &library(), "seed-again");
+    let again = |seed: Option<&Value>| {
+        let made = retrain_pipeline(
+            json!({"model": first, "dataset": data, "random_state": seed}),
+            &library(),
+            "seed-again",
+        );
         scores(&made.unwrap())
     };
     assert_eq!(again(None), scores(&first));
@@ -521,7 +533,12 @@ fn listed_folds_are_kept_for_the_same_samples_only() {
     let steps = json!([{"split": split}, SCALE, {"model": ridge()}]);
     let told = |first: &Value, second: &Value| {
         let run = run(steps.clone(), first).unwrap();
-        let made = retrain_pipeline(&run, second, None, None, &library(), "folds-again").unwrap();
+        let made = retrain_pipeline(
+            json!({"model": &run, "dataset": second}),
+            &library(),
+            "folds-again",
+        )
+        .unwrap();
         let file = again(&sealed(&run), second, RetrainMode::Full)
             .unwrap()
             .warnings

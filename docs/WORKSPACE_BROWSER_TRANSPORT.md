@@ -23,7 +23,8 @@ examples.
 ## Read an experiment in the browser
 
 A page cannot open a workspace, because it has no folder. It opens one experiment. The operation `export_run` writes
-its files in a folder, and the page gets their bytes, by their path in this folder:
+its files in a folder. Give the page the bytes of `experiment.json`, the three files under `results/` and
+`model.n4a` when the index names it. Use each file's path relative to the folder as its key in `files`.
 
 ```js
 import { openExperiment, results, predict } from 'nirs4all';

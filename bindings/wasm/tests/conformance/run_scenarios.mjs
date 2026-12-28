@@ -121,6 +121,11 @@ async function observe(plan, recipe, work) {
   const asks = (name) => plan.operations.includes(name), { route } = plan;
   if (route === 'archive') return savedFile(plan, work);
   if (route === 'host' || route === 'fold-cv') return userRun(plan, recipe, work);
+  if (route === 'workspace-record') {
+    const path = join(work, `${host}.workspace`), saved = exact(read(plan.data));
+    const id = await n4a.saveWorkspaceCalibratedResult(path, saved, recipe);
+    return { fit: owner(await n4a.loadWorkspaceCalibratedResult(path, id)) };
+  }
   if (route === 'portable') {
     const given = plan.recipe_file ? owner(await n4a.command('recipe-read', { input: plan.recipe_file })) : recipe;
     return { fit: await portable(given, exact(read(plan.data))) };
@@ -144,6 +149,10 @@ async function observe(plan, recipe, work) {
   }
   if (route === 'native-conformal') return conformal(plan, recipe, work, asks);
   const operands = plan.operands && json(plan.operands), folder = join(work, `${host}.workspace`);
+  if (plan.recipe.datasets) {
+    const items = Array(plan.recipe.datasets).fill(await n4a.dataset(read(plan.data)));
+    return { fit: owner(await n4a.run(recipe.pipeline, items, { saveArtifacts: false, ...camel(plan.recipe.run) })) };
+  }
   let model, data;
   if (route === 'native-multimodal') model = await n4a.runMultimodal(read(plan.data), recipe.pipeline, recipe.source_policies);
   else if (route === 'native' || route === 'native-stack') {
@@ -151,6 +160,13 @@ async function observe(plan, recipe, work) {
     model = await n4a.run(plan.recipe_file ?? recipe, data, host === 'browser' && !asks('workspace') ? {} : { saveCharts: false, ...asks('workspace') ? { workspacePath: folder } : { saveArtifacts: false } });
   } else throw new Error(`unknown route ${route}`);
   const answer = { fit: owner(model), ...plan.dataset_files && { dataset: exact(data.record) } };
+  if (asks('extra_field')) await n4a.command('pipeline-retrain', {}, { model: owner(model), dataset: exact(data.record), extra: true });
+  if (asks('changed_model')) {
+    const saved = await n4a.saveExperiment(model, join(work, `${host}.experiment`));
+    const files = ['experiment.json', 'results/manifest.json', 'results/score_set.json', 'results/predictions.parquet'];
+    const bytes = Object.fromEntries(files.map((name) => [name, readFileSync(join(saved.path, name))]));
+    await n4a.openExperiment({ ...bytes, 'model.n4a': new TextEncoder().encode('changed') });
+  }
   if (asks('workspace')) {
     await n4a.workspace(folder, 'save_recipe', { recipeId: 'shared', pipeline: recipe });
     const found = readdirSync(work).filter((name) => name.endsWith('.workspace'));
@@ -158,7 +174,7 @@ async function observe(plan, recipe, work) {
     return answer;
   }
   if (asks('export')) model = await n4a.loadModel(host === 'browser' ? n4a.nativeJSON(model) : await n4a.export(model, join(work, `${host}.model.json`)));
-  if (asks('retrain')) answer.retrain = owner(await n4a.retrain(model, await n4a.dataset(read(plan.retrain_data), undefined, { operands })));
+  if (asks('retrain')) answer.retrain = owner(await n4a.retrain(model, await n4a.dataset(read(plan.retrain_data), undefined, { operands, folds: plan.folds && json(plan.folds).folds }), camel(recipe.retrain ?? {})));
   if (asks('predict')) {
     const { x: X, sample_ids: sampleIds, metadata } = plan.query_record ? {} : json(plan.query);
     answer.replay = owner(await n4a.predict(model, plan.query_record ? read(plan.query_record) : { X, sampleIds, metadata }));

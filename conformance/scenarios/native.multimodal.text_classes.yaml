@@ -28,7 +28,7 @@ expect:
   scores: {kind: classification, atol: 1.0e-12}
   fit_scope: {folds: interleaved, count: 2, groups: origin}
   fit_rows: {appended: 0}
-  replay: {atol: 1.0e-12}
+  replay: {atol: 1.0e-12, joined_classes: true}
   cross_host:
     fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
     numeric_atol: 0.0

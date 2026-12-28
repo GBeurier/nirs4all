@@ -8,7 +8,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use dag_ml_results::{read_native_results, NativePredictionRow, NativeResultsView};
+#[cfg(not(target_arch = "wasm32"))]
+use dag_ml_results::read_native_results;
+use dag_ml_results::{NativePredictionRow, NativeResultsView};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -131,11 +133,40 @@ fn holds_scores(all: &Value, model: &Value) -> bool {
 /// Reopen a Python/Core-created experiment and revalidate its native triple.
 pub fn open_experiment_results(path: impl AsRef<Path>) -> Result<ExperimentResults, String> {
     let path = path.as_ref();
-    let index_path = path.join("experiment.json");
-    regular_file(&index_path)?;
-    let index: Value =
-        serde_json::from_slice(&fs::read(&index_path).map_err(|error| error.to_string())?)
-            .map_err(|error| format!("invalid experiment index: {error}"))?;
+    let read = |file: PathBuf| {
+        regular_file(&file)?;
+        fs::read(file).map_err(|error| error.to_string())
+    };
+    let index = read(path.join("experiment.json"))?;
+    let [manifest, scores, predictions] =
+        RESULT_FILES.map(|name| read(path.join("results").join(name)));
+    let file = path.join("model.n4a");
+    let model = file
+        .try_exists()
+        .map_err(|error| error.to_string())?
+        .then(|| read(file))
+        .transpose()?;
+    read_experiment(
+        path,
+        &index,
+        &manifest?,
+        &scores?,
+        predictions?,
+        model.as_deref(),
+    )
+}
+
+/// Validate the same experiment from a folder or the bytes supplied by a page.
+pub(crate) fn read_experiment(
+    path: &Path,
+    index: &[u8],
+    manifest: &[u8],
+    scores: &[u8],
+    predictions: Vec<u8>,
+    archive: Option<&[u8]>,
+) -> Result<ExperimentResults, String> {
+    let index: Value = serde_json::from_slice(index)
+        .map_err(|error| format!("invalid experiment index: {error}"))?;
     let schema = required(&index, "schema")?;
     if schema != SCHEMA {
         return Err(format!("unsupported experiment schema: {schema}"));
@@ -153,18 +184,18 @@ pub fn open_experiment_results(path: impl AsRef<Path>) -> Result<ExperimentResul
     {
         return Err(invalid("invalid results inventory"));
     }
-    for name in RESULT_FILES {
-        let actual = sha256(&path.join("results").join(name))?;
+    for (name, bytes) in RESULT_FILES
+        .into_iter()
+        .zip([manifest, scores, &predictions])
+    {
+        let actual = format!("{:x}", Sha256::digest(bytes));
         if declared[name].as_str() != Some(actual.as_str()) {
             return Err(invalid(format!("experiment result hash mismatch: {name}")));
         }
     }
     // The browser module has no Parquet compression, so an experiment holds none.
-    let read = |name| fs::read(path.join("results").join(name)).map_err(|error| error.to_string());
-    let [manifest, scores, predictions] = RESULT_FILES.map(read);
-    let native =
-        dag_ml_results::read_native_results_bytes(&manifest?, &scores?, predictions?, false)
-            .map_err(|error| error.to_string())?;
+    let native = dag_ml_results::read_native_results_bytes(manifest, scores, predictions, false)
+        .map_err(|error| error.to_string())?;
     if required(&native.manifest, "run_id")? != run_id
         || required(&native.manifest, "selected_variant_id")? != winner_variant_id
     {
@@ -185,6 +216,9 @@ pub fn open_experiment_results(path: impl AsRef<Path>) -> Result<ExperimentResul
         return Err(invalid("winner is absent from native results"));
     }
     let model_archive = if index["model_archive"].is_null() {
+        if archive.is_some() {
+            return Err(invalid("experiment has an undeclared model.n4a"));
+        }
         None
     } else {
         let model = &index["model_archive"];
@@ -192,12 +226,17 @@ pub fn open_experiment_results(path: impl AsRef<Path>) -> Result<ExperimentResul
             return Err(invalid("invalid model archive path"));
         }
         let model_path = path.join("model.n4a");
-        let model_hash = sha256(&model_path)?;
+        let bytes = archive.ok_or("experiment is missing model.n4a")?;
+        let model_hash = format!("{:x}", Sha256::digest(bytes));
         if Some(model_hash.as_str()) != model["sha256"].as_str() {
             return Err(invalid("experiment model archive hash mismatch"));
         }
-        let archive = crate::n4a_native_package::load_native_predictor_package(&model_path)
-            .map_err(|error| error.to_string())?;
+        let archive = crate::n4a_native_package::load_native_package_bytes(
+            bytes,
+            None,
+            crate::n4a::N4aMemoryBudget::host_allocator(),
+        )
+        .map_err(|error| error.to_string())?;
         let package = archive
             .predictor_package()
             .map_err(|error| error.to_string())?;
@@ -245,6 +284,7 @@ pub fn open_experiment_results(path: impl AsRef<Path>) -> Result<ExperimentResul
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Persist the exact native training evidence without rescoring or reselection.
 ///
 /// CV score reports keep their fold scopes; prediction rows contain the native
@@ -283,6 +323,7 @@ pub fn write_training_results(
 
 /// Write an archive, in a new folder when its own is missing. It takes the place of an older
 /// file at once, or not at all.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn publish_archive(archive: &crate::n4a::OwnedN4a, path: &Path) -> Result<(), String> {
     let parent = path.parent().filter(|path| !path.as_os_str().is_empty());
     let parent = parent.unwrap_or(Path::new("."));
@@ -296,6 +337,7 @@ pub(crate) fn publish_archive(archive: &crate::n4a::OwnedN4a, path: &Path) -> Re
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Save the result of a recipe run and its model as an experiment, which a workspace
 /// imports. It takes the place of an older experiment, and of nothing else.
 pub fn save_run(
@@ -335,6 +377,7 @@ pub fn save_run(
 
 /// Atomically save a native result and optional selected Core Archive V2.
 /// Native run and winner identity are read from the result manifest.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn save_experiment_results(
     native_directory: impl AsRef<Path>,
     destination: impl AsRef<Path>,

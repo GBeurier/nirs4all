@@ -56,11 +56,7 @@ end
 
 % The results of every finished run of a workspace.
 function text = stored(workspace)
-view = nirs4all.workspace(workspace, 'list', 'readOnly', true); ids = {};
-for run = nirs4all.internal.cells(view.runs), if strcmp(run{1}.profile, 'nirs4all.experiment.v2'), ids{end+1} = run{1}.run_id; end, end %#ok<AGROW>
-text = '[]'; if isempty(ids), return; end
-[~, text] = nirs4all.workspace(workspace, 'query', 'runId', ids, 'readOnly', true);
-text = nirs4all.internal.member(text, 'result');
+[~, text] = nirs4all.internal.call('workspace-results', struct('workspace', workspace.path));
 end
 
 % The arrays of a row, by samples and targets or classes. A row without a target has NaN.

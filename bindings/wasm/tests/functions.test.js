@@ -57,7 +57,7 @@ test('each model predicts, also from its record and from its file', { skip }, as
   const [fold] = await n4a.results(runs, 'query', { filters: { partition: 'val', fold_id: 'fold0' } });
   await assert.rejects(n4a.model(runs, fold), /no model of a single fold/);
   const bytes = await n4a.export(best), record = await n4a.export(best, join(place, 'model.json'));
-  for (const model of [best, file, bytes, record, await n4a.loadSession(file)]) await predicts(model, text('new'), wanted.predict.best);
+  for (const model of [runs, best, file, bytes, record, await n4a.loadSession(file)]) await predicts(model, text('new'), wanted.predict.best);
   for (const model of [best, file]) close((await n4a.explain(model, text('new'), { method: 'linear' })).attributions, wanted.explain);
   assert.ok((await n4a.inspectN4a(file)) && (await n4a.inspectN4a(bytes)));
 });

@@ -173,6 +173,12 @@ if strcmp(plan.route, 'archive'), fit = saved_file(plan, work); return; end
 if any(strcmp(plan.route, {'host', 'fold-cv'})), [fit, replay] = user_run(plan, recipe, work); return; end
 if strcmp(plan.route, 'columns'), fit = owner(nirs4all.pipelineColumns(member(recipe, 'pipeline'), jsondecode(member(recipe, 'columns')))); return; end
 data = read(plan.data);
+if strcmp(plan.route, 'workspace-record')
+    folder = fullfile(work, 'octave.workspace');
+    saved = nirs4all.command('recipe-read', struct('input', plan.data));
+    id = nirs4all.saveWorkspaceCalibratedResult(folder, saved, 'metadata', plan.recipe.metadata);
+    fit = owner(nirs4all.loadWorkspaceCalibratedResult(folder, id)); return
+end
 if strcmp(plan.route, 'portable')
     if given(plan, 'recipe_file'), [~, recipe] = nirs4all.command('recipe-read', struct('input', plan.recipe_file)); end
     fit = portable(recipe, data); return
@@ -223,6 +229,11 @@ if strcmp(plan.route, 'native-conformal')
     end
     fit = object(fit{:}); return
 end
+if given(plan.recipe, 'datasets')
+    items = repmat({nirs4all.dataset(data)}, 1, plan.recipe.datasets);
+    options = option_pairs(member(recipe, 'run'));
+    fit = owner(nirs4all.run(member(recipe, 'pipeline'), items, 'saveArtifacts', false, options{:})); return
+end
 if strcmp(plan.route, 'native-multimodal')
     model = nirs4all.runMultimodal(data, member(recipe, 'pipeline'), jsondecode(member(recipe, 'source_policies'))); more = {};
 elseif any(strcmp(plan.route, {'native', 'native-stack'}))
@@ -238,6 +249,15 @@ else
     error('unknown route %s', plan.route);
 end
 fit = owner(model);
+if asks(plan, 'extra_field')
+    request = object('model', fit, 'dataset', data.record, 'extra', 'true');
+    nirs4all.command('pipeline-retrain', struct('methodsLibrary', methods_library(), 'runId', 'run:again'), request);
+end
+if asks(plan, 'changed_model')
+    saved = nirs4all.saveExperiment(model, fullfile(work, 'octave.experiment'));
+    file = fopen(saved.model, 'wb'); fwrite(file, 'changed'); fclose(file);
+    nirs4all.openExperiment(saved.path);
+end
 if asks(plan, 'workspace')
     nirs4all.workspace(own, 'save_recipe', 'recipeId', 'shared', 'pipeline', recipe); parts = {};
     for folder = glob(fullfile(work, '*.workspace')).'
@@ -247,8 +267,8 @@ if asks(plan, 'workspace')
 end
 if asks(plan, 'export'), model = nirs4all.loadModel(nirs4all.export(model, fullfile(work, 'octave.model.json'))); end
 if asks(plan, 'retrain')
-    if given(plan, 'operands'), more = {'operands', json(plan.operands)}; else, more = {}; end
-    retrain = owner(nirs4all.retrain(model, nirs4all.dataset(read(plan.retrain_data), [], more{:})));
+    options = {}; if isfield(plan.recipe, 'retrain'), options = option_pairs(member(recipe, 'retrain')); end
+    retrain = owner(nirs4all.retrain(model, nirs4all.dataset(read(plan.retrain_data), [], more{:}), options{:}));
 end
 if ~asks(plan, 'predict'), return; end
 if given(plan, 'query_record'), new = read(plan.query_record); else

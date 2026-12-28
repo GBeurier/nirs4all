@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 
 use crate::bridge::n4a_owner_native::{
-    predict_rows, recipe_archive, recipe_record, retrain_request, transform_rows, ModelFile,
+    predict_request, recipe_archive, recipe_record, retrain_request, transform_rows, ModelFile,
 };
 use crate::conformal_rows::{
     calibrate_container, ConformalOptions, ConformalRequest, ConformalRows, PredictionCalibration,
@@ -114,6 +114,7 @@ fn execute(
         "" => json!({}),
         _ => serde_json::from_str(request).map_err(text)?,
     };
+    crate::n4a_owner_native::model_fields(command, &input)?;
     let answer = match command {
         "pipeline-run" if follow => followed(|| run_pipeline(&input, source, library, run))?,
         "pipeline-run" => run_pipeline(&input, source, library, run)?,
@@ -143,12 +144,7 @@ fn execute(
             explain_pipeline(&input, library, run)?
         }
         "pipeline-predict" => predict_pipeline(&input, library, run)?,
-        "pipeline-retrain" => {
-            let (model, dataset) = (&input["model"], &input["dataset"]);
-            let beside = |name| input.get(name);
-            let (operands, seed) = (beside("operands"), beside("random_state"));
-            retrain_pipeline(model, dataset, operands, seed, library, run)?
-        }
+        "pipeline-retrain" => retrain_pipeline(input, library, run)?,
         "portable-pipeline-plan" | "portable-pipeline-run" => {
             portable_execution::check_json_keys(request)?;
             match command {
@@ -178,10 +174,7 @@ fn execute(
         "training-columns" => training_columns(&input)?,
         "scoring-targets" => scoring_targets(&input)?,
         "pipeline-columns" => pipeline_columns(&input, source, library)?,
-        "model-predict" => {
-            let archive = archive.ok_or("model-predict reads the bytes of a file")?;
-            predict_rows(&archive, &input, library, run).map_err(text)?
-        }
+        "model-predict" => predict_request(archive.as_ref(), input, library, run)?,
         "pipeline-transform" => match archive {
             Some(archive) => transform_rows(&archive, input, library, run).map_err(text)?,
             None => transform_pipeline(&input, library, run)?,
@@ -286,7 +279,7 @@ fn with_model(command: &str, input: &mut Value, archive: &OwnedN4a) -> Result<()
 fn refusal(command: &str) -> String {
     match command {
         "pipeline-save" => {
-            "a page has no folder for an experiment: export the model to a .n4a file".into()
+            "a page has no folder for pipeline-save: export the model to a .n4a file".into()
         }
         _ => format!("a page does not run {command}: use the program of Core"),
     }

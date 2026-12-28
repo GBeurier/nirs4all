@@ -1,0 +1,19 @@
+schema: nirs4all.test-scenario.v0
+id: native.repeated_cv.retrain_folds_twice_refused
+title: "A fold list and fold labels in the dataset are refused together on retraining"
+families: [T05]
+origin:
+  kind: new
+  ref: "tools/derive_repeated_cv.py"
+route: native
+data: data/native_dense_14x3.no_folds.json
+retrain_data: data/native_dense_14x3.json
+folds: data/repeated_cv.two_repeats.folds.json
+operations: [fit, retrain]
+recipe:
+  steps:
+    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}
+  candidates:
+    - {}
+expect:
+  outcome: {refused: "the folds are given twice"}
