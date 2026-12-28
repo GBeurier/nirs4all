@@ -786,38 +786,19 @@ def _transform_oof_and_test(dataset, make_transform, n_components: int = 5) -> t
     return cv_oof, test_rmse
 
 
-def test_public_run_engine_dagml_osc() -> None:
-    """engine="dag-ml" runs OSC (SUPERVISED orthogonalization) == direct sklearn Pipeline(OSC, PLS).
-
-    OSC's `fit(X, y)` needs the target to find Y-orthogonal variation to remove; the X-chain runs it as
-    `make_pipeline(OSC, PLS)`, so sklearn passes the fold-train `y` to `OSC.fit_transform` (leakage-safe —
-    train only) and re-applies the stored deflation at fold-val/test. The native OOF (`cv_best_score`) and
-    final-test (`best_rmse`) match the direct baseline, proving the supervised signal reaches OSC's fit."""
+@pytest.mark.parametrize("make_transform", [
+    pytest.param(lambda: roles.OSC(n_components=2), id="osc"),
+    pytest.param(lambda: roles.EPO(differences="design"), id="epo"),
+    pytest.param(lambda: roles.CARS(n_components=5, n_runs=20, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1), id="cars"),
+    pytest.param(lambda: roles.UVE(n_components=2, n_runs=4, noise_seed=42, resampling="monte_carlo", ratio=0.8, threshold_percentile=99, min_features=5), id="mcuve"),
+])
+def test_supervised_transform_before_pls_matches_sklearn(make_transform) -> None:
+    """Compare with fresh sklearn pipelines fitted on each fold and on all training rows."""
     import nirs4all
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    cv_oof, test_rmse = _transform_oof_and_test(dataset, lambda: roles.OSC(n_components=2))
-
-    pipeline = [roles.OSC(n_components=2), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
-    result = nirs4all.run(pipeline, dataset_path("regression"))
-    assert abs(result.cv_best_score - cv_oof) < 1e-3, (result.cv_best_score, cv_oof)
-    assert abs(result.best_rmse - test_rmse) < 1e-3, (result.best_rmse, test_rmse)
-
-
-def test_public_run_engine_dagml_cars() -> None:
-    """engine="dag-ml" runs CARS (feature SELECTION — CHANGES the column count) == sklearn Pipeline(CARS, PLS).
-
-    CARS's `fit(X, y)` selects a wavelength subset; the model then sees FEWER columns. The X-chain runs
-    `make_pipeline(CARS, PLS)`, so the column-count reduction propagates leakage-safe through fold-train
-    fit / fold-val + test apply (CARS fits the mask on fold-train only). The baseline uses dag-ml's own
-    row order (`_dagml_fold_order`) because CARS's RNG Monte-Carlo selection is row-order sensitive — the
-    native OOF (`cv_best_score`) and final-test (`best_rmse`) then match it exactly."""
-    import nirs4all
-
-    dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    cv_oof, test_rmse = _transform_oof_and_test(dataset, lambda: roles.CARS(n_components=5, n_runs=20, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1))
-
-    pipeline = [roles.CARS(n_components=5, n_runs=20, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    cv_oof, test_rmse = _transform_oof_and_test(dataset, make_transform)
+    pipeline = [make_transform(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"))
     assert abs(result.cv_best_score - cv_oof) < 1e-3, (result.cv_best_score, cv_oof)
     assert abs(result.best_rmse - test_rmse) < 1e-3, (result.best_rmse, test_rmse)

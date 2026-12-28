@@ -12,7 +12,7 @@ import pytest
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.linear_model import Lasso, LinearRegression, Ridge
 from sklearn.model_selection import GroupKFold, KFold, cross_val_score
-from sklearn.neighbors import KNeighborsRegressor
+from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
@@ -302,3 +302,12 @@ def test_a_model_of_each_site_never_learns_a_scan_of_a_validated_specimen(monkey
             expected.append((len(train), {specimens[i] for i in train}))
     expected += [(18, {specimens[i] for i in range(36) if sites[i] == site}) for site in ("north", "south")]
     assert sorted((count, sorted(names)) for count, names in learned) == sorted((count, sorted(names)) for count, names in expected)
+
+
+def test_the_median_of_class_labels_is_refused() -> None:
+    plants = np.repeat(np.arange(30), 4)
+    data = _dataset(88, {"plant": plants.tolist()}, repetition="plant", y=plants % 3)
+    data.set_aggregate("plant")
+    data.set_aggregate_method("median")
+    with pytest.raises(ValueError, match="classes have no median; write the method `vote` or `mean`"):
+        _run([GroupKFold(3), KNeighborsClassifier(3)], data)

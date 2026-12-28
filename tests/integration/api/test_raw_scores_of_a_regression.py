@@ -6,7 +6,8 @@ import numpy as np
 import pytest
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
@@ -39,3 +40,13 @@ def test_a_regression_has_no_class_metric_in_its_raw_scores(recipe, tmp_path):
     truth, predicted = np.ravel(final["y_true"]), np.ravel(final["y_pred"])
     raw = [report["metrics"]["rmse"] for report in reports if report["partition"] == "test" and report.get("fold_id") is None]
     assert any(value == pytest.approx(np.sqrt(np.mean((truth - predicted) ** 2)), rel=1e-12) for value in raw)
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_a_classifier_keeps_its_class_metrics(tmp_path):
+    labels = (Y > 0).astype(int)
+    result = nirs4all.run([FOLDS, {"model": LogisticRegression()}], (X, labels, {"train": 24}), verbose=0, save_charts=False, workspace_path=tmp_path)
+    predicted = LogisticRegression().fit(X[:24], labels[:24]).predict(X[24:])
+    reports = score_set(result)["reports"]
+    final, = (r for r in reports if r["partition"] == "test" and r.get("fold_id") is None)
+    assert final["metrics"]["balanced_accuracy"] == pytest.approx(balanced_accuracy_score(labels[24:], predicted))

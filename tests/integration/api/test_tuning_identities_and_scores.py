@@ -200,3 +200,12 @@ def test_search_without_a_completed_trial_says_so(tmp_path: Path) -> None:
             Ridge(alpha=alpha).fit(X[TRAIN], Y[TRAIN])
     with pytest.raises(ValueError, match=r"The 'alpha' parameter of Ridge must be a float in the range(.|\n)*This error occurred in trial 0 "):
         _tune([{"model": Ridge()}], "alpha", [-1.0, -2.0], tmp_path / "search", (X[TRAIN], Y[TRAIN]))
+
+
+@pytest.mark.parametrize("name", ["s{}", "lot{}"])
+def test_training_samples_cannot_score_a_search(name: str, tmp_path: Path) -> None:
+    names = [name.format(row) for row in range(24)]
+    scored = {"X": X[:8], "y": Y[:8], "sample_ids": names[:8]}
+    tuning = {"engine": "optuna", "sampler": "grid", "n_trials": 1, "space": {"alpha": [1.0]}, "metric": "rmse", "score_data": scored}
+    with pytest.raises(ValueError, match=f"`{names[0]}` is also in the dataset"):
+        nirs4all.run([{"model": Ridge()}], {"X": X[TRAIN], "y": Y[TRAIN], "sample_ids": names}, workspace_path=tmp_path, verbose=0, tuning=tuning)

@@ -143,7 +143,7 @@ class TestNativePipeline:
             expected[fold, partition] = (evaluate, predicted)
 
         project = tmp_path / "workspace"
-        recipe = [roles.SNV(), splitter, {"model": roles.PLSRegression(n_components=5, scale_x=True)}]
+        recipe = [roles.SNV(), splitter, {"model": roles.PLSRegression(n_components=5)}]
         with nirs4all.run(
             recipe, generated, workspace_path=project, refit=True, verbose=0,
             save_charts=False,
