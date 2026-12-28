@@ -21,7 +21,7 @@ def _dataset() -> tuple[SpectroDataset, np.ndarray]:
     features = rng.normal(size=(34, 8))
     targets = 2 * features[:, 0] - features[:, 1] + 0.1 * rng.normal(size=34)
     dataset = SpectroDataset("interleaved_splitters")
-    dataset.add_samples(features[:30], {"partition": "train"}, headers=[str(index) for index in range(8)])
+    dataset.add_samples(features[:30], {"partition": "train"}, feature_names=[str(index) for index in range(8)])
     dataset.add_samples(features[30:], {"partition": "test"})
     dataset.add_targets(targets.reshape(-1, 1))
     return dataset, features[30:]

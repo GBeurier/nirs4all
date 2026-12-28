@@ -31,9 +31,35 @@ lower, upper = intervals.interval(0.9).lower, intervals.interval(0.9).upper
 print(nirs4all.conformal_metrics(intervals, y[150:])[1]["unit_coverage"])
 ```
 
-The model is a result of `run`, a `.n4a` file, or a fitted estimator. For a
-model of a workspace, write its file first: `open_workspace("ws").export_model(run_id, "model.n4a")`. The rows are `(X, y, sample_ids, metadata)`, a dictionary with these names, or a
-dataset with a `selector` such as `{"partition": "test"}`.
+Both functions accept a result of `run`, one of its rows such as `result.best`, a session that
+has run, a transferred model, a `.n4a` file or a fitted estimator. To use a model from a
+workspace, export it with `open_workspace("ws").export_model(run_id, "model.n4a")`. The rows are `(X, y, sample_ids, metadata)`, a dictionary with these names, or a
+dataset. Both `calibrate` and `robustness` select rows before prediction. For example, with a `site`
+column in the metadata of a tuple or dictionary, `selector={"site": "north"}` uses only the northern rows.
+For a dataset with partitions, `selector={"partition": "test"}` uses only the test rows.
+
+For a model fitted outside nirs4all, give the names of its training samples in both calls.
+
+```python
+model = Ridge().fit(X[:100], y[:100])
+held = (X[100:150], y[100:150], names[100:150])
+calibration = nirs4all.calibrate(model, held, training_ids=names[:100])
+report = nirs4all.robustness(
+    model, (X[150:], y[150:], names[150:]), training_ids=names[:100],
+    scenarios=[{"kind": "spectral_slope", "severity": 0.1}],
+    mode="matched_recalibration", calibration={"data": held},
+)
+```
+
+An estimator can ask for `sample_ids`, `groups` and `metadata` in `predict` and `predict_proba`.
+Supply these keys alongside `X` and `y`. The estimator gets one metadata dictionary per selected
+row. For several targets return one column per target. To calibrate sets of classes, the
+classifier needs `classes_` and `predict_proba`. Use `nirs4all.apply_calibration` with
+the new probabilities in the same class order.
+
+Rows without names have numbers that identify them only within their dataset. A name such
+as `"s0"` that you supply can identify a sample across datasets. Give repeated scans the
+same sample name or declare the repetition column. The largest error of the scans counts once.
 
 A coverage of 0.9 means that the intervals hold the measured value of 90 % of the new samples, on
 average over the possible calibration sets. This is true when three conditions hold:
@@ -77,7 +103,7 @@ report = nirs4all.robustness(
     result,
     {"X": X[150:], "y": y[150:], "sample_ids": names[150:], "metadata": {"site": ["north", "south"] * 25}},
     scenarios=[
-        {"kind": "spectral_noise", "severity": 0.05, "seed": 1},
+        {"kind": "spectral_noise", "severity": 0.05, "random_state": 1},
         {"kind": "spectral_offset", "severity": 0.1},
     ],
     slice_by="site",
@@ -87,7 +113,7 @@ print(nirs4all.robustness_rows(report)[["scenario", "site", "rmse"]])
 
 The report holds the errors on the unchanged spectra (`reference`), then those of each scenario, for
 all the rows and for each value of `slice_by`. `robustness_rows` gives a pandas table.
-The command `nirs4all robustness-report` writes the same table as a page: {doc}`/reference/cli`.
+The command `nirs4all robustness_rows` writes the same table as a page: {doc}`/reference/cli`.
 
 | Kind | Severity |
 | --- | --- |
@@ -97,7 +123,11 @@ The command `nirs4all robustness-report` writes the same table as a page: {doc}`
 | `spectral_scale` | A multiplication by `1 + severity`. |
 | `spectral_shift` | A shift in columns, toward the last one. |
 
-A scenario can also name an augmentation of Methods: `{"operator": {"class": "n4m:augmentation...", "params": {...}}}`.
+A noise seed fixes the draws for the supplied rows in their order. Release 1.10 used
+absolute noise and derived a seed for each scenario. To repeat an old measurement exactly,
+give `robustness` the saved noisy spectra and read `reference`.
+
+A scenario can also name an augmentation of Methods such as `{"operator": {"class": "n4m:augmentation...", "params": {...}}}`.
 
 `mode` says what is fitted again before each measure:
 
@@ -108,8 +138,9 @@ A scenario can also name an augmentation of Methods: `{"operator": {"class": "n4
 | `structural_refit` | The whole recipe, on `training` rows with the same change. It needs the result of a run. |
 
 `calibration={"data": (X_cal, y_cal, cal_names), "coverages": [0.9]}` adds the coverage and the width of
-the intervals to each line. `robustness_from_workspace_prediction` makes the report of a prediction that a workspace
-keeps, and `save_workspace_robustness_report` stores a report.
+the intervals to each line. When the calibration dataset has partitions, include
+`"selector": {"partition": "test"}` in this mapping to choose its rows separately.
+Use `save_workspace_robustness_report` to keep the report in a workspace.
 
 [U06: Prediction Intervals and Robustness](https://github.com/GBeurier/nirs4all/blob/main/examples/user/06_deployment/U06_calibration_and_robustness.py)
 shows both on synthetic spectra.

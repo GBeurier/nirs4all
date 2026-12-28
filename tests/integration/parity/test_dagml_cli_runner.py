@@ -1053,7 +1053,7 @@ def _equal_rep_dataset():
 
     dataset = SpectroDataset("rep_fusion_synth")
     headers = [str(i) for i in range(_REP_FEAT)]
-    dataset.add_samples([x], {"partition": "train"}, headers=[headers], header_unit="nm")
+    dataset.add_samples([x], {"partition": "train"}, wavelengths=[headers], unit="nm")
     dataset.add_targets(y.reshape(-1, 1))
     dataset.add_metadata(pd.DataFrame({"sample_id": sample_ids}))
     return dataset
@@ -1172,8 +1172,8 @@ def _multi_target_dataset(n_targets: int = 3):
     x_test, y_test = _xy(test)
     dataset = SpectroDataset("multi_target_regression")
     headers = [str(i) for i in range(x_train.shape[1])]
-    dataset.add_samples(x_train, {"partition": "train"}, headers=headers, header_unit="nm")
-    dataset.add_samples(x_test, {"partition": "test"}, headers=headers, header_unit="nm")
+    dataset.add_samples(x_train, {"partition": "train"}, wavelengths=headers, unit="nm")
+    dataset.add_samples(x_test, {"partition": "test"}, wavelengths=headers, unit="nm")
     dataset.add_targets(np.vstack([y_train, y_test]))
     return dataset
 
@@ -1385,8 +1385,8 @@ def _two_source_distinct_dataset():
 
     dataset = SpectroDataset("two_source_distinct")
     headers = [str(i) for i in range(half)]
-    dataset.add_samples(_two_sources(x_train), {"partition": "train"}, headers=[headers, headers], header_unit="nm")
-    dataset.add_samples(_two_sources(x_test), {"partition": "test"}, headers=[headers, headers], header_unit="nm")
+    dataset.add_samples(_two_sources(x_train), {"partition": "train"}, wavelengths=[headers, headers], unit="nm")
+    dataset.add_samples(_two_sources(x_test), {"partition": "test"}, wavelengths=[headers, headers], unit="nm")
     y_all = np.concatenate([np.asarray(base.y({"sample": train}), dtype=float).ravel(), np.asarray(base.y({"sample": test}), dtype=float).ravel()])
     dataset.add_targets(y_all.reshape(-1, 1))
     return dataset

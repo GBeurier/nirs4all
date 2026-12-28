@@ -144,7 +144,7 @@ def test_per_source_models_stack_out_of_fold_columns(tmp_path) -> None:
     sources = [x[:, :2], x[:, 2:3], x[:, 3:]]
     dataset = SpectroDataset("sources")
     for partition, rows in (("train", slice(None, _TRAIN)), ("test", slice(_TRAIN, None))):
-        options = {"headers": [[str(1000 + column) for column in range(block.shape[1])] for block in sources]} if partition == "train" else {}
+        options = {"feature_names": [[str(1000 + column) for column in range(block.shape[1])] for block in sources]} if partition == "train" else {}
         dataset.add_samples([block[rows] for block in sources], {"partition": partition}, **options)
     dataset.add_targets(y.reshape(-1, 1))
     base, terminal = make_pipeline(MinMaxScaler(), Ridge(alpha=0.5)), Ridge(alpha=2.0)

@@ -113,7 +113,7 @@ A splitter (for example `ShuffleSplit` or `KFold`) is used to:
 - Measure each model on rows that it did not learn, and select the best one
 - Generate out-of-fold predictions, which stacking and some branches need
 
-Without a splitter, the pipeline runs, and `result.cv_best_score` is `nan`.
+Without a splitter, Core uses the validation rows or makes two folds.
 
 ### How do I save my results?
 
@@ -147,6 +147,9 @@ pipeline = [
 Add a model to your pipeline:
 
 ```python
+from sklearn.preprocessing import MinMaxScaler
+from n4m import roles
+
 pipeline = [
     roles.SNV(),
     ShuffleSplit(n_splits=5, random_state=42),
@@ -178,7 +181,7 @@ Yes, chain them in your pipeline:
 pipeline = [
     roles.SNV(),
     roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp"),
-    FirstDerivative(),
+    roles.FirstDerivative(),
     ShuffleSplit(n_splits=5, random_state=42),
     PLSRegression(n_components=10),
 ]
@@ -190,7 +193,7 @@ Use `feature_augmentation`:
 
 ```python
 pipeline = [
-    {"feature_augmentation": [roles.SNV, Detrend, MSC], "action": "extend"},
+    {"feature_augmentation": [roles.SNV, roles.Detrend, roles.MSC], "action": "extend"},
     ShuffleSplit(n_splits=5, random_state=42),
     PLSRegression(n_components=10),
 ]
@@ -275,8 +278,9 @@ pip install tensorflow
 Reduce batch size or use a smaller model:
 
 ```python
+from nirs4all.operators.models.tensorflow.nicon import thin_nicon
 {
-    'model': thin_nicon,  # Smaller architecture
+    'model': thin_nicon,
     'train_params': {'batch_size': 8}  # Smaller batches
 }
 ```
@@ -311,7 +315,7 @@ for pred in result.top(5):
 ### How do I visualize results?
 
 ```python
-from nirs4all.visualization import chart
+from nirs4all import chart
 
 chart("top_models", result, k=10).save("top_models.svg")
 chart("score_heatmap", result, x="model", y="steps").save("heatmap.svg")
@@ -397,7 +401,7 @@ Reduce memory usage:
 ShuffleSplit(n_splits=3, test_size=0.2, random_state=42)  # Instead of 10 folds
 
 # Process fewer variants
-{"feature_augmentation": [roles.SNV, Detrend]}  # Instead of 10 preprocessings
+{"feature_augmentation": [roles.SNV, roles.Detrend]}  # Instead of 10 preprocessings
 ```
 
 ---

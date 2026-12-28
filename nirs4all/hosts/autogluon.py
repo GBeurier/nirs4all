@@ -100,7 +100,7 @@ class AutoGluonHost(SklearnHost):
             raise ValueError("Write the class `TabularPredictor` and its options in `params`: each fit makes a new predictor.")
         return f"python:{self.name}"
 
-    def _describe(self, name: str) -> dict[str, Any] | None:
+    def _describe(self, name: str, made: Any = None) -> dict[str, Any] | None:
         if find_spec("autogluon") is None:
             return None
         library = "autogluon.tabular"

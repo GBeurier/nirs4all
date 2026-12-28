@@ -259,5 +259,5 @@ Memory ≈ base_samples_size + (augmentation_count × features_size)
 
 ```{seealso}
 **Related Examples:**
-- [U03: Sample Augmentation](../../../examples/user/03_preprocessing/U03_sample_augmentation.py) - Data augmentation for training set expansion
+- [U03: Sample Augmentation](https://github.com/GBeurier/nirs4all/blob/main/examples/user/03_preprocessing/U03_sample_augmentation.py) - Data augmentation for training set expansion
 ```

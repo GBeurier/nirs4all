@@ -120,7 +120,7 @@ nirs4all_export(result, "model.n4a")
 :sync: matlab
 
 ```matlab
-result = nirs4all.run('ridge.recipe.json', 'dataset.json', 'randomState', 17);
+result = nirs4all.run('ridge.recipe.json', 'dataset.json', 'random_state', 17);
 rows = nirs4all.results(result, 'top', 'n', 2);
 for k = 1:2, fprintf('alpha %g RMSE %g\n', rows{k}.params.alpha, rows{k}.rank_score); end
 nirs4all.export(result, 'model.n4a');
@@ -134,7 +134,7 @@ nirs4all.export(result, 'model.n4a');
 ```javascript
 import { run, results, export as save } from 'nirs4all';
 
-const result = await run('ridge.recipe.json', 'dataset.json', { randomState: 17 });
+const result = await run('ridge.recipe.json', 'dataset.json', { random_state: 17 });
 for (const row of await results(result, 'top', { n: 2 })) console.log('alpha', row.params.alpha, 'RMSE', row.rank_score);
 await save(result, 'model.n4a');
 ```

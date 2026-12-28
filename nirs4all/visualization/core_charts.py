@@ -39,13 +39,20 @@ class Chart:
 
         return draw_chart(self.description, format)
 
-    def _repr_svg_(self) -> str:
-        return self.svg()
+    def _repr_mimebundle_(self, **kwargs: Any) -> dict[str, str | bytes]:
+        """Show the renderer's picture in a notebook, in the format it gives."""
+        from nirs4all_core import draw_chart
+
+        if "renderer" not in self.description:
+            return {"image/svg+xml": self.svg()}
+        kind, content = draw_chart(self.description, None)
+        mime = {"svg": "image/svg+xml", "html": "text/html", "png": "image/png", "pdf": "application/pdf"}
+        return {mime[kind]: content.decode() if kind in ("svg", "html") else content}
 
     def save(self, path: str | Path) -> Path:
-        """Write the picture of Core. The name ends with ``.svg`` or ``.png``."""
+        """Write a picture in the requested format. Core draws SVG or PNG by default."""
         path = Path(path)
-        if path.suffix not in (".svg", ".png"):
+        if "renderer" not in self.description and path.suffix not in (".svg", ".png"):
             raise ValueError(f"Core draws .svg and .png files, not {path.name!r}; for another format use chart.figure().savefig(...)")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(self._draw(path.suffix[1:]))
@@ -159,6 +166,8 @@ def chart(
     result: Any = None,
     dataset: Any = None,
     *,
+    file: str | Path | None = None,
+    renderer: Any = None,
     by_repetition: bool | str | None = None,
     repetition_method: str | None = None,
     repetition_exclude_outliers: bool | None = None,
@@ -178,6 +187,8 @@ def chart(
         result: A result of ``nirs4all.run``, or an experiment of a workspace. Of a run on several datasets, give one of
             ``result.per_dataset``.
         dataset: A ``SpectroDataset`` or a dataset of Core. With a ``result``, the name of the dataset to show.
+        file: Save the chart to this path. Core draws SVG and PNG.
+        renderer: A host operator name or a function of one description returning a matplotlib Figure or file content.
         by_repetition: Join the predictions of the scans of a specimen, as ``Predictions.top`` does.
         repetition_method: ``"mean"``, ``"median"`` or ``"vote"``: by default the one that the dataset declares, or the mean.
         repetition_exclude_outliers: Leave out the outliers of a specimen.
@@ -187,7 +198,7 @@ def chart(
             (``"mean"``, ``"median"``, ``"best"`` or ``"worst"``).
 
     Examples:
-        >>> from nirs4all.visualization import chart
+        >>> from nirs4all import chart
         >>> chart("top_models", result, k=3).save("top_models.svg")
         >>> chart("score_heatmap", result, x="model", y="steps").figure()
     """
@@ -202,7 +213,10 @@ def chart(
         item = item_of(dataset)
         dataset = in_text(item["dataset"])
         result = {"training_outcome": {"effective_plan": {"fold_set": {"folds": item["folds"]}}}} if "folds" in item else result
-    description = core_chart(name, result, dataset, **options)
+    description = core_chart(name, result, dataset, renderer=renderer, **options)
     if by_repetition:
         description["title"] += ", scans joined" + ("" if by_repetition is True else f" by {by_repetition}")
-    return Chart(description)
+    drawing = Chart(description)
+    if file is not None:
+        drawing.save(file)
+    return drawing

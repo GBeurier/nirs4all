@@ -5,7 +5,7 @@ browser and the command line show the same ones.
 
 ```python
 import nirs4all
-from nirs4all.visualization import chart
+from nirs4all import chart
 
 result = nirs4all.run(pipeline, "sample_data/regression.yaml")
 drawn = chart("top_models", result, k=3)
@@ -43,7 +43,7 @@ figure.savefig("chart.pdf")
 drawn.description           # The numbers, axes, units and colours, as a dictionary
 ```
 
-A notebook shows the picture of Core when a cell ends with `drawn`.
+A notebook shows the picture when a cell ends with `drawn`. `drawn.figure()` explicitly requests the built-in matplotlib view.
 
 ## Choose what is shown
 
@@ -95,7 +95,7 @@ chart("candlestick", result, scope="cv", partition="val")
 
 ```python
 from n4m import roles
-from nirs4all.visualization import chart
+from nirs4all import chart
 from nirs4all.visualization.analysis import PreprocPCAEvaluator
 
 raw = {"instrument A": X_a, "instrument B": X_b}
@@ -124,11 +124,10 @@ A distance is measured on the `r_components` common components: it does not coun
 
 ```python
 chart("pipeline_diagram", result).save("pipeline.svg")
-chart("branch_summary", result, scope="cv", partition="val")
+chart("branch_summary", branched, scope="cv", partition="val")
 ```
 
-Each box is a step of the pipeline that won. It has the rows and columns that leave the step in the final fit, and a
-model has its scores.
+Each box shows the shape after a step. For the summary, `branched` is a run with a model in each branch.
 
 ![Diagram of a pipeline with two branches](../../assets/run_diagram.png)
 
@@ -136,20 +135,20 @@ model has its scores.
 
 ## Classes
 
-For classification, the axes have the classes of the dataset, such as `clay` and `sand`:
+For a classification run `classes`, the axes show the class names.
 
 ```python
-chart("confusion_matrix", result, k=4)
+chart("confusion_matrix", classes, k=4)
 ```
 
 ![Confusion matrix](../../assets/confusion_matrix.png)
 
 ## Several scans of a sample
 
-`by_repetition` joins the predictions of the scans of a sample before the chart, as `result.top` does:
+For a run `scans` with a `sample_id` column, join the predictions of each sample before drawing.
 
 ```python
-chart("top_models", result, by_repetition="sample_id")   # The metadata column that names the sample
+chart("top_models", scans, by_repetition="sample_id")
 ```
 
 `repetition_method` is `"mean"`, `"median"` or `"vote"`, and `repetition_exclude_outliers=True` leaves out the
@@ -173,7 +172,39 @@ step in the recipe: {doc}`in_pipeline_charts`.
 
 ## Your own chart
 
-`result.filter()` gives the rows of the run, for any library:
+Give `renderer` a function of one chart description. Core computes the numbers and calls the
+function when you ask for a picture. For example, draw the lines of the first series with matplotlib:
+
+```python
+from matplotlib.figure import Figure
+from nirs4all import chart
+
+def draw(description):
+    panel = description["panels"][0]
+    lines = panel["series"][0]
+    figure = Figure()
+    axes = figure.subplots()
+    for row in lines["y"]:
+        axes.plot(lines["x"], row)
+    axes.set(xlabel=panel["x"]["label"], title=f"{len(lines['y'])} spectra")
+    return figure
+
+picture = chart("spectra", dataset=dataset, renderer=draw)
+picture.save("spectra.pdf")
+```
+
+A chart step takes the same function, `{"chart_2d": {"renderer": draw}}`. For a recipe in a file,
+name the function, for example `"python:my_package.draw"`. You can also name an operator of another
+language, such as `"r:mypackage::draw"`, `"octave:my_draw"` or `"javascript:./draw.js#bars"`, with its
+[host program](https://github.com/GBeurier/nirs4all-core/blob/main/docs/host_programs.md).
+
+A function can also return a dictionary such as `{"format": "svg", "content": svg_text}`. The
+content is text or bytes, and the format is `svg`, `png`, `pdf` or `html`. It must match the file
+extension, `.svg()` or `.png()` that you ask for. Recipe pictures use the returned format, or PNG
+for a figure. If drawing fails, the warning names the renderer and the run keeps its results.
+Only draw descriptions from a trusted source.
+
+To work directly with the rows of the run, use `result.filter()`:
 
 ```python
 import pandas as pd
@@ -185,6 +216,6 @@ table.boxplot(column="rmse", by="model")
 
 ```{seealso}
 **Related Examples:**
-- [U04: Visualization](../../../examples/user/01_getting_started/U04_visualization.py) - All charts of a run
-- [U02: Basic Regression](../../../examples/user/01_getting_started/U02_basic_regression.py) - Charts of a first run
+- [U04: Visualization](https://github.com/GBeurier/nirs4all/blob/main/examples/user/01_getting_started/U04_visualization.py) - All charts of a run
+- [U02: Basic Regression](https://github.com/GBeurier/nirs4all/blob/main/examples/user/01_getting_started/U02_basic_regression.py) - Charts of a first run
 ```

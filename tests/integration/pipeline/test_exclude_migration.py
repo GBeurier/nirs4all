@@ -212,7 +212,7 @@ class TestExcludeCascadeToAugmented:
         dataset.add_targets(y)
 
         # Add augmented samples for outliers
-        dataset.augment_samples(np.random.rand(4, 100), ["raw"], "noise", {"sample": [18, 19]}, count=2)
+        dataset.augment_samples(np.random.rand(4, 100), "noise", {"sample": [18, 19]}, count=2)
 
         return dataset
 

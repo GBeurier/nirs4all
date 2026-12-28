@@ -167,6 +167,11 @@ Area under the Receiver Operating Characteristic curve. Measures discrimination 
 ### Accessing Metrics in Results
 
 ```python
+import nirs4all
+from sklearn.preprocessing import MinMaxScaler
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import ShuffleSplit
+
 result = nirs4all.run(pipeline, dataset)
 
 for pred in result.top(n=5):

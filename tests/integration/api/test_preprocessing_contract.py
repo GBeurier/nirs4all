@@ -15,7 +15,7 @@ from sklearn.preprocessing import FunctionTransformer, StandardScaler
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.inputs import read_dataset
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 
 def _dataset(sources=1):
@@ -112,7 +112,7 @@ def test_a_held_out_specimen_reaches_no_fit_of_a_trial():
     x = np.random.default_rng(0).normal(size=(30, 5))
     x[:, 0] = np.arange(30)
     data = read_dataset({"X": x, "y": x[:, 1], "groups": np.arange(30) % 15})
-    data.augment_samples(x + [30, 0, 0, 0, 0], "raw", "shifts")
+    data.augment_samples(x + [30, 0, 0, 0, 0], "shifts")
     search = {"approach": "single", "sampler": "grid", "model_params": {"mean": [0.0, 1.0]}}
     Seen.fits.clear()
     Learned.fits.clear()

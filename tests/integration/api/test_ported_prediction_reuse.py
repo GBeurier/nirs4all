@@ -16,6 +16,7 @@ from n4m import roles
 from sklearn.base import clone
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.dummy import DummyRegressor
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.model_selection import RepeatedKFold, ShuffleSplit
 from sklearn.pipeline import FeatureUnion, make_pipeline
@@ -23,6 +24,7 @@ from sklearn.preprocessing import FunctionTransformer, MinMaxScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from nirs4all.data.dataset import SpectroDataset
 
 pytestmark = pytest.mark.sklearn
 
@@ -147,3 +149,23 @@ def test_every_row_of_a_model_replays_its_refit(cohort: dict[str, np.ndarray], t
                 replay(row)
         else:
             _same(replay(row), np.ravel(replay(final[row["model_name"]]).y_pred))
+
+
+def test_a_full_retraining_uses_the_folds_that_the_dataset_declares() -> None:
+    rows = np.arange(12)
+    x, y = np.sin(np.outer(rows + 1, np.arange(1, 5))), rows + 0.25
+
+    def dataset(folds: list[tuple[np.ndarray, np.ndarray]]) -> SpectroDataset:
+        made = SpectroDataset("folds")
+        made.add_samples(x)
+        made.add_targets(y)
+        made.set_folds(folds)
+        return made
+
+    halves = dataset([(rows[:6], rows[6:]), (rows[6:], rows[:6])])
+    in_turn = dataset([(rows[::2], rows[1::2]), (rows[1::2], rows[::2])])
+    options = {"verbose": 0, "save_charts": False}
+    with nirs4all.run([DummyRegressor()], in_turn, random_state=1, **options) as first:
+        with nirs4all.retrain(first, halves, mode="full", **options) as result:
+            # The mean of one half is 6 away from the mean of the other one.
+            assert result.cv_best_score == pytest.approx(np.sqrt(6**2 + np.var(rows[:6])))

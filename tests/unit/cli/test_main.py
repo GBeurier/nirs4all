@@ -36,9 +36,9 @@ def test_a_check_gives_its_result_as_exit_status(monkeypatch, check, passes):
 
 def test_core_answers_and_refuses(tmp_path, capfd):
     workspace = str(tmp_path / "β")
-    assert main(["workspace-create", "--workspace", workspace]) == 0
+    assert main(["create_workspace", "--workspace", workspace]) == 0
     assert json.loads(capfd.readouterr().out)["revision"] == 0
-    assert main(["workspace-create", "--workspace", workspace]) == 1
+    assert main(["create_workspace", "--workspace", workspace]) == 1
     refused = capfd.readouterr()
     assert "already a workspace" in refused.err and not refused.out
     assert main(["workspace", "init", workspace]) == 1
@@ -50,7 +50,7 @@ PROGRAM = [sys.executable, "-c", "import sys; from nirs4all.cli.main import main
 
 def test_a_greek_name_passes_a_console_of_windows(tmp_path):
     environment = {**os.environ, "PYTHONIOENCODING": "cp1252"}
-    for command in ("workspace-create", "workspace-runs"):
+    for command in ("create_workspace", "workspace-runs"):
         done = subprocess.run([*PROGRAM, command, "--workspace", str(tmp_path / "βήτα")], capture_output=True, env=environment, check=True)
         assert not done.stderr
         json.loads(done.stdout)

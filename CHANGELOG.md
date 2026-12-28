@@ -9,10 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+- Full retraining keeps folds, repetitions and scores by sample. Use `random_state` for draws. Datasets accept operands and named metadata columns. Pass `layout` and `columns` by keyword in `x` and `metadata`.
+- A search runs each recipe on each dataset. Prediction refuses a row from another run and a request that would silently skip a dataset.
+- Import charts, workspace functions and dataset construction from `nirs4all`. See the migration table for the renamed arguments and dataset methods.
+
+- `PredictResult.raw_values` holds the numbers of the model beside the classes of `y_pred`, as in R, JavaScript and Octave.
+- `SpectroDataset` aligns added rows and copies by source and band and refuses extra targets before a run.
+- Prediction, transformation and explanation read dataset tuples and mappings as training does, including the groups in `(X, y, {"groups": g})`.
+- `SpectroDataset.rows()` shows positions, sample ids, partitions and copy origins for the same selectors as `x()`. Use `set_groups()` and `set_header_unit()` to change those declarations.
+- `run()` accepts `prediction_names` for unscored outputs on several datasets and returns the runs in dataset order.
+
+- Example R03 names the four predictions used by the final forest.
+- Updated the Python examples and their source links for the current recipes, results and model files.
+- A chart step and `chart()` accept a `renderer`, a host name or a Python function that returns a matplotlib figure or file content.
 - A model file from an earlier version is refused, so train again or predict with the version that wrote it.
 
 ### Numbers and rows that are checked
 
+- Robustness keeps the class order of fitted classifiers without probabilities and warns when it excludes training copies.
+
+- `calibrate` and `robustness` select rows before prediction for runs, result rows, sessions, files and fitted models. Classifiers with `predict_proba` can now calibrate class sets.
+- A transferred model and its file now recognize unnamed calibration arrays in the same labelled dataset and refuse intervals for those rows.
 - **`OKLMPLS` and its featurizers left the package: use `n4m.roles.KoopmanPLS`.** The step on the dynamics had the wrong sign,
   and its penalty is in no publication. The new class is the published part, equal to scikit-learn and PyDMD.
 - **`score_data` that holds training samples stops the run also when they are named `s0`, `s1`.** Their own fit was scored.

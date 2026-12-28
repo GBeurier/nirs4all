@@ -387,7 +387,7 @@ def test_augmentation_with_by_metadata_separation_matches_group_oracle(tmp_path,
         nirs4all.predict(archive, {"X": x_test, "metadata": {"group": np.full(len(asked), "not-a-trained-group")}})
     with pytest.raises(ValueError, match="metadata.*group"):
         nirs4all.predict(archive, x_test)
-    with pytest.raises(ValueError, match="one value for each of the 12 samples"):
+    with pytest.raises(ValueError, match="'group' has 11 values for the 12 rows"):
         nirs4all.predict(archive, {"X": x_test, "metadata": {"group": asked[:-1]}})
     with pytest.raises(ValueError, match="has 199 features.*expecting 200"):
         nirs4all.predict(archive, {"X": x_test[:, :-1], "metadata": {"group": asked}})
@@ -519,4 +519,4 @@ def test_exported_step_before_augmentation_predicts_like_the_run(tmp_path, step)
     np.testing.assert_allclose(replay, np.ravel(final["y_pred"]), rtol=0, atol=1e-9)
 
     linear = nirs4all.run([StandardScaler(), augmentation, KFold(3), {"model": PLSRegression(3)}], path, save_artifacts=False, verbose=0)
-    assert nirs4all.explain(linear, held_out, plots_visible=False, verbose=0).explainer_type == "linear_shap"
+    assert nirs4all.explain(linear, held_out, plots_visible=False, verbose=0).kind == "linear_shap"

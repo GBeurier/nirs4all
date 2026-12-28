@@ -24,7 +24,7 @@ classifier by the probability of each class. Nothing is trained and no target is
 
 By default, Core computes the values with nirs4all-methods, in the same way for every language.
 
-| `explainer_type` | For | Result |
+| `method` | For | Result |
 | --- | --- | --- |
 | `"auto"` | every model | `linear` if every step is affine, else `permutation` |
 | `"linear"` | a recipe whose steps are all affine, such as a derivative and PLS | exact, one value for each column |
@@ -37,7 +37,7 @@ By default, Core computes the values with nirs4all-methods, in the same way for 
 The values of `lime` and `occlusion` do not add up to the prediction of a row.
 
 SNV is not affine, because it divides a spectrum by its own standard deviation. A recipe with
-SNV is therefore sampled. `explainer_type="linear"` is refused for it and names the step.
+SNV is therefore sampled. `method="linear"` is refused for it and names the step.
 
 A sampled method hides columns and asks the model for new predictions. Two neighbouring
 wavelengths hold nearly the same information, so with more than 20 columns it hides groups of
@@ -48,13 +48,13 @@ wavelengths hold nearly the same information, so with more than 20 columns it hi
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `n_samples` | 100 | Rows of the background, drawn from the data that you give |
+| `n_background` | 100 | Rows of the background, drawn from the data that you give |
 | `background_indices` | all rows | The rows that the background is drawn from |
 | `sample_indices` | all rows | The rows to explain |
 | `baseline` | `"background"` | What replaces hidden columns: the background rows, their `"mean"`, or a line between the visible neighbours (`"interpolate"`) |
 | `n_permutations`, `n_coalitions` | 10, automatic | The budget of `permutation` (`n_permutations`), `kernel` and `lime` (`n_coalitions`). A larger one is slower and more precise |
 | `lime_kernel_width`, `lime_ridge` | automatic, 1 | For `lime`: the width of the kernel that weighs the draws, and the penalty on the coefficients |
-| `seed` | 91 | The seed of the draws. The same call gives the same values |
+| `random_state` | 91 | The seed of the draws. The same call gives the same values |
 | `output` | the first | A target or a class, by its name or its number |
 | `feature_names` | those of the data | Names of the columns |
 
@@ -78,7 +78,7 @@ that is then almost flat.
 `permutation` predicts rows x background rows x (2 x `n_permutations` x (groups - 1) + 1) spectra. Ten rows of 2151
 columns make 108 groups and, with these ten rows as the background, 214,100 predictions: 16 seconds for SNV, a derivative
 and PLS.
-The time follows each of these numbers. For a first look, explain a few rows, with `n_samples=20`,
+The time follows each of these numbers. For a first look, explain a few rows, with `n_background=20`,
 `group_width=50`, or a baseline that is one spectrum (`"mean"` or `"interpolate"`): there is then one background row.
 
 A recipe whose steps are all affine (a derivative, a scaler, PLS, Ridge) needs no sampling. Its values are the slope of
@@ -104,7 +104,7 @@ explanation = nirs4all.explain(
 Install them with `pip install "nirs4all[explain]"`.
 
 ```python
-nirs4all.explain(result, X_new, engine="shap", explainer_type="kernel")
+nirs4all.explain(result, X_new, engine="shap", method="kernel")
 nirs4all.explain(result, X_new, engine="lime")
 ```
 

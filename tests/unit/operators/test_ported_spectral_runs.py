@@ -38,8 +38,8 @@ def test_resampled_spectra_are_interpolated_on_the_declared_axis(tmp_path: Path,
     dataset = SpectroDataset("resampling")
     dataset.set_task_type("regression")
     headers = [str(value) for value in AXIS]
-    dataset.add_samples(x[:24], {"partition": "train"}, headers=headers, header_unit="cm-1")
-    dataset.add_samples(x[24:], {"partition": "test"}, headers=headers, header_unit="cm-1")
+    dataset.add_samples(x[:24], {"partition": "train"}, wavelengths=headers, unit="cm-1")
+    dataset.add_samples(x[24:], {"partition": "test"}, wavelengths=headers, unit="cm-1")
     dataset.add_targets(y)
     resampled = np.stack([np.interp(grid, AXIS, spectrum) for spectrum in x])
     with _run([operator, KFold(3), Ridge()], dataset, tmp_path / "workspace") as result:

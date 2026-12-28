@@ -13,7 +13,7 @@ from sklearn.cross_decomposition import PLSRegression
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 SCENARIO_ID = "e2e-multimodal-python-r-wasm-roundtrip"
 PIPELINE_NAME = "multimodal_portable_roundtrip"
@@ -243,7 +243,7 @@ def _spectro_dataset(dataset: dict[str, Any]) -> SpectroDataset:
     y = np.asarray(portable["y"], dtype=np.float64)
     spectro = SpectroDataset(dataset["name"])
     spectro.set_task_type("regression")
-    spectro.add_samples(X, headers=dataset["feature_headers"], header_unit="text")
+    spectro.add_samples(X, wavelengths=dataset["feature_headers"], unit="text")
     spectro.add_metadata(pd.DataFrame(dataset["samples"]))
     spectro.add_targets(y)
     return spectro

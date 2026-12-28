@@ -30,6 +30,12 @@ other_languages
 
 ### Sequential Pipeline
 ```python
+from sklearn.preprocessing import MinMaxScaler
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import KFold
+from sklearn.ensemble import RandomForestRegressor
+from n4m import roles
+
 pipeline = [
     roles.SNV(),
     MinMaxScaler(),

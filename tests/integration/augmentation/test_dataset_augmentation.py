@@ -27,7 +27,7 @@ class TestDatasetXMethod:
 
         # Add augmented samples
         aug_data = np.random.rand(3, 100)
-        dataset.augment_samples(aug_data, ["raw"], "aug_0", {"partition": "train"}, count=[2, 1, 0, 0, 0])
+        dataset.augment_samples(aug_data, "aug_0", {"partition": "train"}, count=[2, 1, 0, 0, 0])
 
         # Get train data (should include augmented)
         X = dataset.x({"partition": "train"}, layout="2d")
@@ -43,7 +43,7 @@ class TestDatasetXMethod:
 
         # Add augmented samples
         aug_data = np.random.rand(3, 100)
-        dataset.augment_samples(aug_data, ["raw"], "aug_0", {"partition": "train"}, count=[2, 1, 0, 0, 0])
+        dataset.augment_samples(aug_data, "aug_0", {"partition": "train"}, count=[2, 1, 0, 0, 0])
 
         # Get train data without augmented
         X = dataset.x({"partition": "train"}, layout="2d", include_augmented=False)
@@ -61,7 +61,7 @@ class TestDatasetXMethod:
 
         # Add augmented samples to train
         aug_data = np.random.rand(2, 100)
-        dataset.augment_samples(aug_data, ["raw"], "aug_0", {"partition": "train"}, count=[1, 1, 0])
+        dataset.augment_samples(aug_data, "aug_0", {"partition": "train"}, count=[1, 1, 0])
 
         # Train should include augmented
         X_train = dataset.x({"partition": "train"})
@@ -86,7 +86,7 @@ class TestDatasetYMethod:
 
         # Add augmented samples
         aug_data = np.random.rand(3, 100)
-        dataset.augment_samples(aug_data, ["raw"], "aug_0", {"partition": "train"}, count=[2, 1, 0, 0, 0])
+        dataset.augment_samples(aug_data, "aug_0", {"partition": "train"}, count=[2, 1, 0, 0, 0])
 
         # Get y values (should include augmented mapped to origin)
         y = dataset.y({"partition": "train"})
@@ -111,7 +111,7 @@ class TestDatasetYMethod:
 
         # Add augmented samples
         aug_data = np.random.rand(3, 100)
-        dataset.augment_samples(aug_data, ["raw"], "aug_0", {"partition": "train"}, count=[2, 1, 0, 0, 0])
+        dataset.augment_samples(aug_data, "aug_0", {"partition": "train"}, count=[2, 1, 0, 0, 0])
 
         # Get y values without augmented
         y = dataset.y({"partition": "train"}, include_augmented=False)
@@ -132,7 +132,7 @@ class TestDatasetYMethod:
 
         # Add augmented samples
         aug_data = np.random.rand(2, 100)
-        dataset.augment_samples(aug_data, ["raw"], "aug_0", {"partition": "train"}, count=[1, 1, 0])
+        dataset.augment_samples(aug_data, "aug_0", {"partition": "train"}, count=[1, 1, 0])
 
         # Get x and y
         X = dataset.x({"partition": "train"})
@@ -160,7 +160,7 @@ class TestDatasetMetadataMethods:
 
         # Augmented metadata follows each sample's origin without storing duplicate rows.
         aug_data = np.random.rand(2, 100)
-        dataset.augment_samples(aug_data, ["raw"], "aug_0", {"partition": "train"}, count=[1, 1, 0])
+        dataset.augment_samples(aug_data, "aug_0", {"partition": "train"}, count=[1, 1, 0])
 
         meta_df = dataset.metadata({"partition": "train"})
         assert len(meta_df) == dataset.x({"partition": "train"}).shape[0] == 5
@@ -182,7 +182,7 @@ class TestDatasetMetadataMethods:
 
         # Add augmented samples
         aug_data = np.random.rand(2, 100)
-        dataset.augment_samples(aug_data, ["raw"], "aug_0", {"partition": "train"}, count=[1, 1, 0])
+        dataset.augment_samples(aug_data, "aug_0", {"partition": "train"}, count=[1, 1, 0])
 
         # Get metadata without augmented
         meta_df = dataset.metadata({"partition": "train"}, include_augmented=False)
@@ -204,7 +204,7 @@ class TestDatasetMetadataMethods:
 
         # Add augmented samples
         aug_data = np.random.rand(2, 100)
-        dataset.augment_samples(aug_data, ["raw"], "aug_0", {"partition": "train"}, count=[1, 1, 0])
+        dataset.augment_samples(aug_data, "aug_0", {"partition": "train"}, count=[1, 1, 0])
 
         groups = dataset.metadata_column("group", {"partition": "train"})
         np.testing.assert_array_equal(groups, ["A", "B", "C", "A", "B"])
@@ -230,7 +230,7 @@ class TestDatasetMetadataMethods:
 
         # Add augmented samples
         aug_data = np.random.rand(2, 100)
-        dataset.augment_samples(aug_data, ["raw"], "aug_0", {"partition": "train"}, count=[1, 1, 0, 0])
+        dataset.augment_samples(aug_data, "aug_0", {"partition": "train"}, count=[1, 1, 0, 0])
 
         encoded, mapping = dataset.metadata_numeric("group", {"partition": "train"}, include_augmented=False)
         assert len(encoded) == 4
@@ -252,7 +252,7 @@ class TestAugmentSamplesIntegration:
         # Augment samples
         aug_data = np.random.rand(2, 100)
         augmented_ids = dataset.augment_samples(
-            aug_data, ["raw"], "aug_test", {"partition": "train"}, count=[1, 1, 0]
+            aug_data, "aug_test", {"partition": "train"}, count=[1, 1, 0]
         )
 
         assert len(augmented_ids) == 2
@@ -273,7 +273,7 @@ class TestAugmentSamplesIntegration:
 
         # Augment samples
         aug_data = np.random.rand(2, 100)
-        dataset.augment_samples(aug_data, ["raw"], "aug_0", {"partition": "train"}, count=[1, 1, 0])
+        dataset.augment_samples(aug_data, "aug_0", {"partition": "train"}, count=[1, 1, 0])
 
         meta = dataset.metadata({"partition": "train"})
         assert len(meta) == dataset.x({"partition": "train"}).shape[0] == 5
@@ -291,7 +291,7 @@ class TestAugmentSamplesIntegration:
 
         # Augment with variable counts
         aug_data = np.random.rand(6, 100)  # Total: 3 + 2 + 1 + 0
-        dataset.augment_samples(aug_data, ["raw"], "aug_0", {"partition": "train"}, count=[3, 2, 1, 0])
+        dataset.augment_samples(aug_data, "aug_0", {"partition": "train"}, count=[3, 2, 1, 0])
 
         # Verify total count
         X = dataset.x({"partition": "train"})
@@ -312,7 +312,7 @@ class TestBackwardCompatibility:
 
         # Add augmented samples
         aug_data = np.random.rand(2, 100)
-        dataset.augment_samples(aug_data, ["raw"], "aug_0", {"partition": "train"}, count=[1, 1, 0, 0, 0])
+        dataset.augment_samples(aug_data, "aug_0", {"partition": "train"}, count=[1, 1, 0, 0, 0])
 
         # Old API (no include_augmented parameter) should work and include augmented
         X = dataset.x({"partition": "train"})
@@ -387,7 +387,7 @@ class TestEdgeCases:
 
         # Add many augmented samples
         aug_data = np.random.rand(10, 100)
-        dataset.augment_samples(aug_data, ["raw"], "aug_0", {"partition": "train"}, count=[5, 5])
+        dataset.augment_samples(aug_data, "aug_0", {"partition": "train"}, count=[5, 5])
 
         # Should handle correctly
         X = dataset.x({"partition": "train"})
@@ -408,7 +408,7 @@ class TestEdgeCases:
         # Augment
         aug_data1 = np.random.rand(2, 100)
         aug_data2 = np.random.rand(2, 50)
-        dataset.augment_samples([aug_data1, aug_data2], ["raw"], "aug_0", {"partition": "train"}, count=[1, 1, 0])
+        dataset.augment_samples([aug_data1, aug_data2], "aug_0", {"partition": "train"}, count=[1, 1, 0])
 
         # Get data
         X = dataset.x({"partition": "train"}, concat_source=False)

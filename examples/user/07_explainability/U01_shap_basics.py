@@ -116,9 +116,9 @@ Run SHAP analysis with nirs4all.explain().
 
 # Simple SHAP configuration
 shap_params = {
-    'n_samples': 10,  # Size of the SHAP background. The time grows with it.
+    'n_background': 10,  # Size of the SHAP background. The time grows with it.
     'sample_indices': [0, 1],  # Rows to explain
-    'explainer_type': 'auto',  # Exact for an affine recipe, else sampled
+    'method': 'auto',  # Exact for an affine recipe, else sampled
     'group_width': 100,  # This recipe has SNV, so it is sampled: one value for 100 columns
     'visualizations': ['spectral', 'waterfall'],
 }
@@ -146,9 +146,9 @@ holds whole groups.
 
 # Advanced SHAP configuration with per-visualization settings
 shap_params_advanced = {
-    'n_samples': 10,
+    'n_background': 10,
     'sample_indices': [0, 1, 2],
-    'explainer_type': 'auto',
+    'method': 'auto',
     'group_width': 50,
     'visualizations': ['spectral', 'waterfall', 'beeswarm'],
 
@@ -226,7 +226,7 @@ SHAP Parameter Reference:
   sample_indices: list of int
       Row indices to explain (all rows if omitted)
 
-  explainer_type: str
+  kind: str
       'auto': 'linear' if every step is affine, else 'permutation'
       'linear': Exact, for a recipe whose steps are all affine
       'permutation', 'kernel': Sampled, for every model
@@ -274,13 +274,13 @@ SHAP Analysis Workflow:
 
   2. BASIC SHAP ANALYSIS:
      explanation = nirs4all.explain(
-         result, dataset_config, n_samples=100, sample_indices=list(range(8)),
+         result, dataset_config, n_background=100, sample_indices=list(range(8)),
          visualizations=["spectral", "waterfall"], plots_visible=False,
      )
 
   3. ADVANCED CONFIGURATION:
      advanced = nirs4all.explain(
-         result, dataset_config, n_samples=200, sample_indices=list(range(12)),
+         result, dataset_config, n_background=200, sample_indices=list(range(12)),
          visualizations=["spectral", "waterfall", "beeswarm"],
          bin_size={"spectral": 10, "waterfall": 20},
          bin_stride={"spectral": 5, "waterfall": 20},

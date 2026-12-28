@@ -406,6 +406,7 @@ print(count_combinations(pipeline))  # 16
 To read what a recipe generates before a run, ask what each variant changes from the first one:
 
 ```python
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
 from nirs4all_core.generator import describe_variants
 
 told = describe_variants([MinMaxScaler(), {"model": Ridge, "alpha": {"_or_": [0.1, 1, 10]}}])
@@ -418,9 +419,10 @@ told["variants"]  # [[], ['step 2 (Ridge): alpha 1, was 0.1'], ['step 2 (Ridge):
 The number of columns after each step is known before a run too, from the numbers of columns or from a dataset:
 
 ```python
-import nirs4all_core
+import nirs4all
+from sklearn.decomposition import PCA
 
-told = nirs4all_core.pipeline_columns(20, [StandardScaler(), PCA(n_components=5), Ridge()], host=nirs4all_core.SklearnHost())
+told = nirs4all.pipeline_columns([StandardScaler(), PCA(n_components=5), Ridge()], 20)
 [step["gives"] for step in told["steps"]]  # exact 20, exact 5, unknown
 told["refusal"]                            # None, or why no variant can be fitted
 ```
@@ -615,6 +617,6 @@ result.export("best_model.n4a")
 
 ```{seealso}
 **Related Examples:**
-- [D01: Generator Syntax](../../../examples/developer/02_generators/D01_generator_syntax.py) - Basic generator syntax: `_or_`, `_range_`, `pick`, `arrange`
-- [U01: Multi-Model](../../../examples/user/04_models/U01_multi_model.py) - Simple generator usage for model comparison
+- [D01: Generator Syntax](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D01_generator_syntax.py) - Basic generator syntax: `_or_`, `_range_`, `pick`, `arrange`
+- [U01: Multi-Model](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U01_multi_model.py) - Simple generator usage for model comparison
 ```

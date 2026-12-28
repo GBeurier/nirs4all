@@ -10,8 +10,8 @@ from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.visualization import chart
-from nirs4all.workspace import open_workspace
+from nirs4all import chart
+from nirs4all import open_workspace
 
 
 @pytest.fixture(autouse=True)
@@ -86,8 +86,8 @@ def _dataset():
     dataset = SpectroDataset("corn")
     x = np.arange(32.).reshape(8, 4)
     headers = ["1000", "1100", "1200", "1300"]
-    dataset.add_samples(x[:6], {"partition": "train"}, headers=headers, header_unit="nm")
-    dataset.add_samples(x[6:], {"partition": "test"}, headers=headers, header_unit="nm")
+    dataset.add_samples(x[:6], {"partition": "train"}, wavelengths=headers, unit="nm")
+    dataset.add_samples(x[6:], {"partition": "test"}, wavelengths=headers, unit="nm")
     dataset.add_targets(np.array([5., 1., 2., 4., 0., 3., 7., 6.]) + .5)
     dataset.add_metadata(pd.DataFrame({"site": ["a", "b"] * 4}))
     return dataset, x
@@ -111,7 +111,7 @@ def test_spectra_keep_their_wavelengths():
 ])
 def test_the_axis_of_the_spectra_is_named_after_its_unit(unit, headers, label):
     dataset = SpectroDataset("units")
-    dataset.add_samples(np.eye(3), {"partition": "train"}, headers=headers, header_unit=unit)
+    dataset.add_samples(np.eye(3), {"partition": "train"}, wavelengths=headers, unit=unit)
     dataset.add_targets(np.array([1.5, 2.5, 3.5]))
     panel, = chart("spectra", dataset=dataset).description["panels"]
     axis, series = panel["x"], panel["series"][0]
@@ -275,3 +275,47 @@ def test_a_chart_of_several_recipes_and_datasets_shows_them_all(tmp_path):
     assert found == pytest.approx(expected)
     titles = [panel["title"] for panel in chart("top_models", result, "high", k=5).description["panels"] if "|" in panel["title"]]
     assert list(dict.fromkeys(title.split(" ")[0] for title in titles)) == ["near", "far"]  # Two panels for each model.
+
+
+def test_a_chart_renderer_receives_the_lines_only_when_drawing(tmp_path):
+    dataset, _ = _dataset()
+    seen = []
+
+    def draw(description):
+        lines = description["panels"][0]["series"][0]["y"]
+        seen.append(len(lines))
+        figure = plt.Figure()
+        figure.subplots().set_title(f"{len(lines)} spectra")
+        return figure
+
+    picture = chart("spectra", dataset=dataset, renderer=draw)
+    assert not seen
+    assert "8 spectra" in picture.svg()
+    assert picture.png().startswith(b"\x89PNG")
+    assert picture.save(tmp_path / "spectra.pdf").read_bytes().startswith(b"%PDF")
+    steps = [{"chart_2d": {"renderer": draw}}, KFold(2), Ridge()]
+    result = nirs4all.run(steps, dataset, workspace_path=tmp_path, verbose=0)
+    assert seen == [8] * 4
+    assert next(tmp_path.glob("charts/*/01_chart_2d.png")).read_bytes().startswith(b"\x89PNG")
+    assert result.pipeline._record["charts"][0]["description"]["renderer"].startswith("python:")
+
+
+def test_a_failed_renderer_leaves_the_run(tmp_path):
+    dataset, _ = _dataset()
+
+    def broken(description):
+        raise ValueError("no colour")
+
+    with pytest.warns(UserWarning, match="broken.*no colour"):
+        result = nirs4all.run([{"chart_2d": {"renderer": broken}}, KFold(2), Ridge()], dataset, workspace_path=tmp_path, verbose=0)
+    assert result.pipeline is not None
+
+
+def test_a_notebook_shows_the_html_of_the_renderer(tmp_path):
+    def draw(chart):
+        label = chart["panels"][0]["x"]["label"]
+        return {"format": "html", "content": f"<p>{label}</p>"}
+
+    picture = chart("spectra", dataset=_dataset()[0], renderer=draw)
+    assert picture._repr_mimebundle_() == {"text/html": "<p>Wavelength</p>"}
+    assert picture.save(tmp_path / "plot.html").read_text() == "<p>Wavelength</p>"

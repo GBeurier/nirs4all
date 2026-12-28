@@ -65,7 +65,7 @@ def trained(tmp_path_factory):
 def test_predict(trained, tmp_path, source):
     model = trained[1] if source == "archive" else trained[0].best
     held = SpectroDataset("held")
-    held.add_samples(NEW[BANDS[::-1]].to_numpy(), {"partition": "test"}, headers=BANDS[::-1], header_unit="nm")
+    held.add_samples(NEW[BANDS[::-1]].to_numpy(), {"partition": "test"}, wavelengths=BANDS[::-1], unit="nm")
     files = [(NEW, "1300"), (NEW, None), (NEW[BANDS[::-1]], "1300"), (NEW[KEPT], None), (NEW.add_prefix("X"), "X1300")]
     for data in (*(_data(tmp_path, "test", frame, gap=gap) for frame, gap in files), held):
         np.testing.assert_allclose(np.ravel(nirs4all.predict(model, data).y_pred), _expected(), atol=1e-3)
@@ -85,11 +85,11 @@ def test_predict(trained, tmp_path, source):
 
 def test_explain(trained, tmp_path):
     # The attributions of a linear model are coefficient times centred value, band by band.
-    explained = nirs4all.explain(trained[1], _data(tmp_path, "test", NEW[BANDS[::-1]]), n_samples=8, verbose=0)
+    explained = nirs4all.explain(trained[1], _data(tmp_path, "test", NEW[BANDS[::-1]]), n_background=8, verbose=0)
     assert list(explained.feature_names) == KEPT
     np.testing.assert_allclose(explained.values, (NEW - NEW.mean())[KEPT].to_numpy() * COEFFICIENTS[[0, 1, 2, 4]], atol=0.05)
     with pytest.raises(ValueError, match=OTHER):
-        nirs4all.explain(trained[1], _data(tmp_path, "test", RENAMED), n_samples=4, verbose=0)
+        nirs4all.explain(trained[1], _data(tmp_path, "test", RENAMED), n_background=4, verbose=0)
 
 
 @pytest.mark.parametrize("source", ["archive", "result"])

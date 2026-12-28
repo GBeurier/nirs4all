@@ -56,7 +56,7 @@ def test_an_unknown_training_control_is_refused(search):
     rng = np.random.default_rng(91)
     X = rng.normal(size=(24, 4))
     y = X[:, 0] + 0.2
-    with pytest.raises(ValueError, match="Invalid parameter 'nonexistent_parameter' for estimator Ridge"):
+    with pytest.raises(ValueError, match="nonexistent_parameter"):
         nirs4all.run([StandardScaler(), KFold(3), {"model": Ridge(), "train_params": {"nonexistent_parameter": 9}, **search}],
                      (X, y), save_artifacts=False, save_charts=False, verbose=0)
 

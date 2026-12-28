@@ -11,7 +11,7 @@ from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 N_TRAIN = 30
 N_ROWS = 38

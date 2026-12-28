@@ -13,7 +13,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.api.core_run import RunResult, UnsupportedRecipe, run_on_core
-from nirs4all.data.dataset import SpectroDataset
+from nirs4all.data import DatasetConfigs, SpectroDataset
 
 RNG = np.random.default_rng(1)
 X = RNG.normal(size=(40, 6))
@@ -176,3 +176,32 @@ def test_a_split_by_a_column_and_a_bare_model_of_n4m_run():
     named = nirs4all.run([KFold(3), {"model": roles.PLSRegression(n_components=2)}], (X, Y, PARTS), save_artifacts=False)
     assert isinstance(bare, RunResult)
     assert np.isfinite(bare.best_rmse) and bare.best_rmse == named.best_rmse
+
+
+def test_a_row_cannot_select_a_model_of_another_run(result):
+    row = result.filter(fold_id="final", partition="train")[0]
+    row["run_id"] = "another"
+    with pytest.raises(ValueError, match="no final model|no run"):
+        nirs4all.predict(row, X[:2])
+
+
+@pytest.mark.parametrize("value", [False, 0])
+def test_an_unknown_prediction_option_is_not_ignored(result, value):
+    with pytest.raises(ValueError, match="bad_option"):
+        nirs4all.predict(result, X[:2], bad_option=value)
+
+
+def test_a_prediction_does_not_silently_drop_a_dataset(result):
+    data = DatasetConfigs([{"X": X[:2]}, {"X": X[3:5]}])
+    with pytest.raises(ValueError, match="exactly one dataset"):
+        nirs4all.predict(result, data)
+
+
+def test_shap_predicts_with_the_name_of_the_row_it_explains():
+    pytest.importorskip("shap")
+    rows = {"X": X[:, :2], "y": Y, "sample_ids": [f"lot{i}" for i in range(len(X))]}
+    run = nirs4all.run([KFold(3), Named()], rows, save_artifacts=False)
+    data = {"X": X[:3, :2], "sample_ids": rows["sample_ids"][:3]}
+    result = nirs4all.explain(run, data, engine="shap", method="exact", sample_indices=[1])
+    expected = Ridge().fit(rows["X"], Y).predict(X[1:2, :2])
+    np.testing.assert_allclose(result.base_value + result.values.sum(axis=1), expected)

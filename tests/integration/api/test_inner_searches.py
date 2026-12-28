@@ -54,7 +54,7 @@ def test_each_trial_resamples_its_rows_on_the_real_axis(tmp_path, unit):
     y = x[:, 4] - x[:, 9] + 0.01 * np.arange(24)
     written = axis if unit == "nm" else 1e7 / axis
     data = SpectroDataset("axis")
-    data.add_samples(x, {"partition": "train"}, headers=[repr(float(value)) for value in written], header_unit=unit)
+    data.add_samples(x, {"partition": "train"}, wavelengths=[repr(float(value)) for value in written], unit=unit)
     data.add_targets(y)
     grid = [1100.0, 1333.3, 1500.0, 1789.0]
     SEEN.clear()

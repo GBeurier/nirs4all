@@ -51,13 +51,16 @@ This section covers cross-validation strategies to properly evaluate model perfo
 Divides data into K non-overlapping folds:
 
 ```python
+import nirs4all
+from n4m import roles
+from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
+from sklearn.preprocessing import MinMaxScaler
 
 pipeline = [
     roles.SNV(),
     MinMaxScaler(),
 
-    # 5-fold cross-validation
     KFold(n_splits=5, shuffle=True, random_state=42),
 
     PLSRegression(n_components=10)
@@ -190,7 +193,6 @@ from sklearn.model_selection import GroupKFold
 # Requires group labels
 groups = [0]*5 + [1]*5 + [2]*5 + [3]*5 + [4]*5  # 5 groups of 5
 
-# Pass groups in dataset
 result = nirs4all.run(
     pipeline=[
         roles.SNV(),
@@ -323,9 +325,10 @@ dataset_config = DatasetConfigs(
 ### Visualization with Aggregation
 
 ```python
-from nirs4all.visualization import chart
+from nirs4all import chart
 
-chart("top_models", result, k=3)                             # One point for each spectrum
+result = nirs4all.run([KFold(3), PLSRegression(5)], dataset_config)
+chart("top_models", result, k=3, by_repetition=False)  # One point for each spectrum
 chart("top_models", result, k=3, by_repetition="sample_id")  # One point for each sample
 chart("score_heatmap", result, x="partition", y="model", by_repetition="lot_id")
 ```

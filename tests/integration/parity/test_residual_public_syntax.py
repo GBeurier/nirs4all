@@ -21,7 +21,7 @@ def test_residual_public_instance_forms_refit_and_replay(tmp_path, syntax: str) 
 
     def dataset() -> SpectroDataset:
         result = SpectroDataset("residual_public_instance")
-        result.add_samples(features[:24], {"partition": "train"}, headers=[str(index) for index in range(7)])
+        result.add_samples(features[:24], {"partition": "train"}, feature_names=[str(index) for index in range(7)])
         result.add_samples(features[24:], {"partition": "test"})
         result.add_targets(targets.reshape(-1, 1))
         return result

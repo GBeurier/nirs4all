@@ -10,7 +10,7 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.data.inputs import read_dataset
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 RNG = np.random.default_rng(21)
 X = RNG.normal(size=(30, 6))

@@ -55,7 +55,7 @@ def test_each_engine_finds_the_slopes_of_a_line(engine: str, method: str, line: 
     if engine == "shap":
         pytest.importorskip("shap")
     model, x = line
-    result = explained(model, x, engine=engine, explainer_type=method)
+    result = explained(model, x, engine=engine, method=method)
     np.testing.assert_allclose(result.values, SLOPES * (x - x.mean(axis=0)), atol=1e-7)
     np.testing.assert_allclose(result.base_value, x.mean(axis=0) @ SLOPES + 7, atol=1e-7)
     record = result.to_explanation_v1()
@@ -86,7 +86,7 @@ def test_a_dataset_keeps_its_wavelengths(line: Any, tmp_path: Path) -> None:
     x = spectra(30)
     model = fitted([PLSRegression(3)], x, x[:, 4] - x[:, 20], tmp_path)
     data = SpectroDataset("new")
-    data.add_samples(x[:8], {"partition": "test"}, headers=[str(1100 + 2 * column) for column in range(30)], header_unit="nm")
+    data.add_samples(x[:8], {"partition": "test"}, wavelengths=[str(1100 + 2 * column) for column in range(30)], unit="nm")
     result = explained(model, data, group_width=10, output_dir=tmp_path / "out")
     record = result.to_explanation_v1()
     assert (record["axis"]["kind"], record["axis"]["values"][:2]) == ("wavelength", [1100.0, 1102.0])
@@ -98,22 +98,22 @@ def test_a_dataset_keeps_its_wavelengths(line: Any, tmp_path: Path) -> None:
     assert (tmp_path / "out" / "shap_values.csv").is_file()
 
 
-@pytest.mark.parametrize("unit, kind", [({}, "feature_index"), ({"header_unit": "cm-1"}, "wavenumber")])
-def test_only_a_declared_unit_makes_wavenumbers(unit: dict[str, str], kind: str, line: Any) -> None:
+@pytest.mark.parametrize("names, unit, kind", [("feature_names", {}, "feature_index"), ("wavelengths", {"unit": "cm-1"}, "wavenumber")])
+def test_only_a_declared_unit_makes_wavenumbers(names: str, unit: dict[str, str], kind: str, line: Any) -> None:
     model, x = line
     data = SpectroDataset("new")
-    data.add_samples(x, {"partition": "test"}, headers=[str(4000 + 2 * column) for column in range(5)], **unit)
+    data.add_samples(x, {"partition": "test"}, **{names: [str(4000 + 2 * column) for column in range(5)]}, **unit)
     assert explained(model, data).to_explanation_v1()["axis"]["kind"] == kind
 
 
 def test_an_exponential_target_has_no_linear_explanation(tmp_path: Path) -> None:
     x = spectra()
     model = fitted([{"y_processing": FunctionTransformer(np.log, inverse_func=np.exp)}, LinearRegression()], x, np.exp(x @ SLOPES / 10), tmp_path)
-    result = explained(model, x, sample_indices=[2, 9], n_samples=20)
-    assert result.explainer_type == "permutation_shap"
+    result = explained(model, x, sample_indices=[2, 9], n_background=20)
+    assert result.kind == "permutation_shap"
     np.testing.assert_allclose(result.values.sum(axis=1) + result.base_value, np.exp(x[[2, 9]] @ SLOPES / 10), rtol=1e-9)
     with pytest.raises(ValueError, match="affine"):
-        explained(model, x, explainer_type="linear")
+        explained(model, x, method="linear")
 
 
 def test_the_figures_of_the_first_row_start_from_its_own_base(line: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -124,13 +124,13 @@ def test_the_figures_of_the_first_row_start_from_its_own_base(line: Any, tmp_pat
     monkeypatch.setattr(shap.plots, "waterfall", lambda values, **options: drawn.append(values.base_values + values.values.sum()))
     monkeypatch.setattr(shap, "force_plot", lambda base, values, *data, **options: drawn.append(base + values.sum()))
     monkeypatch.setattr(shap, "save_html", lambda *file: None)
-    result = explained(model, x, explainer_type="permutation", baseline="interpolate", group_width=1, visualizations=["waterfall", "force"], output_dir=tmp_path)
+    result = explained(model, x, method="permutation", baseline="interpolate", group_width=1, visualizations=["waterfall", "force"], output_dir=tmp_path)
     assert np.ptp(result.base_value) > 1
     np.testing.assert_allclose(drawn, x[0] @ SLOPES + 7, atol=1e-7)
 
 
 @pytest.mark.parametrize("options, reason", [
-    ({"explainer_type": "occlusion", "visualizations": ["waterfall"]}, "do not add up"),
+    ({"method": "occlusion", "visualizations": ["waterfall"]}, "do not add up"),
     ({"engine": "lime", "visualizations": ["force"]}, "do not add up"),
     ({"engine": "captum"}, "no engine `captum`"),
 ])
@@ -145,19 +145,19 @@ def test_a_forest_and_a_nonlinear_step_are_sampled(tmp_path: Path) -> None:
     y = np.sin(x[:, 0]) + x[:, 1]
     for name, steps in (("forest", [RandomForestRegressor(20, random_state=0)]), ("log", [FunctionTransformer(np.tanh), KNeighborsRegressor(3)])):
         model = fitted(steps, x, y, tmp_path / name)
-        result = explained(model, x, sample_indices=[2, 9], n_samples=20)
-        assert result.explainer_type == "permutation_shap"
+        result = explained(model, x, sample_indices=[2, 9], n_background=20)
+        assert result.kind == "permutation_shap"
         np.testing.assert_allclose(result.values.sum(axis=1) + result.base_value, np.ravel(nirs4all.predict(model, x).y_pred)[[2, 9]], atol=1e-9)
-        np.testing.assert_array_equal(result.values, explained(model, x, sample_indices=[2, 9], n_samples=20).values)
+        np.testing.assert_array_equal(result.values, explained(model, x, sample_indices=[2, 9], n_background=20).values)
         with pytest.raises(ValueError, match="affine"):
-            explained(model, x, explainer_type="linear")
+            explained(model, x, method="linear")
 
 
 def test_shap_and_n4m_agree_on_every_combination_of_columns(tmp_path: Path) -> None:
     pytest.importorskip("shap")
     x = spectra()
     model = fitted([RandomForestRegressor(20, random_state=0)], x, np.sin(x[:, 0]) + x[:, 1], tmp_path)
-    ours, theirs = (explained(model, x, engine=engine, explainer_type="exact", sample_indices=[1, 7]).values for engine in ("n4m", "shap"))
+    ours, theirs = (explained(model, x, engine=engine, method="exact", sample_indices=[1, 7]).values for engine in ("n4m", "shap"))
     np.testing.assert_allclose(ours, theirs, atol=1e-9)
 
 
@@ -176,9 +176,9 @@ def test_a_classifier_is_explained_by_the_probability_of_a_class(engine: str, tm
 
 @pytest.mark.parametrize("options, reason", [
     ({"engine": "captum"}, "n4m"),
-    ({"engine": "shap", "explainer_type": "tree"}, "permutation"),
+    ({"engine": "shap", "method": "tree"}, "permutation"),
     ({"engine": "shap", "group_width": 2}, "group_width"),
-    ({"explainer_type": "tree"}, "permutation"),
+    ({"method": "tree"}, "permutation"),
     ({"bin": 3}, "bin"),
     ({"visualizations": ["pie"]}, "spectral"),
     ({"output": 4}, "output"),
@@ -191,9 +191,9 @@ def test_a_wrong_option_says_what_there_is(options: dict[str, Any], reason: str,
         explained(model, x, **options)
 
 
-def test_a_model_of_an_earlier_version_is_refused(tmp_path: Path) -> None:
+def test_a_file_without_a_model_is_refused(tmp_path: Path) -> None:
     (tmp_path / "old.n4a").write_bytes(b"PK")
-    with pytest.raises(ValueError, match="1.11 or later"):
+    with pytest.raises(ValueError, match="is not a model file of nirs4all"):
         explained(tmp_path / "old.n4a", spectra())
 
 
@@ -223,6 +223,23 @@ def test_a_stack_with_original_columns_is_explained_on_the_spectra(tmp_path):
     row, = (row for row in run.predictions.filter_predictions(fold_id="final", partition="train") if row["model_name"] == "Last")
     predicted = np.ravel(nirs4all.predict(run.export(tmp_path / "stack.n4a", source=row), x[:6]).y_pred)
     for model in (row, tmp_path / "stack.n4a"):
-        result = explained(model, x[:6], explainer_type="kernel")
+        result = explained(model, x[:6], method="kernel")
         assert np.shape(result.values) == (6, 5)
         np.testing.assert_allclose(np.sum(result.values, axis=1) + result.base_value, predicted, rtol=1e-6)
+
+
+@pytest.mark.parametrize("engine", ["shap", "lime"])
+def test_packages_use_the_same_background_and_bands_as_methods(line, engine):
+    pytest.importorskip(engine)
+    model, x = line
+    data = SpectroDataset("new")
+    data.add_samples(x, {"partition": "test"}, wavelengths=[str(1100 + i) for i in range(5)], unit="nm")
+    options = dict(sample_indices=[7, 2], background_indices=[1, 4, 10, 6, 8, 16], n_background=4)
+    native = explained(model, data, **options).to_explanation_v1()
+    result = explained(model, data, engine=engine, **options)
+    record = result.to_explanation_v1()
+    for key in ("background", "rows", "axis", "groups", "output", "prediction"):
+        assert record[key] == native[key]
+    center = x[native["background"]["sample_indices"]].mean(axis=0)
+    expected = SLOPES * (x[[7, 2]] - center)
+    np.testing.assert_allclose(result.values, expected, atol=0.02 if engine == "lime" else 1e-7)

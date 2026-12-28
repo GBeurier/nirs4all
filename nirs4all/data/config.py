@@ -71,6 +71,7 @@ class DatasetConfigs:
             >>> DatasetConfigs({"train_x": "data.csv", "train_x_params": {"header_unit": "nm", "delimiter": ";"}, "repetition": "sample_id"})
             >>> DatasetConfigs("path/to/folder", task_type="regression", signal_type="absorbance")
         """
+        configurations = nio.as_matrix(configurations)
         items = configurations if isinstance(configurations, list) else [configurations]
         settings: dict[str, Any] = {
             "task_type": task_type, "signal_type": signal_type, "repetition": repetition, "aggregate": aggregate, "aggregate_method": aggregate_method,

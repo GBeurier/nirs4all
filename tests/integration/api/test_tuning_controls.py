@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from nirs4all_core import open_workspace
+from nirs4all import open_workspace
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold

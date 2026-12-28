@@ -32,9 +32,9 @@ class TestDatasetAugmentationAPI:
         # Augment with count=2
         aug_data = np.random.randn(10, 3)  # 5 samples * 2 augmentations = 10
         dataset.augment_samples(
-            data=aug_data,
+            X=aug_data,
             processings=["raw"],
-            augmentation_id="aug1",
+            augmentation="aug1",
             count=2
         )
 
@@ -54,9 +54,9 @@ class TestDatasetAugmentationAPI:
         # Augment only train samples
         aug_data = np.random.randn(4, 3)  # 4 train samples * 1 augmentation
         dataset.augment_samples(
-            data=aug_data,
+            X=aug_data,
             processings=["raw"],
-            augmentation_id="aug1",
+            augmentation="aug1",
             selector={"partition": "train"},
             count=1
         )
@@ -77,9 +77,9 @@ class TestDatasetAugmentationAPI:
 
         aug_data = np.random.randn(3, 2)
         dataset.augment_samples(
-            data=aug_data,
+            X=aug_data,
             processings=["raw"],
-            augmentation_id="aug1",
+            augmentation="aug1",
             count=1
         )
 
@@ -106,9 +106,9 @@ class TestMultiRoundAugmentation:
         # First augmentation
         aug_data1 = np.random.randn(5, 4)
         dataset.augment_samples(
-            data=aug_data1,
+            X=aug_data1,
             processings=["raw"],
-            augmentation_id="aug1",
+            augmentation="aug1",
             count=1
         )
 
@@ -118,9 +118,9 @@ class TestMultiRoundAugmentation:
         # Second augmentation - should only augment base samples (5)
         aug_data2 = np.random.randn(5, 4)
         dataset.augment_samples(
-            data=aug_data2,
+            X=aug_data2,
             processings=["raw"],
-            augmentation_id="aug2",
+            augmentation="aug2",
             count=1
         )
 
@@ -141,22 +141,22 @@ class TestMultiRoundAugmentation:
         # Round 1
         aug_data1 = np.random.randn(4, 3)
         dataset.augment_samples(
-            data=aug_data1, processings=["raw"],
-            augmentation_id="aug1", count=1
+            X=aug_data1, processings=["raw"],
+            augmentation="aug1", count=1
         )
 
         # Round 2
         aug_data2 = np.random.randn(4, 3)
         dataset.augment_samples(
-            data=aug_data2, processings=["raw"],
-            augmentation_id="aug2", count=1
+            X=aug_data2, processings=["raw"],
+            augmentation="aug2", count=1
         )
 
         # Round 3
         aug_data3 = np.random.randn(4, 3)
         dataset.augment_samples(
-            data=aug_data3, processings=["raw"],
-            augmentation_id="aug3", count=1
+            X=aug_data3, processings=["raw"],
+            augmentation="aug3", count=1
         )
 
         # Total: 4 base + 4 + 4 + 4 = 16
@@ -179,9 +179,9 @@ class TestMetadataPreservation:
         # Augment
         aug_data = np.random.randn(4, 2)
         dataset.augment_samples(
-            data=aug_data,
+            X=aug_data,
             processings=["raw"],
-            augmentation_id="aug1",
+            augmentation="aug1",
             count=1
         )
 
@@ -201,9 +201,9 @@ class TestMetadataPreservation:
         # Augment
         aug_data = np.random.randn(6, 2)
         dataset.augment_samples(
-            data=aug_data,
+            X=aug_data,
             processings=["raw"],
-            augmentation_id="aug1",
+            augmentation="aug1",
             count=1
         )
 
@@ -226,9 +226,9 @@ class TestEdgeCases:
         # Augment with count list: only first 2 samples
         aug_data = np.random.randn(2, 2)
         dataset.augment_samples(
-            data=aug_data,
+            X=aug_data,
             processings=["raw"],
-            augmentation_id="aug1",
+            augmentation="aug1",
             count=[1, 1, 0, 0]
         )
 
@@ -246,18 +246,18 @@ class TestEdgeCases:
         # First augmentation
         aug_data1 = np.random.randn(5, 2)
         dataset.augment_samples(
-            data=aug_data1,
+            X=aug_data1,
             processings=["raw"],
-            augmentation_id="aug1",
+            augmentation="aug1",
             count=1
         )
 
         # Second augmentation with no selector - should still only augment base 5
         aug_data2 = np.random.randn(5, 2)
         dataset.augment_samples(
-            data=aug_data2,
+            X=aug_data2,
             processings=["raw"],
-            augmentation_id="aug2",
+            augmentation="aug2",
             selector=None,  # Explicitly None
             count=1
         )

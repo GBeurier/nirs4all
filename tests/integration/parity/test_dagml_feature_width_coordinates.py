@@ -35,7 +35,7 @@ def test_feature_augmentation_resampler_receives_axis_and_replays(
     def dataset() -> SpectroDataset:
         samples = SpectroDataset("feature_augmentation_resampler")
         headers = 1e7 / wavelengths if unit == "nm" else wavelengths
-        samples.add_samples(x[:16], {"partition": "train"}, headers=[str(value) for value in headers], header_unit=unit)
+        samples.add_samples(x[:16], {"partition": "train"}, wavelengths=[str(value) for value in headers], unit=unit)
         samples.add_samples(x[16:], {"partition": "test"})
         samples.add_targets(y)
         return samples
@@ -71,7 +71,7 @@ def test_width_change_before_optional_selector_uses_legacy_index_axis(
 
     def dataset() -> SpectroDataset:
         samples = SpectroDataset("changed_feature_axis")
-        samples.add_samples(x[:14], {"partition": "train"}, headers=headers, header_unit="cm-1")
+        samples.add_samples(x[:14], {"partition": "train"}, wavelengths=headers, unit="cm-1")
         samples.add_samples(x[14:], {"partition": "test"})
         samples.add_targets(y)
         return samples
@@ -107,7 +107,7 @@ def test_resampler_crop_range_keeps_target_grid_for_legacy_and_dag(
 
     def dataset() -> SpectroDataset:
         samples = SpectroDataset("cropped_resampler")
-        samples.add_samples(x[:14], {"partition": "train"}, headers=[str(value) for value in wavelengths], header_unit="cm-1")
+        samples.add_samples(x[:14], {"partition": "train"}, wavelengths=[str(value) for value in wavelengths], unit="cm-1")
         samples.add_samples(x[14:], {"partition": "test"})
         samples.add_targets(y)
         return samples
@@ -139,7 +139,7 @@ def test_each_source_drops_invalidated_wavelengths_independently(tmp_path) -> No
 
     def dataset() -> SpectroDataset:
         samples = SpectroDataset("multi_source_changed_axis")
-        samples.add_samples([left[:14], right[:14]], {"partition": "train"}, headers=headers, header_unit=["cm-1", "cm-1"])
+        samples.add_samples([left[:14], right[:14]], {"partition": "train"}, wavelengths=headers, unit=["cm-1", "cm-1"])
         samples.add_samples([left[14:], right[14:]], {"partition": "test"})
         samples.add_targets(y)
         return samples

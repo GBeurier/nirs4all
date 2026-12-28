@@ -59,7 +59,7 @@ def _data(n_targets: int) -> tuple[np.ndarray, np.ndarray]:
 def _final_test_predictions(pipeline: list[Any], X: np.ndarray, y: np.ndarray) -> np.ndarray:
     dataset = SpectroDataset("supervised")
     for partition, rows in (("train", slice(0, 60)), ("test", slice(60, None))):
-        dataset.add_samples(X[rows], {"partition": partition}, headers=[str(1000 + i) for i in range(8)], header_unit="nm")
+        dataset.add_samples(X[rows], {"partition": partition}, wavelengths=[str(1000 + i) for i in range(8)], unit="nm")
         dataset.add_targets(y[rows])
     result = nirs4all.run(pipeline, dataset, verbose=0, save_artifacts=False, save_charts=False, plots_visible=False, random_state=0)
     row, = result.predictions.filter_predictions(partition="test", fold_id="final")

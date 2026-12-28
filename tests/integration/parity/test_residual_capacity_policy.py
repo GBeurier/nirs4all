@@ -27,7 +27,7 @@ def test_residual_prediction_join_pls_capacity_refit_and_replay(tmp_path, monkey
 
     def dataset() -> SpectroDataset:
         result = SpectroDataset("residual_capacity_20")
-        result.add_samples(features[:20], {"partition": "train"}, headers=[str(index) for index in range(8)])
+        result.add_samples(features[:20], {"partition": "train"}, feature_names=[str(index) for index in range(8)])
         result.add_samples(features[20:], {"partition": "test"})
         result.add_targets(targets.reshape(-1, 1))
         return result

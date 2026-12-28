@@ -15,11 +15,11 @@ In Octave and MATLAB, each name starts with `nirs4all.`, as `nirs4all.run`. In J
 | Write the model | `result.export` | `nirs4all_export` | `export` | `export` |
 | Learn again on new data | `nirs4all.retrain` | `nirs4all_retrain` | `retrain` | `retrain` |
 | Explain predictions | `nirs4all.explain` | `nirs4all_explain` | `explain` | `explain` |
-| Make intervals | `nirs4all.calibrate`, `nirs4all.predict_calibrated` | `nirs4all_calibrate`, `nirs4all_predict_calibrated` | `calibrate`, `predictCalibrated` | `calibrate`, `predictCalibrated` |
+| Make intervals | `nirs4all.calibrate`, `nirs4all.predict_calibrated` | `nirs4all_calibrate`, `nirs4all_predict_calibrated` | `calibrate`, `predict_calibrated` | `calibrate`, `predict_calibrated` |
 | Measure the effect of changed spectra | `nirs4all.robustness` | `nirs4all_robustness` | `robustness` | `robustness` |
 | Reuse a recipe on several datasets | `nirs4all.session` | `nirs4all_session` | `session` | `session` |
-| See the variants of a recipe | `nirs4all_core.generator` | `nirs4all_expand_recipe` | `expandRecipe` | `expandRecipe` |
-| Open the folder that keeps the runs | `nirs4all_core.open_workspace` | `nirs4all_open_workspace` | `openWorkspace` | `openWorkspace`, in Node.js |
+| See the variants of a recipe | `nirs4all_core.generator` | `nirs4all_expand_recipe` | `expand_recipe` | `expand_recipe` |
+| Open the folder that keeps the runs | `nirs4all.open_workspace` | `nirs4all_open_workspace` | `open_workspace` | `open_workspace`, in Node.js |
 | Read a dataset without a run | `nirs4all.data.DatasetConfigs` | `nirs4all_dataset` | `dataset` | `dataset` |
 | Draw a chart | {doc}`/user_guide/visualization/prediction_charts` | `nirs4all_chart` | `chart` | `chart` |
 
@@ -117,7 +117,7 @@ A row is an observation, and a column is a feature. Check these points:
 | Python | One new spectrum is a row of a matrix: `X[:1]`, not `X[0]` |
 | R | Keep one row as a matrix: `X[1, , drop = FALSE]` |
 | Octave, MATLAB | Write a recipe that has `_or_` or `_range_` as JSON text: these words are no names of fields there |
-| JavaScript | Options have names such as `randomState`, and the answers have the names that Core gives, such as `y_pred` |
+| JavaScript | Options have names such as `random_state`, and the answers have the names that Core gives, such as `y_pred` |
 
 ## In a web page
 

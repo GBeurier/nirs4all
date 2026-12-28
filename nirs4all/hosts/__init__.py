@@ -63,7 +63,7 @@ class PythonHost:
         """The name of an operator, from the member that runs it. Only scikit-learn has models that also transform."""
         from nirs4all_core.methods import UnsupportedRecipe
 
-        member = self._owner(operator)
+        member = self.members[-1] if role == "chart_renderer" else self._owner(operator)
         if member is None:
             cls = operator if hasattr(operator, "__qualname__") else type(operator)
             raise UnsupportedRecipe(f"No library of this version runs `{cls.__module__}.{cls.__qualname__}` for Core.")
@@ -94,12 +94,17 @@ class PythonHost:
 
 def _class_names(recipe: Any) -> Iterator[str]:
     """The classes of the steps that the text of a recipe names."""
-    items = recipe.values() if isinstance(recipe, dict) else recipe if isinstance(recipe, list) else []
-    if isinstance(recipe, dict) and isinstance(recipe.get("class"), str):
-        yield recipe["class"]
-        if recipe["class"].startswith("python:"):  # Its host wrote it. An object in its parameters is no step.
-            return
-    for item in items:
-        if isinstance(recipe, list) and isinstance(item, str):
-            yield item
-        yield from _class_names(item)
+    if isinstance(recipe, dict):
+        if isinstance(recipe.get("class"), str):
+            yield recipe["class"]
+            if recipe["class"].startswith("python:"):  # Its host wrote it. An object in its parameters is no step.
+                return
+        for key, item in recipe.items():
+            if key != "renderer":  # Core asks for it only when drawing.
+                yield from _class_names(item)
+    elif isinstance(recipe, list):
+        for item in recipe:
+            if isinstance(item, str):
+                yield item
+            else:
+                yield from _class_names(item)

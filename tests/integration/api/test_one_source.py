@@ -139,7 +139,7 @@ def test_uneven_series_beside_spectra(tmp_path: Path) -> None:
 ], ids=["methods-step", "methods-model", "distance-split", "branches", "wavelengths"])
 def test_a_spectral_source_gives_what_its_arrays_give(steps: list[Any], tmp_path: Path) -> None:
     arrays = SpectroDataset("arrays")
-    arrays.add_samples(SPECTRA, {"partition": "train"}, headers=[str(value) for value in WAVELENGTHS], header_unit="nm")
+    arrays.add_samples(SPECTRA, {"partition": "train"}, wavelengths=[str(value) for value in WAVELENGTHS], unit="nm")
     arrays.add_targets(Y)
     expected, reference = _run(steps, arrays, tmp_path)
     score, predicted = _run(steps, _spectra(), tmp_path)

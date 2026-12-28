@@ -68,8 +68,8 @@ best = result.top(n=1, rank_metric='rmse')[0]
 
 # Run SHAP analysis
 shap_params = {
-    'n_samples': 100,
-    'explainer_type': 'auto',
+    'n_background': 100,
+    'method': 'auto',
     'visualizations': ['spectral', 'waterfall']
 }
 
@@ -132,7 +132,7 @@ For high-dimensional spectral data, binning groups features:
 
 ```python
 shap_params = {
-    'n_samples': 200,
+    'n_background': 200,
     'visualizations': ['spectral', 'waterfall', 'beeswarm'],
 
     # Different bin sizes per visualization
@@ -209,6 +209,9 @@ shap.plots.waterfall(shap_values[0])
 ### Feature Names for Spectral Data
 
 ```python
+import numpy as np
+from sklearn.cross_decomposition import PLSRegression
+
 # Create meaningful feature names
 wavelengths = np.linspace(1000, 2500, X.shape[1])
 feature_names = [f"{w:.0f}nm" for w in wavelengths]
@@ -262,7 +265,7 @@ X_selected, selected_idx = select_top_features(X, shap_values, n_features=50)
 # Train on selected features
 result_selected = nirs4all.run(
     pipeline=[PLSRegression(n_components=10)],
-    dataset=(X_selected, y, {"train": 160}),
+    dataset=(X_selected, y, {"train": int(0.8 * len(y))}),
     name="SelectedFeatures"
 )
 ```
@@ -299,7 +302,7 @@ for region, importance in sorted_regions:
 ```python
 # More background samples = more reliable SHAP values
 shap_params = {
-    'n_samples': 200,  # At least 100-200 samples
+    'n_background': 200,  # At least 100-200 samples
 }
 ```
 
@@ -341,9 +344,9 @@ metadata = {
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `n_samples` | Background rows, the reference of the values | 100 |
+| `n_background` | Background rows, the reference of the values | 100 |
 | `sample_indices` | Rows of the data to explain | All |
-| `explainer_type` | `'auto'`, `'linear'`, `'permutation'`, `'kernel'`, `'exact'` | `'auto'` |
+| `method` | `'auto'`, `'linear'`, `'permutation'`, `'kernel'`, `'exact'` | `'auto'` |
 | `engine` | `'n4m'`, `'shap'`, `'lime'` | `'n4m'` |
 | `visualizations` | List of plots: `'spectral'`, `'summary'`, `'waterfall'`, `'force'`, `'beeswarm'` | None |
 | `bin_size` | Features per bin (int or dict per viz) | 20 |

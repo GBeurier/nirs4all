@@ -8,7 +8,6 @@ In nirs4all, the `MetaModel` operator provides a flexible, robust implementation
 
 - **Prevents data leakage** through out-of-fold (OOF) predictions
 - **Supports source selection** (all models, models by name, or the best models)
-- **Can require a minimum outer coverage** when the folds do not validate every training row
 - **Integrates with branches** for multi-preprocessing pipelines
 - **Persists and reloads** seamlessly for production use
 
@@ -29,7 +28,7 @@ from nirs4all.operators.models import MetaModel
 # Pipeline with base models and meta-learner
 result = nirs4all.run(pipeline=[
     MinMaxScaler(),
-    KFold(n_splits=5, shuffle=True, random_state=42),  # Required for OOF
+    KFold(n_splits=5, shuffle=True, random_state=42),  # Five outer folds
     PLSRegression(n_components=5),                      # Base model 1
     RandomForestRegressor(n_estimators=50),             # Base model 2
     {"model": MetaModel(model=Ridge(alpha=1.0))},       # Meta-learner
@@ -243,7 +242,7 @@ from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 
-pipeline = [
+classification = [
     MinMaxScaler(),
     KFold(n_splits=5, shuffle=True, random_state=42),
 
@@ -279,40 +278,20 @@ A stack of classifiers reads the probabilities with or without `use_proba=True`,
 - **Use complex meta-learner** - Simple models (Ridge, Linear) often best
 - **Forget the outer coverage** - `ShuffleSplit` leaves rows without validation, and the default does not report it
 - **Over-engineer** - Sometimes a single good model is enough
-- **Leave repeated scans to scikit-learn's inner folds** - An estimator with its own `cv` (`StackingRegressor`, `GridSearchCV`, `RidgeCV`) draws them by rows, so scans of one sample can be on both sides. nirs4all warns when the dataset declares repetitions. Both forms on this page keep the scans together when the split step names their column: `{"split": KFold(5), "group_by": "sample_id"}`. They refuse a declared repetition
+- **Leave repeated scans to scikit-learn's inner folds** - An estimator with its own `cv` (`StackingRegressor`, `GridSearchCV`, `RidgeCV`) draws them by rows, so scans of one sample can be on both sides. nirs4all warns when the dataset declares repetitions. Both forms on this page keep the scans together when the split step names their column: `{"split": KFold(5), "group_by": "sample_id"}`.
 
 ## Troubleshooting
 
 ### Common Errors
 
-**"No source models found"**
-```
-Solution: Ensure base models are defined before MetaModel in pipeline
-```
-
-**"stacking OOF coverage ratio ... is below minimum required ..."**
-```
-Solution:
-1. Use KFold or another splitter that validates every row
-2. Or lower min_coverage_ratio
-```
-
-**"This MetaModel over earlier models does not run"**
-```
-Solution: Place all preprocessing steps before the last base model, and use
-existing model names in source_models. The message lists these names
-```
-
-**"No fold data found"**
-```
-Solution: Ensure cross-validation splitter is before base models
-```
+Put the base models before `MetaModel`. The last step before the stack must be a model.
+Use the names of the base models in `source_models`. To validate every row, use `KFold`.
 
 ### Debugging Tips
 
 1. **Check result properties**:
    ```python
-   result = nirs4all.run(pipeline=pipeline, dataset=dataset, name="Stacking")
+   result = nirs4all.run(pipeline, "path/to/data/", name="Stacking")
    print(f"Best RMSE: {result.best_rmse:.4f}")
    print(f"Best R²: {result.best_r2:.4f}")
    ```
@@ -369,7 +348,7 @@ class MetaModel:
 
 ```{seealso}
 **Related Examples:**
-- [U03: Stacking Ensembles](../../../examples/user/04_models/U03_stacking_ensembles.py) - StackingRegressor, VotingRegressor, meta-learners
-- [D05: Meta Stacking](../../../examples/developer/01_advanced_pipelines/D05_meta_stacking.py) - Advanced stacking with MetaModel and StackingConfig
-- [D03: Merge Basics](../../../examples/developer/01_advanced_pipelines/D03_merge_basics.py) - Prediction merging for stacking
+- [U03: Stacking Ensembles](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U03_stacking_ensembles.py) - StackingRegressor, VotingRegressor, meta-learners
+- [D05: Meta Stacking](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D05_meta_stacking.py) - Advanced stacking with MetaModel and StackingConfig
+- [D03: Merge Basics](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D03_merge_basics.py) - Prediction merging for stacking
 ```

@@ -7,7 +7,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 X = np.random.default_rng(42).normal(size=(30, 4))
 Y = 2 * X[:, 0] + np.sin(X[:, 1])

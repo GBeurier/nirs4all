@@ -24,8 +24,8 @@ def _dataset() -> tuple[SpectroDataset, np.ndarray]:
     y = 2 * x[:, 1] - x[:, 5] + 0.1 * x[:, 8]
     headers = [str(value) for value in np.linspace(1000, 1200, 12)]
     dataset = SpectroDataset("wavelength_oracle")
-    dataset.add_samples(x[:14], {"partition": "train"}, headers=headers, header_unit="cm-1")
-    dataset.add_samples(x[14:], {"partition": "test"}, headers=headers, header_unit="cm-1")
+    dataset.add_samples(x[:14], {"partition": "train"}, wavelengths=headers, unit="cm-1")
+    dataset.add_samples(x[14:], {"partition": "test"}, wavelengths=headers, unit="cm-1")
     dataset.add_targets(y)
     return dataset, x[14:]
 
@@ -59,8 +59,8 @@ def test_resampler_keeps_distinct_source_axes(tmp_path):
         [str(value) for value in np.linspace(800, 1600, 9)],
     ]
     dataset = SpectroDataset("source_wavelength_oracle")
-    dataset.add_samples([first[:14], second[:14]], {"partition": "train"}, headers=headers, header_unit=["cm-1", "cm-1"])
-    dataset.add_samples([first[14:], second[14:]], {"partition": "test"}, headers=headers, header_unit=["cm-1", "cm-1"])
+    dataset.add_samples([first[:14], second[:14]], {"partition": "train"}, wavelengths=headers, unit=["cm-1", "cm-1"])
+    dataset.add_samples([first[14:], second[14:]], {"partition": "test"}, wavelengths=headers, unit=["cm-1", "cm-1"])
     dataset.add_targets(y)
     pipeline = [
         roles.Resampler(target_wavelengths=[np.linspace(1010, 1190, 8), np.linspace(850, 1550, 7)]),
@@ -83,7 +83,7 @@ def test_one_source_is_resampled_on_its_own_axis(tmp_path, resampled):
     blocks = {unit: rng.normal(size=(18, len(axis))) for unit, axis in axes.items()}
     y = blocks["nm"][:, 2] - 2 * blocks["cm-1"][:, 1]
     dataset = SpectroDataset("two_axes")
-    dataset.add_samples(list(blocks.values()), {"partition": "train"}, headers=[[str(value) for value in axis] for axis in axes.values()], header_unit=list(axes))
+    dataset.add_samples(list(blocks.values()), {"partition": "train"}, wavelengths=[[str(value) for value in axis] for axis in axes.values()], unit=list(axes))
     dataset.add_targets(y)
     steps = {f"source_{number}": [roles.Resampler(target_wavelengths=axis[::2])] if unit == resampled else [] for number, (unit, axis) in enumerate(axes.items())}
     kept = np.hstack([block[:, ::2] if unit == resampled else block for unit, block in blocks.items()])
@@ -116,8 +116,8 @@ def test_resampler_converts_nm_headers_like_legacy(tmp_path):
     y = 2 * x[:, 1] - x[:, 5] + 0.1 * x[:, 8]
     headers = [str(10_000_000 / value) for value in np.linspace(1000, 1200, 12)]
     dataset = SpectroDataset("nm_wavelength_oracle")
-    dataset.add_samples(x[:14], {"partition": "train"}, headers=headers, header_unit="nm")
-    dataset.add_samples(x[14:], {"partition": "test"}, headers=headers, header_unit="nm")
+    dataset.add_samples(x[:14], {"partition": "train"}, wavelengths=headers, unit="nm")
+    dataset.add_samples(x[14:], {"partition": "test"}, wavelengths=headers, unit="nm")
     dataset.add_targets(y)
     pipeline = [roles.Resampler(axis_unit="cm-1", target_wavelengths=np.linspace(1010, 1190, 8)), KFold(2), {"model": Ridge()}]
     historical_cv, historical_rmse = _LINEAR_REFERENCE

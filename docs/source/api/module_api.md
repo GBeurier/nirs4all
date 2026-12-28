@@ -5,7 +5,7 @@ import nirs4all
 
 result = nirs4all.run(pipeline, dataset)                # train
 prediction = nirs4all.predict(result, X_new)            # predict
-explanation = nirs4all.explain(result, X_new, verbose=0)    # explain
+explanation = nirs4all.explain(result, X_new, random_state=7, verbose=0)    # explain
 newer = nirs4all.retrain(result, (X_train, y_train))    # train the same recipe on new data
 ```
 
@@ -88,7 +88,7 @@ records in a workspace.
 | `export_onnx_linear(estimator, ...)` | Write a linear model of scikit-learn for other programs |
 | `framework("pytorch")` | Mark a function that builds a network: see {doc}`/user_guide/models/deep_learning` |
 | `is_gpu_available()`, `is_tensorflow_available()` | What this computer has |
-| `generate_variants(choices)` | Combine lists of parameter values |
+| `generate(choices)` | Combine lists of parameter values |
 | `run_multimodal(data, pipeline, policies)` | One model of Methods for each target, on several sources |
 | `save_experiment(...)`, `open_experiment(path)` | Keep a result in a folder of its own |
 

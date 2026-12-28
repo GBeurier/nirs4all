@@ -45,7 +45,6 @@ from n4m.roles import FirstDerivative, SecondDerivative, NorrisWilliams
 
 from n4m import roles
 from nirs4all.operators.filters import MetadataFilter
-from nirs4all.operators.models import TabPFNNIRSRegressor
 
 noise = roles.GaussianNoise(sigma=0.01, seed=5)
 holdout = roles.SPXY(test_size=0.2)
@@ -138,13 +137,13 @@ with nirs4all.session(verbose=1, workspace_path="workspace") as s:
     pls = nirs4all.run("pls_pipeline.yaml", "dataset.yaml", session=s)
     rf = nirs4all.run("rf_pipeline.yaml", "dataset.yaml", session=s)
 
-print(pls.best_score, rf.best_score)
+print(pls.cv_best_score, rf.cv_best_score)
 ```
 
 ## Recipe: Predict with a Stored Run
 
 ```python
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 with open_workspace("workspace") as workspace:
     run_id = workspace.runs()[0]["run_id"]
@@ -165,11 +164,11 @@ pred = nirs4all.predict(
 ## Recipe: Prediction Intervals and Robustness
 
 ```python
-calibration = nirs4all.calibrate("model.n4a", (X_cal, y_cal, cal_names), coverages=0.9)
-prediction = nirs4all.predict("model.n4a", {"X": X_new, "sample_ids": new_names})
+calibration = nirs4all.calibrate("best_model.n4a", (X_cal, y_cal, cal_names), coverages=0.9)
+prediction = nirs4all.predict("best_model.n4a", {"X": X_new, "sample_ids": new_names})
 intervals = nirs4all.predict_calibrated(calibration, prediction).interval(0.9)
 
-report = nirs4all.robustness("model.n4a", (X_new, y_new, new_names), scenarios=[{"kind": "spectral_shift", "severity": 1}])
+report = nirs4all.robustness("best_model.n4a", (X_new, y_new, new_names), scenarios=[{"kind": "spectral_shift", "severity": 1}])
 nirs4all.robustness_rows(report).to_csv("robustness.csv", index=False)
 ```
 

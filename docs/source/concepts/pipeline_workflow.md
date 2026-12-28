@@ -149,7 +149,7 @@ Now that you understand how pipelines execute, explore:
 
 ```{seealso}
 **Related Examples:**
-- [U01: Multi-Model](../../examples/user/04_models/U01_multi_model.py) - Generator syntax with `_or_` for model comparison
-- [D01: Generator Syntax](../../examples/developer/02_generators/D01_generator_syntax.py) - Complete generator syntax reference
-- [D01: Branching Basics](../../examples/developer/01_advanced_pipelines/D01_branching_basics.py) - Pipeline branching and merging
+- [U01: Multi-Model](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U01_multi_model.py) - Generator syntax with `_or_` for model comparison
+- [D01: Generator Syntax](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D01_generator_syntax.py) - Complete generator syntax reference
+- [D01: Branching Basics](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D01_branching_basics.py) - Pipeline branching and merging
 ```

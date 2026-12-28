@@ -218,7 +218,7 @@ class NetworkHost(SklearnHost):
             name = f"{self.network.__module__}.{self.network.__qualname__}"
         return {"class": f"python:{name}", "params": {TEMPLATE: base64.b64encode(cloudpickle.dumps(operator)).decode("ascii")}}
 
-    def _describe(self, name: str) -> dict[str, Any] | None:
+    def _describe(self, name: str, made: Any = None) -> dict[str, Any] | None:
         found = imported(name)
         if found is None or not self.owns(found):
             return None

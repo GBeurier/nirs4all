@@ -47,7 +47,26 @@ def host_run(plan: dict, work: Path) -> dict:
     if not any(isinstance(step, dict) and "split" in step for step in pipeline):
         pipeline = [fold_step(folds, data["sample_ids"], work), *pipeline]
     quiet = {"verbose": 0, "save_charts": False, "plots_visible": False}
-    result = nirs4all.run(pipeline, arrays(data), workspace_path=work / f"{HOST}.workspace", **quiet, **recipe.get("run", {}))
+    dataset = arrays(data)
+    if view := recipe.get("dataset_view"):
+        import pandas as pd
+
+        from nirs4all.data import SpectroDataset
+
+        dataset = SpectroDataset()
+        x, ids, bands = np.asarray(data["x"]), data["sample_ids"], view["bands"]
+        dataset.add_samples(x[:-2], {"sample": ids[:-2]}, wavelengths=bands, unit="nm")
+        dataset.add_targets(data["y"][:-2])
+        dataset.add_samples(x[-2:, ::-1], {"sample": ids[-2:]}, wavelengths=bands[::-1], unit="nm")
+        dataset.add_targets(data["y"][-2:])
+        np.testing.assert_array_equal(dataset.x(), x)
+        np.testing.assert_array_equal(dataset.y().ravel(), data["y"])
+        np.testing.assert_array_equal(dataset.wavelengths_nm(), bands)
+        dataset.add_metadata(pd.DataFrame(data["metadata"]))
+        dataset.set_repetition(view["column"])
+        selected = dataset.rows({view["column"]: view["value"]})
+        assert selected["sample"].tolist() == view["samples"]
+    result = nirs4all.run(pipeline, dataset, workspace_path=work / f"{HOST}.workspace", **quiet, **recipe.get("run", {}))
     fit = cross_validation(result, folds, data["sample_ids"])
     replay = None
     if "export" in plan["operations"]:
@@ -153,10 +172,10 @@ def open_saved(file: Path, kind: str, plan: dict):
     if kind == "roles":
         return json.loads(nirs4all_core.N4mRolePipeline.from_json(file).to_json())
     if kind == "experiment":
-        experiment = nirs4all_core.open_experiment(file)
+        experiment = nirs4all.open_experiment(file)
         return {"summary": experiment.summary(), "scores": experiment.compare(), "predictions": experiment.predictions()}
     if kind == "workspace":
-        with nirs4all_core.open_workspace(file) as workspace:
+        with nirs4all.open_workspace(file) as workspace:
             run = workspace.experiment(plan["run_id"])
             group = workspace.record("nirs4all.python.run-group.v1", plan["interrupted_run_id"])
             return {"runs": workspace.runs(), "scores": run.compare(), "predictions": run.predictions(), "interrupted": group}
@@ -212,7 +231,7 @@ def saved_host(file: Path, query: Path, data: Path | None, work: Path, plan: dic
 
     rows = json.loads(query.read_text())
     if plan["kind"] == "workspace":
-        with nirs4all_core.open_workspace(file) as workspace:
+        with nirs4all.open_workspace(file) as workspace:
             file = workspace.export_model(plan["run_id"], work / f"{HOST}.stored.n4a")
     if data is not None:
         new = json.loads(data.read_text())
@@ -239,10 +258,16 @@ def observe(plan: dict, work: Path) -> dict:
     if route == "dataset":
         return read_file(plan)
     if route == "columns":
-        fit = nirs4all_core.pipeline_columns(plan["recipe"]["columns"], plan["recipe"]["pipeline"])
+        fit = nirs4all.pipeline_columns(plan["recipe"]["pipeline"], plan["recipe"]["columns"])
         return {"status": "ok", "message": "", "fit": fit, "replay": None}
     if route == "archive":
         return saved_file(plan, work)
+    if route == "workspace-record":
+        folder = work / f"{HOST}.workspace"
+        saved = json.loads(Path(plan["data"]).read_text())
+        key = nirs4all.save_workspace_calibrated_result(folder, saved, **plan["recipe"])
+        found = nirs4all.load_workspace_calibrated_result(folder, key)
+        return {"status": "ok", "message": "", "fit": found, "replay": None}
     if route == "fold-cv":
         return fold_cv(plan, work)
     if route == "host":
@@ -259,47 +284,43 @@ def observe(plan: dict, work: Path) -> dict:
             recipe.write_text(json.dumps(plan["recipe"]))
         observation["fit"] = nirs4all_core.run_portable_pipeline(Path(recipe), json.loads(data_text))
         return observation
+    if route == "native-robustness":
+        options = dict(plan["recipe"])
+        model = nirs4all_core.run_pipeline(data_text, options.pop("pipeline"))
+        if plan.get("calibration"):
+            options["calibration"] = {"data": json.loads(Path(plan["calibration"]).read_text()), "coverages": options.pop("coverages")}
+        observation["fit"] = nirs4all.robustness(model, json.loads(Path(plan["query_record"]).read_text()), **options)
+        return observation
     if route == "conformal-rows":
         data = json.loads(data_text)
         calibration = nirs4all_core.calibrate_predictions(**conformal_columns(data["calibration"]), **plan["recipe"])
         observation["fit"] = calibration
-        observation["replay"] = nirs4all_core.apply_calibration(calibration, **conformal_columns(data["query"]))
+        observation["replay"] = nirs4all.apply_calibration(calibration, **conformal_columns(data["query"]))
         return observation
     if route == "native-conformal":
         options = plan["recipe"]
-        workflow = nirs4all_core.run(
-            json.loads(data_text),
-            components=tuple(options["components"]),
-            preprocessing=options["preprocessing"],
-            archive=work / f"{HOST}.n4a",
+        model = nirs4all_core.run_pipeline(data_text, options["pipeline"]).export(work / f"{HOST}.n4a")
+        archive = work / f"{HOST}.calibrated.n4a"
+        calibration = nirs4all_core.calibrate_pipeline(
+            model, Path(plan["calibration"]).read_text(), coverages=options["coverages"],
+            small_sample_policy=options["small_sample_policy"], archive=archive,
         )
-        model = nirs4all_core.calibrate(
-            workflow,
-            json.loads(Path(plan["calibration"]).read_text()),
-            coverages=tuple(options["coverages"]),
-            small_sample_policy=options["small_sample_policy"],
-            archive=work / f"{HOST}.calibrated.n4a",
-        )
-        fit = {"calibration": model.calibration}
+        fit = {"calibration": calibration}
         if "predict" in plan["operations"]:
-            model = nirs4all_core.load_calibrated(work / f"{HOST}.calibrated.n4a")
-            fit["prediction"] = model.predict(query["x"], sample_ids=query["sample_ids"])
+            fit["prediction"] = nirs4all_core.predict_intervals(archive, Path(plan["query_record"]).read_text())
         if "metrics" in plan["operations"]:
-            ids = query["sample_ids"]
-            fit["metrics"] = nirs4all_core.conformal_metrics(model, fit["prediction"], query["y"], sample_ids=ids)
+            prediction = fit["prediction"]
+
+            def measure(ids):
+                return nirs4all.apply_calibration(archive, prediction["predictions"], prediction["sample_ids"], y_true=query["y"], given_ids=ids)
+
+            fit["metrics"] = measure(query["sample_ids"])
             try:
-                nirs4all_core.conformal_metrics(model, fit["prediction"], query["y"], sample_ids=ids[::-1])
+                measure(query["sample_ids"][::-1])
                 fit["reversed_truth_refusal"] = "accepted"
             except Exception as error:  # The expected refusal is part of the observation.
                 fit["reversed_truth_refusal"] = str(error)
         observation["fit"] = fit
-        return observation
-    if route == "native-tune":
-        options = plan["recipe"]
-        result = nirs4all_core.tune(json.loads(data_text), **options, archive=work / f"{HOST}.n4a")
-        observation["fit"] = result.outcome
-        if "predict" in plan["operations"]:
-            observation["replay"] = result.predict(query["x"], sample_ids=query["sample_ids"])
         return observation
     if route == "native-multimodal":
         options = plan["recipe"]
@@ -308,7 +329,7 @@ def observe(plan: dict, work: Path) -> dict:
         if "export" in plan["operations"]:
             model = nirs4all_core.NativeMultimodal.load(model.export(work / f"{HOST}.model.json"))
         if "retrain" in plan["operations"]:
-            observation["retrain"] = model.retrain(json.loads(Path(plan["retrain_data"]).read_text())).to_dict()
+            observation["retrain"] = model.retrain(json.loads(Path(plan["retrain_data"]).read_text()), **options.get("retrain", {})).to_dict()
         if "predict" in plan["operations"]:
             observation["replay"] = model.predict(json.loads(Path(plan["query_record"]).read_text()))
         return observation
@@ -316,10 +337,24 @@ def observe(plan: dict, work: Path) -> dict:
         folds = json.loads(Path(plan["folds"]).read_text())["folds"] if plan.get("folds") else None
         host = nirs4all_core.SklearnHost() if plan["id"].startswith("host.sklearn.") else None
         recipe = nirs4all_core.load_pipeline_definition(Path(plan["recipe_file"])).source if plan.get("recipe_file") else plan["recipe"]
+        if "datasets" in recipe:
+            data = nirs4all_core.dataset(json.loads(data_text)).multimodal
+            result = nirs4all.run(recipe["pipeline"], [data] * recipe["datasets"], save_artifacts=False, **recipe["run"])
+            return {**observation, "fit": {"runs": [run.to_dict() for run in result]}}
         workspace = work / f"{HOST}.workspace" if "workspace" in plan["operations"] else None
         model = nirs4all_core.run_pipeline(data_text, recipe, operands=operands, folds=folds, host=host, workspace=workspace)
+        if "extra_field" in plan["operations"]:
+            from nirs4all_core._native_pipeline import _invoke, _library
+
+            request = {"model": model.to_dict(), "dataset": json.loads(data_text), "extra": True}
+            _invoke(None, "retrain", request, methods_library=_library(None), run_id="run:again")
+        if "changed_model" in plan["operations"]:
+            directory = work / f"{HOST}.experiment"
+            nirs4all_core.RunResult(model).save(directory)
+            (directory / "model.n4a").write_bytes(b"changed")
+            nirs4all_core.open_experiment(directory)
         if workspace is not None:
-            nirs4all_core.native_workspace(workspace, "save_recipe", recipe_id="shared", pipeline=plan["recipe"])
+            nirs4all.workspace(workspace, "save_recipe", recipe_id="shared", pipeline=plan["recipe"])
             return {**observation, "fit": model.outcome, "replay": {folder.stem: read_workspace(folder) for folder in work.glob("*.workspace")}}
     elif route == "native-stack":
         model = nirs4all_core.run_pipeline(data_text, stack=plan["recipe"])
@@ -333,6 +368,8 @@ def observe(plan: dict, work: Path) -> dict:
     if "retrain" in plan["operations"]:
         retrain_data = json.loads(Path(plan["retrain_data"]).read_text())
         options = {"operands": operands} if operands is not None else {}
+        if plan.get("folds"):
+            options["folds"] = folds
         observation["retrain"] = model.retrain(retrain_data, **options).outcome
     if "predict" in plan["operations"] and plan.get("query_record"):
         observation["replay"] = model.predict(dataset=Path(plan["query_record"]).read_text())
@@ -345,7 +382,7 @@ def read_workspace(folder: Path) -> dict:
     """What a workspace holds, whichever language wrote it: its catalog, its run and its recipe."""
 
     def ask(operation: str, **fields):
-        return nirs4all_core.native_workspace(folder, operation, read_only=True, **fields)["result"]
+        return nirs4all.workspace(folder, operation, read_only=True, **fields)
 
     catalog = ask("list")
     results = ask("query", run_id=catalog["runs"][0]["run_id"])

@@ -185,7 +185,7 @@ def test_the_copies_of_resampled_rows() -> None:
     y = x[:, 2] - x[:, 5]
     axis, target = np.linspace(1000, 1200, 12), np.linspace(1010, 1190, 12)
     dataset = SpectroDataset("resampled")
-    dataset.add_samples(x[:16], {"partition": "train"}, headers=[str(value) for value in axis], header_unit="cm-1")
+    dataset.add_samples(x[:16], {"partition": "train"}, wavelengths=[str(value) for value in axis], unit="cm-1")
     dataset.add_samples(x[16:], {"partition": "test"})
     dataset.add_targets(y)
     result = nirs4all.run([roles.Resampler(target_wavelengths=target), _copies(), Seen(), KFold(2), {"model": Ridge()}], dataset, save_charts=False, verbose=0)

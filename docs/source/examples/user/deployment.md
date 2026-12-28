@@ -169,7 +169,7 @@ Bundles are designed to be portable:
 ### Reading a Workspace
 
 ```python
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 with open_workspace("workspace") as workspace:
     runs = workspace.find_runs()
@@ -208,7 +208,7 @@ predictions = model.predict(X_new)
 
 # Works with sklearn utilities
 from sklearn.metrics import mean_squared_error
-mse = mean_squared_error(y_true, model.predict(X_test))
+mse = mean_squared_error(y_test, model.predict(X_test))
 ```
 
 ### SHAP Integration
@@ -280,7 +280,7 @@ result.export("sugar_model_v2.1.0.n4a")
 import logging
 
 logger = logging.getLogger("nirs4all.predictions")
-logger.info(f"Prediction batch: n={len(X_new)}, mean={preds.values.mean():.2f}")
+logger.info(f"Prediction batch: n={len(preds.values)}, mean={preds.values.mean():.2f}")
 ```
 
 ---
@@ -298,14 +298,14 @@ logger.info(f"Prediction batch: n={len(X_new)}, mean={preds.values.mean():.2f}")
 - Making one file of the workspace for a colleague
 
 ```python
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 with open_workspace("workspace") as workspace:
     best = workspace.predictions().top(1)[0]
     workspace.save_recipe("wheat", from_run=best["run_id"], tags=["nir"])
     recipe = workspace.recipe("wheat")["pipeline"]["dsl"]
 
-result = nirs4all.run(recipe, "sample_data/regression_2")
+other = nirs4all.run(recipe, "sample_data/regression_2")
 ```
 
 {doc}`/reference/storage` lists what a workspace can do.
@@ -326,7 +326,7 @@ result = nirs4all.run(recipe, "sample_data/regression_2")
 
 ```python
 calibrated = nirs4all.calibrate(result, (X_calibration, y_calibration, names), coverages=[0.8, 0.95])
-prediction = nirs4all.predict(result, X_new)
+prediction = nirs4all.predict(result, X_new, sample_ids=[f"new{i}" for i in range(len(X_new))])
 intervals = nirs4all.predict_calibrated(calibrated, prediction)
 lower, upper = intervals.interval(0.95).lower, intervals.interval(0.95).upper
 ```

@@ -18,6 +18,6 @@ def _isolated_workspace(tmp_path, monkeypatch):
 
     # Reset the module-level singleton so get_active_workspace()
     # re-reads the (now per-test) environment variable.
-    import nirs4all.workspace as ws
+    import nirs4all._workspace as ws
 
     monkeypatch.setattr(ws, "_active_workspace", None)

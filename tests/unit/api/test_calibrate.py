@@ -14,7 +14,7 @@ import pytest
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import StackingRegressor
-from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.linear_model import LogisticRegression, Ridge, RidgeClassifier
 from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
@@ -24,6 +24,7 @@ from nirs4all.api.calibrate import PROFILE
 from nirs4all.api.core_run import record_of
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.data.inputs import read_dataset
 
 NEW = [f"new{at}" for at in range(20)]
 
@@ -146,22 +147,21 @@ class ByPlace(ClassifierMixin, BaseEstimator):
 
 @pytest.mark.parametrize("model", [ByPlace(), make_pipeline(FunctionTransformer(), ByPlace())], ids=["model", "pipeline"])
 def test_the_labels_and_the_probabilities_read_the_same_rows(data, model):
-    from nirs4all.api._model_rows import labelled_rows, predictor
-
     site = ["south", "north"] * 10
-    rows = labelled_rows({"X": data[0][:20], "y": [0, 1] * 10, "sample_ids": NEW, "groups": [f"plot{at}" for at in range(20)], "metadata": {"site": site, "row": list(range(20))}})
-    answer = predictor(model.fit(rows.X, rows.y))(rows, rows.X)
-    assert answer.y_pred.tolist() == answer.y_proba[:, 1].tolist() == [1, 0] * 10
+    rows = {"X": data[0][:20], "y": [1, 0] * 10, "sample_ids": NEW, "groups": [f"plot{at}" for at in range(20)], "metadata": {"site": site, "row": list(range(20))}}
+    model.fit(rows["X"], rows["y"])
+    made = nirs4all.calibrate(model, rows, training_ids=[])
+    assert made["options"]["classes"] == [0, 1]
+    assert made["calibrators"][0]["[]"]["scores"] == [0] * 20
+    assert nirs4all.robustness(model, rows)["reference"]["metrics"][0]["metrics"]["accuracy"] == 1
 
 
 def test_a_result_of_core_is_calibrated_by_core(data):
     import nirs4all_core as core
 
-    from nirs4all.api._model_rows import labelled_rows
-
     X, y = data
     training = {"X": X[:30], "y": y[:30], "sample_ids": [f"t{at}" for at in range(30)]}
-    result = core.run_pipeline(labelled_rows(training).record(), [{"model": Ridge()}], host=core.SklearnHost())
+    result = core.run_pipeline(record_of(training), [{"model": Ridge()}], host=core.SklearnHost())
     for unnamed, selector in (((X[30:60], y[30:60]), None), (spectro(X, y, {"test": 90}), {"partition": "test"})):
         with pytest.warns(UserWarning, match="nobody could check"):
             assert nirs4all.calibrate(result, unnamed, selector=selector, coverages=0.8)["training_overlap"] == "not checked"
@@ -235,6 +235,17 @@ def test_a_transferred_model_knows_the_calibration_rows_that_nobody_named(data):
     assert len(nirs4all.predict_calibrated(calibration, nirs4all.predict(moved, other)).interval(0.8).lower) == 20
 
 
+def test_a_transferred_file_recognizes_calibration_arrays_in_a_dataset(data, tmp_path):
+    X, y = data
+    training, held = (X[:30], y[:30]), (X[30:50], y[30:50])
+    result = nirs4all.run([KFold(3), Ridge()], training, verbose=0, save_artifacts=False)
+    path = nirs4all.retrain(result, training, mode="transfer").export(tmp_path / "transfer.n4a")
+    with pytest.warns(UserWarning, match="nobody could check"):
+        calibration = nirs4all.calibrate(path, held, coverages=0.8)
+    with pytest.raises(ValueError, match="20 samples or units were used to calibrate"):
+        nirs4all.predict_calibrated(calibration, nirs4all.predict(path, read_dataset(held)))
+
+
 class _Counting(Ridge):
     """A Ridge that keeps the number of rows of each prediction."""
 
@@ -243,6 +254,37 @@ class _Counting(Ridge):
     def predict(self, X):
         self.asked.append(len(X))
         return super().predict(X)
+
+
+def test_an_estimator_calibrates_only_the_selected_arrays(data):
+    X, y = data
+    model = _Counting().fit(X[:30], y[:30])
+    metadata = {"part": ["other", "cal"] * 10}
+    rows = {"X": X[30:50], "y": y[30:50], "sample_ids": NEW, "metadata": metadata}
+    for given in (rows, (X[30:50], y[30:50], NEW, metadata)):
+        _Counting.asked.clear()
+        calibration = nirs4all.calibrate(model, given, selector={"part": "cal"}, coverages=0.8, training_ids=["other"])
+        assert _Counting.asked == [10]
+        assert calibration["sample_ids"] == NEW[1::2]
+    with pytest.raises(ValueError, match="no row in the partition"):
+        nirs4all.calibrate(model, (X, y), selector={"partition": "test"})
+    split = (X, y, {"train": 60, "test": slice(60, None)})
+    calibration = nirs4all.calibrate(model, split, selector={"partition": "test"}, training_ids=())
+    assert calibration["sample_ids"][0] == "s60"
+    # A user can give another sample the name of this row number.
+    nirs4all.predict_calibrated(calibration, [1.0], ["s60"])
+
+
+def test_selected_scans_keep_the_names_given_to_an_estimator(data):
+    X, y = data
+    names = [f"leaf{at // 2}" for at in range(20)]
+    rows = (X[30:50].tolist(), y[30:50].tolist(), names, {"part": ["cal"] * 10 + ["other"] * 10})
+    model = Ridge().fit(X[:30], y[:30])
+    with pytest.warns(UserWarning, match="1 of 5 calibration samples"):
+        calibration = nirs4all.calibrate(model, rows, selector={"part": "cal"}, coverages=0.8, training_ids=["leaf2"])
+    assert calibration["sample_ids"] == names[:10:2]
+    report = nirs4all.robustness(model, rows, selector={"part": "cal"}, training_ids=["leaf2"])
+    assert report["reference"]["trained_samples"] == 1
 
 
 def test_a_transferred_model_predicts_the_selected_rows_alone_and_knows_their_places(data):
@@ -290,7 +332,7 @@ def test_a_calibrated_prediction_in_a_workspace(data, tmp_path):
     other = nirs4all.save_workspace_calibrated_result(tmp_path / "a", calibration, name="dryer", metadata=metadata)
     assert other and other != key
     assert nirs4all.load_workspace_calibrated_result(tmp_path / "a", other) == calibration
-    with nirs4all.workspace.open_workspace(tmp_path / "a") as workspace:
+    with nirs4all.open_workspace(tmp_path / "a") as workspace:
         stored = json.loads(workspace.record(PROFILE, other)["payload_json"])
     assert (stored["name"], stored["metadata"]) == ("dryer", metadata)
 
@@ -402,13 +444,41 @@ def test_refusals_name_what_to_give(data):
         nirs4all.conformal_metrics(prediction, [1.0, 2.0], sample_ids=["a", "b"])
     with pytest.raises(ValueError, match="this prediction has no calibration"):
         nirs4all.conformal_metrics(nirs4all.PredictResult(np.zeros(2)), [1.0, 2.0])
-    with pytest.raises(ValueError, match="no metadata column 'plot'. Their columns are: site"):
+    with pytest.raises(ValueError, match="no metadata column plot; it has: site"):
         nirs4all.calibrate(model, {"X": X, "y": y, "metadata": {"site": y}}, unit="plot")
-    with pytest.raises(ValueError, match="No sample matches the selector .*partitions of this dataset are: test, train"):
+    with pytest.raises(ValueError, match="no row in the partition val. Its partitions are: test, train"):
         nirs4all.calibrate(model, spectro(X, y, {"train": 40, "test": 40}), selector={"partition": "val"})
-    classifier = LogisticRegression().fit(X, y > 0)
-    with pytest.raises(ValueError, match="calibrate_predictions"):
+    classifier = RidgeClassifier().fit(X, y > 0)
+    with pytest.raises(ValueError, match="no class probabilities"):
         nirs4all.calibrate(classifier, (X, y > 0))
     for points in (np.array([True, False]), np.array(["1.2", "3"])):
         with pytest.raises(ValueError, match="need predictions that are numbers"):
             nirs4all.predict_calibrated(calibration, points, ["a", "b"])
+
+
+def test_only_selected_rows_reach_the_run_its_row_session_and_file(data, tmp_path):
+    X, y = data
+    held = spectro(X[30:60], y[30:60], {"train": 10, "test": 20})
+    with nirs4all.session([KFold(3), _Counting()], verbose=0, save_artifacts=False) as session:
+        result = session.run((X[:30], y[:30]))
+        path = result.export(tmp_path / "model.n4a")
+        for model in (result, result.best, session, path):
+            _Counting.asked.clear()
+            with pytest.warns(UserWarning, match="nobody could check"):
+                nirs4all.calibrate(model, held, selector={"partition": "test"}, coverages=0.8)
+            nirs4all.robustness(model, held, selector={"partition": "test"}, scenarios=[{"kind": "spectral_offset", "severity": 1}])
+            assert _Counting.asked == [20, 20, 20]
+
+
+def test_probabilities_of_a_fitted_classifier(data):
+    X, y = data
+    model = LogisticRegression().fit(X[:30], y[:30] > 0)
+    held = X[30:50], y[30:50] > 0, NEW
+    made = nirs4all.calibrate(model, held, training_ids=[])
+    numbered = nirs4all.calibrate(model, held[:2], training_ids=["s0"])
+    assert numbered["guarantee"] == "active"
+    assert nirs4all.robustness(model, held[:2], training_ids=["s0"])["reference"]["trained_samples"] == 0
+    probabilities = model.predict_proba(held[0])
+    truth = probabilities[np.arange(20), held[1].astype(int)]
+    expected = np.where(probabilities > truth[:, None], probabilities, 0).sum(axis=1)
+    np.testing.assert_allclose(sorted(made["calibrators"][0]["[]"]["scores"]), sorted(expected))

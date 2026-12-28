@@ -7,19 +7,18 @@ Core tests the changes, the metrics, the calibration and the three modes
 from __future__ import annotations
 
 import json
-from importlib import import_module
 
 import numpy as np
 import pytest
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge, RidgeClassifier
 from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.api.core_run import record_of
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 
 @pytest.fixture(scope="module")
@@ -62,6 +61,25 @@ def test_an_estimator_on_changed_rows_with_slices_and_intervals(data):
     assert table["rmse"][0] == score(report["reference"])
 
 
+def test_an_estimator_scores_only_the_selected_arrays(data):
+    X, y = data
+    model = Ridge().fit(X[:30], y[:30])
+    rows = {"X": X[30:], "y": y[30:], "metadata": {"site": ["north", "south"] * 15}}
+    report = nirs4all.robustness(model, rows, selector={"site": "south"})
+    assert score(report["reference"]) == pytest.approx(rmse(y[31::2], model.predict(X[31::2])))
+
+
+def test_scenarios_share_the_seed_unless_they_set_their_own(data):
+    X, y = data
+    model = Ridge().fit(X[:30], y[:30])
+    noise = {"kind": "spectral_noise", "severity": 0.1}
+    rows = (X[30:], y[30:])
+    drawn = nirs4all.robustness(model, rows, [noise], random_state=7)
+    same = nirs4all.robustness(model, rows, [dict(noise, random_state=7)], random_state=8)
+    assert drawn["scenarios"] == same["scenarios"]
+    assert drawn["scenarios"][0]["scenario"]["random_state"] == 7
+
+
 def test_a_model_with_two_targets(data):
     X, y = data
     targets = np.column_stack([y, 2 * y + X[:, 0]])
@@ -79,12 +97,39 @@ def test_a_classifier_has_the_metrics_of_its_classes(data):
     assert score(report["scenarios"][0], "accuracy") == pytest.approx(np.mean(model.predict(X[40:] + 0.5) == names[40:]))
 
 
+def test_calibration_and_robustness_exclude_training_copies():
+    y = np.arange(10, dtype=float)
+    x = y[:, None]
+    model = LinearRegression().fit(x - 10, y - 10)
+    data = SpectroDataset("leaves")
+    data.add_samples(x)
+    data.add_targets(y)
+    data.augment_samples(x[8:] + 100, "shift", {"sample": [8, 9]})
+    with pytest.warns(UserWarning, match="2 copies"):
+        calibration = nirs4all.calibrate(model, data, coverages=0.8, training_ids=[])
+    assert calibration["calibrators"][0]["[]"]["radii"][0]["value"] == pytest.approx(0)
+    with pytest.warns(UserWarning, match="2 copies"):
+        report = nirs4all.robustness(model, data, scenarios=[OFFSET], selector={"partition": "train"})
+    assert report["reference"]["n_samples"] == report["scenarios"][0]["n_samples"] == 10
+    assert score(report["reference"]) == pytest.approx(0)
+    assert score(report["scenarios"][0]) == pytest.approx(0.5)
+
+
+def test_negative_class_of_a_classifier_without_probabilities(tmp_path):
+    x = np.array([[-2.0], [-1.0], [1.0], [2.0]])
+    y = np.array([2, 2, 10, 10])
+    with nirs4all.run([RidgeClassifier()], (x, y), verbose=0, workspace_path=tmp_path / "ws") as run:
+        for model in (RidgeClassifier().fit(x, y), run):
+            report = nirs4all.robustness(model, (x[:2], y[:2]))
+            assert score(report["reference"], "specificity_binary") == 1
+
+
 def test_a_run_result_and_its_file_on_a_dataset(data, tmp_path):
     X, y = data
     dataset = SpectroDataset("rows")
     headers = [str(1000 + 10 * at) for at in range(12)]
     for partition, rows in (("train", slice(0, 40)), ("test", slice(40, 60))):
-        dataset.add_samples(X[rows], {"partition": partition}, headers=headers, header_unit="nm")
+        dataset.add_samples(X[rows], {"partition": partition}, wavelengths=headers, unit="nm")
         dataset.add_targets(y[rows])
     with nirs4all.run([KFold(3), Ridge()], dataset, verbose=0, workspace_path=tmp_path / "ws") as result:
         path = result.export(tmp_path / "model.n4a")
@@ -104,7 +149,7 @@ def test_a_run_result_and_its_file_on_a_dataset(data, tmp_path):
             assert nirs4all.calibrate(result, rows, selector={"partition": "test"}, coverages=0.8)["guarantee"] == "active"
             with pytest.raises(ValueError, match="no row in the partition val. Its partitions are: test, train"):
                 nirs4all.robustness(result, rows, selector={"partition": "val"})
-        with pytest.raises(ValueError, match="unknown field `site`"):
+        with pytest.raises(ValueError, match="Unknown selector .*site"):
             nirs4all.robustness(result, record_of(dataset), selector={"site": "north"})
 
 
@@ -127,11 +172,9 @@ def test_the_name_of_a_row_selects_this_row_alone(data):
 def test_a_result_of_core_is_fitted_again(data):
     import nirs4all_core as core
 
-    from nirs4all.api._model_rows import labelled_rows
-
     X, y = data
     training, new = {"X": X[:40], "y": y[:40], "sample_ids": [f"t{at}" for at in range(40)]}, (X[40:], y[40:], [f"new{at}" for at in range(len(X) - 40)])
-    result = core.run_pipeline(labelled_rows(training).record(), [{"model": Ridge()}], host=core.SklearnHost())
+    result = core.run_pipeline(record_of(training), [{"model": Ridge()}], host=core.SklearnHost())
     scale = {"kind": "spectral_scale", "severity": 0.3}
     report = nirs4all.robustness(result, new, scenarios=[scale], mode="structural_refit", training=training)
     assert nirs4all.robustness(result, new[:2])["reference"]["trained_samples"] is None
@@ -162,11 +205,15 @@ def test_refusals_name_what_to_give(data):
     (lambda y, names: nirs4all.PredictResult(y[:1]), "1 predictions for 2 rows"),
     (lambda y, names: nirs4all.PredictResult(np.repeat(y, 2)), "4 predictions for 2 rows"),
 ])
-def test_predictions_that_do_not_follow_the_rows_are_refused(monkeypatch, answer, message):
+def test_predictions_that_do_not_follow_the_rows_are_refused(answer, message):
     rows = {"X": np.array([[1.0], [2.0]]), "y": np.array([1.5, 2.5]), "sample_ids": ["berry-B", "berry-A"]}
-    monkeypatch.setattr(import_module("nirs4all.api.robustness"), "predictor", lambda model: lambda given, X: answer(X[:, 0], given.sample_ids))
+
+    class Model:
+        def predict(self, X, sample_ids):
+            return answer(X[:, 0], sample_ids)
+
     with pytest.raises(ValueError, match=message):
-        nirs4all.robustness(Ridge(), rows, scenarios=[OFFSET])
+        nirs4all.robustness(Model(), rows, scenarios=[OFFSET])
 
 
 class ReadsTheNames(RegressorMixin, BaseEstimator):

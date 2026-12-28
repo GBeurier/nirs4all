@@ -63,9 +63,8 @@ chain as many preprocessing steps as needed.
 
 ## 3. Add Cross-Validation
 
-Without a splitter, the model trains once on the training set. Adding a
-cross-validation splitter gives you reliable performance estimates across
-multiple train/validation splits.
+With this dataset, Core makes two folds by default. Add a splitter to
+choose how many times to train and which samples to hold out.
 
 ```python
 import nirs4all

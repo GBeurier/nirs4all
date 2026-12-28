@@ -4,17 +4,17 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeAlias, TypedDict, TypeGuard, Unpack
+from typing import TYPE_CHECKING, Any, TypeAlias, TypedDict, TypeGuard, Unpack, overload
 
 import numpy as np
-from nirs4all_core import RunResult
+from nirs4all_core import NativePipeline, RunResult
 from nirs4all_io import DataProvider, MultimodalDataset
 
 from nirs4all.core.logging import configure_run_logging
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.inputs import CatalogDataset
-from nirs4all.workspace import get_active_workspace
+from nirs4all import get_active_workspace
 
 from .core_run import run_on_core
 
@@ -32,6 +32,8 @@ class RunOptions(TypedDict, total=False):
     save_artifacts: bool
     save_charts: bool
     plots_visible: bool
+    source_id: str | None
+    test_data: Data
     random_state: int | None
     refit: bool | Mapping[str, Any] | list[Mapping[str, Any]] | None
     tuning: Mapping[str, Any] | None
@@ -43,7 +45,15 @@ class RunOptions(TypedDict, total=False):
     progress: Callable[[dict[str, Any]], None] | None
 
 
-def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: str = "", session: Session | None = None, **options: Unpack[RunOptions]) -> RunResult:
+@overload
+def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: str = "", session: Session | None = None, prediction_names: list[str], **options: Unpack[RunOptions]) -> list[NativePipeline]: ...
+
+
+@overload
+def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: str = "", session: Session | None = None, prediction_names: None = None, **options: Unpack[RunOptions]) -> RunResult: ...
+
+
+def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: str = "", session: Session | None = None, prediction_names: list[str] | None = None, **options: Unpack[RunOptions]) -> RunResult | list[NativePipeline]:
     """Train a recipe on a dataset: folds, variants, selection, final model and scores.
 
     Args:
@@ -54,11 +64,13 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
             ``DataProvider`` that makes one. A list gives several datasets.
         name: A name for the recipe, in the results.
         session: A session, whose options apply unless they are given here.
+        prediction_names: Names of the unscored outputs of one fixed model with ``candidates``. Returns the runs in dataset order.
+            Use ``save_artifacts=False`` and read each run's ``to_dict()["blocks"]``.
         **options: More options.
 
             - ``verbose``: 0 prints warnings only, 1 what Core reports of the run too (default), and 2 the details.
             - ``save_artifacts``: keep the scores, the predictions and the models in the workspace (default: True).
-            - ``workspace_path``: the folder of the workspace. By default the active one, see :mod:`nirs4all.workspace`.
+            - ``workspace_path``: the folder of the workspace. By default the active one, see :func:`nirs4all.get_active_workspace`.
             - ``save_charts``: draw the chart steps of the recipe, in ``charts/`` of the workspace (default: True).
             - ``plots_visible``: also show these charts in windows.
             - ``random_state``: the seed. By default the one of the recipe, or else one that Core sets.
@@ -69,6 +81,8 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
               ``rmse``, or ``balanced_accuracy`` for classes.
             - ``tuning``: a search of the parameters of named steps, with ``space``, ``metric``, ``n_trials`` and the other
               options of the guide on hyperparameters.
+            - ``source_id``: read only this source.
+            - ``test_data``: a separate test dataset.
             - ``n_jobs``: how many folds train at the same time, and -1 for one per processor. The scores do not depend on it.
             - ``checkpoint``: a file that keeps each finished fold. The same call with the same file goes on after a stop.
             - ``progress``: a function that receives each finished task as a dictionary. An error that it raises stops the run.
@@ -83,7 +97,11 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
         FileNotFoundError: A file does not exist.
 
     Example:
-        >>> result = nirs4all.run([SNV(), ShuffleSplit(n_splits=3), PLSRegression(10)], "sample_data/regression.yaml")
+        >>> import nirs4all
+        >>> from n4m import roles
+        >>> from sklearn.cross_decomposition import PLSRegression
+        >>> from sklearn.model_selection import ShuffleSplit
+        >>> result = nirs4all.run([roles.SNV(), ShuffleSplit(n_splits=3), PLSRegression(10)], "sample_data/regression.yaml")
         >>> print(result.best_rmse)
         >>> result.export("model.n4a")
     """
@@ -94,11 +112,10 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
     workspace, keep = given.pop("workspace_path", None), given.pop("save_artifacts", True)
     visible, charts = given.pop("plots_visible", False), given.pop("save_charts", True)
     folder = Path(workspace or get_active_workspace())
-    searches = given.get("tuning") is not None
     result = run_on_core(
-        list(pipeline) if not searches and _are_recipes(pipeline) else [pipeline],
-        list(dataset) if not searches and _are_datasets(dataset) else [dataset],
-        given, name=name, random_state=given.pop("random_state", None), refit=(given.pop("refit") or False) if "refit" in given else None, charts=charts or visible, visible=visible,
+        list(pipeline) if _are_recipes(pipeline) else [pipeline],
+        list(dataset) if _are_datasets(dataset) else [dataset],
+        given, prediction_names=prediction_names, name=name, random_state=given.pop("random_state", None), refit=(given.pop("refit") or False) if "refit" in given else None, charts=charts or visible, visible=visible,
         workspace=folder if keep else None, pictures=folder if charts else None,
     )
     if visible:
@@ -113,7 +130,7 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
 def _are_recipes(pipeline: Any) -> TypeGuard[list[Any]]:
     """Whether each item of a list is a complete recipe. A list of steps can hold a list too, next to other steps."""
     return isinstance(pipeline, list) and bool(pipeline) and all(
-        isinstance(item, (list, Path)) or isinstance(item, Mapping) and bool({"pipeline", "steps"} & item.keys())
+        isinstance(item, (list, Path)) or isinstance(item, Mapping) and bool({"pipeline", "steps", "dsl", "candidates", "bases"} & item.keys())
         or isinstance(item, str) and Path(item).suffix in (".json", ".yaml", ".yml")
         for item in pipeline
     )

@@ -92,7 +92,7 @@ def test_branch_transform_fits_only_declared_training_populations(monkeypatch, t
             assert any(fit_ids < scope for fit_ids in fits)
         assert all(ids == train or any(ids <= scope for scope in outer) for ids in fits)
         if not selected:
-            from nirs4all.workspace import open_workspace
+            from nirs4all import open_workspace
 
             held, = [row for row in result.predictions.filter_predictions(partition="test", fold_id="final") if row["model_id"] == result.cv_best["model_id"]]
             np.testing.assert_array_equal(held["sample_indices"], [12, 13, 14, 15])

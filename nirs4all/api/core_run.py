@@ -7,6 +7,7 @@ the rest: folds, variants, fits, selection, refit, scores and results. What Core
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import warnings
@@ -17,10 +18,10 @@ from typing import Any
 
 import n4m
 import numpy as np
-from nirs4all_core import NativePipeline, RunResult, load_pipeline_definition, run_pipelines, training_columns
+from nirs4all_core import NativePipeline, RunResult, load_pipeline_definition, run_pipelines
 from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
-from nirs4all_io import DataProvider, MultimodalDataset, class_labels, dataset_item, parent_of_rows, row_names, source_bands
+from nirs4all_io import DataProvider, MultimodalDataset, class_labels, dataset_item
 from nirs4all_io.multimodal import RaggedSeriesSource
 from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
@@ -46,13 +47,14 @@ def run_on_core(
     options: Mapping[str, Any] | None = None,
     *,
     name: str = "",
+    prediction_names: list[str] | None = None,
     random_state: int | None = None,
     refit: Any = None,
     charts: bool = True,
     visible: bool = False,
     workspace: Path | None = None,
     pictures: Path | None = None,
-) -> RunResult:
+) -> RunResult | list[NativePipeline]:
     """Run each recipe on each dataset, and save the runs in `workspace` when one is given.
 
     Args:
@@ -61,6 +63,7 @@ def run_on_core(
         options: The other options of `nirs4all.run`: `tuning`, `selection`, and `results_path`, a folder that gets one
             folder with the scores, the predictions and the model of each run.
         name: The name of the recipes.
+        prediction_names: Names of the outputs of an unscored model.
         random_state: The seed of the runs.
         refit: `True`, `False`, or what the final models are, as `{"top_k": 3}`. None: what the recipe says, or `True`.
         charts: Whether the chart steps draw.
@@ -73,8 +76,10 @@ def run_on_core(
     """
     options = dict(options or {})
     tuning, results_path = options.pop("tuning", None), options.pop("results_path", None)
-    beside = {"name": name, "random_state": random_state, "refit": refit, "selection": options.pop("selection", None)}
+    beside = {"prediction_names": prediction_names, "name": name, "random_state": random_state, "refit": refit, "selection": options.pop("selection", None)}
+    test = options.pop("test_data", None)
     computing = {key: options.pop(key, None) for key in ("n_jobs", "checkpoint", "progress")}
+    computing["source_id"] = options.pop("source_id", None) or ""
     if asked := [option for option, value in options.items() if value is not None]:
         files = " Call `nirs4all.core.logging.configure_logging(log_file=\"run.log\")` before the runs." if asked[0].startswith("log_") else ""
         raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run`.{files}")
@@ -86,14 +91,13 @@ def run_on_core(
     if tuning is not None:
         from .core_tuning import Tuning, searched_steps
 
-        if len(pipelines) != 1 or len(datasets) != 1:
-            raise UnsupportedRecipe("`tuning` takes one recipe and one dataset.")
         search = Tuning(tuning)
         beside["tuning"] = search.options
-        pipelines = [_with_steps(pipelines[0], searched_steps)]
+        pipelines = [_with_steps(pipeline, searched_steps) for pipeline in pipelines]
     if any(isinstance(data, MultimodalDataset) for data in datasets):
         pipelines = [_with_steps(pipeline, lambda steps: _named_columns(steps, datasets)) for pipeline in pipelines]
-    records = [{**item, "charts": charts} for data in datasets for item in items_of(data)]
+    extra = {"test_data": record_of(test)} if test is not None else {}
+    records = [{**item, **extra, "charts": charts} for data in datasets for item in items_of(data)]
     if search is not None:
         records = [{**record, **search.rows_beside(record)} for record in records]
     try:
@@ -102,6 +106,8 @@ def run_on_core(
         if "could not convert string to float" in str(error) and (words := _words(datasets)):
             raise ValueError(f"{error}\n{words}") from error
         raise
+    if prediction_names is not None:
+        return runs
     result = RunResult(runs)
     for warning in result.warnings:
         warnings.warn(warning, UserWarning, stacklevel=3)
@@ -113,6 +119,8 @@ def run_on_core(
         row = result.cv_best
     if row.get("rank_score") is not None:
         logger.info(f"The best model in validation is {row['model_name']}: {row['rank_metric']} = {row['rank_score']:.4g}")
+    if pictures is None and not visible:
+        return result
     for run in runs:
         for number, step in enumerate(run._record.get("charts", []), start=1):
             try:
@@ -132,16 +140,32 @@ def _draw(run: NativePipeline, number: int, step: Mapping[str, Any], pictures: P
     from nirs4all.visualization.core_charts import Chart
     from nirs4all.visualization.display import keep_or_close_figures
 
-    keyword, picture = step["keyword"], Chart(step["description"])
+    keyword, description = step["keyword"], step["description"]
     file = None if pictures is None else pictures / "charts" / _folder(run) / f"{number:02d}_{keyword}.png"
-    if visible or "3d" in keyword:  # Core has no drawing in three dimensions.
-        figure = picture.figure(projection="3d" if "3d" in keyword else None)
+    if file is not None:
+        file.parent.mkdir(parents=True, exist_ok=True)
+    if "renderer" not in description and (visible or "3d" in keyword):
+        figure = Chart(description).figure(projection="3d" if "3d" in keyword else None)
         if file is not None:
-            file.parent.mkdir(parents=True, exist_ok=True)
             figure.savefig(file, dpi=150, bbox_inches="tight")
         keep_or_close_figures(figure, visible=visible, figure_refs=[])
-    elif file is not None:
-        picture.save(file)
+        return
+
+    from nirs4all_core import draw_chart
+
+    kind, content = draw_chart(description, None, host=run._hosts)
+    if file is not None:
+        file = file.with_suffix(f".{kind}")
+        file.write_bytes(content)
+    if visible:
+        import webbrowser
+        from tempfile import NamedTemporaryFile
+
+        if file is None:
+            with NamedTemporaryFile(suffix=f".{kind}", delete=False) as shown:
+                shown.write(content)
+                file = Path(shown.name)
+        webbrowser.open(file.resolve().as_uri())
 
 
 def _as_written(pipeline: Any, named: bool) -> Any:
@@ -174,16 +198,6 @@ def _has_splitter(recipe: Any) -> bool:
     return not isinstance(recipe, (str, bytes)) and hasattr(recipe, "split") and not hasattr(recipe, "transform")
 
 
-def sample_names(data: SpectroDataset) -> dict[Any, str]:
-    """The name that a run gives to each sample id of `data`."""
-    return dict(zip(data.index_column("sample"), row_names(data.declared()[0])[0], strict=False))
-
-
-def origin_of(data: SpectroDataset, names: list[str]) -> dict[str, Any]:
-    """What the record of the rows of `data` with these names says about where they come from."""
-    return {"parent": parent_of_rows(record_of(data), names), "numbered_rows": not row_names(data.declared()[0])[1]}
-
-
 def record_of(data: Any) -> dict[str, Any]:
     """Write a dataset of the user as the record of IO."""
     return in_text(item_of(data)["dataset"])
@@ -211,22 +225,26 @@ def items_of(data: Any) -> list[dict[str, Any]]:
     """Write the datasets that a user gives in one place for a run: a configuration can name several."""
     if not isinstance(data, DatasetConfigs):
         return [item_of(data)]
-    return [_item(data.rows_at(place), "_preloaded_dataset" in config) for place, (config, _) in enumerate(data.configs)]
+    return [_item(data.rows_at(place), config.get("_preloaded_dataset")) for place, (config, _) in enumerate(data.configs)]
 
 
 def item_of(data: Any) -> dict[str, Any]:
     """Write a dataset for a run: its record, and the folds and the aggregation that it declares."""
     if isinstance(data, MultimodalDataset):
         return {"dataset": _multimodal(data)}
-    if isinstance(data, DatasetConfigs):
-        return items_of(data)[0]
-    if not isinstance(data, (SpectroDataset, str, Path, Mapping, tuple, np.ndarray, CatalogDataset)):
+    if not isinstance(data, (DatasetConfigs, SpectroDataset, str, Path, Mapping, tuple, list, np.ndarray, CatalogDataset)):
         raise UnsupportedRecipe(f"Core does not read a `{type(data).__name__}` as a dataset.")
-    return _item(rows_of(data), isinstance(data, SpectroDataset))
+    rows = rows_of(data)
+    given = data.configs[0][0].get("_preloaded_dataset") if isinstance(data, DatasetConfigs) else data
+    return _item(rows, given if isinstance(given, SpectroDataset) else None)
 
 
-def _item(rows: Rows, targets_read: bool) -> dict[str, Any]:
-    item: dict[str, Any] = dataset_item(*rows, targets_read=targets_read)
+def _item(rows: Rows, given: SpectroDataset | None) -> dict[str, Any]:
+    item: dict[str, Any] = dataset_item(*rows, targets_read=given is not None)
+    if given is not None and given.operands:
+        from nirs4all_core._native import dataset_operands
+
+        item["operands"] = json.loads(dataset_operands(json.dumps(item.get("operands")), json.dumps(given.operands)))
     return item
 
 
@@ -286,14 +304,3 @@ def _multimodal(data: MultimodalDataset) -> dict[str, Any]:
     if inner["y"] is not None:
         inner["y"] = class_labels({key: inner.get(key) for key in ("task_type", "y", "target_mask")})
     return record
-
-
-def bands_in(rows: Rows, run: NativePipeline) -> Rows:
-    """These rows with the columns that hold the bands of a run of Core, in its order."""
-    declared, matrices = rows
-    kept = training_columns(source_bands(declared), run)
-    sources = [
-        {**source, "shape": [source["shape"][0], len(columns)], "headers": source["headers"] and [source["headers"][column] for column in columns]}
-        for source, columns in zip(declared["sources"], kept, strict=True)
-    ]
-    return {**declared, "sources": sources}, [matrix[:, columns] for matrix, columns in zip(matrices, kept, strict=True)]

@@ -6,6 +6,52 @@ with the rare cases and the reasons. Version 1.11 is not released yet.
 
 **Before you upgrade**, keep the environment you used for your [saved work](#saved-work).
 
+## Shared function names
+
+Import the functions directly from `nirs4all`. These changes also apply to examples written during the development of 1.11.
+The dataset operations take their dataset as the receiver. For example, `data.rows(selector)` is
+`nirs4all_rows(data, selector)` in R and `rows(data, selector)` in JavaScript.
+
+| Former call | New call |
+| --- | --- |
+| `nirs4all.visualization.chart(...)` | `nirs4all.chart(...)` |
+| `nirs4all.workspace.open_workspace(path)` | `nirs4all.open_workspace(path)` |
+| `nirs4all.workspace.create_workspace(path)` | `nirs4all.create_workspace(path)` |
+| `nirs4all.workspace.import_workspace(archive, path)` | `nirs4all.import_workspace(archive, path)` |
+| `nirs4all.workspace.get_active_workspace()` | `nirs4all.get_active_workspace()` |
+| `nirs4all.workspace.set_active_workspace(path)` | `nirs4all.set_active_workspace(path)` |
+| `nirs4all.workspace.reset_active_workspace()` | `nirs4all.set_active_workspace()` |
+| `nirs4all.workspace.Workspace` | `nirs4all.Workspace` |
+| `nirs4all_core.native_workspace(path, operation)["result"]` | `nirs4all.workspace(path, operation)` |
+| `nirs4all_core.pipeline_columns(data, recipe)` | `nirs4all.pipeline_columns(recipe, data)` |
+| `nirs4all_core.training_columns(data, trained)` | `nirs4all.training_columns(trained, data)` |
+| `nirs4all_core.scoring_targets(y, cuts, mask, predicted)` | `nirs4all.scoring_targets(prediction, y, mask)` |
+| `nirs4all_core.load_model(path)` | `nirs4all.load_model(path)` |
+| `nirs4all_core.apply_calibration(...)` | `nirs4all.apply_calibration(...)` |
+| `nirs4all_core.change_spectra(...)` | `nirs4all.change_spectra(...)` |
+| `nirs4all_core.robustness_report(...)` | `nirs4all.robustness_report(...)` |
+| `nirs4all.generate_variants(choices, strategy=...)` | `nirs4all.generate(choices, strategy=...)` for lists of choices. Use `generate_variants(recipe)` for generators such as `_or_`. |
+| `nirs4all.predict_calibrated(calibration, y_pred=p)` | `nirs4all.predict_calibrated(calibration, prediction=p)` |
+| `nirs4all.explain(model, data, explainer_type=..., n_samples=...)` | `nirs4all.explain(model, data, method=..., n_background=...)` |
+| `explanation.explainer_type` | `explanation.kind` |
+| `data.float_headers(src)` | `data.bands(src=src)` |
+| `data.wavelengths_nm(src)`, `data.wavelengths_cm1(src)` | `data.bands("nm", src)`, `data.bands("cm-1", src)` |
+| `data.add_samples(data=X, indexes=rows)` | `data.add_samples(X, rows)` |
+| `data.add_samples(X, rows, headers=bands, header_unit="cm-1")` | `data.add_samples(X, rows, wavelengths=bands, unit="cm-1")` |
+| `data.add_samples(X, rows, headers=names)` | `data.add_samples(X, rows, feature_names=names)` |
+| `data.augment_samples(X, ["raw"], augmentation_id, selector)` | `data.augment_samples(X, augmentation, selector)` |
+| `data.add_metadata(data=table)`, `data.add_targets(y=y)` | `data.add_metadata(metadata=table)`, `data.add_targets(values=y)` |
+| `data.x_rows(sample_ints=ids)`, `data.set_tag(name, indices=ids, values=v)` | Use `sample_ids=ids` in both calls. |
+| `data.set_folds(folds_iterable=pairs)` | `data.set_folds(folds=pairs)` |
+| `data.x(sel, layout, concat, copies)` | `data.x(sel, copies, layout=layout, concat_source=concat)` |
+| `data.metadata(sel, columns, copies)` | `data.metadata(sel, copies, columns=columns)` |
+| `data.x(sel, "2d")`, `data.metadata(sel, ["site"])` | `data.x(sel, layout="2d")`, `data.metadata(sel, columns=["site"])`. The second argument is now the boolean `include_augmented`. |
+| `partition="test"` in calibration or robustness | `selector={"partition": "test"}`. As in `rows`, use `{"sample": ["a", "b"]}` for names or `{"site": "north"}` for metadata. |
+| `seed=7` in `explain`, `generate`, `expand_recipe`, `generate_variants` or `robustness` | `random_state=7`, as in `run` and `retrain`. Keep `_seed_`, `finetune_params.seed` and `tuning.seed` inside recipes. |
+
+`dataset` accepts step inputs in `operands`. Pass a data frame or a mapping of column names to values to `metadata` or `add_metadata`.
+Full retraining uses the folds, repeated scans and aggregation declared by the new data. With `aggregate`, read the scores by sample as after `run`.
+
 ## What left the package
 
 Version 1.11 runs every recipe with Core. The Python engine of 1.10 is gone, with everything that only it used. A
@@ -36,13 +82,13 @@ to change. No other engine tries it.
 | `stack_params(final_estimator_params={"alpha": [1, 2]}, cv=3)` | The mapping that it gave: `"model_params": {"final_estimator__alpha": [1, 2], "cv": 3}` |
 | `MergeConfig(...).to_dict()`, `BranchPredictionConfig` | The step of the recipe is this mapping: `{"merge": {"predictions": [{"branch": 0, "select": "best"}]}}` |
 | `BranchScope.SPECIFIED` | The branches in the merge: `{"merge": {"predictions": [0, 2]}}`, then the model |
-| `nirs4all.workspace.compat`: `inspect_workspace_format`, `WorkspaceFormatInfo` | `nirs4all.workspace.open_workspace(path)` refuses a folder of 1.10 with a message, and does not change it |
+| `nirs4all.workspace.compat`: `inspect_workspace_format`, `WorkspaceFormatInfo` | `nirs4all.open_workspace(path)` refuses a folder of 1.10 with a message, and does not change it |
 | `sources` in a selection of `{"merge": {"predictions": [...]}}` | 1.10 read the word and did not use it. Give the source to the branch: `{"branch": {"by_source": True, "steps": {...}}}` |
 | `top(display_metrics=..., display_partition=...)`, `row["rmse"]` | `row["scores"]["val"]["rmse"]`, `row["val_score"]` |
 | `result.failed_variants` | `result.warnings` |
-| `BundleLoader`, `BundleGenerator`, `WorkspaceStore` | `nirs4all.predict("model.n4a", X)` and `nirs4all.workspace.open_workspace(path)` |
+| `BundleLoader`, `BundleGenerator`, `WorkspaceStore` | `nirs4all.predict("model.n4a", X)` and `nirs4all.open_workspace(path)` |
 | `NIRSPipeline.from_result(result)`, `.from_bundle(path)` | The same names. They have `predict`, `score` and, for classifiers, `predict_proba` |
-| `PredictionAnalyzer`, `chart_2d`, `y_chart` as functions | `nirs4all.visualization.chart(name, result)` |
+| `PredictionAnalyzer`, `chart_2d`, `y_chart` as functions | `nirs4all.chart(name, result)` |
 | `MultimodalRegressor(target_policy=..., backend=...)`, `source_schemas` and `target_mask` in its `fit`, its `close()` | Remove them. `fusion`, `source_weights` and `missing_source_policy` stay, and the `MultimodalDataset` has the mask of the targets. In place of `target_policy="per_target"`, fit one model for each target, on the rows that have it |
 | `repetition_spec`, `relations` and `representations` in a configuration, `RawMultiSourceDataset`, `{"rep_fusion": ...}` | `repetitions: {sample: ..., repetition: ..., join: ...}` in the file, or in `MultimodalDataset`: see {doc}`/user_guide/data/repetitions_by_source`. `nirs4all.run` of 1.10 refused them |
 | The class `ResidualModel` in a JSON or YAML recipe | The step `{"residual": {"base": ..., "learner": ...}}`. The class stays in Python |
@@ -133,6 +179,13 @@ With `fusion="intermediate"`, the model gets one matrix for each source, in the 
 the training loop in an estimator, and give an image or a series as its columns, which its encoder shapes again:
 
 ```python
+import numpy as np
+import nirs4all
+import torch
+from sklearn.preprocessing import StandardScaler
+from nirs4all.operators.models import MultimodalRegressor
+from sklearn.base import BaseEstimator, RegressorMixin
+
 class TwoEncoders(RegressorMixin, BaseEstimator):
     def __init__(self, epochs=200):
         self.epochs = epochs
@@ -322,7 +375,7 @@ another order.
 | `TrialResult` | A mapping of `result.searches[0]["trials"]`, with `params`, `score` and `status` |
 | `TuningPassthrough()` in `space`, to try a recipe without a step | `"passthrough"`: `{"scale": [StandardScaler(), "passthrough"]}` |
 | `include_augmented` of `TuningScoreData` | Remove it. Give the measured rows only: `"score_data": {"X": ..., "y": ...}` |
-| `inspect_tuning_space(tuning)` | `nirs4all.generate_variants(space)`: the choices, one entry for each |
+| `inspect_tuning_space(tuning)` | `nirs4all.generate(space)`: the choices, one entry for each |
 | `tune_native`, `resume_native_tuning`, `load_native_tuning` | `tune`, `resume_tuning` and `load_tuning` of `nirs4all_core`, with the same arguments |
 | `get_metric_info("rmse")`, `is_higher_better("rmse")`, `is_better_score(...)` | `nirs4all.get_keyword_registry()` lists each metric, with `"metric"` as its place, and says whether the lowest or the highest value is the best. `result.compare(...)` says which of two rows is `better`, and `top` ranks in the right direction |
 | `push_results`, `push_archive`, `fetch_archive`, `pull_scores`, `pull_public_scores` | The same names and arguments in `nirs4all_providers.server`, with `pip install nirs4all-providers "nirs4all-server[client]"` |
@@ -349,7 +402,7 @@ another order.
 | `NativeRoleFilter(roles.YOutlierFilter())`, `as_augmenter(roles.Moisture())` | The class of `roles` alone. `.fit(X_train, y_train).get_mask(X, y)` for a filter, `.augment(X, axis=wavelengths)` for a method of augmentation |
 | `as_augmenter(roles.Temperature(temperature_delta=40.0, seed=42))` as a step on every row, or in `concat_transform` | `FunctionTransformer(roles.Temperature(temperature_delta=40.0, seed=42).augment, kw_args={"axis": wavelengths})` of scikit-learn. Same results. For more training rows only, `sample_augmentation` |
 | `serialize_component`, `deserialize_component` | Keep the recipe in a JSON or YAML file, or in a workspace with `save_recipe`: see {doc}`/reference/storage` |
-| `is_generator_node`, `sample_with_seed`, `batch_iter`, `summarize_configs`, `to_dataframe` of `config.generator` | Removed. `expand_spec(recipe, seed=1)` gives an ordinary list. `pandas.json_normalize(list)` makes a table of it |
+| `is_generator_node`, `sample_with_seed`, `batch_iter`, `summarize_configs`, `to_dataframe` of `config.generator` | Removed. `generate_variants(recipe, random_state=1)` gives an ordinary list. `pandas.json_normalize(list)` makes a table of it |
 | `register_strategy` and `ExpansionStrategy` | Make the choices in Python, and give the list: `{"_or_": [Ridge(alpha) for alpha in my_choices(seed=1)]}` |
 | `apply_all_constraints`, `apply_mutex_constraint`, `apply_requires_constraint`, `apply_exclude_constraint` | In a recipe, `_mutex_`, `_requires_` and `_exclude_`. For a list that you have: `[row for row in rows if not {"snv", "msc"} <= set(row)]` |
 | `diff_configs`, `print_expansion_tree` of `config.generator` | `describe_variants(recipe)` of `nirs4all_core.generator`, or `nirs4all recipe-variants --input pipeline.yaml` |
@@ -486,7 +539,7 @@ nirs4all.robustness_rows(report).to_csv("report.csv", index=False)
 | `prediction.robustness(y_true=y, X=X, predictor_bundle="model.n4a", metadata=...)` | `robustness("model.n4a", {"X": X, "y": y, "metadata": ...})` |
 | `robustness(prediction, y_true=y, predictor=model, X=X)` | `robustness(model, (X, y))` |
 | `RobustnessScenarioSpec(kind="spectral_scale", severity=0.03)` | `{"kind": "spectral_scale", "severity": 0.03}` |
-| `seed=7` | `"seed": 7` in the scenario |
+| `seed=7` | `random_state=7` for all scenarios or `"random_state": 7` in one scenario |
 | the `observed` scenario | `report["reference"]`, always present |
 | a prediction that holds intervals | `calibration={"data": (X_cal, y_cal), "coverages": [0.9]}`, or the calibration inside the `.n4a` file |
 | `report.save_artifacts(...)`, `to_markdown()`, `save_html()`, `save_parquet()` | `robustness_rows(report)`, then the methods of pandas; `json.dump(report, file)` for the full report |
@@ -507,7 +560,7 @@ spectra.
 
 ### Synthetic spectra
 
-`nirs4all.generate` and `nirs4all.synthesis` are removed, without a replacement in 1.11. To keep a generated dataset,
+Version 1.11 removes synthetic spectra and `nirs4all.synthesis`. The new `nirs4all.generate` makes plans from lists of choices. To keep a generated dataset,
 write it to files with 1.10. The code stays in the tag `1.10.0` of the repository.
 
 ### Reports
@@ -525,7 +578,7 @@ Core computes the report table, for all languages.
 ### Charts
 
 Core computes and draws the charts, for all languages. {doc}`/user_guide/visualization/prediction_charts` has the options.
-Import `chart` from `nirs4all.visualization`.
+Import `chart` from `nirs4all`.
 
 | 1.10 | 1.11 |
 | --- | --- |
@@ -555,8 +608,8 @@ Import `chart` from `nirs4all.visualization`.
 | `display_partition`, `score_scope`, `display_agg` | `partition`, `scope`, `aggregate` |
 | The matplotlib figure that a method returned | `chart(...).figure()`. `chart(...).save("chart.svg")` needs no matplotlib |
 | The axes `Feature Index` and `y (sorted)` of the spectra | `Features`, and the name of the target (`Class` for classes). In 3D a spectrum stands at the value of its target, not at its rank |
-| `{"y_chart": {"layout": "stacked"}}` | `"y_chart"`. There is one layout. A chart step has the options `include_excluded` and `highlight_excluded` only |
-| The HTML, CSV and JSON files beside the picture of a chart step | One PNG for each chart. `chart(name, result).description` has the numbers, and `.save("chart.svg")` writes another format |
+| `{"y_chart": {"layout": "stacked"}}` | `"y_chart"`. There is one layout. A chart step takes `renderer`, and spectra and targets also take `include_excluded` and `highlight_excluded` |
+| The HTML, CSV and JSON files beside the picture of a chart step | One picture per chart, PNG by default. `chart(name, result).description` has the numbers, and `.save("chart.svg")` writes another format |
 
 A heatmap shows the metric that ranks, so one call no longer ranks by RMSE and shows R2. It has no Borda ranking and no
 normalised scores. The charts are matplotlib figures only when you ask for them, or when the run has `plots_visible=True`.
@@ -572,8 +625,8 @@ The commands are those of Core. They have named options and print JSON. {doc}`/r
 | `dataset export data.yaml -o full.json` | `dataset-check --input data.yaml`: its key `dataset` is the complete configuration. Save it in the folder of `data.yaml`, because its paths start there |
 | `dataset validate`: a warning `[FILE_NOT_FOUND]` for each field | The list `missing_files` of `dataset-check`, with each path once |
 | `dataset diff a.yaml b.yaml` | `dataset-diff --input a.yaml --other b.yaml` |
-| `config schema`, `keyword-registry` | `recipe-keywords` |
-| `workspace init trial`, `inspect`, `list-runs` | `workspace-create --workspace trial`, `workspace-inspect`, `workspace-runs`. `workspace-create` ends with the status 1 when the workspace exists, and `workspace-inspect` for a file or a folder without a workspace |
+| `config schema`, `keyword-registry` | `get_keyword_registry` |
+| `workspace init trial`, `inspect`, `list-runs` | `create_workspace --workspace trial`, `workspace-inspect`, `workspace-runs`. `create_workspace` ends with the status 1 when the workspace exists, and `workspace-inspect` for a file or a folder without a workspace |
 | `workspace query-best --evaluation-metric rmse -n 5` | `workspace-best --metric rmse --count 5`. The rank is given for each dataset. It has one row for each model, with the score of all its validation rows together. The rows of the single folds, which 1.10 ranked too, are in `--scope folds` |
 | `workspace query-best --ascending`, `--descending` | The metric decides. For the worst rows: `open_workspace(path).predictions().top(5, "rmse", ascending=False)` |
 | `workspace filter --test-score 0.8` | `workspace-predictions --partition test --min-score 0.8` |
@@ -585,11 +638,11 @@ The commands are those of Core. They have named options and print JSON. {doc}`/r
 | `--limit` and `--offset` of these lists | `open_workspace(path).records("nirs4all.python.conformal-result.v1", offset=20, limit=10)`: the last one saved comes first. The list of `workspace-records` has the names of the profiles |
 | `WorkspaceStore(path).list_runs(status=..., dataset=..., limit=20)`, the last run first | `open_workspace(path).find_runs(dataset="corn")` gives a list, the first run first. For the last 20 that ended: `[run for run in runs if run["status"] == "finished"][::-1][:20]` |
 | `workspace conformal predict`, `workspace robustness from-prediction` | `nirs4all.predict_calibrated`, `nirs4all.robustness` |
-| `robustness-report report.json --format html` | `robustness-report --input report.json --format html`. The page is one table, with a row for each scenario and slice |
+| `robustness_rows report.json --format html` | `robustness_rows --input report.json --format html`. The page is one table, with a row for each scenario and slice |
 | `robustness-summary-schema`, `tuning-summary-schema`, `tuning-space` | Removed |
 | `workflow run`, `predict` and `load` | `workflow-run`, `workflow-predict` and `workflow-load`. `workflow-run` writes the results only with `--results-directory`, and does not hold the name of `--output` during the training: give each run its own |
 | `workflow retrain`, `workflow export` | `n4a-retrain`, or `retrain` and `export` of `nirs4all_core` |
-| `results inspect`, `compare`, `predictions` and `export` | `experiment-open`, `results-read` |
+| `results inspect`, `compare`, `predictions` and `export` | `open_experiment`, `results` |
 | `tuning run`, `resume` and `generate` | `tuning-run`, with `--checkpoint-archive` to continue, and `generate` |
 | `artifacts` | Removed. The artifacts of a workspace belong to its runs |
 | `--test-integration` with TensorFlow and Optuna | It fits one pipeline of n4m and scikit-learn. `--test-install` lists the installed packages |
@@ -837,7 +890,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | Classes predicted by a network | 0, 1, 2 | your labels | Remove your own conversion |
 | `val_x` in the data, without a splitter | ignored | chooses the model | The test rows chose before. They now only measure |
 | `nirs4all.calibrate` on whole-number targets | half width 24.7 | 1.13 | Ranks again. Calibrate again |
-| `explain` with a sampled method, without `seed` | seed 0 | seed 91 | One default seed in every language. Write `seed=0` for the old one |
+| `explain` with a sampled method, without `seed` | seed 0 | seed 91 | One default seed in every language. Write `random_state=0` for the old one |
 | `explain` with `group_ranges` | your ranges first, then one group for each stretch of other columns | the order of the columns, and one group for each other column | Read `result.feature_names`, or `source` in the `groups` of the record |
 | `explain` for classes such as 10, 20, 40 | class number | probability | A class number is not a quantity. Explain again |
 
@@ -884,7 +937,7 @@ Loading a model of scikit-learn or Torch can run Python code. Do it only for a w
 have written.
 
 ```python
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 with nirs4all.run([roles.SNV(), KFold(3), PLSRegression(4)], data, workspace_path="project", **quiet) as result:
     result.export("model.n4a")

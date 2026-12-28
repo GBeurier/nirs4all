@@ -2,20 +2,20 @@
 
 A workspace is a folder that keeps runs, their predictions, their models and named recipes. The
 program of Core writes and reads it, so Python, R, Octave, JavaScript and the command line open the
-same folder. `nirs4all.workspace.Workspace` is the Python class over it.
+same folder. `nirs4all.Workspace` is the Python class over it.
 
 ```python
-from nirs4all.workspace import create_workspace, open_workspace
+import nirs4all
+from nirs4all import open_workspace
 
-create_workspace("trial").close()            # nirs4all.run(..., workspace_path="trial") creates it too
+nirs4all.run(pipeline, data, workspace_path="trial")  # creates the workspace
 with open_workspace("trial") as workspace:
     for run in workspace.find_runs():
         print(run["name"], run["status"], run["completed_at"])
 ```
 
-A handle reads the revision that was current when it was opened, also while another process writes.
 After a write by another process, a read raises `revision_conflict`: open the workspace again.
-`open_workspace(path, snapshot=True)` keeps reading its first revision.
+`open_workspace(path, snapshot=True)` keeps reading its first revision until a run is removed.
 
 ## Read runs and predictions
 
@@ -95,7 +95,7 @@ Its files stay for the readers that are still open, so only the copy is smaller.
 The commands have the same words: `nirs4all workspace-runs`, `workspace-best`,
 `workspace-predictions`, `workspace-recipes`, `workspace-export-model`, `workspace-merge`,
 `workspace-remove-run`, `workspace-backup` and others. See [the command line](cli.md). Every operation is also
-in `nirs4all_core.native_workspace(path, operation, **fields)`, and in the function of the same name in
+in `nirs4all.workspace(path, operation, **fields)`, and in the function of the same name in
 the other languages.
 
 ## See Also

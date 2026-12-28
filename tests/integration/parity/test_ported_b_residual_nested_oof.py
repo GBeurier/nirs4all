@@ -58,7 +58,7 @@ def _dataset(*, y: np.ndarray = Y, sources: list[np.ndarray] | None = None) -> S
     headers = [[str(1000 + column) for column in range(block.shape[1])] for block in blocks]
     for partition, rows in (("train", slice(None, _TRAIN)), ("test", slice(_TRAIN, None))):
         values = [block[rows] for block in blocks]
-        options = {"headers": headers if sources else headers[0]} if partition == "train" else {}
+        options = {"feature_names": headers if sources else headers[0]} if partition == "train" else {}
         dataset.add_samples(values if sources else values[0], {"partition": partition}, **options)
     dataset.add_targets(y.reshape(_ROWS, -1))
     dataset.add_metadata(np.asarray(["a", "b"] * (_ROWS // 2)).reshape(-1, 1), headers=["group"])

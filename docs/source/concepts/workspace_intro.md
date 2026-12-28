@@ -9,13 +9,13 @@ fit on a compatible host.
 
 Pass `workspace_path=` to `nirs4all.run()` to select the project explicitly. For
 runs that need a workspace and omit that argument, the SDK uses the active
-workspace set by `nirs4all.workspace.set_active_workspace()`, then
+workspace set by `nirs4all.set_active_workspace()`, then
 `NIRS4ALL_WORKSPACE`, then `./workspace`.
 
 Initialize and inspect a project with:
 
 ```bash
-nirs4all workspace-create --workspace trial
+nirs4all create_workspace --workspace trial
 nirs4all workspace-inspect --workspace trial
 nirs4all workspace-runs --workspace trial
 ```
@@ -36,7 +36,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 x = np.random.default_rng(42).normal(size=(30, 4)).astype(np.float32)
 y = (2 * x[:, 0] + np.sin(x[:, 1])).astype(np.float32)
@@ -80,7 +80,7 @@ Use Core's read-only backup for a consistent directory copy, or export a
 whole-project `.n4w` archive for transport.
 
 ```python
-from nirs4all.workspace import import_workspace, open_workspace
+from nirs4all import import_workspace, open_workspace
 
 with open_workspace("trial") as workspace:
     workspace.backup("trial-backup")

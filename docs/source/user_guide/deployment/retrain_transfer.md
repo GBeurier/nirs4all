@@ -49,5 +49,5 @@ There is no mode that continues the training of a network.
 ## See Also
 
 - {doc}`/user_guide/predictions/exporting_models` - Write a model to a file
-- [D01: Transfer Analysis](../../../examples/developer/04_transfer_learning/D01_transfer_analysis.py) - Choose the preprocessing for another instrument
-- [D02: Retrain Modes](../../../examples/developer/04_transfer_learning/D02_retrain_modes.py)
+- [D01: Transfer Analysis](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/04_transfer_learning/D01_transfer_analysis.py) - Choose the preprocessing for another instrument
+- [D02: Retrain Modes](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/04_transfer_learning/D02_retrain_modes.py)

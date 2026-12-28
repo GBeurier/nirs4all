@@ -163,7 +163,7 @@ def test_resampling_interpolates_each_source_and_writes_no_spectra_file(n_source
     y = 2 * sources[0][:, 0] - sources[0][:, 1]
     dataset = SpectroDataset("resampling")
     for partition, rows in (("train", slice(0, 18)), ("test", slice(18, 24))):
-        headers = {"headers": [grid.tolist()] * n_sources, "header_unit": "cm-1"} if partition == "train" else {}
+        headers = {"wavelengths": [grid.tolist()] * n_sources, "unit": "cm-1"} if partition == "train" else {}
         dataset.add_samples([block[rows] for block in sources] if n_sources > 1 else sources[0][rows], {"partition": partition}, **headers)
     dataset.add_targets(y)
     with nirs4all.run([roles.Resampler(target_wavelengths=target, method="linear"), KFold(2), Ridge()], dataset,

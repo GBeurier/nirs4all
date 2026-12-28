@@ -47,7 +47,7 @@ def cohort() -> tuple[np.ndarray, np.ndarray]:
 def _run(steps: list[Any], cohort: Any, folder: Path, **options: Any) -> list[dict[str, Any]]:
     x, y = cohort
     data = SpectroDataset("operators")
-    data.add_samples(x[:TRAIN], {"partition": "train"}, headers=[str(value) for value in AXIS], header_unit="nm")
+    data.add_samples(x[:TRAIN], {"partition": "train"}, wavelengths=[str(value) for value in AXIS], unit="nm")
     data.add_samples(x[TRAIN:], {"partition": "test"})
     data.add_targets(y)
     with nirs4all.run(steps, data, workspace_path=folder, save_artifacts=False, save_charts=False, verbose=0, **options) as result:

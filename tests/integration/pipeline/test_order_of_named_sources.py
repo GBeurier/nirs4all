@@ -117,8 +117,7 @@ def _files(folder: Path, seed: int, order: tuple[str, ...]) -> DatasetConfigs:
 
 def test_files_in_another_order_give_the_same_predictions(tmp_path: Path) -> None:
     data = _files(tmp_path / "train", 0, ("nir", "snp"))
-    if not data.get_dataset_at(0).source_ids:
-        pytest.skip("this version of nirs4all-io does not give the names of the sources")
+    assert data.get_dataset_at(0).source_ids == ["nir", "snp"]
     with nirs4all.run(RECIPES["joined"], data, workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
         result.export(tmp_path / "model.n4a")
     for order in (("nir", "snp"), ("snp", "nir")):
