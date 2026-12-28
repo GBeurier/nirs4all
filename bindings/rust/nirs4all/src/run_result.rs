@@ -436,14 +436,17 @@ fn residual_name(graph: &GraphSpec, join: &NodeSpec) -> Option<String> {
 }
 
 /// The models of the run: name, operator, parameters and the steps before each one.
-fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String, Value> {
+pub(crate) fn models<'a>(
+    graph: &GraphSpec,
+    nodes: impl IntoIterator<Item = &'a NodeId>,
+    seeds: &Value,
+) -> Map<String, Value> {
     let operator = |node: &NodeId| {
         let node = graph.nodes.iter().find(|other| other.id == *node)?;
         described(node, &seeds[node.id.as_str()])
     };
     let mut found = Map::new();
-    for key in reports.keys() {
-        let node = &key.producer_node;
+    for node in nodes {
         let mut before = BTreeSet::from([node]);
         let mut open = vec![node];
         while let Some(target) = open.pop() {
@@ -576,7 +579,11 @@ pub(crate) fn run_results(
     let tuning = tuning.map(dag_ml_core::DslTuningOptions::deserialize);
     let tuning = tuning.transpose().map_err(|e| e.to_string())?;
     notices.extend(tuning.and_then(|tuning| tuning.rows_notice()));
-    let models = models(facts.graph, &reports, &random_state["steps"]);
+    let nodes = reports
+        .keys()
+        .map(|key| &key.producer_node)
+        .collect::<BTreeSet<_>>();
+    let models = models(facts.graph, nodes, &random_state["steps"]);
     let metric = score_set.selection_metric.clone();
     let metric = metric.unwrap_or_default();
     let mut rows = Vec::new();

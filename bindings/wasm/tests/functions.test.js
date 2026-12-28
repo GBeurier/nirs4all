@@ -53,7 +53,8 @@ test('several recipes give one table, with the failures and the notices', { skip
 test('each model predicts, also from its record and from its file', { skip }, async () => {
   const overall = await n4a.model(runs);
   assert.deepEqual([overall.run.random_state.seed, overall.outcome.selected_variant_id], [wanted.seed, wanted.best_variant]);
-  await predicts(await n4a.model(runs, rows[1]), text('new'), wanted.predict.second);
+  for (const source of [runs, await n4a.export(runs), await n4a.export(runs, join(place, 'run.n4a'))])
+    await predicts(await n4a.model(source, rows[1]), text('new'), wanted.predict.second);
   const [fold] = await n4a.results(runs, 'query', { filters: { partition: 'val', fold_id: 'fold0' } });
   await assert.rejects(n4a.model(runs, fold), /no model of a single fold/);
   const bytes = await n4a.export(best), record = await n4a.export(best, join(place, 'model.json'));

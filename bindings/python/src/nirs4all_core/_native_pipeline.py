@@ -236,6 +236,13 @@ class NativePipeline:
         request = {"model": self._record, "request": {"name": "classes"}}
         return list(_invoke(self._cli, "results", request)["rows"])
 
+    def model_of(self, row: Mapping[str, Any]) -> NativePipeline:
+        """Select a refitted model of this run, including a run read from its file."""
+        from ._run_result import _model_row
+
+        record = _invoke(self._cli, "model", {"model": self._record, "row": _model_row(row)})
+        return NativePipeline(record, self._cli, self._methods_library_path, self._hosts)
+
     @property
     def refits(self) -> list[NativePipeline]:
         """The refitted pipelines, the best one in cross-validation first."""

@@ -1343,8 +1343,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
                 let budget = crate::n4a::N4aMemoryBudget::host_allocator();
                 let bytes = read_object(root, model)?;
                 let file = crate::n4a::open_n4a_bytes(&bytes, budget)?;
-                let mut run = crate::n4a_owner_native::recipe_record(&file)?;
-                run["results"] = experiment::query(root, &entry, false, false)?;
+                let run = crate::n4a_owner_native::recipe_record(&file)?;
                 let selected = crate::read_run::final_model(&run, Some(&row))?;
                 let archive = crate::n4a_owner_native::recipe_archive(&selected, budget)?;
                 let hash = &archive.receipt().container_sha256;
