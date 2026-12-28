@@ -384,7 +384,7 @@ def observe(plan: dict, work: Path) -> dict:
         model = nirs4all_core.run_multimodal(json.loads(data_text), options["pipeline"], options["source_policies"])
         observation["fit"] = model.to_dict()
         if "export" in plan["operations"]:
-            model = nirs4all_core.NativeMultimodal.load(model.export(work / f"{HOST}.model.json"))
+            model = nirs4all.load_model(model.export(work / f"{HOST}.model.json"))
         if "retrain" in plan["operations"]:
             observation["retrain"] = model.retrain(json.loads(Path(plan["retrain_data"]).read_text()), **options.get("retrain", {})).to_dict()
         if "predict" in plan["operations"]:
@@ -394,12 +394,37 @@ def observe(plan: dict, work: Path) -> dict:
         folds = json.loads(Path(plan["folds"]).read_text())["folds"] if plan.get("folds") else None
         host = nirs4all_core.SklearnHost() if plan["id"].startswith("host.sklearn.") else None
         recipe = nirs4all_core.load_pipeline_definition(Path(plan["recipe_file"])).source if plan.get("recipe_file") else plan["recipe"]
+        if "stale" in plan["operations"]:
+            root = work / f"{HOST}.workspace"
+            opened = nirs4all_core.create_workspace(root)
+            nirs4all_core.open_workspace(root).save_recipe("a", recipe)
+            nirs4all.workspace(opened, "remove_recipe", recipe_id="a")
         if "datasets" in recipe:
-            data = nirs4all_core.dataset(json.loads(data_text)).multimodal
-            result = nirs4all.run(recipe["pipeline"], [data] * recipe["datasets"], save_artifacts=False, **recipe["run"])
+            data = nirs4all_core.dataset(json.loads(data_text))
+            if "models" in plan["operations"]:
+                batches = [{"dataset": data.to_dict()}] * recipe["datasets"]
+                result = nirs4all_core.RunResult(nirs4all_core.run_pipelines(batches, recipe["pipeline"], options=recipe["run"]))
+                observation["replay"] = {"keys": list(result.models), "test_missing": bool(np.isnan(result.best_score)),
+                                         "cv": result.cv_best_score, "diagram": nirs4all_core.chart("pipeline_diagram", result, recipe["chart_dataset"])}
+            else:
+                result = nirs4all.run(recipe["pipeline"], [data.multimodal] * recipe["datasets"], save_artifacts=False, **recipe["run"])
+            if "winner" in plan["operations"]:
+                saved = nirs4all.export(result, work / "python.winner.json")
+                return {**observation, "fit": {"runs": [nirs4all.load_model(saved).to_dict()]}}
             return {**observation, "fit": {"runs": [run.to_dict() for run in getattr(result, "pipelines", result)]}}
         workspace = work / f"{HOST}.workspace" if "workspace" in plan["operations"] else None
         model = nirs4all_core.run_pipeline(data_text, recipe, operands=operands, folds=folds, host=host, workspace=workspace)
+        if "second_names" in plan["operations"]:
+            nirs4all.transform(model, json.loads(data_text), sample_ids=["extra"])
+        if "replacement" in plan["operations"]:
+            nirs4all.retrain(model, nirs4all_core.dataset(json.loads(data_text)).multimodal, new_model=recipe["dsl"][0])
+        if "experiment" in plan["operations"]:
+            directory = work / f"{HOST}.experiment"
+            nirs4all_core.RunResult(model).save(directory)
+            model = nirs4all.load_model(directory)
+        if "renamed" in plan["operations"]:
+            file = model.export(work / "python.model.n4a")
+            model = nirs4all.load_model(file.rename(work / "python.model.json"))
         if "extra_field" in plan["operations"]:
             from nirs4all_core._native_pipeline import _invoke, _library
 

@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from nirs4all_core import FittedModel, NativePipeline, RunResult, StepRows, load_model
+import pandas as pd
+from nirs4all_core import FittedModel, NativeMultimodal, NativePipeline, RunResult, StepRows, load_model
 
 from nirs4all.data.dataset import real_array
 from nirs4all.hosts import PythonHost
@@ -19,15 +20,21 @@ from .core_run import methods_library, record_of
 from .results import PredictResult
 
 
-def core_model(source: Any) -> NativePipeline | FittedModel | None:
+def core_model(source: Any) -> NativePipeline | NativeMultimodal | FittedModel | None:
     """The model of Core that `source` names, or None when Core did not make it."""
-    if isinstance(source, (NativePipeline, FittedModel)):
+    from .session import Session
+
+    if isinstance(source, Session):
+        source = source._trained()
+    if isinstance(source, (NativePipeline, NativeMultimodal, FittedModel)):
         return source
     if isinstance(source, RunResult):
         return source.pipeline
     if isinstance(source, Mapping) and {"run_id", "variant_id", "refit_context"} <= source.keys():
         return _model_of_row(source)
     if isinstance(source, (str, Path)):
+        if not Path(source).exists():
+            raise FileNotFoundError(f"There is no model file `{source}`.")
         return load_model(source, methods_library_path=methods_library(), host=PythonHost())
     return None
 
@@ -39,9 +46,12 @@ def _model_of_row(row: Mapping[str, Any]) -> NativePipeline:
     return RunResult(run).model_of(row)
 
 
-def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str, Any]) -> PredictResult:
-    """Predict new rows. `options` are those of `nirs4all.predict`; an option that Core does not have is refused."""
-    answer = model.predict(**_given(data))
+def predict(model: NativePipeline | NativeMultimodal | FittedModel, data: Any, sample_ids: Any) -> PredictResult:
+    """Predict new rows and return the arrays of Core."""
+    if isinstance(model, NativeMultimodal):
+        answer = model.predict(data, sample_ids=sample_ids)
+    else:
+        answer = model.predict(**_given(data, sample_ids))
     return PredictResult(
         y_pred=np.asarray(answer["y_pred"]),
         metadata={key: answer[key] for key in ("target_names", "row_identity", "cut_points") if key in answer},
@@ -53,16 +63,22 @@ def predict(model: NativePipeline | FittedModel, data: Any, options: Mapping[str
     )
 
 
-def transform(model: NativePipeline | FittedModel, data: Any, step: str | None) -> list[StepRows]:
+def transform(model: NativePipeline | FittedModel, data: Any, step: str | None, sample_ids: Any) -> list[StepRows]:
     """New rows after the fitted steps, for `nirs4all.transform`."""
-    return model.transform(step=step, **_given(data))
+    return model.transform(step=step, **_given(data, sample_ids))
 
 
-def _given(data: Any) -> dict[str, Any]:
+def _given(data: Any, sample_ids: Any = None) -> dict[str, Any]:
     """New rows as a model of Core takes them."""
+    if sample_ids is not None:
+        if isinstance(data, (np.ndarray, pd.DataFrame, list, tuple)):
+            data = {"X": data}
+        if isinstance(data, Mapping) and "X" in data and data.get("sample_ids") is None:
+            data, sample_ids = {**data, "sample_ids": sample_ids}, None
     if isinstance(data, np.ndarray):
         return {"x": np.atleast_2d(real_array(data))}
-    return {"dataset": dict(data) if isinstance(data, Mapping) and "schema" in data else record_of(data)}
+    record = dict(data) if isinstance(data, Mapping) and "schema" in data else record_of(data)
+    return {"dataset": record, "sample_ids": sample_ids}
 
 
 def name_of(model: NativePipeline) -> str:

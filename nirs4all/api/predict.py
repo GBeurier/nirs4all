@@ -40,18 +40,12 @@ def predict(model: RunResult | Mapping[str, Any] | str | Path | Any, data: Any, 
         >>> nirs4all.predict("model.n4a", X_new).to_dataframe()
     """
     refuse(options)
-    if isinstance(model, (str, Path)) and not Path(model).exists():
-        raise FileNotFoundError(f"There is no model file `{model}`.")
-    if sample_ids is not None:
-        if isinstance(data, Mapping) and data.get("sample_ids") is not None:
-            raise ValueError("give the names of the rows in `data` or in `sample_ids`, not in both")
-        data = {**(data if isinstance(data, Mapping) and "X" in data else {"X": data}), "sample_ids": sample_ids}
     if isinstance(data, Mapping) and "sample_ids" in data and isinstance(data.get("sources"), Mapping):
         data = _joined_by_name(**data)
     fitted = core_model(model)
     if fitted is None:
         raise ValueError("`predict` reads the result of `nirs4all.run`, one of its rows, or a `.n4a` file of `result.export`.")
-    return predict_on_core(fitted, data, options)
+    return predict_on_core(fitted, data, sample_ids)
 
 
 def _joined_by_name(sample_ids: Any, sources: Mapping[str, Mapping[str, Any]], groups: Any = None, metadata: Any = None) -> MultimodalDataset:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Unpack
 
-from nirs4all_core import FittedModel, NativePipeline, RunResult
+from nirs4all_core import FittedModel, NativeMultimodal, NativePipeline, RunResult
 
 from .core_model import core_model
 from .predict import predict
@@ -45,7 +45,7 @@ class Session:
 
     def __init__(self, pipeline: Recipe | None = None, name: str = "", **options: Unpack[RunOptions]) -> None:
         self.pipeline, self.name, self.options = pipeline, name, options
-        self.model: RunResult | NativePipeline | FittedModel | None = None
+        self.model: RunResult | NativePipeline | NativeMultimodal | FittedModel | None = None
         self._closed = False
 
     @property
@@ -66,7 +66,7 @@ class Session:
         """Predict new rows with the last model, as :func:`nirs4all.predict`."""
         return predict(self._trained(), data, **options)
 
-    def retrain(self, data: Any, **options: Any) -> RunResult | FittedModel:
+    def retrain(self, data: Any, **options: Any) -> RunResult | FittedModel | NativeMultimodal:
         """Train the last model again, as :func:`nirs4all.retrain`. The session keeps the new model."""
         self.model = made = retrain(self._trained(), data, **options)
         return made
@@ -111,8 +111,6 @@ def load_session(path: str | Path) -> Session:
 
     A file with Python operators loads their fitted objects, which can run code: open only a file that you trust.
     """
-    if not Path(path).is_file():
-        raise FileNotFoundError(f"There is no model file `{path}`.")
     opened = Session(name=Path(path).stem)
     opened.model = core_model(path)
     return opened
