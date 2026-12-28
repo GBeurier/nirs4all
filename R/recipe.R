@@ -69,7 +69,7 @@
 #' `nirs4all_generate_variants()` gives the values of the generators `_or_`, `_range_` and the others. The
 #' variants of [nirs4all_expand_recipe()] are the pipelines of a run, in their order, with the warnings of Core.
 #' @param recipe A recipe, as in [nirs4all_run()], or a part of one with generators.
-#' @param seed The seed of the generators that draw.
+#' @param random_state The seed of the generators that draw.
 #' @param sample The number of variants to draw.
 #' @param start,stop The first variant of the page, from 0, and the one after the last.
 #' @param changes Also say in `changes` of each variant what it changes from the first one, as `step 2 (ridge): alpha 10, was 0.1`.
@@ -79,18 +79,18 @@
 #' nirs4all_generate_variants(list(`_range_` = c(1, 10, 3)))
 #' }
 #' @export
-nirs4all_generate_variants <- function(recipe, seed = NULL, sample = NULL)
-  lapply(.nirs4all_expand(recipe, seed, sample, 0, NULL, FALSE, FALSE)$variants, `[[`, "value")
+nirs4all_generate_variants <- function(recipe, random_state = NULL, sample = NULL, start = 0, stop = NULL)
+  lapply(.nirs4all_expand(recipe, random_state, sample, start, stop, FALSE, FALSE)$variants, `[[`, "value")
 
 #' @rdname nirs4all_generate_variants
 #' @export
-nirs4all_expand_recipe <- function(recipe, seed = NULL, sample = NULL, start = 0, stop = NULL, changes = FALSE)
-  .nirs4all_expand(recipe, seed, sample, start, stop, TRUE, changes)
+nirs4all_expand_recipe <- function(recipe, random_state = NULL, sample = NULL, start = 0, stop = NULL, changes = FALSE)
+  .nirs4all_expand(recipe, random_state, sample, start, stop, TRUE, changes)
 
-.nirs4all_expand <- function(recipe, seed, sample, start, stop, whole, changes) {
+.nirs4all_expand <- function(recipe, random_state, sample, start, stop, whole, changes) {
   text <- if (.nirs4all_is_path(recipe)) .nirs4all_recipe_text(recipe) else .nirs4all_json(.nirs4all_write(recipe))
   .nirs4all_warn(.nirs4all_call("expand_recipe", record = .nirs4all_object(template = text, recipe = if (whole) "true" else "false", changes = if (changes) "true",
-    seed = .nirs4all_maybe(seed), sample = .nirs4all_maybe(sample), start = .nirs4all_maybe(start), stop = .nirs4all_maybe(stop))))
+    random_state = .nirs4all_maybe(random_state), sample = .nirs4all_maybe(sample), start = .nirs4all_maybe(start), stop = .nirs4all_maybe(stop))))
 }
 
 #' The number of columns after each step of a recipe
@@ -133,12 +133,12 @@ nirs4all_get_keyword_registry <- function() {
 #' @param strategy How to combine the choices.
 #' @param constraints Restrictions on the combinations.
 #' @param count Number of draws.
-#' @param seed Seed of the draws.
+#' @param random_state Seed of the draws.
 #' @param max_variants Maximum number of variants.
 #' @return The variants with their choices and seeds.
 #' @export
-nirs4all_generate <- function(choices, strategy = "cartesian", constraints = NULL, count = NULL, seed = 0, max_variants = 10000) {
-  request <- list(choices = lapply(choices, as.list), strategy = strategy, seed = seed, max_variants = max_variants)
+nirs4all_generate <- function(choices, strategy = "cartesian", constraints = NULL, count = NULL, random_state = 0, max_variants = 10000) {
+  request <- list(choices = lapply(choices, as.list), strategy = strategy, random_state = random_state, max_variants = max_variants)
   request$constraints <- constraints
   request$count <- count
   .nirs4all_call("generate", record = request)$variants

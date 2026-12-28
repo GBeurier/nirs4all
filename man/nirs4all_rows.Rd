@@ -97,7 +97,7 @@ nirs4all_signal_type(data, src = 1L, redetect = FALSE)
 \code{repetition}, \code{aggregate}, \code{groups}, \code{independent_unit_ids}, \code{identity}, \code{task_type},
 \code{signal_type} or \code{header_unit}.}
 
-\item{metadata}{Named columns, as for \code{\link[=nirs4all_dataset]{nirs4all_dataset()}}.}
+\item{metadata}{A data frame or a named list of columns, as for \code{\link[=nirs4all_dataset]{nirs4all_dataset()}}.}
 
 \item{X}{Spectra to append, one matrix or a list of matrices.}
 

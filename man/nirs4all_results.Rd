@@ -4,12 +4,7 @@
 \alias{nirs4all_results}
 \title{The scores and the predictions of a run}
 \usage{
-nirs4all_results(
-  object,
-  what = c("top", "best", "query", "report", "models", "compare", "summary", "classes",
-    "steps", "notes", "validate"),
-  ...
-)
+nirs4all_results(object, what = "top", ...)
 }
 \arguments{
 \item{object}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, an experiment of \code{\link[=nirs4all_open_experiment]{nirs4all_open_experiment()}}, or a workspace.}
@@ -35,7 +30,8 @@ fields that make a group, by default \code{"branch_name"}. The other options are
 \item{...}{The options of this reading.}
 }
 \value{
-A list of rows. A row has the names of its model and dataset, its \code{scores}, and \code{sample_ids}, \code{y_true} and \code{y_pred}.
+One record for \code{best}, \code{notes} and \code{validate}, labels for \code{classes}, and a list of rows otherwise.
+A row has the names of its model and dataset, its \code{scores}, and \code{sample_ids}, \code{y_true} and \code{y_pred}.
 In the row of the weighted mean of the folds, \code{weights} has the weight of each fold.
 \code{as.data.frame(result)} is the report as a table.
 }

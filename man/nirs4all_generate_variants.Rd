@@ -5,11 +5,17 @@
 \alias{nirs4all_expand_recipe}
 \title{The variants of a recipe}
 \usage{
-nirs4all_generate_variants(recipe, seed = NULL, sample = NULL)
+nirs4all_generate_variants(
+  recipe,
+  random_state = NULL,
+  sample = NULL,
+  start = 0,
+  stop = NULL
+)
 
 nirs4all_expand_recipe(
   recipe,
-  seed = NULL,
+  random_state = NULL,
   sample = NULL,
   start = 0,
   stop = NULL,
@@ -19,7 +25,7 @@ nirs4all_expand_recipe(
 \arguments{
 \item{recipe}{A recipe, as in \code{\link[=nirs4all_run]{nirs4all_run()}}, or a part of one with generators.}
 
-\item{seed}{The seed of the generators that draw.}
+\item{random_state}{The seed of the generators that draw.}
 
 \item{sample}{The number of variants to draw.}
 
