@@ -149,6 +149,9 @@ chart("confusion_matrix", classes, k=4)
 
 ![Confusion matrix](../../assets/confusion_matrix.png)
 
+The matrix counts the test rows of the final model. A run without test rows shows the validation predictions of all its folds.
+With `scope="cv"` it shows one fold, which the title names.
+
 ## Several scans of a sample
 
 For a run `scans` with a `sample_id` column, join the predictions of each sample before drawing.
@@ -159,7 +162,8 @@ chart("top_models", scans, by_repetition="sample_id")
 
 Use `by_repetition=True` to join the repetitions declared by the dataset. With either form,
 `repetition_method` is `"mean"`, `"median"` or `"vote"`, and `repetition_exclude_outliers=True` leaves out the
-scans that are far from the others. In a heatmap, `aggregate` combines the scores in each cell.
+scans that are far from the others. By default the method is the one declared by the dataset (for classes, the vote) and the mean
+for another column. In a heatmap, `aggregate` combines the scores in each cell.
 
 ## Charts of a dataset
 

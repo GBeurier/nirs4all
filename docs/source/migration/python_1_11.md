@@ -60,7 +60,7 @@ The dataset operations take their dataset as the receiver. For example, `data.ro
 IO takes column names from file headers, explicit DataFrame labels and the name of a Series. Digits count too.
 Headerless files, lists and NumPy arrays have no column names. A default pandas DataFrame displays its column numbers.
 Use `feature_names` or `wavelengths` for bands and `target_names` for targets to supply your own.
-Numeric band labels normally give wavelengths in nm. Whole numbers from 0 or 1 are names unless you declare a unit with `header_unit`.
+Numeric band labels normally give wavelengths in nm. Labels such as `5000 cm-1` give their own unit, and `unit="cm-1"` of `nirs4all.dataset` or `header_unit` declares it. Whole numbers from 0 or 1, also one in four such as `1, 5, 9`, are names unless you declare a unit. After a training in cm⁻¹, a table with the same numbers and no unit is read in cm⁻¹, with a warning.
 
 | Names on the new rows | Names in training | How bands and targets match |
 |---|---|---|
@@ -91,10 +91,10 @@ to change. No other engine tries it.
 | `should_stop=function` in `run` | `progress=function`: Core calls it after each fold, and an error that it raises stops the run |
 | `store_run_id` in `run` | Remove it. Each run is an entry of its own in the workspace, and `open_workspace(path).predictions(run_1, run_2)` reads several |
 | A run that was killed: its finished models were in the workspace | `run(..., checkpoint="run.checkpoint")` keeps each finished fold. The same call goes on after a stop. The workspace gets the run when it ends |
-| `n_jobs` in `finetune_params` or `tuning` | `run(..., n_jobs=4)`: the folds run at the same time, and the trials follow each other |
+| `n_jobs` in `finetune_params` or `tuning`, `cpu_threads` | `run(..., n_jobs=4)`: the folds run at the same time, and the trials follow each other |
 | `"engine": "native"`, `"methods"` or `"libn4m"` in `finetune_params` | `"engine": "n4m"`, which is the default |
 | `model.alpha` in the `space` of `tuning`, for the model inside a `MultimodalRegressor` | `model__alpha`. `model.alpha` names a parameter of the `MultimodalRegressor` itself, and is refused |
-| `tuning` over a choice between one model and a stack | `tuning` needs one model in each choice. Give each model its own search: `{"_or_": [[{"merge": {"sources": "concat"}}, {"model": Ridge(), "finetune_params": {...}}], [{"branch": {"by_source": True, "steps": [{"model": Ridge(), "finetune_params": {...}}]}}, {"merge": "predictions"}, {"model": Ridge()}]]}` |
+| `tuning` over a choice between one model and a stack | The same, with a name for each model, `("meta", Ridge())` or `{"name": "meta", "model": Ridge()}`, and its parameters under this name: `"space": {"meta.alpha": [0.1, 1.0], "single.alpha": [0.1, 1.0]}`. One budget of trials serves all the choices |
 | `tuning` in `run` with `finetune_params` in the recipe | One of them. `tuning` searches the parameters of all the steps: `"space": {"scale__with_std": [True, False], "model__alpha": [0.1, 1.0]}` for the steps `("scale", StandardScaler())` and `("model", Ridge())` |
 | `PipelineRunner`, `PipelineOrchestrator`, `PipelineConfigs`, `nirs4all.pipeline` | `nirs4all.run(recipe, dataset)` |
 | `register_controller`, `OperatorController`, `nirs4all.controllers` | A class with `fit` and `transform` or `predict`: see {doc}`/developer/architecture` |
@@ -136,9 +136,11 @@ to change. No other engine tries it.
 | `n_jobs` in `tuning` | `run(..., tuning=..., n_jobs=4)`: the folds of each trial run side by side |
 | `terminal_predict` of `run` | `nirs4all.predict(result, {"X": new, "sample_ids": ["a", "b"]})` after the run |
 | `resume_package` | `storage` and `study_name` in `tuning` or `finetune_params`, then the same run with `"resume": True`. A model file cannot continue a search |
-| `tuning` of a recipe with several models, as a late fusion | `finetune_params` beside each model: `{"model": Ridge(), "finetune_params": {...}, "refit_params": {...}}`. `tuning` searches one model |
+| `tuning` of a recipe with several models, as a late fusion | The same, with a name for each model or step to search: `"space": {"nir_ridge.alpha": [0.1, 1.0], "image_pca.n_components": [2, 4]}`. Or `finetune_params` beside each model, which then has a search of its own |
 | A PyTorch network that reads several named arrays in `MultimodalRegressor(fusion="intermediate")` | A class with `fit(X, y)` and `predict(X)` around the network. `X` is the list of the arrays, with their dimensions, in the order of `transformers` |
 | `on_incompatible` in a merge of sources | Sources of several widths have no stack: `{"merge": {"sources": "concat"}}` |
+| A parameter of `RaggedSeriesEncoder` in a `space`, as `series_encoder.procedure__include_length` | One recipe for each setting: `nirs4all.run([recipe(True), recipe(False)], data)` |
+| `result.per_dataset[name]["data_provider_evidence"]` | Removed. `result.per_dataset[name]` is the result of this dataset. The provider gets the seed that you wrote |
 | `source_0` in a recipe, for a source with an `id` in `DatasetConfigs.from_io` | The `id` |
 | `cohort.source_values([1, 0, 1])`, `cohort.source_presence([2, 0])` of a `MultimodalDataset` | Index the arrays: `cohort.source_values()[0][[1, 0, 1]]`, `cohort.sources["nir"].presence_mask[[2, 0]]`. A series has `values.take_rows([1, 0, 1])` |
 | `source.descriptor("nir")`, `source.schema_descriptor("nir")` | `cohort.descriptors()`, `cohort.schema_descriptors()`: one entry for each source |
@@ -172,7 +174,8 @@ to change. No other engine tries it.
 | `sample` in `finetune_params` | `sampler` |
 | `use_all_partitions` in `refit_params` | Remove it: the final model learns from every training row |
 | `"sampler": "auto"` without `engine`, on lists of values: it tried each value once | `"sampler": "grid"`. `n4m` is now the default engine, and its `auto` is `tpe`, which can try a value twice and miss another one |
-| `force_params` with `"sampler": "grid"` | Remove it: the grid tries every value. For a first trial of your choice, add `"engine": "optuna"` |
+| `"sampler": "binary"` | The name still works and is the `"ternary"` search of n4m, which compares two values between the bounds and can try other values than 1.10 did |
+| `force_params` with `"sampler": "grid"` | Remove it: the grid tries every value when `n_trials` is at least their number. For a first trial of your choice, add `"engine": "optuna"` |
 | `sampler` or another `n_trials` beside `phases` | Remove them: each phase has its own `sampler` and `n_trials` |
 | `direction` against the metric, such as `"maximize"` with `"rmse"` | Remove it: the metric gives the direction |
 | `"eval_mode": "robust_best"` in `finetune_params` | `"best"` |
@@ -184,7 +187,7 @@ to change. No other engine tries it.
 | `"approach": "individual"` in `finetune_params` | `"grouped"`, the default, or `"single"`. Each outer fold always has its own search |
 | `row["id"]`, `row["branch_id"]`, `row["metadata"]` | `row["variant_id"]`, `row["branch_name"]`, and `sample_ids` to join your own columns |
 | `fold_id` `"0"`, `"1"` | `"fold0"`, `"fold1"` |
-| `GroupedSplitterWrapper(KFold(5))` | `{"split": KFold(5), "group_by": "batch"}`. A group is the mean of its rows. `aggregation="median"` becomes `"group_features": "median"`, and `y_aggregation="mode"` becomes `"group_target": "mode"` |
+| `GroupedSplitterWrapper(KFold(5))` | `{"split": KFold(5), "group_by": "batch"}`. A group is the mean of its rows. `aggregation="median"` becomes `"group_features": "median"`, and `y_aggregation="mode"` becomes `"group_target": "mode"`, always beside `group_by`: `{"split": StratifiedKFold(3), "group_by": "sample_id", "group_target": "mode"}` |
 | `"target_policy": "per_target"` in a `by_source` branch | One run for each target. A model learns from the samples that have a value in each target |
 | Two splitters with a model after each, in one recipe | One recipe for each splitter: `nirs4all.run([[split_1, model_1], [split_2, model_2]], data)` |
 | `StandardScaler()` before a transfer method such as `DIPLS` or `DS` | `roles.StandardScale()` of n4m, which also scales the reference spectra, with the training rows of each fold. A step that Python runs is refused there |
@@ -255,7 +258,7 @@ another order.
 | `result.per_dataset["corn"]["run_predictions"]` | `result.per_dataset["corn"]` is a result, with `top`, `best` and `predictions` |
 | `result.models["Ridge"].cv_score`, `.cv_entry`, `.final_entry` | `result.models["Ridge"]["cv_score"]`, `["cv_entry"]`, `["final_entry"]`. The name is the key: `for name, entry in result.models.items()`. The class `ModelRefitResult` is gone |
 | `result.models` was empty with `refit=False` | It has each model of the cross-validation. `entry["final_entry"] is None` says that no final model was trained |
-| `RunResult(predictions, per_dataset)` | `nirs4all.run` makes the result |
+| `RunResult(predictions, per_dataset)` | `nirs4all.run` makes the result. For its type: `from nirs4all import RunResult` in place of `nirs4all.api.result` |
 | The partition `prediction` in the workspace: the predictions of the rows without a target | Ask each final model for them. With `absent = np.flatnonzero(np.isnan(y))` and `names`, the array of the sample names: `[nirs4all.predict(row, X[absent], sample_ids=names[absent]) for row in result.top(None, score_scope="refit")]` |
 | `result.per_dataset["corn"]["target_missing"]`: the rows without a target | `np.flatnonzero(np.isnan(y))`. `result.warnings` gives their number |
 | `result.tuning_result`, `tuning_id` | `result.searches`: one mapping for each search, with its `trials` |
@@ -267,8 +270,8 @@ another order.
 | `score_set.json`, `predictions.parquet` and `manifest.json` in each folder of `results_path` | The same names in its folder `results`. `model.n4a` beside it replaces `artifacts` |
 | `result.export(path, format="n4a")` | `result.export("model.n4a")`: a model has this format only |
 | `predict(data=X, chain_id=run_id, workspace_path=path, trust_host_state=True)` | `open_workspace(path).export_model(run_id, "model.n4a")`, then `nirs4all.predict("model.n4a", X)` |
-| `prediction.metadata["phase"]`, `["training_performed"]` | Removed: `predict` never trains |
-| The rows of a stack with `BranchScope.ALL_BRANCHES`, one for each branch | One row for each fold, with `row["branch_name"]` `None` |
+| `prediction.metadata["phase"]`, `["training_performed"]` | Removed: `predict` never trains. Without targets, the key `scores` is not there: `prediction.metadata.get("scores")` |
+| The rows of a stack or of a late fusion, one for each branch | One row for each fold, with `row["branch_name"]` `None`. The models of the branches keep their rows, so filter with `row["branch_name"] is None`. `result.export(path, source=row)` takes such a row of the fold `final` |
 | `result.execution_lane`, `to_rt_result()`, `detach()` | Removed |
 | `result.native_execution_claim`, `native_execution_is_live` | Removed. `result.execution_engine` is `"dag-ml"` for every run |
 | `run(..., terminal_predict={"X": X_new, "sample_ids": names})` | `nirs4all.predict(result, {"X": X_new, "sample_ids": names})` after the run: the final model predicts, without a new fit |
@@ -338,6 +341,7 @@ another order.
 | `best` over pipelines that do not predict the same rows, as when one target value is missing in one of the runs, compared their scores as they are | The rows that all of them predict give the order, and `rank_notice` has their number. `rank_score_common` is the score on these rows. A pipeline that shares fewer than half of the rows, as one split of 20 % beside `KFold(5)`, is not ranked: `rank_warning` names it, and `result.runs[0].best` is the best model of one run |
 | `row["preprocessings"] == "SNV"` for `roles.SNV()` | `"snv"`, the name of the method of n4m |
 | `filter_predictions(partition="val")` had the outer folds of a stack | The rows of the inner folds are there too, as `fold0.inner.fold1`. For the outer ones: `[row for row in rows if ".inner." not in row["fold_id"]]` |
+| `result.num_predictions` counted the training and test rows of the winner only | It counts those of every variant, in each fold. The number of candidates is `len(result.filter(partition="val", fold_id="avg"))` |
 | `best_params` on the rows of the final model only | The row of each fold has the parameters of its own search too. `result.final["best_params"]` has those of the final model |
 | `top(..., by_repetition="plot")` with an unknown column, or `by_repetition=True` without a declared one, gave a warning and the rows of the scans | An error that names the columns of the metadata |
 | Two models one after the other in a recipe were two runs of a workspace | One run. `open_workspace(path).predictions(run_id).filter_predictions(model_name="second")` has the rows of one model |
@@ -348,6 +352,7 @@ another order.
 | `result.best_score`, `best_rmse` of a run with `engine="native"`: the validation score | The score on the test rows, NaN without test rows. `result.cv_best_score` and `result.cv_best["scores"]["val"]["rmse"]` have the validation score |
 | `result.selection`, `result.best_mae` | `result.cv_best["metric"]`, `result.cv_best["partition"]` and `result.cv_best["scores"]["val"]["mae"]` |
 | `predict(data=X, session=s)` | `s.predict(X)` |
+| `session.predict(dataset=d)`, `session.retrain(dataset=d, ...)` | `session.predict(data=d)`, `session.retrain(data=d, ...)` |
 | `predict(chain_id=..., workspace_path="ws", data=X, trust_host_state=True)` | `open_workspace("ws").export_model(row, "model.n4a")`, then `predict("model.n4a", X)` |
 | `explain(result, X, session=s)` | `explain(result, X)`: the model decides everything that a session gave |
 | `run(recipe, data, session=s)` trained the session, and refused another recipe | It takes only the options of `s`. `s.run(data)` trains the model of the session |
@@ -375,11 +380,11 @@ another order.
 | `session.history`, `session.workspace_path` | Keep the results in a list. `session.options` has the options |
 | `NIRSPipeline.from_result(result, fold=1)`, `set_params(fold=1)` | Remove `fold`: a run keeps no model of a single fold. `source` takes the row `final` of any model of the run |
 | `NIRSPipeline.is_fitted_` | `sklearn.utils.validation.check_is_fitted(model)` |
-| `NIRSPipeline.model_`, `shap_model` | `joblib.load(result.export_model("model.joblib"))`: the fitted object of the last model |
+| `NIRSPipeline.model_`, `shap_model` | `joblib.load(result.export_model("model.joblib"))`: the fitted object of the last model. For a `MultimodalRegressor`, `list(model.transformers)` gives its sources in their order |
 | `NIRSPipeline.preprocessing_chain`, `model_step_index` | `result.best["preprocessings"]` and `result.best["steps"]` |
 | `NIRSPipeline.get_transformers()` | The same name. It gives one dictionary for each step, not a pair: `name`, `operator`, `params`, and in `fitted` the fitted object when Python runs the step, else `None` |
 | `NIRSPipeline.transform(X)` | The same name. `nirs4all.transform(model, data, "snv")` also gives the rows after one step, with the names and the wavelengths of the columns, and one table for each branch or each model of a stack |
-| `NIRSPipeline.fold_weights`, `n_folds` | The rows `fold0`, `fold1`... of `result.filter(partition="val")`, with their `val_score`. `row["weights"]` of the row `w_avg` gives the weight of each fold |
+| `NIRSPipeline.fold_weights`, `n_folds` | The rows `fold0`, `fold1`... of `result.filter(partition="val")`, with their `val_score`. `result.filter(partition="train", fold_id="w_avg")[0]["weights"]` gives the weight of each fold |
 | `NIRSPipeline.from_result(result, fold=1)` and `fold=` of the constructor | Remove it: a run keeps the final models, and none of a fold. `NIRSPipeline.from_result(result, row)` takes the final model of another row |
 | `NIRSPipeline(...).is_fitted_` | `sklearn.utils.validation.check_is_fitted(model)`, which raises a `NotFittedError` without a model |
 | `except RuntimeError` around `predict` or `predict_proba` of an adapter without a model | `except ValueError`. A classifier that knows no classes raises an `AttributeError` for `classes_` |
@@ -428,24 +433,25 @@ another order.
 | `EnsembleUtils.compute_weighted_average(arrays, scores)`, `combine_fitted_folds(...)` | `numpy.average(arrays, axis=0, weights=weights)` |
 | `EnsembleUtils.compute_hard_voting(votes, weights)` | `labels = np.unique(votes)`, then `labels[np.argmax([np.average(np.equal(votes, label), axis=0, weights=weights) for label in labels], axis=0)]` |
 | `NAError` of `nirs4all.core.exceptions` | `ValueError`, with the column and the row of the missing value |
-| `BranchAnalyzer(...).branch_summary()`, `summary()`, `rank_branches()` | `result.score_summary(by="branch_name")`: count, mean, spread, lowest and highest score of each branch |
+| `BranchAnalyzer(...).branch_summary()`, `summary()`, `rank_branches()` | `result.score_summary(by="branch_name")`: count, mean, spread, lowest and highest score of each branch, over the validation folds. For the final models on the test rows, add `partition="test", score_scope="refit"`, and for more metrics `metrics=["rmse", "r2"]` |
 | `plot_branch_comparison`, `plot_branch_boxplot` | `chart("branch_summary", result)`, `chart("candlestick", result, x="branch", scope="cv")` |
-| `BranchAnalyzer(...).compare(...)`, `pairwise_comparison()` | `result.compare({"branch_name": "a"}, {"branch_name": "b"})`: the difference of the scores on the samples that both rows predict. It gives no confidence interval yet |
-| `NativeRoleFilter(roles.YOutlierFilter())`, `as_augmenter(roles.Moisture())` | The class of `roles` alone. `.fit(X_train, y_train).get_mask(X, y)` for a filter, `.augment(X, axis=wavelengths)` for a method of augmentation |
+| `BranchAnalyzer(...).compare(...)`, `pairwise_comparison()` | `result.compare({"branch_name": "a"}, {"branch_name": "b"})`: the difference of the scores on the samples that both rows predict, of the validation or with `partition="test"` of the test. It gives no confidence interval yet |
+| `NativeRoleFilter(roles.YOutlierFilter())`, `as_augmenter(roles.Moisture())` | The class of `roles` alone. `tag_name="odd"` becomes the key of the step: `{"tag": {"odd": roles.YOutlierFilter()}}`. `.fit(X_train, y_train).get_mask(X, y)` for a filter, `.augment(X, axis=wavelengths)` for a method of augmentation |
 | `as_augmenter(roles.Temperature(temperature_delta=40.0, seed=42))` as a step on every row, or in `concat_transform` | `FunctionTransformer(roles.Temperature(temperature_delta=40.0, seed=42).augment, kw_args={"axis": wavelengths})` of scikit-learn. Same results. For more training rows only, `sample_augmentation` |
 | `serialize_component`, `deserialize_component` | Keep the recipe in a JSON or YAML file, or in a workspace with `save_recipe`: see {doc}`/reference/storage` |
-| `is_generator_node`, `sample_with_seed`, `batch_iter`, `summarize_configs`, `to_dataframe` of `config.generator` | Removed. `generate_variants(recipe, random_state=1)` gives an ordinary list. `pandas.json_normalize(list)` makes a table of it |
+| `is_generator_node`, `sample_with_seed`, `batch_iter`, `summarize_configs`, `to_dataframe` of `config.generator` | Removed. `generate_variants(recipe, random_state=1)` gives an ordinary list. For a large recipe, `generate_variants(recipe, start=990, stop=1000)` makes only these variants, and `expand_recipe(recipe, stop=0)["total_count"]` counts them. `pandas.json_normalize(list)` makes a table of it |
 | `register_strategy` and `ExpansionStrategy` | Make the choices in Python, and give the list: `{"_or_": [Ridge(alpha) for alpha in my_choices(seed=1)]}` |
 | `apply_all_constraints`, `apply_mutex_constraint`, `apply_requires_constraint`, `apply_exclude_constraint` | In a recipe, `_mutex_`, `_requires_` and `_exclude_`. For a list that you have: `[row for row in rows if not {"snv", "msc"} <= set(row)]` |
 | `diff_configs`, `print_expansion_tree` of `config.generator` | `nirs4all.expand_recipe(recipe, changes=True)` |
-| `register_preset`, `list_presets`, `clear_presets`, `resolve_presets_recursive` | `nirs4all.command("expand_recipe", record={"template": recipe, "presets": {"name": value}})` |
+| `register_preset`, `list_presets`, `clear_presets`, `resolve_presets_recursive` | `nirs4all.command("expand_recipe", record={"template": recipe, "presets": {"name": value}})["variants"][0]["value"]` |
 | `retrain_preflight(mode)` | Remove it: `retrain` checks before it trains |
-| `DagMLTorchEstimator` | The network as a model of the recipe, with its options in `train_params`: see {doc}`/user_guide/models/deep_learning` |
+| `DagMLTorchEstimator` | The network as a model of the recipe, with its options in `train_params`: see {doc}`/user_guide/models/deep_learning`. Inside `MultimodalRegressor`, a class with `fit` and `predict` around the network, [as below](#one-torch-network-on-several-sources). A search names its parameters `model__lr` |
+| `N4mRolePipeline(...)` with one kernel, such as `KernelPLS` | The kernel itself: `kernel.fit(X, y)`, then `kernel.predict(new)` |
 | `{"class": "n4m.PLS"}` | `{"class": "n4m.PLSRegression"}`, the same model. The other short names, such as `n4m.SNV` and `n4m.RidgePLS`, stay |
 | `PortableN4MTrainedPipeline.from_json(text)` for a pipeline that R saved as JSON (versions 1 to 7) | Train it again in R or Python and export it as `.n4a`, which every language reads |
 | `open_n4a_source` | `nirs4all.inspect_n4a(path)` lists the members |
 | The member `pipeline.json` of an `.n4a` | `nirs4all.command("n4a-read", {"archive": path, "member": "recipe.json", "directory": "parts"})` |
-| `inspect_n4a(path, include_host_json=True)` | Use the same command with `"member": "host/bundle_manifest.json"`. Core checks the bytes without loading a Python object |
+| `inspect_n4a(path, include_host_json=True)` | `nirs4all.inspect_n4a(path)["manifest"]`: its `schema` and the list `members`. Core checks the bytes without loading a Python object |
 | The archive reference of a run, with its identifier and SHA-256 | `view = nirs4all.inspect_n4a(path)`, then `view["manifest"]["container_id"]` and `view["receipt"]["container_sha256"]` |
 | `explain(..., attribution_space="transformed_features")` | Removed: the values are those of the columns that you give. `nirs4all.transform(result, data)` gives the rows after the steps, to train and explain the last model alone |
 | `RtError` | `nirs4all.UnsupportedRecipe` and `ValueError` |
@@ -608,7 +614,7 @@ Core computes the report table, for all languages.
 | `nirs4all.visualization.reports.TabReportManager` | `result.report()`, or `open_workspace(path).predictions().report()` |
 | `nirs4all.visualization.naming` | `names` in each row of `result.report()` |
 | `PredictionAnalyzer.generate_report(...)` | `result.report()` for the table, and `chart(...).save("chart.svg")` for each chart |
-| `BranchSummary.to_latex()`, `to_markdown()` | `pandas.json_normalize(result.score_summary()).to_latex()`, `to_markdown()` |
+| `BranchSummary.to_latex()`, `to_markdown()` | `pandas.json_normalize(result.score_summary()).to_latex()`, `to_markdown()`. pandas needs `jinja2` for the first and `tabulate` for the second |
 
 ### Charts
 
@@ -619,7 +625,7 @@ Import `chart` from `nirs4all`.
 | --- | --- |
 | `analyzer.plot_top_k(k=5, rank_metric="rmse")` | `chart("top_models", result, k=5, metric="rmse")` |
 | `analyzer.plot_confusion_matrix(k=4)` | `chart("confusion_matrix", result, k=4)` |
-| `analyzer.plot_confusion_matrix(aggregate="lot")`: the most frequent class of the scans of a lot | `chart("confusion_matrix", result, by_repetition="lot", repetition_method="vote")`. The default is now the class with the largest mean probability |
+| `analyzer.plot_confusion_matrix(aggregate="lot")`: the most frequent class of the scans of a lot | `chart("confusion_matrix", result, by_repetition="lot", repetition_method="vote")`. For a metadata column, the default is now the class with the largest mean probability. The repetitions declared by the dataset still vote, unless you write `repetition_method="mean"` |
 | `analyzer.plot_histogram(display_metric="r2")` | `chart("score_distribution", result, metric="r2")` |
 | `analyzer.plot_heatmap("model_name", "preprocessings")` | `chart("score_heatmap", result, x="model", y="steps")` |
 | `analyzer.plot_branch_heatmap(y_var="fold_id")` | `chart("score_heatmap", result, x="steps", y="fold", scope="cv")` |
@@ -719,6 +725,8 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | `mode` beside `feature_augmentation`, and other keys that a step does not read | `action`: `{"feature_augmentation": [...], "action": "add"}`. Remove a key without effect |
 | Two operators in one step, such as `{"y_processing": ..., "exclude": ...}`: only one ran | One step for each |
 | `{"_or_": [None, KFold(3)]}`: a recipe without folds beside one with folds | Two recipes: `nirs4all.run([[Ridge()], [KFold(3), Ridge()]], data)` |
+| `MetaModel` after branches that it does not all read (`BranchScope`), then a merge | The `MetaModel` at the end of each branch: `{"branch": [[SNV(), PLSRegression(3), MetaModel(Ridge())], [...]]}` |
+| `feature_widths` in a `merge`, `"on_missing": "warn"` | Remove them. The first had no effect. A missing prediction always stops the run |
 | `parallel` among the names of a `branch` | Remove it. `nirs4all.run(..., n_jobs=4)` runs the folds at the same time |
 | `aggregate_method: "median"` for classes | `"vote"`, or `"mean"` for the mean of the probabilities |
 | Complex numbers in `X` or `y`: the imaginary parts were dropped | Give real numbers, as `np.abs(X)`, or both parts as columns: `np.hstack([X.real, X.imag])` |
@@ -918,7 +926,10 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | `dataset.x({"site": "A"})`, a selector on a metadata column | all the rows | the rows of site A | The selector was ignored |
 | `dataset.x({"sample": [12]})` after adding a copy with values `[31, 30]` to twelve rows | no rows | `[31, 30]` | A selector can name the copy itself. Selecting the original still includes its copies |
 | An empty text among classes | a class | a missing target | |
+| `MinMaxScaler()` before `MSC`, when the lowest spectrum becomes flat | 48.3 | the run stops and names the row | A flat spectrum has no slope to correct: the scaler left rounding noise, which MSC enlarged. Put the scaler after MSC. In a run on several datasets, the others go on, with a warning for the one left out |
 | `sources` or `variations` with `train_x` in one entry and `test_x` in another one | paired by position | the run stops | The model was tested on another sensor. Give each entry its files in both partitions |
+| A folder whose metadata has a column `sample_id` with a name for several scans, and a plain `KFold` | 100 % | 93.1 % (balanced accuracy) | The scans of a sample stay in one part of each fold. 1.10 did so only with a declared repetition. Rename the column when it does not name samples |
+| `DataProvider(generate_source=..., seed=17)` | 0.300 | 0.332 | The function gets the seed 17 as written. 1.10 gave it another number made from it, so the rows differ |
 | `header_unit: none`, for a file without a row of names | 39 rows | 40 rows | The first sample was read as names |
 | `roles.Resampler` with a grid in cm⁻¹, on two sources or more of which one is in nm | 0.979 | the run stops | The grid is in the unit of each source, as it was for one source. Write `axis_unit="cm-1"` for the old result |
 | `sample_augmentation` with `balance`, then a step and a second augmentation | 5.67 | 3.72 | Most copies had the target of another row |

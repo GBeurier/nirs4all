@@ -6,7 +6,7 @@ import pytest
 from matplotlib import pyplot as plt
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import confusion_matrix
-from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold
+from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold, cross_val_predict
 
 import nirs4all
 from nirs4all.data import SpectroDataset
@@ -36,6 +36,17 @@ def test_confusion_matrix_shows_the_classes_of_the_user(tmp_path, classes):
     panel, = chart("confusion_matrix", result).description["panels"]
     np.testing.assert_array_equal(np.reshape(panel["series"][0]["color"]["values"], (3, 3)), expected)
     assert all(panel[side]["categories"] == [str(name) for name in classes] for side in ("x", "y"))
+
+
+def test_confusion_matrix_without_test_rows_counts_every_validation_row(tmp_path):
+    codes = np.arange(36) % 3
+    x = np.random.default_rng(0).normal(scale=.8, size=(36, 3)) + np.eye(3)[codes]
+    result = nirs4all.run([StratifiedKFold(3), LogisticRegression()], (x, codes), workspace_path=tmp_path, save_charts=False, verbose=0)
+    panel, = chart("confusion_matrix", result).description["panels"]
+    expected = confusion_matrix(codes, cross_val_predict(LogisticRegression(), x, codes, cv=StratifiedKFold(3)))
+    np.testing.assert_array_equal(np.reshape(panel["series"][0]["color"]["values"], (3, 3)), expected)
+    fold = chart("confusion_matrix", result, scope="cv").description["panels"][0]
+    assert sum(fold["series"][0]["color"]["values"]) == 12 and "| fold" in fold["title"]
 
 
 def _repeated(name, values):

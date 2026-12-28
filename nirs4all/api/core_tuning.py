@@ -65,8 +65,22 @@ def _known(given: Mapping[str, Any], known: set[str], place: str) -> None:
 
 
 def searched_steps(steps: list[Any]) -> list[Any]:
-    """The steps under the names that `space` uses. A step of a scikit-learn pipeline is a name and an object."""
-    return [{"name": step[0], "step": step[1]} if isinstance(step, tuple) and len(step) == 2 and isinstance(step[0], str) else step for step in steps]
+    """The steps under the names that `space` uses, in the branches and the choices too. A step of a scikit-learn pipeline is a name and an object."""
+    def written(step: Any) -> Any:
+        if isinstance(step, tuple) and len(step) == 2 and isinstance(step[0], str):
+            return {"name": step[0], "step": step[1]}
+        if isinstance(step, list):
+            return [written(part) for part in step]
+        return {key: inside(key, part) for key, part in step.items()} if isinstance(step, dict) else step
+
+    def inside(key: str, part: Any) -> Any:
+        if key in ("_or_", "steps", "branch") and isinstance(part, list):
+            return written(part)
+        if key == "steps" and isinstance(part, dict) or key == "branch" and isinstance(part, dict) and "steps" not in part:
+            return {name: written(chain) if isinstance(chain, list) else chain for name, chain in part.items()}
+        return written(part) if key == "branch" else part
+
+    return [written(step) for step in steps]
 
 
 def _record(place: str, data: Any) -> dict[str, Any]:

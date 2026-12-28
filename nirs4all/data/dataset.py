@@ -153,7 +153,7 @@ class SpectroDataset:
     # Samples
 
     def add_samples(
-        self, X: Any, indexes: Mapping[str, Any] | None = None, wavelengths: Sequence[Any] | None = None, unit: str | Sequence[str | None] = "nm",
+        self, X: Any, indexes: Mapping[str, Any] | None = None, wavelengths: Sequence[Any] | None = None, unit: str | Sequence[str | None] | None = None,
         feature_names: Sequence[Any] | None = None,
     ) -> None:
         """Add rows after the others.
@@ -162,7 +162,8 @@ class SpectroDataset:
             X: One matrix, or a list or mapping with one matrix for each source. Every matrix has the same rows.
             indexes: `partition`, one name or one for each row (default "train"), and `sample`, the ids of the rows.
             wavelengths: The positions of the columns, or a list with those of each source.
-            unit: The unit of the wavelengths, "nm" or "cm-1", or one for each source. None marks a source whose columns have names.
+            unit: The unit of the wavelengths or of the names of the bands, "nm" or "cm-1", or one for each source. In a list, None marks a
+                source whose columns have names. By default the unit that the names write, or "nm".
             feature_names: The names of the columns in place of wavelengths, or a list with those of each source.
         """
         given = dict(indexes or {})
@@ -657,12 +658,13 @@ def target_table(values: Any) -> np.ndarray:
 
 def dataset(
     X: Any, y: Any = None, *, sample_ids: Any = None, metadata: Any = None, groups: Any = None,
-    repetition: str | None = None, partition: Any = None, wavelengths: Any = None, unit: str = "nm",
+    repetition: str | None = None, partition: Any = None, wavelengths: Any = None, unit: str | Sequence[str] | None = None,
     task_type: str | None = None, folds: Any = None, aggregate: Any = None, operands: Mapping[str, Any] | None = None, target: str | None = None,
     name: str | None = None, independent_unit_ids: str | None = None, feature_names: Any = None, target_names: Any = None,
 ) -> SpectroDataset:
     """Read files or build a dataset from arrays. DataFrame columns name the bands. The index never names samples.
 
+    `unit` is the one of `wavelengths` or of the names of the bands, `nm` or `cm-1`. By default it is the unit that the names write, or `nm`.
     Give one partition name or one per row. Supply metadata as named columns or a table, and transfer inputs in `operands`.
     """
     from .inputs import read_dataset
@@ -681,7 +683,9 @@ def dataset(
         rows.update(targets=nio.target_columns(cells), target_dtype=cells.dtype.name, counted_targets=nio.counted_columns(y))
     X = nio.as_matrix(X)
     if wavelengths is not None or feature_names is not None:
-        rows.update(wavelengths=_bands(wavelengths), feature_names=_bands(feature_names), unit=unit)
+        rows.update(wavelengths=_bands(wavelengths), feature_names=_bands(feature_names))
+    if unit is not None:
+        rows["unit"] = unit
     if isinstance(X, (np.ndarray, pd.DataFrame)) or isinstance(X, list) and X and isinstance(X[0], (np.ndarray, pd.DataFrame)):
         rows["sources"] = sources_of(X if isinstance(X, list) else [X])
         data = view(*nio.load_rows(name=name or "dataset", matrices=matrices_of(X), rows=rows, target=target))

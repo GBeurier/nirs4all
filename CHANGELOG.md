@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+- `tuning` finds named pairs such as `("pca", PCA(2))` in branches, choices and the steps of a source.
+- `nirs4all.dataset(table, unit="cm-1")` declares the unit of the DataFrame columns, and titles such as `5000 cm-1` give their own.
 - A choice after a branch can compare a `MetaModel` with `{"merge": "mean"}`.
 - `robustness` takes a calibration on rows without names. SHAP and LIME accept seeds above 32 bits.
 - `chart` draws explanations made with `include_rows=True`. The spectral, beeswarm and waterfall figures use Core and no longer require `shap`. Signal detection uses Core and IO.

@@ -6,12 +6,14 @@ from typing import Any
 import numpy as np
 import pytest
 from sklearn.datasets import make_regression
+from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all import RunResult
+from nirs4all.operators.models import MetaModel
 
 
 def test_mixed_cv_aligns_processed_features_by_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -52,3 +54,28 @@ def test_mixed_cv_aligns_processed_features_by_identity(tmp_path: Path, monkeypa
             np.testing.assert_allclose(matrix[pos, :-1], processed[lookup], atol=1e-6)
     finally:
         run.close()
+
+
+@pytest.mark.parametrize("named", ["pairs", "steps"])
+def test_a_search_finds_the_named_steps_of_a_branch(named: str) -> None:
+    """A pair `("pca", PCA(2))` in a branch and a named `MetaModel` are searched like named steps."""
+    x, y = make_regression(n_samples=45, n_features=6, noise=2.0, random_state=3)
+    steps = {"pairs": [("pca", PCA(2)), Ridge()], "steps": [{"name": "pca", "preprocessing": PCA(2)}, Ridge()]}
+    last = {"pairs": ("last", MetaModel(Ridge())), "steps": {"name": "last", "model": Ridge()}}
+
+    def recipe(size: int | None = None, alpha: float | None = None) -> list[Any]:
+        if size is None:
+            return [KFold(3), {"branch": {"a": steps[named], "b": [Ridge(50.0)]}}, {"merge": "predictions"}, last[named]]
+        return [KFold(3), {"branch": {"a": [PCA(size), Ridge()], "b": [Ridge(50.0)]}}, {"merge": "predictions"}, Ridge(alpha)]
+
+    space = {"pca.n_components": [1, 4], "last.alpha": [0.1, 1000.0]}
+    options: dict[str, Any] = {"verbose": 0, "save_artifacts": False}
+    found = nirs4all.run(recipe(), (x, y), tuning={"sampler": "grid", "space": space}, **options)
+    scores = {
+        (size, alpha): nirs4all.run(recipe(size, alpha), (x, y), **options).cv_best_score
+        for size in space["pca.n_components"]
+        for alpha in space["last.alpha"]
+    }
+    size, alpha = min(scores, key=lambda key: scores[key])
+    assert found.tuning_best_params == {"pca.n_components": size, "last.alpha": alpha}
+    assert found.cv_best_score == pytest.approx(scores[size, alpha], rel=1e-9)
