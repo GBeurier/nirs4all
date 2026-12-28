@@ -23,6 +23,12 @@ export function explainOperations(methods) {
     }
   };
   return {
+    modelImportance: (model, x, kind, outputIndex) => plain(() => methods.modelImportance(model, x, { kind, outputIndex })),
+    aggregateProfile: (values, codes, count, rule) => plain(() => methods.aggregateProfile(values, grouping(codes, count), rule)),
+    inputAffineCoefficients: (pipeline) => plain(() => {
+      const { coefficients, intercept } = pipeline.inputAffineCoefficients();
+      return [coefficients, intercept];
+    }),
     groupWidth: (method, features) =>
       buffers([8], (out) => {
         call('default_group_width', [METHODS.indexOf(method), BigInt(features), out]);

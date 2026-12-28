@@ -186,7 +186,13 @@ const report = await robustness(model, fresh, { kind: 'spectral_offset', severit
 console.log((await robustness_rows(report)).length, 'rows');
 
 const { attributions } = await explain(model, X.slice(0, 3));
+const { values, axis } = await explain(model, X, { method: 'coefficients' });
 ```
+
+For one native regressor, `coefficients`, `selectivity_ratio` and (for PLS) `vip` give one value per
+feature or group. Use `spectral` to plot them. Affine slopes refer to measured bands. The other
+profiles use model inputs and keep the wavelength axis only if every step preserves column positions.
+With non-affine preprocessing, `coefficients` gives standardized slopes.
 
 Both `calibrate` and `robustness` also accept a function or an object with a `predict` method.
 It runs in the caller, in Node.js or on a page. Core selects the rows before each call, using the same selector as `rows`.

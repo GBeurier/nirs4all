@@ -1,15 +1,14 @@
-//! Explanation of a fitted pipeline: how much each group of columns of a row moves its
-//! prediction. The numbers come from Methods (`diagnostics.explain.*`), which asks for
-//! predictions of changed rows. The complete stored pipeline gives them, whether its
-//! operators belong to Methods or to a host, so every model is explained on the columns
-//! that the user knows. No target is read.
+//! Methods explains individual predictions by asking the stored pipeline for
+//! predictions of changed rows. A fitted profile instead reads the native states
+//! and the columns entering the model. Neither explanation reads a target.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use dag_ml_core::NumericMatrix;
 use n4m::explain::{
-    affine_form, background_rows, default_group_width, groups_by_source, linear_shap,
-    model_agnostic_shap, ShapBaseline, ShapMethod, ShapOptions, AFFINE_TOLERANCE,
+    affine_form, aggregate_profile, background_rows, default_group_width, groups_by_source,
+    linear_shap, model_agnostic_shap, Importance, ProfileAggregation, ShapBaseline, ShapMethod,
+    ShapOptions, AFFINE_TOLERANCE,
 };
 use n4m::{Context, Matrix, MatrixRef};
 use nirs4all_io_core::public_dataset as io;
@@ -42,14 +41,17 @@ enum Method {
     Lime,
     /// The change of the prediction when one group is absent.
     Occlusion,
+    Vip,
+    SelectivityRatio,
+    Coefficients,
 }
 
 impl Method {
-    /// The method of Methods that asks for predictions; none for `linear`.
+    /// Only the sampled explainers need a prediction callback for masks.
     fn sampled(self) -> Option<ShapMethod> {
         match self {
             Self::Auto | Self::Permutation => Some(ShapMethod::Permutation),
-            Self::Linear => None,
+            Self::Linear | Self::Vip | Self::SelectivityRatio | Self::Coefficients => None,
             Self::Kernel => Some(ShapMethod::Kernel),
             Self::Exact => Some(ShapMethod::Exact),
             Self::Lime => Some(ShapMethod::Lime),
@@ -154,7 +156,7 @@ struct Model<'a> {
 }
 
 /// The labels shared by all the masks of one row, also for a package of the host.
-#[derive(serde::Serialize, Deserialize)]
+#[derive(Default, serde::Serialize, Deserialize)]
 struct Mask {
     sample_id: Option<String>,
     numbered_rows: bool,
@@ -313,6 +315,26 @@ fn answers<'a, 'm>(
                 refusal(message)
             })
     }
+}
+
+/// The complete affine map, including a change of unit on the target.
+fn fitted_form(
+    context: &Context,
+    model: &mut Model,
+    x: &Matrix,
+    background: &Matrix,
+    row: Mask,
+) -> Result<Option<n4m::explain::AffineForm>, String> {
+    let mut refused = None;
+    let form = affine_form(
+        context,
+        x.as_ref(),
+        background.as_ref(),
+        AFFINE_TOLERANCE,
+        ShapOptions::default().max_batch_rows,
+        answers(model, row, &mut Range::new(), &mut refused),
+    );
+    form.map_err(|error| refused.unwrap_or_else(|| native(error)))
 }
 
 /// One group of columns, all of them side by side.
@@ -538,6 +560,15 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
         return Err("`random_state` is a whole number below 2^53".into());
     }
     let context = Context::new().map_err(native)?;
+    if matches!(
+        options.method,
+        Method::Vip | Method::SelectivityRatio | Method::Coefficients
+    ) {
+        let mut profile = importance(&context, &mut model, &options, rows, &explained)?;
+        profile["model_name"] = json!(crate::read_run::model_name(&record["model"]));
+        draw(&mut profile, figures)?;
+        return Ok(profile);
+    }
     let background = background_rows(
         &context,
         &population,
@@ -590,16 +621,14 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
     if matches!(options.method, Method::Auto | Method::Linear) && not_affine.is_none() {
         for positions in parts.clone() {
             let row = row_of(positions);
-            let mut refused = None;
-            let form = affine_form(
+            let Some(form) = fitted_form(
                 &context,
-                spectra(positions).as_ref(),
-                background_x.as_ref(),
-                AFFINE_TOLERANCE,
-                ShapOptions::default().max_batch_rows,
-                answers(&mut model, row, &mut Range::new(), &mut refused),
-            );
-            let Some(form) = form.map_err(|error| refused.unwrap_or_else(|| native(error)))? else {
+                &mut model,
+                &spectra(positions),
+                &background_x,
+                row,
+            )?
+            else {
                 affine.clear();
                 break;
             };
@@ -624,33 +653,14 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
         return Err("`linear` compares with the mean of the background; use `permutation` for the `interpolate` baseline".into());
     }
 
-    let starts = &rows.columns.starts;
-    let starts = if starts.is_empty() { &[0][..] } else { starts };
-    let groups = match (&options.group_width, &options.group_ranges) {
-        (Some(_), Some(_)) => return Err("give `group_width` or `group_ranges`, not both".into()),
-        (Some(0), None) => return Err("`group_width` starts at 1".into()),
-        (Some(width), None) => fixed(&context, *width, starts, columns)?,
-        (None, Some(given)) => ranges(given, columns)?,
-        (None, None) => {
-            let width = default_group_width(&context, method.sampled(), columns).map_err(native)?;
-            if width > 1 {
-                warnings.push(format!(
-                    "the {columns} columns are explained by groups of {width}; set `group_width` or `group_ranges` for other groups"
-                ));
-            }
-            fixed(&context, width, starts, columns)?
-        }
-    };
-    if method == Method::Exact && groups.len() > EXACT_GROUPS {
-        return Err(format!(
-            "`exact` tries every combination of at most {EXACT_GROUPS} groups, and there are {}; set a larger `group_width`, or use `permutation`",
-            groups.len()
-        ));
-    }
-    let mut codes = vec![0_i64; columns];
-    for (code, group) in groups.iter().enumerate() {
-        codes[group.start..group.end].fill(code as i64);
-    }
+    let (groups, codes) = grouping(
+        &context,
+        &options,
+        method,
+        &rows.columns,
+        columns,
+        &mut warnings,
+    )?;
     let grouped = (groups.len() < columns).then_some((codes.as_slice(), groups.len()));
 
     let shown = model.predict(rows.clone(), None)?;
@@ -722,54 +732,11 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
         }
     }
 
-    let output = match &options.output {
-        None => 0,
-        Some(Output::Index(index)) if *index < outputs => *index,
-        Some(Output::Name(name)) if shown.labels.contains(&Some(name.clone())) => shown
-            .labels
-            .iter()
-            .position(|label| label.as_ref() == Some(name))
-            .unwrap_or_default(),
-        Some(other) => {
-            let other = match other {
-                Output::Index(index) => index.to_string(),
-                Output::Name(name) => name.clone(),
-            };
-            return Err(format!(
-                "`output`: the model has no output {other}; it has {outputs}, from 0: {}",
-                json!(shown.labels)
-            ));
-        }
-    };
+    let output = select_output(&options.output, &shown.labels)?;
     if let Some(changed) = changed.get(output).filter(|_| shown.space == "target") {
         warnings.extend(unlike_rows(*changed, own_range[output]));
     }
-    let names = options
-        .feature_names
-        .as_ref()
-        .unwrap_or(&rows.columns.names)
-        .clone();
-    let names = match names.len() {
-        0 => (0..columns).map(|column| format!("x{column}")).collect(),
-        count if count == columns => names,
-        count => {
-            return Err(format!(
-                "`feature_names` has {count} names for {columns} columns"
-            ))
-        }
-    };
-    let axis = axis(&rows.columns, columns);
-    let described = groups.iter().map(|group| {
-        let (first, last) = (&names[group.start], &names[group.end - 1]);
-        let label = if group.end - group.start == 1 {
-            first.clone()
-        } else {
-            format!("{first}\u{2013}{last}")
-        };
-        json!({"label": label, "feature_start": group.start, "feature_end": group.end,
-            "axis_start": axis["values"][group.start], "axis_end": axis["values"][group.end - 1],
-            "source": group.source})
-    });
+    let (names, axis, described) = describe(&options, &rows.columns, columns, &groups)?;
     let gap = (0..explained.len() * outputs).map(|at| {
         let (row, output) = (at / outputs, at % outputs);
         let own = attributions[row * block..(row + 1) * block]
@@ -802,11 +769,7 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
     let flat = |values: &[f64]| json!(values.chunks(outputs).collect::<Vec<_>>());
     let engine = match engine {
         Some(engine) => engine,
-        None => {
-            let runtime =
-                crate::procedure_charts::procedure_chart_runtime().map_err(|e| e.to_string())?;
-            json!({"name":"nirs4all-methods", "version":runtime.version, "abi":runtime.abi})
-        }
+        None => methods_engine()?,
     };
     let complete = external.is_none()
         && method == Method::Kernel
@@ -866,7 +829,7 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
         "output_labels": shown.labels,
         "axis": axis,
         "feature_names": names,
-        "groups": described.collect::<Vec<_>>(),
+        "groups": described,
         "rows": {"count": explained.len(), "sample_indices": explained, "sample_ids": sample_ids},
         "background": {"sample_indices": background},
         "attributions": nested(&attributions),
@@ -896,11 +859,7 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
             record["group_values"] =
                 json!(explained.iter().map(row).collect::<Result<Vec<_>, _>>()?);
         }
-        for (name, own) in figures {
-            let mut chart = explanation::chart(&name, &record, &own)?;
-            chart.chart.clone_from(&name);
-            record["visualizations"][name] = json!(chart);
-        }
+        draw(&mut record, figures)?;
         if !options.include_rows {
             let fields = record.as_object_mut().unwrap();
             fields.remove("input_rows");
@@ -908,6 +867,117 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
         }
     }
     Ok(record)
+}
+
+fn draw(
+    record: &mut Value,
+    figures: Vec<(String, crate::charts::ChartOptions)>,
+) -> Result<(), String> {
+    for (name, own) in figures {
+        let mut chart = explanation::chart(&name, record, &own)?;
+        chart.chart.clone_from(&name);
+        record["visualizations"][name] = json!(chart);
+    }
+    Ok(())
+}
+
+fn methods_engine() -> Result<Value, String> {
+    let runtime = crate::procedure_charts::procedure_chart_runtime().map_err(|e| e.to_string())?;
+    Ok(json!({"name":"nirs4all-methods", "version":runtime.version, "abi":runtime.abi}))
+}
+
+fn select_output(choice: &Option<Output>, labels: &[Option<String>]) -> Result<usize, String> {
+    let outputs = labels.len();
+    let Some(choice) = choice else {
+        return Ok(0);
+    };
+    let (position, name) = match choice {
+        Output::Index(index) => ((*index < outputs).then_some(*index), index.to_string()),
+        Output::Name(name) => (
+            labels.iter().position(|label| label.as_ref() == Some(name)),
+            name.clone(),
+        ),
+    };
+    position.ok_or_else(|| {
+        format!(
+            "`output`: the model has no output {name}; it has {outputs}, from 0: {}",
+            json!(labels)
+        )
+    })
+}
+
+fn grouping(
+    context: &Context,
+    options: &Options,
+    method: Method,
+    labels: &Columns,
+    columns: usize,
+    warnings: &mut Vec<String>,
+) -> Result<(Vec<Group>, Vec<i64>), String> {
+    let starts = &labels.starts;
+    let starts = if starts.is_empty() { &[0][..] } else { starts };
+    let groups = match (&options.group_width, &options.group_ranges) {
+        (Some(_), Some(_)) => return Err("give `group_width` or `group_ranges`, not both".into()),
+        (Some(0), None) => return Err("`group_width` starts at 1".into()),
+        (Some(width), None) => fixed(context, *width, starts, columns)?,
+        (None, Some(given)) => ranges(given, columns)?,
+        (None, None) => {
+            let width = default_group_width(context, method.sampled(), columns).map_err(native)?;
+            if width > 1 {
+                warnings.push(format!(
+                    "the {columns} columns are explained by groups of {width}; set `group_width` or `group_ranges` for other groups"
+                ));
+            }
+            fixed(context, width, starts, columns)?
+        }
+    };
+    if method == Method::Exact && groups.len() > EXACT_GROUPS {
+        return Err(format!(
+            "`exact` tries every combination of at most {EXACT_GROUPS} groups, and there are {}; set a larger `group_width`, or use `permutation`",
+            groups.len()
+        ));
+    }
+    let mut codes = vec![0_i64; columns];
+    for (code, group) in groups.iter().enumerate() {
+        codes[group.start..group.end].fill(code as i64);
+    }
+    Ok((groups, codes))
+}
+
+fn describe(
+    options: &Options,
+    labels: &Columns,
+    columns: usize,
+    groups: &[Group],
+) -> Result<(Vec<String>, Value, Value), String> {
+    let names = options
+        .feature_names
+        .as_ref()
+        .unwrap_or(&labels.names)
+        .clone();
+    let names = match names.len() {
+        0 => (0..columns).map(|column| format!("x{column}")).collect(),
+        count if count == columns => names,
+        count => {
+            return Err(format!(
+                "`feature_names` has {count} names for {columns} columns"
+            ))
+        }
+    };
+    let axis = axis(labels, columns);
+    let described = groups.iter().map(|group| {
+        let (first, last) = (&names[group.start], &names[group.end - 1]);
+        let label = if group.end - group.start == 1 {
+            first.clone()
+        } else {
+            format!("{first}\u{2013}{last}")
+        };
+        json!({"label": label, "feature_start": group.start, "feature_end": group.end,
+            "axis_start": axis["values"][group.start], "axis_end": axis["values"][group.end - 1],
+            "source": group.source})
+    });
+    let described = described.collect();
+    Ok((names, axis, described))
 }
 
 /// Mean effects and their shares, in column order. Equal effects rank from the last column.
@@ -1123,4 +1193,222 @@ fn sampled(
         std_error: answer.std_error,
         expected: answer.expected,
     })
+}
+
+/// The state of the model and its input columns, in prediction order. A filter
+/// or an augmentation changes training rows only.
+fn importance(
+    context: &Context,
+    fitted: &mut Model,
+    options: &Options,
+    rows: NewRows,
+    explained: &[usize],
+) -> Result<Value, String> {
+    use crate::methods::{n4m_role_from_controller_id, target_state_index, N4mManifest};
+    use dag_ml_core::NodeKind;
+    use n4m::roles::{Estimator, FitInputs, RolePipeline};
+
+    let ids = crate::native_methods_replay::matrix_sample_ids(rows.sample_ids, rows.x.rows)
+        .map_err(|error| error.to_string())?;
+    let package = fitted.pipeline.package();
+    let plan = &package.effective_plan.graph_plan;
+    let nodes = &plan.graph.nodes;
+    if nodes.iter().filter(|n| n.kind == NodeKind::Model).count() != 1
+        || nodes.iter().any(|n| {
+            matches!(
+                n.kind,
+                NodeKind::FeatureJoin
+                    | NodeKind::SourceJoin
+                    | NodeKind::PredictionJoin
+                    | NodeKind::MixedJoin
+            )
+        })
+    {
+        return Err("Fitted importance needs one chain ending in one model. Choose one model of the stack, mean or branches, or use `permutation`.".into());
+    }
+    let binding = &package.output_bindings[0];
+    if binding.prediction_kind != dag_ml_core::PredictionKind::RegressionPoint {
+        return Err("A classifier has no regression importance. Use `permutation` for its class probabilities.".into());
+    }
+    let labels = binding
+        .target_names
+        .iter()
+        .cloned()
+        .map(Some)
+        .collect::<Vec<_>>();
+    let output = select_output(&options.output, &labels)?;
+    let bundle = &package.execution_bundle;
+    let manifest = N4mManifest::from_json(&n4m::roles::manifest_json().map_err(native)?)
+        .map_err(|e| e.to_string())?;
+    let mut states = Vec::new();
+    let mut params = Vec::new();
+    let mut aligned = true;
+    let mut affine = true;
+    let mut target = false;
+    let mut model = None;
+    for id in &plan.topological_order {
+        for record in bundle.refit_artifacts.iter().filter(|r| &r.node_id == id) {
+            let artifact = &record.artifact;
+            let role = n4m_role_from_controller_id(artifact.controller_id.as_str());
+            if matches!(role, Some(N4mRole::SampleFilter | N4mRole::Augmenter)) {
+                continue;
+            }
+            let descriptor = artifact.native_estimator_descriptor.as_ref().ok_or("Fitted importance needs a native Methods model and native preprocessing. Use `permutation` for a host model.")?;
+            let method = &descriptor.method_id;
+            let info = manifest
+                .methods
+                .iter()
+                .find(|m| &m.method_id == method)
+                .ok_or_else(|| format!("Methods has no method `{method}`"))?;
+            let bytes: &[u8] = &bundle.raw_artifact_payloads[&artifact.id];
+            let on_target = target_state_index(artifact).is_some();
+            let estimator = Estimator::from_n4me(context, bytes).map_err(native)?;
+            let settings = estimator.params(context).map_err(native)?;
+            if role == Some(N4mRole::Regressor) && !on_target {
+                model = Some((method, estimator, info.capabilities.contains("affine")));
+            } else {
+                affine &= info.capabilities.contains("affine_transform");
+                if on_target {
+                    target = true;
+                    continue;
+                }
+                aligned &= info.capabilities.contains("column_aligned");
+            }
+            params.push((method.as_str(), settings));
+            states.push(bytes);
+        }
+    }
+    let (method, estimator, model_affine) = model.ok_or(
+        "Fitted importance needs a native Methods regressor. Use `permutation` for this model.",
+    )?;
+    let steps = params
+        .iter()
+        .map(|(id, p)| (*id, Some(p)))
+        .collect::<Vec<_>>();
+    let mut pipeline = RolePipeline::new(context, &steps).map_err(native)?;
+    pipeline.import_states(context, &states).map_err(native)?;
+    let x = rows.x.values.chunks(rows.x.cols).collect::<Vec<_>>();
+    let selected = || Matrix {
+        data: explained.iter().flat_map(|&i| x[i]).copied().collect(),
+        rows: explained.len(),
+        cols: rows.x.cols,
+    };
+    let mut warnings = rows.warnings;
+    let kind = match options.method {
+        Method::Vip => "vip",
+        Method::SelectivityRatio => "selectivity_ratio",
+        Method::Coefficients => "coefficients",
+        _ => unreachable!(),
+    };
+    let raw = options.method == Method::Coefficients && affine;
+    let mut settings = json!({});
+    let mut values = if raw {
+        let (coef, intercept) = if target && model_affine {
+            // RolePipeline ends at the model. The replay also inverts the target steps.
+            let x = selected();
+            let form = fitted_form(context, fitted, &x, &x, Mask::default())?
+                .ok_or("The target transformation has no affine map on these rows.")?;
+            (form.coefficients, form.intercept)
+        } else {
+            pipeline
+                .input_affine_coefficients(context)
+                .map_err(|error| format!("`{method}` has no raw coefficients: {}", native(error)))?
+        };
+        if coef.rows != rows.x.cols {
+            return Err(format!(
+                "The model needs {} columns, and the data has {}.",
+                coef.rows, rows.x.cols
+            ));
+        }
+        settings["intercept"] = json!(intercept[output]);
+        coef.data
+            .into_iter()
+            .skip(output)
+            .step_by(coef.cols)
+            .collect()
+    } else {
+        let input = pipeline
+            .transform_with_inputs(context, &FitInputs::new(selected().as_ref()), None)
+            .map_err(native)?;
+        let measure = if options.method == Method::Coefficients {
+            settings["standardized"] = json!(true);
+            warnings.push("The recipe has a non-affine step. These are standardized coefficients on the columns entering the model.".into());
+            Importance::StandardizedCoefficients
+        } else if options.method == Method::Vip {
+            Importance::Vip
+        } else {
+            Importance::SelectivityRatio
+        };
+        if options.method == Method::Vip && labels.len() > 1 {
+            warnings.push(
+                "VIP describes all targets together. Changing `output` does not change it.".into(),
+            );
+        }
+        estimator
+            .importance(context, input.as_ref(), measure, output)
+            .map_err(|error| {
+                format!(
+                    "Methods cannot give `{kind}` for `{method}`: {}",
+                    native(error)
+                )
+            })?
+    };
+    let columns = values.len();
+    let measured = raw || aligned && columns == rows.x.cols;
+    let labels_x = if measured {
+        &rows.columns
+    } else {
+        &Columns::default()
+    };
+    let (groups, codes) = grouping(
+        context,
+        options,
+        options.method,
+        labels_x,
+        columns,
+        &mut warnings,
+    )?;
+    let (names, mut axis, described) = describe(options, labels_x, columns, &groups)?;
+    if !measured {
+        axis["kind"] = json!("model_feature");
+    }
+    let grouped = groups.len() < columns;
+    if grouped {
+        let grouping = (codes.as_slice(), groups.len());
+        values = aggregate_profile(context, &values, grouping, ProfileAggregation::MeanAbs)
+            .map_err(native)?;
+    }
+    let mut summary = summarize(&values, groups.len(), 1, 0);
+    summary["output_index"] = json!(output);
+    // Keep positive infinity on the wire, as for an unbounded interval.
+    let mut written = json!(values);
+    let mut infinite = 0;
+    for (i, value) in values.iter().enumerate() {
+        if value.is_infinite() {
+            infinite += 1;
+            written[i] = json!("Infinity");
+            summary["mean_abs"][i] = json!("Infinity");
+            summary["mean_signed"][i] = json!("Infinity");
+        }
+    }
+    if infinite > 0 {
+        settings["non_finite_values"] = json!(infinite);
+        settings["non_finite_meaning"] = json!("An infinite selectivity ratio means that the target component reproduced the column exactly.");
+        summary["shares"] = Value::Null;
+    }
+    let sample_ids = explained.iter().map(|&i| &ids[i]).collect::<Vec<_>>();
+    let mut record = json!({
+        "schema":"nirs4all.explanation.v1", "kind":kind, "engine":methods_engine()?,
+        "exactness":"exact", "additive":false, "scope":"global",
+        "attribution_space":if raw {"raw_input"} else {"model_input"},
+        "group_aggregation": if grouped {"mean_abs"} else {"none"},
+        "output":{"index":output,"label":labels[output],"space":"target"}, "output_labels":labels,
+        "axis":axis, "feature_names":names, "groups":described,
+        "rows":{"count":explained.len(),"sample_indices":explained,"sample_ids":sample_ids},
+        "values":written,"summary":summary,"warnings":warnings,"settings":settings
+    });
+    if options.include_rows {
+        record["input_rows"] = explained.iter().map(|&i| json!(x[i])).collect();
+    }
+    Ok(record)
 }

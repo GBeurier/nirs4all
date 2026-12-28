@@ -29,6 +29,13 @@ pub(super) fn layout(name: &str, options: &mut Value, shared: bool) {
     }
 }
 
+fn check_profile(name: &str, method: &str) -> Result<()> {
+    if name != "spectral" && matches!(method, "vip" | "selectivity_ratio" | "coefficients") {
+        return Err(format!("`{method}` gives one profile for the model. `{name}` needs values per sample. Use `spectral` or explain with `auto`."));
+    }
+    Ok(())
+}
+
 pub(crate) fn additive(method: &str) -> bool {
     !matches!(method, "lime" | "occlusion")
 }
@@ -68,6 +75,7 @@ pub fn explanation_figures(
     let settings = Value::Object(settings.collect());
     let mut figures = BTreeMap::new();
     for name in names {
+        check_profile(name, method)?;
         check(name, additive)?;
         let mut own = settings.clone();
         layout(name, &mut own, true);
@@ -166,6 +174,10 @@ pub(crate) fn chart(name: &str, record: &Value, options: &ChartOptions) -> Resul
     if groups.is_empty() || columns == 0 {
         return Err(format!("`{name}` needs the result of explain"));
     }
+    if record["scope"] == "global" {
+        check_profile(name, record["kind"].as_str().unwrap_or_default())?;
+        return profile(record);
+    }
     let waterfall = name == "waterfall";
     let bins = Bins::new(options, groups.len(), columns, waterfall);
     let input = record
@@ -256,22 +268,71 @@ pub(crate) fn chart(name: &str, record: &Value, options: &ChartOptions) -> Resul
     }
 }
 
-fn spectral(record: &Value, bins: &Bins, data: &[Vec<Option<f64>>]) -> Result<Chart> {
-    let label = match record["axis"]["kind"].as_str() {
-        Some("wavelength") => "Wavelength (nm)",
-        Some("wavenumber") => "Wavenumber (cm-1)",
-        Some("feature_index") => "Feature index",
-        _ => return Err("missing explanation axis".into()),
+fn axis_label(record: &Value) -> Result<&'static str> {
+    match record["axis"]["kind"].as_str() {
+        Some("wavelength") => Ok("Wavelength (nm)"),
+        Some("wavenumber") => Ok("Wavenumber (cm-1)"),
+        Some("feature_index") => Ok("Feature index"),
+        Some("model_feature") => Ok("Model feature"),
+        _ => Err("missing explanation axis".into()),
+    }
+}
+
+fn center(group: &Value) -> Result<f64> {
+    let position = |key: &str| group[key].as_f64().ok_or("missing group position");
+    Ok((position("axis_start")? + position("axis_end")?) / 2.)
+}
+
+/// Draw the signed profile itself. Infinite ratios leave a gap.
+fn profile(record: &Value) -> Result<Chart> {
+    let title = match record["kind"].as_str() {
+        Some("vip") => "VIP",
+        Some("selectivity_ratio") => "Selectivity ratio",
+        _ if record["settings"]["standardized"] == true => "Standardized coefficient",
+        _ => "Coefficient",
     };
+    let title = if record["group_aggregation"] == "mean_abs" {
+        format!("Mean absolute {title}")
+    } else {
+        title.into()
+    };
+    let mut points = Vec::new();
+    for (i, group) in items(&record["groups"]).iter().enumerate() {
+        points.push((center(group)?, record["values"][i].as_f64()));
+    }
+    points.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (x, y) = points.into_iter().unzip();
+    let panel = Panel {
+        title: record["model_name"].as_str().unwrap_or_default().into(),
+        x: axis(axis_label(record)?, None),
+        y: axis(&title, None),
+        color_scale: None,
+        series: vec![series(
+            Marks::Lines {
+                x,
+                y: vec![y],
+                dashed: false,
+            },
+            &title,
+            vec![],
+        )],
+    };
+    Ok(figure(String::new(), 1, vec![panel]))
+}
+
+fn spectral(record: &Value, bins: &Bins, data: &[Vec<Option<f64>>]) -> Result<Chart> {
+    let label = axis_label(record)?;
     let mut ordered = Vec::new();
     for (i, group) in items(&record["groups"]).iter().enumerate() {
-        let position = |key: &str| group[key].as_f64().ok_or("missing group position");
-        let x = (position("axis_start")? + position("axis_end")?) / 2.;
         let importance = record["summary"]["mean_abs"][i]
             .as_f64()
             .ok_or("missing mean absolute contribution")?;
         let column = data.iter().map(|row| row[i]).collect::<Option<Vec<_>>>();
-        ordered.push((x, importance, column.map(|v| mean(&v)).transpose()?));
+        ordered.push((
+            center(group)?,
+            importance,
+            column.map(|v| mean(&v)).transpose()?,
+        ));
     }
     ordered.sort_by(|a, b| a.0.total_cmp(&b.0));
     let x = ordered.iter().map(|v| v.0).collect::<Vec<_>>();

@@ -142,7 +142,7 @@ impl<'a> FitInputs<'a> {
     vector!(axis, "axis", f64, Float64Array);
 }
 
-pub struct Estimator(pub(super) JsValue, Params);
+pub struct Estimator(pub(super) JsValue);
 impl Drop for Estimator {
     fn drop(&mut self) {
         let _ = call("dispose", std::slice::from_ref(&self.0));
@@ -151,13 +151,10 @@ impl Drop for Estimator {
 impl Estimator {
     pub fn new(_: &Context, id: &str, p: Option<&Params>) -> Transport<Self> {
         let params = p.cloned().unwrap_or_default();
-        Ok(Self(call("create", &[id.into(), params.text()])?, params))
+        Ok(Self(call("create", &[id.into(), params.text()])?))
     }
     pub fn from_n4me(_: &Context, payload: &[u8]) -> Transport<Self> {
-        Ok(Self(
-            call("import", &[Uint8Array::from(payload).into()])?,
-            Params::default(),
-        ))
+        Ok(Self(call("import", &[Uint8Array::from(payload).into()])?))
     }
     pub fn to_n4me(&self, _: &Context, allow: bool) -> Transport<Vec<u8>> {
         Ok(Uint8Array::new(&call("export", &[self.0.clone(), allow.into()])?).to_vec())
@@ -171,7 +168,18 @@ impl Estimator {
             .ok_or("missing method id".into())
     }
     pub fn params(&self, _: &Context) -> Transport<Params> {
-        Ok(self.1.clone())
+        let params = decode(call("fittedParams", std::slice::from_ref(&self.0))?)?;
+        Ok(Params(params, self.method_id()?))
+    }
+    pub fn importance(
+        &self,
+        _: &Context,
+        x: MatrixRef,
+        kind: super::explain::Importance,
+        output: usize,
+    ) -> Transport<Vec<f64>> {
+        let args = [self.0.clone(), x.into(), kind.name().into(), output.into()];
+        Ok(js_sys::Float64Array::new(&call("modelImportance", &args)?).to_vec())
     }
     pub fn check(&self, id: &str, params: &[(String, ParamValue)]) -> Transport<()> {
         call(
@@ -332,6 +340,14 @@ impl RolePipeline {
     }
     pub fn classes(&self) -> Transport<Vec<i64>> {
         decode(call("classes", std::slice::from_ref(&self.model))?)
+    }
+    pub fn input_affine_coefficients(&self, _: &Context) -> Transport<(Matrix, Vec<f64>)> {
+        let form: Array =
+            call("inputAffineCoefficients", std::slice::from_ref(&self.model))?.unchecked_into();
+        Ok((
+            matrix(form.get(0))?,
+            Float64Array::new(&form.get(1)).to_vec(),
+        ))
     }
     pub fn transform_with_inputs(
         &self,

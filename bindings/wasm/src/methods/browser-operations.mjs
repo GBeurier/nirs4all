@@ -244,6 +244,7 @@ export function bindOperations(methods, native, options, inspectState) {
     indices: (model) => JSON.stringify(model.selectedIndices()),
     outputColumns: (id, params, columns) => JSON.stringify(create(id, params).outputColumns(columns)),
     id: (model) => model.methodId,
+    fittedParams: (model) => exactJson(model.params),
     import: (bytes) => {
       const model = methods.NativeEstimator.fromN4me(bytes);
       payloads.set(model, bytes);

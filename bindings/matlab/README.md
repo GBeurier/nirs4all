@@ -142,7 +142,14 @@ rows = nirs4all.robustness_rows(report);
 
 explained = nirs4all.explain(result, X(1:3, :));
 size(explained.attributions)
+profile = nirs4all.explain(result, X, 'method', 'coefficients');
+disp(profile.values)
 ```
+
+For one native regressor, `coefficients`, `selectivity_ratio` and (for PLS) `vip` give one value per
+feature or group. Use `spectral` to plot them. Affine slopes refer to measured bands. The other
+profiles use model inputs and keep the wavelength axis only if every step preserves column positions.
+With non-affine preprocessing, `coefficients` gives standardized slopes.
 
 ## Other functions
 

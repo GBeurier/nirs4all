@@ -339,7 +339,8 @@ class NativePipeline:
         The numbers come from Methods and the predictions of the complete pipeline,
         and the answer is a ``nirs4all.explanation.v1`` record. The rows are given as for
         `predict`. The options are ``method`` (``auto``, ``linear``, ``permutation``,
-        ``kernel``, ``exact``, ``lime`` or ``occlusion``), ``baseline`` (``background``, ``mean`` or
+        ``kernel``, ``exact``, ``lime``, ``occlusion`` or a fitted profile
+        ``vip``, ``selectivity_ratio`` or ``coefficients``), ``baseline`` (``background``, ``mean`` or
         ``interpolate``),
         ``n_background``, ``background_indices``, ``sample_indices``, ``group_width`` or
         ``group_ranges``, ``n_permutations``, ``n_coalitions``, ``lime_kernel_width``,

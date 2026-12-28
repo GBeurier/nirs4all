@@ -1,15 +1,17 @@
 function explained = explain(model, data, varargin)
 %EXPLAIN How much each column moves the predictions.
-%   The columns are those of DATA, the rows to explain as in nirs4all.predict: the explanation goes through
-%   every step of the recipe. Nothing is fitted, and no target is read.
+%   Row explanations follow the whole recipe back to the columns of DATA. Nothing is fitted, and no target is read.
 %   The method is 'auto', 'linear' (affine steps), 'permutation', 'kernel', 'exact', 'lime' or 'occlusion'.
+%   For one native regressor use 'vip' (all targets), 'selectivity_ratio' or 'coefficients'.
+%   These give a profile in values and support only the spectral chart. Groups use mean absolute values.
+%   Affine slopes use measured bands. Other profiles use model inputs. Infinite ratios are described in settings.
 %   Options include n_background (background rows), background_indices and sample_indices (from 0),
 %   feature_names, group_width, group_ranges, baseline, random_state, output, engine, n_permutations,
 %   n_coalitions, lime_kernel_width, lime_ridge, include_rows and sample_ids.
 %   visualizations names the charts to return in EXPLAINED.visualizations: spectral, beeswarm or waterfall.
 %   bin_size, bin_stride, bin_aggregation and max_display take a value or a struct by chart.
 %   A waterfall uses disjoint sums and ignores a shared stride or aggregation.
-%   EXPLAINED has attributions, base_values, and the method and the rows that Core used.
+%   Row explanations have attributions, expected_value, and the method and the rows that Core used.
 model = nirs4all.internal.asModel(model);
 if ~any(strcmp(model.kind, {'run', 'runs'})), error('nirs4all:Argument', 'Only the model of a run has an explanation'); end
 o = nirs4all.internal.options(struct('method', 'auto', 'n_background', 100, 'background_indices', [], 'sample_indices', [], ...

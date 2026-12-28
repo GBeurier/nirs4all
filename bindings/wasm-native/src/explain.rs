@@ -267,3 +267,42 @@ pub fn affine_form(
         reference,
     }))
 }
+
+/// What `Estimator::importance` measures.
+#[derive(Clone, Copy)]
+pub enum Importance {
+    Vip,
+    SelectivityRatio,
+    StandardizedCoefficients,
+}
+impl Importance {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Vip => "vip",
+            Self::SelectivityRatio => "selectivity_ratio",
+            Self::StandardizedCoefficients => "standardized_coefficients",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum ProfileAggregation {
+    MeanAbs,
+}
+
+pub fn aggregate_profile(
+    _: &Context,
+    values: &[f64],
+    grouping: (&[i64], usize),
+    rule: ProfileAggregation,
+) -> Transport<Vec<f64>> {
+    let [codes, count] = grouped(Some(grouping));
+    let ProfileAggregation::MeanAbs = rule;
+    let args = [
+        Float64Array::from(values).into(),
+        codes,
+        count,
+        "mean_abs".into(),
+    ];
+    Ok(Float64Array::new(&call("aggregateProfile", &args)?).to_vec())
+}

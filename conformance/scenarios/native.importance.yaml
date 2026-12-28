@@ -1,0 +1,24 @@
+schema: nirs4all.test-scenario.v0
+id: native.importance
+title: A one-component PLS model on two orthogonal bands
+families: [T05]
+origin:
+  kind: definition
+  ref: "X'X = 4 I and y = 2a - b. The unit PLS weight w is (2,-1)/sqrt(5). VIP = sqrt(2)|w| and SR = w²/(1-w²)."
+route: importance
+operations: [fit, explain]
+recipe:
+  x: [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 0], [0, 1], [-1, 0], [0, -1]]
+  y: [2, -1, -2, 1, 2, -1, -2, 1]
+  sample_ids: [a, b, c, d, e, f, g, h]
+  pipeline:
+    - {split: kfold, n_splits: 2}
+    - model: {class: "n4m:models.pls.pls_regression", params: {n_components: 1, scale_x: false, scale_y: false}}
+  methods: [vip, selectivity_ratio, coefficients]
+expect:
+  outcome: run
+  cross_host: {numeric_atol: 1.0e-9}
+  profiles:
+    vip: [1.2649110640673518, 0.6324555320336759]
+    selectivity_ratio: [4, 0.25]
+    coefficients: [2, -1]

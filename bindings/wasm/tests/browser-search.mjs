@@ -23,9 +23,13 @@ export async function tuned(n4a) {
 /** One explanation with each method of Methods, on a pipeline that is affine and on one that is not. */
 export async function explained(n4a) {
   const straight = await n4a.run([split, ridge], { X, y }, { random_state: 3, save_artifacts: false });
+  const pls = await n4a.run([split, { model: { class: 'n4m:models.pls.pls_regression', params: { n_components: 1 } } }], { X, y }, { random_state: 3, save_artifacts: false });
   const curved = await n4a.run([n4a.operator('n4m:preprocessing.scatter.snv'), split, ridge], { X, y }, { random_state: 3, save_artifacts: false });
   const options = { sample_indices: [0, 5, 7], n_background: 9, random_state: 11, group_width: 2 }, found = {};
   for (const method of ['auto', 'permutation', 'kernel', 'exact', 'lime', 'occlusion']) found[method] = await n4a.explain(curved, X, { ...options, method });
+  for (const method of ['vip', 'selectivity_ratio']) found[method] = await n4a.explain(pls, X, { ...options, method });
+  found.standardized = await n4a.explain(curved, X, { ...options, method: 'coefficients' });
+  found.coefficients = await n4a.explain(straight, X, { method: 'coefficients', visualizations: ['spectral'] });
   found.interpolate = await n4a.explain(curved, X, { ...options, baseline: 'interpolate' });
   found.linear = await n4a.explain(await n4a.export(straight), X, { ...options, group_width: undefined });
   return found;

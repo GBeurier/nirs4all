@@ -162,6 +162,13 @@ async function observe(plan, recipe, work) {
   const asks = (name) => plan.operations.includes(name), { route } = plan;
   if (route === 'archive') return savedFile(plan, work);
   if (route === 'host' || route === 'fold-cv') return userRun(plan, recipe, work);
+  if (route === 'importance') {
+    const { x, y, sample_ids, pipeline, methods } = plan.recipe, fit = {};
+    const data = await n4a.dataset(x, y, { sample_ids });
+    const model = await n4a.run(pipeline, data, { save_artifacts: false, save_charts: false });
+    for (const method of methods) fit[method] = (await n4a.explain(model, data, { method })).values;
+    return { fit };
+  }
   if (route === 'workspace-rows') {
     const { x, targets, pipeline, query, refit } = plan.recipe, fit = {};
     const train = await Promise.all(Object.entries(targets).map(([name, y]) => n4a.dataset(x, y, { name, sample_ids: plan.recipe.sample_ids })));

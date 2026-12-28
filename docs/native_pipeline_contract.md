@@ -1169,14 +1169,14 @@ In JavaScript it is `await explain(model, X, { group_width: 10 })`, in Octave
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `method` | `auto` | `linear` for a pipeline whose steps are all affine, else `permutation`. `kernel` and `exact` (16 groups at most) also give SHAP values. `lime` gives the coefficients of a local ridge model on random masks of the groups, and `occlusion` the change of the prediction when one group is hidden |
+| `method` | `auto` | `linear` for a pipeline whose steps are all affine, else `permutation`. `kernel` and `exact` (16 groups at most) also give SHAP values. `lime` gives the coefficients of a local ridge model on random masks of the groups, and `occlusion` the change of the prediction when one group is hidden. For `vip`, `selectivity_ratio` and `coefficients`, see [Importance of a fitted regressor](#importance-of-a-fitted-regressor) |
 | `baseline` | `background` | What replaces the hidden columns: the background rows, their `mean`, or a line between the visible neighbours (`interpolate`) |
 | `n_background`, `background_indices` | 100 | The number of background rows, drawn with `seed` among all rows or among the ones that you name |
 | `sample_indices` | all | The rows to explain |
 | `group_width`, `group_ranges` | see below | The columns that move together |
 | `n_permutations`, `n_coalitions`, `seed` | 10, automatic, 91 | The draws of `permutation` (`n_permutations`), `kernel` and `lime` (`n_coalitions`). Another method refuses them |
 | `lime_kernel_width`, `lime_ridge` | automatic, 1 | The width of the kernel that weighs the masks of `lime` (0: `0.75 * sqrt(groups)`), and the penalty on its coefficients |
-| `output` | the first | The target or the class that the summary is about, by its index or its name. The values are given for all of them |
+| `output` | the first | The target or the class that the summary is about, by its index or its name. Row explanations give values for all of them |
 
 - The answer has the schema `nirs4all.explanation.v1`. The SHAP values of a row and its base
   value add up to its prediction. Those of `lime` and `occlusion` do not (`additive` is false),
@@ -1187,6 +1187,31 @@ In JavaScript it is `await explain(model, X, { group_width: 10 })`, in Octave
 - A classifier is explained by the probability of a class. A target is explained in its unit.
 - Explaining rows does not need their targets. The background comes from the given rows, so
   give enough of them, or rows like those of the training.
+
+### Importance of a fitted regressor
+
+Use `method="vip"`, `"selectivity_ratio"` or `"coefficients"` for a single native regression
+chain. For example, `await explain(model, data, { method: 'vip' })` works on Node and on a page.
+In R use `nirs4all_explain(model, data, method = "vip")` and in Octave use
+`nirs4all.explain(model, data, 'method', 'vip')`. Give representative rows, usually the training
+spectra. `sample_indices` selects the rows for the statistics. No target or background is needed.
+
+| Method | Meaning of one value |
+| --- | --- |
+| `vip` | Variable importance in projection for a latent model such as PLS. Methods combines all targets even when `output` selects one. |
+| `selectivity_ratio` | Ratio of explained to residual variation on the component for `output`, for example with PLS or Ridge. A perfectly reconstructed nonzero column gives positive infinity. |
+| `coefficients` | Signed slope on each measured band for an affine chain, with the intercept in `settings.intercept`. For non-affine preprocessing, Methods gives standardized coefficients on model inputs using at least two rows. See `settings.standardized`. |
+
+The record has `scope: "global"` and one entry of `values` per group. `group_width` and
+`group_ranges` take the mean absolute value within each group. Without grouping, coefficients
+keep their signs. `attribution_space` is `raw_input` for the measured slopes and `model_input`
+otherwise. Model inputs keep measured names, bands and unit only if every step preserves
+the column positions. After a projection the axis counts model features. `feature_names`
+can name the columns of the profile. The `spectral` chart draws the profile directly, with
+gaps at infinite ratios. JSON describes these entries in `settings.non_finite_meaning`.
+
+A fitted profile has no per-sample attributions or base value. Use `auto` for a waterfall,
+beeswarm, classifier, host model, stack, mean or a regressor without the requested structure.
 
 ## Data rules and export
 
