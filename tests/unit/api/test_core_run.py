@@ -579,7 +579,8 @@ def test_complex_numbers_are_refused_and_not_cut_to_their_real_part():
             call()
 
 
-def test_a_search_can_open_two_recipes_before_the_first_fit(tmp_path):
+@pytest.mark.parametrize("asked", ["", "nirs4all_core.n4m_role_capabilities()", "nirs4all_core.load_pipeline_definition(sys.argv[1])"])
+def test_a_search_can_open_two_recipes_before_the_first_fit(tmp_path, asked):
     """Looking up a Methods class before the run used to load a different copy of the library."""
     import subprocess
     import sys
@@ -587,13 +588,15 @@ def test_a_search_can_open_two_recipes_before_the_first_fit(tmp_path):
     recipe = {"pipeline": [{"model": {"class": "n4m:models.regularized.ridge"}}]}
     file = tmp_path / "ridge.json"
     file.write_text(json.dumps(recipe))
-    script = """
+    script = f"""
 import sys
 import numpy as np
 import nirs4all
+import nirs4all_core
+{asked}
 
 x = np.arange(60, dtype=float).reshape(20, 3)
-search = {"n_trials": 2, "seed": 3, "space": {"model.alpha": [0.125, 8.0]}}
+search = {{"n_trials": 2, "seed": 3, "space": {{"model.alpha": [0.125, 8.0]}}}}
 result = nirs4all.run(sys.argv[1:], (x, np.sin(x[:, 0])), save_artifacts=False, tuning=search)
 assert [len(one["trials"]) for one in result.searches] == [2, 2]
 """
