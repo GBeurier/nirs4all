@@ -71,15 +71,32 @@ class SpectroDataset:
     """
 
     def __init__(self, name: str = "Unknown_dataset"):
+        self._view = nio.DatasetView()
         self.name = name
         self.source_ids: list[str] = []
-        self.target_names: list[str] = []
-        self._view = nio.DatasetView()
         self._x: list[np.ndarray] = []
         self._raw: np.ndarray | None = None
         self._y: np.ndarray | None = None
         self._metadata = pd.DataFrame()
         self.operands: Mapping[str, Any] | None = None
+
+    @property
+    def name(self) -> str:
+        """The name of the dataset in the run."""
+        return self._summary["name"]
+
+    @name.setter
+    def name(self, value: str) -> None:
+        self._change("declare", name=value)
+
+    @property
+    def target_names(self) -> list[str]:
+        """The names given to the targets, in column order."""
+        return self._summary["target_names"]
+
+    @target_names.setter
+    def target_names(self, names: list[str]) -> None:
+        self._change("declare", target_names=names)
 
     @cached_property
     def _summary(self) -> dict[str, Any]:
@@ -318,7 +335,9 @@ class SpectroDataset:
         table = nio.target_cells(values)
         if not table.size:
             return
-        self._change("add_targets", columns=nio.target_columns(table))
+        answer = self._change("add_targets", columns=nio.target_columns(table), target_names=_target_names(values))
+        if answer["order"] is not None:
+            table = table[:, answer["order"]]
         known = self._raw
         if known is not None:
             table = np.concatenate([known.astype(object), table.astype(object)] if object in (known.dtype, table.dtype) else [known, table])
@@ -575,13 +594,11 @@ class SpectroDataset:
         """What the user declared about the rows, as `nirs4all_io.dataset_item` reads it, and the matrix of each source. The targets are those of `y`, which a subclass can redefine."""
         self.check_row_counts()
         rows = self._view.declared()
-        rows["name"] = self.name
         for index, source in enumerate(rows["sources"]):
             source["name"] = self.source_name(index)
         if self._raw is not None:
             rows["targets"] = nio.target_columns(self.y({"y": "raw"}, include_augmented=False))
             rows["target_dtype"] = self._raw.dtype.name
-            rows["target_names"] = self.target_names if len(self.target_names) == self._raw.shape[1] else []
         return rows, self._x
 
     # Rows that go together
@@ -634,6 +651,12 @@ def _column(cells: pd.Series, values: list[Any]) -> pd.Series:
     return pd.Series(values, index=cells.index, dtype=float if any(isinstance(cell, float) for cell in values) else object)
 
 
+def _target_names(values: Any) -> list[str] | None:
+    if isinstance(values, pd.DataFrame) and not values.columns.equals(pd.RangeIndex(values.shape[1])):
+        return list(map(str, values.columns))
+    return None
+
+
 def dataset(
     X: Any, y: Any = None, *, sample_ids: Any = None, metadata: Any = None, groups: Any = None,
     repetition: str | None = None, partition: Any = None, wavelengths: Any = None, unit: str = "nm",
@@ -649,7 +672,7 @@ def dataset(
         "groups": groups.tolist() if isinstance(groups, np.ndarray) else groups,
         "partitions": [partition] if isinstance(partition, str) else partition,
         "repetition": repetition, "task_type": task_type, "folds": folds, "aggregate": aggregate,
-        "independent_unit_ids": independent_unit_ids, "target_names": target_names,
+        "independent_unit_ids": independent_unit_ids, "target_names": _target_names(y) if target_names is None else target_names,
     }
     rows = {key: value for key, value in rows.items() if value is not None}
     if y is not None:

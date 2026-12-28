@@ -851,6 +851,13 @@ Three changes can select other parameters. Tune again in each case.
 - **After an `n4m` step** such as SNV, the search now uses the transformed spectra, not the raw ones. With SNV and five
   values of `alpha` for `Ridge` on the data above, the error went from 8.78 to 4.26.
 
+### Repeated scans in a dataset of arrays
+
+With six leaves scanned twice in the same order, `KFold(2)` and one nearest neighbour can give an RMSECV of 0.
+Each validation scan has a twin in training. In 1.11, give `nirs4all.dataset` the column of independent samples
+with `metadata={"leaf": leaf}, independent_unit_ids="leaf"`. For `leaf = np.arange(12) % 6`,
+`X = np.c_[leaf, leaf**2] + .25` and `y = leaf + .25`, the scans of each leaf stay together and RMSECV is 2.16.
+
 ### Less common cases
 
 Each number is the RMSE of an example, unless the row says something else. If a row describes your work, train again.
@@ -859,6 +866,10 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | --- | --- | --- | --- |
 | Targets read as text, for example with a cell `<LOD` | 11.8 | 32.2 | The model learned the rank of the text. The cell is now a missing target, with a warning |
 | A test file with the same bands in another order | 4.33 | 1.14 | Bands were matched by position, not by name |
+| `dataset.x_rows([2])` with metadata `sample_id` from 11 down to 0 and first band from 0.25 to 11.25 | 2.25 | 9.25 | Sample 2 is the tenth row. Declared folds use the same ids |
+| `dataset.x({"y": "A"})` with six A and six B in metadata | 12 rows | 6 rows | The option for raw targets belongs to `dataset.y()` |
+| `add_targets` with columns `b, a` and values 100.25, 0.25 after a table with columns `a, b` | 100.25 for a | 0.25 for a | Named targets follow the first table, including in separate test and search data |
+| `dataset.y({})` with 13 targets for 12 rows | 12 values | the call stops | The extra value was lost |
 | `dataset.x({"site": "A"})`, a selector on a metadata column | all the rows | the rows of site A | The selector was ignored |
 | `dataset.x({"sample": [id of a copy]})` after `augment_samples` | the spectrum of the origin | the spectrum of the copy | The copy was read as its origin |
 | An empty text among classes | a class | a missing target | |

@@ -99,7 +99,8 @@ def run_on_core(
     extra = {"test_data": record_of(test)} if test is not None else {}
     records = [{**item, **extra, "charts": charts} for data in datasets for item in items_of(data)]
     if search is not None:
-        records = [{**record, **search.rows_beside(record)} for record in records]
+        held = search.rows_beside()
+        records = [{**record, **held} for record in records]
     try:
         runs = run_pipelines(records, pipelines, options=beside, host=PythonHost(), methods_library_path=methods_library(), workspace=workspace, results_path=results_path, trials=None if search is None else search.follow, **computing)
     except ValueError as error:

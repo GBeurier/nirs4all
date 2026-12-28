@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+- Datasets keep independent units, renamed datasets and named target columns in runs. A search selects rows from the complete dataset record.
 - Full retraining keeps folds, repetitions and scores by sample. Use `random_state` for draws. Datasets accept operands and named metadata columns. Pass `layout` and `columns` by keyword in `x` and `metadata`.
 - A search runs each recipe on each dataset. Prediction refuses a row from another run and a request that would silently skip a dataset.
 - Import charts, workspace functions and dataset construction from `nirs4all`. See the migration table for the renamed arguments and dataset methods.
