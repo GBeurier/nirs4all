@@ -468,7 +468,7 @@ export function refit_methods_nested_stack({ methods, request, selection, resolv
       sameIds(rows.sample_ids, sample_ids, "Base calibration");
       const model = methods.RolePipeline.fromSteps(recipe({ params: { ...node.params, ...picked.params } }, node.operator));
       models.set(id, model);
-      model.fit(matrix(rows.matrix, sample_ids, "Base calibration"), y, rows.feature_names);
+      model.fit(matrix(rows.matrix, sample_ids, "Base calibration"), y, { featureNames: rows.feature_names });
       featureAxes.set(id, rows.feature_names ? [...rows.feature_names] : null);
     }
     meta = methods.RolePipeline.fromSteps(meta_steps);
