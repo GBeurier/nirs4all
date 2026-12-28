@@ -1472,9 +1472,14 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
         return;
     }
     if scenario["route"] == "dataset-records" {
-        for name in scenario["recipe"]["cases"].as_object().unwrap().keys() {
+        for (name, case) in scenario["recipe"]["cases"].as_object().unwrap() {
             let record = &observation["fit"][name];
-            push(checks, &format!("dataset.{name}"), record["schema"] == "nirs4all.dataset.v1", record["schema"].to_string());
+            if let Some(reason) = case.get("refusal") {
+                push(checks, &format!("dataset.{name}.refusal"), record["refusal"] == *reason, record["refusal"].to_string());
+            } else {
+                let schema = format!("nirs4all.dataset.v{}", case["version"].as_u64().unwrap_or(1));
+                push(checks, &format!("dataset.{name}"), record["schema"] == schema, record["schema"].to_string());
+            }
         }
         return;
     }

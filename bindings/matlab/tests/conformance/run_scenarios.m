@@ -186,7 +186,29 @@ if strcmp(plan.route, 'dataset-records')
     for key = fieldnames(plan.recipe.cases).'
         entry = plan.recipe.cases.(key{1}); args = {};
         if isfield(entry, 'options'), args = [fieldnames(entry.options) struct2cell(entry.options)].'; end
-        table = nirs4all.dataset(plan.recipe.x, plan.recipe.y, args{:});
+        X = plan.recipe.x; y = plan.recipe.y;
+        if isfield(entry, 'targets'), y = entry.targets; end
+        if isfield(entry, 'integer64')
+            ids = entry.options.sample_ids;
+            numbers = zeros(1, numel(ids), 'int64');
+            for i = 1:numel(ids)
+                for digit = ids{i}, numbers(i) = 10 * numbers(i) + int64(digit - '0'); end
+            end
+            args{2} = numbers;
+        end
+        if isfield(entry, 'columns')
+            if exist('array2table', 'file')
+                X = array2table(X, 'VariableNames', arrayfun(@num2str, entry.columns, 'UniformOutput', false));
+            else
+                args = {'wavelengths', entry.columns};
+            end
+        end
+        try
+            table = nirs4all.dataset(X, y, args{:});
+        catch err
+            records = [records {key{1}, object('refusal', jsonencode(err.message))}];
+            continue
+        end
         if isfield(entry, 'metadata'), table = nirs4all.add_metadata(table, entry.metadata); end
         if isfield(entry, 'declare'), table = nirs4all.declare(table, entry.declare); end
         if isfield(entry, 'append')

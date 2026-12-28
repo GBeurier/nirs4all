@@ -2,6 +2,7 @@
 
 ## [0.11.0] - Unreleased
 
+- JavaScript and Octave preserve mixed target columns and logical values. Named matrices accept bands for each source. JavaScript matrix blocks can supply `columns`.
 - JavaScript rejects target rows of different lengths. JavaScript and Octave keep the column names of added targets.
 - Calibration and robustness use dataset selectors. Use `random_state` for draws. Full retraining keeps folds, repetitions and scores by sample. Core returns the same results and explanation options to all four SDKs.
 

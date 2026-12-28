@@ -2,8 +2,14 @@ function data = datasetEdit(data, name, options, X, bands)
 %DATASETEDIT Edit the declarations, keeping the matrices in Octave.
 matrices = nirs4all.internal.datasetMatrices(data);
 if nargin >= 4
-    if nargin < 5, bands = struct('wavelengths', [], 'unit', 'nm', 'feature_names', {{}}); end
-    [options.sources, more] = nirs4all.internal.datasetSources(X, bands);
+    [options.sources, more] = nirs4all.internal.datasetSources(X);
+    if nargin >= 5
+        if ~isempty(bands.wavelengths)
+            options.wavelengths = bands.wavelengths; options.unit = bands.unit;
+            if isnumeric(options.wavelengths), options.wavelengths = num2cell(options.wavelengths); end
+        end
+        if ~isempty(bands.feature_names), options.feature_names = bands.feature_names; end
+    end
     options.shapes = cellfun(@size, more, 'UniformOutput', false);
 end
 request = struct('view', data.view, 'options', options);
