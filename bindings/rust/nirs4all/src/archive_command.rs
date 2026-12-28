@@ -11,12 +11,10 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use crate::archive_view::native_package_view as archive_v2_view;
 use crate::n4a::{parse_n4a_manifest, N4aMemoryBudget, OwnedN4a};
 use crate::n4a_file::{
     open_n4a_file, write_n4a_stage, N4aFile, N4aStreamBase, N4aStreamInput, N4aStreamRequest,
 };
-use crate::n4a_native_package::{open_native_package, LoadedNativePackage};
 use crate::n4a_owner_native::{
     parse_native_recipe_json, predict_n4a_model, produce_n4a_native_with_view,
     produce_unscored_n4a_native, retrain_n4a_native, NativeActionRequest, NativeInput,
@@ -57,19 +55,9 @@ fn options(
         return named_values(command, allowed, args);
     }
     let allowed: &[&str] = match command.as_str() {
-        "dataset-normalize"
-        | "dataset-u07-sources"
-        | "dataset-content"
-        | "multimodal-predictor-check"
-        | "dataset-compatible-schemas" => &["input", "output"],
-        "multimodal-replay-inputs" => &[
-            "archive",
-            "input",
-            "output",
-            "workdir",
-            "entrypoint",
-            "memory-budget-bytes",
-        ],
+        "dataset-normalize" | "dataset-content" | "dataset-compatible-schemas" => {
+            &["input", "output"]
+        }
         "runtime-resolve-r" => &["input", "output", "bundle"],
         "runtime-prepare-r" => &[
             "input",
@@ -561,55 +549,6 @@ fn read_json_transport(path: &Path) -> Result<String> {
     Ok(std::fs::read_to_string(path)?)
 }
 
-fn selected_native_entry(values: &BTreeMap<String, OsString>) -> Result<Option<&str>> {
-    values
-        .get("entrypoint")
-        .map(|value| {
-            value
-                .to_str()
-                .ok_or_else(|| "entrypoint must be UTF-8".into())
-        })
-        .transpose()
-}
-
-fn selected_native_archive(
-    path: &Path,
-    values: &BTreeMap<String, OsString>,
-) -> Result<LoadedNativePackage> {
-    let archive =
-        open_native_package(path, selected_native_entry(values)?, memory_budget(values)?)?;
-    archive.predictor_package()?;
-    Ok(archive)
-}
-
-// Host decoders can collapse singleton dimensions. Validate the original
-// N4MF wire shape before decoding in the host or invoking a state codec.
-fn check_multimodal_predictor(input: &str) -> Result<()> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Envelope {
-        schema: String,
-        schema_version: u32,
-        #[serde(rename = "recipe")]
-        _recipe: serde::de::IgnoredAny,
-        #[serde(rename = "source_schemas")]
-        _source_schemas: serde::de::IgnoredAny,
-        target_names: [String; 1],
-        state: Vec<u8>,
-    }
-    let record: Envelope = serde_json::from_str(input)
-        .map_err(|error| format!("Invalid multimodal predictor envelope: {error}"))?;
-    if record.schema != "nirs4all.multimodal-predictor.v1"
-        || record.schema_version != 1
-        || record.target_names[0].trim().is_empty()
-        || record.state.is_empty()
-        || record.state.len() > 67_108_864
-    {
-        return Err("Invalid multimodal predictor envelope".into());
-    }
-    Ok(())
-}
-
 fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     #[cfg(not(target_arch = "wasm32"))]
     if project::options(command).is_some() {
@@ -622,10 +561,6 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     #[cfg(not(target_arch = "wasm32"))]
     if models::options(command).is_some() {
         return models::execute(command, values);
-    }
-    if command == "multimodal-predictor-check" {
-        check_multimodal_predictor(&read_json_transport(Path::new(required(values, "input")?))?)?;
-        return emit_json(values, &json!({"valid":true}));
     }
     if command == "runtime-restore" {
         #[cfg(not(unix))]
@@ -849,9 +784,6 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             &input["saved"],
         )?;
         return emit_json(values, &saved);
-    }
-    if command == "multimodal-replay-inputs" {
-        return multimodal_replay_inputs(values);
     }
     if command == "transfer-choice" {
         let request: Value =
@@ -1158,15 +1090,11 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         }
         return emit_json(values, &result);
     }
-    if matches!(command, "dataset-normalize" | "dataset-u07-sources") {
+    if command == "dataset-normalize" {
         let input = read_json_transport(Path::new(required(values, "input")?))?;
         let raw: Value = serde_json::from_str(&input)?;
-        let normalized = if command == "dataset-normalize" {
-            nirs4all_io_crate::core::public_dataset::normalize_dataset(&raw)
-        } else {
-            nirs4all_io_crate::core::public_dataset::u07_sources(&raw)
-        }
-        .map_err(|error| format!("IO dataset validation refused: {error}"))?;
+        let normalized = nirs4all_io_crate::core::public_dataset::normalize_dataset(&raw)
+            .map_err(|error| format!("IO dataset validation refused: {error}"))?;
         let output = serde_json::to_vec_pretty(&normalized)?;
         if let Some(path) = values.get("output") {
             write_new(Path::new(path), &output)?;
@@ -1307,51 +1235,6 @@ fn emit_bytes(values: &BTreeMap<String, OsString>, output: &[u8]) -> Result<()> 
         stdout.write_all(output)?;
         Ok(stdout.flush()?)
     }
-}
-
-fn multimodal_replay_inputs(values: &BTreeMap<String, OsString>) -> Result<()> {
-    let archive = selected_native_archive(Path::new(required(values, "archive")?), values)?;
-    let package = archive.predictor_package()?.clone();
-    let input: Value =
-        serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
-    let mut current = nirs4all_io_crate::core::public_dataset::multimodal_runtime_input(&input)
-        .map_err(|error| format!("IO raw cohort validation refused: {error}"))?;
-    let package_value = serde_json::to_value(&package)?;
-    let saved = package_value
-        .pointer("/effective_plan/graph_plan/graph/nodes/0/operator/source_schemas")
-        .ok_or("multimodal archive has no fitted source schemas")?;
-    // IO owns logical schema compatibility. Preserve the exact fitted native
-    // descriptors after validation, including archives made by older hosts.
-    current["source_schemas"] = nirs4all_io_crate::core::public_dataset::compatible_source_schemas(
-        &current["source_schemas"],
-        saved,
-    )
-    .map_err(|error| format!("IO source schema compatibility refused: {error}"))?;
-    let mut prepared =
-        crate::methods_contracts::multimodal_replay_inputs::prepare_multimodal_replay(
-            &package, &current,
-        )?;
-    let view = serde_json::to_value(archive_v2_view(&archive)?)?;
-    prepared["archive_sha256"] = view["archive_sha256"].clone();
-    if let Some(path) = values.get("workdir") {
-        let path = Path::new(path);
-        // A fresh directory preserves every native contract as exact JSON.
-        std::fs::create_dir(path)?;
-        let directory = std::fs::canonicalize(path)?;
-        prepared["config"]["audit_path"] = json!(directory.join("lifecycle.jsonl"));
-        for (key, filename) in [
-            ("request", "request.json"),
-            ("envelopes", "envelopes.json"),
-            ("trusted_controllers", "trusted-controllers.json"),
-            ("config", "config.json"),
-        ] {
-            write_new(
-                &directory.join(filename),
-                &serde_json::to_vec_pretty(&prepared[key])?,
-            )?;
-        }
-    }
-    emit_json(values, &prepared)
 }
 
 // ---------------------------------------------------------------------------
@@ -1949,29 +1832,6 @@ pub fn execute_archive_command(args: impl IntoIterator<Item = OsString>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn predictor_wire_requires_one_name_and_flat_bytes_before_hydration() {
-        let envelope = json!({
-            "schema": "nirs4all.multimodal-predictor.v1", "schema_version": 1,
-            "recipe": {}, "source_schemas": {}, "target_names": ["protéine"], "state": [0, 255]
-        });
-        check_multimodal_predictor(&envelope.to_string()).unwrap();
-        for (field, invalid) in [
-            ("target_names", json!("y")),
-            ("target_names", json!([["y"]])),
-            ("target_names", json!(["  "])),
-            ("target_names", json!([null])),
-            ("state", json!([])),
-            ("state", json!([[0, 255]])),
-            ("state", json!([256])),
-            ("state", json!([1.5])),
-        ] {
-            let mut value = envelope.clone();
-            value[field] = invalid;
-            assert!(check_multimodal_predictor(&value.to_string()).is_err());
-        }
-    }
 
     #[test]
     fn portable_split_cannot_be_overwritten_by_a_duplicate_key() {

@@ -810,16 +810,7 @@ pub fn register_methods(
     registry: &mut dag_ml_core::runtime::RuntimeControllerRegistry,
     runtime: MethodsRuntime,
 ) -> dag_ml_core::Result<()> {
-    register_methods_with_operands(registry, runtime, Default::default())
-}
-
-/// Register the same controller set with binding-keyed provider storage.
-pub fn register_methods_with_operands(
-    registry: &mut dag_ml_core::runtime::RuntimeControllerRegistry,
-    runtime: MethodsRuntime,
-    operands: crate::methods::MethodsOperandBindings,
-) -> dag_ml_core::Result<()> {
-    register_methods_for_graph(registry, runtime, operands, None).map(drop)
+    register_methods_for_graph(registry, runtime, Default::default(), None).map(drop)
 }
 
 /// Register the same controller set for the joins of one signed graph.
@@ -856,17 +847,6 @@ pub fn register_methods_runtime_controllers(
     hpo_controller_id: dag_ml_core::ControllerId,
     runtime: MethodsRuntime,
 ) -> dag_ml_core::Result<()> {
-    register_methods_runtime_with_operands(registry, hpo_controller_id, runtime, Default::default())
-}
-
-/// As `register_methods_runtime_controllers`, preserving provider inputs for
-/// the estimator nodes in a campaign with an HPO companion.
-pub fn register_methods_runtime_with_operands(
-    registry: &mut dag_ml_core::runtime::RuntimeControllerRegistry,
-    hpo_controller_id: dag_ml_core::ControllerId,
-    runtime: MethodsRuntime,
-    operands: crate::methods::MethodsOperandBindings,
-) -> dag_ml_core::Result<()> {
     if methods_native_controller_ids().contains(&hpo_controller_id) {
         return Err(dag_ml_core::DagMlError::RuntimeValidation(
             "Methods HPO controller id must differ from the native Methods model and estimator controller ids"
@@ -878,7 +858,7 @@ pub fn register_methods_runtime_with_operands(
             "duplicate runtime controller `{hpo_controller_id}`"
         )));
     }
-    register_methods_with_operands(registry, runtime.clone(), operands)?;
+    register_methods(registry, runtime.clone())?;
     registry.register(Box::new(MethodsHpoController::new(
         hpo_controller_id,
         runtime,

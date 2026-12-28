@@ -8,27 +8,20 @@ pub(super) fn validate_record_composite(
     bytes: Option<&StateBytes>,
     plan: &ExecutionPlan,
 ) -> FacetResult<()> {
-    let needs_wrapper = matches!(
-        record.artifact.kind.as_str(),
-        "methods_role_pipeline"
-            | "methods_multimodal_pipeline"
-            | "methods_role_classifier_pipeline"
-            | "methods_multimodal_classifier_pipeline"
-    );
-    if needs_wrapper {
-        let bytes =
-            bytes.ok_or_else(|| error("owner composite has no complete raw wrapper bytes"))?;
-        match record.artifact.kind.as_str() {
-            "methods_role_pipeline" => {
-                role_payload::validate_role_payload(record, bytes)?;
-                role_payload::validate_methods_role_pipeline_recipe(record, bytes, plan)?;
-            }
-            "methods_multimodal_pipeline" => {
-                super::validate_methods_multimodal_pipeline_payload(record, bytes)?;
-                super::validate_methods_multimodal_pipeline_recipe(record, bytes, plan)?;
-            }
-            _ => super::validate_methods_classifier_payload(record, bytes, plan)?,
+    let wrapper =
+        || bytes.ok_or_else(|| error("owner composite has no complete raw wrapper bytes"));
+    match record.artifact.kind.as_str() {
+        "methods_role_pipeline" => {
+            let bytes = wrapper()?;
+            role_payload::validate_role_payload(record, bytes)?;
+            role_payload::validate_methods_role_pipeline_recipe(record, bytes, plan)?;
         }
+        "methods_multimodal_pipeline" => {
+            let bytes = wrapper()?;
+            super::validate_methods_multimodal_pipeline_payload(record, bytes)?;
+            super::validate_methods_multimodal_pipeline_recipe(record, bytes, plan)?;
+        }
+        _ => {}
     }
     Ok(())
 }

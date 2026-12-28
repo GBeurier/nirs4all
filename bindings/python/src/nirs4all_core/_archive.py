@@ -205,29 +205,6 @@ def _decode_replay_outcome(payload: Any, version: str) -> dict[str, Any]:
     return outcome
 
 
-def read_archive_v3_view(
-    path: Any, *, entrypoint: str | None = None, memory_budget_bytes: int | None = None
-) -> dict[str, Any]:
-    """Project a Rust-validated native Package V3 container into its native view.
-
-    The returned mapping is the native view (``package_schema_version`` 3, root and
-    package member, receipt). This facade never opens ZIP members in Python, decodes a
-    DAG-ML/N4MM payload, or executes a replay.
-    """
-
-    try:
-        from . import _native
-    except ImportError as error:  # pragma: no cover - depends on wheel build
-        raise NativeArchiveUnavailableError(
-            "Archive V3 access requires the nirs4all-core native wheel; "
-            "install a matching nirs4all-core distribution."
-        ) from error
-    result = _native.read_archive_v3_view(_input(path), **_selection(entrypoint, memory_budget_bytes))
-    if not isinstance(result, dict):  # pragma: no cover - native bridge contract guard
-        raise RuntimeError("native Archive V3 view did not return a mapping")
-    return result
-
-
 def read_portable_predictor_package_v2(
     path: Any, *, entrypoint: str | None = None, memory_budget_bytes: int | None = None
 ) -> bytes:
@@ -247,27 +224,6 @@ def read_portable_predictor_package_v2(
         ) from error
 
     return bytes(_native.read_portable_predictor_package_v2(_input(path), **_selection(entrypoint, memory_budget_bytes)))
-
-
-def read_portable_refit_package_v3(
-    path: Any, *, entrypoint: str | None = None, memory_budget_bytes: int | None = None
-) -> bytes:
-    """Read exact Package V3 refit root bytes from a Rust-validated native Package V3 container.
-
-    This function neither opens ZIP members in Python nor decodes the package.
-    Archive integrity and version dispatch remain owned by ``nirs4all-core``;
-    DAG-ML owns the returned package's semantic validation and execution.
-    """
-
-    try:
-        from . import _native
-    except ImportError as error:  # pragma: no cover - depends on wheel build
-        raise NativeArchiveUnavailableError(
-            "Archive V3 access requires the nirs4all-core native wheel; "
-            "install a matching nirs4all-core distribution."
-        ) from error
-
-    return bytes(_native.read_portable_refit_package_v3(_input(path), **_selection(entrypoint, memory_budget_bytes)))
 
 
 def inspect_methods_archive_v2_predictors(
@@ -390,120 +346,3 @@ def predict_methods_archive_v2_matrix(
         **_selection(entrypoint, memory_budget_bytes),
     )
     return _decode_replay_outcome(payload, "V2 matrix prediction")
-
-
-def replay_methods_archive_v2_conformal_presentation_v1(
-    path: Any,
-    request: Any,
-    data_envelopes: Any,
-    methods_inputs: Any,
-    *,
-    methods_library_path: str | Path,
-    outcome_id: str,
-    run_id: str,
-    warnings: Any = (),
-    diagnostics: Any = None,
-    entrypoint: str | None = None,
-    memory_budget_bytes: int | None = None,
-) -> dict[str, Any]:
-    """Replay a calibrated Archive V2 into a closed UI presentation.
-
-    The native DAG-ML coordinator computes and validates the complete
-    presentation from the package calibration and replay outcome. Python only
-    serializes input contracts and decodes the returned JSON object; it does
-    not calculate conformal quantiles, bounds, fingerprints, or sample joins.
-    """
-
-    replay = _native_replay(
-        "replay_methods_archive_v2_conformal_presentation_v1_json", "V2 conformal"
-    )
-    payload = replay(
-        _input(path),
-        _contract_json(request, "replay request"),
-        _contract_json(data_envelopes, "data envelopes"),
-        _contract_json(methods_inputs, "Methods inputs"),
-        str(Path(methods_library_path)),
-        outcome_id,
-        run_id,
-        _contract_json(warnings, "warnings"),
-        _contract_json({} if diagnostics is None else diagnostics, "diagnostics"),
-        **_selection(entrypoint, memory_budget_bytes),
-    )
-    return _decode_replay_outcome(payload, "V2 conformal presentation")
-
-
-def replay_methods_archive_v2_conformal_presentation_v2(
-    path: Any,
-    request: Any,
-    data_envelopes: Any,
-    methods_inputs: Any,
-    *,
-    methods_library_path: str | Path,
-    outcome_id: str,
-    run_id: str,
-    warnings: Any = (),
-    diagnostics: Any = None,
-    entrypoint: str | None = None,
-    memory_budget_bytes: int | None = None,
-) -> dict[str, Any]:
-    """Replay a calibrated Archive V2 into its complete native presentation.
-
-    DAG-ML returns the content-bound multi-target V2 contract. Python only
-    serializes replay inputs and decodes that validated JSON; predictor,
-    archive, calibration and presentation fingerprints stay native-owned.
-    """
-
-    replay = _native_replay(
-        "replay_methods_archive_v2_conformal_presentation_v2_json",
-        "V2 conformal presentation V2",
-    )
-    payload = replay(
-        _input(path),
-        _contract_json(request, "replay request"),
-        _contract_json(data_envelopes, "data envelopes"),
-        _contract_json(methods_inputs, "Methods inputs"),
-        str(Path(methods_library_path)),
-        outcome_id,
-        run_id,
-        _contract_json(warnings, "warnings"),
-        _contract_json({} if diagnostics is None else diagnostics, "diagnostics"),
-        **_selection(entrypoint, memory_budget_bytes),
-    )
-    return _decode_replay_outcome(payload, "V2 conformal presentation V2")
-
-
-def replay_methods_archive_v3(
-    path: Any,
-    request: Any,
-    data_envelopes: Any,
-    methods_inputs: Any,
-    *,
-    methods_library_path: str | Path,
-    outcome_id: str,
-    run_id: str,
-    warnings: Any = (),
-    diagnostics: Any = None,
-    entrypoint: str | None = None,
-    memory_budget_bytes: int | None = None,
-) -> dict[str, Any]:
-    """Replay a portable Methods Archive V3 without host controllers.
-
-    The Python surface always supplies an empty supplemental-controller
-    registry. A V3 package requiring a Python/plugin controller therefore
-    fails closed instead of hydrating a callback or serialized host model.
-    """
-
-    replay = _native_replay("replay_methods_archive_v3_json", "V3")
-    payload = replay(
-        _input(path),
-        _contract_json(request, "replay request"),
-        _contract_json(data_envelopes, "data envelopes"),
-        _contract_json(methods_inputs, "Methods inputs"),
-        str(Path(methods_library_path)),
-        outcome_id,
-        run_id,
-        _contract_json(warnings, "warnings"),
-        _contract_json({} if diagnostics is None else diagnostics, "diagnostics"),
-        **_selection(entrypoint, memory_budget_bytes),
-    )
-    return _decode_replay_outcome(payload, "V3")

@@ -23,8 +23,6 @@ pub(crate) fn execute_ranked_training(
     let projection = training_request
         .project()
         .map_err(|error| error.to_string())?;
-    crate::methods::validate_methods_classification_plan(&projection.plan)
-        .map_err(|error| error.to_string())?;
     let influence = TrainingInfluenceManifest::derive_for_projection(
         &projection,
         training_request,

@@ -14,7 +14,6 @@ export PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 export MKL_NUM_THREADS=1 POLARS_MAX_THREADS=2
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
-export NIRS4ALL_MULTIMODAL_FIXTURE="$work/u07"
 mkdir -p "$out"
 
 # Require the selected installed clients even when a checkout is importable.
@@ -77,9 +76,6 @@ measure() {
     shift
     /usr/bin/time -a -o "$out/timings.txt" -f "$phase seconds=%e exit=%x" "$@"
 }
-fixtures=bindings/python/tests/qualification
-measure fixture "$py" -I "$fixtures/make_multimodal_fixture.py" --sdk-source "$NIRS4ALL_SDK_SOURCE" --output "$NIRS4ALL_MULTIMODAL_FIXTURE"
-measure oracle "$py" -I "$fixtures/check_multimodal_oracle.py" --sdk-source "$NIRS4ALL_SDK_SOURCE" --directory "$NIRS4ALL_MULTIMODAL_FIXTURE"
 measure host-experiment env -u PYTHONPATH "$py" -s tests/parity/workflows/host_experiment.py > "$out/host-experiment.log"
 measure native-snapshot env -u PYTHONPATH "$py" -I tests/parity/workflows/native_snapshot.py "$out/native-snapshot.json" > "$out/native-snapshot.log" 2>&1
 measure canonical-n4a "$py" -I tests/parity/workflows/canonical_n4a.py "$out/canonical-n4a" > "$out/canonical-n4a.log" 2>&1

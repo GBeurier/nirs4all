@@ -31,8 +31,8 @@ class HostProgram:
     """The program of another language, for the ``host`` of a run or of a prediction.
 
     Core starts it for the operators of ``language``, as ``r:mixOmics::pls``. ``program`` is the
-    path of ``Rscript`` for ``r``, of a Python for ``python``, or the ``executable`` that
-    `prepare_r_runtime` and `prepare_python_runtime` give. Without it, Core takes the path in
+    path of ``Rscript`` for ``r``, of a Python for ``python``, or of an executable prepared by Core.
+    Without it, Core takes the path in
     the variable ``NIRS4ALL_HOST_R`` or ``NIRS4ALL_HOST_PYTHON``.
     """
 

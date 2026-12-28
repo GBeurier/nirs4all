@@ -13,14 +13,10 @@ from unittest.mock import patch
 
 from nirs4all_core import (
     NativeArchiveUnavailableError,
-    read_archive_v3_view,
     inspect_methods_archive_v2_predictors,
     predict_methods_archive_v2_matrix,
     read_portable_predictor_package_v2,
     replay_methods_archive_v2,
-    replay_methods_archive_v2_conformal_presentation_v1,
-    replay_methods_archive_v2_conformal_presentation_v2,
-    replay_methods_archive_v3,
     write_native_predictor_package,
     write_native_refit_package,
 )
@@ -29,7 +25,6 @@ from nirs4all_core import (
 # These paths are mock inputs; use the host OS representation in exact assertions.
 MODEL_PATH = str(Path("/tmp/model.n4a"))
 REFIT_PATH = str(Path("/tmp/refit.n4a"))
-CALIBRATED_PATH = str(Path("/tmp/calibrated.n4a"))
 METHODS_LIBRARY_PATH = str(Path("/opt/lib/libn4m.so"))
 
 
@@ -105,11 +100,6 @@ class ArchiveFacadeTests(unittest.TestCase):
         with _mock_native_bridge(None):
             with self.assertRaises(NativeArchiveUnavailableError):
                 read_portable_predictor_package_v2(MODEL_PATH)
-
-    def test_v3_view_missing_native_bridge_fails_closed(self) -> None:
-        with _mock_native_bridge(None):
-            with self.assertRaises(NativeArchiveUnavailableError):
-                read_archive_v3_view(MODEL_PATH)
 
     def test_v2_replay_forwards_strict_json_without_callbacks(self) -> None:
         observed: list[object] = []
@@ -211,106 +201,6 @@ class ArchiveFacadeTests(unittest.TestCase):
                     run_id="run:matrix",
                 )
         self.assertFalse(called)
-
-    def test_v3_replay_uses_distinct_native_entry_point(self) -> None:
-        observed: list[object] = []
-
-        def replay(*args: object) -> str:
-            observed.extend(args)
-            return '{"outcome_id":"outcome:refit","schema_version":3}'
-
-        module = types.SimpleNamespace(replay_methods_archive_v3_json=replay)
-        with _mock_native_bridge(module):
-            outcome = replay_methods_archive_v3(
-                REFIT_PATH,
-                "{}",
-                "{}",
-                "{}",
-                methods_library_path=METHODS_LIBRARY_PATH,
-                outcome_id="outcome:refit",
-                run_id="run:refit",
-            )
-
-        self.assertEqual(outcome, {"outcome_id": "outcome:refit", "schema_version": 3})
-        self.assertEqual(observed[0], REFIT_PATH)
-        self.assertEqual(observed[7:], ["[]", "{}"])
-
-    def test_conformal_presentation_uses_distinct_native_entry_point(self) -> None:
-        observed: list[object] = []
-
-        def replay(*args: object) -> str:
-            observed.extend(args)
-            return '{"schema_version":1,"presentation_fingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
-
-        module = types.SimpleNamespace(
-            replay_methods_archive_v2_conformal_presentation_v1_json=replay
-        )
-        with _mock_native_bridge(module):
-            presentation = replay_methods_archive_v2_conformal_presentation_v1(
-                CALIBRATED_PATH,
-                {"schema_version": 1},
-                {"node.input": {"schema_version": 1}},
-                {"node.input": {"sample_ids": ["sample:1"], "x": [[1.0]], "target_names": ["y"]}},
-                methods_library_path=METHODS_LIBRARY_PATH,
-                outcome_id="outcome:conformal.predict",
-                run_id="run:conformal.predict",
-            )
-
-        self.assertEqual(presentation["schema_version"], 1)
-        self.assertEqual(observed[0], CALIBRATED_PATH)
-        self.assertEqual(observed[4:7], [METHODS_LIBRARY_PATH, "outcome:conformal.predict", "run:conformal.predict"])
-
-    def test_conformal_presentation_missing_native_entry_point_fails_closed(self) -> None:
-        module = types.SimpleNamespace(replay_methods_archive_v2_json=lambda *_: "{}")
-        with _mock_native_bridge(module):
-            with self.assertRaises(NativeArchiveUnavailableError):
-                replay_methods_archive_v2_conformal_presentation_v1(
-                    CALIBRATED_PATH,
-                    {},
-                    {},
-                    {},
-                    methods_library_path=METHODS_LIBRARY_PATH,
-                    outcome_id="outcome:conformal.predict",
-                    run_id="run:conformal.predict",
-                )
-
-    def test_conformal_presentation_v2_uses_native_projection(self) -> None:
-        observed: list[object] = []
-
-        def replay(*args: object) -> str:
-            observed.extend(args)
-            return '{"schema_version":2,"archive_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","presentation_fingerprint":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}'
-
-        module = types.SimpleNamespace(
-            replay_methods_archive_v2_conformal_presentation_v2_json=replay
-        )
-        with _mock_native_bridge(module):
-            presentation = replay_methods_archive_v2_conformal_presentation_v2(
-                CALIBRATED_PATH,
-                {"schema_version": 1},
-                {"node.input": {"schema_version": 1}},
-                {
-                    "node.input": {
-                        "sample_ids": ["sample:1"],
-                        "x": [[1.0]],
-                        "target_names": ["a", "b"],
-                    }
-                },
-                methods_library_path=METHODS_LIBRARY_PATH,
-                outcome_id="outcome:conformal.v2.predict",
-                run_id="run:conformal.v2.predict",
-            )
-
-        self.assertEqual(presentation["schema_version"], 2)
-        self.assertEqual(observed[0], CALIBRATED_PATH)
-        self.assertEqual(
-            observed[4:7],
-            [
-                METHODS_LIBRARY_PATH,
-                "outcome:conformal.v2.predict",
-                "run:conformal.v2.predict",
-            ],
-        )
 
     def test_replay_missing_native_entry_point_fails_closed(self) -> None:
         module = types.SimpleNamespace(read_portable_predictor_package_v2=lambda _: b"{}")

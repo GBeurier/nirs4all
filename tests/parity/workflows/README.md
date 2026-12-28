@@ -12,8 +12,7 @@ python tests/parity/workflows/qualify.py --list-examples sdk
 python tests/parity/workflows/qualify.py --list-examples r
 ```
 
-Use `sdk` for the public Python SDK, `python` for Core Python and `core` for
-the direct U07 controller. R and Octave use `r` and `octave`. JavaScript
+Use `sdk` for the public Python SDK and `python` for Core Python. R and Octave use `r` and `octave`. JavaScript
 has two paths, `js` for the WASM cases and `node` for native CPU workflows.
 `workspace` identifies direct workspace replay and `go` the Go reader.
 An absent entry means this suite makes no claim for that client.
@@ -91,14 +90,14 @@ repository access and never publishes.
 
 The runner installs released Python wheels, npm clients and the Core CLI
 from the published crate with its packaged lock. DAG-ML and IO must match
-that lock. The SDK tag supplies the U07 example. The R product is installed
+that lock. The R product is installed
 from its `vX.Y.Z` tag. The Methods R source archive supplies the matching
 headers for both the R binding and the single multimodal Octave MEX.
 Both link to the Python wheel's libn4m. The two MATLAB/Octave ZIPs come
 from their owners' GitHub releases.
 
 The [installed runner](installed.sh) checks that an absent Node client fails
-at import, generates U07 and its independent reference, then runs the two
+at import, then runs the two
 Make targets below. It rejects skipped pytest cases. The
 `installed-workflow-evidence` artifact includes the observations listed
 under [Combined check](#combined-check), client paths and hashes,
@@ -157,8 +156,7 @@ export NIRS4ALL_RAGGED_NODE="$client/node_modules/nirs4all/src/index.js"
 test -f "$NIRS4ALL_RAGGED_NODE"
 ```
 
-The ragged regression, masked classification and U07 RAW clients all use
-this entry point. U07 still needs the separate IO and Methods modules.
+The ragged regression and masked classification clients use this entry point.
 A missing installed module fails the run. Unset `NIRS4ALL_RAGGED_NODE` to
 exercise the checkout adapters locally. Record the tarball digest and
 the client's `package-lock.json` before removing the disposable directory.
@@ -211,53 +209,6 @@ It also changes one OOF label in both the export and the query to check
 that the independent reference detects the error. This profile covers Core's native
 multimodal operations. The Python SDK's generic estimator has its own
 target policy.
-
-## U07 four-source predictor
-
-Use the same installed clients and Node 22.
-`NIRS4ALL_IO_JS` and `NIRS4ALL_METHODS_JS` are absolute module paths for
-IO public-dataset and Methods with its WASM assets. Use a new fixture
-directory and a matching full Python SDK installation and checkout.
-
-```sh
-export NIRS4ALL_SDK_SOURCE="$(cd ../nirs4all && pwd)"
-export NIRS4ALL_MULTIMODAL_FIXTURE="$(mktemp -d)/u07"
-python bindings/python/tests/qualification/make_multimodal_fixture.py \
-    --sdk-source "$NIRS4ALL_SDK_SOURCE" --output "$NIRS4ALL_MULTIMODAL_FIXTURE"
-python bindings/python/tests/qualification/check_multimodal_oracle.py \
-    --sdk-source "$NIRS4ALL_SDK_SOURCE" --directory "$NIRS4ALL_MULTIMODAL_FIXTURE"
-python tests/parity/workflows/raw_u07.py
-```
-
-The three consumers, Python, Octave and JavaScript, read the same JSON files. The test checks nine malformed
-envelopes and compares the two valid predictions against both the original
-output (absolute tolerance 1e-8) and the independent sklearn computation
-(relative and absolute tolerance 2e-7). Sample IDs must match the input in
-order. Labels include a UTF-8 singleton. Missing and deliberately shifted
-predictions exercise the comparator. Keep the existing fit, cold replay,
-grid selection, archive and schema checks in the individual hosts.
-
-## U07 grouped selection
-
-Run `python tests/parity/workflows/u07_selection.py` with the same environment,
-including the installed SDK, DAG-ML and a trusted SDK source directory.
-The test loads the example from that directory and trains the public SDK
-grid. A fresh Core Python controller executes the same signed campaign in
-DAG-ML. Both paths use Methods for numerics and DAG-ML for scheduling and
-selection. They share the request and grouped folds.
-
-The test compares both exported training outcomes, including all 47 score
-reports, the eight candidates, their OOF predictions and the selected recipe.
-It verifies the fit populations in all 24 candidate folds and confirms that
-the winner reuses its original CV predictions before a single refit on the
-36 training samples. The 12 held-out
-samples belong to separate groups. Independent sklearn fits check per-fold
-and pooled validation RMSE, the winner and held-out RMSE. The two test
-ensembles average the winner's three fold predictions with equal weights
-or inverse validation RMSE. Both predictions and scores use the original
-absolute and relative tolerances of 2e-7. Core replays both
-archives on the 12 target-free rows against the same RAW references and
-tolerances above. The other RAW clients do not run this grid.
 
 ## Split geometry and fitting scope
 
@@ -442,7 +393,7 @@ predictions on ORT CPU and ORT Web WASM. It does not exercise retraining.
 
 ## Combined check
 
-With the U07 fixture and environment above, run
+With the environment above, run
 `make test-workflow-parity PYTHON=/path/to/installed/python`. This target
 requires both readers, compiles the Go example in the disposable test
 directory and fails on a missing adapter. The Go executable receives
@@ -451,12 +402,11 @@ no SDK path, compiler path or Methods library at runtime.
 For a machine-readable receipt, add `WORKFLOW_EVIDENCE=/new/path/report.json`.
 The parent must exist. The runner records only the named cases and
 never overwrites an existing file. Its index in `qualify.py` requires all
-356 observations, including the expected refusals. It checks that a missing
+343 observations, including the expected refusals. It checks that a missing
 observation fails even if another result replaces it.
 
 | Input | Operations | Required observations |
 | --- | --- | --- |
-| U07 | Prediction, loading checks and grouped grid selection | 13 |
 | Ragged regression | Fit, query, replay, retrain and check the training rows | 93 |
 | Masked classification | Fit, query, replay, retrain and check the training rows | 77 |
 | Kennard-Stone | Split designs and a validation-label intervention | 25 |
@@ -488,10 +438,8 @@ declared ridge penalty before selecting each target's winner. This check
 covers the multimodal entry point only.
 
 The receipt includes input digests, fit evidence with scopes and masks,
-reader response digests, exact source outcome references and ordered predictions. `invalid_predictor` records
-a recognized load refusal. A failure at prediction cannot count as a
-successful refusal. The JS U07 client uses Methods WASM. The Node ragged
-client uses native CPU execution. The index covers these directions only.
+reader response digests, exact source outcome references and ordered predictions.
+The Node ragged client uses native CPU execution. The index covers these directions only.
 
 ## Offline runtime providers
 

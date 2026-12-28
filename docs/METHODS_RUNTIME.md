@@ -15,7 +15,7 @@ Both modes expose the same single root role surface (`N4mRolePipeline`,
 process-wide Methods runtime container. `python-native` and WASM do not
 select a feature and stay dynamic.
 
-## Fold predictions and host callbacks
+## Fold predictions
 
 In the native estimator path, DAG-ML selects the ordered samples for
 training, validation and external testing. If a separate test cohort is
@@ -23,27 +23,16 @@ available, every fitted fold model can predict it, even with refit disabled.
 Only the training rows feed the estimator's fit. The training-pool report
 includes the fold's training and validation rows and excludes the test set.
 
-`FeatureStore::invoke_host` supplies fit rows, optional validation rows,
-optional test rows and column names, in that order. Fit a transformer once
-and apply it to each present view. Return a `HostTransform` with the same
-view membership and row order. Core retains the targets, masks and sample
-identities and checks the output dimensions. A native feature join requires
-matching identities in each view. During refit the optional test view is
-independent of the full training cohort and there is no validation view.
-
 ## Sealed prediction input
 
-On little-endian Linux, a trusted coordinator can publish a complete
-sample-major float64 signal with `nirs4all_core.shared_signal.publish_signal`.
-Keep the context open until every consumer has mapped the buffer. Pass its
-`fd` explicitly to each authorized child using `pass_fds`. Never accept file
-descriptors from archive contents. Every process that inherits the descriptor
-can read the whole signal. The publisher copies the matrix once, seals it
-against writes, growth and truncation, and records the DMD tensor manifest.
+On little-endian Linux, a trusted Rust coordinator can publish a sample-major
+float64 signal with `sealed_signal::publish`. Keep the file open until each
+authorized child has mapped it with `VerifiedSignal::open`. Every process
+that inherits the descriptor can read the whole signal. The publisher seals
+it against writes, growth and truncation and records the DMD tensor manifest.
+Never accept file descriptors from archive contents.
 
-Python callers use `map_signal` with the expected source, ordered sample IDs
-and wavelengths. The read-only NumPy view retains its own mapping. For a
-point regression role, the R worker passes `x_lease` (the descriptor JSON
+For a point regression role, the R worker passes `x_lease` (the descriptor JSON
 string), physical `sample_ids` and `feature_names` to `role-apply`. Omit `x`.
 The caller binds the descriptor's source and wavelength values in nm to
 the fitted feature names. Core checks seals, file identity, length, DMD

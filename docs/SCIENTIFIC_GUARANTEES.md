@@ -177,7 +177,7 @@ member before it is used. A changed, truncated or incomplete file is refused.
   <!-- docs/PARITY.md, native .n4a actions and native snapshot exchange with FIT disabled -->
 - **Rows keep their identity.** Reordering the new samples reorders the predictions
   and nothing else, for models that treat each row alone.
-  <!-- bindings/python/tests/test_methods_fit_scopes.py test_replay_permutation_only_moves_predictions_and_keeps_native_source_pointer -->
+  <!-- bindings/python/tests/test_reopened_results.py test_a_reopened_stack_predicts_without_a_fit -->
 - **Retraining is a new run.** It fits the recipe on the data you give. The old
   archive does not change.
 - **A transfer has no score.** `mode: transfer` keeps the fitted preprocessing and fits

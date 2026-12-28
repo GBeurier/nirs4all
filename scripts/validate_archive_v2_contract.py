@@ -44,11 +44,6 @@ from parity.conformal.oracle import (  # noqa: E402
 )
 from parity.training.oracle import _serde_sha256  # noqa: E402
 from parity.training.training_replay_oracle import replay_relation_fingerprint  # noqa: E402
-from scripts.validate_classification_state import (
-    RAW_KIND as CLASSIFIER_RAW_KIND, META_KIND as CLASSIFIER_META_KIND,
-    RAW_PROFILE as CLASSIFIER_RAW_PROFILE, META_PROFILE as CLASSIFIER_META_PROFILE,
-    validate_payload as validate_classifier_payload,
-)
 
 ARCHIVE_ROOT = ROOT / "docs/contracts/archive-v2"
 SCHEMA_NAME = "archive_workspace_manifest.v2.schema.json"
@@ -715,7 +710,7 @@ def validate_multimodal_pipeline_payload(record: dict[str, Any], payload: bytes,
     artifact = record["artifact"]
     digest = hashlib.sha256(payload).hexdigest()
     owners = {f"dagml.methods.{host}.multimodal": f"controller:methods.{host}.multimodal"
-              for host in ("python", "wasm", "r", "octave")}
+              for host in ("wasm", "r", "octave")}
     owner = owners.get(artifact.get("plugin"))
     require(0 < len(payload) <= 134_217_728 and owner is not None
             and record.get("controller_id") == artifact.get("controller_id") == owner
@@ -785,7 +780,6 @@ def validate_role_pipeline_payload(record: dict[str, Any], payload: bytes) -> No
         and artifact.get("backend") == "raw"
         and artifact.get("plugin") in {
             "dagml.methods.wasm.regression", "dagml.methods.native.regression",
-            "dagml.methods.python.regression",
         }
         and artifact.get("plugin_version") == "1.0.0"
         and artifact.get("native_predictor_descriptor") is None
@@ -797,9 +791,6 @@ def validate_role_pipeline_payload(record: dict[str, Any], payload: bytes) -> No
     if artifact.get("plugin") == "dagml.methods.native.regression":
         require(artifact.get("controller_id") == record.get("controller_id") == "controller:methods.native.regression",
                 "native_model_refusal", "native PLS RAW plugin requires its native controller owner")
-    if artifact.get("plugin") == "dagml.methods.python.regression":
-        require(artifact.get("controller_id") == record.get("controller_id") == "controller:methods.python.regression",
-                "native_model_refusal", "Python Methods RAW plugin requires its exact Python controller owner")
     wrapper = load_json_bytes(payload, artifact["uri"])
     def validate_depth(value: Any, depth: int = 0) -> None:
         require(depth <= 128, "native_model_refusal", "RolePipeline JSON exceeds its depth bound")
@@ -1008,12 +999,12 @@ def validate_package_portability(package: Any) -> None:
             "Archive V2 refit artifact ids must be unique",
         )
         require(
-            artifact.get("kind") in {"n4m_model", "methods_role_pipeline", "methods_multimodal_pipeline", CLASSIFIER_RAW_KIND, CLASSIFIER_META_KIND}
+            artifact.get("kind") in {"n4m_model", "methods_role_pipeline", "methods_multimodal_pipeline"}
             and artifact.get("backend") == "raw",
             "native_model_refusal",
             f"artifact `{artifact_id}` must use an accepted raw Methods codec",
         )
-        if artifact.get("kind") in {"methods_role_pipeline", "methods_multimodal_pipeline", CLASSIFIER_RAW_KIND, CLASSIFIER_META_KIND}:
+        if artifact.get("kind") in {"methods_role_pipeline", "methods_multimodal_pipeline"}:
             records_by_id[artifact_id] = record
             continue
         uri = artifact.get("uri")
@@ -1058,12 +1049,7 @@ def validate_package_portability(package: Any) -> None:
             "native_model_refusal",
             f"raw artifact payload `{artifact_id}` does not match its bundle reference",
         )
-        if artifact["kind"] in {CLASSIFIER_RAW_KIND, CLASSIFIER_META_KIND}:
-            try:
-                validate_classifier_payload(records_by_id[artifact_id], payload, package["effective_plan"], load_json_bytes, validate_raw_encoder_recipe)
-            except (ValueError, KeyError, TypeError, OverflowError) as error:
-                raise ArchiveV2ContractError(f"native_model_refusal: {error}") from error
-        elif artifact["kind"] == "methods_role_pipeline":
+        if artifact["kind"] == "methods_role_pipeline":
             validate_role_pipeline_payload(records_by_id[artifact_id], payload)
             validate_role_pipeline_recipe(records_by_id[artifact_id], payload, package["effective_plan"])
         elif artifact["kind"] == "methods_multimodal_pipeline":
@@ -1299,8 +1285,8 @@ def validate_archive_v2_payloads(
     for artifact_id, raw_payload in raw_artifact_payloads.items():
         reference = n4mm_by_id[artifact_id]
         artifact = refit_by_id[artifact_id]
-        is_role = artifact["kind"] in {"methods_role_pipeline", CLASSIFIER_META_KIND}
-        is_multimodal = artifact["kind"] in {"methods_multimodal_pipeline", CLASSIFIER_RAW_KIND}
+        is_role = artifact["kind"] == "methods_role_pipeline"
+        is_multimodal = artifact["kind"] == "methods_multimodal_pipeline"
         if is_multimodal:
             require(reference in methods.get("multimodal_pipelines", []) and reference.get("kind") == artifact["kind"]
                     and reference.get("owner") == "dag-ml" and reference.get("format_version") == 1,
@@ -1337,7 +1323,7 @@ def validate_archive_v2_payloads(
         )
         raw_sha256 = hashlib.sha256(payloads[reference["member_path"]]).hexdigest()
         require(
-            reference["semantic_profile"] == (CLASSIFIER_RAW_PROFILE if artifact["kind"] == CLASSIFIER_RAW_KIND else CLASSIFIER_META_PROFILE if artifact["kind"] == CLASSIFIER_META_KIND else MULTIMODAL_PIPELINE_PROFILE if is_multimodal else ROLE_PIPELINE_PROFILE if is_role else "n4mm_raw_sha256")
+            reference["semantic_profile"] == (MULTIMODAL_PIPELINE_PROFILE if is_multimodal else ROLE_PIPELINE_PROFILE if is_role else "n4mm_raw_sha256")
             and reference["semantic_fingerprint"] == raw_sha256,
             "native_model_refusal",
             f"Methods member `{artifact_id}` must use its exact raw SHA-256 semantic profile",

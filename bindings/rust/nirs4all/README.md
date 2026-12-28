@@ -196,22 +196,16 @@ reproduction; the same rows in another source order reproduce.
 
 ## Native package replay and conformal presentation
 
-Open the file with `n4a_native_package::load_native_predictor_package` or
-`n4a_native_package::load_native_refit_package`. For a JSON request, pass the
-verified package to `replay_methods_archive_v2_loaded_json` or
-`replay_methods_archive_v3_loaded_json` respectively.
+Open the file with `n4a_native_package::load_native_predictor_package`.
+For a JSON request, pass the verified package to `replay_methods_archive_v2_loaded_json`.
 
 `replay_methods_archive_v2()` combines an integrity-checked Archive V2 with a
 typed current-cohort request and an explicit absolute `libn4m` path. Core
 supplies validated package bytes; DAG-ML owns package validation, scheduling,
 N4MM hydration and prediction.
 
-For a calibrated scalar PREDICT replay,
-`replay_methods_archive_v2_conformal_presentation_v1()` returns DAG-ML's
-self-validating presentation, including the package, replay, calibration and
-presentation fingerprints plus the exact sample order. Core does not
-recalculate intervals, choose a target, load a Python host, or search sibling
-checkouts for artifacts.
+Use `predict_methods_archive_v2_matrix_conformal_presentation_v2` for validated
+intervals on named outputs.
 
 ## License
 

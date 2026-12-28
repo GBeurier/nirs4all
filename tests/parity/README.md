@@ -29,7 +29,7 @@ coordinates. sklearn fits each PLS candidate on the resulting train rows.
 The generator also writes the identical Rust crate copy.
 
 The [installed workflow tests](workflows/README.md) exercise native project
-history, ragged data with two targets, and U07 predictor interchange. Run
+history and ragged data with two targets. Run
 `make test-workflow-parity` with the documented clients and fixture.
 
 Historical generation command (provenance only; do not regenerate for retirement):

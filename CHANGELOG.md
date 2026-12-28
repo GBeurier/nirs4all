@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+Python Core now uses recipes for Methods training, stacking, multimodal prediction and refitting. Use `run_pipeline`, `model.export` and `load_model`.
+
 Train with a recipe in every language. Search trials now use the mean of the fold scores.
 Robustness reports include `sample_ids`, `point_predictions` and `intervals` for the reference and each scenario.
 
