@@ -26,7 +26,7 @@
     model <- .nirs4all_as_model(model)
     if (inherits(model, "nirs4all_fitted"))
       return(.nirs4all_with_archive(model, function(path) .nirs4all_on_dataset(command, path, data, selector, members)))
-    if (!inherits(model, "nirs4all_run")) stop("this needs the model of a run", call. = FALSE)
+    if (!inherits(model, c("nirs4all_run", "nirs4all_runs"))) stop("this needs the model of a run", call. = FALSE)
     members$model <- model$native_json
   }
   flags <- c(.nirs4all_ask("audit"), list(archive = if (stored) normalizePath(model, mustWork = TRUE), destination = .nirs4all_full_path(destination)))

@@ -21,14 +21,13 @@ nirs4all_model <- function(object, row = NULL) {
 }
 
 # What a user gives as a model: a run, one fit, a multimodal run, a session, several runs or a file.
-.nirs4all_as_model <- function(model, select = TRUE) {
+.nirs4all_as_model <- function(model) {
   if (inherits(model, "nirs4all_session")) {
     if (is.null(model$model)) stop("this session has no model yet: call session$run(dataset)", call. = FALSE)
     model <- model$model
   }
-  if (inherits(model, "nirs4all_runs")) return(if (select) nirs4all_model(model) else model)
   if (.nirs4all_is_path(model)) return(nirs4all_load_model(model))
-  if (!inherits(model, c("nirs4all_run", "nirs4all_fitted", "nirs4all_multimodal")))
+  if (!inherits(model, c("nirs4all_run", "nirs4all_runs", "nirs4all_fitted", "nirs4all_multimodal")))
     stop("the model is the result of nirs4all_run(), a session, or the path of a .n4a file", call. = FALSE)
   model
 }
@@ -56,8 +55,7 @@ nirs4all_export <- function(object, path) {
     writeBin(model$archive, path)
     return(invisible(path))
   }
-  command <- if (inherits(model, "nirs4all_multimodal")) "native-multimodal-export" else "export"
-  written <- .nirs4all_call(command, list(destination = .nirs4all_full_path(path)), model$native_json)
+  written <- .nirs4all_call("export", list(destination = .nirs4all_full_path(path)), model$native_json)
   invisible(if (is.null(written$path)) path else written$path)
 }
 
@@ -65,25 +63,24 @@ nirs4all_export <- function(object, path) {
 #' @export
 nirs4all_load_model <- function(path) {
   path <- normalizePath(path, mustWork = TRUE)
-  if (grepl("\\.json$", path, ignore.case = TRUE)) {
-    text <- .nirs4all_read_text(path)
-    if (!is.null(.nirs4all_decode(text)$target_models))
-      return(.nirs4all_multimodal_of(.nirs4all_call("native-multimodal-load", record = text)))
-    return(.nirs4all_run_of(.nirs4all_call("load_model", record = text)))
-  }
-  kind <- .nirs4all_call("model-file", list(archive = path))$kind
-  if (identical(kind, "run")) return(.nirs4all_run_of(.nirs4all_call("load_model", list(archive = path))))
-  .nirs4all_fitted_of(path)
+  .nirs4all_model_answer(.nirs4all_call("load_model", list(archive = path)), path)
+}
+
+.nirs4all_model_answer <- function(answer, path) {
+  if (!is.null(answer$kind) || !is.null(answer$path)) return(.nirs4all_fitted_of(path))
+  if (!is.null(answer$target_models)) return(.nirs4all_multimodal_of(answer))
+  .nirs4all_run_of(answer)
 }
 
 # The new rows of a request: a matrix with the names of its rows, or a dataset.
-.nirs4all_new_rows <- function(data) {
+.nirs4all_new_rows <- function(data, sample_ids = NULL) {
   matrix <- is.matrix(data) || is.data.frame(data)
   if (is.list(data) && !is.data.frame(data) && !is.object(data) && all(names(data) %in% c("X", "sample_ids", "metadata")) &&
       (is.matrix(data$X) || is.data.frame(data$X))) matrix <- TRUE else if (matrix) data <- list(X = data)
-  if (!matrix) return(list(dataset = .nirs4all_dataset_text(data)))
+  if (!matrix || !is.null(sample_ids) && !is.null(data$sample_ids))
+    return(list(dataset = .nirs4all_dataset_text(data), sample_ids = .nirs4all_maybe(sample_ids, function(ids) .nirs4all_quote(as.list(ids)))))
   X <- .nirs4all_matrix(data$X)
-  ids <- .nirs4all_prediction_ids(X, data$sample_ids)
+  ids <- .nirs4all_prediction_ids(X, if (is.null(sample_ids)) data$sample_ids else sample_ids)
   # Core finds the bands of the training data by the names that a dataset has.
   if (!is.null(colnames(X))) return(list(dataset = .nirs4all_dataset_text(list(X = X, sample_ids = ids, metadata = data$metadata))))
   metadata <- .nirs4all_columns(data$metadata)
@@ -114,12 +111,8 @@ nirs4all_load_model <- function(path) {
 #' }
 #' @export
 nirs4all_predict <- function(model, data, sample_ids = NULL) {
-  model <- .nirs4all_as_model(model, select = FALSE)
-  if (!is.null(sample_ids)) {
-    if (!is.matrix(data) && !is.data.frame(data)) stop("`sample_ids` names the rows of a matrix: this dataset has its own", call. = FALSE)
-    data <- list(X = data, sample_ids = sample_ids)
-  }
-  rows <- c(list(model = model$native_json), .nirs4all_new_rows(data))
+  model <- .nirs4all_as_model(model)
+  rows <- c(list(model = model$native_json), .nirs4all_new_rows(data, sample_ids))
   answer <- .nirs4all_warn(.nirs4all_with_archive(model, function(archive)
     .nirs4all_call("predict", c(.nirs4all_ask("predict"), archive = archive), do.call(.nirs4all_object, rows))))
   .nirs4all_prediction(answer)
@@ -175,10 +168,8 @@ print.nirs4all_prediction <- function(x, ...) {
 #' }
 #' @export
 nirs4all_transform <- function(model, data, step = NULL, sample_ids = NULL) {
-  if (!is.null(sample_ids)) data <- list(X = data, sample_ids = sample_ids)
   model <- .nirs4all_as_model(model)
-  if (inherits(model, "nirs4all_multimodal")) stop("a multimodal model has no steps to show", call. = FALSE)
-  rows <- c(.nirs4all_new_rows(data), list(step = .nirs4all_maybe(step, .nirs4all_quote)))
+  rows <- c(.nirs4all_new_rows(data, sample_ids), list(step = .nirs4all_maybe(step, .nirs4all_quote)))
   answer <- .nirs4all_warn(.nirs4all_with_archive(model, function(archive) .nirs4all_call(
     "transform", c(.nirs4all_ask("transform"), archive = archive), do.call(.nirs4all_object, c(list(model = model$native_json), rows)))))
   lapply(answer$tables, function(table) {
@@ -213,17 +204,11 @@ nirs4all_retrain <- function(source, data, mode = "full", new_model = NULL, rand
   record <- do.call(.nirs4all_object, c(data, list(mode = .nirs4all_quote(mode), model = model$native_json,
     new_model = if (!is.null(new_model)) .nirs4all_json(.nirs4all_write(new_model, "model")),
     random_state = seed)))
-  if (inherits(model, "nirs4all_multimodal")) {
-    made <- .nirs4all_multimodal_of(.nirs4all_call("native-multimodal-retrain", .nirs4all_ask("retrain"), record))
-  } else if (mode == "full" && inherits(model, "nirs4all_run")) {
-    made <- .nirs4all_run_of(.nirs4all_call("retrain", .nirs4all_ask("retrain"), record))
-  } else {
-    destination <- tempfile(fileext = ".n4a")
-    on.exit(unlink(destination))
-    .nirs4all_with_archive(model, function(archive) .nirs4all_call("retrain",
-      c(.nirs4all_ask("retrain"), destination = destination, archive = archive), record))
-    made <- .nirs4all_fitted_of(destination)
-  }
+  destination <- tempfile(fileext = ".n4a")
+  on.exit(unlink(destination))
+  answer <- .nirs4all_with_archive(model, function(archive) .nirs4all_call("retrain",
+    c(.nirs4all_ask("retrain"), destination = destination, archive = archive), record))
+  made <- .nirs4all_model_answer(answer, destination)
   if (inherits(source, "nirs4all_session")) source$model <- made
   made
 }
@@ -253,15 +238,14 @@ nirs4all_explain <- function(model, data, method = "auto", n_background = 100, b
                              output = NULL, feature_names = NULL, group_width = NULL, group_ranges = NULL, baseline = "background",
                              n_permutations = NULL, n_coalitions = NULL, lime_kernel_width = NULL, lime_ridge = NULL,
                              random_state = NULL, engine = "n4m", include_rows = FALSE, sample_ids = NULL) {
-  if (!is.null(sample_ids)) data <- list(X = data, sample_ids = sample_ids)
   model <- .nirs4all_as_model(model)
-  if (!inherits(model, "nirs4all_run")) stop("only the model of a run has an explanation", call. = FALSE)
+  if (!inherits(model, c("nirs4all_run", "nirs4all_runs"))) stop("only the model of a run has an explanation", call. = FALSE)
   keys <- setdiff(names(formals()), c("model", "data", "sample_ids"))
   options <- Filter(Negate(is.null), mget(keys, inherits = FALSE))
   for (name in intersect(c("sample_indices", "background_indices", "feature_names", "group_ranges"), names(options)))
     options[[name]] <- as.list(options[[name]])
   .nirs4all_warn(.nirs4all_call("explain", .nirs4all_ask("explain"), do.call(.nirs4all_object, c(
-    list(model = model$native_json), .nirs4all_new_rows(data), list(options = if (length(options)) .nirs4all_json(options) else "{}")))))
+    list(model = model$native_json), .nirs4all_new_rows(data, sample_ids), list(options = if (length(options)) .nirs4all_json(options) else "{}")))))
 }
 
 #' Compare new data with the training of a model
@@ -277,8 +261,9 @@ nirs4all_trained_on <- function(object, data)
 #' @rdname nirs4all_trained_on
 #' @export
 nirs4all_training_columns <- function(object, data) {
-  trained <- if (inherits(object, c("nirs4all_run", "nirs4all_runs", "nirs4all_session")) || .nirs4all_is_path(object) && endsWith(object, ".n4a"))
-    list(model = .nirs4all_as_model(object)$native_json) else list(trained = .nirs4all_dataset_text(object))
+  trained <- if (.nirs4all_is_path(object) && is.null(.nirs4all_record_text(object))) list(trained = .nirs4all_quote(.nirs4all_full_path(object))) else
+    if (inherits(object, c("nirs4all_run", "nirs4all_runs", "nirs4all_session"))) list(model = .nirs4all_as_model(object)$native_json) else
+      list(trained = .nirs4all_dataset_text(object))
   answer <- .nirs4all_warn(.nirs4all_call("training_columns", record = do.call(.nirs4all_object, c(
     list(given = .nirs4all_dataset_text(data)), trained))))
   lapply(answer$columns, function(columns) as.integer(unlist(columns)) + 1L)
