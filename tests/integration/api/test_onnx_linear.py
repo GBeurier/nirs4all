@@ -1,11 +1,11 @@
-"""Public SDK ONNX export and Core CPU inference against fitted sklearn models."""
+"""Public SDK ONNX export and ONNX Runtime inference against fitted sklearn models."""
 
 from __future__ import annotations
 
 import hashlib
+import json
 import pickle
 
-from nirs4all_core import _onnx_linear
 import numpy as np
 import pandas as pd
 import pytest
@@ -20,6 +20,23 @@ _FEATURES = ("age", "pressure", "temperature")
 _TARGETS = ("response", "reference")
 _REPRESENTATION = "raw"
 _OUTPUT_REPRESENTATION = "original"
+
+
+def _exported_graph(archive, folder, features, targets):
+    path = folder / "model.n4a"
+    path.write_bytes(archive)
+    directory = folder / "members"
+    report = nirs4all.command("n4a-read", {"archive": path, "directory": directory, "artifact": "model"})
+    assert report["archive_sha256"] == hashlib.sha256(archive).hexdigest()
+    members = {item["path"]: (directory / item["file"]).read_bytes() for item in report["members"]}
+    descriptor = json.loads(members["model/descriptor.json"])
+    assert descriptor["axes"] == {
+        "feature_names": list(features), "target_names": list(targets),
+        "input_representation": _REPRESENTATION, "output_representation": _OUTPUT_REPRESENTATION,
+    }
+    graph = members["model/graph.onnx"]
+    assert descriptor["graph_sha256"] == hashlib.sha256(graph).hexdigest()
+    return graph
 
 
 @pytest.fixture
@@ -42,7 +59,7 @@ def data() -> tuple[np.ndarray, np.ndarray]:
         pytest.param(LinearRegression, False, (False, False), 1, id="ols-identity-scaler-one-no-intercept"),
     ],
 )
-def test_export_onnx_linear_replays_fitted_sklearn_on_unseen_rows(data, estimator_type, fit_intercept, scaler_flags, n_targets) -> None:
+def test_export_onnx_linear_replays_fitted_sklearn_on_unseen_rows(tmp_path, data, estimator_type, fit_intercept, scaler_flags, n_targets) -> None:
     pytest.importorskip("skl2onnx", exc_type=ModuleNotFoundError)
     ort = pytest.importorskip("onnxruntime", exc_type=ModuleNotFoundError)
     x, y = data
@@ -57,28 +74,14 @@ def test_export_onnx_linear_replays_fitted_sklearn_on_unseen_rows(data, estimato
         fitted, feature_names=_FEATURES, target_names=target_names, input_representation=_REPRESENTATION, output_representation=_OUTPUT_REPRESENTATION,
     )
     assert pickle.dumps(fitted) == fitted_state
-    info = _onnx_linear.inspect_onnx_linear(archive)
-    assert info["feature_names"] == list(_FEATURES)
-    assert info["target_names"] == list(target_names)
-    assert info["input_representation"] == _REPRESENTATION
-    assert info["output_representation"] == _OUTPUT_REPRESENTATION
-    assert info["container_sha256"] == hashlib.sha256(archive).hexdigest()
+    graph = _exported_graph(archive, tmp_path, _FEATURES, target_names)
+    session = ort.InferenceSession(graph, providers=["CPUExecutionProvider"])
+    assert session.get_providers() == ["CPUExecutionProvider"]
 
     for order in ([18, 19, 20, 21, 22, 23], [23, 19, 21, 18, 22, 20]):
         held_out = x[order]
-        ids = [f"sample:{i}" for i in order]
-        predicted = _onnx_linear.predict_onnx_linear(
-            archive, held_out, feature_names=list(_FEATURES), sample_ids=ids, input_representation=_REPRESENTATION, ort=ort,
-        )
-        assert predicted["sample_ids"] == ids
-        assert predicted["target_names"] == list(target_names)
-        assert predicted["output_representation"] == _OUTPUT_REPRESENTATION
-        assert predicted["runtime"] == {"version": ort.__version__, "provider": "CPUExecutionProvider"}
-        for field in ("container_sha256", "graph_sha256", "model_fingerprint"):
-            assert predicted[field] == info[field]
-        values = predicted["values"]
+        values, = session.run(None, {"features": held_out})
         assert values.shape == (len(order), n_targets)
-        assert predicted["shape"] == [len(order), n_targets]
         assert values.dtype == np.float32
         np.testing.assert_allclose(values, fitted.predict(held_out).reshape(len(order), n_targets), rtol=2e-6, atol=3e-5)
 
@@ -140,7 +143,7 @@ def test_export_onnx_linear_refuses_a_scaler_of_another_width(data) -> None:
         )
 
 
-def test_export_onnx_linear_float64_collinear_nirs() -> None:
+def test_export_onnx_linear_float64_collinear_nirs(tmp_path) -> None:
     pytest.importorskip("skl2onnx", exc_type=ModuleNotFoundError)
     ort = pytest.importorskip("onnxruntime", exc_type=ModuleNotFoundError)
     rng = np.random.default_rng(413)
@@ -165,18 +168,16 @@ def test_export_onnx_linear_float64_collinear_nirs() -> None:
     archive = nirs4all.export_onnx_linear(
         fitted, feature_names=features, target_names=["content_pct"], input_representation=_REPRESENTATION, output_representation=_OUTPUT_REPRESENTATION,
     )
-    assert _onnx_linear.inspect_onnx_linear(archive)["output_representation"] == _OUTPUT_REPRESENTATION
+    graph = _exported_graph(archive, tmp_path, features, ["content_pct"])
     x32 = held_out.astype(np.float32)
-    result = _onnx_linear.predict_onnx_linear(
-        archive, x32, feature_names=features, sample_ids=[f"holdout:{i}" for i in range(len(x32))], input_representation=_REPRESENTATION, ort=ort,
-    )
+    session = ort.InferenceSession(graph, providers=["CPUExecutionProvider"])
+    values, = session.run(None, {"features": x32})
     reference = fitted.predict(held_out)
     cast_inputs = fitted.predict(x32.astype(np.float64))
     cast_model = x32 @ fitted.coef_.astype(np.float32) + np.float32(fitted.intercept_)
-    assert result["output_representation"] == _OUTPUT_REPRESENTATION
-    assert result["values"].dtype == np.float32
-    assert result["values"].shape == (len(held_out), 1)
-    actual = result["values"][:, 0]
+    assert values.dtype == np.float32
+    assert values.shape == (len(held_out), 1)
+    actual = values[:, 0]
     rmse = float(np.sqrt(np.mean((reference - labels[160:]) ** 2)))
     errors = {
         "input_cast": float(np.max(np.abs(cast_inputs - reference))),

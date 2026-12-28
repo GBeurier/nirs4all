@@ -18,7 +18,7 @@ import warnings
 from pathlib import Path
 
 import nirs4all_core
-from nirs4all_core import _charts, _conformal, _dataset, _execution, _n4a, _n4m_roles, _native_pipeline, _pipeline, _sklearn_host
+from nirs4all_core import _charts, _conformal, _dataset, _n4m_roles, _native_pipeline, _sklearn_host
 import nirs4all_io
 import numpy as np
 
@@ -177,29 +177,30 @@ def open_saved(file: Path, kind: str, plan: dict):
         return {"summary": experiment.summary(), "scores": experiment.compare(), "predictions": experiment.predictions()}
     if kind == "workspace":
         return read_workspace(file)
-    with nirs4all_core.open_n4a_file(file) as container:
-        return container.view()
+    return nirs4all.command("inspect_n4a", {"archive": file})
 
 
 def saved_canonical(file: Path, query: Path, data: Path | None, work: Path, plan: dict) -> dict:
     library = Path(os.environ["N4M_LIBRARY_PATH"]).resolve()
-    methods = {"methods_library_path": str(library), "methods_library_sha256": hashlib.sha256(library.read_bytes()).hexdigest()}
-    archive, model = file.read_bytes(), None
+    methods = {"methods_library": library, "methods_library_sha256": hashlib.sha256(library.read_bytes()).hexdigest(),
+               "expected_archive_sha256": plan["sha256"]}
+    model = None
     if data is not None:
-        fresh = _n4a.retrain_n4a_native(archive, record=data.read_bytes(), run_id="run:retrain", container_id="retrain", **methods)
-        archive, model = fresh["archive_bytes"], fresh["view"]["training"]
-    predicted = nirs4all_core.predict_n4a_native(
-        archive, record=query.read_bytes(), entrypoint="predict-external", source_id="spectra", partition="test",
-        request_id="request:predict", run_id="run:predict", **methods,
-    )
+        destination = work / f"{HOST}.retrained.n4a"
+        model = nirs4all.command("n4a-retrain", {**methods, "archive": file, "input": data, "destination": destination,
+                                               "run_id": "run:retrain", "container_id": "retrain", "embed_training_record": "true"})
+        methods["expected_archive_sha256"] = model["archive_sha256"]
+        file = destination
+    predicted = nirs4all.command("n4a-predict", {**methods, "archive": file, "input": query, "entrypoint": "predict-external",
+                                                "source_id": "spectra", "partition": "test", "request_id": "request:predict", "run_id": "run:predict"})
     return {"model": model, "prediction": predicted}
 
 
 def saved_recipe(file: Path, query: Path | None, data: Path, work: Path, plan: dict) -> dict:
-    recipe = work / f"{HOST}.recipe.json"
-    with nirs4all_core.open_n4a_file(file) as container:
-        recipe.write_bytes(container.member("recipe.json"))
-    return _execution.run_portable_pipeline(recipe, json.loads(data.read_text()))
+    directory = work / f"{HOST}.recipe"
+    report = nirs4all.command("n4a-read", {"archive": file, "directory": directory, "member": "recipe.json"})
+    return nirs4all.command("portable-pipeline-run", {"methods_library": os.environ["N4M_LIBRARY_PATH"], "definition_yaml": directory / report["members"][0]["file"]},
+                            {"schema_version": 1, "dataset": json.loads(data.read_bytes())})
 
 
 def saved_native(file: Path, query: Path, data: Path | None, work: Path, plan: dict) -> dict:
@@ -365,11 +366,13 @@ def observe(plan: dict, work: Path) -> dict:
     observation = {"status": "ok", "message": "", "fit": None, "replay": None, **({"dataset": json.loads(data_text)} if files else {})}
     query = json.loads(Path(plan["query"]).read_text()) if plan.get("query") else None
     if route == "portable":
-        recipe = plan.get("recipe_file")
-        if recipe is None:
-            recipe = work / "recipe.json"
-            recipe.write_text(json.dumps(plan["recipe"]))
-        observation["fit"] = _execution.run_portable_pipeline(Path(recipe), json.loads(data_text))
+        request = {"schema_version": 1, "dataset": json.loads(data_text)}
+        options = {"methods_library": os.environ["N4M_LIBRARY_PATH"]}
+        if plan.get("recipe_file"):
+            options["definition_yaml"] = plan["recipe_file"]
+        else:
+            request["definition"] = plan["recipe"]
+        observation["fit"] = nirs4all.command("portable-pipeline-run", options, request)
         return observation
     if route == "native-robustness":
         options = dict(plan["recipe"])
@@ -415,7 +418,8 @@ def observe(plan: dict, work: Path) -> dict:
         )
         fit = {"calibration": calibration}
         if "predict" in plan["operations"]:
-            fit["prediction"] = _conformal.predict_intervals(archive, Path(plan["query_record"]).read_text())
+            fit["prediction"] = nirs4all.command("calibrate", {"archive": archive, "methods_library": os.environ["N4M_LIBRARY_PATH"], "run_id": "run:predict"},
+                                                 {"dataset": json.loads(Path(plan["query_record"]).read_bytes())})
         if "metrics" in plan["operations"]:
             prediction = fit["prediction"]
 
@@ -444,13 +448,20 @@ def observe(plan: dict, work: Path) -> dict:
     if route == "native":
         folds = json.loads(Path(plan["folds"]).read_text())["folds"] if plan.get("folds") else None
         host = _sklearn_host.SklearnHost() if plan["id"].startswith("host.sklearn.") else None
-        recipe = _pipeline.load_pipeline_definition(Path(plan["recipe_file"])).source if plan.get("recipe_file") else plan["recipe"]
+        workspace = work / f"{HOST}.workspace" if "workspace" in plan["operations"] else None
+        recipe = plan["recipe"]
         if "stale" in plan["operations"]:
             root = work / f"{HOST}.workspace"
             opened = nirs4all.create_workspace(root)
             nirs4all.open_workspace(root).save_recipe("a", recipe)
             nirs4all.workspace(opened, "remove_recipe", recipe_id="a")
-        if "datasets" in recipe:
+        if plan.get("recipe_file"):
+            result = nirs4all.run(
+                Path(plan["recipe_file"]), nirs4all_io.dataset(json.loads(data_text)).multimodal,
+                workspace_path=workspace, save_artifacts=workspace is not None, save_charts=False, verbose=0,
+            )
+            model = result.pipeline
+        elif "datasets" in recipe:
             data = _dataset.dataset(json.loads(data_text))
             if "models" in plan["operations"]:
                 batches = [{"dataset": data.to_dict()}] * recipe["datasets"]
@@ -463,8 +474,8 @@ def observe(plan: dict, work: Path) -> dict:
                 saved = nirs4all.export(result, work / "python.winner.json")
                 return {**observation, "fit": {"runs": [nirs4all.load_model(saved).to_dict()]}}
             return {**observation, "fit": {"runs": [run.to_dict() for run in getattr(result, "pipelines", result)]}}
-        workspace = work / f"{HOST}.workspace" if "workspace" in plan["operations"] else None
-        model = _native_pipeline.run_pipeline(data_text, recipe, operands=operands, folds=folds, host=host, workspace=workspace)
+        else:
+            model = _native_pipeline.run_pipeline(data_text, recipe, operands=operands, folds=folds, host=host, workspace=workspace)
         if "second_names" in plan["operations"]:
             nirs4all.transform(model, json.loads(data_text), sample_ids=["extra"])
         if "replacement" in plan["operations"]:
@@ -477,10 +488,8 @@ def observe(plan: dict, work: Path) -> dict:
             file = model.export(work / "python.model.n4a")
             model = nirs4all.load_model(file.rename(work / "python.model.json"))
         if "extra_field" in plan["operations"]:
-            from nirs4all_core._native_pipeline import _invoke, _library
-
             request = {"model": model.to_dict(), "dataset": json.loads(data_text), "extra": True}
-            _invoke(None, "retrain", request, methods_library=_library(None), run_id="run:again")
+            nirs4all.command("retrain", {"methods_library": os.environ["N4M_LIBRARY_PATH"], "run_id": "run:again"}, request)
         if "changed_model" in plan["operations"]:
             directory = work / f"{HOST}.experiment"
             nirs4all.RunResult(model).save(directory)
