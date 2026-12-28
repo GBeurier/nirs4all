@@ -7,7 +7,8 @@ use serde_json::{json, Value};
 pub(crate) use crate::conformal_rows::CALIBRATION_MEMBER;
 use crate::conformal_rows::{calibrate_container, ConformalRequest};
 pub use crate::conformal_rows::{
-    calibrate_predictions, ConformalOptions, ConformalRows, PredictionCalibration,
+    calibrate_predictions, conformal_request, ConformalOptions, ConformalRows,
+    PredictionCalibration,
 };
 use crate::n4a::N4aMemoryBudget;
 use crate::n4a_file::{

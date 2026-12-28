@@ -778,6 +778,12 @@ impl ConformalRequest {
     }
 }
 
+pub fn conformal_request(request: &str) -> Result<Value, String> {
+    serde_json::from_str::<ConformalRequest>(request)
+        .map_err(text)?
+        .answer()
+}
+
 /// Apply a stored calibration to the supplied predictions.
 pub fn apply_calibration(
     calibration: &PredictionCalibration,
