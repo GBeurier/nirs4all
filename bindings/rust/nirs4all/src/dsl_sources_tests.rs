@@ -254,7 +254,7 @@ fn new_rows_need_the_sources_of_the_training() {
     let wide = source(&super::data(), "nir", 0..7, &rows);
     refused(
         &|sources| sources[1] = wide.clone(),
-        r#"the source "nir" has 7 columns; the model was trained on 4"#,
+        "the source `nir` has 7 columns and the training data has 4, without a name",
     );
     // A source that the model did not read stays aside.
     let mut more = data.clone();

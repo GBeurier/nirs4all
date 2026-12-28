@@ -457,10 +457,11 @@ fn the_command_explains_an_archive() {
 /// Columns without a name have the one of their position on the axis.
 #[test]
 fn a_group_is_named_by_its_wavelengths() {
-    let (mut data, record) = (data(), run(json!([step(RIDGE_STEP)]), &data()).unwrap());
+    let mut data = data();
+    data["dataset"]["sources"][0]["feature_names"] = Value::Null;
+    let record = run(json!([step(RIDGE_STEP)]), &data).unwrap();
     let source = &mut data["dataset"]["sources"][0];
     let axis = source["axes"][1].as_str().unwrap().to_owned();
-    source["feature_names"] = Value::Null;
     source["axis_units"] = json!({&axis: "nm"});
     source["axis_coordinates"] =
         json!({&axis: [1100.0, 1102.5, 1105.0, 1107.5, 1110.0, 1112.5, 1115.0]});

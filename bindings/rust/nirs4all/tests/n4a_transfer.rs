@@ -511,8 +511,7 @@ fn a_model_without_folds_is_fitted_again_without_folds() {
 fn what_a_transfer_cannot_do_is_refused() {
     let source = first();
     let narrow = record(&scenario!("data/composition_transfer_8x2.json"), "train");
-    const BANDS: &str = "the new data does not match the fitted estimator: \
-                         the bands of `spectra` differ from the training data";
+    const BANDS: &str = "the source `spectra` has 2 columns and the training data has 3";
     assert!(refusal(&source, &narrow, None).contains(BANDS));
     let bands = |mut record: Value, bands: [f64; 3]| {
         record["dataset"]["sources"][0]["axis_units"] = json!({"wavelength": "nm"});
