@@ -46,9 +46,8 @@ class ResidualModel(BaseEstimator):
 
     def recipe_steps(self, before: list[Any], step: Mapping[str, Any]) -> list[Any]:
         """Write this model in the language of the recipes: the steps before it, then a `residual` step."""
-        if set(step) - {"model", "residual", "name"}:
-            raise ValueError("a residual model has no search of its own; write the choices of its base and of its learner with `_or_` in a `residual` step")
         options = {key: getattr(self, key) for key in ("base", "learner", "lam", "gate", "rli_threshold", "train_params")}
         name = step.get("name") or self.name
         # Without a name, Core names each pair after its own models.
-        return [*before, {"residual": options | ({"name": name} if name else {})}]
+        fields = {key: value for key, value in step.items() if key not in ("model", "residual", "name")}
+        return [*before, {**fields, "residual": options | ({"name": name} if name else {})}]

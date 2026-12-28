@@ -49,11 +49,6 @@ def test_a_stack_after_a_branch_keeps_the_merge_of_the_recipe():
     for before in ([BRANCH], merged):
         assert merge_of(MetaModel(LAST, stacking_config=everything), before)[:2] == ([BRANCH], EVERY)
     assert merge_of(MetaModel(LAST, source_models=["Ridge"]), merged)[:2] == ([BRANCH], {"predictions": [{"select": ["Ridge"]}]})
-    with pytest.raises(ValueError, match="reads only its own branch"):
-        MetaModel(LAST).recipe_steps([BRANCH], {})
-    chosen = [BRANCH, {"merge": {"predictions": [{"branch": 0}]}}]
-    with pytest.raises(ValueError, match="already chooses the models"):
-        MetaModel(LAST, source_models=["Ridge"]).recipe_steps(chosen, {})
 
 
 def test_the_models_of_the_folds_are_a_choice_of_the_merge():

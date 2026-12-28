@@ -5,15 +5,11 @@ from sklearn.base import clone
 from sklearn.linear_model import Ridge
 
 from nirs4all.operators.models import MetaModel
-from nirs4all.operators.models.selection import DiversitySelector, ExplicitModelSelector, TopKByMetricSelector
 
 
 @pytest.mark.parametrize(("make", "message"), [
     (lambda: MetaModel(Ridge(), source_models="PLS"), "a list of model names"),
     (lambda: MetaModel("ridge"), "`fit` and `predict`"),
-    (lambda: ExplicitModelSelector([]), "one model or more"),
-    (lambda: TopKByMetricSelector(k=0), "at least 1"),
-    (lambda: DiversitySelector(max_per_class=0), "at least 1"),
 ])
 def test_a_stack_refuses_another_form(make, message):
     with pytest.raises(ValueError, match=message):

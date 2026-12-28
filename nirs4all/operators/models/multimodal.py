@@ -270,11 +270,6 @@ class MultimodalClassifier(ClassifierMixin, _Multimodal):
 def _rows(block: Any, rows: np.ndarray) -> Any:
     return block.iloc[rows] if hasattr(block, "iloc") else block[rows]
 
-    @available_if(lambda self: hasattr(getattr(self, "model_", self.model), "decision_function"))
-    def decision_function(self, X: Any, *, source_masks: Mapping[str, np.ndarray] | None = None) -> np.ndarray:
-        """The score of each class, or of the second one of two classes."""
-        return np.asarray(self.model_.decision_function(self._features(X, source_masks)))
-
 
 def _fit_blocks(model: Any, blocks: list[np.ndarray], y: np.ndarray) -> Any:
     """Fit a model of Methods on blocks. Core gives it their widths."""
