@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+- Calibration and robustness match DataFrame columns by target or class name. Predictions from a fitted model keep their target names for intervals and coverage.
 - Install and import `nirs4all` for all Python functions. The compiled wheel is internal and the `n4a` import is gone.
 
 - `inspect_n4a` can read a native training archive that requires the Web host to run.

@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from nirs4all_core import _fitted_model, _native_pipeline, _sklearn_host
+from nirs4all_core._conformal import _labels
 import numpy as np
 from nirs4all_io.rows import prediction_names
 
@@ -69,6 +70,14 @@ def rows_of_a_run(data: Any, selector: Mapping[str, Any] | None = None) -> tuple
     return record_of(dataset), chosen, dataset.repetition
 
 
+def prediction_columns(result: PredictResult) -> dict[str, Any]:
+    """The target names supplied by the user, excluding generated model labels."""
+    if result.metadata.get("unnamed_targets"):
+        return {}
+    return {"prediction_names": result.metadata.get("target_names", []),
+            "counted_predictions": result.metadata.get("counted_predictions", False)}
+
+
 def points(model: Any, rows: dict[str, Any]) -> dict[str, Any]:
     """The predictions of a Python estimator in the order of the rows of Core."""
     if not hasattr(model, "predict"):
@@ -80,10 +89,12 @@ def points(model: Any, rows: dict[str, Any]) -> dict[str, Any]:
         if answer.sample_ids is not None:
             ids = answer.sample_ids
         y, scores, classes = answer.y_pred, answer.y_proba, answer.class_names
+        names = prediction_columns(answer)
     else:
+        names = _labels(answer)
         y, classes = np.asarray(answer), getattr(model, "classes_", None)
         scores = _sklearn_host.SklearnHost.call_rows(model, "predict_proba", [X], rows) if classes is not None and hasattr(model, "predict_proba") else None
     if classes is None:
-        return {"sample_ids": ids, "values": y.reshape(len(y), -1).tolist()}
+        return {**names, "sample_ids": ids, "values": y.reshape(len(y), -1).tolist()}
     values = [[] for _ in y] if scores is None else np.asarray(scores).tolist()
-    return {"sample_ids": ids, "labels": y.reshape(-1).tolist(), "classes": np.asarray(classes).tolist(), "values": values}
+    return {**_labels(scores), "sample_ids": ids, "labels": y.reshape(-1).tolist(), "classes": np.asarray(classes).tolist(), "values": values}

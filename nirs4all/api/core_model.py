@@ -74,7 +74,7 @@ def predict(model: NativePipeline | NativeMultimodal | FittedModel, data: Any, s
         answer = model.predict(**_given(data, sample_ids))
     return PredictResult(
         y_pred=np.asarray(answer["y_pred"]),
-        metadata={key: answer[key] for key in ("target_names", "row_identity", "cut_points") if key in answer},
+        metadata={key: answer[key] for key in ("target_names", "unnamed_targets", "row_identity", "cut_points") if key in answer},
         model_name=answer.get("model_name", ""),
         sample_ids=None if answer["unnamed_matrix"] else answer["sample_ids"],
         y_proba=np.asarray(answer["y_proba"]) if "y_proba" in answer else None,

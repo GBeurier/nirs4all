@@ -181,3 +181,25 @@ def test_read_a_model_member(tmp_path: Path) -> None:
     part, = report["members"]
     assert part["path"] == member["path"]
     assert sha256((directory / part["file"]).read_bytes()).hexdigest() == member["sha256"]
+
+
+def test_target_tables() -> None:
+    import pandas as pd
+
+    case = json.loads((ROOT / "functions/target_tables.json").read_text())
+    cal, position, config = (case[key] for key in ("calibration", "position", "configuration"))
+    targets = pd.DataFrame(case["targets"])
+    options = dict(coverages=cal["coverage"], training_ids=[])
+    fitted = nirs4all.calibrate_predictions(pd.DataFrame(cal["truth"]), targets, case["sample_ids"], **options)
+    for prediction in (pd.DataFrame(cal["new"]), nirs4all.PredictResult(pd.DataFrame(cal["new"]).values, metadata={"target_names": list(cal["new"])})):
+        found = nirs4all.predict_calibrated(fitted, prediction, ["e", "f"])
+        np.testing.assert_equal(found.interval(cal["coverage"]).upper, cal["upper"])
+        assert all(m["unit_coverage"] == 1 for m in nirs4all.conformal_metrics(found, pd.DataFrame(cal["new"])[["ash", "oil"]]))
+    with pytest.warns(UserWarning, match=position["warning"]) as seen:
+        nirs4all.calibrate_predictions(position["values"], targets, case["sample_ids"], **options)
+    assert len(seen) == 1
+    group = pd.DataFrame({"site": config["site"]})
+    data = nirs4all.dataset(dict(train_x=case["X"], train_y=targets, train_group=group,
+                                 test_x=case["X"], test_y=pd.DataFrame(config["test_y"]), test_m=group))
+    np.testing.assert_equal(data.y()[-4:], position["values"])
+    assert list(data.metadata()["site"]) == config["site"] * 2
