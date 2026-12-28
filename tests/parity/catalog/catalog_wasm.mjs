@@ -52,8 +52,8 @@ export async function exchange(text, data) {
 function restore({ recipe, states, feature_names: feature_names }) {
   const bytes = states.map(({ n4me_base64: text }) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0)));
   const steps = recipe.pipeline.map((step) => (typeof step === 'string' ? { class: step } : step));
-  return m.RolePipeline.fromStates(steps.map((step) => ({ method_id: (step.method_id ?? step.class).replace(/^n4m:/, ''), params: step.params ?? {} })), bytes,
-    { feature_names, classNames: states.at(-1)?.class_names });
+  return m.RolePipeline.fromStates(steps.map((step) => ({ methodId: (step.method_id ?? step.class).replace(/^n4m:/, ''), params: step.params ?? {} })), bytes,
+    { featureNames: feature_names, classNames: states.at(-1)?.class_names });
 }
 async function sdk(c, replay) {
   if (c.operation) {
@@ -79,7 +79,7 @@ async function sdk(c, replay) {
     try {
       const X = mat(c.dataset.dataset.sources[0].array.values), classifier = pipeline.stepsInfo().at(-1).role === 'classifier';
       const cold = { values: classifier ? Array.from(pipeline.predictLabels(X), (v) => [v]) : rows(pipeline.predict(X)) };
-      const prob = classifier ? { classes: pipeline.classes(), probabilities: rows(pipeline.predict_proba(X)) } : undefined;
+      const prob = classifier ? { classes: pipeline.classes(), probabilities: rows(pipeline.predictProba(X)) } : undefined;
       return { record: model, cold, prob };
     } finally {
       pipeline.dispose();
@@ -92,7 +92,7 @@ function inputs(d) {
   const a = {};
   for (const [key, name] of Object.entries({
     axis: 'axis',
-    sample_weight: 'sample_weight',
+    sample_weight: 'sampleWeight',
     external_parameter: 'externalParameter',
     groups: 'groups',
     labels: 'labels',
@@ -162,7 +162,7 @@ function direct(c, d) {
           values: role === 'classifier' ? model.predictLabels(probe).map((v) => [v]) : rows(model.predict(probe)),
         };
         if (role === 'classifier' && c.prediction_names)
-          Object.assign(result, { classes: model.classes(), probabilities: rows(model.predict_proba(probe)) });
+          Object.assign(result, { classes: model.classes(), probabilities: rows(model.predictProba(probe)) });
       }
     } finally {
       model.dispose();
