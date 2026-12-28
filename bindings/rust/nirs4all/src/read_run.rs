@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use dag_ml_core::{without_states, NodeId};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::results_read::read_results;
@@ -47,12 +48,38 @@ fn classes(run: &Value) -> Vec<Value> {
     }
 }
 
+/// The name of the output, including a join or a base model selected by row.
+pub(crate) fn model_name(run: &Value) -> String {
+    let output = &run["package"]["output_bindings"][0]["node_id"];
+    if let Some(id) = output.as_str() {
+        if let Some(name) = run["results"]["manifest"]["run"]["models"][id]["name"].as_str() {
+            return name.into();
+        }
+    }
+    // A saved model has its fitted graph even without the results of the run.
+    let nodes = &run["package"]["template"]["graph"]["nodes"];
+    let mut models = nodes
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .filter(|node| node["kind"] == "model");
+    models
+        .clone()
+        .find(|node| node["id"] == *output)
+        .or_else(|| models.next())
+        .and_then(|node| dag_ml_core::NodeSpec::deserialize(node).ok())
+        .and_then(|node| crate::run_result::described(&node, &Value::Null))
+        .and_then(|model| model["name"].as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
 /// The answer of [`read_results`] for `answer`, one run or several. `notes` also has the recipes
 /// that failed beside the others, in `failed`, and says it first in `warnings`. `classes` are
 /// those of the final model, and `steps` its steps before the models.
 pub fn read_run(answer: &Value, request: &Value) -> Result<Vec<Value>, String> {
     let records = records(answer);
-    if ["classes", "steps"]
+    if ["classes", "steps", "model_name"]
         .iter()
         .any(|name| request["name"] == *name)
     {
@@ -64,9 +91,10 @@ pub fn read_run(answer: &Value, request: &Value) -> Result<Vec<Value>, String> {
                 &best
             }
         };
-        return match request["name"] == "steps" {
-            true => crate::pipeline_workflow::pipeline_steps::pipeline_steps(run),
-            false => Ok(vec![json!({ "classes": classes(run) })]),
+        return match request["name"].as_str() {
+            Some("model_name") => Ok(vec![json!({"model_name":model_name(run)})]),
+            Some("steps") => crate::pipeline_workflow::pipeline_steps::pipeline_steps(run),
+            _ => Ok(vec![json!({ "classes": classes(run) })]),
         };
     }
     if records.iter().any(|run| run["results"].is_null()) {

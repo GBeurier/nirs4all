@@ -441,3 +441,41 @@ fn a_group_is_named_by_its_wavelengths() {
     let answer = explain(&record, &data, json!({})).unwrap();
     assert_eq!(answer["axis"]["kind"], "feature_index");
 }
+
+#[test]
+fn the_answer_names_the_model_and_ranks_the_columns() {
+    let data = data();
+    let mut ridge = step(RIDGE_STEP);
+    ridge["name"] = json!("moisture");
+    let model = run(json!([ridge]), &data).unwrap();
+    let answer = explain(&model, &data, json!({"sample_indices":[2,1]})).unwrap();
+    assert_eq!(answer["model_name"], "moisture");
+    let summary = &answer["summary"];
+    let importance: Vec<f64> = read(&summary["mean_abs"]);
+    let order: Vec<usize> = read(&summary["order"]);
+    assert_eq!(order.len(), importance.len());
+    assert!(order
+        .windows(2)
+        .all(|pair| importance[pair[0]] >= importance[pair[1]]));
+    let shares: Vec<f64> = read(&summary["shares"]);
+    assert!((shares.iter().sum::<f64>() - 1.).abs() < 1e-12);
+    assert_eq!(summary["base_value"], answer["expected_value"][0][0]);
+    let predicted = crate::pipeline_workflow::predict_pipeline(
+        &json!({"model":model,"dataset":data}),
+        &library(),
+        "predict",
+    )
+    .unwrap();
+    assert_eq!(predicted["model_name"], "moisture");
+}
+
+#[test]
+fn a_package_uses_the_same_row_checks() {
+    let data = data();
+    let model = run(json!([step(RIDGE_STEP)]), &data).unwrap();
+    for engine in ["shap", "lime"] {
+        let options = json!({"engine":engine, "sample_indices":[1,1]});
+        let refusal = explain(&model, &data, options).unwrap_err();
+        assert!(refusal.contains("each row once"), "{refusal}");
+    }
+}

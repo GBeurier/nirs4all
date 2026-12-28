@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 
 use super::dsl_sources::{Columns, NewRows};
 use super::{read_rows, FittedPipeline};
+use crate::methods::host::{host_session, HostAction, HostCall, HostRows, HostTask};
 use crate::methods::{n4m_controller_id, N4mRole};
 
 /// Methods enumerates every coalition of at most this many groups.
@@ -85,6 +86,8 @@ enum Output {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 struct Options {
+    engine: Option<String>,
+    include_rows: bool,
     method: Method,
     baseline: Baseline,
     /// Rows of the data to explain, all of them by default.
@@ -108,6 +111,8 @@ struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            engine: None,
+            include_rows: false,
             method: Method::Auto,
             baseline: Baseline::Background,
             sample_indices: None,
@@ -159,6 +164,18 @@ impl Model<'_> {
         }
     }
 
+    fn masked_metadata(&self, row: Option<usize>, count: usize) -> Value {
+        match (row, self.rows.metadata.as_object()) {
+            (Some(at), Some(columns)) => {
+                let repeated = |(name, cells): (&String, &Value)| {
+                    (name.clone(), Value::Array(vec![cells[at].clone(); count]))
+                };
+                Value::Object(columns.iter().map(repeated).collect())
+            }
+            _ => Value::Null,
+        }
+    }
+
     fn masked(&mut self, x: NumericMatrix, row: Option<usize>) -> Result<Predicted, String> {
         let count = x.rows;
         let original = self.rows;
@@ -167,15 +184,7 @@ impl Model<'_> {
             Some(at) => vec![original.sample_ids[at].clone()],
             None => (0..count).map(|row| format!("explain:{row}")).collect(),
         };
-        let metadata = match (row, original.metadata.as_object()) {
-            (Some(at), Some(columns)) => {
-                let repeated = |(name, cells): (&String, &Value)| {
-                    (name.clone(), Value::Array(vec![cells[at].clone(); count]))
-                };
-                Value::Object(columns.iter().map(repeated).collect())
-            }
-            _ => Value::Null,
-        };
+        let metadata = self.masked_metadata(row, count);
         self.predict(NewRows {
             sample_ids,
             numbered_rows: at.is_none() || original.numbered_rows,
@@ -422,9 +431,45 @@ use std::convert::{identity as native, identity as refusal};
 /// Explain rows with a stored model: `model` and the rows as `predict_pipeline` takes
 /// them, and `options`. The answer is a `nirs4all.explanation.v1` record.
 pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
-    let options = record.get("options").cloned().unwrap_or(json!({}));
-    let options: Options =
+    let mut options = record.get("options").cloned().unwrap_or(json!({}));
+    let package = match options["engine"].as_str() {
+        Some("shap" | "lime") => true,
+        Some("n4m") | None => false,
+        Some(name) => {
+            return Err(format!(
+                "There is no engine `{name}` to explain; use `n4m`, `shap` or `lime`."
+            ))
+        }
+    };
+    if package {
+        for key in [
+            "baseline",
+            "group_width",
+            "group_ranges",
+            "n_coalitions",
+            "lime_kernel_width",
+            "lime_ridge",
+        ] {
+            if options.get(key).is_some() {
+                return Err(format!(
+                    "engine={} does not take `{key}`; use the default engine",
+                    options["engine"]
+                ));
+            }
+        }
+        options["group_width"] = json!(1);
+    }
+    let mut options: Options =
         serde_json::from_value(options).map_err(|error| format!("`options`: {error}"))?;
+    if package {
+        options.method = match (options.engine.as_deref(), options.method) {
+            (Some("lime"), Method::Auto) => Method::Lime,
+            (Some("lime"), _) => return Err("engine='lime' has one method; leave `explainer_type` out.".into()),
+            (_, Method::Auto) => Method::Permutation,
+            (_, method @ (Method::Permutation | Method::Kernel | Method::Exact)) => method,
+            _ => return Err("engine='shap' takes permutation, kernel or exact. The default engine has `linear`.".into()),
+        };
+    }
     let sources = record["model"]["config"]["sources"].as_array();
     if let Some(table) = sources.and_then(|all| all.iter().find(|one| io::is_table(one))) {
         return Err(format!(
@@ -441,6 +486,12 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         return Err("an explanation changes the columns of one row, and the final model of this stack reads one prediction of each source for all the rows of a sample: explain a base model of the stack, which reads one row alone".into());
     }
     let rows = read_rows(record, "pipeline-explain", &["options"], None)?;
+    let external = options.engine.as_deref().filter(|name| *name != "n4m");
+    if let Some(engine) = external {
+        if rows.columns.starts.len() > 1 {
+            return Err(format!("engine='{engine}' reads one source, and this data has several. Use the default engine."));
+        }
+    }
     let graph = &package.effective_plan.graph_plan.graph;
     let labelled = crate::methods::reads_labels(graph).map_err(|error| error.to_string())?;
     let by_row = labelled
@@ -596,11 +647,19 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         .copied()
         .collect::<Vec<_>>();
     let mut kind = "";
+    let mut engine = None;
     let (mut changed, mut own_range) = (Range::new(), Range::new());
     widen(&mut own_range, &shown.values);
     for (part, positions) in parts.enumerate() {
         let own = spectra(positions);
-        let answer = if let Some(form) = affine.get(part) {
+        let answer = if let Some(name) = external {
+            let id = labelled.then(|| rows.sample_ids[positions[0]].as_str());
+            let metadata = model.masked_metadata(row_of(positions), 1);
+            let (answer, version) =
+                explain_package(name, &options, own, &background_x, &shown, id, metadata)?;
+            engine = Some(json!({"name":format!("python-{name}"),"version":version}));
+            answer
+        } else if let Some(form) = affine.get(part) {
             let answer = linear_shap(
                 &context,
                 own.as_ref(),
@@ -695,15 +754,20 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         (own.sum::<f64>() + expected[at] - prediction[at]).abs()
     });
     let gap = gap.fold(0.0, f64::max);
-    let summary = |of: fn(f64) -> f64| {
-        let mean = |group: usize| {
-            let values = attributions
-                .iter()
-                .skip(group * outputs + output)
-                .step_by(block);
-            values.map(|value| of(*value)).sum::<f64>() / explained.len() as f64
-        };
-        (0..groups.len()).map(mean).collect::<Vec<_>>()
+    let mut summary = summarize(&attributions, groups.len(), outputs, output);
+    let bases = expected
+        .iter()
+        .skip(output)
+        .step_by(outputs)
+        .copied()
+        .collect::<Vec<_>>();
+    let (low, high) = bases
+        .iter()
+        .fold((bases[0], bases[0]), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+    summary["base_value"] = if high - low <= 1e-12 * bases[0].abs().max(1.0) {
+        json!(bases[0])
+    } else {
+        json!(bases)
     };
     let nested = |values: &[f64]| {
         let row = |row: &[f64]| row.chunks(outputs).map(<[f64]>::to_vec).collect::<Vec<_>>();
@@ -711,10 +775,17 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         json!(values.chunks(block).map(row).collect::<Vec<_>>())
     };
     let flat = |values: &[f64]| json!(values.chunks(outputs).collect::<Vec<_>>());
-    let engine = crate::procedure_charts::procedure_chart_runtime();
-    let engine = engine.map_err(|error| error.to_string())?;
-    let complete =
-        method == Method::Kernel && enumerates(options.n_coalitions.unwrap_or(0), groups.len());
+    let engine = match engine {
+        Some(engine) => engine,
+        None => {
+            let runtime =
+                crate::procedure_charts::procedure_chart_runtime().map_err(|e| e.to_string())?;
+            json!({"name":"nirs4all-methods", "version":runtime.version, "abi":runtime.abi})
+        }
+    };
+    let complete = external.is_none()
+        && method == Method::Kernel
+        && enumerates(options.n_coalitions.unwrap_or(0), groups.len());
     let exact = complete || matches!(method, Method::Linear | Method::Exact | Method::Occlusion);
     let additive = !matches!(method, Method::Lime | Method::Occlusion);
     let mut settings = BTreeMap::from([
@@ -732,12 +803,12 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     ]);
     match method {
         Method::Permutation => settings.insert("n_permutations", json!(options.permutations())),
-        Method::Kernel | Method::Lime => {
+        Method::Kernel | Method::Lime if external.is_none() => {
             settings.insert("n_coalitions", json!(options.n_coalitions.unwrap_or(0)))
         }
         _ => None,
     };
-    if method == Method::Lime {
+    if external.is_none() && method == Method::Lime {
         settings.insert("lime_kernel_width", json!(options.lime_kernel_width));
         settings.insert("lime_ridge", json!(options.lime_ridge));
     }
@@ -753,11 +824,12 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         .iter()
         .map(|row| &rows.sample_ids[*row])
         .collect::<Vec<_>>();
-    Ok(json!({
+    let mut record = json!({
         "schema": "nirs4all.explanation.v1",
+        "model_name": crate::read_run::model_name(&record["model"]),
         "kind": kind,
-        "engine": {"name": "nirs4all-methods", "version": engine.version, "abi": engine.abi},
-        "exactness": if exact { "exact" } else { "sampled" },
+        "engine": engine,
+        "exactness": if exact { "exact" } else if external == Some("lime") { "surrogate" } else { "sampled" },
         "additive": additive,
         "group_aggregation": match (grouped.is_some(), method) {
             (false, _) => "none",
@@ -778,9 +850,45 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         "prediction": flat(&prediction),
         "additivity_max_abs_error": additive.then_some(gap),
         "settings": settings,
-        "summary": {"output_index": output, "mean_abs": summary(f64::abs), "mean_signed": summary(|value| value)},
+        "summary": summary,
         "warnings": warnings,
-    }))
+    });
+    if options.include_rows {
+        record["input_rows"] = explained.iter().map(|&i| json!(x[i])).collect();
+    }
+    Ok(record)
+}
+
+/// Mean effects and their shares, in column order. Equal effects rank from the last column.
+fn summarize(values: &[f64], groups: usize, outputs: usize, output: usize) -> Value {
+    let block = groups * outputs;
+    let mean = |of: fn(f64) -> f64| {
+        let one = |group| {
+            let cells = values.iter().skip(group * outputs + output).step_by(block);
+            cells.map(|v| of(*v)).sum::<f64>() / (values.len() / block) as f64
+        };
+        (0..groups).map(one).collect::<Vec<_>>()
+    };
+    let absolute = mean(f64::abs);
+    let total = absolute.iter().sum::<f64>();
+    let shares = absolute
+        .iter()
+        .map(|v| if total > 0. { v / total } else { *v });
+    let mut order = (0..groups).rev().collect::<Vec<_>>();
+    order.sort_by(|&a, &b| absolute[b].total_cmp(&absolute[a]));
+    json!({"output_index":output, "mean_abs": absolute, "mean_signed":mean(|v|v),
+           "order":order, "shares":shares.collect::<Vec<_>>()})
+}
+
+/// The same summary for a caller that has the values of one output already.
+pub(crate) fn explanation_summary(request: &Value) -> Result<Value, String> {
+    let rows: Vec<Vec<f64>> =
+        Deserialize::deserialize(&request["values"]).map_err(|e| format!("`values`: {e}"))?;
+    let groups = rows.first().map_or(0, Vec::len);
+    if groups == 0 || rows.iter().any(|row| row.len() != groups) {
+        return Err("give a nonempty matrix with one column for each feature".into());
+    }
+    Ok(summarize(&rows.concat(), groups, 1, 0))
 }
 
 /// Whether the budget of `kernel` holds every coalition, as Methods documents it.
@@ -811,6 +919,94 @@ fn axis(columns: &Columns, count: usize) -> Value {
     }
 }
 
+fn kind(method: ShapMethod) -> &'static str {
+    match method {
+        ShapMethod::Exact => "exact_shap",
+        ShapMethod::Kernel => "kernel_shap",
+        ShapMethod::Permutation => "permutation_shap",
+        ShapMethod::Lime => "lime",
+        ShapMethod::Occlusion => "occlusion",
+    }
+}
+
+/// The host computes only the effects and the base values, for all outputs.
+fn explain_package(
+    name: &str,
+    options: &Options,
+    x: Matrix,
+    background: &Matrix,
+    shown: &Predicted,
+    id: Option<&str>,
+    metadata: Value,
+) -> Result<(Attributed, Value), String> {
+    let host = host_session()
+        .and_then(|session| session.host("explain:package"))
+        .ok_or_else(|| format!("engine='{name}' needs the Python SDK"))?;
+    let kind = kind(options.method.sampled().unwrap_or_default());
+    let outputs = shown.values.cols;
+    let prediction = if shown.space == "class_probability" {
+        "y_proba"
+    } else {
+        "raw_values"
+    };
+    let params = BTreeMap::from([
+        ("metadata".into(), metadata),
+        ("sample_id".into(), json!(id)),
+        ("prediction".into(), json!(prediction)),
+        ("outputs".into(), json!(outputs)),
+        ("n_permutations".into(), json!(options.permutations())),
+        ("seed".into(), json!(options.seed)),
+    ]);
+    let rows = x.rows;
+    let width = (x.cols + 1) * outputs;
+    let matrix = NumericMatrix {
+        rows: x.rows,
+        cols: x.cols,
+        values: x.data,
+    };
+    let background = NumericMatrix {
+        rows: background.rows,
+        cols: background.cols,
+        values: background.data.clone(),
+    };
+    let answer = host
+        .call(&HostCall {
+            action: HostAction::Explain,
+            operator: kind.trim_end_matches("_shap"),
+            params: &params,
+            task: &HostTask::default(),
+            handle: None,
+            state: None,
+            rows: HostRows {
+                x: Some(&matrix),
+                y: Some(&background),
+                ..HostRows::default()
+            },
+        })
+        .map_err(|error| error.message)?;
+    let table = answer.values.filter(|v| v.rows==rows && v.cols==width)
+        .ok_or("the explainer must give one base and one effect per column for each output of each row")?;
+    let mut expected = Matrix {
+        rows,
+        cols: outputs,
+        data: Vec::with_capacity(rows * outputs),
+    };
+    let mut attributions = Vec::with_capacity(rows * (width - outputs));
+    for row in table.values.chunks_exact(width) {
+        expected.data.extend_from_slice(&row[..outputs]);
+        attributions.extend_from_slice(&row[outputs..]);
+    }
+    Ok((
+        Attributed {
+            kind,
+            attributions,
+            expected,
+            std_error: None,
+        },
+        answer.result.ok_or("the explainer gave no version")?,
+    ))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn sampled(
     model: &mut Model<'_>,
@@ -825,13 +1021,7 @@ fn sampled(
     range: &mut Range,
 ) -> Result<Attributed, String> {
     let method = method.sampled().unwrap_or_default();
-    let kind = match method {
-        ShapMethod::Exact => "exact_shap",
-        ShapMethod::Kernel => "kernel_shap",
-        ShapMethod::Permutation => "permutation_shap",
-        ShapMethod::Lime => "lime",
-        ShapMethod::Occlusion => "occlusion",
-    };
+    let kind = kind(method);
     let baseline = match options.baseline {
         Baseline::Background => ShapBaseline::Background,
         Baseline::Mean => ShapBaseline::Mean,

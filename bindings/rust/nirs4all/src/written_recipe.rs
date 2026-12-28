@@ -104,6 +104,13 @@ pub(crate) fn read(recipe: &Value, request: &Value) -> Result<WrittenRecipe, Str
             _ => place.insert(key.into(), value),
         };
     }
+    if let Some(tuning) = record.get_mut("tuning").and_then(Value::as_object_mut) {
+        if let Some(jobs) = tuning.remove("n_jobs") {
+            if jobs.as_f64() != Some(1.0) {
+                return Err("Core does not take the option `n_jobs` of `tuning`. Give `n_jobs` to the run to train folds together.".into());
+            }
+        }
+    }
     let mut study = take_study(&mut record["tuning"], "tuning")?;
     take_step_studies(&mut record["dsl"], &mut study)?;
     let fields = record.as_object_mut().ok_or(NO_STEPS)?;

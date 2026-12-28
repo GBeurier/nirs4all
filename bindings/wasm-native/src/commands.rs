@@ -182,6 +182,8 @@ fn execute(
             None => results_read::read_results(&input["results"], &input["request"])?,
         }}),
         "training-columns" => training_columns(&input)?,
+        "prediction-names" => nirs4all_io_core::dataset_rows::prediction_names(&input)?,
+        "explanation-summary" => crate::pipeline_workflow::explanation_summary(&input)?,
         "scoring-targets" => scoring_targets(&input)?,
         "pipeline-columns" => pipeline_columns(&input, source, library)?,
         "model-predict" => predict_request(archive.as_ref(), input, library, run)?,
