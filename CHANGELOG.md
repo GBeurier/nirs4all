@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+- Install and import `nirs4all` for all Python functions. The compiled wheel is internal and the `n4a` import is gone.
+
 - Results and charts now join scans with `by_repetition`, `repetition_method` and `repetition_exclude_outliers` in every language. These replace `aggregate` in results and `by_sample` in charts. A chart without predictions, such as `targets` or `folds`, refuses them. `compare` joins the scans with the method that the dataset declares; it took the mean.
 - After `rep_to_sources` or `rep_to_pp`, new data pairs its instruments and their bands by name in a prediction and a retraining. A renamed instrument or a missing band is refused, and an additional instrument is left out.
 - A run reads a single recipe file in the same way as a list of files, including in Octave.

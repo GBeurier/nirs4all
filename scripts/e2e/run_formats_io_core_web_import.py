@@ -121,9 +121,9 @@ def _dataset_from_fixture(fixture: dict[str, Any]) -> dict[str, Any]:
 
 def _run_python(dataset: dict[str, Any]) -> dict[str, Any]:
     _ensure_python_paths()
-    import nirs4all_core as n4a
+    from nirs4all_core import _execution
 
-    return n4a.run_portable_pipeline(PIPELINE, dataset)
+    return _execution.run_portable_pipeline(PIPELINE, dataset)
 
 
 def _run_wasm(dataset: dict[str, Any], artifacts_dir: Path, dataset_id: str) -> dict[str, Any]:

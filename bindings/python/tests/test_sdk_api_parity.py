@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import re
-from importlib import import_module, util
 from pathlib import Path
 
 import pytest
@@ -37,22 +36,13 @@ def names(column: int) -> set[str]:
 
 
 def test_the_python_functions_exist():
-    known = {"core": import_module("nirs4all_core")}
-    import_module("nirs4all_core.generator")
-    if util.find_spec("nirs4all"):
-        known["nirs4all"] = import_module("nirs4all")
-    listed = {name for name in names(1) if name.startswith(("core.", "nirs4all."))}
+    listed = names(1)
     assert "nirs4all.calibrate" in listed
-    missing = []
-    for name in sorted(listed):
-        package, *path = name.split(".")
-        item = known.get(package)
-        for part in path if item is not None else ():
-            item = getattr(item, part, None)
-            if item is None:
-                missing.append(name)
-                break
-    assert not missing
+    assert not any(name.startswith("core.") for name in listed)
+    sdk = pytest.importorskip("nirs4all")
+    for name in listed:
+        if name.startswith("nirs4all."):
+            assert hasattr(sdk, name.removeprefix("nirs4all."))
 
 
 def test_the_r_functions_are_exported():

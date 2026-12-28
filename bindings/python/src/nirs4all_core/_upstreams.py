@@ -1,11 +1,8 @@
-"""Upstream registry and lazy import helpers for the nirs4all-core aggregate."""
+"""Upstream metadata for cross-language checks."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-import importlib
-import importlib.util
-from types import ModuleType
 from typing import Mapping
 
 
@@ -48,84 +45,3 @@ upstreams: Mapping[str, Upstream] = {
         role="Portable C ABI PLS/NIRS numerical engine",
     ),
 }
-
-
-def _find_candidate(candidate: str) -> bool:
-    try:
-        return importlib.util.find_spec(candidate) is not None
-    except ModuleNotFoundError:
-        return False
-
-
-def import_upstream(name: str) -> ModuleType | None:
-    """Import an upstream module if one of its known candidates is installed."""
-
-    item = upstreams.get(name)
-    if item is None:
-        raise KeyError(f"Unknown nirs4all-core upstream: {name}")
-
-    for candidate in item.candidates:
-        if _find_candidate(candidate):
-            return importlib.import_module(candidate)
-    return None
-
-
-def require_upstream(name: str, *, submodule: str | None = None) -> ModuleType:
-    """Resolve an owner module and optionally one of its submodules."""
-
-    module = import_upstream(name)
-    if module is not None:
-        if submodule is None:
-            return module
-        return importlib.import_module(f".{submodule}", module.__name__)
-
-    item = upstreams[name]
-    candidates = ", ".join(item.candidates)
-    raise ImportError(
-        f"nirs4all-core upstream '{name}' is not installed. "
-        f"Tried import candidates: {candidates}."
-    )
-
-
-def available_upstreams() -> dict[str, bool]:
-    """Return availability for every registered upstream."""
-
-    return {name: import_upstream(name) is not None for name in upstreams}
-
-
-def upstream_status() -> list[dict[str, object]]:
-    """Return a serializable status table for diagnostics."""
-
-    status = []
-    for name, item in upstreams.items():
-        available_candidate = next(
-            (candidate for candidate in item.candidates if _find_candidate(candidate)),
-            None,
-        )
-        status.append(
-            {
-                "key": name,
-                "available": available_candidate is not None,
-                "candidate": available_candidate,
-                "role": item.role,
-            }
-        )
-    return status
-
-
-class LazyUpstream:
-    """Proxy that resolves an upstream module on first attribute access."""
-
-    def __init__(self, name: str) -> None:
-        if name not in upstreams:
-            raise KeyError(f"Unknown nirs4all-core upstream: {name}")
-        self.name = name
-
-    def module(self) -> ModuleType:
-        return require_upstream(self.name)
-
-    def __getattr__(self, attribute: str) -> object:
-        return getattr(self.module(), attribute)
-
-    def __repr__(self) -> str:
-        return f"LazyUpstream(name={self.name!r})"

@@ -8,7 +8,11 @@ import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
-from nirs4all_core import NativePipeline, RunResult, SklearnHost, dataset, open_workspace, run_pipelines
+from nirs4all_core._dataset import dataset
+from nirs4all_core._native_pipeline import NativePipeline, run_pipelines
+from nirs4all_core._run_result import RunResult
+from nirs4all_core._sklearn_host import SklearnHost
+from nirs4all_core._workspace import open_workspace
 from sklearn.compose import make_column_transformer
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import LogisticRegression, Ridge

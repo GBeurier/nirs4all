@@ -107,7 +107,7 @@ def run_go(work, env, reader, prediction_id, summary):
 
 
 def run(root, env, go_reader):
-    from nirs4all_core import native_workspace
+    from nirs4all_core._native_workspace import native_workspace
 
     work = root / "standalone-workspace"
     work.mkdir()

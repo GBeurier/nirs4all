@@ -26,6 +26,7 @@ import unittest
 from pathlib import Path
 
 import nirs4all_core as n4core
+from nirs4all_core import _upstreams
 
 try:
     import tomllib
@@ -120,7 +121,7 @@ class VersionMetadataParityTests(unittest.TestCase):
 
 class UpstreamRegistryParityTests(unittest.TestCase):
     def test_upstream_keys_are_identical_and_ordered_across_bindings(self) -> None:
-        python = list(n4core.upstreams)
+        python = list(_upstreams.upstreams)
         self.assertEqual(len(python), EXPECTED_UPSTREAM_COUNT)
 
         wasm_keys, _ = _wasm_upstreams()
@@ -137,7 +138,7 @@ class UpstreamRegistryParityTests(unittest.TestCase):
                 self.assertEqual(keys, python)
 
     def test_upstream_role_strings_match_across_bindings_and_compat(self) -> None:
-        python = {name: item.role for name, item in n4core.upstreams.items()}
+        python = {name: item.role for name, item in _upstreams.upstreams.items()}
         self.assertEqual(len(python), EXPECTED_UPSTREAM_COUNT)
 
         _, wasm_roles = _wasm_upstreams()

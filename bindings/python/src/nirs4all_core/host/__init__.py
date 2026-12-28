@@ -27,7 +27,7 @@ HOSTS = "nirs4all_core.host"
 
 
 @dataclass(frozen=True)
-class HostProgram:
+class _HostProgram:
     """The program of another language, for the ``host`` of a run or of a prediction.
 
     Core starts it for the operators of ``language``, as ``r:mixOmics::pls``. ``program`` is the

@@ -33,12 +33,7 @@ use nirs4all::n4a_native_package::{
     read_native_package_from_file, write_native_package_file, LoadedNativePackage,
 };
 use nirs4all::n4a_owner_portable::{n4a_container_view, n4a_view_json};
-use nirs4all::{
-    inspect_methods_archive_v2_predictors,
-    predict_methods_archive_v2_matrix_json as core_predict_methods_archive_v2_matrix_json,
-    replay_methods_archive_v2_loaded_json as core_replay_methods_archive_v2_json,
-    MethodsArchiveReplayJsonRequest,
-};
+use nirs4all::predict_methods_archive_v2_matrix_json as core_predict_methods_archive_v2_matrix_json;
 use nirs4all::{
     parse_native_recipe_json, predict_n4a_model,
     produce_n4a_native_with_view as core_produce_n4a_native_with_view, read_n4a_training_view,
@@ -308,29 +303,6 @@ fn base_input<'a>(base: &'a Bound<'_, PyAny>) -> PyResult<BaseHandle<'a>> {
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn replay_json_input(
-    request_json: &str,
-    data_envelopes_json: &str,
-    methods_inputs_json: &str,
-    methods_library_path: &str,
-    outcome_id: &str,
-    run_id: &str,
-    warnings_json: &str,
-    diagnostics_json: &str,
-) -> MethodsArchiveReplayJsonRequest {
-    MethodsArchiveReplayJsonRequest {
-        request_json: request_json.to_owned(),
-        data_envelopes_json: data_envelopes_json.to_owned(),
-        methods_inputs_json: methods_inputs_json.to_owned(),
-        methods_library_path: PathBuf::from(methods_library_path),
-        outcome_id: outcome_id.to_owned(),
-        run_id: run_id.to_owned(),
-        warnings_json: warnings_json.to_owned(),
-        diagnostics_json: diagnostics_json.to_owned(),
-    }
-}
-
 /// The selected binding and its process-local native proof.
 #[pyclass(name = "NativePackage", frozen, from_py_object)]
 #[derive(Clone)]
@@ -502,23 +474,6 @@ fn native_file_input(
 
 #[pyfunction]
 #[pyo3(signature = (path, *, entrypoint=None, memory_budget_bytes=None))]
-fn read_portable_predictor_package_v2<'py>(
-    py: Python<'py>,
-    path: &Bound<'_, PyAny>,
-    entrypoint: Option<&str>,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<Bound<'py, PyBytes>> {
-    let archive = native_package_input(py, path, entrypoint, memory_budget_bytes)?;
-    Ok(PyBytes::new(
-        py,
-        &archive
-            .portable_predictor_package()
-            .map_err(archive_error)?,
-    ))
-}
-
-#[pyfunction]
-#[pyo3(signature = (path, *, entrypoint=None, memory_budget_bytes=None))]
 fn read_archive_v2_payloads<'py>(
     py: Python<'py>,
     path: &Bound<'_, PyAny>,
@@ -528,77 +483,6 @@ fn read_archive_v2_payloads<'py>(
     let archive = native_package_input(py, path, entrypoint, memory_budget_bytes)?;
     archive.predictor_package().map_err(archive_error)?;
     native_payloads(py, &archive)
-}
-
-/// Inspect every native predictor in a validated Archive V2.
-///
-/// The descriptor JSON is emitted from DAG-ML's typed contract after Core has
-/// attested the exact libn4m bytes and Methods has inspected each complete
-/// N4MM payload. Python neither supplies nor reconstructs descriptor fields.
-#[pyfunction]
-#[pyo3(signature = (path, methods_library_path, methods_library_sha256, *, entrypoint=None, memory_budget_bytes=None))]
-fn inspect_methods_archive_v2_predictors_json(
-    py: Python<'_>,
-    path: &Bound<'_, PyAny>,
-    methods_library_path: &str,
-    methods_library_sha256: &str,
-    entrypoint: Option<&str>,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<String> {
-    let archive = native_package_input(py, path, entrypoint, memory_budget_bytes)?;
-    let library = PathBuf::from(methods_library_path);
-    let digest = methods_library_sha256.to_owned();
-    py.detach(move || {
-        let descriptors = inspect_methods_archive_v2_predictors(&archive, &library, &digest)
-            .map_err(replay_error)?;
-        serde_json::to_string(&descriptors).map_err(replay_error)
-    })
-}
-
-/// Replay one Core-validated Archive V2 through Core's callback-free Methods
-/// runtime. All structured values are strict JSON contracts; no Python object,
-/// estimator handle, callback, or joblib payload crosses this boundary.
-#[pyfunction]
-#[pyo3(signature = (
-    path,
-    request_json,
-    data_envelopes_json,
-    methods_inputs_json,
-    methods_library_path,
-    outcome_id,
-    run_id,
-    warnings_json = "[]",
-    diagnostics_json = "{}",
-    *, entrypoint=None, memory_budget_bytes=None
-))]
-#[allow(clippy::too_many_arguments)]
-fn replay_methods_archive_v2_json(
-    py: Python<'_>,
-    path: &Bound<'_, PyAny>,
-    request_json: &str,
-    data_envelopes_json: &str,
-    methods_inputs_json: &str,
-    methods_library_path: &str,
-    outcome_id: &str,
-    run_id: &str,
-    warnings_json: &str,
-    diagnostics_json: &str,
-    entrypoint: Option<&str>,
-    memory_budget_bytes: Option<u64>,
-) -> PyResult<String> {
-    let archive = native_package_input(py, path, entrypoint, memory_budget_bytes)?;
-    let input = replay_json_input(
-        request_json,
-        data_envelopes_json,
-        methods_inputs_json,
-        methods_library_path,
-        outcome_id,
-        run_id,
-        warnings_json,
-        diagnostics_json,
-    );
-    py.detach(move || core_replay_methods_archive_v2_json(&archive, input))
-        .map_err(replay_error)
 }
 
 /// Execute Core's closed X-only Archive V2 matrix prediction surface.
@@ -1518,17 +1402,8 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(write_n4a_file, module)?)?;
     module.add_function(wrap_pyfunction!(predict_n4a_native_json, module)?)?;
     module.add_function(wrap_pyfunction!(read_archive_v2_payloads, module)?)?;
-    module.add_function(wrap_pyfunction!(
-        read_portable_predictor_package_v2,
-        module
-    )?)?;
     module.add_function(wrap_pyfunction!(write_native_predictor_package, module)?)?;
     module.add_function(wrap_pyfunction!(write_native_refit_package, module)?)?;
-    module.add_function(wrap_pyfunction!(
-        inspect_methods_archive_v2_predictors_json,
-        module
-    )?)?;
-    module.add_function(wrap_pyfunction!(replay_methods_archive_v2_json, module)?)?;
     module.add_function(wrap_pyfunction!(
         predict_methods_archive_v2_matrix_json,
         module

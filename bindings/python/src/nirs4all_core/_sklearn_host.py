@@ -385,7 +385,7 @@ class SklearnHost:
     def _make(self, name: str, params: Mapping[str, Any]) -> Any:
         """A new unfitted operator. A number keeps its type: ``max_samples=1.0`` is all rows, and 1 is one row."""
         if _bare(name).startswith("object.") and _bare(name) not in self._objects:
-            raise RuntimeError(f"`{name}` was made in another session and its recipe has no text for it: pass the recipe again to `run_pipeline`")
+            raise RuntimeError(f"`{name}` was made in another session and its recipe has no text for it: pass the recipe again to `nirs4all.run`")
         found = self._find(name)
         own = _defaults(found) if isinstance(found, type) else _params(found) if hasattr(found, "get_params") else {}
         # JSON has no tuple: a list for `feature_range=(0, 1)` is one.

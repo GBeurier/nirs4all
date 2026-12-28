@@ -14,7 +14,7 @@ from pathlib import Path
 
 import n4m
 import pandas as pd
-from nirs4all_core import N4mRolePipeline
+from nirs4all_core._n4m_roles import N4mRolePipeline
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "tests/parity/fixtures/n4m_roles_v8_python_named.json"

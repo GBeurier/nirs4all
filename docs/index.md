@@ -49,23 +49,15 @@ canonical package surface, native bindings, release glue, and parity checks.
 
 ## Package names
 
-The Python distribution is named `nirs4all-core` and imports as
-`nirs4all_core` so it does not collide with the full Python `nirs4all` library.
-**Every other binding uses `nirs4all`.** This shared name is a packaging
-convention, not a promise that each non-Python host has runtime bindings for
-all six upstream domains.
+Install and import `nirs4all` in Python. Its dependencies include the compiled wheel `nirs4all-core`.
 
 | Target | External name | Import / module name |
 | --- | --- | --- |
-| Python | `nirs4all-core` | `nirs4all_core` |
+| Python | `nirs4all` | `nirs4all` |
 | Rust | `nirs4all` | `nirs4all` |
 | JavaScript/WASM | `nirs4all` | `nirs4all` |
 | R | `nirs4all` | `library(nirs4all)` |
 | MATLAB/Octave | `nirs4all` | `+nirs4all` namespace |
-
-In Python the aggregate additionally exposes the **additive, non-shadowing**
-brand facade `n4a` (`import n4a`; see [Naming](NAMING.md)). It re-exports
-`nirs4all_core` without adding behavior.
 
 :::{note}
 This is the portable aggregate distribution. It is **not** `nirs4all-web` (the

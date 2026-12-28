@@ -272,7 +272,7 @@ class RunResult:
         self.failed_recipes = pipelines.failed if isinstance(pipelines, PipelineRuns) else []
         self._failures = pipelines.warnings if isinstance(pipelines, PipelineRuns) else []
         if any("results" not in run._record for run in self.pipelines):
-            raise ValueError("a recipe with `candidates` or `bases` has no table of scores: write its steps as a list, or run it with `nirs4all_core.run_pipeline`")
+            raise ValueError("a recipe with `candidates` or `bases` has no table of scores: write its steps as a list")
         # `_record` and not `to_dict`: a copy of every array would serve nothing.
         self._runs = {run._record["results"]["manifest"]["run_id"]: run for run in self.pipelines}
         self.predictions = Predictions([run._record["results"] for run in self.pipelines], self.pipelines[0]._cli, self._runs)

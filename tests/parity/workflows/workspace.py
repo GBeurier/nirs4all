@@ -64,7 +64,8 @@ def fresh_record(data):
 
 
 def create(root, classifier):
-    from nirs4all_core import native_workspace, run_multimodal
+    from nirs4all_core._native_multimodal import run_multimodal
+    from nirs4all_core._native_workspace import native_workspace
 
     path = root / "history"
     data, policies, pipeline, _, _, masks = ragged_fixture()
@@ -321,7 +322,7 @@ def run_direction_clients(root, env, action):
 
 
 def reopen_python(root):
-    from nirs4all_core import NativeMultimodal
+    from nirs4all_core._native_multimodal import NativeMultimodal
 
     models = {
         producer: NativeMultimodal.load(root / f"selected-{producer}.json")
@@ -342,7 +343,7 @@ def reopen_python(root):
 
 
 def append_and_check(path, host, operation, artifact, observations, *, producer=None):
-    from nirs4all_core import native_workspace
+    from nirs4all_core._native_workspace import native_workspace
 
     run_id = (
         f"run:{host}" if producer is None else f"run:retrain:{host}:from:{producer}"
@@ -369,7 +370,7 @@ def append_and_check(path, host, operation, artifact, observations, *, producer=
 
 
 def exercise_directions(root, env, observations):
-    from nirs4all_core import native_workspace
+    from nirs4all_core._native_workspace import native_workspace
 
     path = root / "moved"
     run_direction_clients(root, env, "fit")
@@ -497,7 +498,7 @@ def verify_fit(root, observation, dataset, classifier, x):
 
 
 def verify(root, readers, env):
-    from nirs4all_core import native_workspace, native_workspace_capabilities
+    from nirs4all_core._native_workspace import native_workspace, native_workspace_capabilities
 
     observations = []
 

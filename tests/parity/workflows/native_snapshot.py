@@ -12,14 +12,10 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from nirs4all_core import (
-    RunResult,
-    import_workspace,
-    open_experiment,
-    open_workspace,
-    run_pipeline,
-    save_workspace,
-)
+from nirs4all_core._native_pipeline import run_pipeline
+from nirs4all_core._results import open_experiment
+from nirs4all_core._run_result import RunResult
+from nirs4all_core._workspace import import_workspace, open_workspace, save_workspace
 
 HERE = Path(__file__).resolve().parent
 
@@ -108,7 +104,7 @@ def pack_fixture(root, cli, methods_library):
             workspace.export(archive)
 
     restored_path = root / "restored"
-    with import_workspace(archive, restored_path, cli=cli) as restored:
+    with import_workspace(archive, restored_path) as restored:
         assert (restored.workspace_id, restored.revision) == (workspace_id, revision)
     with open_workspace(restored_path, cli=cli) as restored:
         assert restored.query_predictions(run_id) == rows

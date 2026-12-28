@@ -2,7 +2,7 @@ import json
 import unittest
 from pathlib import Path
 
-import nirs4all_core as n4core
+from nirs4all_core import _execution, _pipeline
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURE_DIR = ROOT / "tests" / "parity" / "fixtures"
@@ -36,11 +36,11 @@ class ExecutionParityTests(unittest.TestCase):
 
                 def run(path):
                     if not position:
-                        return n4core.run_portable_pipeline(path, dataset)
-                    definition = n4core.load_pipeline_definition(path).as_dict()
+                        return _execution.run_portable_pipeline(path, dataset)
+                    definition = _pipeline.load_pipeline_definition(path).as_dict()
                     steps = definition["pipeline"]
                     steps.insert(position, steps.pop(0))
-                    return n4core.run_portable_pipeline(definition, dataset)
+                    return _execution.run_portable_pipeline(definition, dataset)
 
                 actual = run(fixture)
                 self.assertEqual(run(fixture.with_suffix(".yaml")), actual)

@@ -156,12 +156,11 @@ are tracked as removal work in the ecosystem removal ledger (kept by the ecosyst
 
 ## API
 
-Every host returns a fresh deep copy of the same payload
+These hosts return a fresh deep copy of the same payload
 (`nirs4all-core.execution-profiles.v1`):
 
 | Host | Profiles | Manifest |
 | --- | --- | --- |
-| Python (`nirs4all_core`, `n4a`) | `execution_profiles()` | `capability_manifest()` |
 | JavaScript/WASM | `capability_manifest().execution_profiles` | `capability_manifest()` |
 | Rust | `execution_profiles()` | `capability_manifest()` |
 

@@ -1,10 +1,9 @@
-"""Cross-owner conformance through the public Core diagnostics facade."""
+"""Cross-owner conformance through the shared diagnostics request."""
 
 import importlib.util
 import math
 
-import n4a
-import nirs4all_core
+from nirs4all_core._metrics import diagnostics
 import pytest
 
 pytestmark = pytest.mark.skipif(
@@ -13,14 +12,9 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_diagnostics_are_reexported_by_n4a():
-    assert n4a.regression_diagnostics is nirs4all_core.regression_diagnostics
-    assert n4a.classification_diagnostics is nirs4all_core.classification_diagnostics
-
-
 @pytest.mark.parametrize("predicted", [[2, 2, 2], [1, 2, 3]], ids=["exact", "imperfect"])
 def test_regression_constant_target_keeps_undefined_metrics(predicted):
-    result = n4a.regression_diagnostics([2, 2, 2], predicted)
+    result = diagnostics(dict(task="regression", truth=[2, 2, 2], predicted=predicted))
     for name in ("pearson_r", "spearman_r"):
         assert math.isnan(result[name])
     for name in ("nmse", "nmae", "nrmse"):
@@ -42,7 +36,7 @@ def test_classification_hard_labels_preserve_order_and_exact_identities(label_ty
         low, high = (1 << 63) - 2, (1 << 63) - 1
         truth = np.array([low, low, high, high], dtype=np.int64)
         predicted = np.array([low, high, high, high], dtype=np.uint64)
-    result = n4a.classification_diagnostics(truth, predicted)
+    result = diagnostics(dict(task="classification", truth=truth, predicted=predicted))
     # Confusion matrix in sorted class order is [[1, 1], [0, 2]].
     assert result == pytest.approx(
         {
@@ -71,12 +65,11 @@ def test_classification_hard_labels_preserve_order_and_exact_identities(label_ty
 def test_masks_are_refused_before_array_conversion(role, operand):
     import numpy as np
 
-    fn = getattr(n4a, f"{role}_diagnostics")
     observed = [1, 2, 2]
     masked = np.ma.array(observed, mask=[False, True, False])
     args = (masked, observed) if operand == "truth" else (observed, masked)
     with pytest.raises(ValueError, match="observed rows"):
-        fn(*args)
+        diagnostics(dict(task=role, truth=args[0], predicted=args[1]))
 
 
 @pytest.mark.parametrize("value", [0.25, math.nan, math.inf, -math.inf])
@@ -84,7 +77,7 @@ def test_masks_are_refused_before_array_conversion(role, operand):
 def test_hard_labels_refuse_continuous_or_nonfinite_values(value, operand):
     args = ([0, value], [0, 1]) if operand == "truth" else ([0, 1], [0, value])
     with pytest.raises(ValueError):
-        n4a.classification_diagnostics(*args)
+        diagnostics(dict(task="classification", truth=args[0], predicted=args[1]))
 
 
 @pytest.mark.parametrize("as_array", [False, True], ids=["list", "object-array"])
@@ -95,19 +88,19 @@ def test_classification_refuses_mixed_label_types_before_casting(as_array):
     if as_array:
         labels = np.array(labels, dtype=object)
     with pytest.raises(ValueError, match="integers or strings|different types"):
-        n4a.classification_diagnostics(labels, labels)
+        diagnostics(dict(task="classification", truth=labels, predicted=labels))
 
 
 def test_classification_refuses_different_label_families():
     with pytest.raises(ValueError, match="different types"):
-        n4a.classification_diagnostics([1, 2], ["1", "2"])
+        diagnostics(dict(task="classification", truth=[1, 2], predicted=['1', '2']))
 
 
 def test_classification_refuses_byte_labels_mixed_with_unicode():
     import numpy as np
 
     with pytest.raises(ValueError, match="integers or strings"):
-        n4a.classification_diagnostics(np.array([b"a", b"b"]), np.array(["a", "b"]))
+        diagnostics(dict(task="classification", truth=np.array([b'a', b'b']), predicted=np.array(['a', 'b'])))
 
 
 @pytest.mark.parametrize("as_array", [False, True], ids=["list", "object-array"])
@@ -120,7 +113,7 @@ def test_integral_float_labels_do_not_round_neighboring_integer_identities(as_ar
     if as_array:
         truth = np.array(truth, dtype=object)
         predicted = np.array(predicted, dtype=object)
-    assert n4a.classification_diagnostics(truth, predicted)["accuracy"] == pytest.approx(1 / 3)
+    assert diagnostics(dict(task="classification", truth=truth, predicted=predicted))["accuracy"] == pytest.approx(1 / 3)
 
 
 @pytest.mark.parametrize(
@@ -129,7 +122,7 @@ def test_integral_float_labels_do_not_round_neighboring_integer_identities(as_ar
         ("regression", [], [], "non-empty"),
         ("regression", [1, 2], [1], "Length mismatch"),
         ("regression", [[1, 2], [2, 3]], [1, 2], "Target shape mismatch"),
-        ("regression", [1, 2], [[[1]], [[2]]], "vector or matrix"),
+        ("regression", [1, 2], [[[1]], [[2]]], "real numeric values"),
         ("classification", [1, 2], [1], "Length mismatch"),
         ("classification", [1, 2], [[1, 2], [2, 1]], "one class label"),
         ("classification", [[1, 2], [2, 1]], [1, 2], "one class label"),
@@ -137,13 +130,13 @@ def test_integral_float_labels_do_not_round_neighboring_integer_identities(as_ar
 )
 def test_invalid_shapes_are_refused(role, truth, predicted, message):
     with pytest.raises(ValueError, match=message):
-        getattr(n4a, f"{role}_diagnostics")(truth, predicted)
+        diagnostics(dict(task=role, truth=truth, predicted=predicted))
 
 
 @pytest.mark.parametrize("invalid", [math.nan, math.inf, -math.inf])
 def test_regression_refuses_nonfinite_values(invalid):
     with pytest.raises(ValueError):
-        n4a.regression_diagnostics([1, 2], [1, invalid])
+        diagnostics(dict(task="regression", truth=[1, 2], predicted=[1, invalid]))
 
 
 def test_strided_targets():
@@ -151,16 +144,14 @@ def test_strided_targets():
 
     truth = np.arange(16).reshape(4, 4)[:, ::2]
     predictions = truth + [1, 2]
-    report = n4a.regression_diagnostics(truth, predictions, metric="rmse")
+    report = diagnostics(dict(task="regression", truth=truth, predicted=predictions, metric='rmse'))
     assert report == {"rmse": 1.5}
 
 
 def test_one_column_of_probabilities():
     import numpy as np
 
-    scores = n4a.classification_diagnostics(
-        ["a", "b"], np.array([[0.5], [0.5]]), prediction_kind="probabilities", class_labels=np.array(["a", "b"])
-    )
+    scores = diagnostics(dict(task="classification", truth=['a', 'b'], predicted=np.array([[0.5], [0.5]]), prediction_kind='probabilities', class_labels=np.array(['a', 'b'])))
     assert scores["roc_auc"] == 0.5
 
 
@@ -171,6 +162,6 @@ def test_boolean_probability_arrays_reach_methods_as_zero_and_one():
     decisions = np.array([False, True, True, True])
     for kind in ("probabilities", "binary_scores"):
         def scores(values):
-            return n4a.classification_diagnostics(truth, values, prediction_kind=kind)
+            return diagnostics(dict(task="classification", truth=truth, predicted=values, prediction_kind=kind))
 
         np.testing.assert_equal(scores(decisions), scores(decisions.astype(float)))

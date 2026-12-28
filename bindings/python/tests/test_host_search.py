@@ -10,7 +10,10 @@ import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
-from nirs4all_core import RunResult, SklearnHost, open_workspace, run_pipeline
+from nirs4all_core._native_pipeline import run_pipeline
+from nirs4all_core._run_result import RunResult
+from nirs4all_core._sklearn_host import SklearnHost
+from nirs4all_core._workspace import open_workspace
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
@@ -467,7 +470,7 @@ def test_both_engines_find_the_best_number_of_components():
     rng = np.random.default_rng(42)
     x = rng.normal(size=(80, 5)) @ rng.normal(size=(5, 30)) + 0.05 * rng.normal(size=(80, 30))
     y = x @ rng.normal(size=30) + 0.2 * rng.normal(size=80)
-    from nirs4all_core import dataset
+    from nirs4all_core._dataset import dataset
 
     record = dataset({"nir": x}, y=y, sample_ids=[f"s{row}" for row in range(80)]).to_dict()
     record["fold_ids"] = [f"f{row % 4}" for row in range(80)]

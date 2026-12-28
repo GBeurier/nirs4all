@@ -144,7 +144,7 @@ def verify_cold(replay, query, expected):
 
 def run(root, env):
     import nirs4all
-    from nirs4all_core import NativePipeline, run_pipeline
+    from nirs4all_core._native_pipeline import NativePipeline, run_pipeline
 
     case = json.loads(FIXTURE.read_bytes())
     expected_oof, expected_final, expected_cold = oracle(case)

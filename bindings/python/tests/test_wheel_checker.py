@@ -36,7 +36,6 @@ class WheelCheckerTests(unittest.TestCase):
                 "nirs4all_core/__init__.py",
                 f'__version__ = "{VERSION}"{init_newline}',
             )
-            archive.writestr("n4a/__init__.py", "from nirs4all_core import *\n")
             archive.writestr(
                 f"nirs4all_core-{VERSION}.dist-info/licenses/LICENSE",
                 (ROOT / "LICENSE").read_bytes(),
@@ -84,6 +83,7 @@ class WheelCheckerTests(unittest.TestCase):
             wheel = self._wheel(
                 Path(directory),
                 (
+                    "nirs4all_core/__init__.py",
                     "n4a/__init__.py",
                     "n4a/__pycache__/bad.pyc",
                     "../outside.py",

@@ -30,8 +30,7 @@ versions from owner artifact schemas and executable operations.
 
 Each host binding should provide:
 
-- a top-level `nirs4all` surface, except Python where the import is
-  `nirs4all_core`;
+- a top-level `nirs4all` surface,
 - a shared registry for upstream domains: `formats`, `io`, `datasets`,
   `methods`, `dag_ml`, and `dag_ml_data`;
 - runtime accessors only for upstream bindings that exist in the host language;
@@ -45,10 +44,7 @@ the aggregate, and R includes `dagml` for local DAG-ML loss/metric functions.
 MATLAB/Octave similarly exposes the `+dagml` local registry and `+n4m` methods;
 its other domain rows remain metadata-only.
 
-## Strategic Python path
+## Python
 
-The full Python `nirs4all` V1 library consumes the native stack through its
-declared DAG-ML/Core execution paths and retains Python-owned controllers.
-The aggregate imports as `nirs4all_core`, so both packages coexist. The bounded
-`run_portable_pipeline` convenience API is separate from full-library DAG-ML
-execution; its selection-score contract is documented in [Parity](PARITY.md).
+The Python package `nirs4all` reads Python objects and runs the controllers of Python libraries.
+Its compiled wheel calls Core. The [shared table](SDK_API_PARITY.md) lists the functions.

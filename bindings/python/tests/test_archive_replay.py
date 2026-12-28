@@ -4,7 +4,9 @@ import os
 import zipfile
 
 import pytest
-from nirs4all_core import calibrate_pipeline, load_model, predict_intervals, run_pipeline
+from nirs4all_core._conformal import calibrate_pipeline, predict_intervals
+from nirs4all_core._fitted_model import load_model
+from nirs4all_core._native_pipeline import run_pipeline
 from test_native_pipeline import fixture, pls_recipe
 
 

@@ -6,7 +6,7 @@ Read [Contributing](CONTRIBUTING.md), [Architecture](docs/ARCHITECTURE.md)
 and [Compatibility](docs/COMPATIBILITY.md). Check remotes and local changes.
 Preserve existing edits and work on a topic branch from the requested base.
 
-- Trace Python `nirs4all_core.methods` through `bindings/python-native` and
+- Trace Python calls from `nirs4all` through `bindings/python-native` and
   Rust `nirs4all::methods` into [the owner](bindings/rust/nirs4all/src/methods).
   The JS `nirs4all/methods/` adapters use `bindings/wasm-native`. R and Octave
   call `nirs4all-core-archive` for native workflows.

@@ -53,7 +53,7 @@ A few details:
   side of each fold. Folds that you give yourself are refused if they separate
   them. Without this declaration, the scans of one leaf can be in training and in
   validation, and the score is too good. The library cannot guess it.
-  With the Core functions (R, MATLAB/Octave, JavaScript, `nirs4all_core`), you can
+  With the Core functions (R, MATLAB/Octave and JavaScript), you can
   declare groups, specimens and origins together. Rows that share any of them stay on
   the same side of every fold, also in the inner folds of a stack. If a group holds
   samples A and B, and B and C come from one specimen, then A, B and C stay together.
@@ -153,7 +153,7 @@ rows only, and the holdout rows stay out.
 After a splitter that makes one single split, such as Kennard-Stone, the refit of a DSL
 recipe uses all training rows. `refit_scope: holdout_train` keeps the reserved rows out of
 the refit. A list of `steps`, the older form of `run`, always keeps them out.
-<!-- probe, 40 rows, test_size 0.25: nirs4all.run with ShuffleSplit(1) or Kennard-Stone fits 30 then 40 rows; nirs4all_core.run_pipeline with splitters.kennard_stone fits 30 then 30 -->
+<!-- probe, 40 rows, test_size 0.25: nirs4all.run with ShuffleSplit(1) or Kennard-Stone fits 30 then 40 rows; the native pipeline with splitters.kennard_stone fits 30 then 30 -->
 <!-- SRC/runtime/tests/nested_stacking.rs holdout_refit_readers_keep_holdout_rows_out_of_every_refit_fit; nirs4all/docs/source/user_guide/data/loading_data.md "Declare a Validation Holdout" -->
 
 With `refit=False`, or with its equivalent in the other languages, there is no
@@ -244,11 +244,11 @@ spectra. With `matched_recalibration` and `structural_refit`, the calibration ro
 change as the evaluated rows, each with its own draw, and the coverage above holds. With
 `clean_frozen`, the calibration saw unchanged spectra. The report then gives the coverage that
 it measured, and marks the guarantee `invalidated`.
-<!-- nirs4all_core tests/test_pipeline_robustness.py test_each_mode_against_numpy_and_sklearn, test_noise_is_relative_seeded_and_new_for_each_row -->
+<!-- Core tests/test_pipeline_robustness.py test_each_mode_against_numpy_and_sklearn, test_noise_is_relative_seeded_and_new_for_each_row -->
 
 ## The portable runner
 
-The command `portable-pipeline-run` (`run_portable_pipeline` in `nirs4all_core`, `command` in MATLAB/Octave and JavaScript)
+The command `portable-pipeline-run` (`command` in Python, MATLAB/Octave and JavaScript)
 executes a short list of Methods steps, the same way in every language. They use one
 split, for example Kennard-Stone or SPXY, or no split at all.
 

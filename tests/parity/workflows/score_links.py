@@ -137,7 +137,7 @@ def publish_full_train(project):
     import nirs4all
     import numpy as np
     from nirs4all.data import SpectroDataset
-    from nirs4all_core import native_workspace
+    from nirs4all_core._native_workspace import native_workspace
     from sklearn.linear_model import Ridge
 
     data = SpectroDataset("score-links-refit")
@@ -161,7 +161,8 @@ def publish_full_train(project):
 
 def inspect_backup(root, backup, env, go_reader, *, linked=True, case=CV_CASE):
     """Compare one immutable backup with the same readers for both cases."""
-    from nirs4all_core import native_workspace, open_workspace_experiment
+    from nirs4all_core._native_workspace import native_workspace
+    from nirs4all_core._results import open_workspace_experiment
 
     catalog = native_workspace(backup, "list", read_only=True)
     (entry,) = catalog["result"]["runs"]
@@ -263,7 +264,8 @@ def refuse_wrong_target(root, backup, env):
     from unittest import TestCase
 
     from dag_ml import DagMlValidationError, read_native_results_v2
-    from nirs4all_core import native_workspace, open_experiment
+    from nirs4all_core._native_workspace import native_workspace
+    from nirs4all_core._results import open_experiment
 
     original, changed = root / "experiment", root / "wrong-target"
     catalog = native_workspace(backup, "list", read_only=True)
@@ -392,7 +394,7 @@ def refuse_wrong_target(root, backup, env):
 
 def run(root, env, go_reader):
     from host_experiment import publish
-    from nirs4all_core import native_workspace
+    from nirs4all_core._native_workspace import native_workspace
 
     rows = []
     for case in (CV_CASE, REFIT_CASE):

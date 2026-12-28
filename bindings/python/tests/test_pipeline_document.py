@@ -6,7 +6,7 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 
-import nirs4all_core as n4core
+from nirs4all_core import _pipeline
 
 
 class PipelineDocumentTests(unittest.TestCase):
@@ -30,7 +30,7 @@ class PipelineDocumentTests(unittest.TestCase):
             "_comment": "This is a readable document, not an execution grant.",
         }
         original = deepcopy(recipe)
-        definition = n4core.load_pipeline_definition(recipe)
+        definition = _pipeline.load_pipeline_definition(recipe)
         self.assertEqual(definition.as_dict(), original)
         self.assertNotIn("_comment", definition.pipeline[0])
         self.assertEqual(len(definition.pipeline), 2)
@@ -41,7 +41,7 @@ class PipelineDocumentTests(unittest.TestCase):
 
     def test_direct_list_keeps_comments_without_synthesizing_an_envelope(self):
         recipe = [{"_comment": "Keep me."}, {"class": "n4m.SNV"}]
-        definition = n4core.load_pipeline_definition(recipe)
+        definition = _pipeline.load_pipeline_definition(recipe)
         self.assertEqual(definition.as_dict(), recipe)
         self.assertEqual(definition.pipeline, [{"class": "n4m.SNV"}])
 
@@ -59,8 +59,8 @@ class PipelineDocumentTests(unittest.TestCase):
             with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / ("recipe" + suffix)
                 path.write_text(text, encoding="utf-8", newline="\n")
-                inline = n4core.load_pipeline_definition(text)
-                file_definition = n4core.load_pipeline_definition(path)
+                inline = _pipeline.load_pipeline_definition(text)
+                file_definition = _pipeline.load_pipeline_definition(path)
                 self.assertEqual(inline.source_text, text)
                 self.assertEqual(file_definition.source_text, text)
                 self.assertEqual(inline.as_dict(), file_definition.as_dict())
@@ -69,7 +69,7 @@ class PipelineDocumentTests(unittest.TestCase):
                     self.assertEqual(inline.as_dict(), json.loads(text))
 
     def test_manual_definition_keeps_the_existing_serialized_shape(self):
-        definition = n4core.PipelineDefinition("manual", "", 17, [{"class": "n4m.SNV"}])
+        definition = _pipeline.PipelineDefinition("manual", "", 17, [{"class": "n4m.SNV"}])
         self.assertEqual(
             definition.as_dict(),
             {"name": "manual", "description": "", "random_state": 17, "pipeline": [{"class": "n4m.SNV"}]},

@@ -1799,7 +1799,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "entrypoints": [
               {
                 "symbol": "predict_onnx_linear",
-                "source": "bindings/python/src/nirs4all_core/onnx_linear.py"
+                "source": "bindings/python/src/nirs4all_core/_onnx_linear.py"
               }
             ]
           },
@@ -1881,7 +1881,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "entrypoints": [
               {
                 "symbol": "inspect_onnx_linear",
-                "source": "bindings/python/src/nirs4all_core/onnx_linear.py"
+                "source": "bindings/python/src/nirs4all_core/_onnx_linear.py"
               }
             ]
           },
@@ -1968,7 +1968,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "entrypoints": [
               {
                 "symbol": "write_onnx_linear",
-                "source": "bindings/python/src/nirs4all_core/onnx_linear.py"
+                "source": "bindings/python/src/nirs4all_core/_onnx_linear.py"
               }
             ]
           },

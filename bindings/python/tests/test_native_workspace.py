@@ -10,12 +10,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from nirs4all_core import (
-    native_workspace,
-    native_workspace_capabilities,
-    open_workspace,
-    run_multimodal,
-)
+from nirs4all_core._native_multimodal import run_multimodal
+from nirs4all_core._native_workspace import native_workspace, native_workspace_capabilities
+from nirs4all_core._workspace import open_workspace
 from test_native_multimodal import ragged_fixture
 from test_native_pipeline import fixture, saved_run
 
@@ -640,7 +637,8 @@ def _check_prediction_source(root, retained, reports_only):
 
 
 def test_experiment_model_is_an_explicit_export_choice(tmp_path):
-    from nirs4all_core import load_model, open_workspace
+    from nirs4all_core._fitted_model import load_model
+    from nirs4all_core._workspace import open_workspace
     from nirs4all_core._results import save_experiment
 
     run_id = "run:paired"

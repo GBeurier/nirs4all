@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-import nirs4all_core as n4core
+from nirs4all_core import _execution, _pipeline
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -78,9 +78,9 @@ def build_evidence(artifacts_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]
     oracle = _read_json(ORACLE_PATH)
     fixture = _read_json(FIXTURE_PATH)
     expected = _case(oracle)
-    definition = n4core.load_pipeline_definition(FIXTURE_PATH)
-    plan = n4core.parse_execution_plan(definition)
-    classes = n4core.portable_class_names(definition)
+    definition = _pipeline.load_pipeline_definition(FIXTURE_PATH)
+    plan = _execution.parse_execution_plan(definition)
+    classes = _pipeline.portable_class_names(definition)
     dataset = {
         "X": oracle["dataset"]["X"],
         "y": oracle["dataset"]["y"],
@@ -129,7 +129,7 @@ def build_evidence(artifacts_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]
         if open_evidence[check] is not True:
             raise AssertionError(f"custom host open evidence failed: {check}")
 
-    actual = n4core.run_portable_pipeline(FIXTURE_PATH, dataset)
+    actual = _execution.run_portable_pipeline(FIXTURE_PATH, dataset)
     selected_predictions = [float(value) for value in actual["selected"]["predictions"]]
     expected_predictions = [float(value) for value in expected["selected"]["predictions"]]
     selected_rmse = float(actual["selected"]["rmse"])

@@ -59,7 +59,6 @@ def validate_wheel(path: Path) -> None:
     expected_dist_info = f"nirs4all_core-{version}.dist-info/"
     required = {
         "nirs4all_core/__init__.py",
-        "n4a/__init__.py",
         f"{expected_dist_info}licenses/LICENSE",
         f"{expected_dist_info}licenses/LICENSES/AGPL-3.0-or-later.txt",
         f"{expected_dist_info}licenses/LICENSES/Apache-2.0.txt",
@@ -80,7 +79,7 @@ def validate_wheel(path: Path) -> None:
     unexpected_roots = sorted(
         name
         for name in names
-        if not name.startswith(("nirs4all_core/", "n4a/", expected_dist_info))
+        if not name.startswith(("nirs4all_core/", expected_dist_info))
     )
     source_version = re.search(
         r'^__version__ = "([^"]+)"\r?$', init_source, re.MULTILINE

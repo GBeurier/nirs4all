@@ -12,7 +12,11 @@ import pytest
 pytest.importorskip("sklearn")
 from sklearn.cross_decomposition import PLSRegression
 
-from nirs4all_core import HostProgram, RunResult, SklearnHost, load_model, run_pipeline
+from nirs4all_core._fitted_model import load_model
+from nirs4all_core._native_pipeline import run_pipeline
+from nirs4all_core._run_result import RunResult
+from nirs4all_core._sklearn_host import SklearnHost
+from nirs4all_core.host import _HostProgram
 from nirs4all_core.host import read_answer, write_call
 
 pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
@@ -78,7 +82,7 @@ def test_a_language_without_a_program_is_refused_before_any_fit(monkeypatch, tmp
     program.write_text("#!/bin/sh\necho 'there is no package called nirs4all' >&2\nexit 1\n")
     program.chmod(0o755)
     with pytest.raises((RuntimeError, ValueError), match="stopped while it started .*exit status: 1.*: there is no package called nirs4all"):
-        run_pipeline(RECORD, recipe, host=[SklearnHost(), HostProgram("r", program)], progress=fits.append)
+        run_pipeline(RECORD, recipe, host=[SklearnHost(), _HostProgram("r", program)], progress=fits.append)
     assert not fits
 
 
@@ -90,7 +94,7 @@ def test_an_operator_of_a_program_that_refuses_names_its_error(python_program):
 RECORDER = """
 import json, sys
 import numpy as np
-from nirs4all_core import SklearnHost
+from nirs4all_core._sklearn_host import SklearnHost
 from nirs4all_core.host import serve
 
 class Recorder(SklearnHost):
@@ -112,7 +116,7 @@ def test_a_fit_receives_only_the_rows_of_its_training(tmp_path):
     recorder.write_text(RECORDER)
     program.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{recorder}" "{log}"\n')
     program.chmod(0o755)
-    run_pipeline(RECORD, [RIDGE], host=HostProgram("python", str(program)))
+    run_pipeline(RECORD, [RIDGE], host=_HostProgram("python", str(program)))
     x, y = (np.array(block["values"], dtype=float) for block in (RECORD["dataset"]["sources"][0]["array"], RECORD["dataset"]["y"]))
     train = np.array(RECORD["dataset"]["partitions"]["values"]) == "train"
     folds = np.array([fold or "" for fold in RECORD["fold_ids"]])

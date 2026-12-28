@@ -107,7 +107,7 @@ def sdk_selection(recipe, matrix, targets, train, validation, scores, tolerances
 
 def run_portable_selection(*, client=None):
     """Evaluate the same fixed PLS sweep from the two original recipe files."""
-    import nirs4all_core
+    from nirs4all_core import _execution
     from scipy.signal import savgol_filter
     from sklearn.cross_decomposition import PLSRegression
 
@@ -199,7 +199,7 @@ def run_portable_selection(*, client=None):
                 observe("sdk", representation, recipe, sdk, sdk)
             results = []
             if client in (None, "python"):
-                core = nirs4all_core.run_portable_pipeline(recipe, dataset)
+                core = _execution.run_portable_pipeline(recipe, dataset)
                 results.append(("python", core))
             if client not in ("python", "sdk"):
                 results.extend(
@@ -656,7 +656,7 @@ def check_clients(
     split_kind="KennardStone",
 ):
     import nirs4all
-    import nirs4all_core
+    from nirs4all_core import _execution
 
     portable = {
         "X": x.ravel().tolist(),
@@ -750,7 +750,7 @@ def check_clients(
         if record_payload is not None:
             (root / "record.json").write_bytes(record_payload)
         (root / "recipe.json").write_text(json.dumps(recipe))
-        core = nirs4all_core.run_portable_pipeline(recipe, portable)
+        core = _execution.run_portable_pipeline(recipe, portable)
         design = {"type": split_kind, "params": {"test_size": 0.3}}
         if prefix_length:
             design["distance_prefix_length"] = prefix_length

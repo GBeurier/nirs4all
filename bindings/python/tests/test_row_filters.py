@@ -6,7 +6,9 @@ import numpy as np
 import pytest
 
 pytest.importorskip("sklearn")
-from nirs4all_core import SklearnHost, dataset, run_pipeline
+from nirs4all_core._dataset import dataset
+from nirs4all_core._native_pipeline import run_pipeline
+from nirs4all_core._sklearn_host import SklearnHost
 from sklearn.base import BaseEstimator
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge

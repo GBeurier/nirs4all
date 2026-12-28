@@ -572,7 +572,7 @@ def run_pipeline(
     ``host`` runs the operators that Methods does not have, such as
     ``SklearnHost()``. A list gives one host for each language: ``python:`` or ``r:``
     before the name of an operator chooses its host, and a name without a language is of
-    the first one. A `HostProgram` is the program of another language, and Core also starts
+    the first one. A `_HostProgram` is the program of another language, and Core also starts
     the one that the variable ``NIRS4ALL_HOST_R`` names. The pipeline is then a recipe in the DAG-ML DSL, or its list of
     steps, and can hold classes and objects. The run stays in this process, and
     the result predicts with the same hosts. An operator whose ``random_state`` is

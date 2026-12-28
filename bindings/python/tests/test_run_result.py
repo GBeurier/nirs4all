@@ -7,7 +7,12 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-from nirs4all_core import Predictions, RunResult, chart, dataset, native_workspace, open_experiment, run_pipeline, run_pipelines
+from nirs4all_core._charts import chart
+from nirs4all_core._dataset import dataset
+from nirs4all_core._native_pipeline import run_pipeline, run_pipelines
+from nirs4all_core._native_workspace import native_workspace
+from nirs4all_core._results import open_experiment
+from nirs4all_core._run_result import Predictions, RunResult
 
 RIDGE = "n4m:models.regularized.ridge"
 

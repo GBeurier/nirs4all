@@ -1,4 +1,4 @@
-//! The recipe generators of DAG-ML for `nirs4all_core.generator`.
+//! The recipe generators of DAG-ML for Python.
 
 use nirs4all::generation;
 use pyo3::{exceptions::PyValueError, prelude::*};
@@ -61,16 +61,6 @@ fn stack_merge<'py>(
 }
 
 #[pyfunction]
-fn count_recipe(template: &str, recipe: bool) -> PyResult<usize> {
-    generation::count_recipe(template, recipe).map_err(PyValueError::new_err)
-}
-
-#[pyfunction]
-fn resolve_presets_json(template: &str, presets: &str) -> PyResult<String> {
-    generation::resolve_presets_json(template, presets).map_err(PyValueError::new_err)
-}
-
-#[pyfunction]
 fn capability_manifest(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
     Ok(pythonize::pythonize(py, &nirs4all::capability_manifest())?)
 }
@@ -109,8 +99,6 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<RecipeExpansion>()?;
     module.add_function(wrap_pyfunction!(reads_predictions, module)?)?;
     module.add_function(wrap_pyfunction!(stack_merge, module)?)?;
-    module.add_function(wrap_pyfunction!(count_recipe, module)?)?;
-    module.add_function(wrap_pyfunction!(resolve_presets_json, module)?)?;
     module.add_function(wrap_pyfunction!(capability_manifest, module)?)?;
     module.add_function(wrap_pyfunction!(recipe_keywords_json, module)?)
 }

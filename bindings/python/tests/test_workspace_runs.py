@@ -10,7 +10,9 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-from nirs4all_core import NativePipeline, RunResult, create_workspace, open_workspace, run_pipeline, run_pipelines
+from nirs4all_core._native_pipeline import NativePipeline, run_pipeline, run_pipelines
+from nirs4all_core._run_result import RunResult
+from nirs4all_core._workspace import create_workspace, open_workspace
 from test_run_result import RIDGE, data
 
 
@@ -86,7 +88,7 @@ class WorkspaceRunsTest(unittest.TestCase):
         root = self.folder / "project"
         create_workspace(root).close()
         program = (
-            "import json, sys\nfrom nirs4all_core import run_pipeline\n"
+            "import json, sys\nfrom nirs4all_core._native_pipeline import run_pipeline\n"
             "root, number, data, recipe = sys.argv[1:]\n"
             "for run in range(3):\n"
             "    run_pipeline(json.loads(data), json.loads(recipe), run_id=f'run:{number}.{run}', workspace=root)\n"

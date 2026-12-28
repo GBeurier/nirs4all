@@ -1,211 +1,23 @@
-"""Python surface for the nirs4all-core aggregate distribution."""
+"""Compiled support for nirs4all and archive access for its products."""
 
 __version__ = "0.11.0"
 
-from . import methods
-from ._archive import (
-    NativeArchiveUnavailableError,
-    inspect_methods_archive_v2_predictors,
-    open_native_package,
-    predict_methods_archive_v2_matrix,
-    read_archive_v2_payloads,
-    read_portable_predictor_package_v2,
-    replay_methods_archive_v2,
-    write_native_predictor_package,
-    write_native_refit_package,
-)
-from ._capabilities import (
-    capability_manifest,
-    execution_profiles,
-    runtime_surfaces,
-)
-from ._charts import chart, compare_preprocessings, draw_chart
-from ._conformal import (
-    apply_calibration,
-    calibrate_pipeline,
-    calibrate_predictions,
-    predict_intervals,
-)
-from ._dataset import Dataset, dataset
-from ._fitted_model import FittedModel, load_model, retrain_model
-from ._execution import PortableDataset, parse_execution_plan, run_portable_pipeline
-from ._host_worker import HostWorker
-from ._metrics import classification_diagnostics, diagnostics, regression_diagnostics
+from ._archive import predict_methods_archive_v2_matrix
 from ._n4a import (
-    N4aContainer,
-    N4aFile,
-    N4aMemberStream,
     inspect_n4a_bytes,
-    open_n4a_container,
     open_n4a_file,
     predict_n4a_native,
     produce_n4a_native,
-    retrain_n4a_native,
     write_n4a_container,
     write_n4a_file,
 )
-from ._native import N4M_ROLE_PREFIX, N4M_TRAINED_PIPELINE_SCHEMA
-from ._n4m_roles import (
-    N4mRolePipeline,
-    n4m_role_capabilities,
-)
-from ._native_multimodal import NativeMultimodal, run_multimodal
-from ._native_pipeline import NativePipeline, generate, run_command, run_pipeline, run_pipelines
-from .generator import expand_recipe, generate_variants
-from ._native_pipeline import (
-    bind_training_runtimes,
-    command,
-    native_json,
-    operator,
-    prepare_python_runtime,
-    prepare_r_runtime,
-    resolve_python_runtime,
-    resolve_r_runtime,
-    restore_runtimes,
-)
-from ._native_workspace import native_workspace, native_workspace_capabilities
-from ._pipeline import (
-    PipelineDefinition,
-    load_pipeline_definition,
-    portable_class_names,
-)
-from ._pipeline_columns import pipeline_columns
-from ._recipe import write_recipe
-from ._results import Experiment, open_experiment, open_workspace_experiment, save_experiment
-from ._robustness import change_spectra, pipeline_robustness, robustness_report, robustness_rows
-from ._run_result import Predictions, RunResult
-from ._step_rows import StepRows
-from ._scoring_targets import scoring_targets
-from ._sklearn_host import SklearnHost
-from ._training_columns import training_columns
-from ._upstreams import (
-    LazyUpstream,
-    Upstream,
-    available_upstreams,
-    import_upstream,
-    require_upstream,
-    upstream_status,
-    upstreams,
-)
-from ._workspace import Workspace, create_workspace, import_workspace, open_workspace, save_workspace
-from .host import HostProgram
-from .onnx_linear import inspect_onnx_linear, predict_onnx_linear, write_onnx_linear
-
-dag_ml = LazyUpstream("dag_ml")
-dag_ml_data = LazyUpstream("dag_ml_data")
-datasets = LazyUpstream("datasets")
-formats = LazyUpstream("formats")
-io = LazyUpstream("io")
-
-
-__aggregate_import__ = __name__
 
 __all__ = [
-    "N4M_ROLE_PREFIX",
-    "N4M_TRAINED_PIPELINE_SCHEMA",
-    "Dataset",
-    "Experiment",
-    "FittedModel",
-    "HostProgram",
-    "HostWorker",
-    "LazyUpstream",
-    "N4aContainer",
-    "N4aFile",
-    "N4aMemberStream",
-    "N4mRolePipeline",
-    "NativeArchiveUnavailableError",
-    "NativeMultimodal",
-    "NativePipeline",
-    "PipelineDefinition",
-    "PortableDataset",
-    "Predictions",
-    "RunResult",
-    "StepRows",
-    "SklearnHost",
-    "Upstream",
-    "Workspace",
-    "apply_calibration",
-    "calibrate_pipeline",
-    "predict_intervals",
-    "available_upstreams",
-    "calibrate_predictions",
-    "capability_manifest",
-    "chart",
-    "create_workspace",
-    "dag_ml",
-    "dag_ml_data",
-    "dataset",
-    "datasets",
-    "compare_preprocessings",
-    "draw_chart",
-    "execution_profiles",
-    "formats",
-    "bind_training_runtimes",
-    "command",
-    "diagnostics",
-    "expand_recipe",
-    "generate_variants",
-    "native_json",
-    "operator",
-    "prepare_python_runtime",
-    "prepare_r_runtime",
-    "resolve_python_runtime",
-    "resolve_r_runtime",
-    "restore_runtimes",
-    "generate",
-    "pipeline_columns",
-    "training_columns",
-    "scoring_targets",
-    "retrain_model",
-    "import_upstream",
-    "import_workspace",
-    "inspect_methods_archive_v2_predictors",
     "inspect_n4a_bytes",
-    "inspect_onnx_linear",
-    "io",
-    "load_model",
-    "load_pipeline_definition",
-    "methods",
-    "n4m_role_capabilities",
-    "native_workspace",
-    "native_workspace_capabilities",
-    "open_experiment",
-    "open_n4a_container",
     "open_n4a_file",
-    "open_native_package",
-    "open_workspace",
-    "open_workspace_experiment",
-    "parse_execution_plan",
-    "portable_class_names",
     "predict_methods_archive_v2_matrix",
     "predict_n4a_native",
-    "predict_onnx_linear",
     "produce_n4a_native",
-    "read_archive_v2_payloads",
-    "read_portable_predictor_package_v2",
-    "replay_methods_archive_v2",
-    "require_upstream",
-    "retrain_n4a_native",
-    "classification_diagnostics",
-    "regression_diagnostics",
-    "change_spectra",
-    "pipeline_robustness",
-    "robustness_report",
-    "robustness_rows",
-    "run_command",
-    "run_multimodal",
-    "run_pipeline",
-    "run_pipelines",
-    "run_portable_pipeline",
-    "runtime_surfaces",
-    "save_experiment",
-    "save_workspace",
-    "upstream_status",
-    "upstreams",
     "write_n4a_container",
     "write_n4a_file",
-    "write_native_predictor_package",
-    "write_native_refit_package",
-    "write_onnx_linear",
-    "write_recipe",
 ]

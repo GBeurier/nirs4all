@@ -13,9 +13,9 @@ import tempfile
 import warnings
 from pathlib import Path
 
-import nirs4all_core as core
+from nirs4all_core import _conformal, _fitted_model, _native_pipeline, _robustness, _run_result, _training_columns
 import numpy as np
-from nirs4all_core.generator import expand_spec
+from nirs4all_core._generator import generate_variants
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 
@@ -83,8 +83,8 @@ def main() -> None:
     for name, content in data.items():
         (HERE / f"{name}.json").write_text(json.dumps(content) + "\n")
 
-    runs = core.run_pipelines([{"dataset": data["train"]}], [RECIPES["search"], RECIPES["failing"]])
-    result = core.RunResult(runs)
+    runs = _native_pipeline.run_pipelines([{"dataset": data["train"]}], [RECIPES["search"], RECIPES["failing"]])
+    result = _run_result.RunResult(runs)
     top = result.top(None)
     best, second = (result.model_of(row) for row in top)
     ids = data["new"]["dataset"]["sample_ids"]
@@ -96,29 +96,29 @@ def main() -> None:
     fitted = Ridge(alpha=top[0]["params"]["alpha"]).fit(scaler.transform(train[0]), train[1])
 
     options = {"coverages": 0.8, "group_by": "site"}
-    calibrated = core.calibrate_pipeline(best, data["calibration"], **options)
+    calibrated = _conformal.calibrate_pipeline(best, data["calibration"], **options)
     radii = {name: part["radii"][0]["value"] for name, part in calibrated["calibrators"][0].items()}
     errors = np.abs(calibration[1] - fitted.predict(scaler.transform(calibration[0])))
     for name, first in (('["south"]', 0), ('["north"]', 1)):
         np.testing.assert_allclose(radii[name], np.sort(errors[first::2])[int(np.ceil(11 * 0.8)) - 1], rtol=1e-9)
-    intervals = core.predict_intervals(best, data["new"], calibrated)["results"][0]
+    intervals = _conformal.predict_intervals(best, data["new"], calibrated)["results"][0]
 
     audit = {"mode": "clean_frozen", "slice_by": "site"}
-    report = core.pipeline_robustness(best, data["new"], SCENARIOS, **audit)
+    report = _robustness.pipeline_robustness(best, data["new"], SCENARIOS, **audit)
     moved = fitted.predict(scaler.transform(new[0] + 0.3)) - new[1]
     np.testing.assert_allclose(rmse(report["scenarios"][0]), np.sqrt(np.mean(moved**2)), rtol=1e-9)
-    changed = core.change_spectra([data["new"], data["calibration"]], SCENARIOS[1])
+    changed = _robustness.change_spectra([data["new"], data["calibration"]], SCENARIOS[1])
     outside = {"scenario": None, "points": {"sample_ids": ids, "values": [[value] for value in predict["second"]]}}
-    alone = core.robustness_report(data["new"], outside, [outside | {"scenario": SCENARIOS[0]}])
+    alone = _robustness.robustness_report(data["new"], outside, [outside | {"scenario": SCENARIOS[0]}])
 
-    moved_model = core.transfer(best, data["calibration"])
-    other_model = core.transfer(best, data["calibration"], ridge(2.0))
+    moved_model = _fitted_model.retrain_model(best, data["calibration"], mode="transfer")
+    other_model = _fitted_model.retrain_model(best, data["calibration"], mode="transfer", new_model=ridge(2.0))
     for model, alpha in ((moved_model, top[0]["params"]["alpha"]), (other_model, 2.0)):
         again = Ridge(alpha=alpha).fit(scaler.transform(calibration[0]), calibration[1])
         np.testing.assert_allclose(values(model.predict(new[0], sample_ids=ids)), again.predict(scaler.transform(new[0])), rtol=1e-9)
     with tempfile.TemporaryDirectory() as folder:
         stored = best.export(Path(folder) / "best.n4a")
-        explained = core.load_model(stored).explain(new[0], sample_ids=ids, method="linear")
+        explained = _fitted_model.load_model(stored).explain(new[0], sample_ids=ids, method="linear")
     explained = [[cell[0] for cell in row] for row in explained["attributions"]]
     moves = fitted.coef_ / scaler.scale_ * (new[0] - new[0].mean(axis=0))
     np.testing.assert_allclose(explained, moves, atol=1e-9)
@@ -140,8 +140,8 @@ def main() -> None:
         "transfer_new_model": values(other_model.predict(dataset=data["new"])),
         "retrain_fit": values(moved_model.retrain(data["train"]).predict(new[0], sample_ids=ids)),
         "trained_on": {"train": best.trained_on(data["train"]), "calibration": best.trained_on(data["calibration"])},
-        "columns_from_zero": [columns.tolist() for columns in core.training_columns(data["wide"], best)],
-        "expanded": expand_spec(recipe[:2]),
+        "columns_from_zero": [columns.tolist() for columns in _training_columns.training_columns(data["wide"], best)],
+        "expanded": generate_variants(recipe[:2]),
     }
     cases = {"written_by": "derive.py", "recipes": RECIPES, "scenarios": SCENARIOS, "new_model": ridge(2.0),
              "expand": recipe[:2], "outside": outside, "expected": expected}

@@ -11,8 +11,6 @@ from ._n4a import _native
 if TYPE_CHECKING:
     import numpy as np
 
-__all__ = ["inspect_onnx_linear", "predict_onnx_linear", "write_onnx_linear"]
-
 _CPU_PROVIDER = "CPUExecutionProvider"
 
 

@@ -72,7 +72,6 @@ REMOVED_JS = ("runtimeContracts", "artifactContracts", "controllerCapabilities",
 PY_TEST_FILES = [
     "bindings/python/tests/test_capability_matrix.py",
     "bindings/python/tests/test_cross_language_surface.py",
-    "bindings/python/tests/test_facade.py",
 ]
 # Core files whose content defines the metadata contract: registry, generator,
 # generated data, API implementations, entrypoint sources and tests.
@@ -81,11 +80,11 @@ CORE_INPUTS = [
     "scripts/generate_capability_profiles.py",
     "scripts/qualify_execution_profiles.py",
     "scripts/test_qualify_execution_profiles.py",
-    "bindings/python/src/nirs4all_core/_capabilities.py",
+    "bindings/python-native/src/generation.rs",
     "bindings/python/src/nirs4all_core/__init__.py",
     "bindings/python/src/nirs4all_core/_native_pipeline.py",
     "bindings/python/src/nirs4all_core/_conformal.py",
-    "bindings/python/src/nirs4all_core/onnx_linear.py",
+    "bindings/python/src/nirs4all_core/_onnx_linear.py",
     "bindings/wasm/src/index.js",
     "bindings/wasm/src/index.d.ts",
     "bindings/wasm/src/core.js",
@@ -420,12 +419,12 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
     result = run(command, cwd=ROOT, env=metadata_env)
     steps.append(step_from_tests(step, result, parse_unittest(result["output"])))
 
-    # 4. Python removed-API refusal: probe the real facades.
+    # 4. Python removed-API refusal: probe the binding.
     probe_src = (
-        "import json, nirs4all_core as c, n4a;"
+        "import json, nirs4all_core as c;from nirs4all_core._native import capability_manifest;"
         f"names = {list(REMOVED_PYTHON)!r};"
-        "present = [n for n in names if hasattr(c, n) or hasattr(n4a, n)];"
-        "keys = sorted(c.capability_manifest());"
+        "present = [n for n in names if hasattr(c, n)];"
+        "keys = sorted(capability_manifest());"
         "ok = not present and keys == ['aggregate','execution_profiles','runtime_surfaces','schema'];"
         "print(json.dumps({'ok': ok, 'present': present, 'keys': keys}));"
         "raise SystemExit(0 if ok else 3)"

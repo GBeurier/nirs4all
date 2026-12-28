@@ -51,7 +51,7 @@ The PyPI Trusted Publisher must be created once by the maintainer for project
 part of the RC target.
 
 `nirs4all-datasets` is **external/optional everywhere** and is never bundled: a
-Python extra (`nirs4all-core[datasets]`, excluded from `[all]`), an optional npm peer
+Python dependency, an optional npm peer
 dependency, and an off-by-default Cargo feature (`datasets`).
 
 ## Python / PyPI

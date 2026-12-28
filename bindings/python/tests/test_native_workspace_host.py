@@ -7,7 +7,8 @@ import sys
 
 import dag_ml
 import pytest
-from nirs4all_core import native_workspace, open_workspace_experiment, save_experiment
+from nirs4all_core._native_workspace import native_workspace
+from nirs4all_core._results import open_workspace_experiment, save_experiment
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("NIRS4ALL_CORE_CLI"),

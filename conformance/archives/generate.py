@@ -26,6 +26,7 @@ from pathlib import Path
 
 import check
 import nirs4all_core as core
+from nirs4all_core import _n4m_roles, _native_multimodal, _native_pipeline, _run_result
 import numpy as np
 import yaml
 
@@ -121,14 +122,14 @@ def native(out: Writer) -> None:
 
     recipe, data = scenario("native.stack.moment_ridge")
     query = load("data/native_dense_14x3.query.json")
-    model = core.run_pipeline(data, stack=recipe, run_id="run:survival:stack")
+    model = _native_pipeline.run_pipeline(data, stack=recipe, run_id="run:survival:stack")
     model.export(out.path("stack.json"))
     out.case("stack", "pipeline", "stack.json", ["stack"], query=query, data=squared(data),
              fitted=model.predict(query["x"], sample_ids=query["sample_ids"]))
 
     recipe, data = scenario("native.multimodal.ragged")
     query = load("data/ragged_12.query_record.json")
-    model = core.run_multimodal(data, recipe["pipeline"], recipe["source_policies"], run_id="run:survival:multimodal")
+    model = _native_multimodal.run_multimodal(data, recipe["pipeline"], recipe["source_policies"], run_id="run:survival:multimodal")
     model.export(out.path("multimodal.json"))
     out.case("multimodal", "multimodal", "multimodal.json", ["several sources", "several targets", "missing values"],
              query=query, data=squared(data), fitted=model.predict(query))
@@ -138,15 +139,15 @@ def native(out: Writer) -> None:
     x, labels = np.asarray(classes["x"]), [names[int(value)] for value in np.unique(classes["labels"], return_inverse=True)[1]]
     rows = {"sample_ids": classes["sample_ids"][:6], "x": classes["x"][:6]}
     steps = ["n4m:preprocessing.scatter.snv", {"class": "n4m:models.classification.pls_lda", "params": {"n_components": 2}}]
-    roles = core.N4mRolePipeline.fit_recipe({"pipeline": steps}, x, labels)
+    roles = _n4m_roles.N4mRolePipeline.fit_recipe({"pipeline": steps}, x, labels)
     out.path("roles.json").write_text(roles.to_json())
     turned = [names[(names.index(label) + 1) % 3] for label in labels]
     out.case("roles", "roles", "roles.json", ["role envelope with Methods states", "class names"], query=rows,
              data={"sample_ids": classes["sample_ids"], "x": classes["x"], "y": turned}, fitted=rows | {"values": list(roles.predict(np.asarray(rows["x"])))})
 
     recipe, data = scenario("native.conformal.split_ordered")
-    model = core.run_pipeline(data, recipe["pipeline"], run_id="run:survival:experiment")
-    core.RunResult(model).save(out.path("experiment"))
+    model = _native_pipeline.run_pipeline(data, recipe["pipeline"], run_id="run:survival:experiment")
+    _run_result.RunResult(model).save(out.path("experiment"))
     out.case("experiment", "experiment", "experiment", ["experiment with its predictions"])
 
 

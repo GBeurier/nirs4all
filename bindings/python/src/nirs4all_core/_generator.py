@@ -11,20 +11,8 @@ import json
 import math
 import sys
 import warnings
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from typing import Any
-
-__all__ = [
-    "count_combinations",
-    "describe_variants",
-    "expand_recipe",
-    "generate_variants",
-    "expand_spec",
-    "expand_spec_iter",
-    "expand_spec_with_choices",
-    "recipe_keywords",
-    "resolve_presets",
-]
 
 _SLOT = "\x00nirs4all-slot"
 _KEY = "\x00nirs4all-key:"
@@ -40,8 +28,8 @@ def expand_recipe(recipe: Any, random_state: int | None = None, sample: int | No
     request = {"template": projection.encode(recipe), "recipe": True, "changes": changes, "random_state": random_state, "sample": sample}
     expansion = RecipeExpansion(_json(request))
     page = json.loads(expansion.page_json(start, expansion.total_count if stop is None else stop))
-    for variant in page["variants"]:
-        variant["value"] = projection.restore(variant["value"])
+    if projection.objects:
+        page["variants"] = projection.restore(page["variants"])
     for message in expansion.warnings:
         warnings.warn(message, UserWarning, stacklevel=2)
     return page
@@ -49,79 +37,10 @@ def expand_recipe(recipe: Any, random_state: int | None = None, sample: int | No
 
 def generate_variants(recipe: Any, random_state: int | None = None, sample: int | None = None, start: int = 0, stop: int | None = None) -> list[Any]:
     """Expand generators of a value, preserving Python objects."""
-    return [value for value, _ in _Projection().variants(recipe, random_state, sample=sample, start=start, stop=stop)]
+    return list(_Projection().variants(recipe, random_state, sample=sample, start=start, stop=stop))
 
 
-def expand_spec(node: Any, seed: int | None = None) -> list[Any]:
-    """Return every variant of a recipe, in the order in which its generators give them.
-
-    Without ``seed``, a random generator uses the default seed, and a warning says so.
-    """
-    return list(expand_spec_iter(node, seed))
-
-
-def expand_spec_with_choices(
-    node: Any, seed: int | None = None, *, recipe: bool = False, keep: Callable[[Any], bool] | None = None,
-) -> list[tuple[Any, list[dict[str, Any]]]]:
-    """Return every variant with the choices of its generators.
-
-    Args:
-        node: The recipe.
-        seed: The seed of the draws.
-        recipe: Expand as a run does: a ``_grid_`` or ``_zip_`` beside an operator also sweeps when
-            the operator has fixed ``params``, and ``seed`` does not make a ``_chain_`` random.
-        keep: Tells which mappings keep their own generator, for a caller that runs it later.
-            The generators inside their other values expand.
-    """
-    return list(_Projection(keep).variants(node, seed, recipe=recipe))
-
-
-def expand_spec_iter(node: Any, seed: int | None = None, sample_size: int | None = None) -> Iterator[Any]:
-    """Yield the variants one by one, or ``sample_size`` of them drawn at random."""
-    for value, _ in _Projection().variants(node, seed, sample=sample_size):
-        yield value
-
-
-def describe_variants(node: Any, seed: int | None = None, *, sample_size: int | None = None) -> dict[str, Any]:
-    """Say in words what the variants of a recipe are, without a run.
-
-    ``first`` has the steps of the first variant, and ``variants`` has one list of texts for each
-    variant: what it changes from the first one, as ``step 2 (Ridge): alpha 10, was 1``. The recipe
-    expands as in a run.
-
-    Args:
-        node: The recipe. An object shows its own text, and a class its name.
-        seed: The seed of the draws.
-        sample_size: The number of variants to draw at random. Without it, all of them.
-    """
-    from ._native import RecipeExpansion
-
-    projection = _Projection()
-    request = {"template": projection.shown(projection.encode(node)), "recipe": True, "changes": True, "random_state": seed, "sample": sample_size}
-    expansion = RecipeExpansion(_json(request))
-    page = json.loads(expansion.page_json(0, expansion.total_count))
-    for text in expansion.warnings:
-        warnings.warn(text, UserWarning, stacklevel=2)
-    return {"first": page["first"], "variants": [variant["changes"] for variant in page["variants"]]}
-
-
-def count_combinations(node: Any, *, recipe: bool = False, keep: Callable[[Any], bool] | None = None) -> int:
-    """Return the number of variants before the constraints remove some of them. See :func:`expand_spec_with_choices`."""
-    from ._native import count_recipe
-
-    return count_recipe(_json(_Projection(keep).encode(node)), recipe)
-
-
-def resolve_presets(node: Any, presets: Mapping[str, Any]) -> Any:
-    """Replace each ``{"_preset_": name}`` by ``presets[name]``. The keys beside ``_preset_`` win."""
-    from ._native import resolve_presets_json
-
-    projection = _Projection()
-    template, definitions = projection.encode(node), projection.encode(presets)
-    return projection.restore(json.loads(resolve_presets_json(_json(template), _json(definitions))))
-
-
-def recipe_keywords() -> list[dict[str, str]]:
+def get_keyword_registry() -> list[dict[str, str]]:
     """Return the words of the recipe language: ``name``, ``place``, ``status`` and ``text``."""
     from ._native import recipe_keywords_json
 
@@ -154,11 +73,10 @@ def _python_numbers(spec: Any) -> Any:
 class _Projection:
     """Writes a recipe as JSON with placeholders, and puts the objects back."""
 
-    def __init__(self, keep: Callable[[Any], bool] | None = None) -> None:
+    def __init__(self) -> None:
         self.objects: list[Any] = []
         self._indices: dict[int, int] = {}
         self._comparison_ids: dict[Any, int] = {}
-        self._keep = keep
 
     def _index(self, value: Any) -> int:
         index = self._indices.setdefault(id(value), len(self.objects))
@@ -198,10 +116,9 @@ class _Projection:
             return (not sequence or bool(item), sequence and bool(item) and isinstance(item[0], list), isinstance(item, tuple))
 
         arguments = template_arguments({key: shape(item) for key, item in node.items() if type(key) is str and item is not None})
-        kept = self._keep is not None and self._keep(node)
         encoded = {}
         for key, item in node.items():
-            plain = type(key) is str and key not in (_SLOT, _COMPARISON) and not key.startswith((_KEY, "_") if kept else _KEY)
+            plain = type(key) is str and key not in (_SLOT, _COMPARISON) and not key.startswith(_KEY)
             kind, compared = arguments.get(key, (None, None))
             if kind == "list" and isinstance(item, tuple):
                 item = list(item)
@@ -225,30 +142,14 @@ class _Projection:
             return self.objects[value[_SLOT]]
         return {self.objects[int(key[len(_KEY):])] if key.startswith(_KEY) else key: self.restore(item) for key, item in value.items()}
 
-    def shown(self, value: Any) -> Any:
-        """The text of each object in place of the object, for a reader."""
-        def one(index: int) -> Any:
-            held = _scalar(self.objects[index])
-            if _is_json(held):
-                return held
-            return held.__name__ if hasattr(held, "__name__") else " ".join(str(held).split())
-
-        if isinstance(value, list):
-            return [self.shown(item) for item in value]
-        if not isinstance(value, dict):
-            return value
-        if _SLOT in value:
-            return one(value[_SLOT])
-        return {str(one(int(key[len(_KEY):]))) if key.startswith(_KEY) else key: self.shown(item) for key, item in value.items()}
-
     def variants(
-        self, node: Any, seed: int | None, *, recipe: bool = False, sample: int | None = None, start: int = 0, stop: int | None = None,
-    ) -> Iterator[tuple[Any, list[dict[str, Any]]]]:
+        self, node: Any, seed: int | None, *, sample: int | None = None, start: int = 0, stop: int | None = None,
+    ) -> Iterator[Any]:
         from ._native import RecipeExpansion
 
         if seed is not None and type(seed) is not int:
             raise ValueError("seed must be an integer or None")
-        request = {"template": self.encode(node), "constraint_key": _COMPARISON, "recipe": recipe,
+        request = {"template": self.encode(node), "constraint_key": _COMPARISON, "recipe": False,
                    "random_state": seed, "sample": sample}
         expansion = RecipeExpansion(_json(request))
         for text in expansion.warnings:
@@ -257,5 +158,4 @@ class _Projection:
         for place in range(start, end, _PAGE):
             page = json.loads(expansion.page_json(place, min(place + _PAGE, end)))
             for variant in page["variants"]:
-                value, choices = variant["value"], variant["choices"]
-                yield (self.restore(value), self.restore(choices)) if self.objects else (value, choices)
+                yield self.restore(variant["value"]) if self.objects else variant["value"]

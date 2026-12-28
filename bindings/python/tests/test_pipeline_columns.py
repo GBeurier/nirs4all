@@ -1,6 +1,6 @@
 """What the Python host declares about the columns of its operators, compared with a real fit."""
 
-import nirs4all_core as core
+from nirs4all_core import _native_pipeline, _pipeline_columns, _sklearn_host
 import numpy as np
 import pytest
 
@@ -106,17 +106,17 @@ def _data():
 )
 @pytest.mark.filterwarnings("ignore")
 def test_a_run_has_the_columns_that_were_said(step, form, columns):
-    host, data = core.SklearnHost(), _data()
+    host, data = _sklearn_host.SklearnHost(), _data()
     if isinstance(step, PLSRegression):  # Without a word, a PLS is a model.
         step = {"preprocessing": step}
     recipe = [KFold(3), step, {"model": Ridge()}]
-    answer = core.pipeline_columns(data, recipe, host=host)
+    answer = _pipeline_columns.pipeline_columns(data, recipe, host=host)
     row = answer["steps"][0]
     assert row["reads"] == {"form": "exact", "columns": WIDTH}
     assert row["gives"] == ({"form": form} if columns is None else {"form": form, "columns": columns})
-    assert core.pipeline_columns(WIDTH, recipe, host=host)["steps"][0]["reads"] == row["reads"]
+    assert _pipeline_columns.pipeline_columns(WIDTH, recipe, host=host)["steps"][0]["reads"] == row["reads"]
 
-    shapes = core.run_pipeline(data, recipe, host=host)._record["results"]["manifest"]["run"]["shapes"]
+    shapes = _native_pipeline.run_pipeline(data, recipe, host=host)._record["results"]["manifest"]["run"]["shapes"]
     (rows, given), = shapes.values()
     assert rows == ROWS
     assert columns is None or (given == columns if form == "exact" else given <= columns)
@@ -126,9 +126,9 @@ def test_a_run_has_the_columns_that_were_said(step, form, columns):
 def test_a_recipe_that_runs_is_not_refused():
     # Without its whitening, the class gives all its columns, whatever `n_components` is.
     pls = {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 4}}
-    recipe, host = [KFold(3), FastICA(n_components=2, whiten=False), {"model": pls}], core.SklearnHost()
-    assert core.pipeline_columns(WIDTH, recipe, host=host)["refusal"] is None
-    shapes = core.run_pipeline(_data(), recipe, host=host)._record["results"]["manifest"]["run"]["shapes"]
+    recipe, host = [KFold(3), FastICA(n_components=2, whiten=False), {"model": pls}], _sklearn_host.SklearnHost()
+    assert _pipeline_columns.pipeline_columns(WIDTH, recipe, host=host)["refusal"] is None
+    shapes = _native_pipeline.run_pipeline(_data(), recipe, host=host)._record["results"]["manifest"]["run"]["shapes"]
     assert list(shapes.values()) == [[ROWS, WIDTH]]
 
 
@@ -136,15 +136,15 @@ def test_a_width_is_a_whole_number_and_needs_no_table():
     recipe = [StandardScaler(), {"model": Ridge()}]
     for width in (2.5, {"nir": 2.5}, 0, {}):
         with pytest.raises((RuntimeError, ValueError, TypeError), match="columns"):
-            core.pipeline_columns(width, recipe, host=core.SklearnHost())
-    steps = core.pipeline_columns(2**50, recipe, host=core.SklearnHost())["steps"]
+            _pipeline_columns.pipeline_columns(width, recipe, host=_sklearn_host.SklearnHost())
+    steps = _pipeline_columns.pipeline_columns(2**50, recipe, host=_sklearn_host.SklearnHost())["steps"]
     assert steps[0]["gives"] == {"form": "exact", "columns": 2**50}
     assert steps[1]["gives"] == {"form": "unknown"}
 
 
 def test_too_many_components_are_refused_before_the_first_fit():
     recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"class": "n4m:preprocessing.scatter.snv"}, {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 50}}}]}
-    refusal = core.pipeline_columns({"nir": 20}, recipe)["refusal"]
+    refusal = _pipeline_columns.pipeline_columns({"nir": 20}, recipe)["refusal"]
     assert refusal.endswith("receives 20 columns, and n_components upper bound is 20; got 50")
     with pytest.raises(RuntimeError, match="receives 8 columns, and n_components upper bound is 8; got 50"):
-        core.run_pipeline(_data(), recipe)
+        _native_pipeline.run_pipeline(_data(), recipe)

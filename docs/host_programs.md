@@ -21,19 +21,20 @@ Core never searches for a program. Name it in a variable:
 
 | Language | Variable | Value |
 | --- | --- | --- |
-| `python:` | `NIRS4ALL_HOST_PYTHON` | a Python with `nirs4all-core`; with `nirs4all` too, it also runs PyTorch, TensorFlow, JAX and AutoGluon |
+| `python:` | `NIRS4ALL_HOST_PYTHON` | a Python with `nirs4all` and the libraries used by the recipe |
 | `r:` | `NIRS4ALL_HOST_R` | the `Rscript` of an R with the package `nirs4all` |
 | `octave:` | `NIRS4ALL_HOST_OCTAVE` | an `octave-cli`, with `+nirs4all` on `OCTAVE_PATH` |
 | `javascript:` | `NIRS4ALL_HOST_JAVASCRIPT` | a Node.js, started in a folder whose `node_modules` has `nirs4all` |
 
 The value can be the `executable` of an installation that Core prepared
-([Python](python_provider.md), [R](r_provider.md)). In a call, the program goes beside the
-host of the caller:
+([Python](python_provider.md), [R](r_provider.md)). In Python, set the variable for the other language before starting the run.
 
 ```python
-from nirs4all_core import HostProgram, SklearnHost, run_pipeline
+import os
+import nirs4all
 
-run_pipeline(data, recipe, host=[SklearnHost(), HostProgram("r", "/usr/bin/Rscript")])
+os.environ["NIRS4ALL_HOST_R"] = "/usr/bin/Rscript"
+result = nirs4all.run(recipe, data)
 ```
 
 ```rust

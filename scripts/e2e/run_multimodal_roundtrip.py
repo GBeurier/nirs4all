@@ -350,9 +350,9 @@ def _run_python_core(
     if methods_lib is not None:
         os.environ.setdefault("N4M_LIB_PATH", str(methods_lib))
     try:
-        import nirs4all_core as n4core  # type: ignore[import-not-found]
+        from nirs4all_core import _execution  # type: ignore[import-not-found]
 
-        actual = n4core.run_portable_pipeline(str(pipeline_path), dataset["portable_view"])
+        actual = _execution.run_portable_pipeline(str(pipeline_path), dataset["portable_view"])
     except Exception as exc:
         return _blocked(runtime, str(exc), blocked_json)
     return _record_runtime_success(runtime, actual, dataset, oracle, artifacts_dir, artifacts_dir / "python-core-predictions.parquet", output_json)

@@ -15,17 +15,9 @@ def _roles():
     except ImportError as exc:  # pragma: no cover - exercised by optional installs
         raise ImportError(
             "n4m role recipes require the nirs4all-methods Python binding with ABI 2.14 "
-            "role pipelines. Install `nirs4all-core[methods]`."
+            "role pipelines. Install `nirs4all`."
         ) from exc
     return roles
-
-
-def n4m_role_capabilities() -> tuple[dict[str, Any], ...]:
-    """The role steps in the Methods catalog."""
-    from . import _native
-
-    return tuple({key: tuple(value) if isinstance(value, list) else value for key, value in item.items()}
-                 for item in _native.role_capabilities(_roles().manifest()))
 
 
 def _arrays(value: Any) -> Any:

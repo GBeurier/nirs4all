@@ -11,17 +11,3 @@ def dataset(value: Any, **kwargs: Any) -> Any:
     except ImportError as error:
         raise ImportError("Public dataset construction requires nirs4all-io") from error
     return construct(value, **kwargs)
-
-
-class Dataset:
-    """Constructor facade returning the IO-owned dataset object."""
-    def __new__(cls, value: Any, **kwargs: Any) -> Any:
-        return dataset(value, **kwargs)
-
-    @classmethod
-    def from_sources(cls, sources: Any, **kwargs: Any) -> Any:
-        return dataset(sources, **kwargs)
-
-    @classmethod
-    def from_dict(cls, value: Any) -> Any:
-        return dataset(value)

@@ -4,18 +4,6 @@ use pyo3::{exceptions::PyValueError, prelude::*, pybacked::PyBackedBytes, types:
 use pythonize::{depythonize, pythonize};
 
 #[pyfunction]
-fn role_capabilities<'py>(
-    py: Python<'py>,
-    manifest: &Bound<'py, PyAny>,
-) -> PyResult<Bound<'py, PyAny>> {
-    Ok(pythonize(
-        py,
-        &nirs4all::manifest_role_capabilities(&depythonize(manifest)?)
-            .map_err(PyValueError::new_err)?,
-    )?)
-}
-
-#[pyfunction]
 fn role_steps(recipe: &Bound<'_, PyAny>) -> PyResult<()> {
     nirs4all::role_steps(&depythonize(recipe)?)
         .map(drop)
@@ -102,12 +90,6 @@ fn role_document<'py>(
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add("N4M_ROLE_PREFIX", nirs4all::N4M_ROLE_PREFIX)?;
-    module.add(
-        "N4M_TRAINED_PIPELINE_SCHEMA",
-        nirs4all::N4M_TRAINED_PIPELINE_SCHEMA,
-    )?;
-    module.add_function(wrap_pyfunction!(role_capabilities, module)?)?;
     module.add_function(wrap_pyfunction!(role_steps, module)?)?;
     module.add_function(wrap_pyfunction!(role_inputs, module)?)?;
     module.add_function(wrap_pyfunction!(read_role_pipeline, module)?)?;

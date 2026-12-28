@@ -10,7 +10,9 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-from nirs4all_core import NativeMultimodal, native_workspace, run_multimodal, run_pipeline
+from nirs4all_core._native_multimodal import NativeMultimodal, run_multimodal
+from nirs4all_core._native_pipeline import run_pipeline
+from nirs4all_core._native_workspace import native_workspace
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 from test_native_pipeline import fixture
@@ -232,7 +234,7 @@ class NativeMultimodalTest(unittest.TestCase):
                 [
                     sys.executable,
                     "-c",
-                    "import json,sys; from nirs4all_core import NativeMultimodal; print(json.dumps(NativeMultimodal.load(sys.argv[1]).predict(json.load(open(sys.argv[2])))['target_results']))",
+                    "import json,sys; from nirs4all_core._native_multimodal import NativeMultimodal; print(json.dumps(NativeMultimodal.load(sys.argv[1]).predict(json.load(open(sys.argv[2])))['target_results']))",
                     str(path),
                     str(record_path),
                 ],
@@ -365,7 +367,7 @@ class NativeMultimodalTest(unittest.TestCase):
                 [
                     sys.executable,
                     "-c",
-                    "import json,sys; from nirs4all_core import NativeMultimodal; print(json.dumps(NativeMultimodal.load(sys.argv[1]).predict(json.load(open(sys.argv[2])))))",
+                    "import json,sys; from nirs4all_core._native_multimodal import NativeMultimodal; print(json.dumps(NativeMultimodal.load(sys.argv[1]).predict(json.load(open(sys.argv[2])))))",
                     str(path),
                     str(record_path),
                 ],

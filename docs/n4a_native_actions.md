@@ -132,31 +132,10 @@ recipe parser: the structural scanner (duplicate keys, escaped aliases,
 nesting), IO canonical JSON, then the closed `deny_unknown_fields` recipe type.
 An unknown key or duplicate refuses and no parameter is silently dropped.
 
-**Python (`nirs4all_core`).** The Rust extension exposes
-`produce_n4a_native_with_view`, `inspect_n4a_bytes` and `predict_n4a_native_json`.
-Each releases the GIL for the native work. `_n4a.py` only forwards arguments
-and decodes returned JSON text; it has no ZIP or recipe parser, no fingerprint
-math and no fallback path. The public functions are:
-
-- `produce_n4a_native(record, source_id, recipe_json, *, methods_library_path,
-  methods_library_sha256, run_id, container_id, embed_training_record=True)`
-  returns `{"archive_bytes", "view"}`.
-- `inspect_n4a_bytes(archive_bytes)` returns `view`, for the closed
-  native-produced model slice only. Other shapes are refused.
-- `predict_n4a_native(archive_bytes, *, record, entrypoint, source_id,
-  partition, request_id, run_id, methods_library_path, methods_library_sha256,
-  require_training_schema=True)` returns `{"replay", "receipt", "sample_ids", "class_labels"}`. `record=None`
-  selects `NativeInput::Stored` and bytes select `External`. The boolean maps to
-  `RequireTrainingSchema` or `AllowUnavailable` and never ignores a present bad
-  anchor.
-
-`sample_ids` are the selected partition's IDs in IO physical record order; the
-signed `replay` keeps its own sorted order unchanged, so callers align by ID.
-
-`view` has `manifest` (the full typed `N4aManifest`, including every artifact
-identity and the model/run/result/score links), `receipt`
-(`container_sha256`, `manifest_sha256`, `byte_length`), `training`
-(`outcome`, `source_id`). Python recomputes no hash or identity.
+**Python.** Use `nirs4all.inspect_n4a(path)` for the manifest, receipt and training
+record of a native model. Use `nirs4all.command("n4a-read", {"archive": path, "directory": "parts"})`
+to verify and extract the members as bytes. See [Getting started](getting_started.md#python-with-a-native-data-record)
+for prediction from a data record.
 
 **Memory.** Native actions keep record and model state in memory, because DAG's
 facet export, IO decoding and the Methods ABI take in-memory bytes. A file becomes
