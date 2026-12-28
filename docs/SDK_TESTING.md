@@ -26,7 +26,7 @@ goes, and how to read a result.
 | File reading, dataset assembly | Formats and IO |
 | The same scenario in Python, R, Octave, Node.js and Rust, with one judge | Core, [`conformance/scenarios`](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/README.md) |
 | A node gives the same result alone, in a pipeline and from its archive | Each SDK, from the list in Core, [`conformance/batteries`](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/batteries/README.md) |
-| Archives and projects exchanged between languages | Core, [`tests/parity/workflows`](https://github.com/GBeurier/nirs4all-core/tree/main/tests/parity/workflows) |
+| Archives and projects exchanged between languages | Core, [`conformance/archives/exchange.py`](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/archives/exchange.py) |
 | Controllers of other libraries (scikit-learn, PyTorch, mlr3) | The SDK of that language |
 | What a binding adds: memory, integer sizes, missing values, error messages | Each binding |
 | Packaging, versions, links | Each repository |
@@ -122,19 +122,13 @@ To add a node:
 The [battery guide](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/batteries/README.md) describes
 the format and the rules of the comparison.
 
-## Workflow examples
+## Exchange between installed clients
 
-The older workflow examples also test the exchange of archives and projects between
-languages. List them and their checks:
-
-```sh
-python tests/parity/workflows/qualify.py --list-examples
-python tests/parity/workflows/qualify.py --list-examples r
-```
-
-If a language is absent from an example, nothing is claimed for it. The
-[workflow README](https://github.com/GBeurier/nirs4all-core/blob/main/tests/parity/workflows/README.md)
-lists the programs to install first and the commands to run an example.
+Before release, run `make -s test-workflow-parity > exchange.json` in Core with
+the [installed clients](https://github.com/GBeurier/nirs4all-core/blob/main/tests/parity/workflows/README.md).
+The [exchange](PARITY.md) compares each reader's predictions with those of the
+model that wrote the file. The shared scenarios check the scientific answers
+independently. The JSON report names each writer, case and reader.
 
 ## Controllers of other libraries
 
@@ -184,5 +178,4 @@ compute the value in an independent way. Never increase a tolerance without know
 where the difference comes from.
 
 The [scientific guarantees](SCIENTIFIC_GUARANTEES.md) page lists the statements that
-these tests support. The [parity checks](PARITY.md) page describes the portable
-examples.
+these tests support. The [parity checks](PARITY.md) page lists the files exchanged before release.

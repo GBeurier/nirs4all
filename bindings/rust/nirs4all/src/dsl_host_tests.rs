@@ -1130,6 +1130,17 @@ fn a_host_receives_only_the_columns_that_all_the_rows_of_a_call_were_given() {
     }
 }
 
+#[test]
+fn retraining_names_the_missing_host_of_a_splitter() {
+    let mut data = data();
+    data["fold_ids"] = json!(vec![Value::Null; 12]);
+    let steps = json!([{"split": "toy:lib.Halves"}, {"model": LINE}]);
+    let model = hosted(&toy("toy"), steps, &data, json!({})).unwrap();
+    let request = json!({"model": model, "dataset": data});
+    let error = with_toys(&[], || crate::retrain(request, &library(), "again")).unwrap_err();
+    assert!(error.contains("needs a `toy` host"), "{error}");
+}
+
 /// The rows of every call say when their names are numbers, and a splitter that reads no groups
 /// takes them from the folds and not from the model.
 #[test]

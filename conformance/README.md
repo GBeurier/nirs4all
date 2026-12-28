@@ -215,6 +215,12 @@ For each `<out>/<id>/plan.json` the launcher writes `<out>/<id>/<host>.observati
 The Python launcher, `tests/conformance/run_scenarios.py` in the `nirs4all`
 repository, is the shortest one to copy.
 
+## Exchange between installed clients
+
+Run [the exchange](../tests/parity/workflows/README.md) before release. It uses
+the scenario plans to write fresh files and the archive route below to read
+each file with Python, R, Octave and Node.
+
 ## Files of earlier releases
 
 Archives and workspaces written by release 1.11 must open, predict the same and
@@ -239,9 +245,8 @@ SCENARIOS='archive.*' <run.sh of a host> <out>
 - The launcher answers `{"open": {"status", "value"}, "predict": ..., "retrain": ...}`
   in `fit`, with `message` instead of `value` for a refusal. A case whose `needs`
   are not installed has the status `skipped`.
-- `archives/hosts.json` holds the refusals of each host, by kind of file and
-  operation: only the Python SDK runs a model of the Python SDK. When a host learns
-  to run a kind, remove its line.
+- All readers must inspect a Python model. With no Python host, prediction and
+  retraining must explain which host the model needs.
 
 ## Recipes on arrays
 
@@ -304,4 +309,3 @@ To compare two runs of a seeded augmentation, keep the rows in the same order.
   are not tested.
 - `ks_regression_130x2151.json` is the only real dataset. It is the regression sample
   data of the Python SDK.
-- Exchanging an archive between two languages is not tested here.

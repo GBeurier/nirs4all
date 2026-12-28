@@ -35,6 +35,13 @@ impl<T> Column<T> {
 }
 
 #[derive(Deserialize)]
+#[serde(untagged)]
+enum Labels {
+    Ids(Vec<i64>),
+    Names(Vec<String>),
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Fit {
     recipe: Value,
@@ -42,7 +49,7 @@ struct Fit {
     feature_names: Option<Vec<String>>,
     x: Vec<Vec<Option<f64>>>,
     y: Option<Vec<Vec<f64>>>,
-    labels: Option<Vec<i64>>,
+    labels: Option<Labels>,
     sample_weight: Option<Column<f64>>,
     groups: Option<Column<i64>>,
     fold_ids: Option<Column<i64>>,
@@ -135,9 +142,17 @@ fn fit(r: Fit, select: bool) -> Result<Value> {
     if weights.is_some() && !declares(FitInput::SampleWeight) {
         return Err("Sample weights require a declaring Methods step".into());
     }
+    let (labels, class_names) = match r.labels {
+        Some(Labels::Ids(ids)) => (Some(ids), None),
+        Some(Labels::Names(names)) => {
+            let (ids, classes) = N4mRolePipeline::encode_labels(&names)?;
+            (Some(ids), Some(classes))
+        }
+        None => (None, None),
+    };
     let inputs = NativeInputs {
         y: y.as_ref().map(view).transpose()?,
-        labels: r.labels.as_deref(),
+        labels: labels.as_deref(),
         weights: weights.as_deref(),
         groups: groups.as_deref(),
         folds: folds.as_deref(),
@@ -187,7 +202,7 @@ fn fit(r: Fit, select: bool) -> Result<Value> {
         .feature_names
         .as_ref()
         .map(|v| v.iter().map(String::as_str).collect::<Vec<_>>());
-    let model = N4mRolePipeline::fit_recipe_with_inputs(&r.recipe, &inputs, names.as_deref())?;
+    let model = N4mRolePipeline::fit_prepared(&r.recipe, &inputs, names.as_deref(), class_names)?;
     Ok(serde_json::from_str(
         &model.to_json(r.allow_training_rows)?,
     )?)
@@ -334,4 +349,22 @@ fn role_apply_returns_the_labels_of_a_python_classifier() {
         .map(|name| [name])
         .collect();
     assert_eq!(applied["values"], json!(expected));
+}
+
+#[test]
+fn role_fit_keeps_class_names_for_replay() {
+    let Ok(path) = std::env::var("NIRS4ALL_METHODS_LIB") else {
+        return;
+    };
+    crate::methods::configure_methods_runtime_for_source(Path::new(&path)).unwrap();
+    let request = json!({
+        "recipe": {"pipeline": [{"class":"n4m:models.classification.pls_lda","params":{"n_components":1}}]},
+        "sample_ids": ["a","b","c","d","e","f"],
+        "x": [[1,2], [2,1], [1,1], [8,7], [9,8], [8,9]],
+        "labels": ["dry","dry","dry","wet","wet","wet"]
+    });
+    let fitted = run("role-fit", &request.to_string()).unwrap();
+    let probe = json!({"fitted": fitted, "x": [[1,2],[8,9]]});
+    let answer = run("role-apply", &probe.to_string()).unwrap();
+    assert_eq!(answer["values"], json!([["dry"], ["wet"]]));
 }

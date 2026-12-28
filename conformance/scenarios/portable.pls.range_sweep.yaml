@@ -5,7 +5,7 @@ families: [T03, T05, T07]
 origin:
   kind: legacy
   ref: nirs4all/tests/integration/parity/cases_generators.py::generator_range_n_components
-  catalogue: nirs4all-core/tests/parity/fixtures/portable_methods_pipeline.yaml
+  catalogue: nirs4all-core/bindings/rust/nirs4all/tests/parity/fixtures/portable_methods_pipeline.yaml
   adaptation: >-
     The legacy case uses ShuffleSplit and the regression corpus. The portable
     profile has no host random splitter, so the owner Kennard-Stone split

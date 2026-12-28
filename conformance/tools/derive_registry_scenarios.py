@@ -877,13 +877,13 @@ def portable(out: Path, core: Path) -> None:
     anchor("portable.registry.exclude_y", [[snv]], 4, ks, reg("tags_exclude", "exclude_single_y_zscore"), before=[("y_outlier", {"method": "zscore", "threshold": 1.5})])
     anchor("portable.registry.train_augmentation", [[snv]], 4, ks, reg("augmentation", "sample_augmentation_gaussian"), before=[("noise", {"sigma": 0.01, "seed": 3})], shares="the order in which the augmenter receives the training rows (Kennard-Stone selection order, not dataset order) is taken from the splitter and is not documented by the owner. Another order gives other values")
     # Frozen Python oracle of the Core fixtures (40 shared spectra).
-    oracle = {c["name"]: c for c in json.loads((core / "tests/parity/expected/portable_python_oracle.json").read_text())["cases"]}
+    oracle = {c["name"]: c for c in json.loads((core / "bindings/rust/nirs4all/tests/parity/expected/portable_python_oracle.json").read_text())["cases"]}
     smooth = ("savgol", {"window_length": 11, "polyorder": 2, "deriv": 0, "mode": "interp"})
     for name, chain, split in (("portable_snv_pls", [snv], everything), ("portable_savgol_pls", [smooth], everything), ("portable_kennard_stone_snv_pls", [snv], ks)):
-        got = anchor(f"portable.core.{name.removeprefix('portable_')}", [chain], 4, split, f"nirs4all-core/tests/parity/fixtures/{name}.json",
+        got = anchor(f"portable.core.{name.removeprefix('portable_')}", [chain], 4, split, f"nirs4all-core/bindings/rust/nirs4all/tests/parity/fixtures/{name}.json",
                      frozen_oracle=max_abs_with(oracle[name]))
         assert max_abs(got, oracle[name]["variants"][0]["predictions"]) < BOUND
-    anchor("portable.core.numeric_string", [[]], 2, ks, "nirs4all-core/tests/parity/fixtures/execution_contract_cases.json::numeric_string")
+    anchor("portable.core.numeric_string", [[]], 2, ks, "nirs4all-core/bindings/rust/nirs4all/tests/parity/fixtures/execution_contract_cases.json::numeric_string")
 
     # Integer class codes; SparsePLSDA predicts codes and is scored by accuracy.
     train, valid = ([int(i) for i in part] for part in ks)
@@ -1048,18 +1048,13 @@ def multimodal_anchor(rec, query, candidates, origin, *, estimator=None, held=No
 
 def multimodal(out: Path, core: Path) -> None:
     data, anchors = out / "data", out / "anchors"
-    sys.path[:0] = [str(core / "bindings/python/tests"), str(core / "tests/parity/workflows")]
-    from fit_scope import (
-        prepare,  # noqa: F401  (documents the origin of the interventions)
-    )
+    sys.path.insert(0, str(core / "bindings/python/tests"))
     from test_native_multimodal import ragged_fixture
-    from workspace import fresh_record
 
     base, _, _, _, _, mask = ragged_fixture()
     base["origin_ids"] = ["origin-" + key for key in base["origin_ids"]]
     whole = copy.deepcopy(base)
-    query = fresh_record(whole)
-    write(data / "ragged_12.query_record.json", query)
+    query = json.loads((core / "conformance/scenarios/data/ragged_12.query_record.json").read_bytes())
     origin = "nirs4all-core/tests/parity/workflows/{}".format
     alphas = [{"alpha": 5.0}, {"alpha": 0.1}]
 

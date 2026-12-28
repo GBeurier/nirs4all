@@ -37,7 +37,7 @@ SRC = dag-ml/crates/dag-ml-core/src. -->
 <!-- fold fits: SRC/runtime/tests/data_views.rs campaign_data_bindings_create_fold_train_views -->
 <!-- refit: SRC/runtime/tests/data_views.rs campaign_refit_data_bindings_create_full_train_views -->
 <!-- test rows separate: SRC/runtime/tests/data_views.rs data_edge_keeps_attested_external_test_separate_from_fit_and_validation, refit_issues_an_attested_external_test_companion_view -->
-<!-- same fits in Python, R, Octave and Node when test values change: tests/parity/workflows/fit_scope.py (cases heldout, grouped, target_refit) -->
+<!-- conformance/scenarios/native.multimodal.{retrain_test_rows,masked_labels_ignored,target_refit}.yaml -->
 <!-- stacking: SRC/runtime/tests/oof_edges.rs, SRC/oof.rs rejects_train_predictions_as_training_features -->
 
 Every step is fitted again in every fold. A scaler is never fitted once on the
@@ -61,7 +61,7 @@ A few details:
   keeps the rows together. `run` and `tune` accept no folds, so they refuse data in
   which rows share a specimen or an origin: use a pipeline.
   <!-- nirs4all-core 19b74ee: bindings/python/tests/test_route_validity.py test_declared_folds_follow_every_relation, test_stack_meta_model_sees_only_nested_oof; bindings/rust/nirs4all/tests/methods_native_linear_pipeline.rs declared_groups_do_not_hide_a_unit -->
-  <!-- tests/parity/workflows/fit_scope.py case grouped, refusals cross_fold and cross_test; probe of nirs4all.run with KFold(3) on 12 leaves x 4 scans: 0 shared leaves per fold with repetition, 12 without -->
+  <!-- conformance/scenarios/native.multimodal.{origin_across_folds,origin_across_test}.yaml -->
 - **Augmented rows.** They are made from training rows only and never validate or
   give OOF predictions. An augmented copy cannot be on the other side of the fold
   from its original.
@@ -164,7 +164,7 @@ final model to export.
 Test rows are predicted and scored after the fits. They are used for nothing else.
 Changing the test targets changes the test score. It does not change the winner,
 its parameters or its predictions.
-<!-- tests/parity/workflows/fit_scope.py case heldout, compare(): selected variant and refit state are identical -->
+<!-- conformance/scenarios/native.multimodal.retrain_test_rows.yaml -->
 
 ## What an archive guarantees
 
@@ -174,7 +174,7 @@ member before it is used. A changed, truncated or incomplete file is refused.
 
 - **Prediction never fits.** The archive contains the fitted state of the refit.
   Prediction applies it.
-  <!-- docs/PARITY.md, native .n4a actions and native snapshot exchange with FIT disabled -->
+  <!-- conformance/archives/exchange.py, prediction in a fresh process -->
 - **Rows keep their identity.** Reordering the new samples reorders the predictions
   and nothing else, for models that treat each row alone.
   <!-- bindings/python/tests/test_reopened_results.py test_a_reopened_stack_predicts_without_a_fit -->

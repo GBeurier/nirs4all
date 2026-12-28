@@ -5,7 +5,7 @@ families: [T03, T05, T07]
 origin:
   kind: catalogue
   ref: nirs4all-core/tests/parity/workflows/kennard_stone.py::run_portable_selection (portable_methods_pipeline_yaml)
-  recipe: nirs4all-core/tests/parity/fixtures/portable_methods_pipeline.yaml (byte copy)
+  recipe: nirs4all-core/bindings/rust/nirs4all/tests/parity/fixtures/portable_methods_pipeline.yaml (byte copy)
 route: portable
 data: data/portable_dense_40x28.json
 recipe_file: data/portable_methods_pipeline.yaml

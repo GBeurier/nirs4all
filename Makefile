@@ -3,9 +3,6 @@ DIST_DIR ?= dist
 NIRS4ALL_METHODS_ROOT ?= $(if $(wildcard nirs4all-methods),$(abspath nirs4all-methods),$(abspath ../nirs4all-methods))
 NIRS4ALL_METHODS_LIB_DIR ?= $(NIRS4ALL_METHODS_ROOT)/build/dev-release/cpp/src
 NIRS4ALL_METHODS_JS_DIST ?= $(abspath $(NIRS4ALL_METHODS_ROOT)/bindings/js/dist)
-WORKSPACE_ROOT ?= $(abspath ..)
-E2E_ARTIFACTS_DIR ?= /tmp/nirs4all-core-e2e
-E2E_SCENARIOS ?= e2e-r-dataset-io-pipeline-save e2e-multimodal-python-r-wasm-roundtrip e2e-multisource-branching-stacking-replay e2e-cluster-dag-rights-client-core
 
 .PHONY: test test-workflow-parity test-v1-surfaces test-cross-language-e2e test-e2e-entrypoints test-rust test-rust-parity test-python test-python-v1-surfaces test-python-parity check-wasm-methods-artifact test-wasm test-wasm-parity-strict test-wasm-v1-surfaces test-wasm-v1-surfaces-if-available test-matlab-parity test-matlab-parity-if-available build build-python build-npm build-matlab package-rust clean
 
@@ -16,22 +13,12 @@ test-v1-surfaces: test-rust test-python-v1-surfaces test-wasm-v1-surfaces test-m
 test-e2e-entrypoints:
 	$(PYTHON) -m py_compile scripts/e2e/*.py
 
-test-cross-language-e2e: test-e2e-entrypoints
-	@test -f "$(WORKSPACE_ROOT)/nirs4all-ecosystem/scripts/n4a_e2e_scenarios.py" || { \
-		printf '%s\n' "ERROR: nirs4all-ecosystem checkout is required at $(WORKSPACE_ROOT)/nirs4all-ecosystem"; \
-		exit 2; \
-	}
-	@mkdir -p "$(E2E_ARTIFACTS_DIR)"
-	@for scenario in $(E2E_SCENARIOS); do \
-		printf '%s\n' "RUN $$scenario"; \
-		PYTHONDONTWRITEBYTECODE=1 $(PYTHON) "$(WORKSPACE_ROOT)/nirs4all-ecosystem/scripts/n4a_e2e_scenarios.py" \
-			--artifacts-dir "$(E2E_ARTIFACTS_DIR)" run "$$scenario" --execute; \
-	done
+test-cross-language-e2e: test-e2e-entrypoints test-workflow-parity
+	$(PYTHON) tests/parity/workflows/onnx_linear.py
 
 # Installed clients as documented in tests/parity/workflows.
 test-workflow-parity:
-	$(PYTHON) tests/parity/workflows/qualify.py $(if $(WORKFLOW_EVIDENCE),--output "$(WORKFLOW_EVIDENCE)")
-	$(PYTHON) -m pytest -q -rs -p no:cacheprovider bindings/python/tests/test_native_workspace.py
+	$(PYTHON) conformance/archives/exchange.py
 
 test-rust:
 	cargo fmt --all --check

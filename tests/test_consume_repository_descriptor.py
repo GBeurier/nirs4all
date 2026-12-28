@@ -10,7 +10,7 @@ from scripts.e2e import consume_repository_descriptor as consumer
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / "tests" / "parity" / "fixtures" / "portable_methods_pipeline.json"
+FIXTURE = ROOT / "conformance/scenarios/data" / "portable_methods_pipeline.json"
 
 
 def _resolution() -> dict[str, object]:

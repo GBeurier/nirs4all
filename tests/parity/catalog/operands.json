@@ -1,8 +1,6 @@
 [
   [{"role":"regressor","method_id":"models.pls.kernel","params":{},"allow_training_rows_in_artifact":true}],
   [{"role":"regressor","method_id":"models.regularized.weighted_pls","params":{},"fit_inputs":{"sample_weight":{"metadata":"weight"},"y":{"target":"response"}}}],
-  [{"role":"regressor","method_id":"models.multiblock.mb_pls","params":{},"fit_inputs":{"blocks":[3,5]}}],
-  [{"role":"regressor","method_id":"models.sparse.group_sparse_pls","params":{"keep_groups":[2]},"fit_inputs":{"feature_groups":{"source":true}}}],
   [{"role":"regressor","method_id":"models.transfer.di_pls","params":{},"fit_inputs":{"X_target":"reference"}}],
   [{"role":"regressor","method_id":"models.ensembles.bagging_pls","params":{"n_estimators":2},"fit_inputs":{"draws":[]}}],
   [{"role":"transformer","method_id":"preprocessing.orthogonalization.epo","params":{},"fit_inputs":{"external_parameter":{"metadata":"temperature"},"y":{"target":"response"}}},

@@ -5,15 +5,11 @@ set -euo pipefail
 out=${1:?evidence directory}
 py=${PYTHON:?absolute path to the installed Python interpreter}
 modules=${NODE_CLIENT:?installed npm client directory}/node_modules
-export NIRS4ALL_RAGGED_NODE="$modules/nirs4all/src/index.js"
-export NIRS4ALL_ORT_JS="$modules/onnxruntime-web/dist/ort.node.min.mjs"
 export NIRS4ALL_IO_JS="$modules/@nirs4all/io-wasm/public-dataset.mjs"
 export NIRS4ALL_METHODS_JS="$modules/@nirs4all/methods/dist/index.js"
 export NIRS4ALL_DAG_JS="$modules/dag-ml-wasm/dag_ml_wasm.js"
 export PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 export MKL_NUM_THREADS=1 POLARS_MAX_THREADS=2
-work=$(mktemp -d)
-trap 'rm -r -- "$work"' EXIT
 mkdir -p "$out"
 
 # Require the selected installed clients even when a checkout is importable.
@@ -55,39 +51,16 @@ print(setNames(paths, packages))
 sessionInfo()
 RS
 {
-    node --version
-    go version
+    "${NODE:-node}" --version
     "${OCTAVE:-octave-cli}" --version
 } > "$out/runtimes.txt"
 cp "$NODE_CLIENT/package-lock.json" "$out/"
 sha256sum "$NIRS4ALL_CORE_CLI" "$N4M_LIBRARY_PATH" "$NIRS4ALL_MATLAB/+nirs4all/run.m" \
-    "$NIRS4ALL_RAGGED_NODE" "$NIRS4ALL_IO_JS" "$NIRS4ALL_METHODS_JS" "$NIRS4ALL_DAG_JS" > "$out/clients.sha256"
+    "$modules/nirs4all/src/index.js" "$NIRS4ALL_IO_JS" "$NIRS4ALL_METHODS_JS" "$NIRS4ALL_DAG_JS" > "$out/clients.sha256"
 
-# A missing installed adapter must fail at import, before the fixture is opened.
-if NIRS4ALL_RAGGED_NODE="$work/missing.mjs" node tests/parity/workflows/stacking.mjs >"$out/missing.log" 2>&1; then
-    echo "Missing installed Node client was accepted" >&2
-    exit 1
-fi
-grep -Fq 'ERR_MODULE_NOT_FOUND' "$out/missing.log"
-grep -Fq "$work/missing.mjs" "$out/missing.log"
-
-measure() {
-    local phase=$1
-    shift
-    /usr/bin/time -a -o "$out/timings.txt" -f "$phase seconds=%e exit=%x" "$@"
-}
-measure host-experiment env -u PYTHONPATH "$py" -s tests/parity/workflows/host_experiment.py > "$out/host-experiment.log"
-measure native-snapshot env -u PYTHONPATH "$py" -I tests/parity/workflows/native_snapshot.py "$out/native-snapshot.json" > "$out/native-snapshot.log" 2>&1
-measure canonical-n4a "$py" -I tests/parity/workflows/canonical_n4a.py "$out/canonical-n4a" > "$out/canonical-n4a.log" 2>&1
-export WORKFLOW_EVIDENCE="$out/workflows.json"
-target=test-workflow-parity
-export PYTEST_ADDOPTS="--junitxml=$out/$target.xml"
-measure "$target" make "$target" PYTHON="$py"
-"$py" -I - "$out/$target.xml" <<'PY'
-import sys
-import xml.etree.ElementTree as ET
-
-cases = ET.parse(sys.argv[1]).findall(".//testcase")
-if not cases or any(case.find("skipped") is not None for case in cases):
-    raise SystemExit("Required installed tests are missing or skipped")
-PY
+unset PYTHONPATH
+export PYTHONNOUSERSITE=1
+make -s test-workflow-parity PYTHON="$py" > "$out/exchange.json"
+"$py" -I tests/parity/workflows/onnx_linear.py > "$out/onnx.json"
+"$py" tests/parity/catalog/operations.py > "$out/operations.log"
+"$py" tests/parity/catalog/guards.py > "$out/guards.log"

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const core = await import(pathToFileURL(process.env.NIRS4ALL_RAGGED_NODE));
+const modules = resolve(process.env.NODE_CLIENT, 'node_modules');
+const core = await import(pathToFileURL(resolve(modules, 'nirs4all/src/index.js')));
 const request = JSON.parse(await readFile('request.json', 'utf8'));
 const archive = await readFile('python.n4a');
 const graph = await readFile('graph.onnx');
@@ -15,7 +17,7 @@ const nodeArchive = await core.write_onnx_linear(graph, {
 });
 await writeFile('node.n4a', nodeArchive);
 
-const ort = await import(pathToFileURL(process.env.NIRS4ALL_ORT_JS));
+const ort = await import(pathToFileURL(resolve(modules, 'onnxruntime-web/dist/ort.node.min.mjs')));
 ort.env.wasm.numThreads = 1;
 ort.env.wasm.proxy = false;
 const input = {

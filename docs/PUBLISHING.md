@@ -108,7 +108,7 @@ cargo publish -p nirs4all
 
 `nirs4all-r` owns the R source package, version, CRAN submission materials,
 R-universe entry, tests, and release workflow. Core retains shared portable
-JSON/YAML fixtures under `tests/parity`; it no longer publishes or versions an
+JSON/YAML fixtures under `conformance/scenarios/data`; it no longer publishes or versions an
 R package. See `GBeurier/nirs4all-r` for the build and check commands.
 
 ## MATLAB/Octave

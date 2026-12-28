@@ -43,9 +43,7 @@ keeps ZIP32 bytes below every threshold. This is source support: no huge-file,
 Windows, browser or MATLAB behavior is qualified by it. Archive V2/V3 keep their
 declared wire limits on their own routes.
 
-An update is a new container with a new digest; the base is immutable. Source
-support does not mean qualified: the common write, read, update and refusal gate
-over `tests/parity/fixtures/n4a_host_opaque_v1` is pending its first executed run.
+An update is a new container with a new digest; the base is immutable. The [installed exchange](PARITY.md) checks inspection and prediction refusals for a Python model.
 
 ## Interim archive families
 

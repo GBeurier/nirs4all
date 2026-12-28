@@ -5,7 +5,7 @@
   "owners": {
    "nirs4all-methods": "1.10.1"
   },
-  "origin": "nirs4all-core/tests/parity/fixtures/execution_contract_cases.json::numeric_string",
+  "origin": "nirs4all-core/bindings/rust/nirs4all/tests/parity/fixtures/execution_contract_cases.json::numeric_string",
   "cross_checks": {
    "reference": "NumPy, SciPy and sklearn",
    "max_abs_predictions": 3.885780586188048e-16

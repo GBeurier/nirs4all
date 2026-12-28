@@ -40,24 +40,32 @@ function value = saved_operation(name, plan, work)
 file = plan.file; opening = strcmp(name, 'open'); retrain = strcmp(name, 'retrain'); model = 'null';
 path = @(suffix) fullfile(work, ['octave.' suffix]);
 switch plan.kind
-    case {'recipe', 'canonical', 'host'}
+    case {'recipe', 'canonical'}
         if opening, value = owner(nirs4all.inspect_n4a(file)); return; end
         if strcmp(plan.kind, 'recipe')
-            nirs4all.command('n4a-read', struct('archive', file, 'destination', path('members'), 'artifact', 'recipe'));
+            nirs4all.command('n4a-read', struct('archive', file, 'directory', path('members'), 'artifact', 'recipe'));
             found = glob(fullfile(path('members'), 'member*')); value = portable(read(found{1}), read(plan.data));
             return
         end
-        native = struct('methods_library', methods_library(), 'methods_library_sha256', digest());
+        native = struct('methods_library', methods_library(), 'methods_library_sha256', digest(), 'expected_archive_sha256', plan.sha256);
         if retrain
             flags = native; flags.archive = file; flags.input = plan.data; flags.destination = path('retrained.n4a');
             flags.run_id = 'run:retrain'; flags.container_id = 'retrain';
-            model = owner(nirs4all.command('n4a-retrain', flags)); file = flags.destination;
+            fresh = nirs4all.command('n4a-retrain', flags); model = owner(fresh);
+            file = flags.destination; native.expected_archive_sha256 = fresh.archive_sha256;
         end
         flags = native; flags.archive = file; flags.entrypoint = 'predict-external'; flags.input = plan.query;
         flags.source_id = 'spectra'; flags.partition = 'test'; flags.request_id = 'request'; flags.run_id = 'run:predict';
         prediction = nirs4all.command('n4a-predict', flags);
-    case {'pipeline', 'multimodal'}
-        loaded = nirs4all.load_model(file);
+    case {'pipeline', 'multimodal', 'host', 'workspace', 'experiment'}
+        if opening && strcmp(plan.kind, 'host'), value = owner(nirs4all.inspect_n4a(file)); return; end
+        if opening && strcmp(plan.kind, 'experiment'), value = owner(nirs4all.open_experiment(file)); return; end
+        if strcmp(plan.kind, 'workspace')
+            if opening, value = stored(file); return; end
+            loaded = nirs4all.model(nirs4all.open_workspace(file), plan.run_id);
+        else
+            loaded = nirs4all.load_model(file);
+        end
         if opening, value = owner(loaded); return; end
         if retrain, loaded = nirs4all.retrain(loaded, read(plan.data)); end
         model = owner(loaded);
@@ -79,19 +87,6 @@ switch plan.kind
         [~, applied] = nirs4all.command('role-apply', library_only(), object('fitted', fitted, 'x', member(query, 'x')));
         value = object('model', model, 'prediction', object('sample_ids', member(query, 'sample_ids'), 'values', member(applied, 'values')));
         return
-    case 'experiment'
-        value = owner(nirs4all.open_experiment(file)); return
-    case 'workspace'
-        workspace = nirs4all.open_workspace(file);
-        if opening
-            [~, run] = nirs4all.workspace(workspace, 'query', 'run_id', plan.run_id, 'read_only', true);
-            [~, group] = nirs4all.workspace(workspace, 'read_record', 'profile', 'nirs4all.python.run-group.v1', ...
-                'record_id', plan.interrupted_run_id, 'read_only', true);
-            value = object('run', member(run, 'result'), 'interrupted', member(group, 'result')); return
-        end
-        loaded = nirs4all.model(workspace, plan.run_id);
-        if retrain, loaded = nirs4all.retrain(loaded, read(plan.data)); end
-        query = json(plan.query); value = owner(nirs4all.predict(loaded, query.x, 'sample_ids', query.sample_ids)); return
     otherwise
         error('this file is of an engine that Octave does not have any more');
 end
@@ -452,6 +447,7 @@ if asks(plan, 'workspace')
     end
     replay = object(parts{:}); return
 end
+if asks(plan, 'write'), nirs4all.export(model, fullfile(work, 'octave.n4a')); end
 if asks(plan, 'export'), model = nirs4all.load_model(nirs4all.export(model, fullfile(work, 'octave.model.json'))); end
 if asks(plan, 'retrain')
     options = {}; if isfield(plan.recipe, 'retrain'), options = option_pairs(member(recipe, 'retrain')); end

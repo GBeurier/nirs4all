@@ -1187,10 +1187,7 @@ fn read_operators(
     let session = host::host_session();
     let mut bind = |value: &mut Value| {
         write_method_ids(value).map_err(|error| error.to_string())?;
-        match &session {
-            Some(session) => host::bind_references(value, session, &mut hosted),
-            None => Ok(()),
-        }
+        host::bind_references(value, session.as_deref(), &mut hosted)
     };
     let Some(dsl) = pipeline.get_mut("dsl") else {
         return Ok(hosted);

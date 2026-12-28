@@ -85,12 +85,13 @@ jobs:
       - name: Install Linux tools and record sources
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends octave octave-dev r-base-dev r-cran-digest r-cran-jsonlite r-cran-yaml golang-go time
+          sudo apt-get install -y --no-install-recommends octave octave-dev r-base-dev r-cran-digest r-cran-jsonlite r-cran-yaml
           mkdir evidence
           for checkout in . clients/sdk clients/r; do
             git -C "$checkout" log -1 --format="$checkout %H" >> evidence/sources.txt
           done
           echo "NIRS4ALL_SDK_SOURCE=$PWD/clients/sdk" >> "$GITHUB_ENV"
+          echo "NIRS4ALL_R_SOURCE=$PWD/clients/r" >> "$GITHUB_ENV"
           echo "NODE_CLIENT=$RUNNER_TEMP/node" >> "$GITHUB_ENV"
           echo "R_LIBS_USER=$RUNNER_TEMP/rlib" >> "$GITHUB_ENV"
           python -m venv "$RUNNER_TEMP/venv"
@@ -101,7 +102,7 @@ jobs:
             --only-binary=nirs4all,nirs4all-core,dag-ml,dag-ml-data,nirs4all-io,nirs4all-formats,nirs4all-methods,pls4all \
             "nirs4all[onnx]==$SDK_VERSION" "nirs4all-core==$CORE_VERSION" "dag-ml==$DAG_VERSION" \
             "nirs4all-io==$IO_VERSION" "nirs4all-methods==$METHODS_VERSION" "pls4all==$METHODS_VERSION" \
-            dag-ml-data==0.4.0 nirs4all-formats==0.6.0 pytest
+            dag-ml-data==0.4.0 nirs4all-formats==0.6.0 PyYAML
           "$PYTHON" -m pip check
           library=$("$PYTHON" -I -c 'from pathlib import Path; import n4m; print(Path(n4m.__file__).parent / "lib/libn4m.so")')
           echo "N4M_LIBRARY_PATH=$library" >> "$GITHUB_ENV"
@@ -151,7 +152,11 @@ jobs:
             "dagml_$DAG_VERSION.tar.gz" "nirs4allio_$IO_VERSION.tar.gz"
           R CMD INSTALL -l "$R_LIBS_USER" "$GITHUB_WORKSPACE/clients/r"
           echo "NIRS4ALL_MATLAB=$PWD/nirs4all" >> "$GITHUB_ENV"
-      - name: Check all directed workflows and the installed native workspace
+      - name: Build the scenario verifier
+        run: |
+          cargo build --locked --release --manifest-path conformance/verifier/Cargo.toml
+          echo "N4T_VERIFY=$PWD/conformance/verifier/target/release/n4t-verify" >> "$GITHUB_ENV"
+      - name: Exchange fresh files across installed packages
         run: bash tests/parity/workflows/installed.sh "$PWD/evidence"
       - uses: actions/upload-artifact@v7.0.1
         if: always()

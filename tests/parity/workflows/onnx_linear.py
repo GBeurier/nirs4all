@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -14,29 +15,6 @@ SAMPLE_IDS = ["new-z", "new-a", "new-k"]
 REPRESENTATION = "raw"
 TOLERANCE = 3e-5
 HERE = Path(__file__).resolve().parent
-
-
-def expected_observations():
-    for case in CASES:
-        yield "onnx_linear", "sdk", "export", case, "passed"
-        yield "onnx_linear", "node", "write", case, "passed"
-        for host in ("python", "node"):
-            yield "onnx_linear", host, "predict", case, "passed"
-            yield (
-                "onnx_linear",
-                host,
-                "predict",
-                f"{case}-reordered-features",
-                "invalid_feature_order",
-            )
-            if case == "scaled_ridge":
-                yield (
-                    "onnx_linear",
-                    host,
-                    "predict",
-                    f"{case}-wrong-input-representation",
-                    "input_representation_mismatch",
-                )
 
 
 def run():
@@ -92,7 +70,7 @@ def run():
             (root / "python.n4a").write_bytes(archive)
             (root / "graph.onnx").write_bytes(graph)
             subprocess.run(
-                ["node", str(HERE / "onnx_linear.mjs")], cwd=root, check=True
+                [os.getenv("NODE", "node"), str(HERE / "onnx_linear.mjs")], cwd=root, check=True
             )
             js = json.loads((root / "node.json").read_bytes())
             assert js["info"] == info
@@ -200,3 +178,7 @@ def run():
                     }
                 )
     return observations
+
+
+if __name__ == "__main__":
+    print(json.dumps(run(), indent=2))

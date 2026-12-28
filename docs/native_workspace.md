@@ -1168,6 +1168,6 @@ destinations. An external reference without retained state returns
 
 ## Qualification
 
-Use the [shared installed journey](https://github.com/GBeurier/nirs4all-core/blob/main/tests/parity/workflows/README.md).
+Use the [installed file exchange](https://github.com/GBeurier/nirs4all-core/blob/main/tests/parity/workflows/README.md).
 The separate Python tests in `bindings/python/tests/test_native_workspace.py`
 exercise interruption, idempotency, forged scores and damaged objects.

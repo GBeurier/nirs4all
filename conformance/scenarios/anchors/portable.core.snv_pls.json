@@ -5,7 +5,7 @@
   "owners": {
    "nirs4all-methods": "1.10.1"
   },
-  "origin": "nirs4all-core/tests/parity/fixtures/portable_snv_pls.json",
+  "origin": "nirs4all-core/bindings/rust/nirs4all/tests/parity/fixtures/portable_snv_pls.json",
   "cross_checks": {
    "frozen_oracle": {
     "source": "expected/portable_python_oracle.json",

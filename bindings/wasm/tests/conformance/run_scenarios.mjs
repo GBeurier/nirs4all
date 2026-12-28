@@ -39,30 +39,24 @@ async function savedFile(plan, work) {
   return { fit };
 }
 
-async function savedOperation(name, { kind, file, data, query, run_id: run_id, interrupted_run_id: interrupted }, work) {
+async function savedOperation(name, { kind, file, data, query, run_id, sha256 }, work) {
   const path = (suffix) => join(work, `${host}.${suffix}`);
-  if (['recipe', 'canonical', 'host'].includes(kind)) {
+  if (['recipe', 'canonical'].includes(kind)) {
     if (name === 'open') return owner(await n4a.inspect_n4a(file));
     if (kind === 'recipe') {
-      await n4a.command('n4a-read', { archive: file, destination: path('members'), artifact: 'recipe' });
+      await n4a.command('n4a-read', { archive: file, directory: path('members'), artifact: 'recipe' });
       const [member] = readdirSync(path('members')).filter((one) => one.startsWith('member'));
       return portable(exact(read(join(path('members'), member))), exact(read(data)));
     }
-    const native = { ...library(), methods_library_sha256: process.env.N4M_EXPECTED_LIBRARY_SHA256 };
+    const native = { ...library(), expected_archive_sha256: sha256, methods_library_sha256: process.env.N4M_EXPECTED_LIBRARY_SHA256 };
     let archive = file, model = null;
     if (name === 'retrain') {
       archive = path('retrained.n4a');
       model = owner(await n4a.command('n4a-retrain', { ...native, archive: file, input: data, destination: archive, run_id: 'run:retrain', container_id: 'retrain' }));
+      native.expected_archive_sha256 = model.archive_sha256;
     }
     return { model, prediction: owner(await n4a.command('n4a-predict', { ...native, archive, entrypoint: 'predict-external', input: query,
       source_id: 'spectra', partition: 'test', request_id: 'request', run_id: 'run:predict' })) };
-  }
-  if (kind === 'pipeline' || kind === 'multimodal') {
-    let model = await n4a.load_model(file);
-    if (name === 'open') return owner(model);
-    if (name === 'retrain') model = await n4a.retrain(model, read(data));
-    const { x, sample_ids: sample_ids } = json(query);
-    return { model: owner(model), prediction: owner(await n4a.predict(model, x ? { X: x, sample_ids } : read(query))) };
   }
   if (kind === 'roles') {
     let fitted = exact(read(file));
@@ -71,17 +65,16 @@ async function savedOperation(name, { kind, file, data, query, run_id: run_id, i
     if (rows) fitted = owner(await n4a.command('role-fit', library(), { recipe: fitted.recipe, sample_ids: rows.sample_ids, x: rows.x, labels: rows.y }));
     return { model: null, prediction: { sample_ids, values: owner(await n4a.command('role-apply', library(), { fitted, x })).values } };
   }
-  if (kind === 'experiment') return owner(await n4a.open_experiment(file));
-  if (kind !== 'workspace') throw new Error('this file is of an engine that JavaScript does not have any more');
-  const space = await n4a.open_workspace(file);
-  if (name === 'open') return {
-    run: owner(await n4a.workspace(space, 'query', { run_id, read_only: true })),
-    interrupted: owner(await n4a.workspace(space, 'read_record', { profile: 'nirs4all.python.run-group.v1', record_id: interrupted, read_only: true })),
-  };
-  let model = await n4a.model(space, run_id);
+  if (name === 'open') {
+    if (kind === 'host') return owner(await n4a.inspect_n4a(file));
+    if (kind === 'experiment') return owner(await n4a.open_experiment(file));
+    if (kind === 'workspace') return stored(file);
+  }
+  let model = kind === 'workspace' ? await n4a.model(await n4a.open_workspace(file), run_id) : await n4a.load_model(file);
+  if (name === 'open') return owner(model);
   if (name === 'retrain') model = await n4a.retrain(model, read(data));
-  const { x: X, sample_ids: sample_ids } = json(query);
-  return { model: null, prediction: owner(await n4a.predict(model, { X, sample_ids })) };
+  const { x, sample_ids } = json(query);
+  return { model: owner(model), prediction: owner(await n4a.predict(model, x ? { X: x, sample_ids } : read(query))) };
 }
 
 /** A holdout recipe goes to its own command of Core, as in the other languages. */
@@ -299,6 +292,7 @@ async function observe(plan, recipe, work) {
     answer.replay = Object.fromEntries(await Promise.all(found.map(async (name) => [name.slice(0, -'.workspace'.length), await stored(join(work, name))])));
     return answer;
   }
+  if (asks('write')) await n4a.export(model, join(work, host + '.n4a'));
   if (asks('export')) model = await n4a.load_model(host === 'browser' ? n4a.native_json(model) : await n4a.export(model, join(work, `${host}.model.json`)));
   if (asks('retrain')) answer.retrain = owner(await n4a.retrain(model, await n4a.dataset(read(plan.retrain_data), undefined, { operands, folds: plan.folds && json(plan.folds).folds }), recipe.retrain ?? {}));
   if (asks('predict')) {
