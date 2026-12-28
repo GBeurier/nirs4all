@@ -284,10 +284,7 @@ fn refit(
     request: &NativeRetrainRequest<'_>,
 ) -> ActionResult<NativeRetrained> {
     let new_model = match &request.mode {
-        RetrainMode::Transfer { new_model } => {
-            stored.check_same_bands(&normalized_record(rows)?)?;
-            new_model.as_ref()
-        }
+        RetrainMode::Transfer { new_model } => new_model.as_ref(),
         RetrainMode::Full => None,
     };
     let recipe = winning_recipe(stored, recipe, new_model).map_err(NativeActionError::Record)?;

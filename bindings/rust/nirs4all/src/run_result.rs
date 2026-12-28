@@ -698,7 +698,6 @@ pub(crate) fn run_results(
         "schema_version": 2, "engine": "dag-ml", "run_id": outcome.run_id,
         "selected_variant_id": selected,
         "training_outcome_fingerprint": outcome.outcome_fingerprint,
-        "score_set_hash": dag_ml_results::score_set_hash(&scores),
         "files": {"score_set": "score_set.json", "predictions": "predictions.parquet"},
         "score_links": if masked { SCORE_LINKS_V2_SCHEMA } else { SCORE_LINKS_SCHEMA },
         "run": {

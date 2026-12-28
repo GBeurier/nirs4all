@@ -197,3 +197,13 @@ test('full retraining keeps the predictions and scores by sample', { skip }, asy
   assert.ok(first.some(([, fold]) => fold.endsWith('_agg')));
   assert.deepEqual(await read(again), first);
 });
+
+test('scoring keeps vectors and refuses unequal target or mask lengths', { skip }, async () => {
+  const cut = await n4a.scoring_targets({ cut_points: [[11]] }, [null, 10, 12]);
+  assert.deepEqual(cut.values, [null, 0, 1]);
+  assert.deepEqual(cut.validity_mask, [false, true, true]);
+  const prediction = { cut_points: [[11], [189]], cut_targets: ['low', 'high'] };
+  const values = { low: [10, 12], high: [190, 188] };
+  await assert.rejects(n4a.scoring_targets(prediction, { ...values, high: [190] }), /2.*1/);
+  await assert.rejects(n4a.scoring_targets(prediction, values, { high: [true], low: [true, false] }), /1.*2/);
+});
