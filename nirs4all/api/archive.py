@@ -11,7 +11,4 @@ def inspect_n4a(path: str | Path) -> dict[str, Any]:
     from nirs4all_core import inspect_n4a_bytes, open_n4a_file
 
     with open_n4a_file(path) as file:
-        manifest = file.view()["readability"]["manifest"]
-        if "nirs4all-web-host@1" in manifest.get("required_features", ()):
-            raise ValueError(f"`{path}` was saved by nirs4all Web and opens only there.")
         return inspect_n4a_bytes(file)
