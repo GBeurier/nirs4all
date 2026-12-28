@@ -38,44 +38,49 @@ saved_operation <- function(name, plan, work) {
   file <- plan$file
   retrain <- identical(name, "retrain")
   answer <- function(prediction, model = "null") paste0("{\"model\":", model, ",\"prediction\":", prediction, "}")
-  if (plan$kind %in% c("recipe", "canonical", "host")) {
+  if (plan$kind %in% c("recipe", "canonical")) {
     if (identical(name, "open")) return(owner(nirs4all_inspect_n4a(file)))
     if (identical(plan$kind, "recipe")) {
       members <- file_in(work, "members")
-      nirs4all_command("n4a-read", list(archive = file, destination = members, artifact = "recipe"))
-      return(portable(json_of(list.files(members, full.names = TRUE)[[1L]]), json_of(plan$data)))
+      nirs4all_command("n4a-read", list(archive = file, directory = members, artifact = "recipe"))
+      return(portable(json_of(list.files(members, pattern = "^member-", full.names = TRUE)[[1L]]), json_of(plan$data)))
     }
     model <- "null"
-    native <- list(methods_library = methods, methods_library_sha256 = digest)
+    native <- list(methods_library = methods, methods_library_sha256 = digest, expected_archive_sha256 = plan$sha256)
     if (retrain) {
       retrained <- file_in(work, "retrained.n4a")
       model <- owner(nirs4all_command("n4a-retrain", c(native, list(archive = file, input = plan$data, destination = retrained,
         run_id = "run:retrain", container_id = "retrain"))))
+      native$expected_archive_sha256 <- jsonlite::fromJSON(model)$archive_sha256
       file <- retrained
     }
     return(answer(owner(nirs4all_command("n4a-predict", c(native, list(archive = file, entrypoint = "predict-external", input = plan$query,
       source_id = "spectra", partition = "test", request_id = "request", run_id = "run:predict")))), model))
   }
-  if (plan$kind %in% c("pipeline", "multimodal")) {
-    model <- nirs4all_load_model(file)
-    if (identical(name, "open")) return(owner(model))
-    if (retrain) model <- nirs4all_retrain(model, read_text(plan$data))
-    query <- json_of(plan$query)
-    rows <- if (is.null(query$x)) read_text(plan$query) else list(X = matrix_of(query), sample_ids = unlist(query$sample_ids))
-    return(answer(owner(nirs4all_predict(model, rows)), owner(model)))
+  if (identical(name, "open")) {
+    if (identical(plan$kind, "host")) return(owner(nirs4all_inspect_n4a(file)))
+    if (identical(plan$kind, "experiment")) return(owner(nirs4all_open_experiment(file)))
+    if (identical(plan$kind, "workspace")) return(stored(file))
   }
-  if (identical(plan$kind, "experiment")) return(owner(nirs4all_open_experiment(file)))
-  if (!identical(plan$kind, "workspace")) stop("this file is of an engine that R does not have any more")
-  workspace <- nirs4all_open_workspace(file)
-  if (name %in% c("predict", "retrain")) {
-    model <- nirs4all_model(workspace, plan$run_id)
-    if (retrain) model <- nirs4all_retrain(model, read_text(plan$data))
+  if (identical(plan$kind, "roles")) {
+    fitted <- raw(read_text(file))
+    apply_role <- function(...) owner(nirs4all_command("role-apply", list(methods_library = methods), as.character(to_json(list(fitted = fitted, ...), json_verbatim = TRUE))))
+    if (identical(name, "open")) return(paste0('{"envelope":', fitted, ',"loaded":', apply_role(), '}'))
+    if (retrain) {
+      rows <- json_of(plan$data)
+      fitted <- owner(nirs4all_command("role-fit", list(methods_library = methods),
+          list(recipe = json_of(file)$recipe, sample_ids = rows$sample_ids, x = rows$x, labels = rows$y)))
+    }
     query <- json_of(plan$query)
-    return(owner(nirs4all_predict(model, matrix_of(query), unlist(query$sample_ids))))
+    applied <- jsonlite::fromJSON(apply_role(x = query$x), simplifyVector = FALSE)
+    return(to_json(list(sample_ids = query$sample_ids, values = applied$values)))
   }
-  read <- function(operation, ...) to_json(nirs4all_workspace(workspace, operation, ..., read_only = TRUE))
-  paste0("{\"run\":", read("query", run_id = plan$run_id), ",\"interrupted\":",
-         read("read_record", profile = "nirs4all.python.run-group.v1", record_id = plan$interrupted_run_id), "}")
+  model <- if (identical(plan$kind, "workspace")) nirs4all_model(nirs4all_open_workspace(file), plan$run_id) else nirs4all_load_model(file)
+  if (identical(name, "open")) return(owner(model))
+  if (retrain) model <- nirs4all_retrain(model, read_text(plan$data))
+  query <- json_of(plan$query)
+  rows <- if (is.null(query$x)) read_text(plan$query) else list(X = matrix_of(query), sample_ids = unlist(query$sample_ids))
+  answer(owner(nirs4all_predict(model, rows)), owner(model))
 }
 
 # A holdout recipe goes to its own command of Core, as in the other languages.
@@ -404,6 +409,7 @@ observe <- function(plan, work) {
     found <- lapply(stats::setNames(folders, sub("[.]workspace$", "", basename(folders))), stored)
     return(list(fit = fit, replay = to_json(found, json_verbatim = TRUE)))
   }
+  if ("write" %in% plan$operations) nirs4all_export(model, file_in(work, "n4a"))
   if ("export" %in% plan$operations)
     model <- nirs4all_load_model(nirs4all_export(model, file_in(work, "model.json")))
   retrain <- if ("retrain" %in% plan$operations)
