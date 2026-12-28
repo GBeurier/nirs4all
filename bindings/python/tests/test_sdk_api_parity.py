@@ -66,7 +66,7 @@ def test_the_r_functions_are_exported():
 
 def test_the_matlab_functions_exist():
     package = ROOT / "bindings" / "matlab" / "+nirs4all"
-    listed = names(3)
+    listed = {name.removeprefix("nirs4all.") for name in names(3)}
     assert "calibrate" in listed
     missing = []
     for name in sorted(listed):

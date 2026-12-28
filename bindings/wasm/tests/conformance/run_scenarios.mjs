@@ -25,7 +25,6 @@ const read = (path) => readFileSync(path, 'utf8');
 const json = (path) => JSON.parse(read(path));
 const owner = (answer) => exact(n4a.native_json(answer));
 const library = () => ({ methods_library: process.env.N4M_LIBRARY_PATH });
-const camel = (given) => Object.fromEntries(Object.entries(given).map(([name, value]) => [name.replace(/_(.)/g, (_, letter) => letter.toUpperCase()), value]));
 
 /** A file of an earlier release: each operation answers or refuses. */
 async function savedFile(plan, work) {
@@ -116,7 +115,7 @@ async function userRun(plan, recipe, work) {
     const selected = await n4a.rows(data, { [column]: value });
     if (JSON.stringify(selected.sample) !== JSON.stringify(samples)) throw new Error('Different sample ids');
   }
-  const made = await n4a.run(steps, data, { ...host === 'node' && { save_artifacts: false }, ...camel(recipe.run ?? {}) });
+  const made = await n4a.run(steps, data, { ...host === 'node' && { save_artifacts: false }, ...recipe.run });
   const { cv } = await n4a.results(made, 'best');
   const found = await n4a.results(made, 'query', { filters: { partition: 'val', variant_id: cv.variant_id, model_name: cv.model_name } });
   const of = (name) => found.find(({ fold_id: fold }) => fold === name), average = of('avg');
@@ -124,7 +123,7 @@ async function userRun(plan, recipe, work) {
   if (!plan.operations.includes('predict')) return { fit };
   let file = await n4a.export(made, join(work, `${host}.n4a`));
   for (const [turn, options] of [recipe.retrain ?? []].flat().entries())
-    file = await n4a.export(await n4a.retrain(file, rowsOf(plan.retrain_data), camel(options)), join(work, `${host}.retrained.${turn}.n4a`));
+    file = await n4a.export(await n4a.retrain(file, rowsOf(plan.retrain_data), options), join(work, `${host}.retrained.${turn}.n4a`));
   const { x, sample_ids: sample_ids } = json(plan.query);
   return { fit, replay: block(await n4a.predict(file, x, { sample_ids })) };
 }
@@ -156,14 +155,14 @@ async function observe(plan, recipe, work) {
   }
   if (route === 'conformal-rows') {
     const { calibration: rows, query } = json(plan.data), names = ({ unit_ids: unit_ids, origin_ids: origin_ids, groups }) => ({ unit_ids, origin_ids, groups });
-    const calibration = await n4a.calibrate_predictions(rows.truth, rows.predictions, rows.sample_ids, { ...names(rows), augmented: rows.augmented, ...camel(JSON.parse(encode(recipe))) });
+    const calibration = await n4a.calibrate_predictions(rows.truth, rows.predictions, rows.sample_ids, { ...names(rows), augmented: rows.augmented, ...JSON.parse(encode(recipe)) });
     return { fit: owner(calibration), replay: owner(await n4a.apply_calibration(calibration, query.predictions, query.sample_ids, { ...names(query), y_true: query.truth })) };
   }
   if (route === 'native-conformal') return conformal(plan, recipe, work, asks);
   const operands = plan.operands && json(plan.operands), folder = join(work, `${host}.workspace`);
   if (plan.recipe.datasets) {
     const items = Array(plan.recipe.datasets).fill(await n4a.dataset(read(plan.data)));
-    return { fit: owner(await n4a.run(recipe.pipeline, items, { save_artifacts: false, ...camel(plan.recipe.run) })) };
+    return { fit: owner(await n4a.run(recipe.pipeline, items, { save_artifacts: false, ...plan.recipe.run })) };
   }
   let model, data;
   if (route === 'native-multimodal') model = await n4a.run_multimodal(read(plan.data), recipe.pipeline, recipe.source_policies);
@@ -186,7 +185,7 @@ async function observe(plan, recipe, work) {
     return answer;
   }
   if (asks('export')) model = await n4a.load_model(host === 'browser' ? n4a.native_json(model) : await n4a.export(model, join(work, `${host}.model.json`)));
-  if (asks('retrain')) answer.retrain = owner(await n4a.retrain(model, await n4a.dataset(read(plan.retrain_data), undefined, { operands, folds: plan.folds && json(plan.folds).folds }), camel(recipe.retrain ?? {})));
+  if (asks('retrain')) answer.retrain = owner(await n4a.retrain(model, await n4a.dataset(read(plan.retrain_data), undefined, { operands, folds: plan.folds && json(plan.folds).folds }), recipe.retrain ?? {}));
   if (asks('predict')) {
     const { x: X, sample_ids: sample_ids, metadata } = plan.query_record ? {} : json(plan.query);
     answer.replay = owner(await n4a.predict(model, plan.query_record ? read(plan.query_record) : { X, sample_ids, metadata }));

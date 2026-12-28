@@ -159,12 +159,11 @@ query = json(plan.query); predicted = nirs4all.predict(file, query.x);
 predicted.sample_ids = query.sample_ids; replay = block(predicted);
 end
 
-% Options as pairs with the names of Octave.
+% Options as pairs.
 function list = option_pairs(text)
 values = nirs4all.internal.fromJSON(text, 'makeValidName', false); list = {};
 for name = fieldnames(values).'
-    key = name{1}; places = find(key == '_'); key(places + 1) = upper(key(places + 1)); key(places) = [];
-    list = [list {key, values.(name{1})}]; %#ok<AGROW>
+    list = [list {name{1}, values.(name{1})}]; %#ok<AGROW>
 end
 end
 
