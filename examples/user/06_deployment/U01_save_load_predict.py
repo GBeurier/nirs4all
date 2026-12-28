@@ -38,7 +38,7 @@ from sklearn.preprocessing import MinMaxScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U01 Save Load Predict Example')
@@ -206,7 +206,7 @@ Model Persistence Workflow:
      prediction = nirs4all.predict("model.n4a", X_new)
 
   4. EXPORT THE MODEL OF AN EARLIER RUN:
-     with nirs4all.workspace.open_workspace("workspace") as workspace:
+     with nirs4all.open_workspace("workspace") as workspace:
          workspace.export_model(run_id, "model.n4a")
 
 Next: U02_export_bundle.py - Export portable model bundles

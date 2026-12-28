@@ -143,7 +143,7 @@ print(pls.cv_best_score, rf.cv_best_score)
 ## Recipe: Predict with a Stored Run
 
 ```python
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 with open_workspace("workspace") as workspace:
     run_id = workspace.runs()[0]["run_id"]

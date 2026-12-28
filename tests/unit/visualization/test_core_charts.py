@@ -10,8 +10,8 @@ from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.visualization import chart
-from nirs4all.workspace import open_workspace
+from nirs4all import chart
+from nirs4all import open_workspace
 
 
 @pytest.fixture(autouse=True)

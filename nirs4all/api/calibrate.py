@@ -13,7 +13,7 @@ import numpy as np
 from nirs4all_core.host import calibrate_points, prediction_rows
 
 from nirs4all.hosts import PythonHost
-from nirs4all.workspace.records import read_record, save_record
+from nirs4all._workspace.records import read_record, save_record
 
 from ._model_rows import model_source, points, rows_of_a_run
 from .results import PredictionInterval, PredictResult, row_names
@@ -64,7 +64,7 @@ def calibrate(
         archive: A new ``.n4a`` file for the model and its calibration, when ``model`` is a ``.n4a`` file.
 
     Returns:
-        The calibration, for :func:`predict_calibrated` or ``nirs4all_core.apply_calibration`` with class probabilities.
+        The calibration, for :func:`predict_calibrated` or ``nirs4all.apply_calibration`` with class probabilities.
         ``guarantee`` is ``"invalidated"`` when some of
         its samples trained or chose the model, and ``training_overlap`` says how this was checked.
     """
@@ -93,13 +93,13 @@ def _calibrated(function: Any, *args: Any, **options: Any) -> dict[str, Any]:
 
 
 def predict_calibrated(
-    calibration: Mapping[str, Any] | str | Path, y_pred: Any, sample_ids: Any = None, *, unit_ids: Any = None, groups: Mapping[str, Any] | None = None,
+    calibration: Mapping[str, Any] | str | Path, prediction: Any, sample_ids: Any = None, *, unit_ids: Any = None, groups: Mapping[str, Any] | None = None,
 ) -> PredictResult:
     """Prediction intervals of new samples.
 
     Args:
         calibration: What :func:`calibrate` returned, or a ``.n4a`` file that holds its calibration.
-        y_pred: Predictions of the calibrated model for new samples, or the result of :func:`nirs4all.predict`.
+        prediction: Predictions of the calibrated model for new samples, or the result of :func:`nirs4all.predict`.
         sample_ids: The names of these samples. They must not be calibration samples. Rows that nobody named are compared
             with those of the calibration in the same dataset alone.
         unit_ids: The unit of each row, when the calibration has a ``unit``.
@@ -109,12 +109,12 @@ def predict_calibrated(
         The predictions, with ``interval(coverage)``. ``conformal_guarantee_status`` says if the coverage is still
         promised.
     """
-    result = y_pred if isinstance(y_pred, PredictResult) else PredictResult(y_pred=np.asarray(y_pred))
+    result = prediction if isinstance(prediction, PredictResult) else PredictResult(y_pred=np.asarray(prediction))
     if result.y_pred.dtype.kind not in "iuf":
         raise ValueError(f"prediction intervals need predictions that are numbers, not {result.y_pred.dtype}")
     applied = _apply(calibration, result, sample_ids, unit_ids=unit_ids, groups=groups)
     if applied["classes"]:
-        raise ValueError("this calibration gives sets of classes: use nirs4all_core.apply_calibration")
+        raise ValueError("this calibration gives sets of classes: use nirs4all.apply_calibration")
     columns = {"unit_ids": None if unit_ids is None else np.asarray(unit_ids).tolist(), "groups": {name: np.asarray(cells).tolist() for name, cells in (groups or {}).items()}}
     stored = _file_calibration(calibration) if isinstance(calibration, (str, Path)) else dict(calibration)
     return PredictResult(

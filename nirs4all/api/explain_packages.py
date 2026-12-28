@@ -56,7 +56,7 @@ def explain_with(engine: str, model: NativePipeline, x: np.ndarray, *, method: s
         (values, expected), (kind, exactness) = _shap(package, predict, x[rows], background, method, seed, int(options.get("n_permutations", 10)))
     else:
         if method != "auto":
-            raise ValueError("engine='lime' has one method; leave `explainer_type` out.")
+            raise ValueError("engine='lime' has one method; leave `method` out.")
         values, expected = _lime(predict, x[rows], background, seed, len(labels))
         kind, exactness = "lime", "surrogate"
     prediction = predict(x[rows])

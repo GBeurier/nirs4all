@@ -11,7 +11,7 @@ import pandas as pd
 from nirs4all_core.host import prediction_rows
 
 from nirs4all.hosts import PythonHost
-from nirs4all.workspace.records import read_record, save_record
+from nirs4all._workspace.records import read_record, save_record
 
 from ._model_rows import model_source, points, rows_of_a_run
 
@@ -22,9 +22,9 @@ PROFILE = "nirs4all.python.robustness-result.v1"
 def robustness(
     model: Any,
     data: Any,
+    scenarios: Sequence[Mapping[str, Any]] = (),
     *,
     selector: Mapping[str, Any] | None = None,
-    scenarios: Sequence[Mapping[str, Any]] = (),
     mode: str = "clean_frozen",
     slice_by: str | Sequence[str] = (),
     calibration: Mapping[str, Any] | None = None,

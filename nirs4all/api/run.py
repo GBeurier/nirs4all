@@ -14,7 +14,7 @@ from nirs4all.core.logging import configure_run_logging
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.inputs import CatalogDataset
-from nirs4all.workspace import get_active_workspace
+from nirs4all import get_active_workspace
 
 from .core_run import run_on_core
 
@@ -68,7 +68,7 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
 
             - ``verbose``: 0 prints warnings only, 1 what Core reports of the run too (default), and 2 the details.
             - ``save_artifacts``: keep the scores, the predictions and the models in the workspace (default: True).
-            - ``workspace_path``: the folder of the workspace. By default the active one, see :mod:`nirs4all.workspace`.
+            - ``workspace_path``: the folder of the workspace. By default the active one, see :func:`nirs4all.get_active_workspace`.
             - ``save_charts``: draw the chart steps of the recipe, in ``charts/`` of the workspace (default: True).
             - ``plots_visible``: also show these charts in windows.
             - ``random_state``: the seed. By default the one of the recipe, or else one that Core sets.

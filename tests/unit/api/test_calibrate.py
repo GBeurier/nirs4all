@@ -332,7 +332,7 @@ def test_a_calibrated_prediction_in_a_workspace(data, tmp_path):
     other = nirs4all.save_workspace_calibrated_result(tmp_path / "a", calibration, name="dryer", metadata=metadata)
     assert other and other != key
     assert nirs4all.load_workspace_calibrated_result(tmp_path / "a", other) == calibration
-    with nirs4all.workspace.open_workspace(tmp_path / "a") as workspace:
+    with nirs4all.open_workspace(tmp_path / "a") as workspace:
         stored = json.loads(workspace.record(PROFILE, other)["payload_json"])
     assert (stored["name"], stored["metadata"]) == ("dryer", metadata)
 

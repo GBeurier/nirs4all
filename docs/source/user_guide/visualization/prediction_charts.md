@@ -5,7 +5,7 @@ browser and the command line show the same ones.
 
 ```python
 import nirs4all
-from nirs4all.visualization import chart
+from nirs4all import chart
 
 result = nirs4all.run(pipeline, "sample_data/regression.yaml")
 drawn = chart("top_models", result, k=3)
@@ -95,7 +95,7 @@ chart("candlestick", result, scope="cv", partition="val")
 
 ```python
 from n4m import roles
-from nirs4all.visualization import chart
+from nirs4all import chart
 from nirs4all.visualization.analysis import PreprocPCAEvaluator
 
 raw = {"instrument A": X_a, "instrument B": X_b}
@@ -177,7 +177,7 @@ function when you ask for a picture. For example, draw the lines of the first se
 
 ```python
 from matplotlib.figure import Figure
-from nirs4all.visualization import chart
+from nirs4all import chart
 
 def draw(description):
     panel = description["panels"][0]

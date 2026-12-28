@@ -29,8 +29,8 @@ def explain(
     name: str = "explain_dataset",
     verbose: int = 1,
     plots_visible: bool = True,
-    n_samples: int | None = None,
-    explainer_type: str = "auto",
+    n_background: int | None = None,
+    method: str = "auto",
     **shap_params: Any,
 ) -> ExplainResult:
     """Explain the predictions of a model that ``nirs4all.run`` fitted.
@@ -53,9 +53,9 @@ def explain(
 
         plots_visible: Show the figures of ``visualizations``.
 
-        n_samples: Rows of the background, 100 by default. A value is a difference with their mean prediction.
+        n_background: Rows of the background, 100 by default. A value is a difference with their mean prediction.
 
-        explainer_type: Method of the engine.
+        method: Method of the engine.
 
             - ``"auto"``: ``linear`` when every step is affine, as PLS after a derivative, else ``permutation``.
             - ``"linear"``: exact, from the coefficients of the complete pipeline.
@@ -97,7 +97,7 @@ def explain(
         >>> result = nirs4all.run(pipeline, "data/")
         >>> explanation = nirs4all.explain(result, X_new)
         >>> explanation.top_features[:5]
-        >>> nirs4all.explain("model.n4a", X_new, engine="shap", explainer_type="kernel")
+        >>> nirs4all.explain("model.n4a", X_new, engine="shap", method="kernel")
 
     See Also:
         - :func:`nirs4all.run`: Train a pipeline
@@ -114,7 +114,7 @@ def explain(
         _check_waterfall(layout)
     if engine not in ("n4m", "shap", "lime"):
         raise ValueError(f"There is no engine `{engine}` to explain; use `n4m`, `shap` or `lime`.")
-    kind = "lime" if engine == "lime" else explainer_type
+    kind = "lime" if engine == "lime" else method
     if kind in ("lime", "occlusion") and {"waterfall", "force"} & set(figures):
         raise ValueError(f"The values of {kind} do not add up to the prediction, so they have no `waterfall` and no `force` figure.")
     if isinstance(model, (str, Path)) and not Path(model).exists():
@@ -122,8 +122,8 @@ def explain(
     fitted = core_model(model)
     if not isinstance(fitted, NativePipeline):
         raise ValueError("`explain` reads a model that `nirs4all.run` fitted: its result, `result.best`, or the `.n4a` file of `result.export` of nirs4all 1.11 or later.")
-    if n_samples is not None:
-        options["n_background"] = n_samples
+    if n_background is not None:
+        options["n_background"] = n_background
     for key in ("sample_indices", "background_indices"):
         if options.get(key) is not None:
             options[key] = np.asarray(options[key]).tolist()
@@ -131,7 +131,7 @@ def explain(
     if x is None and figures:
         raise ValueError(_ONE_SOURCE.format("`visualizations`"))
     if engine == "n4m":
-        record = fitted.explain(None if "dataset" in given else x, **(given | options), method=explainer_type)
+        record = fitted.explain(None if "dataset" in given else x, **(given | options), method=method)
     else:
         from .explain_packages import explain_with
 
@@ -139,7 +139,7 @@ def explain(
             raise ValueError(_ONE_SOURCE.format(f"engine='{engine}'"))
         if given.get("dataset", {}).get("dataset", {}).get("metadata"):
             raise ValueError(f"engine='{engine}' reads the columns alone, without `metadata`; use the default engine.")
-        record = explain_with(engine, fitted, x, method=explainer_type, names=given.get("feature_names"), **options)
+        record = explain_with(engine, fitted, x, method=method, names=given.get("feature_names"), **options)
 
     index = record["output"]["index"]
     base = np.asarray(record["expected_value"])[:, index]
@@ -147,7 +147,7 @@ def explain(
         values=np.asarray(record["attributions"], dtype=float)[:, :, index],
         feature_names=[group["label"] for group in record["groups"]],
         base_value=float(base[0]) if np.ptp(base) <= 1e-12 * max(1.0, abs(base[0])) else base,
-        explainer_type=record["kind"],
+        kind=record["kind"],
         model_name=name_of(fitted),
         n_samples=record["rows"]["count"],
         explanation=record,

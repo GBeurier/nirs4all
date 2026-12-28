@@ -8,7 +8,7 @@ from sklearn.model_selection import GroupKFold
 
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 _ROWS = [
     ("train", "001", "0010", "01", "g-a", 1.0, 12.25),

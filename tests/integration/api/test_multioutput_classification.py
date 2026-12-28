@@ -11,7 +11,7 @@ from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import KFold
 from sklearn.multioutput import ClassifierChain, MultiOutputClassifier
 
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 from tests._core_reads import predict_stored
 
 

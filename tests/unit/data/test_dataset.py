@@ -113,11 +113,11 @@ def test_each_source_keeps_its_bands_and_their_unit():
     data = SpectroDataset()
     data.add_samples([np.ones((2, 3)), np.ones((2, 2))], headers=[["1000.5", "2000.3", "3000.7"], ["780", "1000"]], header_unit=["cm-1", "nm"])
     for number in range(2):
-        data.augment_samples([np.full((2, 3), number), np.full((2, 2), number)], ["raw"], f"noise_{number}", {"partition": "train"})
+        data.augment_samples([np.full((2, 3), number), np.full((2, 2), number)], f"noise_{number}", {"partition": "train"})
     assert data.num_samples == 6 and data.headers(1) == ["780", "1000"] and [data.header_unit(source) for source in (0, 1)] == ["cm-1", "nm"]
-    assert data.float_headers(0).tolist() == [1000.5, 2000.3, 3000.7]
-    np.testing.assert_allclose(data.wavelengths_cm1(1), [12820.512820512822, 10000])
-    np.testing.assert_allclose(data.wavelengths_nm(0), [9995.002498750625, 4999.250112483127, 3332.555736994701])
+    assert data.bands(src=0).tolist() == [1000.5, 2000.3, 3000.7]
+    np.testing.assert_allclose(data.bands("cm-1", 1), [12820.512820512822, 10000])
+    np.testing.assert_allclose(data.bands("nm", 0), [9995.002498750625, 4999.250112483127, 3332.555736994701])
 
 
 def test_the_signal_of_a_source_is_found_in_its_own_spectra():
@@ -271,7 +271,7 @@ def test_a_dataset_without_metadata():
 
 
 def test_copies_follow_their_rows(dataset):
-    new = dataset.augment_samples(np.full((3, 3), -1.0), ["raw"], "noise", {"site": "A", "partition": "train"}, count=[1, 2])
+    new = dataset.augment_samples(np.full((3, 3), -1.0), "noise", {"site": "A", "partition": "train"}, count=[1, 2])
     assert new == [6, 7, 8] and dataset.copied_rows.tolist() == [0, 1, 1] and dataset.num_samples == 9
     assert dataset.index_column("origin") == [0, 1, 2, 3, 4, 5, 0, 1, 1]
     assert dataset.index_column("augmentation", {"sample": [7]}) == ["noise"]
@@ -283,7 +283,7 @@ def test_copies_follow_their_rows(dataset):
 
 def test_copies_have_one_processing(dataset):
     with pytest.raises(ValueError, match="one processing"):
-        dataset.augment_samples(np.ones((6, 3)), ["raw", "snv"], "noise")
+        dataset.augment_samples(np.ones((6, 3)), "noise", processings=['raw', 'snv'])
 
 
 # What the rows share

@@ -45,7 +45,7 @@ head(data.frame(sample = unlist(best$sample_ids), measured = unlist(best$y_true)
 :sync: matlab
 
 ```matlab
-result = nirs4all.run('ridge.recipe.json', 'dataset.json', 'randomState', 17);
+result = nirs4all.run('ridge.recipe.json', 'dataset.json', 'random_state', 17);
 rows = nirs4all.results(result, 'top', 'n', 2);
 for k = 1:2, fprintf('%s %g %g\n', rows{k}.model_name, rows{k}.params.alpha, rows{k}.rank_score); end
 best = rows{1}; disp(best.sample_ids(1:3)); disp([best.y_true(1:3), best.y_pred(1:3)])
@@ -59,7 +59,7 @@ best = rows{1}; disp(best.sample_ids(1:3)); disp([best.y_true(1:3), best.y_pred(
 ```javascript
 import { run, results } from 'nirs4all';
 
-const result = await run('ridge.recipe.json', 'dataset.json', { randomState: 17 });
+const result = await run('ridge.recipe.json', 'dataset.json', { random_state: 17 });
 const rows = await results(result, 'top', { n: 2 });
 for (const row of rows) console.log(row.model_name, row.params.alpha, row.rank_score);
 console.log(rows[0].sample_ids.slice(0, 3), rows[0].y_true.slice(0, 3), rows[0].y_pred.slice(0, 3));

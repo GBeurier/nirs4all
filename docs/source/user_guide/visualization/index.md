@@ -10,7 +10,7 @@ shap
 
 ```python
 import nirs4all
-from nirs4all.visualization import chart
+from nirs4all import chart
 
 result = nirs4all.run(pipeline, dataset="data/")
 

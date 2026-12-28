@@ -290,12 +290,11 @@ class TestFlexibleInputsIntegration:
 
     def test_validation_of_inconsistent_shapes(self, sample_numpy_data, tmp_path, monkeypatch):
         """Refuse inconsistent feature/target rows at the input boundary."""
-        from nirs4all_core import native_workspace
 
         X, y = sample_numpy_data
         project = tmp_path / "workspace"
-        native_workspace(project, "create", project_id="bad-array-shapes")
-        before = native_workspace(project, "list", read_only=True, verify_objects=True)
+        nirs4all.create_workspace(project, project_id="bad-array-shapes").close()
+        before = nirs4all.workspace(project, "list", read_only=True, verify_objects=True)
 
         def unexpected_fit(*args, **kwargs):
             pytest.fail("A malformed dataset must be refused before fitting")
@@ -307,4 +306,4 @@ class TestFlexibleInputsIntegration:
                 workspace_path=project, save_artifacts=False,
                 save_charts=False, verbose=0,
             )
-        assert native_workspace(project, "list", read_only=True, verify_objects=True) == before
+        assert nirs4all.workspace(project, "list", read_only=True, verify_objects=True) == before

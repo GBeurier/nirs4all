@@ -18,8 +18,8 @@ def test_by_source_auto_exports_each_explicit_fitted_model_cold(tmp_path, monkey
     from .test_dagml_cli_runner import _two_source_distinct_dataset
 
     dataset = _two_source_distinct_dataset()
-    train_sources = [values.copy() for values in dataset.x({"partition": "train"}, "2d", concat_source=False)]
-    test_sources = [values.copy() for values in dataset.x({"partition": "test"}, "2d", concat_source=False)]
+    train_sources = [values.copy() for values in dataset.x({"partition": "train"}, layout="2d", concat_source=False)]
+    test_sources = [values.copy() for values in dataset.x({"partition": "test"}, layout="2d", concat_source=False)]
     targets = np.asarray(dataset.y({"partition": "train"})).ravel()
     prefix = [StandardScaler()] if with_preprocessing else []
     pipeline = [
@@ -58,7 +58,6 @@ def test_by_metadata_concat_predicts_the_rows_of_every_trained_partition(
     tmp_path, monkeypatch, with_cv, heldout,
 ) -> None:
     """One retained model per training group. A warning names the held-out rows that no model can predict."""
-    from nirs4all_core import native_workspace, open_workspace
     from sklearn.model_selection import KFold
 
     import nirs4all
@@ -86,7 +85,7 @@ def test_by_metadata_concat_predicts_the_rows_of_every_trained_partition(
         {"merge": "concat"},
     ]
     workspace = tmp_path / "workspace"
-    native_workspace(workspace, "create", project_id="separation-coverage")
+    nirs4all.create_workspace(workspace, project_id="separation-coverage").close()
 
     def run():
         return nirs4all.run(pipeline, dataset, workspace_path=workspace, save_charts=False, verbose=0)
@@ -128,7 +127,7 @@ def test_by_metadata_concat_predicts_the_rows_of_every_trained_partition(
         with run():
             pass
     predictable = testing[groups[testing] != "alien"]
-    with open_workspace(workspace) as project:
+    with nirs4all.open_workspace(workspace) as project:
         run_record, = project.runs()
         assert run_record["model_retained"]
         chain = run_record["run_id"]
@@ -152,7 +151,7 @@ def test_by_metadata_concat_predicts_the_rows_of_every_trained_partition(
         pytest.fail("Retained metadata routing attempted to refit")
 
     monkeypatch.setattr(Ridge, "fit", forbid_refit)
-    with open_workspace(workspace) as project:
+    with nirs4all.open_workspace(workspace) as project:
         model = project.export_model(chain, tmp_path / "model.n4a")
     inputs = {"X": replay_x, "metadata": {"group": replay_groups}, "sample_ids": replay_ids}
     cold = nirs4all.predict(model, inputs)

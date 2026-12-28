@@ -73,7 +73,7 @@ def test_distinct_source_final_captures_upstream_prefix_and_cold_replay(tmp_path
     from sklearn.base import clone
     from sklearn.preprocessing import MinMaxScaler
 
-    from nirs4all.workspace import open_workspace
+    from nirs4all import open_workspace
     from tests.integration.pipeline._cold_replay import run_cold_replay
 
     rng = np.random.default_rng(2219)

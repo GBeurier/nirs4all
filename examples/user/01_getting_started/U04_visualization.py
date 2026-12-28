@@ -38,7 +38,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.visualization import chart
+from nirs4all import chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U04 Visualization Example')

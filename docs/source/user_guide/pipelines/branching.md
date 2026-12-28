@@ -149,7 +149,7 @@ print(table.groupby("branch")["rmse"].agg(["count", "mean", "std", "min", "max"]
 ### Branch × Fold Heatmap
 
 ```python
-from nirs4all.visualization import chart
+from nirs4all import chart
 
 chart("score_heatmap", result, x="steps", y="fold", scope="cv").save("branches_and_folds.svg")
 ```

@@ -48,7 +48,7 @@ def test_figure_bins_sum_exact_attributions(explained: Any, monkeypatch: pytest.
     monkeypatch.setattr(matplotlib.axes.Axes, "bar", lambda self, x, height, *a, **k: (bars.append(np.asarray(height)), draw_bars(self, x, height, *a, **k))[1])
     monkeypatch.setattr(shap.plots, "waterfall", lambda explanation, *a, **k: (waterfalls.append(explanation), draw_waterfall(explanation, *a, **k))[1])
     result = nirs4all.explain(
-        archive, x, explainer_type="linear", plots_visible=False, verbose=0, visualizations=["spectral", "waterfall"],
+        archive, x, method="linear", plots_visible=False, verbose=0, visualizations=["spectral", "waterfall"],
         bin_size={"spectral": 10, "waterfall": 20}, bin_stride={"spectral": 5, "waterfall": 20}, bin_aggregation={"spectral": "mean", "waterfall": "sum"},
     )
     np.testing.assert_allclose(result.values, attributions, atol=1e-6)
@@ -70,7 +70,7 @@ def test_spectral_figure_shows_the_last_channels(size: int, stride: int, starts:
     bars: list[np.ndarray] = []
     draw_bars = matplotlib.axes.Axes.bar
     monkeypatch.setattr(matplotlib.axes.Axes, "bar", lambda self, x, height, *a, **k: (bars.append(np.asarray(height)), draw_bars(self, x, height, *a, **k))[1])
-    nirs4all.explain(archive, x, explainer_type="linear", plots_visible=False, verbose=0,
+    nirs4all.explain(archive, x, method="linear", plots_visible=False, verbose=0,
                      visualizations=["spectral"], bin_size=size, bin_stride=stride)
     importance = np.abs(attributions).mean(axis=0)
     heights, = bars
@@ -80,7 +80,7 @@ def test_spectral_figure_shows_the_last_channels(size: int, stride: int, starts:
 @pytest.mark.parametrize("options, reason", [
     ({"visualizations": ["waterfall"], "bin_size": {"waterfall": 20}, "bin_stride": {"waterfall": 10}}, "disjoint"),
     ({"visualizations": ["waterfall"], "bin_aggregation": {"waterfall": "mean"}}, "disjoint"),
-    ({"visualizations": [], "explainer_type": "invalid_explainer_type"}, "permutation"),
+    ({"visualizations": [], "method": "invalid_explainer_type"}, "permutation"),
 ], ids=["overlapping-waterfall", "averaged-waterfall", "unknown-explainer"])
 def test_wrong_explanation_requests_are_refused(options: dict[str, Any], reason: str, explained: Any) -> None:
     """Overlapping waterfall bins count a column twice. Published 1.10.0 refuses them too; its private test engine drew them."""
@@ -96,14 +96,14 @@ def test_spectral_figure_names_the_axis_of_the_explained_spectra(explained: Any,
     labels: list[str] = []
     save = matplotlib.figure.Figure.savefig
     monkeypatch.setattr(matplotlib.figure.Figure, "savefig", lambda self, *a, **k: (labels.append(self.axes[0].get_xlabel()), save(self, *a, **k))[1])
-    nirs4all.explain(archive, x, explainer_type="linear", plots_visible=False, verbose=0, visualizations=["spectral"], output_dir=tmp_path)
+    nirs4all.explain(archive, x, method="linear", plots_visible=False, verbose=0, visualizations=["spectral"], output_dir=tmp_path)
     assert labels == ["Feature index"]
 
 
 def test_every_figure_is_written(explained: Any, tmp_path: Path) -> None:
     archive, x, _, _ = explained
     figures = ["spectral", "summary", "beeswarm", "waterfall", "force"]
-    result = nirs4all.explain(archive, x, explainer_type="linear", plots_visible=False, verbose=0, visualizations=figures, bin_aggregation={"beeswarm": "mean_abs"}, output_dir=tmp_path)
+    result = nirs4all.explain(archive, x, method="linear", plots_visible=False, verbose=0, visualizations=figures, bin_aggregation={"beeswarm": "mean_abs"}, output_dir=tmp_path)
     assert all(Path(result.visualizations[figure]).stat().st_size > 1000 for figure in figures)
     with pytest.raises(ValueError, match="bin_aggregation is 'median'. Use one of sum, mean, sum_abs, mean_abs"):
-        nirs4all.explain(archive, x, explainer_type="linear", plots_visible=False, verbose=0, visualizations=["beeswarm"], bin_aggregation="median", output_dir=tmp_path)
+        nirs4all.explain(archive, x, method="linear", plots_visible=False, verbose=0, visualizations=["beeswarm"], bin_aggregation="median", output_dir=tmp_path)

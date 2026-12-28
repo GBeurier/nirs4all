@@ -60,7 +60,7 @@ from sklearn.linear_model import ElasticNet, Lasso, Ridge
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 from sklearn.model_selection import RepeatedKFold, ShuffleSplit
 from n4m.roles import Detrend, FirstDerivative, MSC
-from nirs4all.visualization import chart
+from nirs4all import chart
 
 pipeline = [
     roles.SNV(),

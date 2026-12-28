@@ -419,10 +419,10 @@ told["variants"]  # [[], ['step 2 (Ridge): alpha 1, was 0.1'], ['step 2 (Ridge):
 The number of columns after each step is known before a run too, from the numbers of columns or from a dataset:
 
 ```python
-import nirs4all_core
+import nirs4all
 from sklearn.decomposition import PCA
 
-told = nirs4all_core.pipeline_columns(20, [StandardScaler(), PCA(n_components=5), Ridge()], host=nirs4all_core.SklearnHost())
+told = nirs4all.pipeline_columns([StandardScaler(), PCA(n_components=5), Ridge()], 20)
 [step["gives"] for step in told["steps"]]  # exact 20, exact 5, unknown
 told["refusal"]                            # None, or why no variant can be fitted
 ```

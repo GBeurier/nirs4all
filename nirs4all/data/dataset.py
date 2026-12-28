@@ -126,17 +126,17 @@ class SpectroDataset:
     # Samples
 
     def add_samples(
-        self, data: Any, indexes: Mapping[str, Any] | None = None, headers: Sequence[Any] | None = None, header_unit: str | Sequence[str | None] | None = None,
+        self, X: Any, indexes: Mapping[str, Any] | None = None, headers: Sequence[Any] | None = None, header_unit: str | Sequence[str | None] | None = None,
     ) -> None:
         """Add rows after the others.
 
         Args:
-            data: One matrix, or a list with one matrix for each source. Every matrix has the same rows.
+            X: One matrix, or a list with one matrix for each source. Every matrix has the same rows.
             indexes: `partition`, one name or one for each row (default "train"), and `sample`, the ids of the rows.
             headers: The names or the positions of the columns, or a list with those of each source.
             header_unit: The unit of the headers, "nm" or "cm-1", or one for each source. Without it, the unit is unknown.
         """
-        blocks = matrices_of(data)
+        blocks = matrices_of(X)
         given = dict(indexes or {})
         if unknown := sorted(set(given) - {"partition", "sample"}):
             raise ValueError(f"`add_samples` reads the indexes 'partition' and 'sample', and not {unknown[0]!r}. Give other columns with `add_metadata`.")
@@ -150,13 +150,13 @@ class SpectroDataset:
         self._change("add_samples", shapes=[block.shape for block in blocks], headers=names, units=units, **given)
         self._x = [np.concatenate(pair) for pair in zip(self._x, blocks, strict=True)] if self._x else [block.copy() for block in blocks]
 
-    def augment_samples(self, data: Any, processings: str | Sequence[str], augmentation_id: str, selector: Selector | None = None, count: int | Sequence[int] = 1) -> list[Any]:
+    def augment_samples(self, X: Any, augmentation: str, selector: Selector | None = None, count: int | Sequence[int] = 1, *, processings: str | Sequence[str] = "raw") -> list[Any]:
         """Add rows that are copies of other rows. A copy has the target and the metadata of its row, and only trains.
 
         Args:
-            data: The spectra of the copies, for the first selected row, then for the second one, and so on. A list has one matrix for each source.
+            X: The spectra of the copies, for the first selected row, then for the second one, and so on. A list has one matrix for each source.
             processings: One name. A dataset has one matrix for each source, so there is no second processing.
-            augmentation_id: The name of the augmentation.
+            augmentation: The name of the augmentation.
             selector: The rows that are copied (default: all).
             count: The number of copies of each row, or one number for each row.
 
@@ -165,10 +165,10 @@ class SpectroDataset:
         """
         if not isinstance(processings, str) and len(processings) > 1:
             raise ValueError(f"`augment_samples` takes the spectra of one processing, and not {list(processings)}")
-        data = nio.as_matrix(data)
-        blocks = [real_array(block) for block in (data if isinstance(data, (list, tuple)) else [data])]
+        X = nio.as_matrix(X)
+        blocks = [real_array(block) for block in (X if isinstance(X, (list, tuple)) else [X])]
         blocks = [block[:, 0] if block.ndim == 3 and block.shape[1] == 1 else block for block in blocks]
-        ids = self._change("augment_samples", shapes=[block.shape for block in blocks], selector=self._selector(selector), augmentation=augmentation_id, count=np.asarray(count).tolist())
+        ids = self._change("augment_samples", shapes=[block.shape for block in blocks], selector=self._selector(selector), augmentation=augmentation, count=np.asarray(count).tolist())
         self._x = [np.concatenate(pair) for pair in zip(self._x, blocks, strict=True)]
         return ids
 
@@ -183,7 +183,7 @@ class SpectroDataset:
 
     # Spectra
 
-    def x(self, selector: Selector | None = None, layout: Literal["2d"] = "2d", concat_source: bool = True, include_augmented: bool = True) -> np.ndarray | list[np.ndarray]:
+    def x(self, selector: Selector | None = None, include_augmented: bool = True, *, layout: Literal["2d"] = "2d", concat_source: bool = True) -> np.ndarray | list[np.ndarray]:
         """The spectra of the selected rows, then those of their copies.
 
         Args:
@@ -194,9 +194,9 @@ class SpectroDataset:
         """
         return self._spectra(self._indices("x", selector, include_augmented), layout, concat_source)
 
-    def x_rows(self, sample_ints: Sequence[Any], layout: Literal["2d"] = "2d", concat_source: bool = True) -> np.ndarray | list[np.ndarray]:
+    def x_rows(self, sample_ids: Sequence[Any], layout: Literal["2d"] = "2d", concat_source: bool = True) -> np.ndarray | list[np.ndarray]:
         """The spectra of the rows with these sample ids, in this order. A copy is a row as the others."""
-        ids = [sample_ints] if isinstance(sample_ints, (str, int, np.integer)) else list(sample_ints)
+        ids = [sample_ids] if isinstance(sample_ids, (str, int, np.integer)) else list(sample_ids)
         rows = np.frombuffer(self._view.indices("places", {"sample": nio.metadata_cells(ids)}), dtype=np.intp)
         return self._spectra(rows, layout, concat_source)
 
@@ -240,26 +240,17 @@ class SpectroDataset:
         """The declared unit of the headers, "nm" or "cm-1", or None when nobody declared one."""
         return self._view.ask("source", {"src": self._source(src)})["unit"]
 
-    def float_headers(self, src: int = 0) -> np.ndarray:
-        """The headers as numbers, in their own unit."""
-        return self._bands(src, None)
-
-    def wavelengths_nm(self, src: int = 0) -> np.ndarray:
-        """The bands in nm. It needs headers with a declared unit."""
-        return self._bands(src, "nm")
-
-    def wavelengths_cm1(self, src: int = 0) -> np.ndarray:
-        """The bands in cm-1. It needs headers with a declared unit."""
-        return self._bands(src, "cm-1")
-
-    def _bands(self, src: int, wanted: str | None) -> np.ndarray:
+    def bands(self, unit: str | None = None, src: int = 0) -> np.ndarray:
+        """The band positions in nm, cm-1 or the declared unit."""
         try:
-            return np.array(self._view.ask("bands", {"src": self._source(src), "unit": wanted}))
+            return np.array(self._view.ask("bands", {"src": self._source(src), "unit": unit}))
         except ValueError as error:
             raise ValueError(f"Dataset {self.name!r}: {error}") from None
 
-    def signal_type(self, src: int = 0) -> SignalType:
+    def signal_type(self, src: int = 0, redetect: bool = False) -> SignalType:
         """The signal of a source: the one that the user gave, or the one that its values look like."""
+        if redetect:
+            return self.detect_signal_type(src, force_redetect=True)[0]
         info = self._view.ask("signal", {"src": self._source(src)})
         if info["detect"]:
             signal, confidence, _ = self._detect(src, info)
@@ -289,12 +280,12 @@ class SpectroDataset:
 
     # Targets
 
-    def add_targets(self, y: Any) -> None:
+    def add_targets(self, values: Any) -> None:
         """Add targets after the others, one row for each sample and one column for each target.
 
         A text names a class. None, NaN and an empty text are a missing target.
         """
-        table = nio.target_cells(y)
+        table = nio.target_cells(values)
         if not table.size:
             return
         self._change("add_targets", columns=nio.target_columns(table))
@@ -351,17 +342,17 @@ class SpectroDataset:
 
     # Metadata
 
-    def add_metadata(self, data: Any, headers: Sequence[str] | None = None) -> None:
+    def add_metadata(self, metadata: Any, headers: Sequence[str] | None = None) -> None:
         """Add metadata rows after the others, as a DataFrame, or as an array with the names of its columns in `headers`. None adds nothing."""
-        if data is None:
+        if metadata is None:
             return
-        if isinstance(data, pd.DataFrame):
-            table = data.reset_index(drop=True).rename(columns=str)
-        elif isinstance(data, np.ndarray):
-            data = data.reshape(-1, 1) if data.ndim == 1 else data
-            table = pd.DataFrame(data, columns=[f"meta_{column}" for column in range(data.shape[1])] if headers is None else list(map(str, headers)))
+        if isinstance(metadata, pd.DataFrame):
+            table = metadata.reset_index(drop=True).rename(columns=str)
+        elif isinstance(metadata, np.ndarray):
+            metadata = metadata.reshape(-1, 1) if metadata.ndim == 1 else metadata
+            table = pd.DataFrame(metadata, columns=[f"meta_{column}" for column in range(metadata.shape[1])] if headers is None else list(map(str, headers)))
         else:
-            raise ValueError(f"Unsupported data type: {type(data)}. Give a pandas DataFrame or a NumPy array")
+            raise ValueError(f"Unsupported data type: {type(metadata)}. Give a pandas DataFrame or a NumPy array")
         if table.columns.has_duplicates:
             raise ValueError(f"The metadata has two columns {table.columns[table.columns.duplicated()][0]!r}")
         if len(table):
@@ -384,7 +375,7 @@ class SpectroDataset:
         cells.iloc[read["position"]] = values
         self._metadata[column] = _column(cells, read["column"])
 
-    def metadata(self, selector: Selector | None = None, columns: Sequence[str] | None = None, include_augmented: bool = True) -> pd.DataFrame:
+    def metadata(self, selector: Selector | None = None, include_augmented: bool = True, *, columns: Sequence[str] | None = None) -> pd.DataFrame:
         """The metadata of the selected rows, then those of their copies, as a pandas DataFrame."""
         if missing := [name for name in columns or () if name not in self._metadata]:
             raise ValueError(f"Columns not found: {missing}")
@@ -399,7 +390,7 @@ class SpectroDataset:
     def metadata_column(self, column: str, selector: Selector | None = None, include_augmented: bool = True) -> np.ndarray:
         """One metadata column of the selected rows."""
         self._metadata_cells(column)
-        cells = self.metadata(selector, [column], include_augmented)[column]
+        cells = self.metadata(selector, include_augmented, columns=[column])[column]
         return (pd.to_numeric(cells) if pd.api.types.infer_dtype(cells, skipna=True) == "integer" else cells).to_numpy()
 
     def metadata_numeric(
@@ -436,10 +427,10 @@ class SpectroDataset:
         """The names of the tags."""
         return self._summary["tags"]
 
-    def set_tag(self, name: str, indices: Sequence[Any], values: Any) -> None:
+    def set_tag(self, name: str, sample_ids: Sequence[Any], values: Any) -> None:
         """Mark the rows with these sample ids, with one value or one for each row. The other rows of a new tag have None."""
         given = nio.metadata_cells(list(values)) if np.ndim(values) else nio.metadata_cells([values])[0]
-        self._change("set_tag", name=name, sample=nio.metadata_cells(list(indices)), values=given)
+        self._change("set_tag", name=name, sample=nio.metadata_cells(list(sample_ids)), values=given)
 
     def get_tag(self, name: str, selector: Selector | None = None) -> np.ndarray:
         """The values of a tag on the selected rows."""
@@ -447,9 +438,9 @@ class SpectroDataset:
 
     # What the rows share
 
-    def set_folds(self, folds_iterable: Iterable[tuple[Any, Any]]) -> None:
+    def set_folds(self, folds: Iterable[tuple[Any, Any]]) -> None:
         """Give the folds of the cross-validation, as pairs of sample ids: those of the training, then those of the validation."""
-        self._change("set_folds", folds=[[nio.metadata_cells(list(part)) for part in fold] for fold in folds_iterable])
+        self._change("set_folds", folds=[[nio.metadata_cells(list(part)) for part in fold] for fold in folds])
 
     @property
     def identity_columns(self) -> dict[str, str]:
@@ -576,6 +567,14 @@ class SpectroDataset:
         lines.append(f"Metadata: {', '.join(self.metadata_columns) or 'none'}")
         return "\n".join([*lines, *([f"Folds: {[(len(train), len(rows)) for train, rows in self.folds]}"] if self.folds else [])])
 
+    def dataset_summary(self) -> dict[str, Any]:
+        """The declarations and counts of this dataset."""
+        return self._summary.copy()
+
+    def declare(self, settings: Mapping[str, Any]) -> None:
+        """Set the declarations that the sources and rows share."""
+        self._change("declare", **settings)
+
     def print_summary(self) -> None:
         """Write what the dataset holds."""
         for line in str(self).splitlines():
@@ -598,3 +597,35 @@ def _column(cells: pd.Series, values: list[Any]) -> pd.Series:
     if cells.dtype.kind in "biufMm":
         return cells
     return pd.Series(values, index=cells.index, dtype=float if any(isinstance(cell, float) for cell in values) else object)
+
+
+def dataset(
+    X: Any, y: Any = None, *, sample_ids: Any = None, metadata: Any = None, groups: Any = None,
+    repetition: str | None = None, partition: Any = None, wavelengths: Any = None, unit: str = "nm",
+    task_type: str | None = None, folds: Any = None, aggregate: Any = None, target: str | None = None,
+    name: str | None = None, independent_unit_ids: str | None = None, feature_names: Any = None, target_names: Any = None,
+) -> SpectroDataset:
+    """Read files or build a dataset from arrays. Give one partition name or one per row."""
+    from .inputs import read_dataset
+
+    rows = {
+        "sample_ids": None if sample_ids is None else list(map(str, sample_ids)),
+        "metadata": None if metadata is None else nio.metadata_columns(metadata),
+        "groups": groups.tolist() if isinstance(groups, np.ndarray) else groups,
+        "partitions": [partition] if isinstance(partition, str) else partition,
+        "repetition": repetition, "task_type": task_type, "folds": folds, "aggregate": aggregate,
+        "independent_unit_ids": independent_unit_ids, "target_names": target_names,
+    }
+    rows = {key: value for key, value in rows.items() if value is not None}
+    if y is not None:
+        cells = nio.target_cells(y)
+        rows.update(targets=nio.target_columns(cells), target_dtype=cells.dtype.name)
+    if wavelengths is not None or feature_names is not None:
+        headers = wavelengths if wavelengths is not None else feature_names
+        rows["sources"] = [{"headers": np.asarray(headers).tolist(), "unit": unit if wavelengths is not None else None}]
+    X = nio.as_matrix(X)
+    if isinstance(X, np.ndarray) or isinstance(X, list) and X and isinstance(X[0], np.ndarray):
+        return view(*nio.load_rows(name=name or "dataset", matrices=matrices_of(X), rows=rows))
+    if not rows and target is None and name is None:
+        return read_dataset(X)
+    return view(*nio.load_rows(X, name=name, target=target, rows=rows))

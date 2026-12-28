@@ -33,9 +33,9 @@ for row in result.top(2, score_scope="refit"):
 ## Write the model of a stored run
 
 ```python
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
-with open_workspace(nirs4all.workspace.get_active_workspace()) as workspace:
+with open_workspace(nirs4all.get_active_workspace()) as workspace:
     run_id = workspace.find_runs()[0]["run_id"]
     workspace.export_model(run_id, "stored.n4a")
 ```

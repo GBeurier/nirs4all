@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from nirs4all_core import native_workspace, open_workspace
+from nirs4all import open_workspace
 from nirs4all_io import MultimodalDataset, TensorSource
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import GroupKFold
@@ -26,7 +26,7 @@ def test_workspace_retains_experimental_unit_scores_and_physical_sample_rows(tmp
     expected = Ridge(alpha=0.4).fit(features[train], truth[train], sample_weight=train_weights).predict(features)
 
     path = tmp_path / "workspace"
-    native_workspace(path, "create", project_id="experimental-units")
+    nirs4all.create_workspace(path, project_id="experimental-units").close()
     with nirs4all.run(_pipeline(), cohort, save_charts=False, verbose=0, random_state=23, workspace_path=path) as result:
         live_selection = result.cv_best_score
         live_refit = result.final

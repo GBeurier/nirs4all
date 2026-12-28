@@ -325,7 +325,7 @@ dataset_config = DatasetConfigs(
 ### Visualization with Aggregation
 
 ```python
-from nirs4all.visualization import chart
+from nirs4all import chart
 
 result = nirs4all.run([KFold(3), PLSRegression(5)], dataset_config)
 chart("top_models", result, k=3, by_repetition=False)  # One point for each spectrum

@@ -6,6 +6,44 @@ with the rare cases and the reasons. Version 1.11 is not released yet.
 
 **Before you upgrade**, keep the environment you used for your [saved work](#saved-work).
 
+## Shared function names
+
+Import the functions directly from `nirs4all`. These changes also apply to examples written during the development of 1.11.
+The dataset operations take their dataset as the receiver. For example, `data.rows(selector)` is
+`nirs4all_rows(data, selector)` in R and `rows(data, selector)` in JavaScript.
+
+| Former call | New call |
+| --- | --- |
+| `nirs4all.visualization.chart(...)` | `nirs4all.chart(...)` |
+| `nirs4all.workspace.open_workspace(path)` | `nirs4all.open_workspace(path)` |
+| `nirs4all.workspace.create_workspace(path)` | `nirs4all.create_workspace(path)` |
+| `nirs4all.workspace.import_workspace(archive, path)` | `nirs4all.import_workspace(archive, path)` |
+| `nirs4all.workspace.get_active_workspace()` | `nirs4all.get_active_workspace()` |
+| `nirs4all.workspace.set_active_workspace(path)` | `nirs4all.set_active_workspace(path)` |
+| `nirs4all.workspace.reset_active_workspace()` | `nirs4all.set_active_workspace()` |
+| `nirs4all.workspace.Workspace` | `nirs4all.Workspace` |
+| `nirs4all_core.native_workspace(path, operation)["result"]` | `nirs4all.workspace(path, operation)` |
+| `nirs4all_core.pipeline_columns(data, recipe)` | `nirs4all.pipeline_columns(recipe, data)` |
+| `nirs4all_core.training_columns(data, trained)` | `nirs4all.training_columns(trained, data)` |
+| `nirs4all_core.scoring_targets(y, cuts, mask, predicted)` | `nirs4all.scoring_targets(prediction, y, mask)` |
+| `nirs4all_core.load_model(path)` | `nirs4all.load_model(path)` |
+| `nirs4all_core.apply_calibration(...)` | `nirs4all.apply_calibration(...)` |
+| `nirs4all_core.change_spectra(...)` | `nirs4all.change_spectra(...)` |
+| `nirs4all_core.robustness_report(...)` | `nirs4all.robustness_report(...)` |
+| `nirs4all.generate_variants(choices, strategy=...)` | `nirs4all.generate(choices, strategy=...)` for lists of choices. Use `generate_variants(recipe)` for generators such as `_or_`. |
+| `nirs4all.predict_calibrated(calibration, y_pred=p)` | `nirs4all.predict_calibrated(calibration, prediction=p)` |
+| `nirs4all.explain(model, data, explainer_type=..., n_samples=...)` | `nirs4all.explain(model, data, method=..., n_background=...)` |
+| `explanation.explainer_type` | `explanation.kind` |
+| `data.float_headers(src)` | `data.bands(src=src)` |
+| `data.wavelengths_nm(src)`, `data.wavelengths_cm1(src)` | `data.bands("nm", src)`, `data.bands("cm-1", src)` |
+| `data.add_samples(data=X, indexes=rows)` | `data.add_samples(X, rows)` |
+| `data.augment_samples(X, ["raw"], augmentation_id, selector)` | `data.augment_samples(X, augmentation, selector)` |
+| `data.add_metadata(data=table)`, `data.add_targets(y=y)` | `data.add_metadata(metadata=table)`, `data.add_targets(values=y)` |
+| `data.x_rows(sample_ints=ids)`, `data.set_tag(name, indices=ids, values=v)` | Use `sample_ids=ids` in both calls. |
+| `data.set_folds(folds_iterable=pairs)` | `data.set_folds(folds=pairs)` |
+| `data.x(sel, layout, concat, copies)` | `data.x(sel, copies, layout=layout, concat_source=concat)` |
+| `data.metadata(sel, columns, copies)` | `data.metadata(sel, copies, columns=columns)` |
+
 ## What left the package
 
 Version 1.11 runs every recipe with Core. The Python engine of 1.10 is gone, with everything that only it used. A
@@ -36,13 +74,13 @@ to change. No other engine tries it.
 | `stack_params(final_estimator_params={"alpha": [1, 2]}, cv=3)` | The mapping that it gave: `"model_params": {"final_estimator__alpha": [1, 2], "cv": 3}` |
 | `MergeConfig(...).to_dict()`, `BranchPredictionConfig` | The step of the recipe is this mapping: `{"merge": {"predictions": [{"branch": 0, "select": "best"}]}}` |
 | `BranchScope.SPECIFIED` | The branches in the merge: `{"merge": {"predictions": [0, 2]}}`, then the model |
-| `nirs4all.workspace.compat`: `inspect_workspace_format`, `WorkspaceFormatInfo` | `nirs4all.workspace.open_workspace(path)` refuses a folder of 1.10 with a message, and does not change it |
+| `nirs4all.workspace.compat`: `inspect_workspace_format`, `WorkspaceFormatInfo` | `nirs4all.open_workspace(path)` refuses a folder of 1.10 with a message, and does not change it |
 | `sources` in a selection of `{"merge": {"predictions": [...]}}` | 1.10 read the word and did not use it. Give the source to the branch: `{"branch": {"by_source": True, "steps": {...}}}` |
 | `top(display_metrics=..., display_partition=...)`, `row["rmse"]` | `row["scores"]["val"]["rmse"]`, `row["val_score"]` |
 | `result.failed_variants` | `result.warnings` |
-| `BundleLoader`, `BundleGenerator`, `WorkspaceStore` | `nirs4all.predict("model.n4a", X)` and `nirs4all.workspace.open_workspace(path)` |
+| `BundleLoader`, `BundleGenerator`, `WorkspaceStore` | `nirs4all.predict("model.n4a", X)` and `nirs4all.open_workspace(path)` |
 | `NIRSPipeline.from_result(result)`, `.from_bundle(path)` | The same names. They have `predict`, `score` and, for classifiers, `predict_proba` |
-| `PredictionAnalyzer`, `chart_2d`, `y_chart` as functions | `nirs4all.visualization.chart(name, result)` |
+| `PredictionAnalyzer`, `chart_2d`, `y_chart` as functions | `nirs4all.chart(name, result)` |
 | `MultimodalRegressor(target_policy=..., backend=...)`, `source_schemas` and `target_mask` in its `fit`, its `close()` | Remove them. `fusion`, `source_weights` and `missing_source_policy` stay, and the `MultimodalDataset` has the mask of the targets. In place of `target_policy="per_target"`, fit one model for each target, on the rows that have it |
 | `repetition_spec`, `relations` and `representations` in a configuration, `RawMultiSourceDataset`, `{"rep_fusion": ...}` | `repetitions: {sample: ..., repetition: ..., join: ...}` in the file, or in `MultimodalDataset`: see {doc}`/user_guide/data/repetitions_by_source`. `nirs4all.run` of 1.10 refused them |
 | The class `ResidualModel` in a JSON or YAML recipe | The step `{"residual": {"base": ..., "learner": ...}}`. The class stays in Python |
@@ -329,7 +367,7 @@ another order.
 | `TrialResult` | A mapping of `result.searches[0]["trials"]`, with `params`, `score` and `status` |
 | `TuningPassthrough()` in `space`, to try a recipe without a step | `"passthrough"`: `{"scale": [StandardScaler(), "passthrough"]}` |
 | `include_augmented` of `TuningScoreData` | Remove it. Give the measured rows only: `"score_data": {"X": ..., "y": ...}` |
-| `inspect_tuning_space(tuning)` | `nirs4all.generate_variants(space)`: the choices, one entry for each |
+| `inspect_tuning_space(tuning)` | `nirs4all.generate(space)`: the choices, one entry for each |
 | `tune_native`, `resume_native_tuning`, `load_native_tuning` | `tune`, `resume_tuning` and `load_tuning` of `nirs4all_core`, with the same arguments |
 | `get_metric_info("rmse")`, `is_higher_better("rmse")`, `is_better_score(...)` | `nirs4all.get_keyword_registry()` lists each metric, with `"metric"` as its place, and says whether the lowest or the highest value is the best. `result.compare(...)` says which of two rows is `better`, and `top` ranks in the right direction |
 | `push_results`, `push_archive`, `fetch_archive`, `pull_scores`, `pull_public_scores` | The same names and arguments in `nirs4all_providers.server`, with `pip install nirs4all-providers "nirs4all-server[client]"` |
@@ -532,7 +570,7 @@ Core computes the report table, for all languages.
 ### Charts
 
 Core computes and draws the charts, for all languages. {doc}`/user_guide/visualization/prediction_charts` has the options.
-Import `chart` from `nirs4all.visualization`.
+Import `chart` from `nirs4all`.
 
 | 1.10 | 1.11 |
 | --- | --- |
@@ -579,8 +617,8 @@ The commands are those of Core. They have named options and print JSON. {doc}`/r
 | `dataset export data.yaml -o full.json` | `dataset-check --input data.yaml`: its key `dataset` is the complete configuration. Save it in the folder of `data.yaml`, because its paths start there |
 | `dataset validate`: a warning `[FILE_NOT_FOUND]` for each field | The list `missing_files` of `dataset-check`, with each path once |
 | `dataset diff a.yaml b.yaml` | `dataset-diff --input a.yaml --other b.yaml` |
-| `config schema`, `keyword-registry` | `recipe-keywords` |
-| `workspace init trial`, `inspect`, `list-runs` | `workspace-create --workspace trial`, `workspace-inspect`, `workspace-runs`. `workspace-create` ends with the status 1 when the workspace exists, and `workspace-inspect` for a file or a folder without a workspace |
+| `config schema`, `keyword-registry` | `get_keyword_registry` |
+| `workspace init trial`, `inspect`, `list-runs` | `create_workspace --workspace trial`, `workspace-inspect`, `workspace-runs`. `create_workspace` ends with the status 1 when the workspace exists, and `workspace-inspect` for a file or a folder without a workspace |
 | `workspace query-best --evaluation-metric rmse -n 5` | `workspace-best --metric rmse --count 5`. The rank is given for each dataset. It has one row for each model, with the score of all its validation rows together. The rows of the single folds, which 1.10 ranked too, are in `--scope folds` |
 | `workspace query-best --ascending`, `--descending` | The metric decides. For the worst rows: `open_workspace(path).predictions().top(5, "rmse", ascending=False)` |
 | `workspace filter --test-score 0.8` | `workspace-predictions --partition test --min-score 0.8` |
@@ -592,11 +630,11 @@ The commands are those of Core. They have named options and print JSON. {doc}`/r
 | `--limit` and `--offset` of these lists | `open_workspace(path).records("nirs4all.python.conformal-result.v1", offset=20, limit=10)`: the last one saved comes first. The list of `workspace-records` has the names of the profiles |
 | `WorkspaceStore(path).list_runs(status=..., dataset=..., limit=20)`, the last run first | `open_workspace(path).find_runs(dataset="corn")` gives a list, the first run first. For the last 20 that ended: `[run for run in runs if run["status"] == "finished"][::-1][:20]` |
 | `workspace conformal predict`, `workspace robustness from-prediction` | `nirs4all.predict_calibrated`, `nirs4all.robustness` |
-| `robustness-report report.json --format html` | `robustness-report --input report.json --format html`. The page is one table, with a row for each scenario and slice |
+| `robustness_rows report.json --format html` | `robustness_rows --input report.json --format html`. The page is one table, with a row for each scenario and slice |
 | `robustness-summary-schema`, `tuning-summary-schema`, `tuning-space` | Removed |
 | `workflow run`, `predict` and `load` | `workflow-run`, `workflow-predict` and `workflow-load`. `workflow-run` writes the results only with `--results-directory`, and does not hold the name of `--output` during the training: give each run its own |
 | `workflow retrain`, `workflow export` | `n4a-retrain`, or `retrain` and `export` of `nirs4all_core` |
-| `results inspect`, `compare`, `predictions` and `export` | `experiment-open`, `results-read` |
+| `results inspect`, `compare`, `predictions` and `export` | `open_experiment`, `results` |
 | `tuning run`, `resume` and `generate` | `tuning-run`, with `--checkpoint-archive` to continue, and `generate` |
 | `artifacts` | Removed. The artifacts of a workspace belong to its runs |
 | `--test-integration` with TensorFlow and Optuna | It fits one pipeline of n4m and scikit-learn. `--test-install` lists the installed packages |
@@ -891,7 +929,7 @@ Loading a model of scikit-learn or Torch can run Python code. Do it only for a w
 have written.
 
 ```python
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 with nirs4all.run([roles.SNV(), KFold(3), PLSRegression(4)], data, workspace_path="project", **quiet) as result:
     result.export("model.n4a")

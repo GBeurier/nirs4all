@@ -52,7 +52,7 @@ import nirs4all
 from sklearn.preprocessing import StandardScaler
 from sklearn.model_selection import KFold
 from n4m import roles
-from nirs4all.visualization import chart
+from nirs4all import chart
 import numpy as np
 from sklearn.linear_model import Ridge
 
@@ -317,7 +317,7 @@ from n4m import roles
 # Get wavelengths from reference dataset
 ref_config = DatasetConfigs("reference_data")
 ref_dataset = list(ref_config.iter_datasets())[0]
-target_wl = ref_dataset.float_headers(0)
+target_wl = ref_dataset.bands(src=0)
 
 # Resample to match
 roles.Resampler(target_wavelengths=target_wl)

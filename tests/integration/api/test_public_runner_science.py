@@ -13,7 +13,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 
 class _PlainRidge:

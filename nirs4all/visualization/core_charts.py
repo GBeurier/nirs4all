@@ -166,6 +166,7 @@ def chart(
     result: Any = None,
     dataset: Any = None,
     *,
+    file: str | Path | None = None,
     renderer: Any = None,
     by_repetition: bool | str | None = None,
     repetition_method: str | None = None,
@@ -186,6 +187,7 @@ def chart(
         result: A result of ``nirs4all.run``, or an experiment of a workspace. Of a run on several datasets, give one of
             ``result.per_dataset``.
         dataset: A ``SpectroDataset`` or a dataset of Core. With a ``result``, the name of the dataset to show.
+        file: Save the chart to this path. Core draws SVG and PNG.
         renderer: A host operator name or a function of one description returning a matplotlib Figure or file content.
         by_repetition: Join the predictions of the scans of a specimen, as ``Predictions.top`` does.
         repetition_method: ``"mean"``, ``"median"`` or ``"vote"``: by default the one that the dataset declares, or the mean.
@@ -196,7 +198,7 @@ def chart(
             (``"mean"``, ``"median"``, ``"best"`` or ``"worst"``).
 
     Examples:
-        >>> from nirs4all.visualization import chart
+        >>> from nirs4all import chart
         >>> chart("top_models", result, k=3).save("top_models.svg")
         >>> chart("score_heatmap", result, x="model", y="steps").figure()
     """
@@ -214,4 +216,7 @@ def chart(
     description = core_chart(name, result, dataset, renderer=renderer, **options)
     if by_repetition:
         description["title"] += ", scans joined" + ("" if by_repetition is True else f" by {by_repetition}")
-    return Chart(description)
+    drawing = Chart(description)
+    if file is not None:
+        drawing.save(file)
+    return drawing

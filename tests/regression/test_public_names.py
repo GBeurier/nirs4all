@@ -1,66 +1,83 @@
-"""The public names of nirs4all and their arguments. Change this file only when the public functions change on purpose."""
+"""The public Python calls and their shared Core contract."""
 
 from __future__ import annotations
 
 import inspect
+import json
+import os
+from dataclasses import fields
+from pathlib import Path
 
-import nirs4all_core
+import numpy as np
 import pytest
 
 import nirs4all
-from nirs4all import api
 from nirs4all.api.run import RunOptions
+from nirs4all.data.dataset import SpectroDataset
 
-NAMES = {
-    "ExplainResult", "NativeMultimodal", "PredictResult", "PredictionInterval", "Predictions", "RunResult", "Session", "SessionClosedError", "UnsupportedRecipe",
-    "calibrate", "calibrate_predictions", "conformal_metrics", "explain", "export_onnx_linear", "framework", "generate_variants",
-    "get_keyword_registry", "inspect_n4a", "is_gpu_available", "is_tensorflow_available", "load_session", "load_workspace_calibrated_result",
-    "load_workspace_robustness_report", "open_experiment", "predict", "predict_calibrated", "retrain", "robustness", "robustness_rows", "run",
-    "run_multimodal", "save_experiment", "save_workspace_calibrated_result", "save_workspace_robustness_report", "session", "transform",
+ROOT = Path(os.environ.get("NIRS4ALL_CONFORMANCE", Path(__file__).resolve().parents[3] / "nirs4all-core/conformance"))
+API = json.loads((ROOT / "api.yaml").read_text())["functions"]
+LOCAL = {
+    "ExplainResult", "NativeMultimodal", "PredictResult", "PredictionInterval", "Predictions", "RunResult", "Session",
+    "SessionClosedError", "UnsupportedRecipe", "Workspace", "export_onnx_linear", "framework", "is_gpu_available", "is_tensorflow_available",
 }
-ARGUMENTS = {
-    "run": "pipeline dataset * name session **options",
-    "session": "pipeline name **options",
-    "load_session": "path",
-    "predict": "model data * sample_ids **options",
-    "retrain": "source data * mode new_model **options",
-    "transform": "model data step * sample_ids",
-    "explain": "model data * name verbose plots_visible n_samples explainer_type **shap_params",
-}
-RUN_OPTIONS = {
-    "checkpoint", "n_jobs", "plots_visible", "progress", "random_state", "refit", "results_path", "save_artifacts", "save_charts", "selection", "tuning", "verbose",
-    "workspace_path",
-}
-
-
-def _arguments(function: object) -> str:
-    words, named = [], False
-    for parameter in inspect.signature(function).parameters.values():  # type: ignore[arg-type]
-        if parameter.kind is parameter.KEYWORD_ONLY and not named:
-            words.append("*")
-            named = True
-        words.append("**" + parameter.name if parameter.kind is parameter.VAR_KEYWORD else parameter.name)
-    return " ".join(words)
 
 
 def test_the_public_names_load() -> None:
-    assert set(nirs4all.__all__) == NAMES
-    for name in NAMES:
+    assert set(nirs4all.__all__) == LOCAL | {name for name, spec in API.items() if "method" not in spec}
+    for name in nirs4all.__all__:
         assert getattr(nirs4all, name) is not None
 
 
-def test_the_names_of_the_api_are_those_of_the_package_and_of_core() -> None:
-    assert set(api.__all__) == NAMES - {"framework", "is_gpu_available", "is_tensorflow_available"}
-    for name in api.__all__:
-        assert getattr(api, name) is getattr(nirs4all, name), name
-    for name in ("run_multimodal", "NativeMultimodal"):
-        assert getattr(nirs4all, name) is getattr(nirs4all_core, name), name
+@pytest.mark.parametrize("name", API)
+def test_signature(name: str) -> None:
+    spec = API[name]
+    function = getattr(SpectroDataset if "method" in spec else nirs4all, name)
+    actual = []
+    named = False
+    for arg in inspect.signature(function).parameters.values():
+        key = "data" if arg.name == "self" else arg.name
+        if arg.kind == arg.KEYWORD_ONLY and not named:
+            actual.append("*")
+            named = True
+        if arg.kind == arg.VAR_KEYWORD:
+            key = "**" + key
+        actual.append(key if arg.default is inspect.Parameter.empty else f"{key}={arg.default!r}")
+    expected = spec.get("python", " ".join(arg.split(":")[0] for arg in spec["arguments"]))
+    assert " ".join(actual) == expected
 
 
-@pytest.mark.parametrize("name", ARGUMENTS)
-def test_the_arguments_of_a_public_function(name: str) -> None:
-    assert _arguments(getattr(nirs4all, name)) == ARGUMENTS[name]
+def test_fields_and_options() -> None:
+    assert set(RunOptions.__annotations__) == set(API["run"]["options"])
+    assert [field.name for field in fields(nirs4all.PredictResult)] == API["predict"]["python_fields"]
+    assert [field.name for field in fields(nirs4all.ExplainResult)] == API["explain"]["python_fields"]
+    data = nirs4all.dataset([[1, 2], [3, 4]])
+    assert list(data.rows()) == API["rows"]["fields"]
+    assert set(data.dataset_summary()) == set(API["dataset_summary"]["fields"])
+    page = nirs4all.expand_recipe([{"model": "ridge", "alpha": {"_or_": [1, 2]}}], seed=0)
+    assert set(page) == set(API["expand_recipe"]["fields"])
+    columns = nirs4all.pipeline_columns([nirs4all.operator("n4m:preprocessing.scatter.snv")], 5)
+    assert set(columns) == set(API["pipeline_columns"]["fields"])
+    assert set(nirs4all.operator("n4m:preprocessing.scatter.snv")) == set(API["operator"]["fields"])
 
 
-def test_the_options_of_a_run() -> None:
-    assert set(RunOptions.__annotations__) == RUN_OPTIONS
+def test_dataset_arguments() -> None:
+    data = nirs4all.dataset([[1, 2], [3, 4]], [5, 6], sample_ids=["a", "b"], partition=["train", "test"], wavelengths=np.arange(900, 902))
+    assert list(data.rows({"partition": "train"})["sample"]) == ["a"]
+    assert list(data.bands()) == [900, 901]
+    assert list(nirs4all.training_columns(data, data)[0]) == [0, 1]
+
+
+def test_calibration_fields() -> None:
+    values = list(range(10))
+    calibration = nirs4all.calibrate_predictions(values, values, list(map(str, values)), training_ids=["train"])
+    assert set(calibration) == set(API["calibrate_predictions"]["fields"])
+    applied = nirs4all.apply_calibration(calibration, [3], ["new"])
+    assert set(applied) == set(API["apply_calibration"]["fields"])
+
+
+def test_chart_file(tmp_path: Path) -> None:
+    data = nirs4all.dataset([[1, 2], [3, 4]], [5, 6])
+    path = tmp_path / "spectra.svg"
+    nirs4all.chart("spectra", dataset=data, file=path)
+    assert "<svg" in path.read_text()

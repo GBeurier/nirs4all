@@ -4,7 +4,7 @@ import json
 
 import numpy as np
 import pytest
-from nirs4all_core import Predictions, RunResult, native_workspace, open_workspace
+from nirs4all import Predictions, RunResult, open_workspace
 from sklearn.datasets import make_classification
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import root_mean_squared_error
@@ -110,7 +110,7 @@ def test_every_reader_gives_one_order(case, tmp_path, capfd):
     else:
         assert together.compare({"model_name": "a"}, {"model_name": "b"})[0]["better"] == "first"
 
-    bare = Predictions(native_workspace(workspace, "query", run_id=ids, arrays=False, read_only=True)["result"])
+    bare = Predictions(nirs4all.workspace(workspace, "query", run_id=ids, arrays=False, read_only=True))
     with pytest.raises(ValueError, match="read the results with their arrays"):
         bare.compare({"model_name": "a"}, {"model_name": "b"})
     if case in ("held-out rows", "other folds", "other dataset"):

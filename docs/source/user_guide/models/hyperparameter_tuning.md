@@ -281,7 +281,7 @@ The search of the final model has no `fold_id`. With several tuned variants,
 read `searches`. A stopped trial has no score. The workspace keeps the searches:
 
 ```python
-from nirs4all.workspace import get_active_workspace, open_workspace
+from nirs4all import get_active_workspace, open_workspace
 
 with open_workspace(get_active_workspace()) as workspace:  # or the workspace_path of the run
     run = workspace.find_runs()[-1]
@@ -429,7 +429,7 @@ for pred in result.top(5):
     print(f"  {pred.get('model_name')}: RMSE={pred['scores']['val'].get('rmse'):.4f}")
 
 # Visualize results
-from nirs4all.visualization import chart
+from nirs4all import chart
 
 chart("top_models", result, k=10).save("top_models.svg")
 chart("score_heatmap", result, x="model", y="steps").save("heatmap.svg")

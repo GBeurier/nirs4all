@@ -8,7 +8,7 @@ from sklearn.linear_model import Ridge
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 _ROWS = (
     ("val", "v-10", 2.0, 12.25),

@@ -85,11 +85,11 @@ def test_predict(trained, tmp_path, source):
 
 def test_explain(trained, tmp_path):
     # The attributions of a linear model are coefficient times centred value, band by band.
-    explained = nirs4all.explain(trained[1], _data(tmp_path, "test", NEW[BANDS[::-1]]), n_samples=8, verbose=0)
+    explained = nirs4all.explain(trained[1], _data(tmp_path, "test", NEW[BANDS[::-1]]), n_background=8, verbose=0)
     assert list(explained.feature_names) == KEPT
     np.testing.assert_allclose(explained.values, (NEW - NEW.mean())[KEPT].to_numpy() * COEFFICIENTS[[0, 1, 2, 4]], atol=0.05)
     with pytest.raises(ValueError, match=OTHER):
-        nirs4all.explain(trained[1], _data(tmp_path, "test", RENAMED), n_samples=4, verbose=0)
+        nirs4all.explain(trained[1], _data(tmp_path, "test", RENAMED), n_background=4, verbose=0)
 
 
 @pytest.mark.parametrize("source", ["archive", "result"])

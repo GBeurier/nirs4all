@@ -30,7 +30,7 @@ from n4m import roles
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.workspace import import_workspace, open_workspace
+from nirs4all import import_workspace, open_workspace
 
 project = Path(tempfile.mkdtemp(prefix="wheat_"))  # take a folder of your project here
 folder = project / "workspace"

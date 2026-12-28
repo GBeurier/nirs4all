@@ -2,7 +2,6 @@
 
 import numpy as np
 import pytest
-from nirs4all_core import native_workspace
 from sklearn.base import clone
 from sklearn.cluster import KMeans
 from sklearn.cross_decomposition import PLSRegression
@@ -11,7 +10,7 @@ from sklearn.linear_model import Ridge, RidgeClassifier
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 from tests._core_reads import predict_stored
 
 
@@ -36,7 +35,7 @@ def test_real_pipeline_passes_training_targets_to_selector(tmp_path, monkeypatch
 
     monkeypatch.setattr(type(transformer), "fit", fit_on_training_rows)
     project = tmp_path / "workspace"
-    native_workspace(project, "create", project_id="supervised-transform")
+    nirs4all.create_workspace(project, project_id="supervised-transform").close()
     with nirs4all.run([selector, RidgeClassifier()], (X, y, {"train": 32}),
                       workspace_path=project, verbose=0, save_charts=False) as result:
         row, = result.predictions.filter_predictions(partition="test", fold_id="final")

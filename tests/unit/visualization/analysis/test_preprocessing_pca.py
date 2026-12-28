@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from nirs4all.visualization import chart
+from nirs4all import chart
 from nirs4all.visualization.analysis import PreprocPCAEvaluator
 
 

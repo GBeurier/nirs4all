@@ -519,4 +519,4 @@ def test_exported_step_before_augmentation_predicts_like_the_run(tmp_path, step)
     np.testing.assert_allclose(replay, np.ravel(final["y_pred"]), rtol=0, atol=1e-9)
 
     linear = nirs4all.run([StandardScaler(), augmentation, KFold(3), {"model": PLSRegression(3)}], path, save_artifacts=False, verbose=0)
-    assert nirs4all.explain(linear, held_out, plots_visible=False, verbose=0).explainer_type == "linear_shap"
+    assert nirs4all.explain(linear, held_out, plots_visible=False, verbose=0).kind == "linear_shap"

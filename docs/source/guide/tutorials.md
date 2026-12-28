@@ -65,9 +65,9 @@ print(c(error(together), error(apart)))
 
 ```matlab
 text = fileread('dataset.json');
-together = nirs4all.run('ridge.recipe.json', 'dataset.json', 'randomState', 17);
+together = nirs4all.run('ridge.recipe.json', 'dataset.json', 'random_state', 17);
 file = fopen('apart.json', 'w'); fwrite(file, strrep(text, '"repetition": "specimen"', '"name": "apart"')); fclose(file);
-apart = nirs4all.run('ridge.recipe.json', 'apart.json', 'randomState', 17);
+apart = nirs4all.run('ridge.recipe.json', 'apart.json', 'random_state', 17);
 best = nirs4all.results(together, 'best'); disp(best.cv.val_score)
 best = nirs4all.results(apart, 'best'); disp(best.cv.val_score)
 ```
@@ -82,7 +82,7 @@ import { readFile } from 'node:fs/promises';
 import { run, results } from 'nirs4all';
 
 const { repetition, ...data } = JSON.parse(await readFile('dataset.json', 'utf8'));
-const error = async (dataset) => (await results(await run('ridge.recipe.json', dataset, { randomState: 17 }), 'best')).cv.val_score;
+const error = async (dataset) => (await results(await run('ridge.recipe.json', dataset, { random_state: 17 }), 'best')).cv.val_score;
 console.log(await error({ ...data, repetition }), await error(data));
 ```
 
