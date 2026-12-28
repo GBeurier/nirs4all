@@ -43,6 +43,12 @@ The dataset operations take their dataset as the receiver. For example, `data.ro
 | `data.set_folds(folds_iterable=pairs)` | `data.set_folds(folds=pairs)` |
 | `data.x(sel, layout, concat, copies)` | `data.x(sel, copies, layout=layout, concat_source=concat)` |
 | `data.metadata(sel, columns, copies)` | `data.metadata(sel, copies, columns=columns)` |
+| `data.x(sel, "2d")`, `data.metadata(sel, ["site"])` | `data.x(sel, layout="2d")`, `data.metadata(sel, columns=["site"])`. The second argument is now the boolean `include_augmented`. |
+| `partition="test"` in calibration or robustness | `selector={"partition": "test"}`. As in `rows`, use `{"sample": ["a", "b"]}` for names or `{"site": "north"}` for metadata. |
+| `seed=7` in `explain`, `generate`, `expand_recipe`, `generate_variants` or `robustness` | `random_state=7`, as in `run` and `retrain`. Keep `_seed_`, `finetune_params.seed` and `tuning.seed` inside recipes. |
+
+`dataset` accepts step inputs in `operands`. Pass a data frame or a mapping of column names to values to `metadata` or `add_metadata`.
+Full retraining uses the folds, repeated scans and aggregation declared by the new data. With `aggregate`, read the scores by sample as after `run`.
 
 ## What left the package
 
@@ -394,7 +400,7 @@ another order.
 | `NativeRoleFilter(roles.YOutlierFilter())`, `as_augmenter(roles.Moisture())` | The class of `roles` alone. `.fit(X_train, y_train).get_mask(X, y)` for a filter, `.augment(X, axis=wavelengths)` for a method of augmentation |
 | `as_augmenter(roles.Temperature(temperature_delta=40.0, seed=42))` as a step on every row, or in `concat_transform` | `FunctionTransformer(roles.Temperature(temperature_delta=40.0, seed=42).augment, kw_args={"axis": wavelengths})` of scikit-learn. Same results. For more training rows only, `sample_augmentation` |
 | `serialize_component`, `deserialize_component` | Keep the recipe in a JSON or YAML file, or in a workspace with `save_recipe`: see {doc}`/reference/storage` |
-| `is_generator_node`, `sample_with_seed`, `batch_iter`, `summarize_configs`, `to_dataframe` of `config.generator` | Removed. `expand_spec(recipe, seed=1)` gives an ordinary list. `pandas.json_normalize(list)` makes a table of it |
+| `is_generator_node`, `sample_with_seed`, `batch_iter`, `summarize_configs`, `to_dataframe` of `config.generator` | Removed. `generate_variants(recipe, random_state=1)` gives an ordinary list. `pandas.json_normalize(list)` makes a table of it |
 | `register_strategy` and `ExpansionStrategy` | Make the choices in Python, and give the list: `{"_or_": [Ridge(alpha) for alpha in my_choices(seed=1)]}` |
 | `apply_all_constraints`, `apply_mutex_constraint`, `apply_requires_constraint`, `apply_exclude_constraint` | In a recipe, `_mutex_`, `_requires_` and `_exclude_`. For a list that you have: `[row for row in rows if not {"snv", "msc"} <= set(row)]` |
 | `diff_configs`, `print_expansion_tree` of `config.generator` | `describe_variants(recipe)` of `nirs4all_core.generator`, or `nirs4all recipe-variants --input pipeline.yaml` |
@@ -531,7 +537,7 @@ nirs4all.robustness_rows(report).to_csv("report.csv", index=False)
 | `prediction.robustness(y_true=y, X=X, predictor_bundle="model.n4a", metadata=...)` | `robustness("model.n4a", {"X": X, "y": y, "metadata": ...})` |
 | `robustness(prediction, y_true=y, predictor=model, X=X)` | `robustness(model, (X, y))` |
 | `RobustnessScenarioSpec(kind="spectral_scale", severity=0.03)` | `{"kind": "spectral_scale", "severity": 0.03}` |
-| `seed=7` | `"seed": 7` in the scenario |
+| `seed=7` | `random_state=7` for all scenarios or `"random_state": 7` in one scenario |
 | the `observed` scenario | `report["reference"]`, always present |
 | a prediction that holds intervals | `calibration={"data": (X_cal, y_cal), "coverages": [0.9]}`, or the calibration inside the `.n4a` file |
 | `report.save_artifacts(...)`, `to_markdown()`, `save_html()`, `save_parquet()` | `robustness_rows(report)`, then the methods of pandas; `json.dump(report, file)` for the full report |
@@ -552,7 +558,7 @@ spectra.
 
 ### Synthetic spectra
 
-`nirs4all.generate` and `nirs4all.synthesis` are removed, without a replacement in 1.11. To keep a generated dataset,
+Version 1.11 removes synthetic spectra and `nirs4all.synthesis`. The new `nirs4all.generate` makes plans from lists of choices. To keep a generated dataset,
 write it to files with 1.10. The code stays in the tag `1.10.0` of the repository.
 
 ### Reports
@@ -882,7 +888,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | Classes predicted by a network | 0, 1, 2 | your labels | Remove your own conversion |
 | `val_x` in the data, without a splitter | ignored | chooses the model | The test rows chose before. They now only measure |
 | `nirs4all.calibrate` on whole-number targets | half width 24.7 | 1.13 | Ranks again. Calibrate again |
-| `explain` with a sampled method, without `seed` | seed 0 | seed 91 | One default seed in every language. Write `seed=0` for the old one |
+| `explain` with a sampled method, without `seed` | seed 0 | seed 91 | One default seed in every language. Write `random_state=0` for the old one |
 | `explain` with `group_ranges` | your ranges first, then one group for each stretch of other columns | the order of the columns, and one group for each other column | Read `result.feature_names`, or `source` in the `groups` of the record |
 | `explain` for classes such as 10, 20, 40 | class number | probability | A class number is not a quantity. Explain again |
 

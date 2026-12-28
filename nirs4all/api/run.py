@@ -32,6 +32,8 @@ class RunOptions(TypedDict, total=False):
     save_artifacts: bool
     save_charts: bool
     plots_visible: bool
+    source_id: str | None
+    test_data: Data
     random_state: int | None
     refit: bool | Mapping[str, Any] | list[Mapping[str, Any]] | None
     tuning: Mapping[str, Any] | None
@@ -79,6 +81,8 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
               ``rmse``, or ``balanced_accuracy`` for classes.
             - ``tuning``: a search of the parameters of named steps, with ``space``, ``metric``, ``n_trials`` and the other
               options of the guide on hyperparameters.
+            - ``source_id``: read only this source.
+            - ``test_data``: a separate test dataset.
             - ``n_jobs``: how many folds train at the same time, and -1 for one per processor. The scores do not depend on it.
             - ``checkpoint``: a file that keeps each finished fold. The same call with the same file goes on after a stop.
             - ``progress``: a function that receives each finished task as a dictionary. An error that it raises stops the run.

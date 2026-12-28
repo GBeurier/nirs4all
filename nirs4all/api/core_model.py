@@ -1,4 +1,4 @@
-"""Predict with the models that Core fitted, explain them, and train them again.
+"""Predict with the models that Core fitted and explain them.
 
 A model of Core is the result of `nirs4all.run`, a row of this result, or its `.n4a` file.
 """
@@ -10,12 +10,12 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from nirs4all_core import FittedModel, NativePipeline, RunResult, StepRows, load_model, retrain_model
+from nirs4all_core import FittedModel, NativePipeline, RunResult, StepRows, load_model
 
 from nirs4all.data.dataset import real_array
 from nirs4all.hosts import PythonHost
 
-from .core_run import in_text, item_of, methods_library, record_of
+from .core_run import methods_library, record_of
 from .results import PredictResult
 
 
@@ -71,22 +71,6 @@ def name_of(model: NativePipeline) -> str:
 
     request = {"model": model._record, "request": {"name": "model_name"}}
     return str(_invoke(model._cli, "results", request)["rows"][0]["model_name"])
-
-
-def retrain(model: NativePipeline | FittedModel, data: Any, options: Mapping[str, Any], *, mode: str, new_model: Any = None) -> RunResult | FittedModel:
-    """Fit the recipe of a model on new data (`full`), or its last model only (`transfer`).
-
-    A full training has folds and scores, and gives a `RunResult`. A transfer is one fit on all the rows, without
-    scores, and gives the model. The option `random_state` is the seed of a full training.
-    """
-    options = dict(options)
-    seed = options.pop("random_state", None)
-    refuse(options)
-    if mode == "full" and new_model is None and isinstance(model, NativePipeline):
-        item = item_of(data)
-        folds = {"folds": item["folds"]} if item.get("folds") else {}
-        return RunResult(model.retrain(in_text(item["dataset"]), random_state=seed, **folds))
-    return retrain_model(model, record_of(data), mode, new_model, random_state=seed, methods_library_path=methods_library(), host=PythonHost())
 
 
 def refuse(options: Mapping[str, Any]) -> None:

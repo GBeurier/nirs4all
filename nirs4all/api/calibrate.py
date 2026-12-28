@@ -26,7 +26,6 @@ def calibrate(
     model: Any,
     data: Any,
     *,
-    selector: Mapping[str, Any] | None = None,
     coverages: float | Sequence[float] = (0.9,),
     unit: str | None = None,
     group_by: str | Sequence[str] = (),
@@ -34,6 +33,7 @@ def calibrate(
     small_sample_policy: str = "error",
     training_ids: Sequence[str] | None = None,
     training_unit_ids: Sequence[str] | None = None,
+    selector: Mapping[str, Any] | None = None,
     archive: str | Path | None = None,
 ) -> dict[str, Any]:
     """Calibrate intervals or class sets on labelled rows that the model never saw.
@@ -48,7 +48,7 @@ def calibrate(
         data: The rows to calibrate with: ``(X, y)``, a mapping with ``X``, ``y``, ``sample_ids``,
             ``groups`` and ``metadata``, or a dataset with ``selector``. An estimator receives the names, the
             groups and the metadata, one mapping for each row, when its ``predict`` or ``predict_proba`` asks for them.
-            A public dataset record accepts ``partition`` and ``samples`` in the selector.
+        selector: Conditions on ``partition``, ``sample`` or metadata, as in ``rows``.
         coverages: One coverage or several, such as ``0.9``.
         unit: Metadata column of a unit larger than the sample, such as ``"plot"``, when the rows of one
             plot are not independent. Each unit gives one score. For a dataset with a declared
@@ -75,7 +75,7 @@ def calibrate(
     }
     with model_source(model, load=archive is None) as source:
         if source is not None:
-            return _calibrated(core.calibrate_pipeline, source, dataset, partition=chosen, host=PythonHost(), archive=archive, **options)
+            return _calibrated(core.calibrate_pipeline, source, dataset, selector=chosen, host=PythonHost(), archive=archive, **options)
     if archive is not None:
         raise ValueError("archive needs a .n4a file as model")
     [rows] = prediction_rows([dataset], [chosen])
@@ -156,13 +156,15 @@ def _intervals(applied: Mapping[str, Any], shape: tuple[int, ...]) -> dict[float
     return {coverage: PredictionInterval(coverage, lower.reshape(shape), upper.reshape(shape)) for coverage, (lower, upper) in limits.items()}
 
 
-def conformal_metrics(prediction: PredictResult, y_true: Any, *, sample_ids: Any = None) -> list[dict[str, Any]]:
+def conformal_metrics(prediction: PredictResult, y_true: Any, *, sample_ids: Any = None, unit_ids: Any = None, groups: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
     """Coverage and width of the intervals of :func:`predict_calibrated` against measured values, with its units and groups.
 
     Args:
         prediction: The result of :func:`predict_calibrated`.
         y_true: The measured values, in the order of the predictions.
         sample_ids: The names of the measured samples. When given, they must match those of the predictions.
+        unit_ids: Units of the measured rows.
+        groups: Grouping columns of the measured rows.
 
     Returns:
         One result for each coverage, and for each target when they were calibrated alone: ``coverage``, ``columns``,
@@ -171,7 +173,11 @@ def conformal_metrics(prediction: PredictResult, y_true: Any, *, sample_ids: Any
     calibration = prediction.metadata.get("calibration")
     if calibration is None or prediction.sample_ids is None:
         raise ValueError("this prediction has no calibration or no sample_ids: use the result of nirs4all.predict_calibrated")
-    columns = prediction.metadata["calibration_columns"]
+    columns = dict(prediction.metadata["calibration_columns"])
+    if unit_ids is not None:
+        columns["unit_ids"] = unit_ids
+    if groups is not None:
+        columns["groups"] = groups
     applied = _apply(calibration, prediction, sample_ids, y_true=y_true, **columns)
     return [{name: value for name, value in result.items() if name != "cells"} for result in applied["results"]]
 

@@ -38,7 +38,6 @@ if TYPE_CHECKING:
         resolve_python_runtime,
         resolve_r_runtime,
         restore_runtimes,
-        robustness_report,
     )
     from ._workspace import (
         get_active_workspace,
@@ -71,6 +70,7 @@ if TYPE_CHECKING:
         load_workspace_robustness_report,
         open_experiment,
         predict_calibrated,
+        robustness_report,
         robustness_rows,
         run_multimodal,
         save_workspace_calibrated_result,
@@ -175,7 +175,6 @@ _MODULES = {
     "resolve_python_runtime": "nirs4all_core",
     "resolve_r_runtime": "nirs4all_core",
     "restore_runtimes": "nirs4all_core",
-    "robustness_report": "nirs4all_core",
     "get_active_workspace": "._workspace",
     "set_active_workspace": "._workspace",
     "chart": ".visualization.core_charts",
@@ -271,28 +270,24 @@ def scoring_targets(prediction: Any, values: Any, validity_mask: Any = None) -> 
 
 def results(object: Any, what: str = "top", **options: Any) -> Any:
     """Read or rank the results of a run, session, experiment or workspace."""
-    from nirs4all_core import Experiment, Predictions, Workspace
+    from nirs4all_core import Experiment, Predictions, RunResult, Workspace, command
 
     from .api.session import Session
 
     if isinstance(object, Session):
         object = object._trained()
+    if what in ("classes", "steps", "notes") and isinstance(object, RunResult):
+        model = {"runs": [run._record for run in object.pipelines], "warnings": object._failures, "failed": object.failed_recipes}
+        return command("results", record={"model": model, "request": {"name": what, **options}})["rows"]
     if isinstance(object, Workspace):
         rows = object.predictions()
     elif isinstance(object, Experiment):
         rows = Predictions(object.view)
     else:
         rows = object.predictions
-    for key in ("group_by", "by", "metrics"):
-        if isinstance(options.get(key), str):
-            options[key] = [options[key]]
     if what in ("top", "query"):
-        options.setdefault("arrays", True)
         return rows._ask(what, **options)
-    answers = rows._answers(what, **options)
-    if what == "classes":
-        return answers[0]["classes"]
-    return answers[0] if what in ("best", "validate", "notes") else answers
+    return rows._answers(what, **options)
 
 
 def model(object: Any, row: Any = None) -> Any:

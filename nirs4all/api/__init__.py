@@ -28,6 +28,7 @@ from .retrain import retrain
 from .robustness import (
     load_workspace_robustness_report,
     robustness,
+    robustness_report,
     robustness_rows,
     save_workspace_robustness_report,
 )
@@ -61,6 +62,7 @@ __all__ = [
     "predict_calibrated",
     "retrain",
     "robustness",
+    "robustness_report",
     "robustness_rows",
     "run",
     "run_multimodal",

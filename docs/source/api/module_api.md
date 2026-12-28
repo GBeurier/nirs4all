@@ -5,7 +5,7 @@ import nirs4all
 
 result = nirs4all.run(pipeline, dataset)                # train
 prediction = nirs4all.predict(result, X_new)            # predict
-explanation = nirs4all.explain(result, X_new, verbose=0)    # explain
+explanation = nirs4all.explain(result, X_new, random_state=7, verbose=0)    # explain
 newer = nirs4all.retrain(result, (X_train, y_train))    # train the same recipe on new data
 ```
 

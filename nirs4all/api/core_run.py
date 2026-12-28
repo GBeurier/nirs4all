@@ -7,6 +7,7 @@ the rest: folds, variants, fits, selection, refit, scores and results. What Core
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import warnings
@@ -76,7 +77,9 @@ def run_on_core(
     options = dict(options or {})
     tuning, results_path = options.pop("tuning", None), options.pop("results_path", None)
     beside = {"prediction_names": prediction_names, "name": name, "random_state": random_state, "refit": refit, "selection": options.pop("selection", None)}
+    test = options.pop("test_data", None)
     computing = {key: options.pop(key, None) for key in ("n_jobs", "checkpoint", "progress")}
+    computing["source_id"] = options.pop("source_id", None) or ""
     if asked := [option for option, value in options.items() if value is not None]:
         files = " Call `nirs4all.core.logging.configure_logging(log_file=\"run.log\")` before the runs." if asked[0].startswith("log_") else ""
         raise UnsupportedRecipe(f"Core does not take the option `{asked[0]}` of `run`.{files}")
@@ -93,7 +96,8 @@ def run_on_core(
         pipelines = [_with_steps(pipeline, searched_steps) for pipeline in pipelines]
     if any(isinstance(data, MultimodalDataset) for data in datasets):
         pipelines = [_with_steps(pipeline, lambda steps: _named_columns(steps, datasets)) for pipeline in pipelines]
-    records = [{**item, "charts": charts} for data in datasets for item in items_of(data)]
+    extra = {"test_data": record_of(test)} if test is not None else {}
+    records = [{**item, **extra, "charts": charts} for data in datasets for item in items_of(data)]
     if search is not None:
         records = [{**record, **search.rows_beside(record)} for record in records]
     try:
@@ -221,7 +225,7 @@ def items_of(data: Any) -> list[dict[str, Any]]:
     """Write the datasets that a user gives in one place for a run: a configuration can name several."""
     if not isinstance(data, DatasetConfigs):
         return [item_of(data)]
-    return [_item(data.rows_at(place), "_preloaded_dataset" in config) for place, (config, _) in enumerate(data.configs)]
+    return [_item(data.rows_at(place), config.get("_preloaded_dataset")) for place, (config, _) in enumerate(data.configs)]
 
 
 def item_of(data: Any) -> dict[str, Any]:
@@ -231,12 +235,16 @@ def item_of(data: Any) -> dict[str, Any]:
     if not isinstance(data, (DatasetConfigs, SpectroDataset, str, Path, Mapping, tuple, list, np.ndarray, CatalogDataset)):
         raise UnsupportedRecipe(f"Core does not read a `{type(data).__name__}` as a dataset.")
     rows = rows_of(data)
-    preloaded = isinstance(data, DatasetConfigs) and "_preloaded_dataset" in data.configs[0][0]
-    return _item(rows, preloaded or isinstance(data, SpectroDataset))
+    given = data.configs[0][0].get("_preloaded_dataset") if isinstance(data, DatasetConfigs) else data
+    return _item(rows, given if isinstance(given, SpectroDataset) else None)
 
 
-def _item(rows: Rows, targets_read: bool) -> dict[str, Any]:
-    item: dict[str, Any] = dataset_item(*rows, targets_read=targets_read)
+def _item(rows: Rows, given: SpectroDataset | None) -> dict[str, Any]:
+    item: dict[str, Any] = dataset_item(*rows, targets_read=given is not None)
+    if given is not None and given.operands:
+        from nirs4all_core._native import dataset_operands
+
+        item["operands"] = json.loads(dataset_operands(json.dumps(item.get("operands")), json.dumps(given.operands)))
     return item
 
 

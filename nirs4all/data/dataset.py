@@ -79,6 +79,7 @@ class SpectroDataset:
         self._raw: np.ndarray | None = None
         self._y: np.ndarray | None = None
         self._metadata = pd.DataFrame()
+        self.operands: Mapping[str, Any] | None = None
 
     @cached_property
     def _summary(self) -> dict[str, Any]:
@@ -215,6 +216,8 @@ class SpectroDataset:
             concat_source: Join the sources side by side. False gives a list when there are several.
             include_augmented: Add the copies of the selected rows.
         """
+        if not isinstance(include_augmented, (bool, np.bool_)):
+            raise TypeError('include_augmented must be boolean. Write x(selector, layout="2d").')
         return self._spectra(self._indices("x", selector, include_augmented), layout, concat_source)
 
     def x_rows(self, sample_ids: Sequence[Any], layout: Literal["2d"] = "2d", concat_source: bool = True) -> np.ndarray | list[np.ndarray]:
@@ -366,16 +369,18 @@ class SpectroDataset:
     # Metadata
 
     def add_metadata(self, metadata: Any, headers: Sequence[str] | None = None) -> None:
-        """Add metadata rows after the others, as a DataFrame, or as an array with the names of its columns in `headers`. None adds nothing."""
+        """Add metadata rows after the others, as named columns, a DataFrame or an array with the names of its columns in `headers`. None adds nothing."""
         if metadata is None:
             return
+        if isinstance(metadata, Mapping):
+            metadata = pd.DataFrame(metadata)
         if isinstance(metadata, pd.DataFrame):
             table = metadata.reset_index(drop=True).rename(columns=str)
         elif isinstance(metadata, np.ndarray):
             metadata = metadata.reshape(-1, 1) if metadata.ndim == 1 else metadata
             table = pd.DataFrame(metadata, columns=[f"meta_{column}" for column in range(metadata.shape[1])] if headers is None else list(map(str, headers)))
         else:
-            raise ValueError(f"Unsupported data type: {type(metadata)}. Give a pandas DataFrame or a NumPy array")
+            raise ValueError(f"Unsupported data type: {type(metadata)}. Give named columns, a pandas DataFrame or a NumPy array")
         if table.columns.has_duplicates:
             raise ValueError(f"The metadata has two columns {table.columns[table.columns.duplicated()][0]!r}")
         if len(table):
@@ -400,6 +405,8 @@ class SpectroDataset:
 
     def metadata(self, selector: Selector | None = None, include_augmented: bool = True, *, columns: Sequence[str] | None = None) -> pd.DataFrame:
         """The metadata of the selected rows, then those of their copies, as a pandas DataFrame."""
+        if not isinstance(include_augmented, (bool, np.bool_)):
+            raise TypeError('include_augmented must be boolean. Write metadata(selector, columns=["site"]).')
         if missing := [name for name in columns or () if name not in self._metadata]:
             raise ValueError(f"Columns not found: {missing}")
         table = self._metadata if columns is None else self._metadata[list(dict.fromkeys(columns))]
@@ -626,10 +633,10 @@ def _column(cells: pd.Series, values: list[Any]) -> pd.Series:
 def dataset(
     X: Any, y: Any = None, *, sample_ids: Any = None, metadata: Any = None, groups: Any = None,
     repetition: str | None = None, partition: Any = None, wavelengths: Any = None, unit: str = "nm",
-    task_type: str | None = None, folds: Any = None, aggregate: Any = None, target: str | None = None,
+    task_type: str | None = None, folds: Any = None, aggregate: Any = None, operands: Mapping[str, Any] | None = None, target: str | None = None,
     name: str | None = None, independent_unit_ids: str | None = None, feature_names: Any = None, target_names: Any = None,
 ) -> SpectroDataset:
-    """Read files or build a dataset from arrays. Give one partition name or one per row."""
+    """Read files or build a dataset from arrays. Give one partition name or one per row. Supply metadata as named columns or a table, and transfer inputs in `operands`."""
     from .inputs import read_dataset
 
     rows = {
@@ -649,7 +656,11 @@ def dataset(
         rows["sources"] = [{"headers": np.asarray(headers).tolist(), "unit": unit if wavelengths is not None else None}]
     X = nio.as_matrix(X)
     if isinstance(X, np.ndarray) or isinstance(X, list) and X and isinstance(X[0], np.ndarray):
-        return view(*nio.load_rows(name=name or "dataset", matrices=matrices_of(X), rows=rows))
-    if not rows and target is None and name is None:
-        return read_dataset(X)
-    return view(*nio.load_rows(X, name=name, target=target, rows=rows))
+        data = view(*nio.load_rows(name=name or "dataset", matrices=matrices_of(X), rows=rows))
+    elif not rows and target is None and name is None:
+        data = read_dataset(X)
+    else:
+        data = view(*nio.load_rows(X, name=name, target=target, rows=rows))
+    if operands is not None:
+        data.operands = operands
+    return data

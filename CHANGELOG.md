@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
-- `nirs4all.retrain` with `mode="full"` uses the folds that the new dataset declares.
+- Full retraining keeps folds, repetitions and scores by sample. Use `random_state` for draws. Datasets accept operands and named metadata columns. Pass `layout` and `columns` by keyword in `x` and `metadata`.
 - A search runs each recipe on each dataset. Prediction refuses a row from another run and a request that would silently skip a dataset.
 - Import charts, workspace functions and dataset construction from `nirs4all`. See the migration table for the renamed arguments and dataset methods.
 

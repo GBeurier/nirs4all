@@ -63,15 +63,17 @@ def _given_arrays(data: Any) -> dict[str, Any] | None:
 def rows_of_a_run(data: Any, selector: Mapping[str, Any] | None = None) -> tuple[Any, dict[str, Any] | None, str | None]:
     """What Core reads beside a run: the whole dataset, its rows to use, and the column of its repeated scans.
 
-    Core chooses the rows of a partition. It does not know the tags and the ids of a `SpectroDataset`, so their rows go by name.
+    Tags and local sample ids belong to the view. Send those selections by their record names.
     """
     chosen = dict(selector or {}) or None
     if isinstance(data, Mapping) and "schema" in data:  # A public dataset record holds the names that its author gave.
         return data, chosen, None
     dataset = read_dataset(_given_arrays(data) or data)
-    if chosen and chosen.keys() != {"partition"}:
-        rows = dataset._view.ask("measured_rows", {"selector": dataset._selector(chosen)})
-        chosen = {"samples": rows["sample_ids"]}
+    if chosen:
+        chosen = dataset._selector(chosen)
+        if "sample" in chosen or chosen.keys() & dataset.tags:
+            rows = dataset._view.ask("measured_rows", {"selector": chosen})
+            chosen = {"sample": rows["sample_ids"]}
     return record_of(dataset), chosen, dataset.repetition
 
 

@@ -54,7 +54,7 @@ wavelengths hold nearly the same information, so with more than 20 columns it hi
 | `baseline` | `"background"` | What replaces hidden columns: the background rows, their `"mean"`, or a line between the visible neighbours (`"interpolate"`) |
 | `n_permutations`, `n_coalitions` | 10, automatic | The budget of `permutation` (`n_permutations`), `kernel` and `lime` (`n_coalitions`). A larger one is slower and more precise |
 | `lime_kernel_width`, `lime_ridge` | automatic, 1 | For `lime`: the width of the kernel that weighs the draws, and the penalty on the coefficients |
-| `seed` | 91 | The seed of the draws. The same call gives the same values |
+| `random_state` | 91 | The seed of the draws. The same call gives the same values |
 | `output` | the first | A target or a class, by its name or its number |
 | `feature_names` | those of the data | Names of the columns |
 
