@@ -26,7 +26,8 @@
 #' @param feature_names Names in place of wavelengths. For several sources, give a list of vectors.
 #' @param target_names Names of the columns of the target.
 #' @param wavelengths The position of each column, or one vector for each source.
-#' @param unit The unit of `wavelengths`: `"nm"` or `"cm-1"`.
+#' @param unit The unit of `wavelengths` or of the names of the columns: `"nm"` or `"cm-1"`. By default the unit that the
+#'   names write, or `"nm"`.
 #' @param task_type `"regression"` or `"classification"`, for a target whose type does not say it.
 #' @param folds Your folds: a list of `list(fold_id =, train_sample_ids =, validation_sample_ids =)`.
 #' @param aggregate The name of a metadata column, or `list(column =, method =, exclude_outliers =)`: also score the joined
@@ -46,7 +47,7 @@
 #' }
 #' @export
 nirs4all_dataset <- function(X, y = NULL, sample_ids = NULL, metadata = NULL, groups = NULL, repetition = NULL,
-                             partition = NULL, wavelengths = NULL, unit = "nm", task_type = NULL, folds = NULL,
+                             partition = NULL, wavelengths = NULL, unit = NULL, task_type = NULL, folds = NULL,
                              aggregate = NULL, operands = NULL, target = NULL, name = NULL, independent_unit_ids = NULL,
                              feature_names = NULL, target_names = NULL) {
   if (nargs() == 1L && is.list(X) && !is.data.frame(X) && "X" %in% names(X)) return(.nirs4all_as_dataset(X))
@@ -55,7 +56,7 @@ nirs4all_dataset <- function(X, y = NULL, sample_ids = NULL, metadata = NULL, gr
   record <- if (!held) .nirs4all_record_text(X)
   if (held || !is.null(record)) {
     if (!is.null(y) || !is.null(sample_ids) || !is.null(metadata) || !is.null(groups) || !is.null(partition) || !is.null(independent_unit_ids) ||
-        !is.null(target) || !is.null(feature_names) || !is.null(wavelengths) || !is.null(target_names))
+        !is.null(target) || !is.null(feature_names) || !is.null(wavelengths) || !is.null(unit) || !is.null(target_names))
       stop("this dataset already holds its target, its names, its partitions and its metadata", call. = FALSE)
     if (!is.null(attr(X, "view"))) {
       fields <- Filter(Negate(is.null), list(name = name, task_type = task_type, repetition = repetition, aggregate = aggregate))
@@ -100,7 +101,7 @@ nirs4all_dataset <- function(X, y = NULL, sample_ids = NULL, metadata = NULL, gr
   quoted <- function(value) .nirs4all_maybe(value, .nirs4all_quote)
   rows <- .nirs4all_object(
     name = quoted(if (is.null(name) && !is.null(sources)) "dataset" else name), sources = sources$described,
-    wavelengths = .nirs4all_maybe(.nirs4all_numbers(wavelengths, "wavelengths"), .nirs4all_values), unit = if (!is.null(wavelengths)) quoted(unit),
+    wavelengths = .nirs4all_maybe(.nirs4all_numbers(wavelengths, "wavelengths"), .nirs4all_values), unit = quoted(unit),
     feature_names = .nirs4all_maybe(feature_names, .nirs4all_values),
     sample_ids = .nirs4all_maybe(ids, function(x) .nirs4all_quote(as.list(x))), targets = known$targets,
     counted_targets = if (is.null(target_names)) known$counted, target_names = if (is.null(target_names)) known$names else .nirs4all_values(as.character(target_names)), task_type = quoted(task_type),
@@ -258,10 +259,8 @@ print.nirs4all_dataset <- function(x, ...) {
     more <- .nirs4all_sources(X)
     options$sources <- .nirs4all_decode(more$described)
     if (!is.null(feature_names)) options$feature_names <- as.list(feature_names)
-    if (!is.null(wavelengths)) {
-      options$wavelengths <- as.list(.nirs4all_numbers(wavelengths, "wavelengths"))
-      options$unit <- unit
-    }
+    if (!is.null(wavelengths)) options$wavelengths <- as.list(.nirs4all_numbers(wavelengths, "wavelengths"))
+    if (!is.null(unit)) options$unit <- unit
     options$shapes <- lapply(more$matrices, dim)
   }
   made <- .nirs4all_call(change, record = list(view = attr(data, "view"), options = options))
@@ -412,7 +411,7 @@ nirs4all_add_targets <- function(data, values) {
 
 #' @rdname nirs4all_rows
 #' @export
-nirs4all_add_samples <- function(data, X, indexes = list(), wavelengths = NULL, unit = "nm", feature_names = NULL) {
+nirs4all_add_samples <- function(data, X, indexes = list(), wavelengths = NULL, unit = NULL, feature_names = NULL) {
   if (!is.null(indexes$sample)) indexes$sample <- as.list(.nirs4all_id_cells(indexes$sample))
   .nirs4all_edit(data, "add_samples", indexes, X, wavelengths, unit, feature_names)
 }

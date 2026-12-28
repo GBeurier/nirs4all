@@ -71,7 +71,7 @@ nirs4all_add_samples(
   X,
   indexes = list(),
   wavelengths = NULL,
-  unit = "nm",
+  unit = NULL,
   feature_names = NULL
 )
 

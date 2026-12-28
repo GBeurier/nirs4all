@@ -13,7 +13,7 @@ nirs4all_dataset(
   repetition = NULL,
   partition = NULL,
   wavelengths = NULL,
-  unit = "nm",
+  unit = NULL,
   task_type = NULL,
   folds = NULL,
   aggregate = NULL,
@@ -51,7 +51,8 @@ each partition. The rows of \code{"val"} choose the variant, in the place of fol
 
 \item{wavelengths}{The position of each column, or one vector for each source.}
 
-\item{unit}{The unit of \code{wavelengths}: \code{"nm"} or \code{"cm-1"}.}
+\item{unit}{The unit of \code{wavelengths} or of the names of the columns: \code{"nm"} or \code{"cm-1"}. By default the unit that the
+names write, or \code{"nm"}.}
 
 \item{task_type}{\code{"regression"} or \code{"classification"}, for a target whose type does not say it.}
 
