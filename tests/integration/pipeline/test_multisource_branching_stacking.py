@@ -277,10 +277,7 @@ class TestMultisourceMetaModel:
 
     def test_metamodel_with_branches_multisource(self, test_data_manager):
         """Test MetaModel with branches on multi-source data."""
-        try:
-            from nirs4all.operators.models import MetaModel
-        except ImportError:
-            pytest.skip("MetaModel not available")
+        from nirs4all.operators.models import MetaModel
 
         dataset_folder = str(test_data_manager.get_temp_directory() / "multi")
 
