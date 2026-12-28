@@ -633,6 +633,106 @@ impl Scenario<'_> {
         Ok([fit, Value::Null, Value::Null])
     }
 
+    /// The public commands have the names in the table. Rust keeps the matrix beside the view.
+    fn dataset_calls(&self) -> Result<Observed> {
+        use nirs4all::io::core::dataset_view::DatasetView;
+
+        let recipe = &self.plan["recipe"];
+        let data = &recipe["dataset"];
+        let mut x = data["X"].as_array().unwrap().clone();
+        let rows = json!({"sample_ids":data["sample_ids"], "wavelengths":data["wavelengths"], "targets":[data["y"]]});
+        let mut view =
+            read_dataset(json!({"rows":rows, "matrices":[x], "editable":true}))?.0["view"].take();
+        let mut answers = json!({});
+        let mut rmse = Value::Null;
+        for step in recipe["steps"].as_array().unwrap() {
+            let name = step["call"].as_str().unwrap();
+            let mut args = step["args"].clone();
+            let mut flags = json!({});
+            let mut value = if step["first"] == "data" {
+                let options = args.as_object_mut().unwrap();
+                if let Some(more) = options.remove("X") {
+                    if let Some(indexes) = options.remove("indexes") {
+                        options.extend(indexes.as_object().unwrap().clone());
+                    }
+                    let more = more.as_array().unwrap();
+                    options.insert(
+                        "shapes".into(),
+                        json!([[more.len(), more[0].as_array().unwrap().len()]]),
+                    );
+                    x.extend_from_slice(more);
+                } else if let Some(settings) = options.remove("settings") {
+                    args = settings;
+                } else if let Some(columns) = options.remove("metadata") {
+                    args = json!({"columns":columns});
+                } else if options.contains_key("name") && options.contains_key("sample_ids") {
+                    args["sample"] = args["sample_ids"].take();
+                } else if options.len() == 1 && options.contains_key("values") {
+                    args = json!({"columns":[args["values"]]});
+                }
+                let request = json!({"view":view, "options":args, "matrices":[x]});
+                let mut answer = command(name, &request, &flags)?;
+                if step["result"] == "Dataset" {
+                    view = answer["view"].take();
+                    continue;
+                }
+                answer.get_mut("answer").map(Value::take).unwrap_or(answer)
+            } else {
+                let dataset = || -> Result<Value> {
+                    let table: DatasetView = serde_json::from_str(view.as_str().unwrap())?;
+                    Ok(read_dataset(json!({"rows":table.declared(), "matrices":[x]}))?.0)
+                };
+                match step["first"].as_str().unwrap() {
+                    "datasets" => {
+                        args["datasets"] = json!([dataset()?["dataset"]]);
+                        flags["methods-library"] = json!(self.library);
+                    }
+                    "prediction" => {
+                        let mut request = dataset()?;
+                        request["pipeline"] = recipe["pipeline"].clone();
+                        let model = run(&request, "", self.library, RUN)?;
+                        let best = nirs4all::results(&model["results"], &json!({"name":"best"}))?;
+                        rmse = best[0]["cv"]["rank_score"].clone();
+                        let rows = &args["prediction"];
+                        let query = read_dataset(json!({"rows":{"wavelengths":rows["wavelengths"]}, "matrices":[rows["X"]]}))?.0;
+                        let query = json!({"model":model, "dataset":query["dataset"]});
+                        args["prediction"] = predict(&query, self.library, RUN)?;
+                    }
+                    "choices" => args["strategy"] = json!("cartesian"),
+                    _ => {}
+                }
+                let mut answer = command(name, &args, &flags)?;
+                match step["result"].as_str().unwrap() {
+                    "Datasets" => {
+                        answer["datasets"][0]["dataset"]["sources"][0]["array"]["values"].take()
+                    }
+                    "Variants" => answer["variants"]
+                        .as_array_mut()
+                        .unwrap()
+                        .iter_mut()
+                        .map(|plan| {
+                            let mut choices = plan["choices"].take();
+                            for choice in choices.as_object_mut().unwrap().values_mut() {
+                                *choice = choice["value"].take();
+                            }
+                            choices
+                        })
+                        .collect(),
+                    "Record" => answer["scoring"].take(),
+                    _ => answer,
+                }
+            };
+            if let Some(fields) = step["fields"].as_array() {
+                value
+                    .as_object_mut()
+                    .unwrap()
+                    .retain(|key, _| fields.contains(&json!(key)));
+            }
+            answers[step["answer"].as_str().unwrap()] = value;
+        }
+        Ok([answers, rmse, Value::Null])
+    }
+
     fn observe(&self) -> Result<Observed> {
         match self.plan["route"].as_str().unwrap_or_default() {
             "workspace-record" => {
@@ -692,6 +792,7 @@ impl Scenario<'_> {
             "conformal-rows" => self.conformal_rows(),
             "portable" => self.portable(),
             "archive" => self.saved_file(),
+            "dataset-calls" => self.dataset_calls(),
             "dataset-records" => {
                 use nirs4all::io::core::{
                     dataset_item::{dataset_item, declared_rows},

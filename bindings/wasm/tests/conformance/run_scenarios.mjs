@@ -128,6 +128,27 @@ async function userRun(plan, recipe, work) {
   return { fit, replay: block(await n4a.predict(file, x, { sample_ids })) };
 }
 
+async function datasetCalls({ dataset: { X, y, ...options }, steps, pipeline }) {
+  let data = await n4a.dataset(X, y, options), replay;
+  const fit = {};
+  for (const { call: name, first, args, result, fields, answer } of steps) {
+    if (first === 'prediction') {
+      const run = await n4a.run(pipeline, data, { save_artifacts: false, save_charts: false });
+      replay = (await n4a.results(run, 'best')).cv.rank_score;
+      args.prediction = await n4a.predict(run, args.prediction);
+    }
+    const inputs = Object.values(args);
+    if (first === 'data') inputs.unshift(data);
+    if (first === 'datasets') inputs.unshift([data]);
+    let value = await n4a[name](...inputs);
+    if (!answer) { data = value; continue; }
+    if (result === 'Datasets') value = JSON.parse(value[0]).dataset.sources[0].array.values;
+    if (result === 'Variants') value = value.map(({ choices }) => Object.fromEntries(Object.entries(choices).map(([key, choice]) => [key, choice.value])));
+    fit[answer] = fields ? Object.fromEntries(fields.map(key => [key, value[key]])) : value;
+  }
+  return { fit, replay };
+}
+
 async function observe(plan, recipe, work) {
   const asks = (name) => plan.operations.includes(name), { route } = plan;
   if (route === 'archive') return savedFile(plan, work);
@@ -142,6 +163,7 @@ async function observe(plan, recipe, work) {
     return { fit: await portable(given, exact(read(plan.data))) };
   }
   if (route === 'columns') return { fit: owner(await n4a.pipeline_columns(recipe.pipeline, JSON.parse(encode(recipe.columns)))) };
+  if (route === 'dataset-calls') return datasetCalls(plan.recipe);
   if (route === 'dataset-records') {
     const fit = {}, replay = {}, { x, y, cases, append, train, pipeline, tuning } = plan.recipe;
     for (const [name, entry] of Object.entries(cases)) {

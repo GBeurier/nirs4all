@@ -2,6 +2,7 @@
 
 ## [0.11.0] - Unreleased
 
+- Octave keeps missing cells when adding or updating text metadata.
 - Saved models with learned class boundaries accept measurements written as numbers in text.
 - Workspace operations check the opened revision. Results keep same-named models from different runs. A pipeline diagram of several recipes shows the winner on the requested dataset.
 - Model loading reads the file contents or a saved experiment folder. A list uses the run selected by its scores. Prediction and transformation refuse a second set of sample names.
