@@ -166,6 +166,43 @@ stored <- function(folder) {
   to_json(list(catalog = catalog, results = ask("query", run_id = catalog$runs[[1L]]$run_id), recipe = ask("read_recipe", recipe_id = "shared")))
 }
 
+dataset_calls <- function(recipe) {
+  matrix_rows <- function(rows) do.call(rbind, lapply(rows, unlist))
+  dataset <- function(args) {
+    args$X <- matrix_rows(args$X)
+    args$y <- unlist(args$y)
+    args$wavelengths <- unlist(args$wavelengths)
+    do.call(nirs4all_dataset, args)
+  }
+  data <- dataset(recipe$dataset)
+  answers <- list()
+  for (step in recipe$steps) {
+    args <- step$args
+    if (!is.null(args$X)) args$X <- matrix_rows(args$X)
+    if (!is.null(args$values)) args$values <- unlist(lapply(args$values, function(v) if (is.null(v)) NA else v))
+    if (step$first == "data") args$data <- data
+    if (step$first == "datasets") args$datasets <- list(data)
+    if (step$first == "prediction") {
+      run <- quietly(as.character(to_json(recipe$pipeline)), data)
+      args$prediction <- nirs4all_predict(run, dataset(args$prediction))
+    }
+    value <- do.call(get(paste0("nirs4all_", step$call)), args)
+    if (is.null(step$answer)) {
+      data <- value
+      next
+    }
+    if (is.data.frame(value)) {
+      value <- as.list(value)
+      if (!is.null(value$position)) value$position <- value$position - 1L
+    }
+    if (step$result == "Datasets") value <- value[[1L]]$dataset$sources[[1L]]$array$values
+    if (step$result == "Variants") value <- lapply(value, function(plan) lapply(plan$choices, `[[`, "value"))
+    if (!is.null(step$fields)) value <- value[unlist(step$fields)]
+    answers[step$answer] <- list(value)
+  }
+  list(fit = to_json(answers, na = "null"), replay = to_json(nirs4all_results(run, "best")$cv$rank_score))
+}
+
 observe <- function(plan, work) {
   if (identical(plan$route, "archive")) return(saved_file(plan, work))
   if (plan$route %in% c("host", "fold-cv")) return(user_run(plan, work))
@@ -175,6 +212,7 @@ observe <- function(plan, work) {
     key <- nirs4all_save_workspace_calibrated_result(folder, saved, metadata = plan$recipe$metadata)
     return(list(fit = owner(nirs4all_load_workspace_calibrated_result(folder, key)), replay = raw("null")))
   }
+  if (identical(plan$route, "dataset-calls")) return(dataset_calls(plan$recipe))
   if (identical(plan$route, "dataset-records")) {
     recipe <- plan$recipe
     matrix_of <- function(rows) do.call(rbind, lapply(rows, unlist))
