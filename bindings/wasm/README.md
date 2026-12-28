@@ -151,9 +151,11 @@ A fit receives group codes in `info.groups` and the spectral axis as `info.axis`
 positions, or `null`). Declare a third argument on a prediction or transformation for the current
 `sample_ids`, `metadata` and group names. Use `Number` for numeric columns stored as text.
 
-In Node.js, `operator('ml-random-forest#RandomForestRegression', { nEstimators: 50 })` names a library
+In Node.js and in a page, `operator('ml-random-forest#RandomForestRegression', { nEstimators: 50 })` names a library
 class directly. The `ml` package also exports `RandomForestClassifier`, `DecisionTreeRegression`,
-`DecisionTreeClassifier`, `KNN` and `PCA`. Use the export name, as in `operator('ml#KNN', { k: 3 })`.
+`DecisionTreeClassifier`, `KNN` and `PCA`. The k-NN classifier stores the training rows. Give consent in the
+step with `{ model: operator('ml-knn', { k: 3 }), allow_training_rows_in_artifact: true }`.
+Declare `retains_training_rows: true` on a controller that keeps those rows too.
 
 The model file keeps what `fit` returned: numbers, text, lists and objects. `ControllerFunctions` in the types
 describes classes with their probabilities, several targets, weights of the rows, seeds and transformations. The
@@ -249,8 +251,21 @@ const { y_pred: predicted } = await predict(bytes, X.slice(0, 2));
 use_wasm(false);
 ```
 
-A page has no folders and starts no program. These need Node.js, and the message says so: workspaces, paths of
-files, `run_multimodal`, and your own models named in a recipe. `chart(name, { result, format: 'svg' })` gives the
+A page loads the modules of the recipe before the first fit. Install the ml.js packages you name
+and make them available through your bundler or import map. A relative path such as
+`./my-ridge.mjs#myRidge` starts at the page URL. Only run recipes and models you trust.
+
+You can also give the page a controller or a class by name with
+`use_wasm({ operators: { MyModel } })` and use `operator('MyModel', params)` in a recipe.
+Each fit constructs `new MyModel(params)` and calls `fit(x, y, params, info)`. Write the fitted
+values in the public fields of the instance. Its `predict(x, info)` or `transform(x, info)`
+receives the same form of rows as a controller. These methods must be synchronous on a page.
+
+Give the same operators to the page that predicts with `await load_model(bytes)`.
+The fitted state holds finite numbers, text, lists and plain objects: a page refuses a `Map` or a typed array, which
+JSON would change. A Node.js controller can save them with the serializer of Node.js, which only Node.js reads.
+
+Workspaces, paths of data files and `run_multimodal` need Node.js. `chart(name, { result, format: 'svg' })` gives the
 text of a picture. A page refuses custom renderers. Pass the description from `await chart(name, { result })` to a function in the page.
 [Pipelines in a web page](https://github.com/GBeurier/nirs4all-core/blob/main/docs/browser-native-pipeline.md)
 has more.

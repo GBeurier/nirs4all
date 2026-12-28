@@ -1,13 +1,13 @@
 // Models of JavaScript in a recipe of any language. A recipe names `javascript:<module>#<export>`, as
 // `./model.mjs#ridge`, whose value is a controller. Core starts `serve` in Node.js for it. The frames are
-// those of docs/host_programs.md. A web page cannot start a program.
+// those of docs/host_programs.md. A page calls the same controllers directly.
 import { check_options } from './dataset.js';
 
 const isFunction = (value) => typeof value === 'function';
 
 /** The functions of an operator. A plain object with the same names is one too.
  *
- * `fit(x, y, params, info)` gives the fitted state, which `v8.serialize` can write. `predict(state, x)`,
+ * `fit(x, y, params, info)` gives the fitted state, which a page saves as JSON. `predict(state, x)`,
  * `predict_proba(state, x)` and `transform(state, x)` give one number or one row for each row of `x`. `x` and
  * `y` are `{ rows, cols, values }`, row after row. `info` has the seed, weights, classes, task, groups, metadata, sample ids and axis.
  * `split(x, y, params, info)` gives folds of train and validation indices from zero. `keep(state, x, y, info)`
@@ -24,7 +24,7 @@ const isFunction = (value) => typeof value === 'function';
 export function controller(functions) {
   const calls = ['fit', 'predict', 'predict_proba', 'transform', 'keep', 'split'];
   const made = { task: 'regression', multi_output: false, weights: false,
-    ...check_options(functions, [...calls, 'metadata_only', 'task', 'multi_output', 'weights', 'params', 'columns']) };
+    ...check_options(functions, [...calls, 'metadata_only', 'retains_training_rows', 'task', 'multi_output', 'weights', 'params', 'columns']) };
   for (const name of calls)
     if (made[name] !== undefined && !isFunction(made[name])) throw new TypeError(`${name} must be a function`);
   if (made.metadata_only && (!made.keep || made.fit)) throw new TypeError('metadata_only needs keep without fit');
@@ -48,7 +48,8 @@ function described(made, code, params) {
   const labels = [made.transform, made.predict, made.predict_proba].some((f) => f?.length > 2);
   return {
     roles, library: null, code,
-    capabilities: [...labels ? ['labelled_rows'] : [], ...made.fit ? [] : ['stateless'], ...made.params ? [] : ['open_params']],
+    capabilities: [...labels ? ['labelled_rows'] : [], ...made.fit ? [] : ['stateless'], ...made.params ? [] : ['open_params'],
+      ...made.retains_training_rows ? ['retains_training_rows'] : []],
     params: Object.entries(made.params ?? {}).map(([name, value]) => ({ name, type: 'any', default: value })),
     inputs: made.metadata_only ? { x: 'none', y: 'none', metadata: 'required' }
       : { groups: 'optional', y: isModel ? 'required' : 'optional', sample_weight: made.weights ? 'optional' : 'none' },
@@ -80,6 +81,7 @@ async function mlController(key, found) {
   const estimator = (params) => create_ml_js_estimator({ ml, estimator_name, params });
   const fit = (x, y, params) => estimator(params).fit(arrays(x), Array.from(y.values)).toJSON();
   return controller({
+    retains_training_rows: key === 'KNN',
     params: key === 'KNN' ? parameters('k', 'distance')
       : key.startsWith('DecisionTree') ? parameters('gainFunction', 'splitFunction', 'minNumSamples', 'maxDepth', 'gainThreshold')
       : parameters('maxFeatures', 'replacement', 'seed', 'nEstimators', 'treeOptions', 'useSampleBagging', 'noOOB', 'maxSamples',
@@ -90,6 +92,132 @@ async function mlController(key, found) {
     predict_proba: key === 'RandomForestClassifier'
       ? (state, x, { classes }) => estimator().load(state).predict_proba(arrays(x), classes) : undefined,
   });
+}
+
+// Literal imports also let a bundler find the libraries of a page.
+const libraries = new Map([
+  ['ml', () => import('ml')],
+  ['ml-cart', () => import('ml-cart')],
+  ['ml-random-forest', () => import('ml-random-forest')],
+  ['ml-knn', () => import('ml-knn')],
+  ['ml-pca', () => import('ml-pca')],
+]);
+
+async function exported(operator, resolve) {
+  const [name, member = 'default'] = operator.split('#');
+  const found = (await (libraries.get(name)?.() ?? resolve(name)))[member];
+  if (found === undefined) throw new Error(`${name} exports no ${member}`);
+  return found;
+}
+
+// A page needs the result immediately. Node also accepts a promise.
+const after = (value, use) => isFunction(value?.then) ? value.then(use) : use(value);
+
+async function controllerOf(operator, found) {
+  if (!isFunction(found)) return controller(found);
+  const [name, member] = operator.split('#');
+  if (libraries.has(name)) return mlController(name === 'ml-knn' ? 'KNN' : member, found);
+  if (found.prototype?.fit) {
+    // Each fit has its own instance. A saved instance keeps its fields, and gets its methods here.
+    const apply = (method) => found.prototype[method] && ((state, x, info) =>
+      Object.create(found.prototype, Object.getOwnPropertyDescriptors(state))[method](x, info));
+    return controller({
+      fit(x, y, params, info) {
+        const instance = new found(params);
+        return after(instance.fit(x, y, params, info), () => ({ ...instance }));
+      },
+      predict: apply('predict'), predict_proba: apply('predict_proba'), transform: apply('transform'),
+      task: found.task ?? 'regression', params: found.params, retains_training_rows: found.retains_training_rows,
+    });
+  }
+  return controller(found.length ? { transform: (params, x, info) => found(x, params, info) } : await found());
+}
+
+const json = {
+  serialize: (model, check) => new TextEncoder().encode(JSON.stringify(model, check)),
+  deserialize: (bytes) => JSON.parse(new TextDecoder().decode(bytes)),
+};
+// JSON would change these values without a word.
+const kept = {
+  ...json,
+  serialize: (model) => json.serialize(model, function (key, value) {
+    const held = this[key], kind = held && typeof held === 'object' && Object.getPrototypeOf(held);
+    if (typeof held === 'number' ? !Number.isFinite(held) : kind && kind !== Object.prototype && kind !== Array.prototype)
+      throw new TypeError(`The fitted state has ${kind ? `a ${held.constructor.name}` : held} in ${key}. A page saves finite numbers, text, lists and plain objects`);
+    return value;
+  }),
+};
+
+function controllers(serializer = kept) {
+  const matrix = (values, shape) => values && { rows: shape[0], cols: shape[1], values };
+  const written = (values, rows) => {
+    const table = Array.from(values, (row) => (typeof row === 'number' ? [row] : Array.from(row))), width = table[0]?.length;
+    if (table.length !== rows || table.some((row) => row.length !== width)) throw new Error(`the model gives ${table.length} rows for ${rows}`);
+    const block = new Uint8Array(rows * width * 8), view = new DataView(block.buffer);
+    table.flat().forEach((value, i) => view.setFloat64(i * 8, value, true));
+    return [{ shape: [rows, width] }, block];
+  };
+  const fitted = new Map();
+  let last = 0;
+  const keep = (model, more) => { fitted.set(++last, model); return [{ handle: last, ...model.classes && { classes: model.classes }, ...more }]; };
+  return (call, made, x, y, state, code) => {
+    const { action, operator, handle, rows = {}, task = {} } = call;
+    if (action === 'release') { fitted.delete(handle); return [{}]; }
+    if (action === 'describe') {
+      return [{ operator: described(made, code, completed(made, call)) }];
+    }
+    const codec = libraries.has(operator.split('#')[0]) ? json : serializer;
+    if (action === 'load') return keep(codec.deserialize(state));
+    const model = fitted.get(handle);
+    if (action === 'export') return [{}, codec.serialize(model)];
+    const inputs = matrix(x, rows.x), targets = matrix(y, rows.y);
+    const info = { seed: task.seed ?? 0, sample_ids: rows.sample_ids, metadata: rows.metadata, groups: rows.groups ?? rows.group_names, axis: rows.axis };
+    if (action === 'split') {
+      return after(made.split(inputs, targets, completed(made, call), info),
+        (folds) => [{ folds, seeded: made.split.length > 3 ? ['info.seed'] : [] }]);
+    }
+    if (action === 'mask') {
+      return after(made.keep(model.state, inputs, targets, info), (kept) => written(Array.from(kept, Number), inputs.rows));
+    }
+    if (action === 'fit') {
+      const params = completed(made, call);
+      const classes = task.role === 'classifier' ? [...new Set(targets.values)].sort((a, b) => a - b) : undefined;
+      if (targets?.cols > 1 && TASKS[task.role] && !made.multi_output) throw new Error(`${operator} learns one target, and the dataset has ${targets.cols}`);
+      const fitInfo = { ...info, classes, task: TASKS[task.role] ?? 'transformation', weights: rows.sample_weight };
+      const learned = made.fit ? made.fit(inputs, targets, params, fitInfo) : params;
+      return after(learned, (state) => keep({ state, ...classes && { classes } }, made.fit?.length > 3 ? { seeded: ['info.seed'] } : {}));
+    }
+    if (action === 'predict_proba' && !made.predict_proba) return [{}];
+    const use = { predict: made.predict ?? made.predict_proba, predict_proba: made.predict_proba, transform: made.transform }[action];
+    if (!use) throw new Error(`the JavaScript program does not answer ${action}`);
+    return after(use(model.state, inputs, { ...info, classes: model.classes }), (found) => {
+      if (action === 'predict' && !made.predict) found = Array.from(found, (row) => model.classes[row.indexOf(Math.max(...row))]);
+      return written(found, rows.x[0]);
+    });
+  };
+}
+
+/** Resolve the operators before Core starts the synchronous command. */
+export async function pageControllers(names, operators = {}) {
+  const loaded = new Map(), act = controllers();
+  for (const operator of names) {
+    const found = Object.hasOwn(operators, operator) ? operators[operator] : await exported(operator, async (name) => {
+      const base = globalThis.document?.baseURI ?? globalThis.location?.href ?? (await import('node:url')).pathToFileURL(process.cwd() + '/');
+      const url = new URL(name, base);
+      if (!/^[./]/.test(name) || url.origin !== new URL(base).origin) throw new Error(`Give ${operator} in use_wasm({ operators })`);
+      return import(/* @vite-ignore */ url.href);
+    });
+    loaded.set(operator, await controllerOf(operator, found));
+  }
+  return (fields, x, y, state) => {
+    const call = JSON.parse(fields);
+    const answer = act(call, loaded.get(call.operator), x, y, state);
+    if (answer.then) {
+      answer.catch(() => {});
+      throw new TypeError(`${call.operator} must answer ${call.action} synchronously in a page`);
+    }
+    return [JSON.stringify(answer[0]), answer[1]];
+  };
 }
 
 /** Answer the calls of Core on the standard input, until it ends. */
@@ -113,84 +241,35 @@ export async function serve() {
     const frame = Buffer.concat([Buffer.from(MARK), sizes, text, block ?? Buffer.alloc(0)]);
     for (let done = 0; done < frame.length;) done += writeSync(1, frame, done);
   };
-  const matrix = (block, shape) => block && {
-    rows: shape[0], cols: shape[1], values: Float64Array.from({ length: block.length / 8 }, (_, i) => block.readDoubleLE(i * 8)),
-  };
   const isFile = (operator) => /^[./]/.test(operator);
-  const exported = async (operator) => {
-    const [name, member = 'default'] = operator.split('#');
-    const found = (await import(isFile(name) ? pathToFileURL(path.resolve(name)).href : name))[member];
-    if (found === undefined) throw new Error(`${name} exports no ${member}`);
-    return { name, member, found };
-  };
-  const controllerOf = async (operator) => {
-    const { name, member, found } = await exported(operator);
-    if (!isFunction(found)) return controller(found);
-    if (['ml', 'ml-cart', 'ml-random-forest', 'ml-knn', 'ml-pca'].includes(name))
-      return mlController(name === 'ml-knn' ? 'KNN' : member, found);
-    return controller(found.length ? { transform: (params, x, info) => found(x, params, info) } : await found());
-  };
   // A digest of a module of the user. Core warns when it changed since the training.
   const codeOf = (operator) => (isFile(operator)
     ? createHash('sha256').update(readFileSync(path.resolve(operator.split('#')[0]))).digest('hex').slice(0, 12) : null);
-  const written = (values, rows) => {
-    const table = Array.from(values, (row) => (typeof row === 'number' ? [row] : Array.from(row))), width = table[0]?.length;
-    if (table.length !== rows || table.some((row) => row.length !== width)) throw new Error(`the model gives ${table.length} rows for ${rows}`);
-    const block = Buffer.alloc(rows * width * 8);
-    table.flat().forEach((value, i) => block.writeDoubleLE(value, i * 8));
-    return [{ shape: [rows, width] }, block];
-  };
-  const fitted = new Map();
-  let last = 0;
-  const keep = (model, more) => { fitted.set(++last, model); return [{ handle: last, ...model.classes && { classes: model.classes }, ...more }]; };
-  const act = async (call, x, y, state) => {
-    const { action, operator, handle, rows = {}, task = {} } = call;
-    if (action === 'release') { fitted.delete(handle); return [{}]; }
+  // Share JSON state with a page. Node also accepts values such as Maps, typed arrays and cycles.
+  const act = controllers({
+    serialize(model) { try { return kept.serialize(model); } catch { return v8.serialize(model); } },
+    // The JSON object starts with '{'. V8 writes a binary header.
+    deserialize: (bytes) => bytes[0] === '{'.charCodeAt(0) ? json.deserialize(bytes) : v8.deserialize(bytes),
+  });
+  const resolve = (name) => import(isFile(name) ? pathToFileURL(path.resolve(name)).href : name);
+  const values = (block) => block && Float64Array.from({ length: block.length / 8 }, (_, i) => block.readDoubleLE(i * 8));
+  const respond = async (call, x, y, state) => {
+    const { action, operator } = call;
     if (action === 'render') {
-      const { found: draw } = await exported(operator);
+      const draw = await exported(operator, resolve);
       const picture = await draw(call.params.chart);
       if (typeof picture === 'string')
         return [{ result: /^\s*(?:<\?xml[^>]*>\s*)?<svg\b/i.test(picture) ? 'svg' : 'html' }, Buffer.from(picture)];
       return [{ result: picture.format }, Buffer.from(picture.content)];
     }
-    if (action === 'describe') {
-      const made = await controllerOf(operator);
-      return [{ operator: described(made, codeOf(operator), completed(made, call)) }];
-    }
-    if (action === 'load') return keep(v8.deserialize(state));
-    const model = fitted.get(handle);
-    if (action === 'export') return [{}, v8.serialize(model)];
-    const made = await controllerOf(operator);
-    const inputs = matrix(x, rows.x), targets = matrix(y, rows.y);
-    const info = { seed: task.seed ?? 0, sample_ids: rows.sample_ids, metadata: rows.metadata, groups: rows.groups ?? rows.group_names, axis: rows.axis };
-    if (action === 'split') {
-      const folds = await made.split(inputs, targets, completed(made, call), info);
-      return [{ folds, seeded: made.split.length > 3 ? ['info.seed'] : [] }];
-    }
-    if (action === 'mask') {
-      const kept = await made.keep(model.state, inputs, targets, info);
-      return written(Array.from(kept, Number), inputs.rows);
-    }
-    if (action === 'fit') {
-      const params = completed(made, call);
-      const classes = task.role === 'classifier' ? [...new Set(targets.values)].sort((a, b) => a - b) : undefined;
-      if (targets?.cols > 1 && TASKS[task.role] && !made.multi_output) throw new Error(`${operator} learns one target, and the dataset has ${targets.cols}`);
-      const fitInfo = { ...info, classes, task: TASKS[task.role] ?? 'transformation', weights: rows.sample_weight };
-      const learned = made.fit ? await made.fit(inputs, targets, params, fitInfo) : params;
-      return keep({ state: learned, classes }, made.fit?.length > 3 ? { seeded: ['info.seed'] } : {});
-    }
-    if (action === 'predict_proba' && !made.predict_proba) return [{}];
-    const use = { predict: made.predict ?? made.predict_proba, predict_proba: made.predict_proba, transform: made.transform }[action];
-    if (!use) throw new Error(`the JavaScript program does not answer ${action}`);
-    let found = await use(model.state, inputs, { ...info, classes: model.classes });
-    if (action === 'predict' && !made.predict) found = Array.from(found, (row) => model.classes[row.indexOf(Math.max(...row))]);
-    return written(found, rows.x[0]);
+    const made = ['load', 'export', 'release'].includes(action) ? undefined : await controllerOf(operator, await exported(operator, resolve));
+    return act(call, made, values(x), values(y), state, action === 'describe' ? codeOf(operator) : null);
   };
   answer({ protocol: 1, language: 'javascript', version: `Node.js ${process.versions.node}` });
   for (let head; (head = read(32));) {
     const parts = [0, 8, 16, 24].map((at) => Number(head.readBigInt64LE(at))).map((size) => (size < 0 ? null : read(size)));
     try {
-      answer(...await act(JSON.parse(parts[0].toString()), ...parts.slice(1)));
+      answer(...await respond(JSON.parse(parts[0].toString()), ...parts.slice(1)));
     } catch (error) {
       answer({ error: { message: String(error?.message ?? error), refused: true } });
     }

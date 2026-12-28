@@ -74,7 +74,7 @@ test('Chromium searches, explains and draws with the values of Node', { skip }, 
   }
 });
 
-test('Chromium trains, saves and reloads five recipes with the values of Node', { skip }, async (t) => {
+test('Chromium trains, saves and reloads recipes with the values of Node', { skip }, async (t) => {
   const { context, packages: { methods, dag_ml, io } } = await start(t);
   for (const name of Object.keys(recipes)) await t.test(name, async () => {
     const node = await recipes[name].train({ methods, dag_ml, io }, nirs4all);

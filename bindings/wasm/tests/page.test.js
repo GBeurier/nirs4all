@@ -184,3 +184,86 @@ test('a changed descriptor of a fitted state is refused', { skip }, async () => 
     await assert.rejects(n4a.load_model(edited), message);
   }
 });
+
+test('a page runs a JavaScript forest after Methods and predicts from its saved bytes', { skip }, async () => {
+  const model = n4a.operator('ml-random-forest#RandomForestRegression', { nEstimators: 7, noOOB: true });
+  const steps = [recipe[0], recipe[1], { model }], tasks = [];
+  const page = await n4a.run(steps, { X, y }, { random_state: 4, progress: (task) => tasks.push(task) });
+  assert.ok(tasks.length);
+  const expected = (await n4a.predict(page, queries)).y_pred;
+  const bytes = await n4a.export(page);
+  near((await n4a.predict(await n4a.load_model(bytes), queries)).y_pred, expected);
+  if (!both) {
+    n4a.use_wasm(false);
+    try {
+      const native = await n4a.run(steps, { X, y }, { random_state: 4, save_artifacts: false });
+      near((await n4a.predict(native, queries)).y_pred, expected);
+      near((await n4a.predict(bytes, queries)).y_pred, expected);
+      const saved = await n4a.export(native);
+      n4a.use_wasm({ methods });
+      near((await n4a.predict(saved, queries)).y_pred, expected);
+      near([(await n4a.results(native))[0].rank_score], [(await n4a.results(page))[0].rank_score]);
+    } finally { n4a.use_wasm({ methods }); }
+  }
+});
+
+test('a page fits its own classes per fold and restores the fitted fields', { skip }, async () => {
+  class Center {
+    fit(x) { this.first = x.values[0]; }
+    transform(x) { return Array.from({ length: x.rows }, (_, i) => [x.values[i * x.cols] - this.first]); }
+  }
+  class Mean {
+    fit(x, y) { this.level = y.values.reduce((a, b) => a + b) / y.rows; }
+    predict(x) { return Array.from(x.values, (value) => this.level + value); }
+  }
+  n4a.use_wasm({ methods, operators: { Center, Mean } });
+  try {
+    const run = await n4a.run([n4a.operator('Center'), recipe[1], { model: n4a.operator('Mean') }], { X, y }, { random_state: 3 });
+    const expected = queries.map(([a]) => y.reduce((a, b) => a + b) / y.length + a - X[0][0]);
+    near((await n4a.predict(run, queries)).y_pred, expected);
+    near((await n4a.predict(await n4a.export(run), queries)).y_pred, expected);
+  } finally { n4a.use_wasm({ methods }); }
+});
+
+test('a page refuses a fitted state that JSON would change', { skip }, async () => {
+  const mean = (state, x) => Array(x.rows).fill(0), fits = { Lookup: () => new Map([[1, 2]]), Slopes: () => ({ slopes: new Float64Array(2) }), Empty: () => [0 / 0] };
+  const operators = Object.fromEntries(Object.entries(fits).map(([name, fit]) => [name, n4a.controller({ fit, predict: mean })]));
+  n4a.use_wasm({ methods, operators });
+  try {
+    for (const [name, found] of [['Lookup', /a Map in state/], ['Slopes', /a Float64Array in slopes/], ['Empty', /NaN in 0/]])
+      await assert.rejects(n4a.run([{ model: n4a.operator(name) }], { X, y }, { random_state: 3 }), found);
+  } finally { n4a.use_wasm({ methods }); }
+});
+
+test('a page needs consent to save the training points of ml-knn', { skip }, async () => {
+  const model = n4a.operator('ml-knn', { k: 3 }), data = { X, y: y.map((v) => v > 1 ? 'high' : 'low') };
+  await assert.rejects(n4a.run([{ model }], data), /allow_training_rows_in_artifact/);
+  const run = await n4a.run([{ model, allow_training_rows_in_artifact: true }], data, { random_state: 4 });
+  const found = await n4a.predict(run, queries);
+  assert.deepEqual((await n4a.predict(await n4a.export(run), queries)).y_pred, found.y_pred);
+});
+
+test('a page loads the models named only in a search and reports each trial', { skip }, async () => {
+  const tree = n4a.operator('ml-cart#DecisionTreeRegression');
+  const forest = n4a.operator('ml-random-forest#RandomForestRegression', { nEstimators: 5, noOOB: true });
+  const trials = [], tuning = { sampler: 'grid', space: { model: [tree, forest], 'model.maxDepth': [2, 4] },
+    progress_callback: ({ checkpoint }) => trials.push(checkpoint.trials.length) };
+  const page = await n4a.run([recipe[1], { model: tree }], { X, y }, { random_state: 7, tuning });
+  assert.deepEqual(trials, [1, 2, 3]);
+  const expected = (await n4a.predict(page, queries)).y_pred;
+  near((await n4a.predict(await n4a.export(page), queries)).y_pred, expected);
+});
+
+test('Node and a page exchange JavaScript controllers with JSON state', { skip: both }, async () => {
+  const file = './tests/controllers/models.mjs';
+  const steps = [n4a.operator(`${file}#unitRange`), { model: n4a.operator(`${file}#line`) }];
+  const train = () => n4a.run(steps, { X, y }, { random_state: 7, save_artifacts: false });
+  const page = await train(), bytes = await n4a.export(page), expected = (await n4a.predict(page, queries)).y_pred;
+  n4a.use_wasm(false);
+  try {
+    near((await n4a.predict(bytes, queries)).y_pred, expected);
+    const saved = await n4a.export(await train());
+    n4a.use_wasm({ methods });
+    near((await n4a.predict(saved, queries)).y_pred, expected);
+  } finally { n4a.use_wasm({ methods }); }
+});

@@ -20,7 +20,8 @@ const prediction = await predict(bytes, X.slice(0, 2));
 ```
 
 The page needs `@nirs4all/methods`, `dag-ml-wasm` and `@nirs4all/io-wasm`. When your bundler gives the module of
-Methods, pass it with `use_wasm({ methods })`.
+Methods, pass it with `use_wasm({ methods })`. A recipe can also name an ml.js model such as
+`operator('ml-cart#DecisionTreeRegression')` or a synchronous [JavaScript controller](../bindings/wasm/README.md#your-own-models).
 
 ## What needs Node.js
 
@@ -32,7 +33,6 @@ Methods, pass it with `use_wasm({ methods })`.
 | `calibrate(..., { archive })`, which writes a file | `calibrate` without `archive`; the answer holds the calibration, and `native_json` its text. A page reads a file that holds one |
 | `chart(..., { file })` | `chart(..., { format: 'svg' })`, which gives the text of the picture. A page draws no PNG |
 | `run_multimodal`, several workers | no replacement yet |
-| a model of JavaScript named in a recipe | `create_js_estimator_controller`, which DAG-ML calls in the page: see [classical models](CLASSIC_ML_JS.md) |
 
 ## Search and explain
 

@@ -1,4 +1,4 @@
-//! Synchronous, invocation-local transport to @nirs4all/methods.
+//! Synchronous calls to Methods and JavaScript for one command.
 use self::methods::{
     configure_methods_runtime_for_source, execute_loaded_methods_predictor_replay,
     MethodsPortablePredictorReplayInput,
@@ -18,7 +18,6 @@ use wasm_bindgen::prelude::*;
 mod estimator;
 #[path = "../../rust/nirs4all/src/methods/facets.rs"]
 pub(crate) mod facets;
-#[allow(dead_code)] // No JavaScript host carries the calls yet.
 #[path = "../../rust/nirs4all/src/methods/host.rs"]
 pub(crate) mod host;
 #[path = "../../rust/nirs4all/src/matrix_replay.rs"]
@@ -170,6 +169,41 @@ pub(crate) fn decode<T: serde::de::DeserializeOwned>(v: JsValue) -> Transport<T>
     serde_json::from_str(&v.as_string().ok_or("expected JSON from Methods")?)
         .map_err(|e| e.to_string())
 }
+
+/// The controller of a JavaScript operator lives in the page for this command.
+pub(crate) struct JavaScript;
+
+impl host::Host for JavaScript {
+    fn language(&self) -> &str {
+        "javascript"
+    }
+
+    fn call(&self, request: &host::HostCall<'_>) -> Result<host::HostAnswer, host::HostError> {
+        let values = |matrix: Option<&dag_ml_core::runtime::NumericMatrix>| {
+            matrix.map_or(JsValue::NULL, |m| {
+                Float64Array::from(m.values.as_slice()).into()
+            })
+        };
+        let args = [
+            serde_json::to_string(request).unwrap().into(),
+            values(request.rows.x),
+            values(request.rows.y),
+            request
+                .state
+                .map_or(JsValue::NULL, |bytes| Uint8Array::from(bytes).into()),
+        ];
+        let reply = call("javascript", &args).map_err(|message| host::HostError {
+            message,
+            refused: true,
+            pruned: false,
+        })?;
+        let reply: Array = reply.unchecked_into();
+        let fields = reply.get(0).as_string().unwrap();
+        let block = Uint8Array::new(&reply.get(1)).to_vec();
+        host::HostAnswer::from_frame(&fields, block.into())
+    }
+}
+
 pub(crate) fn with_host<T, E: fmt::Display>(
     host: Function,
     action: impl FnOnce() -> Result<T, E>,

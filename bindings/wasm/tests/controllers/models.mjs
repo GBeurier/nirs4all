@@ -88,3 +88,9 @@ export const column = {
 export function spectra(chart) {
   return `<svg><text>${chart.panels[0].series[0].y.length} spectra</text></svg>`;
 }
+
+// An asynchronous controller with state that needs the serializer of Node.js.
+export const first = {
+  async fit(x, y) { return new Map([['first', y.values[0]]]); },
+  async predict(state, x) { return Array(x.rows).fill(state.get('first')); },
+};

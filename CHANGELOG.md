@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+- Web pages run JavaScript controllers, classes and ml.js models in recipes and can exchange saved JSON models with Node.js. The ml.js k-NN model now needs `allow_training_rows_in_artifact: true` on both hosts because it keeps training rows.
+
 - `by_repetition: true` joins the scans of the declared `repetition` also when the dataset turned `aggregate` off. Classes vote.
 - `exclude` works before a stack that reads predictions and columns. The run was refused as soon as the filter removed a row.
 - `by_repetition: true` joins the scans of the declared `repetition` when `aggregate` names another column, and `fold_id: "fold0"`

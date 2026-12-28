@@ -13,6 +13,15 @@ const file = fileURLToPath(new URL('./controllers/models.mjs', import.meta.url))
 const named = (name, params) => n4a.operator(`${file}#${name}`, params);
 const quiet = { save_artifacts: false };
 
+const methods = await import('@nirs4all/methods').catch(() => null);
+function both(title, check) {
+  test(title, { skip }, check);
+  test(`page: ${title}`, { skip: !methods && 'needs @nirs4all/methods' }, async () => {
+    n4a.use_wasm({ methods });
+    try { await check(); } finally { n4a.use_wasm(false); }
+  });
+}
+
 let state = 5;
 const X = Array.from({ length: 20 }, () => Array.from({ length: 4 }, () => (state = state * 16807 % 2147483647) / 2147483647));
 const y = X.map((row) => 3 * row[0] - row[1]), middle = [...y].sort((a, b) => a - b)[10];
@@ -38,14 +47,14 @@ test('a model gives the same numbers in a recipe, after a file, and alone', { sk
   } finally { await rm(folder, { recursive: true }); }
 });
 
-test('weights go to the fit', { skip }, async () => {
+both('weights go to the fit', async () => {
   const values = Object.fromEntries(X.map((_, i) => [`s${i}`, i < 10 ? 1 : 10])), model = named('line', { alpha: 0.1 });
   const weighted = await n4a.run([folds, { model, fit_inputs: { sample_weight: { values } } }], { X, y }, { ...quiet, random_state: 1 });
   const state = line.fit(table(X), table(y.map((v) => [v])), model.params, { weights: Object.values(values) });
   close((await n4a.predict(weighted, X)).y_pred, line.predict(state, table(X)));
 });
 
-test('a classifier has probabilities, and a seed for each fit', { skip }, async () => {
+both('a classifier has probabilities, and a seed for each fit', async () => {
   const recipe = [folds, { model: named('nearMean', { noise: 0.01 }) }];
   const [one, two] = await Promise.all([1, 2].map(() => n4a.run(recipe, { X, y: classes }, { ...quiet, random_state: 7 })));
   const found = await n4a.predict(one, X);
@@ -57,7 +66,7 @@ test('a classifier has probabilities, and a seed for each fit', { skip }, async 
   assert.equal(new Set(fits.map(({ seed }) => seed)).size, 4);
 });
 
-test('a search changes a declared parameter, and another name is refused', { skip }, async () => {
+both('a search changes a declared parameter, and another name is refused', async () => {
   const data = { X, y }, model = named('line'), searched = { model, finetune_params: { n_trials: 3, model_params: { alpha: ['log_float', 1e-3, 10] } } };
   const tuned = await n4a.run([folds, searched], data, { ...quiet, random_state: 1 });
   const best = await n4a.results(tuned, 'best');
@@ -68,7 +77,7 @@ test('a search changes a declared parameter, and another name is refused', { ski
   await assert.rejects(n4a.run([folds, { model: line.fit }], data, quiet), /operator\('\.\/file\.mjs#fit'\)/);
 });
 
-test('a transformation says how many columns it gives', { skip }, async () => {
+both('a transformation says how many columns it gives', async () => {
   const steps = [named('firstColumns', { count: 3 }), named('unitRange'), { model: named('line') }];
   const answer = await n4a.pipeline_columns(steps, { X, y });
   assert.deepEqual(answer.steps.slice(0, 2).map(({ gives }) => gives), [{ form: 'exact', columns: 3 }, { form: 'unknown' }]);
@@ -83,12 +92,12 @@ test('a controller says what it needs', () => {
   assert.deepEqual(n4a.controller(line).task, ['regression']);
 });
 
-test('a module can export a transformation or a controller factory', { skip }, async () => {
+both('a module can export a transformation or a controller factory', async () => {
   const run = await n4a.run([folds, named('halve'), { model: named('makeLine') }], { X, y }, quiet);
   close((await n4a.predict(run, X)).y_pred, direct(X, y, 4));
 });
 
-test('ml-random-forest predicts as it does alone', { skip }, async () => {
+both('ml-random-forest predicts as it does alone', async () => {
   const { RandomForestRegression } = await import('ml-random-forest');
   const params = { nEstimators: 5, seed: 8, noOOB: true };
   const forest = new RandomForestRegression(params);
@@ -100,7 +109,7 @@ test('ml-random-forest predicts as it does alone', { skip }, async () => {
 
 const offset = X.map((_, i) => i), wavelengths = [501, 502, 503, 504];
 const grouped = { X, y, groups: offset.map((i) => Math.floor(i / 2)), metadata: { offset, dry: offset.map((i) => i < 16) }, wavelengths };
-test('a fit reads groups and the axis, and predictions read new metadata', { skip }, async () => {
+both('a fit reads groups and the axis, and predictions read new metadata', async () => {
   const run = await n4a.run([{ split: 'kfold', params: { n_splits: 2 } }, { model: named('offset') }], grouped, quiet);
   const found = await n4a.predict(run, { X, wavelengths, metadata: { offset: y } });
   const why = await n4a.explain(run, { X, wavelengths, metadata: { offset: y } }, { sample_indices: [1, 0], n_permutations: 2 });
@@ -109,20 +118,20 @@ test('a fit reads groups and the axis, and predictions read new metadata', { ski
   close(found.y_pred, y.map((v) => v + 501 + y.reduce((sum, target, i) => sum + target - i, 0) / X.length));
 });
 
-test('a metadata filter precedes grouped folds', { skip }, async () => {
+both('a metadata filter precedes grouped folds', async () => {
   const run = await n4a.run([{ exclude: named('dry') }, { split: named('halves') }, { model: named('line') }], grouped, quiet);
   close((await n4a.predict(run, { X, wavelengths })).y_pred, direct(X.slice(0, 16), y.slice(0, 16)));
   const held = run.outcome.effective_plan.fold_set.folds.map((fold) => fold.validation_sample_ids);
   assert.deepEqual(held, [0, 1].map((k) => offset.slice(0, 16).filter((i) => grouped.groups[i] % 2 === k).map((i) => `s${i}`)));
 });
 
-test('a fitted filter keeps training rows', { skip }, async () => {
+both('a fitted filter keeps training rows', async () => {
   const run = await n4a.run([folds, { exclude: named('aboveMean') }, { model: named('line') }], { X, y }, quiet);
   const mean = y.reduce((a, b) => a + b) / y.length, kept = (_, i) => y[i] > mean;
   close((await n4a.predict(run, X)).y_pred, direct(X.filter(kept), y.filter(kept)));
 });
 
-test('a transformation makes copies for training', { skip }, async () => {
+both('a transformation makes copies for training', async () => {
   const copies = { sample_augmentation: { transformers: [named('half')], count: 1 } };
   const run = await n4a.run([folds, copies, { model: named('line') }], { X, y }, quiet);
   close((await n4a.predict(run, X)).y_pred, direct(X.concat(half.transform(null, table(X))), y.concat(y)));
@@ -142,13 +151,13 @@ test('two workers search a grid and refit with the final parameters', { skip }, 
   close((await n4a.predict(retrained, X)).y_pred, direct(X, other, 0.1));
 });
 
-test('each source goes through the transformation', { skip }, async () => {
+both('each source goes through the transformation', async () => {
   const sources = { a: X.map((r) => r.slice(0, 2)), b: X.map((r) => r.slice(2)) };
   const run = await n4a.run([folds, named('half'), { model: named('line') }], { X: sources, y }, quiet);
   close((await n4a.predict(run, { X: sources })).y_pred, direct(X, y, 4));
 });
 
-test('models of a stack and a residual predict as their parts do alone', { skip }, async () => {
+both('models of a stack and a residual predict as their parts do alone', async () => {
   const base = (index) => named('column', { index }), model = named('line');
   const branch = [0, 1].map((i) => [{ model: base(i) }]);
   const stack = await n4a.run([folds, { branch }, { merge: 'predictions' }, { model }], { X, y }, quiet);
@@ -159,13 +168,18 @@ test('models of a stack and a residual predict as their parts do alone', { skip 
   close((await n4a.predict(residual, X)).y_pred, correction.map(([v], i) => v + X[i][0]));
 });
 
-test('the trees and neighbours of ml give their own classes and forest probabilities', { skip }, async () => {
+both('the trees and neighbours of ml give their own classes and forest probabilities', async () => {
   const ml = await import('ml'), labels = classes.map((v) => Number(v === 'low'));
   const params = { nEstimators: 7, noOOB: true, seed: 8 };
   for (const [name, options] of [['DecisionTreeClassifier', {}], ['KNN', { k: 3 }], ['RandomForestClassifier', params]]) {
     const alone = name === 'KNN' ? new ml.KNN(X, labels, options) : new ml[name](options);
     if (name !== 'KNN') alone.train(X, labels);
-    const run = await n4a.run([folds, { model: n4a.operator(`ml#${name}`, options) }], { X, y: classes }, quiet);
+    const step = { model: n4a.operator(`ml#${name}`, options) };
+    if (name === 'KNN') {
+      await assert.rejects(n4a.run([folds, step], { X, y: classes }, quiet), /allow_training_rows_in_artifact/);
+      step.allow_training_rows_in_artifact = true;
+    }
+    const run = await n4a.run([folds, step], { X, y: classes }, quiet);
     const found = await n4a.predict(run, X);
     assert.deepEqual(found.y_pred, alone.predict(X).map((i) => ['high', 'low'][i]));
     if (name === 'RandomForestClassifier') {
@@ -175,7 +189,7 @@ test('the trees and neighbours of ml give their own classes and forest probabili
   }
 });
 
-test('ml PCA and a regression tree predict as the library alone', { skip }, async () => {
+both('ml PCA and a regression tree predict as the library alone', async () => {
   const { PCA, DecisionTreeRegression } = await import('ml');
   const scores = new PCA(X).predict(X).to2DArray(), tree = new DecisionTreeRegression();
   tree.train(scores, y);
@@ -206,8 +220,20 @@ test('a page cannot start a chart renderer', async () => {
   } finally { n4a.use_wasm(false); }
 });
 
-test('ml-random-forest refuses a misspelt option before fitting', { skip }, async () => {
+both('ml-random-forest refuses a misspelt option before fitting', async () => {
   const model = n4a.operator('ml-random-forest#RandomForestRegression');
   const finetune_params = { sampler: 'grid', model_params: { n_estimators: [3, 5] } };
   await assert.rejects(n4a.run([folds, { model, finetune_params }], { X, y }, quiet), /n_estimators.*nEstimators/);
+});
+
+test('Node awaits a controller and restores its Map', { skip }, async () => {
+  const run = await n4a.run([folds, { model: named('first') }], { X, y }, quiet);
+  close((await n4a.predict(await n4a.export(run), X)).y_pred, Array(y.length).fill(y[0]));
+});
+
+test('a page refuses a promise from fit', { skip: !methods }, async () => {
+  n4a.use_wasm({ methods });
+  try {
+    await assert.rejects(n4a.run([folds, { model: named('first') }], { X, y }, quiet), /answer fit synchronously/);
+  } finally { n4a.use_wasm(false); }
 });

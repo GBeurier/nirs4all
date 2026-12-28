@@ -1,4 +1,4 @@
-// Five recipes, run by the same code in Node.js and in a browser page.
+// Recipes, run by the same code in Node.js and in a browser page.
 // `train` returns the predictions and the saved bytes; `reload` opens them.
 // No Math.sin here: its last bits depend on the JavaScript engine.
 const X = Array.from({ length: 24 }, (_, i) => Array.from({ length: 9 }, (_, j) => (((i + 3) * (j + 2) * 7919) % 101) / 101 + i * 0.11 + j * 0.2));
@@ -26,7 +26,9 @@ function pipeline(recipe, y = Y) {
   };
 }
 
+const modulePath = new URL('./controllers/models.mjs', import.meta.url).pathname;
 export const recipes = {
+  javascript: pipeline([scale, folds, { model: { class: `javascript:${modulePath}#line`, params: { alpha: 0.1 } } }]),
   variants: pipeline([scale, folds, { _range_: [1, 4], param: 'n_components', model: { class: 'n4m:models.pls.pls_regression', params: {} } }]),
   ridge: pipeline([scale, folds, ridge(1)]),
   stack: pipeline([folds, { branch: [[ridge(0.25)], [scale, ridge(16)]] }, { merge: 'predictions' }, ridge(0.75)]),

@@ -21,8 +21,10 @@ async function common(): Promise<void> {
   const session = nirs4all.session(recipe, { refit: false });
   await session.run(data);
   await nirs4all.save_experiment(session, 'folder');
+  nirs4all.use_wasm({ operators: { mean: controller({ fit: () => 1, predict: (state, x) => Array(x.rows).fill(state) }) } });
+  await nirs4all.load_model(await nirs4all.save_model(model));
   // @ts-expect-error The option is random_state.
-  await nirs4all.run(recipe, data, { random_state: 1 });
+  await nirs4all.run(recipe, data, { randomState: 1 });
   void [path, lower];
 }
 const model = controller({ fit: (x, y, params, { seed, weights }) => [x.cols, seed, weights?.length], predict: (state, x) => Array(x.rows).fill(0), params: { alpha: 1 } });

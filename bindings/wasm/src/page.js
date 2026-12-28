@@ -1,5 +1,6 @@
 // The commands of Core on a page: Core compiled to WebAssembly, which calls the loaded Methods module.
 import { load_archive_v2_native } from './archive-v2.js';
+import { pageControllers } from './host.js';
 import { load_methods_wasm } from './upstreams.js';
 import { N4mWasmEstimatorControllers } from './methods/n4m_estimator_controller.mjs';
 
@@ -14,7 +15,9 @@ export async function pageCommand(command, request, { archive, run, source, nume
   const native = await load_archive_v2_native();
   if (command === 'expand_recipe') return { text: native.expand_recipe_json(request) };
   if (command === 'get_keyword_registry') return { text: native.recipe_keywords_json() };
-  const host = numeric ? await methodsHost(native, settings) : undefined;
+  const names = numeric && request.includes('"javascript:') ? native.javascript_operators(request) : [];
+  const javascript = names.length ? await pageControllers(names, settings.operators) : undefined;
+  const host = numeric ? await methodsHost(native, { ...settings, javascript }) : undefined;
   let thrown;
   const followed = (follow.task || follow.trials) && ((name, ...args) => {
     const [, word] = /^nirs4all-(task|trials)$/.exec(name) ?? [];
@@ -23,7 +26,7 @@ export async function pageCommand(command, request, { archive, run, source, nume
     try { return follow[word]?.(JSON.parse(args[0])) !== false || word === 'task'; } catch (error) { thrown = { error }; throw error; }
   });
   let answer;
-  try { answer = native.browser_command(command, request, source ?? '', run ?? '', archive, followed ?? host, Boolean(followed)); }
+  try { answer = native.browser_command(command, request, source ?? '', run ?? '', archive, followed ?? host, Boolean(followed), Boolean(javascript)); }
   catch (error) { throw thrown ? thrown.error : error; }
   const [text, made] = answer;
   // The program shows these warnings itself.
