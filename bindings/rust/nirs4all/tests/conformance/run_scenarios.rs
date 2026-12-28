@@ -733,8 +733,81 @@ impl Scenario<'_> {
         Ok([answers, rmse, Value::Null])
     }
 
+    fn workspace_rows(&self) -> Result<Observed> {
+        let recipe = &self.plan["recipe"];
+        let folder = self.file("workspace");
+        let mut datasets = Vec::new();
+        for (name, y) in recipe["targets"].as_object().unwrap() {
+            let item = json!({"rows":{"name":name,"targets":[y],"sample_ids":recipe["sample_ids"]}, "matrices":[recipe["x"]]});
+            datasets.push(read_dataset(item)?.0);
+        }
+        let request = json!({"datasets":datasets, "workspace":folder, "save_charts":false,
+            "pipeline":recipe["pipeline"], "refit":recipe["refit"]});
+        run(&request, "", self.library, RUN)?;
+        let results = ask_workspace(&folder, &json!({"name":"query"}))?;
+        let rows = nirs4all::results(&results, &json!({"name":"top","group_by":["dataset"]}))?;
+        let data = arrays(&recipe["query"])?["dataset"].take();
+        let flags = json!({"methods-library":self.library,"run-id":RUN});
+        let mut found = json!({});
+        for row in rows {
+            let key = format!(
+                "{}{}",
+                row["dataset"].as_str().unwrap(),
+                row["params"]["alpha"].as_f64().unwrap()
+            );
+            let path = self.file(&format!("{key}.n4a"));
+            ask_workspace(
+                &folder,
+                &json!({"name":"export_model","run_id":row["run_id"],"row":row,"destination":path}),
+            )?;
+            let model = command("load_model", &Value::Null, &json!({"archive":path}))?;
+            let query = json!({"model":model,"dataset":data});
+            let prediction = command("predict", &query, &flags)?;
+            let again = self.file("again.n4a");
+            command("export", &model, &json!({"destination":again}))?;
+            let replay = |path: &Path| {
+                let mut options = flags.clone();
+                options["archive"] = json!(path);
+                command("predict", &json!({"dataset":data}), &options)
+            };
+            let loaded = replay(&again)?;
+            let why = command(
+                "explain",
+                &json!({"model":model,"dataset":data,"options":{"method":"exact"}}),
+                &flags,
+            )?;
+            let cal = command(
+                "calibrate",
+                &json!({"model":model,"dataset":data,"options":{"coverages":[0.5]}}),
+                &flags,
+            )?;
+            let report = command(
+                "robustness",
+                &json!({"model":model,"dataset":data,"scenarios":[]}),
+                &flags,
+            )?;
+            let mut options = flags.clone();
+            options["destination"] = json!(again);
+            command(
+                "retrain",
+                &json!({"model":model,"dataset":data,"mode":"transfer"}),
+                &options,
+            )?;
+            found[key] = json!([
+                prediction["y_pred"][0],
+                loaded["y_pred"][0],
+                why["prediction"][0][0],
+                cal["calibrators"][0]["[]"]["radii"][0]["value"],
+                report["reference"]["metrics"][0]["metrics"]["rmse"],
+                replay(&again)?["y_pred"][0]
+            ]);
+        }
+        Ok([found, Value::Null, Value::Null])
+    }
+
     fn observe(&self) -> Result<Observed> {
         match self.plan["route"].as_str().unwrap_or_default() {
+            "workspace-rows" => self.workspace_rows(),
             "workspace-record" => {
                 let mut flags = json!({"workspace": self.file("workspace")});
                 let mut request = self.recipe()?;

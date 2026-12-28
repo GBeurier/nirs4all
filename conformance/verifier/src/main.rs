@@ -1530,6 +1530,12 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
         push(checks, "dataset.calls", diffs.is_empty(), diffs.join(", "));
         return;
     }
+    if scenario["route"] == "workspace-rows" {
+        let mut diffs = Vec::new();
+        equal(&observation["fit"], &expect["rows"], expect["cross_host"]["numeric_atol"].as_f64().unwrap(), "rows", &mut diffs);
+        push(checks, "workspace.rows", diffs.is_empty(), format!("{diffs:?}"));
+        return;
+    }
     if scenario["route"] == "dataset-records" {
         for (name, case) in scenario["recipe"]["cases"].as_object().unwrap() {
             let record = &observation["fit"][name];
@@ -1651,7 +1657,7 @@ fn projection(scenario: &Value, observation: &Value) -> Map<String, Value> {
                 out.insert(field.into(), data[field].clone());
             }
         }
-        Some("dataset-calls") | Some("dataset-records") | Some("fold-cv") | Some("host") | Some("conformal-rows") | Some("native-robustness") => {
+        Some("dataset-calls") | Some("workspace-rows") | Some("dataset-records") | Some("fold-cv") | Some("host") | Some("conformal-rows") | Some("native-robustness") => {
             out.insert("fit".into(), observation["fit"].clone());
             out.insert("replay".into(), observation["replay"].clone());
         }

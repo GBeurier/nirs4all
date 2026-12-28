@@ -14,7 +14,7 @@ from typing import Any, Self
 from ._native_workspace import native_workspace
 from ._native_pipeline import _record
 from ._results import Experiment, open_experiment, open_workspace_experiment
-from ._run_result import Predictions
+from ._run_result import Predictions, _model_row
 from .host import installed_host
 
 
@@ -114,12 +114,14 @@ class Workspace:
 
     def predictions(self, *run_ids: str) -> Predictions:
         """The scored rows of these runs, or of every finished run, to rank and filter together."""
-        return Predictions(self._read("query", run_id=list(run_ids) or None)["result"], self._cli)
+        views = self._read("query", run_id=list(run_ids) or None)["result"]
+        return Predictions(views, self._cli, {view["manifest"]["run_id"]: self for view in views})
 
-    def export_model(self, run_id: str, destination: str | Path) -> Path:
-        """Write the model of a run to a new `.n4a` file."""
+    def export_model(self, run_id: str | Mapping[str, Any], destination: str | Path) -> Path:
+        """Write the model of a run or a result row to a new `.n4a` file."""
         target = _new_path(destination).absolute()
-        self._read("export_model", run_id=run_id, destination=str(target))
+        row = _model_row(run_id) if isinstance(run_id, Mapping) else None
+        self._read("export_model", run_id=row["run_id"] if row else run_id, row=row, destination=str(target))
         return target
 
     def remove_run(self, run_id: str) -> None:

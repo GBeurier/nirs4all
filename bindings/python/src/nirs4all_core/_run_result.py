@@ -8,11 +8,21 @@ import pickle
 from collections.abc import Iterable, Mapping, Sequence
 from functools import cached_property
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import _states
 from ._native_pipeline import NativePipeline, PipelineRuns, _invoke
 from ._step_rows import StepRows
+
+if TYPE_CHECKING:
+    from ._results import Experiment
+    from ._workspace import Workspace
+
+
+def _model_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Only the names that select a model, without the arrays of the row."""
+    return {name: row.get(name) for name in ("run_id", "variant_id", "model_id", "model_name", "fold_id")}
+
 
 _ARRAYS = ("y_true", "y_pred", "y_proba")
 
@@ -20,7 +30,7 @@ _ARRAYS = ("y_true", "y_pred", "y_proba")
 class ResultRow(dict[str, Any]):
     """One row of a result. `run` is the run that made it, whose model can predict."""
 
-    run: NativePipeline | None = None
+    run: NativePipeline | Experiment | Workspace | None = None
 
     def __reduce__(self) -> tuple[type, tuple[dict[str, Any]]]:
         return dict, (dict(self),)
@@ -73,7 +83,7 @@ class Predictions:
     """
 
     def __init__(
-        self, results: Mapping[str, Any] | Sequence[Mapping[str, Any]], cli: str | Path | None = None, runs: Mapping[str, NativePipeline] | None = None
+        self, results: Mapping[str, Any] | Sequence[Mapping[str, Any]], cli: str | Path | None = None, runs: Mapping[str, NativePipeline | Experiment | Workspace] | None = None
     ) -> None:
         self._results = [results] if isinstance(results, Mapping) else list(results)
         self._cli = cli
@@ -501,9 +511,8 @@ class RunResult:
         """
         owner = self._runs.get(str(row.get("run_id")))
         runs = [] if owner is None else [owner._record]  # Core reads the run of the row, so the others stay here.
-        wanted = {name: row.get(name) for name in ("run_id", "variant_id", "model_id", "model_name", "fold_id")}
         try:
-            record = _invoke(self.predictions._cli, "model", {"model": {"runs": runs}, "row": wanted})
+            record = _invoke(self.predictions._cli, "model", {"model": {"runs": runs}, "row": _model_row(row)})
         except RuntimeError as refusal:
             raise ValueError(str(refusal)) from None
         assert owner is not None
@@ -532,6 +541,6 @@ class RunResult:
         return Path(path)
 
     def save(self, path: str | Path) -> dict[str, Any]:
-        """Save the results and the model of `best` as an experiment, which a workspace imports."""
+        """Save the results and all refitted models of the run of `best` as an experiment."""
         destination = Path(path).resolve()
         return _invoke(self.pipeline._cli, "save_experiment", self.pipeline._record, destination=destination)

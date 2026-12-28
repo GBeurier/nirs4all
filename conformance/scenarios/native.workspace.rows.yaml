@@ -1,0 +1,38 @@
+schema: nirs4all.test-scenario.v0
+id: native.workspace.rows
+title: Each row of a reopened workspace selects its own Ridge fit
+families: [T05, T10]
+origin:
+  kind: definition
+  ref: "sklearn Ridge(alpha).fit(x, y) for each dataset and alpha. Transfer fits on the query rows."
+route: workspace-rows
+operations: [workspace, model, predict, export, explain, calibrate, robustness, retrain]
+recipe:
+  x: [[0, 0], [1, 1], [2, 4], [3, 2], [4, 2], [5, 4]]
+  sample_ids: [train1, train2, train3, train4, train5, train6]
+  targets:
+    corn: [1.1, 2.2, 4.3, 4.4, 5.5, 7.6]
+    rice: [9.5, 6.1, 1.2, 3.8, 5.6, 2.1]
+  query:
+    x: [[6, 1], [7, 0], [8, 1], [9, 4], [10, 2], [11, 2]]
+    y: [7, 9, 9, 11, 13, 11]
+    sample_ids: [a, b, c, d, e, f]
+  pipeline:
+    - {split: kfold, n_splits: 2}
+    - model:
+        _or_:
+          - {class: "n4m:models.regularized.ridge", params: {alpha: 0.1, scale_x: false}}
+          - {class: "n4m:models.regularized.ridge", params: {alpha: 1000.0, scale_x: false}}
+  refit: {top_k: 2}
+expect:
+  outcome: run
+  cross_host: {numeric_atol: 1.0e-9}
+  # First prediction, reloaded, explained, fourth absolute error (50% radius), RMSE, first after transfer.
+  rows:
+    corn0.1: [7.1700238548263435, 7.1700238548263435, 7.1700238548263435, 1.2304532417005074, 1.0056333817319258, 7.646262960009116]
+    corn1000: [4.238617196474154, 4.238617196474154, 4.238617196474154, 6.6429153607348, 5.999864189370394, 9.95315827518637]
+    rice0.1: [7.251275097265214, 7.251275097265214, 7.251275097265214, 5.129152585692784, 5.219931943934052, 7.646262960009116]
+    rice1000: [4.682275971964289, 4.682275971964289, 4.682275971964289, 6.427499035208968, 5.721386063610058, 9.95315827518637]
+hosts:
+  browser:
+    pending: {refused: "A page has no folder", gap: "A workspace is a folder on a disk"}

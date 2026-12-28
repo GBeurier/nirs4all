@@ -87,7 +87,6 @@ fn read(record: &Value) -> Result<StatesBeside, String> {
 }
 
 /// The record with the text of each state, for a file.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn complete(mut record: Value) -> Result<Value, String> {
     if record.get("states").is_some() {
         let mut texts = Map::new();

@@ -213,6 +213,7 @@ workspace_operations! {
     },
     read "export_model" => ExportModel {
         run_id: String,
+        row: Option<Value>,
         destination: PathBuf,
     },
     read "export_training" => ExportTraining {
@@ -1329,15 +1330,34 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         }
         ExportModel {
             run_id,
+            row,
             destination,
         } => {
             let entry = experiment::select_for_prediction(&db, &run_id)?;
             drop(db);
             let model = entry["members"].get(experiment::MODEL).ok_or_else(|| {
-                format!("model_not_retained: the run `{run_id}` was saved without a model")
+                format!("model_not_retained: the run `{run_id}` was saved without a model. Run the recipe with `refit: true`")
             })?;
-            export_object(root, model, &destination)?;
-            model.clone()
+            if let Some(row) = row {
+                outside_workspace(root, &destination)?;
+                let budget = crate::n4a::N4aMemoryBudget::host_allocator();
+                let bytes = read_object(root, model)?;
+                let file = crate::n4a::open_n4a_bytes(&bytes, budget)?;
+                let mut run = crate::n4a_owner_native::recipe_record(&file)?;
+                run["results"] = experiment::query(root, &entry, false, false)?;
+                let selected = crate::read_run::final_model(&run, Some(&row))?;
+                let archive = crate::n4a_owner_native::recipe_archive(&selected, budget)?;
+                let hash = &archive.receipt().container_sha256;
+                let parent = parent_directory(&destination);
+                let mut stage = tempfile::NamedTempFile::new_in(parent)?;
+                stage.write_all(archive.archive_bytes())?;
+                publish_file(stage, &destination, hash, false)?;
+                crate::durability::sync_directory(parent)?;
+                json!({"sha256":hash})
+            } else {
+                export_object(root, model, &destination)?;
+                model.clone()
+            }
         }
         ExportTraining {
             run_id,

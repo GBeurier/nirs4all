@@ -7,19 +7,20 @@ use crate::pipeline_workflow::transform;
 use crate::read_run::final_model;
 
 /// Open a model by content. For training_columns the path can also name a dataset.
-pub(super) fn load(path: &Path, allow_dataset: bool) -> Result<Option<Value>> {
-    let saved;
-    let path = if path.is_dir() {
+pub(crate) fn load(path: &Path, allow_dataset: bool) -> Result<Option<Value>> {
+    if path.is_dir() {
         if allow_dataset && !path.join("experiment.json").is_file() {
             return Ok(None);
         }
-        saved = crate::results::open_experiment_results(path)?
+        let experiment = crate::results::open_experiment_results(path)?;
+        let saved = experiment
             .model_archive
-            .ok_or("this experiment has no model")?;
-        &saved
-    } else {
-        path
-    };
+            .ok_or("this experiment has no model. Run the recipe with `refit: true`")?;
+        let file = open_n4a_file(&saved, N4aMemoryBudget::host_allocator())?;
+        let mut run = crate::n4a_owner_native::recipe_record(&file)?;
+        run["results"] = serde_json::to_value(experiment.native)?;
+        return Ok(Some(run));
+    }
     let mut bytes = std::io::BufReader::new(File::open(path)?).bytes();
     match bytes
         .find(|byte| !matches!(byte, Ok(b' ' | b'\t' | b'\r' | b'\n')))

@@ -153,6 +153,26 @@ async function observe(plan, recipe, work) {
   const asks = (name) => plan.operations.includes(name), { route } = plan;
   if (route === 'archive') return savedFile(plan, work);
   if (route === 'host' || route === 'fold-cv') return userRun(plan, recipe, work);
+  if (route === 'workspace-rows') {
+    const { x, targets, pipeline, query, refit } = plan.recipe, fit = {};
+    const train = await Promise.all(Object.entries(targets).map(([name, y]) => n4a.dataset(x, y, { name, sample_ids: plan.recipe.sample_ids })));
+    const data = await n4a.dataset(query.x, query.y, { sample_ids: query.sample_ids });
+    const path = join(work, `${host}.workspace`);
+    await n4a.run(pipeline, train, { refit, workspace_path: path, save_charts: false });
+    const space = await n4a.open_workspace(path);
+    for (const row of await n4a.results(space, 'top', { group_by: ['dataset'] })) {
+      const model = await n4a.model(space, row), key = row.dataset + row.params.alpha;
+      const file = await n4a.export(model, join(work, `${host}.${key}.n4a`));
+      const first = async (m) => (await n4a.predict(m, data)).y_pred[0];
+      const why = await n4a.explain(model, data, { method: 'exact' });
+      const cal = await n4a.calibrate(model, data, { coverages: .5 });
+      const report = await n4a.robustness(model, data);
+      const again = await n4a.retrain(model, data, { mode: 'transfer' });
+      fit[key] = [await first(model), await first(await n4a.load_model(file)), why.prediction[0][0],
+        cal.calibrators[0]['[]'].radii[0].value, report.reference.metrics[0].metrics.rmse, await first(again)];
+    }
+    return { fit };
+  }
   if (route === 'workspace-record') {
     const path = join(work, `${host}.workspace`), saved = exact(read(plan.data));
     const id = await n4a.save_workspace_calibrated_result(path, saved, recipe);

@@ -204,19 +204,20 @@ function numbers(value) {
  * the best model; a workspace needs a run. */
 export async function model(object, row = {}) {
   const place = typeof row === 'string' ? { run_id: row } : row;
+  const names = ['run_id', 'variant_id', 'model_id', 'model_name', 'fold_id'].filter((name) => place[name] !== undefined && place[name] !== null);
+  const selected = names.length ? Object.fromEntries(names.map((name) => [name, place[name]])) : undefined;
   if (object?.kind === 'workspace') {
     if (!place.run_id) throw new TypeError('Name the run of the workspace');
     const [{ workspace }, { mkdtemp, rm }, { tmpdir }, { join }] = await Promise.all([import('./workspace.js'), import('node:fs/promises'), import('node:os'), import('node:path')]);
     const folder = await mkdtemp(join(tmpdir(), 'nirs4all-'));
     try {
-      await workspace(object, 'export_model', { run_id: place.run_id, destination: join(folder, 'model.n4a'), read_only: true });
+      await workspace(object, 'export_model', { run_id: place.run_id, row: selected, destination: join(folder, 'model.n4a'), read_only: true });
       return await load_model(join(folder, 'model.n4a'));
     } finally { await rm(folder, { recursive: true, force: true }); }
   }
-  const read = object instanceof Session ? object.model : object;
-  if (!(read instanceof Model) || read.text === undefined) throw new TypeError('model reads the result of run');
-  const names = ['run_id', 'variant_id', 'model_id', 'model_name', 'fold_id'].filter((name) => place[name] !== undefined && place[name] !== null);
-  return new Model('run', await ask('model', { model: read.text, row: names.length ? exactJson(Object.fromEntries(names.map((name) => [name, place[name]]))) : undefined }));
+  const read = await asModel(object?.kind === 'experiment' ? object.path ?? object.model : object);
+  if (read.text === undefined) throw new TypeError('model reads the result of run');
+  return new Model('run', await ask('model', { model: read.text, row: optional(selected) }));
 }
 
 /** The values that say how much each column counts in the predictions of a run: SHAP by default. */

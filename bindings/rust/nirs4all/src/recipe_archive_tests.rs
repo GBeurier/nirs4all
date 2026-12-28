@@ -880,16 +880,25 @@ fn a_base_model_of_a_stack_answers_from_its_file() {
         .filter(|(_, model)| model["feeds_model"] == true);
     let bases = Vec::from_iter(bases.map(|(id, _)| id));
     assert_eq!(bases.len(), 2, "{bases:?}");
-    for (id, alone) in bases
+    let folder = tempfile::tempdir().unwrap();
+    let call = saved(&record, folder.path());
+    for (i, (id, alone)) in bases
         .iter()
         .zip([json!([scale_y, SNV, pls]), json!([scale_y, SCALE, last])])
+        .enumerate()
     {
         let row = json!({"run_id": results["run_id"], "model_id": id,
             "variant_id": record["training_outcome"]["selected_variant_id"]});
         let base = crate::read_run::final_model(&record, Some(&row)).unwrap();
         let expected = in_the_run(&run(alone, &data).unwrap());
         series::close(&by_the_record(&base, &data), &expected);
-        let archive = sealed(&base);
+        let path = folder.path().join(format!("{i}.n4a"));
+        call(
+            json!({"name":"export_model","run_id":results["run_id"],"row":row,"destination":path}),
+        )
+        .unwrap();
+        let bytes = std::fs::read(path).unwrap();
+        let archive = crate::n4a::open_owned_n4a_bytes(bytes.into(), Default::default()).unwrap();
         series::close(&replayed(&archive, &data).unwrap().0, &expected);
         assert_eq!(base["config"], record["config"]);
         let again_all = again(&archive, &data, RetrainMode::Full).unwrap();
@@ -1016,5 +1025,41 @@ fn the_rows_of_a_matrix_have_the_names_that_io_reads() {
             assert_eq!(ids, names);
             assert_eq!(answer["row_identity"]["numbered_rows"], unnamed);
         }
+    }
+}
+
+#[test]
+fn a_workspace_row_exports_its_own_refit() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let steps = |alpha: Value| {
+        let mut model = ridge();
+        model["params"]["alpha"] = alpha;
+        json!([{"model": model}])
+    };
+    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "refit": {"top_k": 2},
+        "dsl": steps(json!({"_or_": [0.1, 1000., 10.]}))});
+    let record = run_with(Value::Null, &data, json!({"pipeline": recipe})).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let call = saved(&record, folder.path());
+    let view = call(json!({"name":"query","run_id":"dsl-test"})).unwrap();
+    let rows = crate::results(&view, &json!({"name":"top"})).unwrap();
+    assert_eq!(rows.len(), 3);
+    for (i, row) in rows.iter().enumerate() {
+        let path = folder.path().join(format!("{i}.n4a"));
+        let answer =
+            call(json!({"name":"export_model","run_id":"dsl-test","row":row,"destination":path}));
+        if i == 2 {
+            assert!(answer.unwrap_err().contains("top_k"));
+            assert!(!path.exists());
+            continue;
+        }
+        answer.unwrap();
+        let bytes = std::fs::read(path).unwrap();
+        let archive = crate::n4a::open_owned_n4a_bytes(bytes.into(), Default::default()).unwrap();
+        let direct = run(steps(row["params"]["alpha"].clone()), &data).unwrap();
+        series::close(&replayed(&archive, &data).unwrap().0, &in_the_run(&direct));
     }
 }
