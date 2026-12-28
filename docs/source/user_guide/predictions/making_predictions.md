@@ -42,6 +42,9 @@ prediction = nirs4all.predict("model.n4a", X_new)
 **Files with a header line** are read by the names of the bands. Their order does not matter, and a band that the training
 data did not have is left out with a warning. A file that lacks a band is refused, and the message names this band.
 
+**A default DataFrame** shows its column numbers. If you trained on `df[[1, 0]]`, you can pass
+`df` directly. IO puts its columns in training order. A headerless file keeps its positions.
+
 **An array** has no names, so its columns are read by position, with a warning when the training data had names. Give
 them in the order of the training. An array of another width is refused:
 

@@ -263,7 +263,11 @@ of a search, follow one rule. It holds in every language, and for each source:
 | Numbers, half a band step or more from a training band | Refused: the message names the missing band |
 | Another declared `header_unit` | Refused |
 | Text names that differ, such as `a, b` and `c, d` | Refused |
-| No names on one side, or an array | Read by position. It needs the number of columns of the training, without the bands that `"remove_feature"` removed |
+| Default DataFrame columns after training with reordered numbers such as `1, 0`, `y1, y0` or `V2, V1` | Matched by number, for both bands and targets |
+| A complete set of those numbers after training without names | Matched by number |
+| Other columns without names, including arrays and headerless files | Read by position. It needs the number of columns of the training, without the bands that `"remove_feature"` removed |
+
+When IO reads unnamed columns by position, it warns if the training data named the bands or numbered the targets out of order.
 
 nm and cm⁻¹ are not converted. If a file has no row of band names, declare
 `has_header: false`: otherwise its first sample is read as names.

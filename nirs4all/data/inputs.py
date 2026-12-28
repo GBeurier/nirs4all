@@ -75,6 +75,7 @@ def array_rows(
     declared: Rows = nio.load_rows(name=name, matrices=matrices, rows={
         "sources": sources_of(x if isinstance(x, (list, tuple)) else [x]),
         "partitions": {part: _positions(part, rows, count) for part, rows in (partitions or {}).items()}, "targets": [] if targets is None else nio.target_columns(targets),
+        "counted_targets": nio.counted_columns(y),
         "target_dtype": None if targets is None else targets.dtype.name,
         "target_names": (nio.column_names(y) or []) if target_names is None else list(map(str, target_names)),
         "metadata": columns, "groups": groups, "sample_ids": None if sample_ids is None else nio.metadata_cells(list(sample_ids)),

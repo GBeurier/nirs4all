@@ -50,15 +50,16 @@ The dataset operations take their dataset as the receiver. For example, `data.ro
 | `seed=7` in `explain`, `generate`, `expand_recipe`, `generate_variants` or `robustness` | `random_state=7`, as in `run` and `retrain`. Keep `_seed_`, `finetune_params.seed` and `tuning.seed` inside recipes. |
 
 IO takes column names from file headers, explicit DataFrame labels and the name of a Series. Digits count too.
-Headerless files, lists, NumPy arrays and the default pandas `RangeIndex(0, n)` have no column names.
+Headerless files, lists and NumPy arrays have no column names. A default pandas DataFrame displays its column numbers.
 Use `feature_names` or `wavelengths` for bands and `target_names` for targets to supply your own.
 Numeric band labels normally give wavelengths in nm. Whole numbers from 0 or 1 are names unless you declare a unit with `header_unit`.
 
 | Names on the new rows | Names in training | How bands and targets match |
 |---|---|---|
 | Yes | Yes | IO looks up each training name. A missing name raises an error listing both sets, even for one target. |
-| Yes | No | A complete set of numbers from 0, in any order, matches by number. Targets also accept `y` or `y0`, `y1`, … . Other labels keep their positions. |
-| No | Either | Columns keep their positions. |
+| Yes | No | A complete set of numbers from 0, `y0` or `V1`, in any order, matches by number. Other labels keep their positions. |
+| Default DataFrame | Reordered column numbers | IO matches by number. After training on `df[[1, 0]]`, passing `df` now reads column 1 first. |
+| None, or any other default DataFrame | Either | Columns keep their positions. |
 
 Matching by position requires the same number of columns. IO warns when it pairs equally wide files by position because their band names differ.
 It also warns when target files in one dataset configuration have no names in common and the same number of columns.
