@@ -219,11 +219,11 @@ nirs4all_retrain <- function(source, data, mode = "full", new_model = NULL, rand
 
 #' How much each column moves the predictions
 #'
-#' The columns are those of the data that you give: the explanation goes through every step of the recipe. Nothing is
+#' Row explanations follow the whole recipe back to the columns of the data you give. Nothing is
 #' fitted, and no target is read.
 #' @param model The result of [nirs4all_run()], a session, or the path of a `.n4a` file.
 #' @param data The rows to explain, as in [nirs4all_predict()].
-#' @param method `"auto"`, `"linear"` (affine steps), `"permutation"`, `"kernel"`, `"exact"`, `"lime"` or `"occlusion"`.
+#' @param method `"auto"`, `"linear"` (affine steps), `"permutation"`, `"kernel"`, `"exact"`, `"lime"` or `"occlusion"`. For one native regressor use `"vip"` (all targets), `"selectivity_ratio"` or `"coefficients"`.
 #' @param n_background Number of background rows.
 #' @param background_indices,sample_indices Background and explained rows, from zero.
 #' @param output Target or class name or index, from zero.
@@ -239,7 +239,7 @@ nirs4all_retrain <- function(source, data, mode = "full", new_model = NULL, rand
 #' @param visualizations Names of the charts to return in `visualizations`: `spectral`, `beeswarm` or `waterfall`.
 #' @param bin_size,bin_stride,bin_aggregation,max_display One value or a named list by chart.
 #'   A waterfall uses disjoint sums and ignores a shared stride or aggregation.
-#' @return `attributions`, with one row for each explained sample, `base_values`, and the method and the rows that Core used.
+#' @return Row explanations have `attributions` and `expected_value`. A fitted profile gives `values` and supports only the spectral chart. Affine slopes use measured bands. Other profiles use model inputs. Groups give mean absolute values. Infinite ratios are described in `settings`.
 #' @export
 nirs4all_explain <- function(model, data, method = "auto", n_background = 100, background_indices = NULL, sample_indices = NULL,
                              output = NULL, feature_names = NULL, group_width = NULL, group_ranges = NULL, baseline = "background",

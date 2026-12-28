@@ -126,7 +126,13 @@ calibration <- nirs4all_calibrate("model.n4a", list(X = X_new, y = y_new, sample
 nirs4all_predict_calibrated(calibration, nirs4all_predict("model.n4a", X[1:3, ]))$intervals
 
 nirs4all_explain(result, X[1:3, ])$attributions[[1]]
+nirs4all_explain(result, X, method = "coefficients")$values
 ```
+
+For one native regressor, `coefficients`, `selectivity_ratio` and (for PLS) `vip` give one value per
+feature or group. Use `spectral` to plot them. Affine slopes refer to measured bands. The other
+profiles use model inputs and keep the wavelength axis only if every step preserves column positions.
+With non-affine preprocessing, `coefficients` gives standardized slopes.
 
 ## Versions
 

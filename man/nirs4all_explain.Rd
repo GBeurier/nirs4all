@@ -36,7 +36,7 @@ nirs4all_explain(
 
 \item{data}{The rows to explain, as in \code{\link[=nirs4all_predict]{nirs4all_predict()}}.}
 
-\item{method}{\code{"auto"}, \code{"linear"} (affine steps), \code{"permutation"}, \code{"kernel"}, \code{"exact"}, \code{"lime"} or \code{"occlusion"}.}
+\item{method}{\code{"auto"}, \code{"linear"} (affine steps), \code{"permutation"}, \code{"kernel"}, \code{"exact"}, \code{"lime"} or \code{"occlusion"}. For one native regressor use \code{"vip"} (all targets), \code{"selectivity_ratio"} or \code{"coefficients"}.}
 
 \item{n_background}{Number of background rows.}
 
@@ -68,9 +68,9 @@ nirs4all_explain(
 A waterfall uses disjoint sums and ignores a shared stride or aggregation.}
 }
 \value{
-\code{attributions}, with one row for each explained sample, \code{base_values}, and the method and the rows that Core used.
+Row explanations have \code{attributions} and \code{expected_value}. A fitted profile gives \code{values} and supports only the spectral chart. Affine slopes use measured bands. Other profiles use model inputs. Groups give mean absolute values. Infinite ratios are described in \code{settings}.
 }
 \description{
-The columns are those of the data that you give: the explanation goes through every step of the recipe. Nothing is
+Row explanations follow the whole recipe back to the columns of the data you give. Nothing is
 fitted, and no target is read.
 }

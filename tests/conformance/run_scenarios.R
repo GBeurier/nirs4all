@@ -212,6 +212,14 @@ dataset_calls <- function(recipe) {
 observe <- function(plan, work) {
   if (identical(plan$route, "archive")) return(saved_file(plan, work))
   if (plan$route %in% c("host", "fold-cv")) return(user_run(plan, work))
+  if (identical(plan$route, "importance")) {
+    recipe <- plan$recipe
+    data <- nirs4all_dataset(matrix_of(recipe), unlist(recipe$y), sample_ids = unlist(recipe$sample_ids))
+    model <- nirs4all_run(recipe$pipeline, data, save_artifacts = FALSE, save_charts = FALSE)
+    fit <- list()
+    for (method in recipe$methods) fit[[method]] <- nirs4all_explain(model, data, method = method)$values
+    return(list(fit = to_json(fit), replay = raw("null")))
+  }
   if (identical(plan$route, "workspace-rows")) {
     recipe <- plan$recipe
     matrix_of <- function(rows) do.call(rbind, lapply(rows, unlist))

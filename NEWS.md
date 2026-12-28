@@ -1,5 +1,6 @@
 # nirs4all 0.12.0
 
+- `nirs4all_explain()` gives fitted profiles with `method = "vip"`, `"selectivity_ratio"` or `"coefficients"`.
 - `nirs4all_dataset()` and `nirs4all_add_samples()` take `unit` for the column names too. By default it is the unit that the names write, or `"nm"`.
 - `nirs4all_explain()` returns requested chart descriptions and accepts layout settings shared by all charts or named by chart.
 - `nirs4all_chart()` keeps the training and validation samples of each declared fold and draws explanations with input rows.
