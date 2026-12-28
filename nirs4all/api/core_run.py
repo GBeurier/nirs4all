@@ -18,7 +18,7 @@ from typing import Any
 
 import n4m
 import numpy as np
-from nirs4all_core import NativePipeline, RunResult, load_pipeline_definition, run_pipelines
+from nirs4all_core import NativePipeline, RunResult, run_pipelines
 from nirs4all_core import dataset as io_dataset
 from nirs4all_core.methods import UnsupportedRecipe
 from nirs4all_io import DataProvider, MultimodalDataset, class_labels, dataset_item
@@ -53,7 +53,6 @@ def run_on_core(
     charts: bool = True,
     visible: bool = False,
     workspace: Path | None = None,
-    pictures: Path | None = None,
 ) -> RunResult | list[NativePipeline]:
     """Run each recipe on each dataset, and save the runs in `workspace` when one is given.
 
@@ -69,7 +68,6 @@ def run_on_core(
         charts: Whether the chart steps draw.
         visible: Whether they also open a window.
         workspace: The folder that keeps the runs.
-        pictures: The folder whose `charts/` gets the pictures of the chart steps.
 
     Raises:
         UnsupportedRecipe: Core does not run this request yet.
@@ -96,11 +94,12 @@ def run_on_core(
         pipelines = [_with_steps(pipeline, searched_steps) for pipeline in pipelines]
     if any(isinstance(data, MultimodalDataset) for data in datasets):
         pipelines = [_with_steps(pipeline, lambda steps: _named_columns(steps, datasets)) for pipeline in pipelines]
-    extra = {"test_data": record_of(test)} if test is not None else {}
-    records = [{**item, **extra, "charts": charts} for data in datasets for item in items_of(data)]
+    records = [item for data in datasets for item in items_of(data)]
+    beside.update(save_charts=charts, plots_visible=visible)
+    if test is not None:
+        beside["test_data"] = record_of(test)
     if search is not None:
-        held = search.rows_beside()
-        records = [{**record, **held} for record in records]
+        beside.update(search.rows_beside())
     try:
         runs = run_pipelines(records, pipelines, options=beside, host=PythonHost(), methods_library_path=methods_library(), workspace=workspace, results_path=results_path, trials=None if search is None else search.follow, **computing)
     except ValueError as error:
@@ -120,12 +119,10 @@ def run_on_core(
         row = result.cv_best
     if row.get("rank_score") is not None:
         logger.info(f"The best model in validation is {row['model_name']}: {row['rank_metric']} = {row['rank_score']:.4g}")
-    if pictures is None and not visible:
-        return result
     for run in runs:
         for number, step in enumerate(run._record.get("charts", []), start=1):
             try:
-                _draw(run, number, step, pictures, visible)
+                _draw(run, number, step, workspace if charts else None, visible)
             except Exception as error:  # The run is complete without this picture.
                 warnings.warn(f"The chart `{step['keyword']}` (number {number}) is not drawn: {error}", UserWarning, stacklevel=3)
     return result
@@ -175,7 +172,10 @@ def _as_written(pipeline: Any, named: bool) -> Any:
     if one_name or named and isinstance(pipeline, tuple) and len(pipeline) == 2 and isinstance(pipeline[0], str):
         return [pipeline]  # The name of a class, or one named step.
     if isinstance(pipeline, (str, Path)):
-        return load_pipeline_definition(pipeline).source
+        from nirs4all_core._native import recipe_source
+        from nirs4all_core._pipeline import recipe_text
+
+        return recipe_source(recipe_text(pipeline))
     if isinstance(pipeline, np.ndarray):
         return pipeline.tolist()
     if isinstance(pipeline, Pipeline):

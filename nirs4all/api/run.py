@@ -71,7 +71,7 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
             - ``verbose``: 0 prints warnings only, 1 what Core reports of the run too (default), and 2 the details.
             - ``save_artifacts``: keep the scores, the predictions and the models in the workspace (default: True).
             - ``workspace_path``: the folder of the workspace. By default the active one, see :func:`nirs4all.get_active_workspace`.
-            - ``save_charts``: draw the chart steps of the recipe, in ``charts/`` of the workspace (default: True).
+            - ``save_charts``: draw the chart steps of the recipe, in ``charts/`` of the workspace when saving artifacts (default: True).
             - ``plots_visible``: also show these charts in windows.
             - ``random_state``: the seed. By default the one of the recipe, or else one that Core sets.
               ``result.random_state`` has it, and the model file too.
@@ -111,12 +111,14 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
     configure_run_logging(given.pop("verbose", 1))
     workspace, keep = given.pop("workspace_path", None), given.pop("save_artifacts", True)
     visible, charts = given.pop("plots_visible", False), given.pop("save_charts", True)
-    folder = Path(workspace or get_active_workspace())
+    folder = Path(workspace or get_active_workspace()) if keep else None
+    if "refit" in given and not isinstance(given["refit"], list):
+        given["refit"] = given["refit"] or False
     result = run_on_core(
         list(pipeline) if _are_recipes(pipeline) else [pipeline],
         list(dataset) if _are_datasets(dataset) else [dataset],
-        given, prediction_names=prediction_names, name=name, random_state=given.pop("random_state", None), refit=(given.pop("refit") or False) if "refit" in given else None, charts=charts or visible, visible=visible,
-        workspace=folder if keep else None, pictures=folder if charts else None,
+        given, prediction_names=prediction_names, name=name, random_state=given.pop("random_state", None), refit=given.pop("refit", None),
+        charts=charts, visible=visible, workspace=folder,
     )
     if visible:
         from matplotlib import pyplot
@@ -129,11 +131,16 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
 
 def _are_recipes(pipeline: Any) -> TypeGuard[list[Any]]:
     """Whether each item of a list is a complete recipe. A list of steps can hold a list too, next to other steps."""
-    return isinstance(pipeline, list) and bool(pipeline) and all(
-        isinstance(item, (list, Path)) or isinstance(item, Mapping) and bool({"pipeline", "steps", "dsl", "candidates", "bases"} & item.keys())
-        or isinstance(item, str) and Path(item).suffix in (".json", ".yaml", ".yml")
-        for item in pipeline
-    )
+    from nirs4all_core._native import is_recipe_list
+
+    def shape(item: Any) -> Any:
+        if isinstance(item, Mapping):
+            return dict.fromkeys(item)
+        if isinstance(item, (list, Path)) or isinstance(item, str) and Path(item).suffix in (".json", ".yaml", ".yml"):
+            return []
+        return item if isinstance(item, str) else None
+
+    return isinstance(pipeline, list) and bool(is_recipe_list([shape(item) for item in pipeline]))
 
 
 def _are_datasets(dataset: Any) -> TypeGuard[list[Any]]:

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+- `run(..., save_artifacts=False)` writes no charts. Use `plots_visible=True` to see them in a window.
+- A first run can read recipe files and text without loading a second copy of the Methods library.
+
 - Python now uses the same YAML reader as the other bindings for dataset configurations. It preserves names such as `001` and refuses repeated keys.
 
 - Datasets keep independent units, renamed datasets and named target columns in runs. A search selects rows from the complete dataset record.

@@ -357,7 +357,7 @@ def observe(plan: dict, work: Path) -> dict:
         if "datasets" in recipe:
             data = nirs4all_core.dataset(json.loads(data_text)).multimodal
             result = nirs4all.run(recipe["pipeline"], [data] * recipe["datasets"], save_artifacts=False, **recipe["run"])
-            return {**observation, "fit": {"runs": [run.to_dict() for run in result]}}
+            return {**observation, "fit": {"runs": [run.to_dict() for run in getattr(result, "pipelines", result)]}}
         workspace = work / f"{HOST}.workspace" if "workspace" in plan["operations"] else None
         model = nirs4all_core.run_pipeline(data_text, recipe, operands=operands, folds=folds, host=host, workspace=workspace)
         if "extra_field" in plan["operations"]:
