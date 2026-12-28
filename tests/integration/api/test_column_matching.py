@@ -105,15 +105,29 @@ def test_matching(tmp_path, old, new, bands, targets, more, labels, order):
 
 @pytest.mark.parametrize("new", ["bare", "default", "list", "numpy"])
 def test_columns_counted_in_another_order(tmp_path, new):
-    """`df[[1, 0]]` for the training and `df` for the test: the new columns have only their numbers, or nothing."""
-    bands, targets = pd.DataFrame(X[:, ::-1], columns=[1, 0]), pd.DataFrame(Y[:, ::-1], columns=["y1", "y0"])
-    held = table(new, X, Y, None, None, tmp_path)
-    for train, names in [((bands, Y), "1, 0"), ((X, targets), "y1, y0")]:
-        with pytest.raises(ValueError, match=f"first columns are named {names}"):
-            n.run([KFold(2), Ridge()], train, test_data=held, **QUIET)
-        run = n.run([KFold(2), Ridge()], train, **QUIET)
-        with pytest.raises(ValueError, match=f"first columns are named {names}"):
-            n.calibrate(run, held, coverages=.5)
+    """Only a default frame shows its column numbers. Other inputs arrive in training order."""
+    x, y = X + [1, 3], Y + 2
+    expected = Ridge().fit(X, Y).predict(x)
+    for bands in (True, False):
+        tx = pd.DataFrame(X)[[1, 0]] if bands else X
+        ty = Y if bands else pd.DataFrame(Y[:, ::-1], columns=["y1", "y0"])
+        order = slice(None) if new == "default" else slice(None, None, -1)
+        held = table(new, x[:, order] if bands else x, y if bands else y[:, order], None, None, tmp_path)
+        run = n.run([KFold(2), Ridge()], (tx, ty), test_data=held, **QUIET)
+        assert run.best["scores"]["test"]["rmse"] == pytest.approx(root_mean_squared_error(y, expected))
+        np.testing.assert_allclose(n.predict(run, held).y_pred, expected if bands else expected[:, ::-1])
+        if bands and new == "default":
+            np.testing.assert_allclose(n.predict(run, pd.DataFrame(x)).y_pred, expected)
+        radius = n.calibrate(run, held, coverages=.5)["calibrators"][0]["[]"]["radii"][0]["value"]
+        assert radius == pytest.approx(np.sort(abs(y[:, 0] - expected[:, 0]))[6])
+
+
+def test_counted_tables_in_config():
+    x, y = X + [1, 3], Y + 2
+    data = dict(train_x=X, train_y=pd.DataFrame(Y)[[1, 0]], test_x=x, test_y=pd.DataFrame(y))
+    run = n.run([KFold(2), Ridge()], data, **QUIET)
+    expected = Ridge().fit(X, Y).predict(x)
+    assert run.best["scores"]["test"]["rmse"] == pytest.approx(root_mean_squared_error(y, expected))
 
 
 @pytest.mark.parametrize("labels", [["1", "2"], ["0", "other"], ["other", "names"], ["0"]])
@@ -265,15 +279,18 @@ def test_reader_pairs(tmp_path, old_names, new_names, both, new_only):
             defaults = {1: ["y"], 2: ["y0", "y1"], 3: ["y0", "y1", "y2"]}
             assert data["target_names"] == (names or defaults[len(labels)]), form
             assert bool(data.get("unnamed_targets")) == (names is None), form
-            yield record, names
+            assert bool(data["sources"][0].get("counted")) == (form == "default"), form
+            assert bool(data.get("counted_targets")) == (form == "default"), form
+            yield record, names, form
 
     width = len(new_names)
     incoming = readers(np.c_[X, I + 500][:, :width], np.c_[Y, I + 300][:, :width], new_names)
-    for (old, wanted), (new, given) in product(readers(X, Y, old_names), incoming):
+    for (old, wanted, _), (new, given, form) in product(readers(X, Y, old_names), incoming):
         order = both if wanted else new_only
         if not given:
-            # Columns without names have no order when the first ones are counted in another one.
-            order = [0, 1] if width == 2 and wanted != ["1", "0"] else None
+            order = [1, 0] if form == "default" and wanted == ["1", "0"] else [0, 1]
+            if width != 2:
+                order = None
         if order is None:
             with pytest.raises(ValueError):
                 n.training_columns(old, new)
@@ -284,9 +301,11 @@ def test_reader_pairs(tmp_path, old_names, new_names, both, new_only):
             continue
         points = [[50], [150]]
         cuts = dict(zip(wanted, points, strict=True)) if wanted else points
-        values = pd.DataFrame(new["dataset"]["y"]["values"], columns=given)
+        values = new["dataset"]["y"]["values"]
+        if given or form == "default":
+            values = pd.DataFrame(values, columns=given)
         if order is None:
-            with pytest.raises(ValueError, match="target|first columns"):
+            with pytest.raises(ValueError, match="target"):
                 scoring_targets(values, cuts)
             continue
         measured = scoring_targets(values, cuts)["values"]

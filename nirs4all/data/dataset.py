@@ -54,7 +54,7 @@ def matrices_of(data: Any) -> list[np.ndarray]:
 def sources_of(tables: Sequence[Any], names: Sequence[Any] = ()) -> list[dict[str, Any]]:
     """Pass table labels separately from the bands the user gives."""
     return [
-        {"name": str(names[i]) if names else None, "columns": nio.column_names(table)}
+        {"name": str(names[i]) if names else None, "columns": nio.column_names(table), "counted": nio.counted_columns(table)}
         for i, table in enumerate(tables)
     ]
 
@@ -333,7 +333,7 @@ class SpectroDataset:
         table = target_table(values)
         if not table.size:
             return
-        answer = self._change("add_targets", columns=nio.target_columns(table), target_names=nio.column_names(values))
+        answer = self._change("add_targets", columns=nio.target_columns(table), target_names=nio.column_names(values), counted_targets=nio.counted_columns(values))
         if answer["order"] is not None:
             table = table[:, answer["order"]]
         known = self._raw
@@ -682,7 +682,7 @@ def dataset(
     rows = {key: value for key, value in rows.items() if value is not None}
     if y is not None:
         cells = target_table(y)
-        rows.update(targets=nio.target_columns(cells), target_dtype=cells.dtype.name)
+        rows.update(targets=nio.target_columns(cells), target_dtype=cells.dtype.name, counted_targets=nio.counted_columns(y))
     X = nio.as_matrix(X)
     if wavelengths is not None or feature_names is not None:
         rows.update(wavelengths=_bands(wavelengths), feature_names=_bands(feature_names), unit=unit)

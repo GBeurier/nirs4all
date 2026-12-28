@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.11.0] - Unreleased
 
 - `inspect_n4a` can read a native training archive that requires the Web host to run.
-- RESULT-CHANGES File headers, explicit DataFrame labels and a Series name count, including digits. A default pandas RangeIndex and plain arrays give no names. When both tables have names, IO looks up each training name and reports missing ones. When only new rows have names, IO matches a complete set of numbers from 0 in any order (also `y`, or `y0`, `y1`, … for targets). Otherwise it reads by position and requires the same width, as it does for unnamed new rows.
+- RESULT-CHANGES File headers, explicit DataFrame labels and a Series name identify bands and targets, including digits. Default DataFrame columns match training labels such as `1, 0`, `y1, y0` or `V2, V1` by number. If training columns had no names, these labels on new rows also match by number. Bare arrays and headerless files keep their positions.
 - `change_spectra` accepts datasets created with `nirs4all.dataset`.
 - `model(path, row)` and `model(data, row)` select the refitted pipeline of a result row from the path or bytes of a run’s `.n4a` file.
 - A row of workspace or experiment results selects its own refitted model. `robustness` accepts an experiment folder and `explain` accepts DataFrame sample IDs just as `predict` does.
