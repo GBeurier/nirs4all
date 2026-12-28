@@ -513,7 +513,9 @@ impl HostSession {
         let advice = super::host_process::advice(language);
         #[cfg(target_arch = "wasm32")]
         let advice = "a web page starts no other program";
-        format!("this session has no host of its language{hosts}: {advice}")
+        format!(
+            "needs a `{language}` host: this session has no host of its language{hosts}: {advice}"
+        )
     }
 
     /// The hosts of one worker thread of a run.
@@ -857,7 +859,7 @@ pub(crate) fn admit_host_states<'a>(
 /// `python:sklearn.svm.SVR` for a Python caller), and add the operators to `found`.
 pub(crate) fn bind_references(
     recipe: &mut Value,
-    session: &HostSession,
+    session: Option<&HostSession>,
     found: &mut BTreeMap<String, N4mManifestMethod>,
 ) -> Result<(), String> {
     dag_ml_core::for_each_named_operator(recipe, &mut |named| {
@@ -875,11 +877,24 @@ pub(crate) fn bind_references(
         if text.starts_with("n4m:") || !text.contains(['.', ':']) {
             return Ok(());
         }
+        // A split may also name a file of folds.
+        let explicit = language(text).filter(|_| !std::path::Path::new(text).is_absolute());
+        let Some(session) = session else {
+            if let Some(language) = explicit {
+                return Err(format!(
+                    "`{text}` needs a `{language}` host: run it in `with_hosts`"
+                ));
+            }
+            return Ok(());
+        };
         let Some(reference) = session.reference(text) else {
             return Ok(());
         };
         if !found.contains_key(&reference) {
             let Some(method) = host_method(session, &reference)? else {
+                if explicit.is_some() {
+                    return Err(format!("`{text}`: {}", session.refusal(&reference)));
+                }
                 return Ok(());
             };
             found.insert(reference.clone(), method);

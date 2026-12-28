@@ -7,7 +7,7 @@
   },
   "origin": "nirs4all-core/tests/parity/workflows/kennard_stone.py::run_portable_selection",
   "cross_checks": {
-   "stored_python_oracle": "nirs4all-core/tests/parity/expected/portable_python_oracle.json",
+   "stored_python_oracle": "nirs4all-core/bindings/rust/nirs4all/tests/parity/expected/portable_python_oracle.json",
    "stored_oracle_max_abs": 3.3306690738754696e-14,
    "in_sample_winner_n_components": 10
   }

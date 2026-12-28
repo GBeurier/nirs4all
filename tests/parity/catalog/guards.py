@@ -1,36 +1,25 @@
 """Exercise refusal and identity invariants through the same public Rust route."""
 
-import argparse
 import json
-import subprocess
 from copy import deepcopy
 from pathlib import Path
 
-from run import HERE, materialize
+from fixtures import materialize
+from operations import execute
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("runner", type=Path)
-    runner = parser.parse_args().runner
-    cases = json.loads((HERE / "operands.json").read_text())
+    cases = json.loads(Path(__file__).with_name("operands.json").read_text())
 
     def request(name):
         steps = next(c for c in cases if c[0]["method_id"].split(".")[-1] == name)
         return materialize(deepcopy(steps))[0]
 
     def check(name, record, reason=None):
-        msg = {"schema_version": 1, "fixture": name, "request": record, "direct": []}
-        cell = json.loads(
-            subprocess.check_output([runner], input=json.dumps(msg), text=True)
-        )["n4a"]
-        if reason is None:
-            if cell["status"] != "pass":
-                raise AssertionError((name, cell["reason"]))
-        elif cell["status"] != "fail" or reason not in cell["reason"]:
-            raise AssertionError((name, cell.get("reason", "unexpected success")))
-        print(name, cell.get("reason", "accepted"))
-        return cell.get("output")
+        print(name)
+        model = execute("run", record, refuse=reason)
+        if model:
+            return model["training_outcome"]["outputs"][0]["predictions"]
 
     case = request("weighted_pls")
     ids = case["dataset"]["dataset"]["sample_ids"]

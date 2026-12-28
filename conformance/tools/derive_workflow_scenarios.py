@@ -139,7 +139,7 @@ def scaled_on(features, rows):
 
 
 def oracle_dataset(core: Path):
-    return json.loads((core / "tests/parity/expected/portable_python_oracle.json").read_bytes())
+    return json.loads((core / "bindings/rust/nirs4all/tests/parity/expected/portable_python_oracle.json").read_bytes())
 
 
 def permuted_calibration(core: Path):
@@ -317,7 +317,7 @@ def portable_selection(root: Path, core: Path) -> None:
     prov = provenance(
         "owner-composition",
         "nirs4all-core/tests/parity/workflows/kennard_stone.py::run_portable_selection",
-        stored_python_oracle="nirs4all-core/tests/parity/expected/portable_python_oracle.json",
+        stored_python_oracle="nirs4all-core/bindings/rust/nirs4all/tests/parity/expected/portable_python_oracle.json",
         stored_oracle_max_abs=worst,
         in_sample_winner_n_components=10,
     )

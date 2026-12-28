@@ -111,10 +111,6 @@ The Core portable runner is the command `portable-pipeline-run` of the program, 
 `nirs4all.command` calls in MATLAB/Octave and in JavaScript.
 Its KS/SNV/Savitzky-Golay/PLS fixtures and full-Python oracle remain unchanged,
 including Savitzky-Golay boundary modes and the training-count refusal.
-The retired JS runner has no execution or coefficient-replay export. Its original
-source/tests are preserved as non-executable text under
-[`tests/parity/reference/core-js-runner`](tests/parity/reference/core-js-runner/README.md),
-separately from the active numerical and role-envelope checks.
 See [`docs/PARITY.md`](docs/PARITY.md).
 
 ## Repository layout
@@ -186,8 +182,7 @@ NIRS4ALL_CORE_REQUIRE_METHODS_PARITY=1 \
 cargo test -p nirs4all rust_binding_execution_matches_full_python_nirs4all_oracle -- --nocapture
 ```
 
-The historical R-vs-Python reference belongs to `nirs4all-r`; its portable
-JSON/YAML fixtures remain under `tests/parity` here.
+The shared JSON and YAML recipes live in [conformance/scenarios/data](conformance/scenarios/data).
 
 Strict MATLAB/Octave-vs-full-`nirs4all` execution parity needs
 `NIRS4ALL_CORE_CLI` and `N4M_LIBRARY_PATH`:

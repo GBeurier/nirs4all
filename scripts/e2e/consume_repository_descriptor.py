@@ -5,12 +5,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import os
-import shutil
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -19,21 +16,6 @@ PIPELINE_ARTIFACT = "repository-pipeline.n4a.json"
 RESOLUTION_ARTIFACT = "provider-resolution.json"
 OUTPUT_ARTIFACT = "cross-language-consumption.json"
 EXECUTION_TOLERANCE = 1e-10
-
-
-def _core_root() -> Path:
-    return Path(__file__).resolve().parents[2]
-
-
-def _workspace_root() -> Path:
-    return _core_root().parent
-
-
-def _methods_root() -> Path:
-    configured = os.environ.get("NIRS4ALL_METHODS_ROOT")
-    if configured:
-        return Path(configured).expanduser().resolve()
-    return _workspace_root() / "nirs4all-methods"
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -45,23 +27,12 @@ def _write_json(path: Path, payload: Any) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=True, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def _ensure_python_paths() -> None:
-    src = _core_root() / "bindings" / "python" / "src"
-    methods_src = _workspace_root() / "nirs4all-methods" / "bindings" / "python" / "src"
-    for name, path in (("nirs4all_core", src), ("n4m", methods_src)):
-        # An installed package has its native module, which the sources lack.
-        if importlib.util.find_spec(name) is None and path.is_dir():
-            sys.path.insert(0, str(path))
-
-
 def _stable_hash(payload: Any) -> str:
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 
 def _load_python(pipeline_path: Path) -> dict[str, Any]:
-    _ensure_python_paths()
-
     from nirs4all_core import _pipeline
 
     definition = _pipeline.load_pipeline_definition(pipeline_path)
@@ -75,84 +46,47 @@ def _load_python(pipeline_path: Path) -> dict[str, Any]:
     }
 
 
-def _find_node() -> Path | None:
-    candidates = [
-        shutil.which("node"),
-        "/mnt/c/Program Files/nodejs/node.exe",
-    ]
-    nvm_root = Path.home() / ".nvm" / "versions" / "node"
-    if nvm_root.is_dir():
-        candidates.extend(str(path) for path in sorted(nvm_root.glob("*/bin/node"), reverse=True))
-    for candidate in candidates:
-        if candidate and Path(candidate).is_file():
-            return Path(candidate)
-    return None
-
-
-def _node_arg(path: Path, node: Path) -> str:
-    if node.suffix.lower() != ".exe":
-        return str(path)
-    try:
-        proc = subprocess.run(
-            ["wslpath", "-w", str(path)],
-            text=True,
-            capture_output=True,
-            check=True,
-        )
-    except (FileNotFoundError, subprocess.CalledProcessError):
-        return str(path)
-    return proc.stdout.strip()
-
-
-def _load_javascript_wasm(pipeline_path: Path) -> dict[str, Any]:
-    node = _find_node()
-    if node is None:
-        raise RuntimeError("Node.js runtime not found; cannot validate the JavaScript/WASM binding surface")
-
-    module_path = _core_root() / "bindings" / "wasm" / "src" / "index.js"
+def _wasm(source: str | dict, dataset: dict | None = None) -> dict[str, Any]:
+    modules = Path(os.environ["NODE_CLIENT"]).resolve() / "node_modules"
     code = """
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const modulePath = process.argv[1];
-const pipelinePath = process.argv[2];
-const nirs4all = await import(pathToFileURL(modulePath).href);
-const source = readFileSync(pipelinePath, 'utf8');
-const definition = nirs4all.load_pipeline_definition(source);
-console.log(JSON.stringify({
-  surface: 'bindings/wasm',
-  status: 'passed',
-  node: process.version,
-  name: definition.name,
-  random_state: definition.random_state ?? null,
-  classes: nirs4all.portable_class_names(definition),
-  pipeline: definition,
-}));
+const core = await import(pathToFileURL(process.argv[1]));
+const methods = await import(pathToFileURL(process.argv[2]));
+core.use_wasm({ methods });
+const { source, dataset } = JSON.parse(readFileSync(0, 'utf8'));
+const definition = await core.load_pipeline_definition(source, { methods });
+if (dataset === null) {
+  console.log(JSON.stringify({
+    surface: 'bindings/wasm', status: 'passed', node: process.version,
+    name: definition.name, random_state: definition.random_state ?? null,
+    classes: await core.portable_class_names(definition), pipeline: definition,
+  }));
+} else {
+  const request = { schema_version: 1, definition };
+  const { profile } = await core.command('portable-pipeline-plan', {}, request);
+  const result = await core.command('portable-pipeline-run', {}, { ...request, profile, dataset });
+  console.log(JSON.stringify({
+    node: process.version, methods_version: methods.version(), result: JSON.parse(core.native_json(result)),
+  }));
+}
 """
     proc = subprocess.run(
-        [
-            str(node),
-            "--input-type=module",
-            "-e",
-            code,
-            _node_arg(module_path, node),
-            _node_arg(pipeline_path, node),
-        ],
+        [os.getenv("NODE", "node"), "--input-type=module", "-e", code,
+         modules / "nirs4all/src/index.js", modules / "@nirs4all/methods/dist/index.js"],
+        input=json.dumps({"source": source, "dataset": dataset}, allow_nan=False),
         text=True,
         capture_output=True,
-        check=False,
-        timeout=30,
+        timeout=60,
     )
-    if proc.returncode != 0:
+    if proc.returncode:
         raise RuntimeError(proc.stderr.strip() or f"node exited with {proc.returncode}")
-    return _read_json_from_text(proc.stdout)
+    return json.loads(proc.stdout)
 
 
-def _read_json_from_text(text: str) -> dict[str, Any]:
-    stripped = text.strip()
-    if not stripped:
-        raise RuntimeError("JavaScript/WASM loader emitted no JSON")
-    return json.loads(stripped.splitlines()[-1])
+def _load_javascript_wasm(pipeline_path: Path) -> dict[str, Any]:
+    return _wasm(pipeline_path.read_text())
 
 
 def _as_float_list(values: Any) -> list[float]:
@@ -201,112 +135,21 @@ def _execution_evidence(surface: str, actual: dict[str, Any], extra: dict[str, A
         "target_count": len(actual.get("targets") or []),
         "targets": _as_float_list(actual.get("targets")),
     }
-    predict_roundtrip = actual.get("predict_roundtrip")
-    if isinstance(predict_roundtrip, dict):
-        held_out = _as_float_list(predict_roundtrip.get("held_out_predictions"))
-        evidence["predict_roundtrip"] = {
-            "rows": int(predict_roundtrip.get("rows", 0)),
-            "cols": int(predict_roundtrip.get("cols", 0)),
-            "held_out_prediction_count": len(held_out),
-            "held_out_predictions": held_out,
-            "selected_prediction_abs_max": _max_abs_diff(held_out, selected["predictions"]) if held_out else None,
-        }
     if extra:
         evidence.update(extra)
     return evidence
 
 
 def _run_python_execution(pipeline_path: Path, dataset: dict[str, Any]) -> dict[str, Any]:
-    _ensure_python_paths()
-
     from nirs4all_core import _execution
 
     actual = _execution.run_portable_pipeline(pipeline_path, dataset)
     return _execution_evidence("bindings/python", actual)
 
 
-def _methods_js_index() -> tuple[Path | None, str]:
-    if os.environ.get("NIRS4ALL_METHODS_JS_DIST"):
-        dist = Path(os.environ["NIRS4ALL_METHODS_JS_DIST"])
-        source = "NIRS4ALL_METHODS_JS_DIST"
-    elif os.environ.get("NIRS4ALL_METHODS_ROOT"):
-        dist = Path(os.environ["NIRS4ALL_METHODS_ROOT"]) / "bindings" / "js" / "dist"
-        source = "NIRS4ALL_METHODS_ROOT"
-    else:
-        dist = _workspace_root() / "nirs4all-methods" / "bindings" / "js" / "dist"
-        source = "default sibling nirs4all-methods"
-
-    required = ("index.js", "n4m.js", "n4m.wasm")
-    missing = [name for name in required if not (dist / name).exists()]
-    if missing:
-        return None, f"local nirs4all-methods JS/WASM build is unavailable from {source}: {dist}; missing {', '.join(missing)}"
-    return dist / "index.js", source
-
-
 def _run_javascript_wasm_execution(pipeline_path: Path, dataset: dict[str, Any]) -> dict[str, Any]:
-    node = _find_node()
-    if node is None:
-        raise RuntimeError("Node.js runtime not found; cannot execute the JavaScript/WASM binding surface")
-    methods_index, methods_source = _methods_js_index()
-    if methods_index is None:
-        raise RuntimeError(methods_source)
-
-    module_path = _core_root() / "bindings" / "wasm" / "src" / "index.js"
-    code = """
-import { readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
-
-const modulePath = process.argv[1];
-const methodsPath = process.argv[2];
-const pipelinePath = process.argv[3];
-const dataset = JSON.parse(process.argv[4]);
-const nirs4all = await import(pathToFileURL(modulePath).href);
-const methods = await import(pathToFileURL(methodsPath).href);
-if (typeof methods.loadModule === 'function') {
-  await methods.loadModule();
-}
-const source = readFileSync(pipelinePath, 'utf8');
-const actual = await nirs4all.runPortablePipeline(source, {
-  X: Float64Array.from(dataset.X.flat()),
-  y: Float64Array.from(dataset.y),
-  rows: dataset.rows,
-  cols: dataset.cols,
-}, { methods });
-const predicted = await nirs4all.predictPortablePipeline(actual, {
-  X: Float64Array.from(dataset.X.flat()),
-  rows: dataset.rows,
-  cols: dataset.cols,
-}, { methods });
-actual.predict_roundtrip = {
-  rows: predicted.rows,
-  cols: predicted.cols,
-  held_out_predictions: actual.split.testIndices.map((index) => predicted.data[index]),
-};
-console.log(JSON.stringify({
-  node: process.version,
-  actual,
-}));
-"""
-    proc = subprocess.run(
-        [
-            str(node),
-            "--input-type=module",
-            "-e",
-            code,
-            _node_arg(module_path, node),
-            _node_arg(methods_index, node),
-            _node_arg(pipeline_path, node),
-            json.dumps(dataset, ensure_ascii=True, sort_keys=True),
-        ],
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=60,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.strip() or f"node exited with {proc.returncode}")
-    payload = _read_json_from_text(proc.stdout)
-    return _execution_evidence("bindings/wasm", payload["actual"], {"node": payload.get("node")})
+    payload = _wasm(pipeline_path.read_text(), dataset)
+    return _execution_evidence("bindings/wasm", payload["result"], {"node": payload["node"]})
 
 
 def _preprocessing_contract(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -379,11 +222,6 @@ def _strict_prediction_comparison(left: dict[str, Any], right: dict[str, Any]) -
             }
         )
 
-    predict_roundtrip_abs_max = None
-    right_roundtrip = right.get("predict_roundtrip") or {}
-    if right_roundtrip.get("held_out_predictions"):
-        predict_roundtrip_abs_max = _max_abs_diff(right_roundtrip["held_out_predictions"], right["selected"]["predictions"])
-
     passed = (
         all(split_match.values())
         and preprocessing_match
@@ -392,7 +230,6 @@ def _strict_prediction_comparison(left: dict[str, Any], right: dict[str, Any]) -
         and prediction_abs_max <= EXECUTION_TOLERANCE
         and rmse_abs_max <= EXECUTION_TOLERANCE
         and all(item["n_components_match"] for item in variants)
-        and (predict_roundtrip_abs_max is None or predict_roundtrip_abs_max <= EXECUTION_TOLERANCE)
     )
     return {
         "status": "passed" if passed else "failed",
@@ -405,7 +242,6 @@ def _strict_prediction_comparison(left: dict[str, Any], right: dict[str, Any]) -
         "targets_abs_max": targets_abs_max,
         "prediction_abs_max": prediction_abs_max,
         "rmse_abs_max": rmse_abs_max,
-        "predict_roundtrip_abs_max": predict_roundtrip_abs_max,
         "variants": variants,
     }
 

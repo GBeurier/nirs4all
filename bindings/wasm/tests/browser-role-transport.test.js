@@ -4,7 +4,7 @@ import test from 'node:test';
 import { bindOperations } from '../src/methods/browser-operations.mjs';
 import { requireMethodsArtifact } from './methods-artifact.js';
 
-const fixture = new URL('../../../tests/parity/fixtures/n4m_role_pipeline_methods.json', import.meta.url);
+const fixture = new URL('../../rust/nirs4all/tests/parity/fixtures/n4m_role_pipeline_methods.json', import.meta.url);
 const data = JSON.parse(readFileSync(fixture, 'utf8'));
 const matrix = (rows) => ({ rows: rows.length, cols: rows[0].length ?? 1, data: Float64Array.from(rows.flat()) });
 const features = data.feature_names;

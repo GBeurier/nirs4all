@@ -16,9 +16,10 @@ from nirs4all_core import _execution, _pipeline
 
 ROOT = Path(__file__).resolve().parents[2]
 SCENARIO_ID = "e2e-core-ui-custom-app-host"
-ORACLE_PATH = ROOT / "tests" / "parity" / "expected" / "portable_python_oracle.json"
+CRATE = ROOT / "bindings/rust/nirs4all"
+ORACLE_PATH = CRATE / "tests/parity/expected" / "portable_python_oracle.json"
 FIXTURE_REL = "tests/parity/fixtures/portable_methods_pipeline.json"
-FIXTURE_PATH = ROOT / FIXTURE_REL
+FIXTURE_PATH = CRATE / FIXTURE_REL
 OPEN_ARTIFACT = "custom-host-python-open.json"
 RERUN_ARTIFACT = "custom-host-python-rerun.json"
 
@@ -101,7 +102,7 @@ def build_evidence(artifacts_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]
         "fixture_path_match": fixture_path_match,
         "pipeline_name_match": pipeline_name_match,
         "case_name_match": expected["name"] == "portable_methods_pipeline",
-        "fixture": FIXTURE_REL,
+        "fixture": str(FIXTURE_PATH.relative_to(ROOT)),
         "pipeline_name": definition.name,
         "pipeline_classes": classes,
         "plan_step_count": len(plan["preprocessing"]) + 2,

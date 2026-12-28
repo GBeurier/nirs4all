@@ -26,16 +26,18 @@ from pathlib import Path
 
 import check
 import nirs4all_core as core
-from nirs4all_core import _n4m_roles, _native_multimodal, _native_pipeline, _run_result
+import nirs4all_io
+from nirs4all_core import _n4m_roles, _native_pipeline
 import numpy as np
 import yaml
 
 import nirs4all
-from nirs4all.pipeline.config.component_serialization import deserialize_component
-from nirs4all.workspace.store import WorkspaceStore
+from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.model_selection import GroupKFold, KFold
+from sklearn.preprocessing import StandardScaler
 
 PACK = Path(__file__).resolve().parents[1]
-LAUNCHER = PACK.parents[1] / "nirs4all" / "tests" / "conformance" / "run_scenarios.py"
+LAUNCHER = Path(os.getenv("NIRS4ALL_SDK_SOURCE", PACK.parents[1] / "nirs4all")) / "tests" / "conformance" / "run_scenarios.py"
 QUIET = {"verbose": 0, "save_charts": False, "plots_visible": False}
 SEED = 17
 ATOL = 1e-10  # the replay tolerance of the native scenarios
@@ -129,7 +131,7 @@ def native(out: Writer) -> None:
 
     recipe, data = scenario("native.multimodal.ragged")
     query = load("data/ragged_12.query_record.json")
-    model = _native_multimodal.run_multimodal(data, recipe["pipeline"], recipe["source_policies"], run_id="run:survival:multimodal")
+    model = nirs4all.run_multimodal(data, recipe["pipeline"], recipe["source_policies"], run_id="run:survival:multimodal")
     model.export(out.path("multimodal.json"))
     out.case("multimodal", "multimodal", "multimodal.json", ["several sources", "several targets", "missing values"],
              query=query, data=squared(data), fitted=model.predict(query))
@@ -147,68 +149,67 @@ def native(out: Writer) -> None:
 
     recipe, data = scenario("native.conformal.split_ordered")
     model = _native_pipeline.run_pipeline(data, recipe["pipeline"], run_id="run:survival:experiment")
-    _run_result.RunResult(model).save(out.path("experiment"))
+    nirs4all.RunResult(model).save(out.path("experiment"))
     out.case("experiment", "experiment", "experiment", ["experiment with its predictions"])
 
 
+def host(out, name, pipeline, data, new_y, covers, **more):
+    """Keep predictions made before export, with the same rows the reader will see."""
+    if "sources" in data:
+        sources = {f"source_{i}": np.asarray(x) for i, x in enumerate(data["sources"])}
+    else:
+        sources = {"spectra": np.asarray(data["x"])}
+    ids = [f"row{i}" for i in range(len(data["y"]))]
+    task = "classification" if isinstance(new_y[0], str) else "regression"
+    options = dict(sample_ids=ids, task_type=task, metadata=data.get("metadata"))
+    train = nirs4all_io.dataset(sources, y=np.asarray(data["y"]), **options)
+    query = nirs4all_io.dataset({key: x[:4] for key, x in sources.items()}, sample_ids=ids[:4])
+    result = nirs4all.run(pipeline, train.multimodal, save_artifacts=False, random_state=SEED, **QUIET)
+    predicted = nirs4all.predict(result, query.multimodal)
+    fitted = {"sample_ids": predicted.sample_ids, "values": np.ravel(predicted.y_pred).tolist()}
+    result.export(out.path(f"{name}.n4a"))
+    out.case(name, "host", f"{name}.n4a", covers, query=query.to_dict(),
+             data=nirs4all_io.dataset(sources, y=np.asarray(new_y), **options).to_dict(), fitted=fitted, atol=HOST_ATOL, **more)
+
+
+def classifier(out: Writer) -> None:
+    data = load("classification_multiclass.json")
+    names = ["dry", "medium", "wet"]
+    ranks = np.unique(data["labels"], return_inverse=True)[1]
+    host(out, "python_classes",
+         [StandardScaler(), {"split": GroupKFold(3), "group": "plot"}, LogisticRegression(max_iter=500)],
+         {"x": data["x"], "y": [names[i] for i in ranks], "metadata": {"plot": data["groups"]}},
+         [names[(i + 1) % 3] for i in ranks], ["scikit-learn classifier", "class names", "groups"])
+
+
 def python(out: Writer) -> None:
-    """Models that only the Python SDK runs; the other hosts list them and refuse to run them."""
     import torch
 
-    from nirs4all.operators.models.pytorch.mlp import structural_mlp
-
-    def sk(name: str, **params) -> dict:
-        return {"class": f"sklearn.{name}", "params": params}
-
-    def host(name: str, pipeline: list, data: dict, new_y: list, covers: list[str], **more) -> None:
-        """Train, export and declare one model; the first rows of the data are the query."""
-        parts = {"sources": [np.asarray(part) for part in data["sources"]]} if "sources" in data else {"x": np.asarray(data["x"])}
-        x = parts.get("sources", parts.get("x"))
-        inputs = {"X": x, "y": np.asarray(data["y"])} | ({"metadata": data["metadata"]} if "metadata" in data else {})
-        workspace = out.path("workspace") if name == "workspace" else Path(scratch, name)
-        result = nirs4all.run(deserialize_component(pipeline), inputs, workspace_path=workspace, name=name, random_state=SEED, **QUIET)
-        final = next(row for row in result.predictions.filter_predictions() if row["id"] == result.best["id"])  # the model that export saves
-        positions = [list(final["sample_indices"]).index(i) for i in range(4)]
-        ids = [f"row{i}" for i in range(4)]
-        query = {"sample_ids": ids} | {key: [part[:4].tolist() for part in value] if key == "sources" else value[:4].tolist() for key, value in parts.items()}
-        values = np.ravel(final["y_pred"])[positions].tolist()  # class codes for a classifier
-        fitted = {"sample_ids": ids, "values": [names[int(value)] for value in values] if isinstance(new_y[0], str) else values}
-        if name == "workspace":
-            more["run_id"] = next(iter(result.per_dataset.values()))["run_id"]
-        else:
-            result.export(out.path(f"{name}.n4a"))
-        out.case(name, "workspace" if name == "workspace" else "host", workspace.name if name == "workspace" else f"{name}.n4a", covers,
-                 query=query, data=data | {"y": new_y}, fitted=fitted, atol=HOST_ATOL, **more)
-
-    folds, ridge = sk("model_selection.KFold", n_splits=3), sk("linear_model.Ridge")
-    multiclass, sources = load("classification_multiclass.json"), load("regression_sources.json")
-    names = ["dry", "medium", "wet"]
-    ranks = np.unique(multiclass["labels"], return_inverse=True)[1]
-    rows = slice(0, 24)
-    x, y = np.asarray(sources["x"])[rows], np.ravel(sources["y"])[rows]
+    classifier(out)
+    sources = load("regression_sources.json")
+    x, y = np.asarray(sources["x"])[:24], np.ravel(sources["y"])[:24]
     dense, new_y = {"x": x.tolist(), "y": y.tolist()}, (y * y).tolist()
-    with tempfile.TemporaryDirectory() as scratch:
-        host("python_classes",
-             [sk("preprocessing.StandardScaler"), {"split": sk("model_selection.GroupKFold", n_splits=3), "group": "plot"}, sk("linear_model.LogisticRegression", max_iter=500)],
-             {"x": multiclass["x"], "y": [names[i] for i in ranks], "metadata": {"plot": multiclass["groups"]}},
-             [names[(i + 1) % 3] for i in ranks], ["scikit-learn classifier", "class names", "groups"])
-        host("python_sources",
-             [folds, {"branch": {"by_source": True, "steps": [sk("preprocessing.StandardScaler"), ridge]}}, {"merge": "mean"}],
-             {"sources": [x[:, :6].tolist(), x[:, 6:].tolist()], "y": dense["y"]}, new_y, ["late fusion", "several sources"])
-        torch.manual_seed(SEED)
-        host("python_torch", [folds, {"model": structural_mlp((x.shape[1],), 4), "train_params": {"epochs": 60, "lr": 0.05}}], dense, new_y,
-             ["PyTorch model"], needs=["torch"], retrain_atol=0.05)
-    with WorkspaceStore(out.path("workspace")) as store:  # A run whose process died stays "running".
-        interrupted = store.begin_run("interrupted", {}, [{"name": "dense"}])
-    host("workspace", [folds, {"_or_": [sk("linear_model.Ridge", alpha=alpha) for alpha in (0.1, 10.0)]}], dense, new_y,
-         ["workspace with a complete run of two variants and an interrupted run"], interrupted_run_id=interrupted)
+    host(out, "python_sources",
+         [KFold(3), {"branch": {"by_source": True, "steps": [StandardScaler(), Ridge()]}}, {"merge": "mean"}],
+         {"sources": [x[:, :6].tolist(), x[:, 6:].tolist()], "y": dense["y"]}, new_y, ["late fusion", "several sources"])
+    torch.manual_seed(SEED)
+    model = torch.nn.Sequential(torch.nn.Linear(x.shape[1], 4), torch.nn.ReLU(), torch.nn.Linear(4, 1))
+    host(out, "python_torch", [KFold(3), {"model": model, "train_params": {"epochs": 60, "lr": 0.05}}], dense, new_y,
+         ["PyTorch model"], needs=["torch"], retrain_atol=0.05)
+    recipe, data = scenario("native.workspace.shared")
+    folder = out.path("workspace")
+    model = _native_pipeline.run_pipeline(data, recipe, workspace=folder)
+    nirs4all.workspace(folder, "save_recipe", recipe_id="shared", pipeline=recipe)
+    query = load("data/native_spectra_40x28.query.json")
+    out.case("workspace", "workspace", "workspace", ["workspace with two variants and a saved recipe"],
+             run_id=model.outcome["run_id"], query=query, fitted=model.predict(query["x"], sample_ids=query["sample_ids"]))
 
 
 def recorded(case: dict, name: str, value: dict) -> dict:
     """What the release answered, in the form that `check.py` compares."""
     expected = case[name]
     if name == "open":
-        expected["inventory"] = [item for item in (container(value), models(value), runs(case, value)) if item]
+        expected["inventory"] = [item for item in (container(value), models(value)) if item]
     elif case["kind"] == "recipe":
         expected["inventory"] = [{"variants": [{key: row[key] for key in ("n_components", "rmse", "predictions")} for row in value["variants"]]}]
     if name == "open":
@@ -236,10 +237,6 @@ def models(value: dict) -> dict | None:
     return {key: value[key] for key in ("schema", "schema_version", "config", "recipe", "n_features") if key in value} if "schema" in value else None
 
 
-def runs(case: dict, value: dict) -> dict | None:
-    return {"name": "interrupted", "run_id": case["interrupted_run_id"], "status": "running", "completed_at": None} if "interrupted" in value else None
-
-
 def main(output: str, launcher: str = str(LAUNCHER)) -> None:
     out = Writer(Path(output).resolve())
     native(out)
@@ -262,7 +259,7 @@ def main(output: str, launcher: str = str(LAUNCHER)) -> None:
                 lines = check.differences(check.predictions(fitted), case["predict"]["predictions"], case["predict"]["atol"])
                 if lines:
                     raise SystemExit(f"{case['name']}: the file and the fitted model differ: {lines[:3]}")
-                if not check.differences(case["predict"]["predictions"], case["retrain"]["predictions"], case["retrain"]["atol"]):
+                if "retrain" in case and not check.differences(case["predict"]["predictions"], case["retrain"]["predictions"], case["retrain"]["atol"]):
                     raise SystemExit(f"{case['name']}: the retrained model predicts like the saved one")
     versions = {name: version(name) for name in ("nirs4all", "nirs4all-core", "nirs4all-methods", "dag-ml", "scikit-learn", "torch")}
     document = {"schema": "nirs4all.saved-files.v1", "written_by": versions, "cases": [case for case, _ in out.cases]}

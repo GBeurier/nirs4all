@@ -106,9 +106,6 @@ paths. Every `n4a-*` command accepts `--memory-budget-bytes <decimal u64>`.
 - Expose typed ESM APIs and browser-safe WASM loaders.
 - In Node.js a recipe names a module export. See [controllers and ml.js classes](../bindings/wasm/README.md)
   for models, transformations, row filters and folds. A web page cannot start a host program.
-- The JS portable runner, its coefficient DTOs and execution exports are retired.
-  Original source/tests remain non-executable historical references under
-  `tests/parity/reference/core-js-runner/`; no compatibility replay is provided.
 - `run`, `load_model`, `predict` and the functions around them are the functions of Core: its
   WebAssembly module on a page, its program in Node.js. `command` calls any other command of Core,
   such as `portable-pipeline-run`, which gives the evidence of each candidate and the decision.

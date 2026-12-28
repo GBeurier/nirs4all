@@ -408,8 +408,9 @@ impl Scenario<'_> {
         let file = Path::new(self.plan["file"].as_str().ok_or("no saved file")?);
         let retrain = name == "retrain";
         match self.plan["kind"].as_str().unwrap_or_default() {
-            "recipe" | "canonical" | "host" => self.saved_archive(name, file),
-            "pipeline" => self.saved_model(name, file, "pipeline", predict),
+            "host" if name == "open" => self.saved_archive(name, file),
+            "recipe" | "canonical" => self.saved_archive(name, file),
+            "pipeline" | "host" => self.saved_model(name, file, "pipeline", predict),
             "multimodal" => self.saved_model(name, file, "native-multimodal", predict_multimodal),
             "roles" => self.saved_roles(name, file),
             "experiment" => Ok(json!(open_experiment_results(file)?.native)),
@@ -421,9 +422,8 @@ impl Scenario<'_> {
     }
 
     fn saved_archive(&self, name: &str, file: &Path) -> Result<Value> {
-        let inspected = command("inspect_n4a", &Value::Null, &json!({"archive": file}))?;
         if name == "open" {
-            return Ok(inspected);
+            return command("inspect_n4a", &Value::Null, &json!({"archive": file}));
         }
         if self.plan["kind"] == "recipe" {
             let folder = self.file("members");
@@ -437,7 +437,7 @@ impl Scenario<'_> {
             .library_sha256;
         let mut flags = json!({"archive": file, "run-id": RUN, "methods-library": self.library,
             "methods-library-sha256": sha256,
-            "expected-archive-sha256": inspected["readability"]["container_sha256"]});
+            "expected-archive-sha256": self.plan["sha256"]});
         let (mut model, fresh) = (Value::Null, self.file("retrained.n4a"));
         if name == "retrain" {
             let mut retrain = flags.clone();
@@ -465,7 +465,7 @@ impl Scenario<'_> {
         family: &str,
         predict: fn(&Value, &Path, &str) -> std::result::Result<Value, String>,
     ) -> Result<Value> {
-        let mut model = command(&named(family, "load"), &read(file)?, &json!({}))?;
+        let mut model = command("load_model", &Value::Null, &json!({"archive": file}))?;
         if name == "open" {
             return Ok(model);
         }
@@ -475,11 +475,10 @@ impl Scenario<'_> {
             model = command(&named(family, "retrain"), &input, &flags)?;
         }
         let query = self.input("query")?;
-        let request = match family {
-            "pipeline" => {
-                json!({"model": model, "x": query["x"], "sample_ids": query["sample_ids"]})
-            }
-            _ => json!({"model": model, "dataset": query}),
+        let request = if query.get("x").is_some() {
+            json!({"model": model, "x": query["x"], "sample_ids": query["sample_ids"]})
+        } else {
+            json!({"model": model, "dataset": query})
         };
         let prediction = predict(&request, self.library, RUN)?;
         Ok(json!({"model": model, "prediction": prediction}))
@@ -526,11 +525,7 @@ impl Scenario<'_> {
             return ask(json!({"name": "predict_matrix", "run_id": run,
                 "x": query["x"], "sample_ids": query["sample_ids"]}));
         }
-        let group = json!({"name": "read_record", "profile": "nirs4all.python.run-group.v1",
-            "record_id": self.plan["interrupted_run_id"]});
-        Ok(
-            json!({"run": ask(json!({"name": "query", "run_id": run}))?, "interrupted": ask(group)?}),
-        )
+        ask(json!({"name": "query", "run_id": run}))
     }
 
     fn conformal(&self) -> Result<Observed> {

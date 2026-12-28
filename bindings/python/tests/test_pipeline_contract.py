@@ -6,7 +6,7 @@ from pathlib import Path
 from nirs4all_core import _execution, _pipeline
 
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[3] / "bindings/rust/nirs4all"
 FIXTURE_DIR = ROOT / "tests" / "parity" / "fixtures"
 
 
@@ -24,10 +24,6 @@ class PipelineContractTests(unittest.TestCase):
             with self.subTest(case=case["name"]):
                 recipe = {key: value for key, value in case.items() if key != "components"}
                 self.assertEqual(_execution.parse_execution_plan(recipe)["nComponents"], case["components"])
-        for copy in (
-            ROOT / "bindings/rust/nirs4all/tests/parity/fixtures/execution_contract_cases.json",
-        ):
-            self.assertEqual(copy.read_bytes(), corpus_path.read_bytes())
 
     def test_all_shared_json_and_yaml_fixtures_normalize_to_same_pipeline(self) -> None:
         fixture_names = sorted(path.stem for path in FIXTURE_DIR.glob("portable_*.json"))

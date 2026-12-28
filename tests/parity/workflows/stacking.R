@@ -1,7 +1,0 @@
-read <- function(name) paste(readLines(name, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
-query <- jsonlite::fromJSON(read("query.json"), simplifyVector = FALSE)
-fitted <- nirs4all::nirs4all_run(read("stack.json"), read("data.json"), save_artifacts = FALSE)
-nirs4all::nirs4all_export(fitted, "r-model.json")
-rows <- do.call(rbind, lapply(query$x, unlist))
-replay <- nirs4all::nirs4all_predict("r-model.json", rows, unlist(query$sample_ids))
-writeLines(attr(replay, "native_json", exact = TRUE), "r-replay.json", useBytes = TRUE)

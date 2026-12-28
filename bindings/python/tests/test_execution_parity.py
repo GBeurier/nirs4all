@@ -4,7 +4,7 @@ from pathlib import Path
 
 from nirs4all_core import _execution, _pipeline
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[3] / "bindings/rust/nirs4all"
 FIXTURE_DIR = ROOT / "tests" / "parity" / "fixtures"
 ORACLE_PATH = ROOT / "tests" / "parity" / "expected" / "portable_python_oracle.json"
 

@@ -64,10 +64,7 @@ and unknown owners stay opaque in the inspect view.
 
 MATLAB/Octave and R go through the `n4a-write`, `n4a-read` and `inspect_n4a` CLI
 commands. The storage actions use their own symbols, so they never alias a
-canonical native action. The profile is source-declared and its common
-write/read/update/refusal gate over `tests/parity/fixtures/n4a_host_opaque_v1`
-is pending a first executed run; the JavaScript/WASM and MATLAB/Octave entries
-name the agreed symbols that those host files must define.
+canonical native action. The [installed exchange](PARITY.md) checks inspection and prediction refusals for a Python model.
 
 ### ONNX linear regression profile
 

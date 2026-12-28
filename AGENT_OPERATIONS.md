@@ -22,7 +22,7 @@ Preserve existing edits and work on a topic branch from the requested base.
 
 ## Implement and verify
 
-For a catalog change, follow the [five-host procedure](tests/parity/catalog/README.md).
+For a catalog change, follow the [catalog test guide](tests/parity/catalog/README.md).
 Start with the weighted PLS case in `operands.json`. Reorder the keyed weights
 and expect unchanged predictions. Remove a training weight and expect refusal.
 Exercise the linked runtime with role-state export and cold replay. The

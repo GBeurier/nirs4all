@@ -11,7 +11,7 @@ from pathlib import Path
 
 from nirs4all_core import _execution, _n4m_roles, _pipeline
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[3] / "bindings/rust/nirs4all"
 FIXTURES = ROOT / "tests/parity/fixtures"
 PYTHON_TRAINED = json.loads((FIXTURES / "n4m_roles_v8_python_trained.json").read_text(encoding="utf-8"))
 PYTHON_NAMED = json.loads((FIXTURES / "n4m_roles_v8_python_named.json").read_text(encoding="utf-8"))

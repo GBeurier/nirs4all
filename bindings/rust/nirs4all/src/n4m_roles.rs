@@ -636,18 +636,23 @@ impl N4mRolePipeline {
             }
             RoleTarget::ClassIds(ids) => (ids.clone(), None),
             RoleTarget::Labels(labels) => {
-                let mut names = labels.clone();
-                names.sort();
-                names.dedup();
-                let ids = labels
-                    .iter()
-                    .map(|label| names.binary_search(label).map(|index| index as i64))
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|_| "label encoding failed".to_string())?;
-                (ids, Some(names.into_iter().map(ClassLabel::Name).collect()))
+                let (ids, classes) = Self::encode_labels(labels)?;
+                (ids, Some(classes))
             }
         };
         Self::fit_prepared(recipe, &inputs.labels(&ids), feature_names, class_names)
+    }
+
+    pub(crate) fn encode_labels(labels: &[String]) -> Result<(Vec<i64>, Vec<ClassLabel>), String> {
+        let mut names = labels.to_vec();
+        names.sort();
+        names.dedup();
+        let ids = labels
+            .iter()
+            .map(|label| names.binary_search(label).map(|index| index as i64))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "label encoding failed".to_string())?;
+        Ok((ids, names.into_iter().map(ClassLabel::Name).collect()))
     }
 
     /// Fit with the Methods input contract, including weights, feature
@@ -661,7 +666,7 @@ impl N4mRolePipeline {
         Self::fit_prepared(recipe, inputs, feature_names, None)
     }
 
-    fn fit_prepared(
+    pub(crate) fn fit_prepared(
         recipe: &Value,
         inputs: &FitInputs<'_>,
         feature_names: Option<&[&str]>,

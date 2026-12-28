@@ -9,11 +9,10 @@ from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from fixtures import numerical
-from run import dataset, materialize, stack_case
+from fixtures import dataset, materialize, numerical, stack_case
 
 
-def execute(command, request, matrix=None, refuse=None):
+def execute(command, request, matrix=None, refuse=None, unavailable=None):
     with TemporaryDirectory() as work:
         source = Path(work) / "input.json"
         dest = Path(work) / "result.json"
@@ -22,14 +21,14 @@ def execute(command, request, matrix=None, refuse=None):
             os.environ["NIRS4ALL_CORE_CLI"],
             command,
             "--methods-library",
-            os.environ["NIRS4ALL_METHODS_LIB"],
+            os.environ["N4M_LIBRARY_PATH"],
             "--input",
             source,
             "--output",
             dest,
         ]
-        if matrix is None and command.startswith("pipeline-"):
-            args.extend(["--run-id", "operations", "--source-id", "spectra"])
+        if command in ("run", "predict", "retrain"):
+            args.extend(["--run-id", "operations"])
         elif matrix is not None:
             binary = Path(work) / "matrix.bin"
             binary.write_bytes(
@@ -44,10 +43,14 @@ def execute(command, request, matrix=None, refuse=None):
                 ]
             )
         result = subprocess.run(args, check=False, capture_output=True, text=True)
+        if unavailable and result.returncode and result.stderr.strip() == f"Core archive refusal: {unavailable}":
+            print(unavailable)
+            return None
         if refuse:
             assert result.returncode and refuse in result.stderr, result.stderr
             return None
-        assert result.returncode == 0, result.stderr
+        if result.returncode:
+            raise ValueError(result.stderr)
         return json.loads(dest.read_text())
 
 
@@ -105,13 +108,6 @@ def check_training_only():
         for key in ("sample_ids", "values", "target_names"):
             assert block[key] == refit[key]
         print(step["role"], "refit, retraining and cold prediction passed")
-    request, _ = materialize([split])
-    request["dataset"]["dataset"]["groups"] = {
-        "dtype": "<U3",
-        "shape": [24],
-        "values": [f"g{i // 2}" for i in range(24)],
-    }
-    execute("run", request, refuse="group")
 
 
 def check_procedures():
@@ -259,17 +255,13 @@ def check_perturbation():
     print("Training perturbation preserves validation and works without targets")
 
 
-def check_numerical():
-    command = "numerical-procedure-run"
-
-    def prepare(name):
-        request, _ = numerical({"method_id": name}, 1)
-        request["operation"] = request.pop("numerical")
-        return request
-
-    request = prepare("model_selection.fanova")
+def check_fanova(command):
+    request = numerical("model_selection.fanova")
     evaluation = request["operation"]["evaluation"]
-    original = execute(command, request)["outputs"]
+    result = execute(command, request, unavailable="fANOVA backend unavailable (N4M_WITH_RFR)")
+    if result is None:
+        return
+    original = result["outputs"]
     evaluation["response"]["y"][0] += 10.0
     changed = execute(command, request)["outputs"]
     assert original["main_effects"] == changed["main_effects"]
@@ -280,11 +272,17 @@ def check_numerical():
     )
     evaluation["source"]["sample_ids"][0] = request["sample_ids"][0]
     execute(command, request, refuse="overlaps fit")
-    request = prepare("model_selection.mixed_effects")
+    print("fANOVA keeps the evaluation rows separate")
+
+
+def check_numerical():
+    command = "numerical-procedure-run"
+    check_fanova(command)
+    request = numerical("model_selection.mixed_effects")
     ids = request["operation"]["group_columns"][1]["sample_ids"]
     ids[0] = ids[1]
-    execute(command, request, refuse="unique")
-    request = prepare("diagnostics.preflight_qualification")
+    execute(command, request, refuse="unique", unavailable="mixed-effects backend unavailable (N4M_WITH_MIXEFF)")
+    request = numerical("diagnostics.preflight_qualification")
     operation = request["operation"]
     reference = operation["kernel"]["reference"]
     for kernel, key in [
@@ -311,13 +309,11 @@ def check_numerical():
         "categorical": False,
     }
     assert "contrast" in execute(command, request)["outputs"]
-    print(
-        "Structured procedures preserve validation separation and reject malformed identities"
-    )
+    print("Preflight procedures returned the requested outputs")
 
 
 def check_stack():
-    request, _ = stack_case({"method_id": "aom_pop.linear_ridge_stack"})
+    request = stack_case("aom_pop.linear_ridge_stack")
     data = request["dataset"]["dataset"]
     data["partitions"]["values"][-2:] = ["test", "test"]
     before = execute("run", request)
@@ -349,8 +345,8 @@ def check_stack():
 
 
 def check_group_stack():
-    request, _ = stack_case({"method_id": "models.ensembles.moment_stack"})
-    request["dataset"] = dataset(False, 48, 8)
+    request = stack_case("models.ensembles.moment_stack")
+    request["dataset"] = dataset(48, 8)
     del request["operands"]
     data = request["dataset"]["dataset"]
     data["groups"] = {

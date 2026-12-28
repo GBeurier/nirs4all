@@ -7,12 +7,13 @@
 into `<output-dir>/archive.<version>.<case>/` with a plan for the launchers, so
 that no host touches the committed files. `judge` compares the observation of a
 host with `expected.json`, which the release wrote with its files, and expects
-the refusals of `hosts.json`. It uses the standard library only.
+a clear refusal when a Python operator has no host. It uses the standard library only.
 """
 
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 import os
 import shutil
@@ -42,12 +43,14 @@ def plan(folder: Path, case: dict, work: Path) -> None:
     (work / "files").mkdir(parents=True)
     document = {"id": case["id"], "route": "archive", "kind": case["kind"], "recipe": None}
     document["operations"] = [name for name in OPERATIONS if name in case]
-    document |= {name: case[name] for name in ("run_id", "interrupted_run_id", "needs") if name in case}
+    document |= {name: case[name] for name in ("run_id", "needs") if name in case}
     for name in PATHS:
         if name in case:
-            source, target = folder / case[name], work / "files" / case[name]
+            source, target = folder / case[name], work / "files" / Path(case[name]).name
             (shutil.copytree if source.is_dir() else shutil.copyfile)(source, target)
             document[name] = str(target)
+    if case["kind"] == "canonical":
+        document["sha256"] = hashlib.sha256(Path(document["file"]).read_bytes()).hexdigest()
     (work / "plan.json").write_text(json.dumps(document), encoding="utf-8")
 
 
@@ -131,6 +134,12 @@ def inventory(expected: list, document, atol: float) -> list[str]:
     return [line for wanted in expected for line in min((differences(wanted, item, atol) for item in objects), key=len, default=["no document"])]
 
 
+def expected_refusal(host: str, kind: str, name: str) -> str | None:
+    if kind == "host" and host != "python" and name != "open":
+        return "needs a `python` host"
+    return None
+
+
 def judge_operation(name: str, expected: dict, observed: dict, refusal: str | None) -> list[str]:
     status, message = observed.get("status"), observed.get("message", "")
     if refusal is not None:
@@ -144,7 +153,7 @@ def judge_operation(name: str, expected: dict, observed: dict, refusal: str | No
     for reader in (predictions, stored, scores):
         recorded = expected.get(reader.__name__)
         if recorded:
-            found = reader(value)
+            found = reader(value.get("prediction", value) if reader is predictions else value)
             # A container inspection reports members, not scores: the retrain result has them.
             if reader is not scores or found or name != "open":
                 failures += differences(recorded, found, atol, reader.__name__)
@@ -152,7 +161,6 @@ def judge_operation(name: str, expected: dict, observed: dict, refusal: str | No
 
 
 def judge(output: Path, host: str) -> int:
-    refusals = json.loads((HERE / "hosts.json").read_text(encoding="utf-8"))[host]
     failed = skipped = 0
     found = cases()
     for _, case in found:
@@ -165,7 +173,7 @@ def judge(output: Path, host: str) -> int:
         lines = [] if observation["status"] == "ok" else [f"{observation['status']}: {observation.get('message', '')}"]
         for name in OPERATIONS:
             if name in case and not lines:
-                refusal = refusals.get(f"{case['kind']}.{name}")
+                refusal = expected_refusal(host, case["kind"], name)
                 observed = (observation.get("fit") or {}).get(name, {})
                 lines = [f"{name}: {line}" for line in judge_operation(name, case[name], observed, refusal)]
         failed += bool(lines)
