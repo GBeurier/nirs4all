@@ -62,6 +62,7 @@ def _condition(wanted: Any) -> Callable[[Any], bool] | None:
 
 def matrices_of(data: Any) -> list[np.ndarray]:
     """The matrix of each source, from one matrix or from a list with one for each source."""
+    data = nio.as_matrix(data)
     blocks = [real_array(block) for block in (data if isinstance(data, (list, tuple)) else [data])]
     if not blocks or any(block.ndim != 2 for block in blocks):
         raise ValueError(f"The samples are a matrix of rows and columns for each source, and not arrays of shape {[block.shape for block in blocks]}")
@@ -211,6 +212,7 @@ class SpectroDataset:
         if len(counts) != len(copied):
             raise ValueError(f"count must be a number or a list with one number for each of the {len(copied)} selected rows")
         origins = np.repeat(copied, counts)
+        data = nio.as_matrix(data)
         blocks = [real_array(block) for block in (data if isinstance(data, (list, tuple)) else [data])]
         blocks = [block[:, 0] if block.ndim == 3 and block.shape[1] == 1 else block for block in blocks]
         if (shapes := [block.shape for block in blocks]) != (expected := [(len(origins), x.shape[1]) for x in self._x]):
@@ -619,9 +621,7 @@ class SpectroDataset:
     def repetition(self) -> str | None:
         """The metadata column that names the sample of each scan: the declared one, a `sample_id` with several scans, or the column
         of `aggregate`. The folds keep the scans of a sample together."""
-        column = self._identity.get("sample_id")
-        cells = nio.metadata_columns({} if column is None else {column: self._metadata[column]})
-        named: str | None = nio.sample_column({"identity": self._identity, "partitions": self._rows["partition"].tolist(), "metadata": cells, **self.settings})
+        named: str | None = nio.sample_column(self.declared()[0])
         return named
 
     def set_repetition(self, column: str | Literal[False] | None) -> None:

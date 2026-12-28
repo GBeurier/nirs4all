@@ -137,7 +137,7 @@ def explain(
 
         if x is None:
             raise ValueError(_ONE_SOURCE.format(f"engine='{engine}'"))
-        if "metadata" in given:
+        if given.get("dataset", {}).get("dataset", {}).get("metadata"):
             raise ValueError(f"engine='{engine}' reads the columns alone, without `metadata`; use the default engine.")
         record = explain_with(engine, fitted, x, method=explainer_type, names=given.get("feature_names"), **options)
 

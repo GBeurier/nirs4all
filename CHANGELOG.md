@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+- Prediction, transformation and explanation read dataset tuples and mappings as training does, including the groups in `(X, y, {"groups": g})`.
+
 - Example R03 names the four predictions used by the final forest.
 - Updated the Python examples and their source links for the current recipes, results and model files.
 - A chart step and `chart()` accept a `renderer`, a host name or a Python function that returns a matplotlib figure or file content.

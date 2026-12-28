@@ -238,7 +238,7 @@ def item_of(data: Any) -> dict[str, Any]:
         return {"dataset": _multimodal(data)}
     if isinstance(data, DatasetConfigs):
         return items_of(data)[0]
-    if not isinstance(data, (SpectroDataset, str, Path, Mapping, tuple, np.ndarray, CatalogDataset)):
+    if not isinstance(data, (SpectroDataset, str, Path, Mapping, tuple, list, np.ndarray, CatalogDataset)):
         raise UnsupportedRecipe(f"Core does not read a `{type(data).__name__}` as a dataset.")
     return _item(rows_of(data), isinstance(data, SpectroDataset))
 

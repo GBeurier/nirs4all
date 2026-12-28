@@ -33,6 +33,7 @@ def rows_of(data: Any) -> Rows:
     """
     if isinstance(data, SpectroDataset):
         return data.declared()
+    data = nio.as_matrix(data)
     if isinstance(data, (np.ndarray, tuple)):
         return _of_arrays(data)
     return _configs(data).rows_at(0)
@@ -40,6 +41,7 @@ def rows_of(data: Any) -> Rows:
 
 def read_dataset(data: Any) -> SpectroDataset:
     """The dataset that `data` names, as in `rows_of`, for reading its rows."""
+    data = nio.as_matrix(data)
     if isinstance(data, (np.ndarray, tuple)):
         dataset: SpectroDataset = view(*rows_of(data))
     else:
@@ -105,8 +107,7 @@ def _of_arrays(data: np.ndarray | tuple[Any, ...]) -> Rows:
     if isinstance(data, np.ndarray):
         return array_rows(data, partitions={"test": slice(None)})
     x, y, parts = (*data, None, None)[:3]
-    sources = x if isinstance(x, list) else [x]
-    if not sources or not all(isinstance(source, np.ndarray) and source.ndim for source in sources):
+    if not isinstance(x, (np.ndarray, list)):
         raise TypeError("X must be an array, or a list with one array per source")
     if len(data) > 3 or not isinstance(parts, (dict, type(None))):
         raise TypeError("A dataset tuple is (X, y), (X, y, {'groups': labels}) or (X, y, {'train': rows, 'test': rows}); use {'train_x', 'train_y', 'test_x', 'test_y'} for separate arrays")
