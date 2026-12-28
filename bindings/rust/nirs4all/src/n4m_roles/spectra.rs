@@ -60,7 +60,9 @@
 //! measured d of EPO). Its sample IDs must be the spectra sample IDs in the
 //! same order; any other alignment is refused, never reordered.
 
-use super::{context, matrix, native, recipe_step, roles, Context, N4mRolePipeline, RoleTarget, Value};
+use super::{
+    context, matrix, native, recipe_step, roles, Context, N4mRolePipeline, RoleTarget, Value,
+};
 use n4m::roles::{Estimator, FitInput, FitInputs, InputRequirement, MethodResult, RoleStepInfo};
 
 /// `N4M_CAP_COLUMN_ALIGNED` (Methods ABI 2.24): output column j of the
