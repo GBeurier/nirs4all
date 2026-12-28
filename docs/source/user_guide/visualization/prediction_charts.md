@@ -177,8 +177,17 @@ chart("targets", dataset=dataset).save("targets.svg")
 chart("spectral_distribution", dataset=dataset).save("distribution.svg")
 ```
 
-`folds` needs a dataset with folds. To see the folds of a run, the rows that it removed or its copies, write a chart
-step in the recipe: {doc}`in_pipeline_charts`.
+By default `folds` shows the folds of the dataset. Give the recipe and the same optional
+`random_state` as in `run` to see its folds before fitting a model. A splitter that reads
+spectra sees the preprocessing steps before it.
+
+```python
+preview = chart("folds", dataset=dataset, pipeline=recipe, random_state=7)
+for fold in preview.description["folds"]:
+    print(fold["fold_id"], fold["train_sample_ids"], fold["validation_sample_ids"])
+```
+
+To see the rows that a run removed or its copies, see {doc}`in_pipeline_charts`.
 
 ![Range, quartiles and mean of the spectra](../../assets/spectral_distribution.png)
 

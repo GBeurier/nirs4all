@@ -91,7 +91,9 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
             - ``results_path``: a folder that gets one folder with the scores, the predictions and the model of each run.
 
     Returns:
-        The result of Core: ``best``, ``best_score``, ``top(n)``, ``predictions``, ``predict(X)`` and ``export("model.n4a")``.
+        A native recipe of transformations alone with ``candidates=[{}]`` returns the operations in dataset order.
+        Use ``save_artifacts=False`` and read each operation’s ``to_dict()["blocks"][-1]`` for the spectra.
+        A scored run gives the result of Core: ``best``, ``best_score``, ``top(n)``, ``predictions``, ``predict(X)`` and ``export("model.n4a")``.
 
     Raises:
         UnsupportedRecipe: Core does not run this recipe, this dataset or this option. The text says what to change.

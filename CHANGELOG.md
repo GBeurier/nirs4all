@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.11.0] - Unreleased
 
 - `explain` accepts `vip`, `selectivity_ratio` and `coefficients`. The fitted profile has one value per feature or group and supports the spectral chart.
+- Preview a recipe’s folds with `chart("folds", dataset=data, pipeline=recipe)`. A run of native transformations alone returns its data blocks, including the held-out rows.
 
 - `by_repetition=True` works with `repetition="fruit", aggregate=False`, as in 1.10.
 - `tuning` finds named pairs such as `("pca", PCA(2))` in branches, choices and the steps of a source.

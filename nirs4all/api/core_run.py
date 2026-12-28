@@ -108,7 +108,7 @@ def run_on_core(
         if "could not convert string to float" in str(error) and (words := _words(datasets)):
             raise ValueError(f"{error}\n{words}") from error
         raise
-    if prediction_names is not None:
+    if all("blocks" in run._record for run in runs):
         return runs
     result = RunResult(runs)
     for warning in result.warnings:

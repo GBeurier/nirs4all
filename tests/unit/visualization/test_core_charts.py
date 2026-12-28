@@ -344,3 +344,45 @@ def test_dataset_folds_do_not_replace_the_result_of_a_run():
     dataset.set_folds([([0, 1, 2], [3, 4, 5]), ([3, 4, 5], [0, 1, 2])])
     run = nirs4all.run([Ridge()], dataset, save_artifacts=False, verbose=0)
     assert chart("top_models", run, dataset).description == chart("top_models", run).description
+
+
+def test_fold_chart_previews_a_python_recipe():
+    data, _ = _repeated("lots", lambda x, lot: x[:, 0] + lot)
+    recipe = [KFold(3, shuffle=True, random_state=9), Ridge()]
+    preview = chart("folds", dataset=data, pipeline=recipe).description
+    run = nirs4all.run(recipe, data, save_artifacts=False, verbose=0)
+    assert preview["folds"] == run.pipeline.outcome["effective_plan"]["fold_set"]["folds"]
+    assert preview["panels"][0]["x"]["categories"][-1] == "Test (9)"
+
+
+def test_fold_chart_uses_the_run_seed_for_a_stratified_split():
+    data = np.random.default_rng(42).normal(size=(30, 7)), np.arange(30) % 3
+    recipe = [StratifiedKFold(3, shuffle=True), LogisticRegression()]
+    preview = chart("folds", dataset=data, pipeline=recipe, random_state=8).description
+    run = nirs4all.run(recipe, data, random_state=8, save_artifacts=False, verbose=0)
+    assert preview["folds"] == run.pipeline.outcome["effective_plan"]["fold_set"]["folds"]
+
+
+def test_a_fold_preview_needs_a_dataset_and_no_run():
+    data, _ = _dataset()
+    recipe = [KFold(3), Ridge()]
+    with pytest.raises(ValueError, match="dataset"):
+        chart("folds", pipeline=recipe)
+    with pytest.raises(ValueError, match="result"):
+        chart("folds", pipeline=recipe, dataset=data, result={})
+    with pytest.raises(ValueError, match="pipeline"):
+        chart("folds", dataset=data, random_state=2)
+    with pytest.raises(ValueError, match="folds"):
+        chart("spectra", dataset=data, pipeline=recipe)
+
+
+def test_transformation_blocks_include_held_out_rows():
+    data, x = _dataset()
+    pipeline = {"steps": [{"method_id": "preprocessing.scaling.standard_scale", "role": "transformer"}], "candidates": [{}]}
+    run, = nirs4all.run(pipeline, data, save_artifacts=False, verbose=0)
+    block = run.to_dict()["blocks"][-1]
+    assert block["coordinates"] == [1000, 1100, 1200, 1300]
+    assert block["unit"] == "nm"
+    assert block["sample_ids"] + block["held_out"]["sample_ids"] == [f"s{i}" for i in range(8)]
+    values = block["values"] + block["held_out"]["values"]
+    np.testing.assert_allclose(values, (x - x[:6].mean(axis=0)) / x[:6].std(axis=0))
