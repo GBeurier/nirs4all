@@ -6,15 +6,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use dag_ml_core::{NumericMatrix, PortablePredictorPackage};
+use dag_ml_core::NumericMatrix;
 use n4m::explain::{
     affine_form, background_rows, default_group_width, groups_by_source, linear_shap,
-    model_agnostic_shap, AffineForm, ShapBaseline, ShapMethod, ShapOptions, AFFINE_TOLERANCE,
+    model_agnostic_shap, ShapBaseline, ShapMethod, ShapOptions, AFFINE_TOLERANCE,
 };
 use n4m::{Context, Matrix, MatrixRef};
 use nirs4all_io_core::public_dataset as io;
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use super::dsl_sources::{Columns, NewRows};
 use super::{read_rows, FittedPipeline};
@@ -144,31 +144,58 @@ struct Predicted {
 
 struct Model<'a> {
     pipeline: FittedPipeline,
+    rows: &'a NewRows,
+    labelled: bool,
     run_id: &'a str,
 }
 
 impl Model<'_> {
-    /// `metadata` holds one value for each column that a branch reads, the same for all rows.
-    fn predict(
-        &mut self,
-        x: NumericMatrix,
-        metadata: &Map<String, Value>,
-    ) -> Result<Predicted, String> {
+    // Two masks with the same sample name cannot share a prediction batch.
+    fn batch_rows(&self) -> usize {
+        if self.labelled {
+            1
+        } else {
+            ShapOptions::default().max_batch_rows
+        }
+    }
+
+    fn masked(&mut self, x: NumericMatrix, row: Option<usize>) -> Result<Predicted, String> {
         let count = x.rows;
-        let repeated = |(name, value): (&String, &Value)| (name.clone(), json!(vec![value; count]));
-        let rows = NewRows {
-            sample_ids: (0..count).map(|row| format!("explain:{row}")).collect(),
-            numbered_rows: true,
-            units: None,
-            groups: None,
+        let original = self.rows;
+        let at = row.filter(|_| self.labelled);
+        let sample_ids = match at {
+            Some(at) => vec![original.sample_ids[at].clone()],
+            None => (0..count).map(|row| format!("explain:{row}")).collect(),
+        };
+        let metadata = match (row, original.metadata.as_object()) {
+            (Some(at), Some(columns)) => {
+                let repeated = |(name, cells): (&String, &Value)| {
+                    (name.clone(), Value::Array(vec![cells[at].clone(); count]))
+                };
+                Value::Object(columns.iter().map(repeated).collect())
+            }
+            _ => Value::Null,
+        };
+        self.predict(NewRows {
+            sample_ids,
+            numbered_rows: at.is_none() || original.numbered_rows,
+            units: at.and_then(|i| original.units.as_ref().map(|u| vec![u[i].clone()])),
+            groups: at.and_then(|i| original.groups.as_ref().map(|g| vec![g[i].clone()])),
             x,
-            metadata: match metadata.is_empty() {
-                true => Value::Null,
-                false => Value::Object(metadata.iter().map(repeated).collect()),
-            },
+            metadata,
             warnings: Vec::new(),
             columns: Columns::default(),
-        };
+        })
+    }
+
+    fn predict(&mut self, rows: NewRows) -> Result<Predicted, String> {
+        let count = rows.x.rows;
+        let places = rows
+            .sample_ids
+            .iter()
+            .cloned()
+            .zip(0usize..)
+            .collect::<BTreeMap<_, _>>();
         let outcome = self.pipeline.predict(rows, self.run_id)?;
         let package = self.pipeline.package();
         let names = package.output_bindings[0].class_labels.concat();
@@ -208,11 +235,7 @@ impl Model<'_> {
         let width = values.first().map_or(0, Vec::len);
         let mut ordered = vec![None; count];
         for (id, row) in ids.iter().zip(values) {
-            let row_of = id
-                .as_str()
-                .strip_prefix("explain:")
-                .and_then(|n| n.parse::<usize>().ok());
-            let slot = row_of.and_then(|row| ordered.get_mut(row));
+            let slot = places.get(id.as_str()).map(|row| &mut ordered[*row]);
             *slot.ok_or("the model answers for a row that it was not given")? = Some(row);
         }
         let mut data = Vec::with_capacity(count * width);
@@ -268,18 +291,18 @@ fn rounded(value: f64) -> f64 {
 /// refusal in `refused`: the errors of Methods have a kind of their own.
 fn answers<'a, 'm>(
     model: &'a mut Model<'m>,
-    metadata: &'a Map<String, Value>,
+    row: Option<usize>,
     range: &'a mut Range,
     refused: &'a mut Option<String>,
 ) -> impl FnMut(&Matrix) -> Result<Matrix, n4m::Error> + use<'a, 'm> {
-    |batch| {
+    move |batch| {
         let cell = |cell: &f64| if *cell == MISSING { f64::NAN } else { *cell };
         let rows = NumericMatrix {
             values: batch.data.iter().map(cell).collect(),
             rows: batch.rows,
             cols: batch.cols,
         };
-        let predicted = model.predict(rows, metadata);
+        let predicted = model.masked(rows, row);
         predicted
             .map(|predicted| {
                 widen(range, &predicted.values);
@@ -370,44 +393,12 @@ fn checked_rows(name: &str, rows: Option<&Vec<usize>>, count: usize) -> Result<V
     Ok(rows.clone())
 }
 
-/// The metadata columns that a branch of the recipe reads.
-fn read_metadata(package: &PortablePredictorPackage) -> Result<BTreeSet<String>, String> {
-    let nodes = &package.effective_plan.graph_plan.graph.nodes;
-    let views = nodes
-        .iter()
-        .filter_map(|node| node.metadata.get("dsl_branch_view_plan"));
-    let mut columns = BTreeSet::new();
-    for view in views {
-        let view: dag_ml_core::BranchViewPlan =
-            serde_json::from_value(view.clone()).map_err(|error| error.to_string())?;
-        columns.extend(view.selector.metadata.into_keys());
-    }
-    Ok(columns)
-}
-
-fn numbers(rows: &[Vec<f64>]) -> NumericMatrix {
-    NumericMatrix {
-        values: rows.concat(),
-        rows: rows.len(),
-        cols: rows.first().map_or(0, Vec::len),
-    }
-}
-
-fn table(rows: &[Vec<f64>], columns: usize) -> Matrix {
-    Matrix {
-        data: rows.concat(),
-        rows: rows.len(),
-        cols: columns,
-    }
-}
-
 /// What a method of Methods answers, `[row][group][output]`, row-major.
 struct Attributed {
     kind: &'static str,
     attributions: Vec<f64>,
     std_error: Option<Vec<f64>>,
     expected: Matrix,
-    prediction: Matrix,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -449,14 +440,25 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     if joins.map_err(|error| error.to_string())? {
         return Err("an explanation changes the columns of one row, and the final model of this stack reads one prediction of each source for all the rows of a sample: explain a base model of the stack, which reads one row alone".into());
     }
-    let mut model = Model { pipeline, run_id };
     let rows = read_rows(record, "pipeline-explain", &["options"], None)?;
+    let graph = &package.effective_plan.graph_plan.graph;
+    let labelled = crate::methods::reads_labels(graph).map_err(|error| error.to_string())?;
+    let by_row = labelled
+        || graph
+            .nodes
+            .iter()
+            .any(|node| node.metadata.contains_key("dsl_branch_view_plan"));
+    let mut model = Model {
+        pipeline,
+        run_id,
+        rows: &rows,
+        labelled,
+    };
     let columns = rows.x.cols;
     if columns == 0 {
         return Err("give at least one row to explain, and as many columns in every row".into());
     }
-    let x = rows.x.values.chunks(columns).map(<[f64]>::to_vec);
-    let x = x.collect::<Vec<_>>();
+    let x = rows.x.values.chunks(columns).collect::<Vec<_>>();
     let mut warnings = rows.warnings.clone();
     let explained = checked_rows("sample_indices", options.sample_indices.as_ref(), x.len())?;
     let population = checked_rows(
@@ -490,32 +492,19 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         warnings
             .push("the background is 1 row, so each value is a difference with this row".into());
     }
-    let pick = |rows_of: &[usize]| {
-        rows_of
-            .iter()
-            .map(|row| x[*row].clone())
-            .collect::<Vec<_>>()
+    let spectra = |which: &[usize]| Matrix {
+        data: which.iter().flat_map(|row| x[*row]).copied().collect(),
+        rows: which.len(),
+        cols: columns,
     };
-    let background_x = pick(&background);
-
-    // The rows that a branch reads apart are explained apart: a changed row keeps the
-    // metadata of the row that it comes from.
-    let reads = read_metadata(model.pipeline.package())?;
-    let mut parts: Vec<(Map<String, Value>, Vec<usize>)> = Vec::new();
-    for (position, row) in explained.iter().enumerate() {
-        let cell =
-            |name: &String| Some((name.clone(), rows.metadata.get(name)?.get(*row)?.clone()));
-        let metadata: Map<_, _> = reads.iter().filter_map(cell).collect();
-        match parts.iter_mut().find(|part| part.0 == metadata) {
-            Some(part) => part.1.push(position),
-            None => parts.push((metadata, vec![position])),
-        }
-    }
+    let background_x = spectra(&background);
+    let parts = explained.chunks(if by_row { 1 } else { explained.len() });
+    let row_of = |part: &[usize]| by_row.then(|| part[0]);
 
     let not_affine = crate::methods::not_affine(model.pipeline.package());
     let mut not_affine = not_affine.map_err(|error| error.to_string())?;
     let read = explained.iter().chain(&background);
-    let missing = read.flat_map(|row| &x[*row]).any(|cell| cell.is_nan());
+    let missing = read.flat_map(|row| x[*row]).any(|cell| cell.is_nan());
     if missing && !matches!(options.baseline, Baseline::Background) {
         return Err(format!(
             "`baseline`: `{}` computes with the cells, and some have no value; use `background`",
@@ -525,20 +514,27 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     if missing {
         not_affine.get_or_insert_with(|| "some cells have no value".into());
     }
-    let mut affine: Option<AffineForm> = None;
+    let mut affine = Vec::new();
     if matches!(options.method, Method::Auto | Method::Linear) && not_affine.is_none() {
-        let mut refused = None;
-        let form = affine_form(
-            &context,
-            table(&pick(&explained), columns).as_ref(),
-            table(&background_x, columns).as_ref(),
-            AFFINE_TOLERANCE,
-            ShapOptions::default().max_batch_rows,
-            answers(&mut model, &parts[0].0, &mut Range::new(), &mut refused),
-        );
-        affine = form.map_err(|error| refused.unwrap_or_else(|| native(error)))?;
+        for positions in parts.clone() {
+            let row = row_of(positions);
+            let mut refused = None;
+            let form = affine_form(
+                &context,
+                spectra(positions).as_ref(),
+                background_x.as_ref(),
+                AFFINE_TOLERANCE,
+                model.batch_rows(),
+                answers(&mut model, row, &mut Range::new(), &mut refused),
+            );
+            let Some(form) = form.map_err(|error| refused.unwrap_or_else(|| native(error)))? else {
+                affine.clear();
+                break;
+            };
+            affine.push(form);
+        }
     }
-    if options.method == Method::Linear && affine.is_none() {
+    if options.method == Method::Linear && affine.is_empty() {
         let reason = not_affine
             .unwrap_or_else(|| "its predictions do not follow a line on these rows".into());
         return Err(format!(
@@ -546,7 +542,7 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         ));
     }
     let method = match options.method {
-        Method::Auto if affine.is_some() => Method::Linear,
+        Method::Auto if !affine.is_empty() => Method::Linear,
         Method::Auto => Method::Permutation,
         method => method,
     };
@@ -585,25 +581,26 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     }
     let grouped = (groups.len() < columns).then_some((codes.as_slice(), groups.len()));
 
-    let shown = model.predict(numbers(&pick(&explained[..1])), &parts[0].0)?;
+    let shown = model.predict(rows.clone())?;
     let outputs = shown.values.cols;
     if shown.classes {
         warnings.push("this classifier has no probabilities: the values explain the number of the predicted class".into());
     }
     let block = groups.len() * outputs;
-    let mut attributions = vec![0.0; explained.len() * block];
+    let mut attributions = Vec::with_capacity(explained.len() * block);
     let mut errors: Option<Vec<f64>> = None;
-    let mut expected = vec![0.0; explained.len() * outputs];
-    let mut prediction = expected.clone();
+    let mut expected = Vec::with_capacity(explained.len() * outputs);
+    let prediction = explained
+        .iter()
+        .flat_map(|row| &shown.values.data[row * outputs..(row + 1) * outputs])
+        .copied()
+        .collect::<Vec<_>>();
     let mut kind = "";
     let (mut changed, mut own_range) = (Range::new(), Range::new());
-    for (metadata, positions) in &parts {
-        let own = positions
-            .iter()
-            .map(|at| x[explained[*at]].clone())
-            .collect::<Vec<_>>();
-        let own = table(&own, columns);
-        let answer = if let Some(form) = &affine {
+    widen(&mut own_range, &shown.values);
+    for (part, positions) in parts.enumerate() {
+        let own = spectra(positions);
+        let answer = if let Some(form) = affine.get(part) {
             let answer = linear_shap(
                 &context,
                 own.as_ref(),
@@ -618,18 +615,15 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
                 attributions: answer.attributions,
                 std_error: None,
                 expected: answer.expected,
-                prediction: answer.predictions,
             }
         } else {
-            let known = model.predict(numbers(&background_x), metadata)?;
-            widen(&mut own_range, &known.values);
             sampled(
                 &mut model,
                 &context,
                 &own,
-                &table(&background_x, columns),
+                &background_x,
                 grouped,
-                metadata,
+                row_of(positions),
                 method,
                 &options,
                 outputs,
@@ -637,19 +631,10 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
             )?
         };
         kind = answer.kind;
-        widen(&mut own_range, &answer.prediction);
-        for (from, to) in positions.iter().enumerate() {
-            let copy = |target: &mut [f64], source: &[f64], width: usize| {
-                target[to * width..(to + 1) * width]
-                    .copy_from_slice(&source[from * width..(from + 1) * width]);
-            };
-            copy(&mut attributions, &answer.attributions, block);
-            copy(&mut expected, &answer.expected.data, outputs);
-            copy(&mut prediction, &answer.prediction.data, outputs);
-            if let Some(own) = &answer.std_error {
-                let every = errors.get_or_insert_with(|| vec![0.0; explained.len() * block]);
-                copy(every, own, block);
-            }
+        attributions.extend(answer.attributions);
+        expected.extend(answer.expected.data);
+        if let Some(own) = answer.std_error {
+            errors.get_or_insert_with(Vec::new).extend(own);
         }
     }
 
@@ -833,7 +818,7 @@ fn sampled(
     x: &Matrix,
     background: &Matrix,
     grouping: Option<(&[i64], usize)>,
-    metadata: &Map<String, Value>,
+    row: Option<usize>,
     method: Method,
     options: &Options,
     outputs: usize,
@@ -861,7 +846,7 @@ fn sampled(
         lime_kernel_width: options.lime_kernel_width,
         lime_ridge: options.lime_ridge,
         seed: options.seed,
-        ..ShapOptions::default()
+        max_batch_rows: model.batch_rows(),
     };
     let coded = |table: &Matrix| Matrix {
         data: table
@@ -884,7 +869,7 @@ fn sampled(
         background,
         grouping,
         settings,
-        answers(model, metadata, range, &mut refused),
+        answers(model, row, range, &mut refused),
     );
     let answer = answer.map_err(|error| refused.unwrap_or_else(|| native(error)))?;
     Ok(Attributed {
@@ -892,6 +877,5 @@ fn sampled(
         attributions: answer.attributions,
         std_error: answer.std_error,
         expected: answer.expected,
-        prediction: answer.predictions,
     })
 }

@@ -403,8 +403,12 @@ fn metrics(seen: &Observed, targets: &[String], classes: &[Value]) -> Result<Vec
         };
         return targets.iter().enumerate().map(read).collect();
     }
-    let observed = truth.iter().map(|row| label(&row[0]));
-    let observed = observed.collect::<Result<Vec<_>, _>>()?;
+    let pairs = truth
+        .iter()
+        .zip(predicted)
+        .filter(|(row, _)| !row[0].is_null());
+    let pairs = pairs.map(|(row, point)| Ok((label(&row[0])?, point)));
+    let (observed, predicted): (Vec<_>, Vec<_>) = pairs.collect::<Result<_, String>>()?;
     let names = observed.iter().chain(&predicted).collect::<BTreeSet<_>>();
     let codes = names
         .iter()

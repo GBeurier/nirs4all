@@ -60,15 +60,19 @@ function described(made, code, params) {
 function completed(made, { operator, params }) {
   for (const name of Object.keys(params ?? {}))
     if (made.params && !Object.hasOwn(made.params, name)) throw new Error(`${operator} has no parameter ${name}: it has ${Object.keys(made.params).join(', ')}`);
-  return { ...made.params, ...params };
+  // Undefined leaves the library's own default in effect.
+  return Object.fromEntries(Object.entries({ ...made.params, ...params }).filter(([, value]) => value !== undefined));
 }
 
 // The ml.js adapters take arrays of rows and save the library's own model.
 async function mlController(key, found) {
   const { createMlJsEstimator, createMlJsPca } = await import('./ml-estimator-adapters.js');
   const ml = { [key]: found };
+  // ml.js ignores unknown options. Name the ones its constructors read, without setting their defaults.
+  const parameters = (...names) => Object.fromEntries(names.map((name) => [name, undefined]));
   const arrays = ({ rows, cols, values }) => Array.from({ length: rows }, (_, i) => Array.from(values.subarray(i * cols, (i + 1) * cols)));
   if (key === 'PCA') return controller({
+    params: parameters('center', 'scale', 'isCovarianceMatrix', 'method', 'nCompNIPALS', 'ignoreZeroVariance'),
     fit: (x, y, params) => JSON.stringify(createMlJsPca({ ml, params }).fit(arrays(x)).toJSON()),
     transform: (state, x) => createMlJsPca({ ml }).load(JSON.parse(state)).transform(arrays(x)),
   });
@@ -76,6 +80,10 @@ async function mlController(key, found) {
   const estimator = (params) => createMlJsEstimator({ ml, estimatorName, params });
   const fit = (x, y, params) => estimator(params).fit(arrays(x), Array.from(y.values)).toJSON();
   return controller({
+    params: key === 'KNN' ? parameters('k', 'distance')
+      : key.startsWith('DecisionTree') ? parameters('gainFunction', 'splitFunction', 'minNumSamples', 'maxDepth', 'gainThreshold')
+      : parameters('maxFeatures', 'replacement', 'seed', 'nEstimators', 'treeOptions', 'useSampleBagging', 'noOOB', 'maxSamples',
+        ...key === 'RandomForestRegression' ? ['selectionMethod'] : []),
     task: estimatorName.endsWith('Classifier') ? 'classification' : 'regression',
     fit: key.startsWith('RandomForest') ? (x, y, params, info) => fit(x, y, { seed: info.seed, ...params }) : fit,
     predict: (state, x) => estimator().load(state).predict(arrays(x)),
