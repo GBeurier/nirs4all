@@ -9,12 +9,11 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
-import numpy as np
 import pandas as pd
 from nirs4all_core.methods import UnsupportedRecipe
-from nirs4all_io import dataset_item, metadata_columns
+from nirs4all_io import metadata_columns
 
-from nirs4all.data.inputs import array_rows, read_dataset
+from nirs4all.data.inputs import read_dataset
 
 from .core_run import record_of
 
@@ -74,6 +73,9 @@ def _record(place: str, data: Any) -> dict[str, Any]:
     """The rows of an option as a record, from arrays or from some rows of a dataset. The models decide the task.
     IO joins the measured targets to those of the training rows and Core checks their identity."""
     if isinstance(data, (tuple, list)):
+        if len(data) == 2 and data[0] is not None and data[1] is not None:
+            x, y = data
+            return record_of((x.astype(float) if isinstance(x, pd.DataFrame) else x, y))
         data = dict(zip(ROWS, data, strict=False)) if 2 <= len(data) <= len(ROWS) else {}
     if not (isinstance(data, Mapping) and ("X" in data or "selector" in data)):
         raise ValueError(f"`{place}` takes arrays, as `(X, y)` or a mapping with `X` and `y`, or `{{'dataset': ..., 'selector': ...}}`.")
@@ -90,16 +92,6 @@ def _record(place: str, data: Any) -> dict[str, Any]:
         if (metadata := data.get("metadata")) is not None:
             request["metadata"] = metadata_columns(pd.DataFrame(metadata, dtype=object))
         return dataset._view.ask("selected_record", {"record": record_of(dataset), "selector": dataset._selector(selector), **request})
-    _known(data, set(ROWS), place)
     if data.get("X") is None or data.get("y") is None:
         raise UnsupportedRecipe(f"`{place}` needs its features `X` and its target `y`: Core computes the scores itself.")
-    given = {name: data.get(name) for name in ("sample_ids", "groups", "metadata")}
-    if isinstance(given["metadata"], (list, tuple)):  # One mapping for each row.
-        given["metadata"] = pd.DataFrame(given["metadata"], dtype=object)
-    x = data["X"]
-    if isinstance(x, pd.DataFrame):
-        x = x.astype(float)
-    elif isinstance(x, (list, tuple)) and x and np.ndim(x[0]) == 1:
-        x = np.asarray(x, dtype=float)
-    rows, matrices = array_rows(x, data["y"], name="dataset", **given)
-    return dataset_item(rows, matrices)["dataset"]
+    return record_of(data)

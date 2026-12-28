@@ -7,11 +7,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import numpy as np
 import pandas as pd
-from nirs4all_core import FittedModel, NativeMultimodal, NativePipeline, RunResult, StepRows, load_model
+from nirs4all_core import Experiment, FittedModel, NativeMultimodal, NativePipeline, RunResult, StepRows, Workspace, load_model
 
 from nirs4all.data.dataset import real_array
 from nirs4all.hosts import PythonHost
@@ -20,30 +21,43 @@ from .core_run import methods_library, record_of
 from .results import PredictResult
 
 
-def core_model(source: Any) -> NativePipeline | NativeMultimodal | FittedModel | None:
+def core_model(source: Any, row: Any = None) -> NativePipeline | NativeMultimodal | FittedModel | None:
     """The model of Core that `source` names, or None when Core did not make it."""
     from .session import Session
 
     if isinstance(source, Session):
         source = source._trained()
-    if isinstance(source, (NativePipeline, NativeMultimodal, FittedModel)):
-        return source
-    if isinstance(source, RunResult):
-        return source.pipeline
     if isinstance(source, Mapping) and {"run_id", "variant_id", "refit_context"} <= source.keys():
-        return _model_of_row(source)
+        row, source = source, getattr(source, "run", None)
+        if source is None:
+            raise ValueError("This row does not hold its run. Pass the row as the result gives it, the result, or the `.n4a` file that `result.export` writes.")
+    if isinstance(source, Workspace):
+        if not row:
+            raise ValueError("Name the run of the workspace")
+        with TemporaryDirectory() as folder:
+            return core_model(source.export_model(row, Path(folder) / "model.n4a"))
+    if isinstance(source, Experiment):
+        source = source.path
+    if isinstance(source, bytes):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "model.n4a"
+            path.write_bytes(source)
+            return core_model(path, row)
     if isinstance(source, (str, Path)):
         if not Path(source).exists():
             raise FileNotFoundError(f"There is no model file `{source}`.")
-        return load_model(source, methods_library_path=methods_library(), host=PythonHost())
+        source = load_model(source, methods_library_path=methods_library(), host=PythonHost())
+    if row is not None:
+        if isinstance(row, str):
+            row = {"run_id": row}
+        if isinstance(source, (NativePipeline, RunResult)):
+            return source.model_of(row)
+        raise ValueError("Give a run, its .n4a file, an experiment or a workspace with the row")
+    if isinstance(source, RunResult):
+        return source.pipeline
+    if isinstance(source, (NativePipeline, NativeMultimodal, FittedModel)):
+        return source
     return None
-
-
-def _model_of_row(row: Mapping[str, Any]) -> NativePipeline:
-    run: NativePipeline | None = getattr(row, "run", None)
-    if run is None:
-        raise ValueError("This row does not hold its run. Pass the row as the result gives it, the result, or the `.n4a` file that `result.export` writes.")
-    return RunResult(run).model_of(row)
 
 
 def predict(model: NativePipeline | NativeMultimodal | FittedModel, data: Any, sample_ids: Any) -> PredictResult:

@@ -608,15 +608,17 @@ def test_public_run_engine_dagml_separation_branch_by_metadata(tmp_path, monkeyp
         for position, sample_int in enumerate(part_test):
             test_pred[sample_int] = float(pred[position])
             test_true[sample_int] = float(true[position])
-    test_keys = sorted(test_pred)
+    test_keys = [name for name in test if name in test_pred]
     test_baseline = float(np.sqrt(mean_squared_error([test_true[k] for k in test_keys], [test_pred[k] for k in test_keys])))
     assert abs(result.best_rmse - test_baseline) < 1e-3, (result.best_rmse, test_baseline)
 
+    stored = dataset.index_column("sample")
     rows = result.predictions.filter_predictions()
     for role, fold, reference in [("val", "avg", oof_pred), ("test", "final", test_pred)]:
         row, = [r for r in rows if r["partition"] == role and r["fold_id"] == fold and r["branch_name"] is None]
-        assert sorted(row["sample_indices"]) == sorted(reference)
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), [reference[i] for i in row["sample_indices"]], atol=1e-3, rtol=0)
+        names = [stored[i] for i in row["sample_indices"]]
+        assert sorted(names) == sorted(reference)
+        np.testing.assert_allclose(np.ravel(row["y_pred"]), [reference[name] for name in names], atol=1e-3, rtol=0)
 
     held = test_keys[::-1]
     query = {"X": np.asarray(dataset.x({"sample": test_keys}, layout="2d"))[::-1],

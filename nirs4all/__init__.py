@@ -24,7 +24,6 @@ if TYPE_CHECKING:
         Workspace,
         apply_calibration,
         bind_training_runtimes,
-        change_spectra,
         command,
         create_workspace,
         diagnostics,
@@ -161,7 +160,6 @@ _MODULES = {
     "Workspace": "nirs4all_core",
     "apply_calibration": "nirs4all_core",
     "bind_training_runtimes": "nirs4all_core",
-    "change_spectra": "nirs4all_core",
     "command": "nirs4all_core",
     "create_workspace": "nirs4all_core",
     "diagnostics": "nirs4all_core",
@@ -226,6 +224,17 @@ def workspace(path: Any, operation: str, *, read_only: bool = False, **fields: A
     return nirs4all_core.native_workspace(path, operation, read_only=read_only, **fields)["result"]
 
 
+def change_spectra(datasets: Any, scenario: dict[str, Any], *, sources: Any = None, methods_library_path: Any = None, cli: Any = None) -> list[dict[str, Any]]:
+    """Apply one robustness scenario to the spectra of each dataset."""
+    import nirs4all_core
+
+    from .api.core_run import record_of
+    from .data.dataset import SpectroDataset
+
+    rows = [record_of(data) if isinstance(data, SpectroDataset) else data for data in datasets]
+    return nirs4all_core.change_spectra(rows, scenario, sources=sources, methods_library_path=methods_library_path, cli=cli)
+
+
 def pipeline_columns(recipe: Any, data: Any, source_id: str | None = None) -> dict[str, Any]:
     """Describe the columns before and after each step without fitting."""
     import nirs4all_core
@@ -282,34 +291,21 @@ def results(object: Any, what: str = "top", **options: Any) -> Any:
     if isinstance(object, Workspace):
         rows = object.predictions()
     elif isinstance(object, Experiment):
-        rows = Predictions(object.view)
+        rows = Predictions(object.view, runs={object.index["run_id"]: object})
     else:
         rows = object.predictions
     if what in ("top", "query"):
         return rows._ask(what, **options)
+    if what == "best":
+        return {key: rows._row(value) if isinstance(value, dict) else value for key, value in rows._answers(what, **options).items()}
     return rows._answers(what, **options)
 
 
 def model(object: Any, row: Any = None) -> Any:
     """Select the final model of a result or of a row."""
-    from nirs4all_core import Experiment, RunResult, Workspace
-
     from .api.core_model import core_model
-    from .api.session import Session
 
-    if isinstance(object, Session):
-        object = object._trained()
-    if isinstance(row, str):
-        row = {"run_id": row}
-    if isinstance(object, Workspace):
-        if not row or not row.get("run_id"):
-            raise ValueError("Name the run of the workspace")
-        object = object.experiment(row["run_id"])
-    if isinstance(object, Experiment):
-        object = object.model_archive
-    if isinstance(object, RunResult) and row is not None:
-        return object.model_of(row)
-    fitted = core_model(object)
+    fitted = core_model(object, row)
     if fitted is None:
         raise ValueError("Give a trained model, its run, or its file")
     return fitted

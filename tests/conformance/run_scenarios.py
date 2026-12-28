@@ -253,8 +253,65 @@ def read_file(plan: dict) -> dict:
     return {"status": "ok", "message": "", "fit": fit, "replay": None}
 
 
+def dataset_calls(recipe: dict) -> dict:
+    """Call methods on the same SpectroDataset. Edits change it in place."""
+    import pandas as pd
+
+    data = nirs4all.dataset(**recipe["dataset"])
+    answers = {}
+    for step in recipe["steps"]:
+        name, args = step["call"], step["args"]
+        if "folds" in args:
+            args["folds"] = [(fold["train_sample_ids"], fold["validation_sample_ids"]) for fold in args["folds"]]
+        if step["first"] == "datasets":
+            args["datasets"] = [data]
+        if step["first"] == "prediction":
+            run = nirs4all.run(recipe["pipeline"], data, save_artifacts=False, save_charts=False, verbose=0)
+            args["prediction"] = nirs4all.predict(run, nirs4all.dataset(**args["prediction"]))
+        value = getattr(data if step["first"] == "data" else nirs4all, name)(**args)
+        if "answer" not in step:
+            continue
+        if isinstance(value, pd.DataFrame):
+            value = value.astype(object).where(value.notna(), None).to_dict(orient="list")
+        elif isinstance(value, np.ndarray):
+            value = value.tolist()
+        elif isinstance(value, tuple):
+            value = {"values": value[0].tolist(), "how": value[1]}
+        elif step["result"] == "Datasets":
+            value = value[0]["dataset"]["sources"][0]["array"]["values"]
+        elif step["result"] == "Variants":
+            value = [{key: choice["value"] for key, choice in plan["choices"].items()} for plan in value]
+        if "fields" in step:
+            value = {key: value[key] for key in step["fields"]}
+        answers[step["answer"]] = value
+    return {"status": "ok", "message": "", "fit": answers, "replay": run.cv_best_score}
+
+
 def observe(plan: dict, work: Path) -> dict:
     route = plan["route"]
+    if route == "dataset-calls":
+        return dataset_calls(plan["recipe"])
+    if route == "workspace-rows":
+        recipe = plan["recipe"]
+        folder = work / f"{HOST}.workspace"
+        train = [nirs4all.dataset(np.array(recipe["x"]), y, name=name, sample_ids=recipe["sample_ids"]) for name, y in recipe["targets"].items()]
+        query = recipe["query"]
+        data = nirs4all.dataset(np.array(query["x"]), query["y"], sample_ids=query["sample_ids"])
+        nirs4all.run(recipe["pipeline"], train, refit=recipe["refit"], workspace_path=folder, save_charts=False, verbose=0)
+        fit = {}
+        with nirs4all.open_workspace(folder) as workspace:
+            for row in nirs4all.results(workspace, group_by="dataset"):
+                model = nirs4all.model(workspace, row)
+                key = f'{row["dataset"]}{row["params"]["alpha"]:g}'
+                file = nirs4all.export(model, work / f"{HOST}.{key}.n4a")
+                why = nirs4all.explain(model, data, method="exact", verbose=0, plots_visible=False).to_explanation_v1()
+                cal = nirs4all.calibrate(model, data, coverages=.5)
+                report = nirs4all.robustness(model, data)
+                again = nirs4all.retrain(model, data, mode="transfer")
+                fit[key] = [nirs4all.predict(model, data).y_pred[0], nirs4all.predict(nirs4all.load_model(file), data).y_pred[0],
+                            np.ravel(why["prediction"])[0], cal["calibrators"][0]["[]"]["radii"][0]["value"],
+                            report["reference"]["metrics"][0]["metrics"]["rmse"], nirs4all.predict(again, data).y_pred[0]]
+        return {"status": "ok", "message": "", "fit": fit, "replay": None}
     if route == "dataset-records":
         import pandas as pd
 
@@ -267,7 +324,7 @@ def observe(plan: dict, work: Path) -> dict:
             x = pd.DataFrame(recipe["x"], columns=case["columns"]) if "columns" in case else np.array(recipe["x"])
             y = pd.DataFrame(case["targets"]) if "targets" in case else np.array(recipe["y"])
             try:
-                data = nirs4all.dataset(x, y, **options)
+                data = nirs4all.dataset(plan["query"]) if case.get("files") else nirs4all.dataset(x, y, **options)
             except ValueError as error:
                 records[name] = {"refusal": str(error)}
                 continue
@@ -281,7 +338,7 @@ def observe(plan: dict, work: Path) -> dict:
                 data.add_targets(pd.DataFrame({"b": more["b"], "a": more["a"]}))
             records[name] = record_of(data)
             if "run" in plan["operations"]:
-                train = nirs4all.dataset(np.array(recipe["train"]["x"]), recipe["train"]["y"])
+                train = nirs4all.dataset(plan["data"]) if case.get("files") else nirs4all.dataset(np.array(recipe["train"]["x"]), recipe["train"]["y"])
                 quiet = dict(save_artifacts=False, save_charts=False, verbose=0)
                 run = nirs4all.run(recipe["pipeline"], train, test_data=data, **quiet)
                 tuning = dict(recipe["tuning"], score_data={"dataset": data, "selector": {}})

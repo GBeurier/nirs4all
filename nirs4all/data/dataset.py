@@ -31,9 +31,7 @@ Rows = tuple[dict[str, Any], list[np.ndarray]]
 def real_array(values: Any) -> np.ndarray:
     """The values as numbers in double precision. A conversion of NumPy would drop the imaginary parts."""
     if isinstance(values, pd.DataFrame):
-        for name, column in values.items():
-            if not pd.api.types.is_numeric_dtype(column) or pd.api.types.is_complex_dtype(column):
-                raise ValueError(f"X needs numbers in column {name!r}")
+        nio.check_features(values)
         return values.to_numpy(dtype=float, na_value=np.nan)
     if np.iscomplexobj(values):
         raise ValueError("The samples have real numbers, and not complex ones: give np.abs(X), X.real, or both parts as columns.")
@@ -56,7 +54,7 @@ def matrices_of(data: Any) -> list[np.ndarray]:
 def sources_of(tables: Sequence[Any], names: Sequence[Any] = ()) -> list[dict[str, Any]]:
     """Pass table labels separately from the bands the user gives."""
     return [
-        {"name": str(names[i]) if names else None, "columns": list(map(str, table.columns)) if isinstance(table, pd.DataFrame) else None}
+        {"name": str(names[i]) if names else None, "columns": nio.column_names(table)}
         for i, table in enumerate(tables)
     ]
 
@@ -335,7 +333,7 @@ class SpectroDataset:
         table = target_table(values)
         if not table.size:
             return
-        answer = self._change("add_targets", columns=nio.target_columns(table), target_names=target_names_of(values))
+        answer = self._change("add_targets", columns=nio.target_columns(table), target_names=nio.column_names(values))
         if answer["order"] is not None:
             table = table[:, answer["order"]]
         known = self._raw
@@ -661,12 +659,6 @@ def target_table(values: Any) -> np.ndarray:
     return nio.target_cells(values)
 
 
-def target_names_of(values: Any) -> list[str] | None:
-    if isinstance(values, pd.DataFrame) and not values.columns.equals(pd.RangeIndex(values.shape[1])):
-        return list(map(str, values.columns))
-    return None
-
-
 def dataset(
     X: Any, y: Any = None, *, sample_ids: Any = None, metadata: Any = None, groups: Any = None,
     repetition: str | None = None, partition: Any = None, wavelengths: Any = None, unit: str = "nm",
@@ -685,7 +677,7 @@ def dataset(
         "groups": nio.metadata_cells(list(groups)) if isinstance(groups, (np.ndarray, pd.Series, pd.Index, pd.Categorical)) else groups,
         "partitions": [partition] if isinstance(partition, str) else partition,
         "repetition": repetition, "task_type": task_type, "folds": folds, "aggregate": aggregate,
-        "independent_unit_ids": independent_unit_ids, "target_names": target_names_of(y) if target_names is None else target_names,
+        "independent_unit_ids": independent_unit_ids, "target_names": nio.column_names(y) if target_names is None else target_names,
     }
     rows = {key: value for key, value in rows.items() if value is not None}
     if y is not None:

@@ -24,6 +24,17 @@
 | `validate()` | Raises an error if a run has no predictions, or a score that is not a number |
 | `close()` | Frees the memory. The files stay |
 
+A run exported with `result.export("run.n4a")` keeps all its refitted models. For a recipe with
+at least two variants and `refit={"top_k": 2}`, select the second one with a row from the same run.
+
+```python
+row = result.top(2)[1]
+model = nirs4all.model("run.n4a", row)  # The file's bytes work too.
+prediction = nirs4all.predict(model, X_new)
+```
+
+Without a row, the winner answers.
+
 ## Predictions
 
 `result.predictions`, and `open_workspace(path).predictions()` for all runs of a workspace.

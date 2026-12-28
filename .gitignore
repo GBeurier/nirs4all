@@ -168,3 +168,6 @@ bench/tabpfn_paper/tabpfn3/
 # Nested linked worktrees are independent checkouts, never source artifacts.
 /_worktrees/
 tests/integration/INTEGRATION_TEST_SUMMARY.md
+.playwright-mcp/
+/*.png
+.claude/scheduled_tasks.lock

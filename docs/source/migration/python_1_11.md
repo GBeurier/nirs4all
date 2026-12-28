@@ -50,7 +50,7 @@ The dataset operations take their dataset as the receiver. For example, `data.ro
 | `seed=7` in `explain`, `generate`, `expand_recipe`, `generate_variants` or `robustness` | `random_state=7`, as in `run` and `retrain`. Keep `_seed_`, `finetune_params.seed` and `tuning.seed` inside recipes. |
 
 A pandas DataFrame passed as `X` gives the same bands during training and replay. Numeric column labels are wavelengths in nm.
-Other labels are feature names. Give `sample_ids` to name rows. The DataFrame index is ignored.
+Other labels are feature names. Whole numbers from 0 or 1, such as the default pandas column index, count the columns: they are names and no wavelengths, unless you give `header_unit`. A CSV header or an explicit column label such as `"0"` names a band or a target. Give `sample_ids` to name rows. The DataFrame index is ignored.
 To replace the column labels, pass either `wavelengths` or `feature_names`. Giving both raises an error.
 For sample IDs at or above 2⁵³, use integers or text so that no digits are lost.
 
@@ -298,7 +298,7 @@ another order.
 | `predictions.set_repetition_column("lot")` | `repetition="lot"` in the dataset, or `top(3, by_repetition="lot")` for one answer |
 | `with predictions:` | Remove it. `with open_workspace(path) as workspace:` closes the files |
 | `save_artifacts=False` kept the scores and the predictions in the workspace | It writes nothing there. `pandas.DataFrame(result.filter()).to_pickle("run.pkl")` keeps the scores and the predictions of a run without its models |
-| A stored model of one source or one branch, by its `chain_id` | The workspace keeps the model of `result.best`. Write the others before you close the result: `for row in result.top(): result.export(f"{row['branch_name']}.n4a", row)` |
+| A stored model of one source or one branch, by its `chain_id` | `nirs4all.model(workspace, row)` uses the refit of that result row. A run ID alone selects the winner. Use `refit={"top_k": 2}` in `run` to keep the two best pipelines |
 | `save_workspace_predict_result`, `load_workspace_predict_result(s)` | `prediction.to_dataframe().to_csv(path)`, then `pandas.read_csv(path)`. The workspace keeps the predictions of its runs: `open_workspace(path).predictions()` |
 | `save_workspace_tuning_result`, `load_workspace_tuning_result` | Each run of a workspace keeps its searches: `open_workspace(path).experiment(run_id).view["manifest"]["run"]["searches"]`. `result.searches` has the same mappings, with the `run_id` of each |
 | `result.top(5)`, also with `score_scope="all"`, `"mix"`, `"flat"` or `"auto"`, had the final models among its rows | The average of the folds for each candidate. `result.top(5, score_scope="refit")` ranks the final models by their validation score, and with `rank_partition="test"` by their score on the test rows |
@@ -321,20 +321,20 @@ another order.
 | `result.best_score`, `best_rmse` of a run with `engine="native"`: the validation score | The score on the test rows, NaN without test rows. `result.cv_best_score` and `result.cv_best["scores"]["val"]["rmse"]` have the validation score |
 | `result.selection`, `result.best_mae` | `result.cv_best["metric"]`, `result.cv_best["partition"]` and `result.cv_best["scores"]["val"]["mae"]` |
 | `predict(data=X, session=s)` | `s.predict(X)` |
-| `predict(chain_id=..., workspace_path="ws", data=X, trust_host_state=True)` | `open_workspace("ws").export_model(result.run_id, "model.n4a")`, then `predict("model.n4a", X)` |
+| `predict(chain_id=..., workspace_path="ws", data=X, trust_host_state=True)` | `open_workspace("ws").export_model(row, "model.n4a")`, then `predict("model.n4a", X)` |
 | `explain(result, X, session=s)` | `explain(result, X)`: the model decides everything that a session gave |
 | `run(recipe, data, session=s)` trained the session, and refused another recipe | It takes only the options of `s`. `s.run(data)` trains the model of the session |
 | `retrain(model, data, mode="transfer")` gave a result with scores | It gives the new model, fitted once on all the rows. Predict rows that it did not see and compare them with their targets, or `model.export("model.n4a")` |
 | `retrain(..., name="2027")` | The name of the data: `SpectroDataset("2027")`, or `name:` in the dataset file. `result.per_dataset` has this key |
 | `verbose`, `save_artifacts` of `retrain` | Remove them: `retrain` prints nothing, and gives a model that you `export` |
 | `retrain(..., results_path="new")` | `retrain(model, data).export("new.n4a")` |
-| `predict("model.n4a", X, output="output:nir")` of a file with a model for each source or branch | A file has one model. Write one for each: `result.export("nir.n4a", source=row)`, with the row `final` of its model in `result.filter(fold_id="final")`, then `predict("nir.n4a", X)` |
+| `predict("model.n4a", X, output="output:nir")` of a file with a model for each source or branch | `predict(nirs4all.model("model.n4a", row), X)` with the row of this model in `result.filter(fold_id="final")` |
 | `verbose`, `name`, `workspace_path`, `all_predictions` of `predict` | Remove them: `predict` prints nothing, writes nothing, and answers with one model |
 | `PredictResult(..., preprocessing_steps=[...])` | Remove it. `result.best["steps"]` lists the steps of a model |
 | `ExplainResult(shap_values=..., feature_names=...)`, `explanation.shap_values` | `nirs4all.explain` makes the object. Its numbers are `explanation.values` |
 | The files `summary.html` and `provenance.json` of `explain(..., output_dir=...)` | `explanation_v1.json` has the method, its settings and the groups of columns. `shap_values.csv` and `input_features.csv` stay |
 | `prediction.metadata["archive_path"]`, `["engine"]`, `["execution_profile"]`, `["archive_fingerprint"]` and the description of the predictor | `prediction.model_name`. Keep the path yourself: `prediction.metadata["archive"] = "model.n4a"` |
-| `prediction.metadata["target_domain"]` | `prediction.metadata["cut_points"]`: the points that cut each target into classes. `prediction.scoring_targets(y)` is the same call |
+| `prediction.metadata["target_domain"]` | `prediction.metadata["cut_points"]`: the points that cut each target into classes, keyed by target name for several learned cuts. `prediction.scoring_targets(y)` matches DataFrame columns by name |
 | `methods_library_path=` of `run`, `predict` and `load_session` | The variable `N4M_LIBRARY_PATH`, set before Python starts: one library for the training and the predictions |
 | `run(..., source_id=..., native_profile=..., embed_training_record=True)` | `nirs4all_core.produce_n4a_native(record, source_id, recipe_json, embed_training_record=True, ...)`. Remove `native_profile`: the recipe decides |
 | `session.status` | `session.is_trained` |
@@ -513,7 +513,7 @@ result.interval(0.9).lower, result.interval(0.9).upper
 | A `PredictResult` or its dictionary, with `y_true` | `calibrate_predictions(y, prediction.y_pred, prediction.sample_ids, coverages=0.9)` |
 | Two rows with the same `sample_ids` were refused | They are two scans of one sample: one score, the larger error, and one unit in `unit_coverage`. Give two names to two samples |
 | `result_metadata=`, `target_name`, `predictor_fingerprint`, `run_id`, `pipeline_id`, `chain_id`, `prediction_id` | `save_workspace_calibrated_result("ws", calibration, metadata={"run_id": result.run_id, "target": "protein"})`. For a prediction, `PredictResult(y_pred, sample_ids=ids, metadata={...})` before `predict_calibrated`, which keeps them |
-| `calibrate({"chain_id": ..., "workspace_path": "ws"})` | `open_workspace("ws").export_model(result.run_id, "model.n4a")`, then `calibrate("model.n4a", data)` |
+| `calibrate({"chain_id": ..., "workspace_path": "ws"})` | `open_workspace("ws").export_model(row, "model.n4a")`, then `calibrate("model.n4a", data)` |
 | `load_workspace_calibrated_result("ws", fingerprint)` | The identifier that `save_workspace_calibrated_result` returned |
 | The metadata of each calibration sample in the result | The calibration keeps their names in `sample_ids`. Keep the other columns in your own table |
 | A result with a row `best` in an object of your own | `calibrate(own.best, data)` |
@@ -878,6 +878,8 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | A search with one value of `Ridge.alpha` and the two bands reversed in the `score_data` DataFrame | 1e308 | 0.795 | The search now reads the bands by name. The old trial returned its failure value |
 | Targets read as text, for example with a cell `<LOD` | 11.8 | 32.2 | The model learned the rank of the text. The cell is now a missing target, with a warning |
 | A test file with the same bands in another order | 4.33 | 1.14 | Bands were matched by position, not by name |
+| `Ridge(alpha=0.1)` with CSV band headers `0;1` in training and `1;0` in test | 50.558 | 0.01016 | The header names the bands, even when it counts from zero |
+| The same Ridge with CSV target headers `0;1` in training and `1;0` in test, with 100 between targets | 100 | 0.01016 | Each prediction is scored against the target with the same name |
 | `dataset.x_rows([2])` with metadata `sample_id` from 11 down to 0 and first band from 0.25 to 11.25 | 2.25 | 9.25 | Sample 2 is the tenth row. Declared folds use the same ids |
 | `dataset.x({"y": "A"})` with six A and six B in metadata | 12 rows | 6 rows | The option for raw targets belongs to `dataset.y()` |
 | `add_targets` with columns `b, a` and values 100.25, 0.25 after a table with columns `a, b` | 100.25 for a | 0.25 for a | Named targets follow the first table, including in separate test and search data |

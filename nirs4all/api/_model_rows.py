@@ -17,7 +17,6 @@ from nirs4all.data.inputs import read_dataset
 from .core_model import core_model
 from .core_run import record_of
 from .results import PredictResult
-from .session import Session
 
 
 @contextmanager
@@ -26,7 +25,7 @@ def model_source(model: Any, *, load: bool = False) -> Iterator[core.NativePipel
     if not load and isinstance(model, (str, Path)):
         yield model
         return
-    fitted = core_model(model._trained() if isinstance(model, Session) else model)
+    fitted = core_model(model)
     if isinstance(fitted, core.FittedModel):
         with TemporaryDirectory() as directory:
             yield fitted.export(Path(directory) / "model.n4a")
@@ -34,30 +33,23 @@ def model_source(model: Any, *, load: bool = False) -> Iterator[core.NativePipel
         yield fitted
 
 
-def _given_arrays(data: Any) -> dict[str, Any] | None:
-    """The arrays of ``(X, y, sample_ids, metadata)`` or of their mapping by name, or None for a dataset."""
+def _given_arrays(data: Any) -> Any:
+    """The arrays of ``(X, y, sample_ids, metadata)`` or of their mapping by name, or a dataset."""
     if isinstance(data, tuple):
         if len(data) == 3 and isinstance(data[2], Mapping):
-            return None  # The partitions of a dataset tuple.
+            return data  # The partitions of a dataset tuple.
         if len(data) > 4:
             raise ValueError(f"labelled rows are (X, y, sample_ids, metadata), not {len(data)} values")
         data = dict(zip(("X", "y", "sample_ids", "metadata"), data, strict=False))
     if not (isinstance(data, Mapping) and "X" in data):
-        return None
-    if unknown := sorted(set(data) - {"X", "y", "sample_ids", "groups", "metadata"}):
-        raise ValueError(f"labelled rows accept X, y, sample_ids, groups and metadata, not {', '.join(map(str, unknown))}")
+        return data
     if data.get("y") is None:
         raise ValueError("labelled rows need their measured targets in y")
     metadata = data.get("metadata")
     if data.get("sample_ids") is not None and metadata is not None and "sample_id" in metadata:
         column = np.asarray(metadata["sample_id"], dtype=object).tolist()
         prediction_names({"rows": len(data["y"]), "sample_ids": list(map(str, data["sample_ids"])), "metadata": {"sample_id": column}})
-    given = {name: part for name, part in data.items() if part is not None}
-    if isinstance(given["X"], (list, tuple)) and given["X"] and np.ndim(given["X"][0]) == 1:
-        given["X"] = np.asarray(given["X"])
-    if isinstance(given["y"], (list, tuple)):
-        given["y"] = np.asarray(given["y"])
-    return given
+    return data
 
 
 def rows_of_a_run(data: Any, selector: Mapping[str, Any] | None = None) -> tuple[Any, dict[str, Any] | None, str | None]:
@@ -68,7 +60,7 @@ def rows_of_a_run(data: Any, selector: Mapping[str, Any] | None = None) -> tuple
     chosen = dict(selector or {}) or None
     if isinstance(data, Mapping) and "schema" in data:  # A public dataset record holds the names that its author gave.
         return data, chosen, None
-    dataset = read_dataset(_given_arrays(data) or data)
+    dataset = read_dataset(_given_arrays(data))
     if chosen:
         chosen = dataset._selector(chosen)
         if "sample" in chosen or chosen.keys() & dataset.tags:

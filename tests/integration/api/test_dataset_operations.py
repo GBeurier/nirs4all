@@ -195,6 +195,103 @@ def test_named_tables():
         close(n.run([Ridge()], train, tuning=tuning, **OPTIONS).tuning_best_value, error, "score_data")
 
 
+@pytest.mark.parametrize("kind", ["csv", "declared", "tuple", "integer", "mapping", "frame", "default"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_digit_headers(tmp_path, kind, reverse):
+    def tables(tag, x, y, swap):
+        labels = [0, 1] if kind in ("tuple", "frame") else ["0", "1"]
+        bands = pd.DataFrame(x, columns=labels)
+        targets = pd.DataFrame(np.c_[y, y + 100], columns=labels)
+        if swap:
+            bands, targets = bands.iloc[:, ::-1], targets.iloc[:, ::-1]
+        if kind == "integer":
+            return x, pd.DataFrame({int(key): targets[key] for key in targets})
+        if kind == "default":
+            return pd.DataFrame(bands.to_numpy()), pd.DataFrame(targets.to_numpy())
+        if kind == "tuple":
+            return bands, targets
+        if kind == "mapping":
+            return dict(X=bands, y=targets)
+        if kind == "frame":
+            return dict(train_x=bands, train_y=targets)
+        config = {}
+        for key, frame in [("train_x", bands), ("train_y", targets)]:
+            config[key] = str(tmp_path / f"{tag}_{key}.csv")
+            frame.to_csv(config[key], index=False, sep=";")
+            if kind == "declared":
+                config[key + "_params"] = {"has_header": True}
+        return config
+
+    train = tables("train", X, Y, False)
+    held = tables("held", X + [1, 0], Y + 2, reverse)
+    run = n.run([KFold(2), Ridge()], train, test_data=held, **OPTIONS)
+    query = X + [1, 0]
+    truth = np.c_[Y + 2, Y + 102]
+    if kind == "default" and reverse:
+        query, truth = query[:, ::-1], truth[:, ::-1]
+    expected = Ridge().fit(X, np.c_[Y, Y + 100]).predict(query)
+    close(run.best["scores"]["test"]["rmse"], root_mean_squared_error(truth, expected), kind)
+    assert record_of(train)["dataset"]["target_names"] == ["0", "1"]
+
+
+@pytest.mark.parametrize("operation", ["calibrate", "robustness", "tuning"])
+def test_mapping_with_independent_units(operation):
+    run = n.run([KFold(2), Ridge()], (X, Y), **OPTIONS)
+    rows = dict(X=X + [1, 0], y=Y + I, metadata={"leaf": G}, independent_unit_ids="leaf")
+
+    def read(data):
+        if operation == "calibrate":
+            return n.calibrate(run, data, coverages=.5)["calibrators"][0]["[]"]["radii"]
+        if operation == "robustness":
+            return n.robustness(run, data)["reference"]["metrics"]
+        score = score_data("mapping" if isinstance(data, dict) else "dataset", data)
+        return Tuning({"score_data": score}).rows_beside()["score_data"]["dataset"]["independent_unit_ids"]
+
+    assert read(rows) == read(n.dataset(**rows))
+
+
+@pytest.mark.parametrize("form", ["array", "frame", "mapping", "csv", "reversed"])
+def test_counted_columns_are_no_wavelengths(tmp_path, form):
+    """A step that reads wavelengths refuses columns that nobody gave a unit, in each form."""
+    x = pd.DataFrame(np.c_[X, X[:, :1] ** 2])
+    if form == "reversed":
+        x = x.iloc[:, ::-1]
+    if form == "csv":
+        x.to_csv(tmp_path / "x.csv", index=False, sep=";")
+        pd.DataFrame({"y": Y}).to_csv(tmp_path / "y.csv", index=False, sep=";")
+        data = {"train_x": str(tmp_path / "x.csv"), "train_y": str(tmp_path / "y.csv")}
+    else:
+        data = {"X": x, "y": Y} if form == "mapping" else (x.to_numpy() if form == "array" else x, Y)
+    resampler = {"class": "n4m:preprocessing.resampling.resampler", "params": {"target_wavelengths": [0.5, 1.5]}}
+    with pytest.raises(ValueError, match="give `header_unit`"):
+        n.run([resampler, KFold(2), Ridge()], data, **OPTIONS)
+
+
+def test_default_columns_beside_named_targets():
+    train = pd.DataFrame({"first": Y, "second": Y + 100})
+    held = pd.DataFrame(np.c_[Y + 2, Y + 102])
+    data = SpectroDataset("targets")
+    data.add_samples(np.vstack([X, X + [1, 0]]))
+    data.add_targets(train)
+    data.add_targets(held)
+    close(data.y({"y": "raw"}), np.vstack([train, held]), "default target columns")
+
+
+def test_scoring_targets_by_name(tmp_path):
+    i = np.arange(36)
+    low = 10 + 2 * (i % 2) + i * .001
+    x = np.c_[low, i * .001]
+    y = pd.DataFrame(dict(low=low, high=200 - low))
+    cut = {"y_processing": {"class": "n4m:preprocessing.resampling.kbins_discretizer", "params": {"n_bins": 2, "strategy": "uniform"}}}
+    model = {"model": {"class": "n4m:models.classification.pls_logistic", "params": {"n_components": 1, "fit_inputs": {"labels": {"target": "low"}}}}}
+    run = n.run([cut, KFold(3), model], n.dataset(x[:24], y.iloc[:24], task_type="regression"), **OPTIONS)
+    for source in [run, run.export(tmp_path / "cuts.n4a")]:
+        pred = n.predict(source, x[24:])
+        for names in [["high", "low"], ["low", "high"], ["low"]]:
+            observed = pred.scoring_targets(y[names].iloc[24:])["values"]
+            close(observed[:, names.index("low")], pred.y_pred, str(names))
+
+
 def test_masks_in_a_run():
     g = np.ma.array(G, mask=(I == 1) | (I == 11))
     known = np.where(g.mask, "train rows without groups", G.astype(str))
