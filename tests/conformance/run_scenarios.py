@@ -47,7 +47,20 @@ def host_run(plan: dict, work: Path) -> dict:
     if not any(isinstance(step, dict) and "split" in step for step in pipeline):
         pipeline = [fold_step(folds, data["sample_ids"], work), *pipeline]
     quiet = {"verbose": 0, "save_charts": False, "plots_visible": False}
-    result = nirs4all.run(pipeline, arrays(data), workspace_path=work / f"{HOST}.workspace", **quiet, **recipe.get("run", {}))
+    dataset = arrays(data)
+    if view := recipe.get("dataset_view"):
+        import pandas as pd
+
+        from nirs4all.data import SpectroDataset
+
+        dataset = SpectroDataset()
+        dataset.add_samples(np.asarray(data["x"]), {"sample": data["sample_ids"]})
+        dataset.add_targets(data["y"])
+        dataset.add_metadata(pd.DataFrame(data["metadata"]))
+        dataset.set_repetition(view["column"])
+        selected = dataset.rows({view["column"]: view["value"]})
+        assert selected["sample"].tolist() == view["samples"]
+    result = nirs4all.run(pipeline, dataset, workspace_path=work / f"{HOST}.workspace", **quiet, **recipe.get("run", {}))
     fit = cross_validation(result, folds, data["sample_ids"])
     replay = None
     if "export" in plan["operations"]:
