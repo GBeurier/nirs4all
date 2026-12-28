@@ -184,7 +184,8 @@ export function command(name: string, options?: Record<string, unknown>, record?
 export function compare_preprocessings(raw: Record<string, Matrix>, preprocessed: Record<string, Record<string, Matrix>>,
   options?: { components?: number; neighbors?: number; metric?: 'centroid_improvement' | 'spread_improvement' }
 ): Promise<{ measures: Answer[]; distances: Answer[]; planes: Answer[]; pairs: Answer[]; summary: Answer[] }>;
-export function chart(name: string | Answer, options?: RepetitionOptions & { aggregate?: 'mean' | 'median' | 'best' | 'worst'; result?: unknown; dataset?: Data; file?: string; renderer?: string | Step; [option: string]: unknown }): Promise<any>;
+export function chart(name: 'folds', options: { dataset: Data; pipeline: Recipe; random_state?: number | bigint; file?: never; format?: never }): Promise<Answer & { folds: Fold[] }>;
+export function chart(name: string | Answer, options?: RepetitionOptions & { pipeline?: Recipe; random_state?: number | bigint; aggregate?: 'mean' | 'median' | 'best' | 'worst'; result?: unknown; dataset?: Data; file?: string; renderer?: string | Step; [option: string]: unknown }): Promise<any>;
 export function resolve_python_runtime(requirements: unknown, python: string, uv: string, wheelhouse: string): Promise<Answer>;
 export function resolve_r_runtime(requirements: unknown, bundle: string): Promise<Answer>;
 export function prepare_python_runtime(lock: unknown, destination: string, python: string, uv: string, wheelhouse: string, restore_inventory_sha256?: string): Promise<Answer>;

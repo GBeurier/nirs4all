@@ -53,6 +53,9 @@ pub struct Chart {
     /// The legend: name and `#rrggbb` colour of each category that a series names.
     pub legend: Vec<(String, String)>,
     pub panels: Vec<Panel>,
+    /// The assignments in bar order when previewing a recipe.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub folds: Value,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -171,6 +174,9 @@ pub enum Marks {
 pub struct ChartOptions {
     /// The operator of a host that draws this chart. Without one, Core uses kuva.
     pub renderer: Option<DslChartRenderer>,
+    /// The recipe whose folds to show, with the same optional seed as a run.
+    pub pipeline: Option<Value>,
+    pub random_state: Option<u64>,
     /// Metric shown, and used to rank. By default the selection metric of the run.
     pub metric: Option<String>,
     /// Partition that ranks the models: `val` by default.
@@ -223,6 +229,15 @@ pub struct ChartRequest {
 pub fn describe(request: &ChartRequest) -> Result<Chart> {
     let options = &request.options;
     let result = &request.result;
+    if options.pipeline.is_some() {
+        if request.chart != "folds" || !result.is_null() || request.dataset.is_null() {
+            return Err(
+                "give `pipeline` to `folds` with a `dataset` and without a `result`".into(),
+            );
+        }
+    } else if options.random_state.is_some() {
+        return Err("`random_state` needs a `pipeline`".into());
+    }
     let runs = result["runs"]
         .as_array()
         .or_else(|| result.as_array())
@@ -308,11 +323,27 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
             data::spectral_distribution(&[table], folds)
         }
         name @ ("folds" | "targets") => {
-            let mut samples = data::read(record, None)?.samples;
-            samples.place_validation(folds);
-            match name {
-                "folds" => data::folds(samples, folds),
-                _ => data::targets(samples, folds, false),
+            if let Some(pipeline) = &options.pipeline {
+                #[cfg(not(target_arch = "wasm32"))]
+                let library = crate::native_methods_replay::configured_source()
+                    .or_else(|| std::env::var_os("N4M_LIBRARY_PATH").map(Into::into))
+                    .ok_or("a recipe needs the Methods library")?;
+                #[cfg(target_arch = "wasm32")]
+                let library = std::path::PathBuf::from("wasm");
+                let pipeline = crate::runs::recipe_item(pipeline)?;
+                crate::pipeline_workflow::fold_chart(
+                    dataset,
+                    &pipeline,
+                    options.random_state,
+                    &library,
+                )
+            } else {
+                let mut samples = data::read(record, None)?.samples;
+                samples.place_validation(folds);
+                match name {
+                    "folds" => data::folds(samples, folds),
+                    _ => data::targets(samples, folds, false),
+                }
             }
         }
         name @ ("preprocessing_planes" | "preprocessing_measures" | "dataset_distances") => {
@@ -341,6 +372,24 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
     }
     chart.chart.clone_from(&request.chart);
     chart.renderer.clone_from(&options.renderer);
+    Ok(chart)
+}
+
+/// Draw the rows as the recipe reads them, after its changes of partition and repetitions.
+pub(crate) fn preview(
+    dataset: &Value,
+    folds: dag_ml_core::FoldSet,
+    unused: &BTreeMap<String, String>,
+) -> Result<Chart> {
+    let mut samples = data::samples(dataset, None)?;
+    for (id, part) in samples.ids.iter().zip(&mut samples.partitions) {
+        if unused.contains_key(id) {
+            part.clear();
+        }
+    }
+    let folds = serde_json::json!(folds.folds);
+    let mut chart = data::folds(samples, &folds)?;
+    chart.folds = folds;
     Ok(chart)
 }
 
@@ -474,6 +523,7 @@ fn figure(title: String, columns: usize, panels: Vec<Panel>) -> Chart {
     }
     Chart {
         schema: CHART_SCHEMA.into(),
+        folds: Value::Null,
         renderer: None,
         chart: String::new(),
         title,

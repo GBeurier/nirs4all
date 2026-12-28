@@ -1593,6 +1593,11 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
             data["listed_folds"] = input(&scenario["folds"])["folds"].clone();
             let anchor = native_anchor(anchor, &input(&scenario["query"]));
             let outcome = training_outcome(&observation["fit"]);
+            if expect["preview"] == true {
+                let folds = &outcome["effective_plan"]["fold_set"]["folds"];
+                let preview = &observation["replay"]["folds"];
+                push(checks, "preview.folds", folds.is_array() && preview == folds, short(preview));
+            }
             check_outcome(outcome, &anchor, &data, &labels(&data, None), expect, checks);
             if expect.get("dataset").is_some() {
                 check_dataset(&observation["dataset"], &data, checks);

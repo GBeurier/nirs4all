@@ -112,7 +112,7 @@ pub fn is_recipe_list(items: &[Value]) -> bool {
 }
 
 /// Open each file once, before running its recipe on the datasets.
-fn recipe_item(item: &Value) -> Result<Cow<'_, Value>, String> {
+pub(crate) fn recipe_item(item: &Value) -> Result<Cow<'_, Value>, String> {
     let Some(text) = item.as_str() else {
         return Ok(Cow::Borrowed(item));
     };

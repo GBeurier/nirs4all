@@ -222,6 +222,7 @@ Only a model with a recipe can use `structural_refit`.
 | keep runs, experiments, intervals and reports | `create_workspace`, `open_workspace`, `workspace`, `save_experiment`, `open_experiment`, `import_workspace` |
 | put intervals in the `.n4a` file of a model | `calibrate(file, data, { archive: true })` answers the bytes of a new file, also in a page |
 | compare preprocessings | `await compare_preprocessings(raw, preprocessed, { neighbors: 5 })` |
+| preview the fold assignments before training | `(await chart('folds', { dataset: data, pipeline: recipe, random_state: 7 })).folds` |
 | draw a chart | `chart(name, { result, file: 'chart.svg' })` |
 | train on sources that some samples do not have | `run_multimodal` |
 | call any command of Core | `command(name, options, record)`; `await command('help')` lists them |

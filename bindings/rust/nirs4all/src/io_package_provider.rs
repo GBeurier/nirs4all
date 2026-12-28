@@ -1339,7 +1339,10 @@ impl DatasetPackageMethodsProvider {
             {
                 return Err("Core training IO view differs from its sample identities".to_string());
             }
-            self.project_view(view.handle.handle, !self.provider.target_names().is_empty())
+            self.project_view(
+                view.handle.handle,
+                phase != Phase::Predict && !self.provider.target_names().is_empty(),
+            )
         })();
         let mut released = true;
         for handle in handles.into_iter().rev() {

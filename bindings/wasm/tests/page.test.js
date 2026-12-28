@@ -54,6 +54,20 @@ test('a page trains again, transfers, calibrates and measures robustness', { ski
   assert.ok((await n4a.get_keyword_registry()).length > 10);
 });
 
+test('a page reads all the scaled spectra with their bands', { skip }, async () => {
+  const wavelengths = [1100, 1200, 1300, 1400, 1500, 1600], sample_ids = X.map((_, i) => `row${i}`);
+  const data = await n4a.dataset(X, y, { sample_ids, wavelengths, unit: 'nm', partition: X.map((_, i) => i < 20 ? 'train' : 'test') });
+  const pipeline = { steps: [{ method_id: 'preprocessing.scaling.standard_scale', role: 'transformer' }], candidates: [{}] };
+  const last = (await n4a.run(pipeline, data)).blocks.at(-1);
+  assert.deepEqual(last.coordinates, wavelengths);
+  assert.equal(last.unit, 'nm');
+  const mean = X.slice(0, 20).reduce((sum, row) => sum + row[0], 0) / 20;
+  const sd = Math.sqrt(X.slice(0, 20).reduce((sum, row) => sum + (row[0] - mean) ** 2, 0) / 20);
+  assert.deepEqual([...last.sample_ids, ...last.held_out.sample_ids].sort(), [...sample_ids].sort());
+  for (const { sample_ids: ids, values } of [last, last.held_out])
+    near(values.map(row => row[0]), ids.map(id => (X[sample_ids.indexOf(id)][0] - mean) / sd));
+});
+
 test('a page reads the rows of a user as IO does, and follows its run', { skip }, async () => {
   const data = await n4a.dataset(X, y, { groups: X.map((_, row) => row % 4), partition: { train: X.map((_, row) => row).slice(1), test: [0] } });
   assert.deepEqual([data.toJSON().dataset.partitions.values.at(-1), data.toJSON().dataset.y.values.at(-1)], ['test', y[0]]);
@@ -218,7 +232,10 @@ test('a page fits its own classes per fold and restores the fitted fields', { sk
   }
   n4a.use_wasm({ methods, operators: { Center, Mean } });
   try {
-    const run = await n4a.run([n4a.operator('Center'), recipe[1], { model: n4a.operator('Mean') }], { X, y }, { random_state: 3 });
+    const pipeline = [n4a.operator('Center'), recipe[1], { model: n4a.operator('Mean') }];
+    const preview = await n4a.chart('folds', { dataset: { X, y }, pipeline, random_state: 3 });
+    const run = await n4a.run(pipeline, { X, y }, { random_state: 3 });
+    assert.deepEqual(preview.folds, run.outcome.effective_plan.fold_set.folds);
     const expected = queries.map(([a]) => y.reduce((a, b) => a + b) / y.length + a - X[0][0]);
     near((await n4a.predict(run, queries)).y_pred, expected);
     near((await n4a.predict(await n4a.export(run), queries)).y_pred, expected);

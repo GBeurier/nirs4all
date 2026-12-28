@@ -1033,11 +1033,25 @@ These test rows reach no fit and no choice, and a notice gives their number. Whe
 its own test rows, the first of two splitters is not used, and a warning says so.
 
 A warning gives the number of folds, and of rows `val`, that a run does not use. Each recipe of a
-run is read apart. A recipe with `steps` and `candidates` reads no row of the partition `val`.
+run is read apart. A model with `steps` and `candidates` reads no row of the partition `val`.
 
 A run keeps the content identity of its dataset, also in the model file. The command
 `trained_on`, `trained_on` in Rust and `NativePipeline.trained_on` in Python say whether a
 dataset is the one that trained a model: the same samples, names, values, targets and partitions.
+
+## Run transformations alone
+
+To get prepared spectra, run a recipe of transformers and selectors alone, for example
+`{"steps":[{"method_id":"preprocessing.scaling.standard_scale","role":"transformer"}],"candidates":[{}]}`.
+The last entry of `blocks` gives the training `sample_ids` and `values`. When there are
+rows in `val`, `test` or `predict`, `held_out` gives their IDs and values after applying
+the same steps fitted on the training rows. Match by ID to restore the original order.
+Read `feature_ids` and, when the output retains a spectral axis, `coordinates` and `unit`.
+This operation produces no model to pass to `transform`. Turn off `save_artifacts` when
+running it outside a web page. Read `run.blocks` in JavaScript and Octave or `run$blocks`
+in R. In Python use
+`operation, = nirs4all.run(recipe, data, save_artifacts=False)` and
+`operation.to_dict()["blocks"][-1]`.
 
 ## Missing values in the features
 

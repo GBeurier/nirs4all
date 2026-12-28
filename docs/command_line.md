@@ -98,7 +98,9 @@ in the request, then add `"resume":true` to that object to continue the search.
 `export` writes the model and `load_model` reads it.
 
 For `folds`, `targets` and `spectral_distribution`, give `chart` the dataset item with
-its declared folds. The folds of a supplied run take precedence. For `spectral`,
+its declared folds. The folds of a supplied run take precedence. To preview a run,
+give `folds` a dataset and set `options.pipeline` and optionally `options.random_state`.
+The [description](datasets_and_folds.md#preview-the-folds-of-a-recipe) includes the sample IDs in each fold. For `spectral`,
 `beeswarm` and `waterfall`, use the answer of `explain` with `include_rows` enabled as
 `result`. The spectral axis comes from the explanation. Chart options `bin_size` (20)
 and `bin_stride` (10) count input columns, rounded to whole groups. `bin_aggregation`

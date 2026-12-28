@@ -985,6 +985,7 @@ pub(crate) enum DslFit {
     ),
     /// The folds of the splitter, before any model.
     Split(dag_ml_core::FoldSet),
+    FoldChart(Box<crate::charts::Chart>),
     /// The columns of each step, before any fit.
     Columns(Value),
 }
@@ -996,6 +997,7 @@ enum Purpose<'a> {
     Retrain(KeepSteps<'a>),
     /// The folds of its splitter alone.
     Split,
+    FoldChart,
     /// The columns of its steps alone.
     Columns,
 }
@@ -1015,6 +1017,30 @@ pub(crate) fn fit_dsl_pipeline(
     let (dataset, fields) = split_record(record)?;
     let purpose = keep.map_or(Purpose::Run, Purpose::Retrain);
     fit_dsl_fields(dataset, fields.into(), source_id, library, run_id, purpose)
+}
+
+pub(super) fn fold_chart(
+    item: &Value,
+    written: crate::written_recipe::WrittenRecipe,
+    library: &Path,
+) -> Result<crate::charts::Chart, RunError> {
+    let (dataset, mut fields) = if item.get("schema").is_some() {
+        (item, Map::new())
+    } else {
+        split_record(item)?
+    };
+    crate::written_recipe::place(written, &mut fields)?;
+    match fit_dsl_fields(
+        dataset,
+        fields.into(),
+        "",
+        library,
+        "folds",
+        Purpose::FoldChart,
+    )? {
+        DslFit::FoldChart(chart) => Ok(*chart),
+        _ => unreachable!("the purpose is a fold chart"),
+    }
 }
 
 /// The columns that each step of a recipe gives, without a fit. The record is the one of a run,
@@ -1830,7 +1856,7 @@ fn fit_dsl_fields(
         let recipe = Box::new(input.pipeline);
         return Ok(DslFit::Unscored(Box::new(package), recipe, warnings));
     }
-    if let Purpose::Run | Purpose::Columns = purpose {
+    if let Purpose::Run | Purpose::Columns | Purpose::FoldChart = purpose {
         let source = (source_id, provider.feature_count());
         let facts = dsl_columns::facts(&features.columns, source, task, targets.len());
         let rules = &operators.columns;
@@ -1855,10 +1881,15 @@ fn fit_dsl_fields(
     let shown = Arc::new(ShownSteps::of(nodes.collect(), targets));
     provider.shown = Some(Arc::clone(&shown));
     split_rows(&mut request, &provider, library)?;
-    if let Purpose::Split = purpose {
+    if let Purpose::Split | Purpose::FoldChart = purpose {
         let split = request.campaign.split_invocation;
         let folds = split.and_then(|split| split.fold_set);
-        return Ok(DslFit::Split(folds.ok_or("the splitter makes no folds")?));
+        let folds = folds.ok_or("the splitter makes no folds")?;
+        if let Purpose::FoldChart = purpose {
+            let chart = crate::charts::preview(&features.dataset, folds, &unplaced.test)?;
+            return Ok(DslFit::FoldChart(Box::new(chart)));
+        }
+        return Ok(DslFit::Split(folds));
     }
     request.request_fingerprint = request.compute_fingerprint().map_err(|e| e.to_string())?;
     request.validate().map_err(|e| e.to_string())?;
