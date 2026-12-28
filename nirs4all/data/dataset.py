@@ -19,7 +19,7 @@ import pandas as pd
 
 from nirs4all.core.logging import get_logger
 from nirs4all.core.task_type import IO_TASKS, TaskType
-from nirs4all.data.signal_type import SignalType, SignalTypeInput, detect_signal_type, normalize_signal_type
+from nirs4all.data.signal_type import SignalType, SignalTypeInput, _signal, normalize_signal_type
 
 logger = get_logger(__name__)
 
@@ -298,9 +298,9 @@ class SpectroDataset:
             return self.detect_signal_type(src, force_redetect=True)[0]
         info = self._view.ask("signal", {"src": self._source(src)})
         if info["detect"]:
-            signal, confidence, _ = self._detect(src, info)
-            self._change("declare", src=src, signal_type=str(signal), confidence=confidence, forced=False)
-            info = self._view.ask("signal", {"src": src})
+            signal, _, _ = _signal(self._x[src][info["position"]], info)
+            self._change("declare", src=src, signal_type=str(signal), forced=False)
+            return signal
         return normalize_signal_type(info["signal"])
 
     @property
@@ -317,11 +317,7 @@ class SpectroDataset:
         info = self._view.ask("signal", {"src": self._source(src), "detect": True, "redetect": force_redetect})
         if not info["detect"]:
             return normalize_signal_type(info["signal"]), info["confidence"], info["reason"]
-        return self._detect(src, info)
-
-    def _detect(self, src: int, info: dict[str, Any]) -> tuple[SignalType, float, str]:
-        spectra = self._x[src][info["position"]]
-        return detect_signal_type(spectra, np.array(info["bands"]), info["unit"]) if info["bands"] else detect_signal_type(spectra)
+        return _signal(self._x[src][info["position"]], info)
 
     # Targets
 

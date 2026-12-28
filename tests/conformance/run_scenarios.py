@@ -257,6 +257,8 @@ def dataset_calls(recipe: dict) -> dict:
         name, args = step["call"], step["args"]
         if "folds" in args:
             args["folds"] = [(fold["train_sample_ids"], fold["validation_sample_ids"]) for fold in args["folds"]]
+        if name == "chart":
+            args["dataset"] = data
         if step["first"] == "datasets":
             args["datasets"] = [data]
         if step["first"] == "prediction":
@@ -265,7 +267,9 @@ def dataset_calls(recipe: dict) -> dict:
         value = getattr(data if step["first"] == "data" else nirs4all, name)(**args)
         if "answer" not in step:
             continue
-        if isinstance(value, pd.DataFrame):
+        if name == "chart":
+            value = value.description
+        elif isinstance(value, pd.DataFrame):
             value = value.astype(object).where(value.notna(), None).to_dict(orient="list")
         elif isinstance(value, np.ndarray):
             value = value.tolist()

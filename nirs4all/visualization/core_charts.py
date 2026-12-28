@@ -64,18 +64,21 @@ class Chart:
 
         panels, columns = self.description["panels"], self.description["columns"]
         rows = math.ceil(len(panels) / columns)
-        figure = plt.figure(figsize=(max(6.4, 5 * columns), 4.5 * rows), layout="constrained")
+        kind = self.description["chart"]
+        size = {"spectral": (16, 10), "beeswarm": (12, 8), "waterfall": (12, 8)}.get(kind, (max(6.4, 5 * columns), 4.5 * rows))
+        figure = plt.figure(figsize=size, layout="constrained")
+        grid = figure.add_gridspec(rows, columns, height_ratios=[2, 1.5] if kind == "spectral" else None)
         figure.suptitle(self.description["title"])
         legend = dict(self.description["legend"])
-        for at, panel in enumerate(panels, start=1):
-            self._panel(figure, figure.add_subplot(rows, columns, at, projection=projection), panel, legend, projection == "3d")
+        for at, panel in enumerate(panels):
+            self._panel(figure, figure.add_subplot(grid[at], projection=projection), panel, legend, projection == "3d")
         return figure
 
-    @staticmethod
-    def _panel(figure: Figure, axes: Axes, panel: dict[str, Any], legend: dict[str, str], depth: bool) -> None:
+    def _panel(self, figure: Figure, axes: Axes, panel: dict[str, Any], legend: dict[str, str], depth: bool) -> None:
         import matplotlib as mpl
         from matplotlib.colors import to_rgba
 
+        spectral = self.description["chart"] == "spectral"
         scale = panel["color_scale"]
         if scale:
             ends = sorted((scale["low"], scale["high"]))
@@ -98,15 +101,29 @@ class Chart:
                 style = "--" if series["dashed"] else "-"
                 for at, (line, own) in enumerate(zip(lines, color(len(lines)), strict=True)):
                     place = (np.full(len(x), at if name else values[at]), line) if depth else (line,)
-                    artist, = axes.plot(x, *place, style, color=own, linewidth=1.5 if series["dashed"] else 0.8)
+                    artist, = axes.plot(x, *place, style, color=own, linewidth=1.5 if spectral or series["dashed"] else 0.8)
                     shown.setdefault(series["names"][at] if series["dashed"] else name, artist)
+            elif series["kind"] == "spans":
+                for (left, right), share in zip(series["bounds"], values, strict=True):
+                    axes.axvspan(left, right, alpha=0.15 + 0.55 * share, color=colors.to_rgba(0.2 + 0.8 * share), linewidth=0, zorder=0)
+            elif series["kind"] == "waterfall":
+                base, height = series["base"], series["height"]
+                bars = axes.barh(range(len(base)), height, left=base, color=[legend[key] for key in series["color"]["categories"]])
+                axes.use_sticky_edges = False
+                axes.margins(x=0.08)
+                axes.bar_label(bars, fmt="%+.3f", label_type="center")
+                axes.axvline(base[0], linestyle="--", color="gray")
+                axes.axvline(base[-1] + height[-1], color="gray")
             elif series["kind"] == "band":
                 low, high = (np.asarray(series[side], dtype=np.float64) for side in ("low", "high"))
                 shown.setdefault(name, axes.fill_between(x, low, high, color=legend[name], alpha=0.25, linewidth=0))
             elif series["kind"] == "points":
                 shown.setdefault(name, axes.scatter(x, series["y"], s=14, color=color(len(x)), alpha=0.7))
             elif series["kind"] == "bars":
-                bars = axes.bar(x, series["height"], series["width"], series["base"], color=color(len(x)), alpha=0.7 if name else 1.0)
+                if spectral:
+                    bars = axes.bar(x, series["height"], series["width"], series["base"], color=colors.to_rgba(0.2 + 0.8 * values), edgecolor="black", linewidth=0.5)
+                else:
+                    bars = axes.bar(x, series["height"], series["width"], series["base"], color=color(len(x)), alpha=0.7 if name else 1.0)
                 shown.setdefault(name, bars)
             else:
                 texts = series["texts"]
@@ -135,10 +152,10 @@ class Chart:
                 getattr(axes, f"invert_{side}axis")()
         if panel["x"]["categories"] is not None and max(map(len, panel["x"]["categories"]), default=0) > 8:
             axes.tick_params("x", rotation=45)
-        if scale:
-            figure.colorbar(colors, ax=axes, label=scale["label"])
+        if scale and (not spectral or len(figure.axes) == 2):
+            figure.colorbar(colors, ax=figure.axes if spectral else axes, label=scale["label"])
         named = {name: artist for name, artist in shown.items() if name is not None}
-        if named:
+        if named and not spectral:
             axes.legend(named.values(), named.keys(), fontsize="small")
 
 
@@ -176,8 +193,12 @@ def chart(
     """Make a chart of a run or of a dataset. Core computes every number.
 
     Charts of a ``result``: ``observed_predicted``, ``residuals``, ``top_models``, ``confusion_matrix``,
-    ``score_heatmap``, ``score_distribution``, ``candlestick``, ``branch_summary`` and ``pipeline_diagram``. Charts of a
-    ``dataset``: ``spectra``, ``spectral_distribution``, ``folds``, ``targets`` and ``exclusion_chart``. With the ``result``
+    ``score_heatmap``, ``score_distribution``, ``candlestick``, ``branch_summary`` and ``pipeline_diagram``.
+
+    An explanation made with ``include_rows=True`` gives ``spectral``, ``beeswarm`` and ``waterfall``.
+    The options are ``bin_size``, ``bin_stride``, ``bin_aggregation`` and ``max_display``.
+
+    Charts of a ``dataset``: ``spectra``, ``spectral_distribution``, ``folds``, ``targets`` and ``exclusion_chart``. With the ``result``
     of a run too, ``spectral_distribution`` shows each fold and ``exclusion_chart`` the rows that the run removed.
     ``augment_chart`` and ``augment_details_chart`` are steps of a recipe only. ``preprocessing_planes``,
     ``preprocessing_measures`` and ``dataset_distances`` show the answer of ``nirs4all.compare_preprocessings``.
@@ -205,13 +226,15 @@ def chart(
     from nirs4all_core._charts import chart as core_chart
 
     from nirs4all.api.core_run import in_text, item_of
+    from nirs4all.api.results import ExplainResult
     from nirs4all.data.dataset import SpectroDataset
+
+    if isinstance(result, ExplainResult):
+        result = result.explanation
 
     if isinstance(dataset, SpectroDataset):
         item = item_of(dataset)
-        dataset = in_text(item["dataset"])
-        if result is None and "folds" in item:
-            result = {"training_outcome": {"effective_plan": {"fold_set": {"folds": item["folds"]}}}}
+        dataset = {"dataset": in_text(item["dataset"]), "folds": item.get("folds")}
     description = core_chart(
         name, result, dataset, renderer=renderer, by_repetition=by_repetition,
         repetition_method=repetition_method, repetition_exclude_outliers=repetition_exclude_outliers, **options,

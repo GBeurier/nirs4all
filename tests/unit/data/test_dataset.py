@@ -403,3 +403,16 @@ def test_frame_mapping_keeps_its_array_name_and_metadata() -> None:
     record = record_of({"X": frame, "sample_ids": [1, 2], "groups": ["a", "b"]})["dataset"]
     assert record["name"] == "array_dataset"
     assert record["metadata"] == {"sample_ids": [1, 2], "groups": ["a", "b"]}
+
+
+def test_signal_threshold_and_forced_redetection():
+    spectra = np.random.default_rng(0).uniform(0.2, 0.9, (30, 50))
+    signal, confidence, reason = detect_signal_type(spectra, confidence_threshold=0.4)
+    assert signal == SignalType.REFLECTANCE and 0.4 < confidence < 0.5 and reason
+    assert detect_signal_type(spectra)[:2] == (SignalType.UNKNOWN, confidence)
+    data = SpectroDataset()
+    data.add_samples(spectra)
+    data.add_samples(spectra * 100, {"partition": "test"})
+    data.set_signal_type("%R")
+    assert data.signal_type(redetect=True) == SignalType.UNKNOWN
+    assert data.signal_type() == SignalType.REFLECTANCE_PERCENT

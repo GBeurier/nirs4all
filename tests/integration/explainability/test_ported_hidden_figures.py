@@ -20,7 +20,6 @@ pytestmark = pytest.mark.sklearn
 
 @pytest.mark.parametrize("options", [{}, {"plots_visible": True}, {"plots_visible": False}])
 def test_explanation_figures_are_saved_and_shown_unless_the_call_hides_them(options: dict[str, bool], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    pytest.importorskip("shap")
     import matplotlib.pyplot as plt
 
     x = np.random.default_rng(7).normal(size=(30, 40))

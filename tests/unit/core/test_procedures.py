@@ -23,3 +23,28 @@ def test_paired_samples_are_joined_by_their_names():
     assert found["trustworthiness"] > other + 0.1
     with pytest.raises(ValueError, match="target_ids"):
         procedure_outputs(role, source, target=target)
+
+
+def test_core_accepts_unnamed_independent_matrices():
+    import json
+
+    import n4m
+    from nirs4all_core._native import run_procedure_json
+
+    rng = np.random.default_rng(42)
+    x, y = rng.normal(size=(2, 40, 8))
+    role = roles.TransferMetrics(n_components=4, k_neighbors=5, paired=False)
+    source = {"x": x.ravel().tolist(), "cols": 8}
+    target = {"x": y.ravel().tolist(), "cols": 8}
+    operation = {"method_id": role._method_id, "params": {"n_components": 4, "k_neighbors": 5, "paired": False}, "target": target}
+    answer = run_procedure_json(json.dumps(source), json.dumps(operation), str(n4m.library_path()), "procedure:independent")
+    record, = json.loads(answer)["procedure_results"]
+    assert record["sample_ids"] == [f"source:{i}" for i in range(len(x))]
+    assert record["outputs"]
+    named = procedure_outputs(
+        role, x, sample_ids=record["sample_ids"], target=y, target_ids=[f"target:{i}" for i in range(len(y))]
+    )
+    np.testing.assert_equal(procedure_outputs(role, x, target=y), named)
+    operation["params"]["paired"] = True
+    with pytest.raises(ValueError, match="target_ids"):
+        run_procedure_json(json.dumps(source), json.dumps(operation), str(n4m.library_path()), "procedure:paired")

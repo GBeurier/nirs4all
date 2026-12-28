@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import os
 from enum import StrEnum
+from typing import Any
 
 import nirs4all_io as nio
 import numpy as np
@@ -34,7 +37,7 @@ def normalize_signal_type(signal_type: SignalTypeInput) -> SignalType:
 
 
 def detect_signal_type(
-    spectra: np.ndarray, wavelengths: np.ndarray | None = None, wavelength_unit: str = "nm", confidence_threshold: float = 0.7,
+    spectra: np.ndarray, wavelengths: np.ndarray | None = None, wavelength_unit: str = "nm", confidence_threshold: float | None = None,
 ) -> tuple[SignalType, float, str]:
     """Find what spectra measure from their values, with the detector of `n4m`.
 
@@ -42,18 +45,23 @@ def detect_signal_type(
         spectra: One row for each sample.
         wavelengths: The bands of the columns. They show the water bands, which tell reflectance from transmittance.
         wavelength_unit: "nm" or "cm-1".
-        confidence_threshold: The least confidence for a known type.
+        confidence_threshold: The least confidence for a known type. IO defaults to 0.7.
 
     Returns:
         The signal type, its confidence from 0 to 1, and the reason.
     """
-    from n4m import roles
+    x = np.atleast_2d(spectra)
+    info = {"rows": len(x), "cols": x.shape[1], "bands": None if wavelengths is None else np.asarray(wavelengths).tolist(),
+            "unit": wavelength_unit, "confidence_threshold": confidence_threshold}
+    return _signal(x, info)
 
-    from nirs4all.core.procedures import procedure_outputs
 
-    if not spectra.size:
-        return SignalType.UNKNOWN, 0.0, "Empty data"
-    role = roles.SignalTypeDetector(wavelength_unit=wavelength_unit, include_reason=True, confidence_threshold=confidence_threshold)
-    result = procedure_outputs(role, np.atleast_2d(spectra), axis=wavelengths)
-    types = nio.DatasetView().ask("signal_types", {})
-    return SignalType(types[int(result["signal_type"])]), float(result["confidence"]), result["reason"][0]
+def _signal(x: np.ndarray, info: dict[str, Any]) -> tuple[SignalType, float, str]:
+    import n4m
+    from nirs4all_core._native import dataset_signal_json
+
+    from nirs4all.core.procedures import _matrix
+
+    library = os.environ.get("N4M_LIBRARY_PATH") or str(n4m.library_path())
+    answer = json.loads(dataset_signal_json(json.dumps(info), _matrix(x).astype("<f8", copy=False).tobytes(), library))
+    return SignalType(answer["signal"]), answer["confidence"], answer["reason"]

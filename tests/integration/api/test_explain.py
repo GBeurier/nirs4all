@@ -121,10 +121,19 @@ def test_the_figures_of_the_first_row_start_from_its_own_base(line: Any, tmp_pat
     shap = pytest.importorskip("shap")
     model, x = line
     drawn = []
-    monkeypatch.setattr(shap.plots, "waterfall", lambda values, **options: drawn.append(values.base_values + values.values.sum()))
+    import matplotlib.axes
+
+    barh = matplotlib.axes.Axes.barh
+
+    def draw(self, y, width, **options):
+        drawn.append(options["left"][-1] + width[-1])
+        return barh(self, y, width, **options)
+
+    monkeypatch.setattr(matplotlib.axes.Axes, "barh", draw)
     monkeypatch.setattr(shap, "force_plot", lambda base, values, *data, **options: drawn.append(base + values.sum()))
     monkeypatch.setattr(shap, "save_html", lambda *file: None)
     result = explained(model, x, method="permutation", baseline="interpolate", group_width=1, visualizations=["waterfall", "force"], output_dir=tmp_path)
+    assert len(drawn) == 2
     assert np.ptp(result.base_value) > 1
     np.testing.assert_allclose(drawn, x[0] @ SLOPES + 7, atol=1e-7)
 

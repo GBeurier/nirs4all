@@ -23,7 +23,6 @@ pytestmark = pytest.mark.sklearn
 
 @pytest.fixture(scope="module")
 def explained(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, np.ndarray, np.ndarray, Any]:
-    pytest.importorskip("shap")
     rng = np.random.default_rng(5)
     x = rng.normal(size=(40, 60)) + 3
     y = 2 * x[:, 4] - x[:, 31] + 0.5 * x[:, 45]
@@ -39,14 +38,13 @@ def explained(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, np.ndarra
 
 def test_figure_bins_sum_exact_attributions(explained: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import matplotlib.axes
-    import shap
 
     archive, x, attributions, model = explained
     bars: list[np.ndarray] = []
     waterfalls: list[Any] = []
-    draw_bars, draw_waterfall = matplotlib.axes.Axes.bar, shap.plots.waterfall
+    draw_bars, draw_waterfall = matplotlib.axes.Axes.bar, matplotlib.axes.Axes.barh
     monkeypatch.setattr(matplotlib.axes.Axes, "bar", lambda self, x, height, *a, **k: (bars.append(np.asarray(height)), draw_bars(self, x, height, *a, **k))[1])
-    monkeypatch.setattr(shap.plots, "waterfall", lambda explanation, *a, **k: (waterfalls.append(explanation), draw_waterfall(explanation, *a, **k))[1])
+    monkeypatch.setattr(matplotlib.axes.Axes, "barh", lambda self, y, width, **k: (waterfalls.append((k["left"], width)), draw_waterfall(self, y, width, **k))[1])
     result = nirs4all.explain(
         archive, x, method="linear", plots_visible=False, verbose=0, visualizations=["spectral", "waterfall"],
         bin_size={"spectral": 10, "waterfall": 20}, bin_stride={"spectral": 5, "waterfall": 20}, bin_aggregation={"spectral": "mean", "waterfall": "sum"},
@@ -55,9 +53,11 @@ def test_figure_bins_sum_exact_attributions(explained: Any, monkeypatch: pytest.
     np.testing.assert_allclose(np.asarray(result.values).sum(axis=1) + result.base_value, np.ravel(model.predict(x)), atol=1e-6)
     importance = np.abs(attributions).mean(axis=0)
     assert any(len(heights) == 11 and np.allclose(heights, [importance[start:start + 10].mean() for start in range(0, 51, 5)], atol=1e-6) for heights in bars)
-    waterfall, = waterfalls
-    np.testing.assert_allclose(waterfall.values, attributions[0].reshape(3, 20).sum(axis=1), atol=1e-6)
-    assert np.sum(waterfall.values) + waterfall.base_values == pytest.approx(np.ravel(model.predict(x[:1]))[0], abs=1e-6)
+    (base, changes), = waterfalls
+    sums = attributions[0].reshape(3, 20).sum(axis=1)
+    np.testing.assert_allclose(changes, sums[np.argsort(np.abs(sums))], atol=1e-6)
+    np.testing.assert_allclose(base, result.base_value + np.r_[0., np.cumsum(changes)[:-1]], atol=1e-6)
+    assert base[-1] + changes[-1] == pytest.approx(np.ravel(model.predict(x[:1]))[0], abs=1e-6)
     assert all(Path(result.visualizations[kind]).stat().st_size > 0 for kind in ("spectral", "waterfall"))
 
 
@@ -102,6 +102,7 @@ def test_spectral_figure_names_the_axis_of_the_explained_spectra(explained: Any,
 
 def test_every_figure_is_written(explained: Any, tmp_path: Path) -> None:
     archive, x, _, _ = explained
+    pytest.importorskip("shap")
     figures = ["spectral", "summary", "beeswarm", "waterfall", "force"]
     result = nirs4all.explain(archive, x, method="linear", plots_visible=False, verbose=0, visualizations=figures, bin_aggregation={"beeswarm": "mean_abs"}, output_dir=tmp_path)
     assert all(Path(result.visualizations[figure]).stat().st_size > 1000 for figure in figures)
@@ -109,14 +110,26 @@ def test_every_figure_is_written(explained: Any, tmp_path: Path) -> None:
         nirs4all.explain(archive, x, method="linear", plots_visible=False, verbose=0, visualizations=["beeswarm"], bin_aggregation="median", output_dir=tmp_path)
 
 
-def test_spectral_bars_use_the_summary_of_core(explained: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    import matplotlib.axes
-
+def test_spectral_bars_use_the_summary_of_core(explained: Any) -> None:
     archive, x, _, _ = explained
-    bars = []
-    draw = matplotlib.axes.Axes.bar
-    monkeypatch.setattr(matplotlib.axes.Axes, "bar", lambda self, x, height, *a, **k: (bars.append(height), draw(self, x, height, *a, **k))[1])
+    result = nirs4all.explain(archive, x, method="linear", verbose=0, include_rows=True)
     importance = np.arange(60.)
-    monkeypatch.setattr(nirs4all.ExplainResult, "mean_abs_shap", property(lambda self: importance))
-    nirs4all.explain(archive, x, method="linear", verbose=0, plots_visible=False, output_dir=tmp_path, visualizations=["spectral"], bin_size=10, bin_stride=10)
-    np.testing.assert_array_equal(bars[0], importance.reshape(6, 10).sum(axis=1))
+    result.explanation["summary"]["mean_abs"] = importance.tolist()
+    chart = nirs4all.chart("spectral", result, bin_size=10, bin_stride=10)
+    np.testing.assert_array_equal(chart.description["panels"][1]["series"][0]["height"], importance.reshape(6, 10).sum(axis=1))
+
+
+def test_bins_count_columns_and_keep_whole_groups(explained: Any) -> None:
+    archive, x, attributions, _ = explained
+    result = nirs4all.explain(archive, x, method="linear", verbose=0, group_width=4, include_rows=True)
+    spec = nirs4all.chart("spectral", result, bin_size=10, bin_stride=8).description
+    # Ten columns round to two whole groups of four. The last bin has only one group.
+    mean, bars = [panel["series"][0] for panel in spec["panels"]]
+    np.testing.assert_allclose(mean["y"][0], x.mean(axis=0).reshape(15, 4).mean(axis=1))
+    importance = np.abs(attributions.reshape(len(x), 15, 4).sum(axis=2)).mean(axis=0)
+    np.testing.assert_allclose(bars["height"], np.add.reduceat(importance, np.arange(0, 15, 2)), atol=1e-6)
+    assert bars["x"] == [3.5, 11.5, 19.5, 27.5, 35.5, 43.5, 51.5, 57.5]
+    swarm = nirs4all.chart("beeswarm", result, bin_size=8, bin_stride=8, bin_aggregation="mean_abs").description
+    values = np.abs(result.values)
+    expected = np.column_stack([values[:, start:start + 2].mean(axis=1) for start in range(0, 15, 2)])
+    np.testing.assert_allclose(sorted(swarm["panels"][0]["series"][0]["x"]), sorted(expected.ravel()))

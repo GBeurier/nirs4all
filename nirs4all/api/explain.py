@@ -20,7 +20,6 @@ from .run import Data
 
 FIGURES = ("spectral", "summary", "waterfall", "force", "beeswarm")
 _ONE_SOURCE = "{} reads one source, and this data has several. Leave it out: the default engine and `output_dir` give the values of every source."
-_AXES = {"wavelength": "Wavelength (nm)", "wavenumber": "Wavenumber (cm-1)", "feature_index": "Feature index"}
 
 
 def explain(
@@ -100,7 +99,7 @@ def explain(
         output: Name or number of the target or class of ``values``. The record has all of them.
         feature_names: Names of the columns.
         visualizations: Figures to draw, among ``"spectral"``, ``"summary"``, ``"waterfall"``,
-            ``"force"`` and ``"beeswarm"``. They need the packages of ``nirs4all[explain]``.
+            ``"force"`` and ``"beeswarm"``. Only ``summary`` and ``force`` need the package ``shap``.
         output_dir: Folder of the figures, the values in CSV and the record in JSON.
         **layout: ``bin_size``, ``bin_stride``, ``bin_aggregation`` and ``max_display`` for the figures,
             as one value or as a dictionary by figure. A bin counts columns of the data.
@@ -136,8 +135,6 @@ def explain(
     figures, folder = visualizations or (), output_dir
     if unknown := [figure for figure in figures if figure not in FIGURES]:
         raise ValueError(f"There is no figure `{unknown[0]}`; the figures are {', '.join(FIGURES)}.")
-    if "waterfall" in figures:
-        _check_waterfall(layout)
     if engine not in ("n4m", "shap", "lime"):
         raise ValueError(f"There is no engine `{engine}` to explain; use `n4m`, `shap` or `lime`.")
     kind = "lime" if engine == "lime" else method
@@ -163,7 +160,11 @@ def explain(
         x = given.pop("x", None)
         record = explain_with(engine, fitted, x, method=method, names=None, **(given | options))
 
-    inputs = record.get("input_rows") if include_rows else record.pop("input_rows", None)
+    inputs = record.get("input_rows")
+    if not include_rows:
+        record_for_result = {k: v for k, v in record.items() if k not in ("input_rows", "group_values")}
+    else:
+        record_for_result = record
     index = record["output"]["index"]
     base = record["summary"]["base_value"]
     result = ExplainResult(
@@ -173,32 +174,25 @@ def explain(
         kind=record["kind"],
         model_name=record["model_name"],
         n_samples=record["rows"]["count"],
-        explanation=record,
+        explanation=record_for_result,
     )
     if verbose:
         made = record["engine"]
         output = record["output"]["label"] or index
         print(f"{name}: {result.n_samples} rows explained by {record['kind']} of {made['name']} {made['version']}, output {output}")
-        print(result.get_feature_importance(top_n=layout.get("max_display", 20)))
+        print(result.get_feature_importance(top_n=_of_figure(layout.get("max_display", 20), "summary", 20)))
     if figures or folder is not None:
         target = Path(folder) if folder is not None else Path("workspace") / "explanations" / uuid4().hex
         explained = None if inputs is None else np.asarray(inputs, dtype=float)
         _write(result, explained, target)
-        _draw(result, explained, target, figures, layout, plots_visible)
+        if figures:
+            _draw(result, record, target, figures, layout, plots_visible)
     return result
 
 
 def _of_figure(value: Any, figure: str, default: Any) -> Any:
     """A layout option has one value, or one for each figure."""
     return value.get(figure, default) if isinstance(value, Mapping) else value
-
-
-def _check_waterfall(layout: Mapping[str, Any]) -> None:
-    """A waterfall is a sum, so its bins share no column. A value for all the figures leaves it as it is."""
-    size = _of_figure(layout.get("bin_size"), "waterfall", None)
-    own = {key: value["waterfall"] for key, value in layout.items() if isinstance(value, Mapping) and "waterfall" in value}
-    if own.get("bin_stride", size) != size or own.get("bin_aggregation", "sum") != "sum":
-        raise ValueError("The bins of a waterfall are disjoint and summed: give it a `bin_stride` equal to its `bin_size`, and `bin_aggregation` 'sum'.")
 
 
 def _write(result: ExplainResult, x: np.ndarray | None, folder: Path) -> None:
@@ -214,36 +208,35 @@ def _write(result: ExplainResult, x: np.ndarray | None, folder: Path) -> None:
     result.visualizations["explanation_v1"] = folder / "explanation_v1.json"
 
 
-def _draw(result: ExplainResult, x: np.ndarray | None, folder: Path, figures: Sequence[str], layout: Mapping[str, Any], visible: bool) -> None:
-    """Draw the figures. Each group of columns is one mark, at the mean of its columns."""
-    if not figures or x is None:
-        return
+def _draw(result: ExplainResult, record: dict[str, Any], folder: Path, figures: Sequence[str], layout: Mapping[str, Any], visible: bool) -> None:
+    from nirs4all.visualization.core_charts import chart
+    from nirs4all.visualization.display import close_figures, show_figures
 
-    record = result.to_explanation_v1()
-    groups = record["groups"]
-    if len(record["feature_names"]) != x.shape[1]:
-        raise ValueError("The figures draw one row of data for each sample, and this model reads several scans of each. Leave `visualizations` out: `output_dir` has the values.")
-    try:
-        import shap  # noqa: F401
-    except ImportError as error:
-        raise ImportError('The figures need the package `shap`: pip install "nirs4all[explain]".') from error
-    from nirs4all.visualization.analysis.shap import ExplanationFigures
-
-    drawing = ExplanationFigures(
-        values=result.values,
-        mean_abs=result.mean_abs_shap,
-        data=np.stack([x[:, group["feature_start"]:group["feature_end"]].mean(axis=1) for group in groups], axis=1),
-        base_value=float(np.ravel(result.base_value)[0]),  # `waterfall` and `force` draw the first row
-        names=result.feature_names,
-        axis_values=np.array([(group["axis_start"] + group["axis_end"]) / 2 for group in groups]),
-        axis_label=_AXES[record["axis"]["kind"]],
-    )
     for figure in figures:
         path = folder / ("force.html" if figure == "force" else f"{figure}.png")
-        # The user counts the columns of a bin, which holds whole groups.
-        size, stride = (max(1, round(_of_figure(layout.get(key, default), figure, default) * len(groups) / x.shape[1])) for key, default in (("bin_size", 20), ("bin_stride", 10)))
-        size, aggregation = min(size, len(groups)), _of_figure(layout.get("bin_aggregation", "sum"), figure, "sum")
-        if figure == "waterfall":  # A waterfall is a sum: its bins share no column.
-            stride, aggregation = size, "sum"
-        drawing.draw(figure, path, size=size, stride=stride, aggregation=aggregation, max_display=layout.get("max_display", 20), visible=visible)
+        options = {key: _of_figure(value, figure, None) for key, value in layout.items()
+                   if figure != "waterfall" or key not in ("bin_stride", "bin_aggregation") or isinstance(value, Mapping)}
+        if figure in ("force", "summary"):
+            import matplotlib.pyplot as plt
+
+            try:
+                import shap
+            except ImportError as error:
+                raise ImportError('The summary and force figures need the package `shap`: pip install "nirs4all[explain]".') from error
+            data = np.asarray(record.get("group_values", record["input_rows"]), dtype=float)
+            if figure == "force":
+                base = float(np.ravel(result.base_value)[0])
+                shap.save_html(str(path), shap.force_plot(base, result.values[0], data[0], feature_names=result.feature_names, show=False))
+                result.visualizations[figure] = path
+                continue
+            drawn = plt.figure(figsize=(10, 8))
+            shap.summary_plot(result.values, data, feature_names=result.feature_names, max_display=options.get("max_display") or 20, show=False)
+            plt.title("SHAP values of the samples")
+        else:
+            drawn = chart(figure, record, **options).figure()
+        drawn.savefig(path, dpi=300, bbox_inches="tight")
+        if visible:
+            show_figures(drawn, block=True, close=True, context="SHAP plot")
+        else:
+            close_figures(drawn)
         result.visualizations[figure] = path

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+- `chart` draws explanations made with `include_rows=True`. The spectral, beeswarm and waterfall figures use Core and no longer require `shap`. Signal detection uses Core and IO.
+- `get_active_workspace()` follows changes to `NIRS4ALL_WORKSPACE` even after `set_active_workspace()`.
 - `nirs4all.compare_preprocessings` replaces `PreprocPCAEvaluator`. Pass its answer to `chart` or read the ranking in `answer["summary"]`.
 - A chart keeps the supplied run when the dataset has folds. Spectral SHAP bars use the mean absolute contributions of Core.
 

@@ -8,9 +8,9 @@ fit on a compatible host.
 ## Choose a workspace
 
 Pass `workspace_path=` to `nirs4all.run()` to select the project explicitly. For
-runs that need a workspace and omit that argument, the SDK uses the active
-workspace set by `nirs4all.set_active_workspace()`, then
-`NIRS4ALL_WORKSPACE`, then `./workspace`.
+runs that need a workspace and omit that argument, the SDK reads
+`NIRS4ALL_WORKSPACE` each time and defaults to `./workspace`.
+`nirs4all.set_active_workspace(path)` sets that variable for the process and its children.
 
 Initialize and inspect a project with:
 

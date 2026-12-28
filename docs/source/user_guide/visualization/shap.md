@@ -115,16 +115,18 @@ is a little lower, because its local model is a ridge regression.
 
 ## Figures
 
-Figures are drawn when you name them. They need the packages of `nirs4all[explain]`.
+Figures are drawn when you name them. Core draws `spectral`, `waterfall` and `beeswarm`.
+Only `force` and `summary` need the package `shap` from `nirs4all[explain]`.
 
 ```python
 explanation = nirs4all.explain(
     result, X_new,
-    visualizations=["spectral", "waterfall", "beeswarm"],
+    visualizations=["spectral", "waterfall", "beeswarm"], include_rows=True,
     bin_size=20, bin_stride=10, bin_aggregation="sum",
     output_dir="explanations",
 )
 explanation.visualizations["spectral"]   # the path of the picture
+nirs4all.chart("spectral", explanation, bin_size=10).save("regions.svg")
 ```
 
 | Figure | What it shows |
