@@ -159,7 +159,7 @@ def saved_file(plan: dict, work: Path) -> dict:
         try:
             value = open_saved(file, kind, plan) if name == "open" else {
                 "canonical": saved_canonical, "recipe": saved_recipe, "roles": saved_roles, "pipeline": saved_native, "multimodal": saved_native,
-                "host": saved_host, "workspace": saved_host,
+                "host": saved_host, "workspace": saved_native, "experiment": saved_native,
             }[kind](file, query, data if name == "retrain" else None, work, plan)
             fit[name] = {"status": "ok", "value": value}
         except Exception as error:  # A public API refusal is an observation.
@@ -169,23 +169,16 @@ def saved_file(plan: dict, work: Path) -> dict:
 
 def open_saved(file: Path, kind: str, plan: dict):
     if kind in ("pipeline", "multimodal"):
-        return saved_model(file, kind).to_dict()
+        return nirs4all.load_model(file).to_dict()
     if kind == "roles":
         return json.loads(_n4m_roles.N4mRolePipeline.from_json(file).to_json())
     if kind == "experiment":
         experiment = nirs4all.open_experiment(file)
         return {"summary": experiment.summary(), "scores": experiment.compare(), "predictions": experiment.predictions()}
     if kind == "workspace":
-        with nirs4all.open_workspace(file) as workspace:
-            run = workspace.experiment(plan["run_id"])
-            group = workspace.record("nirs4all.python.run-group.v1", plan["interrupted_run_id"])
-            return {"runs": workspace.runs(), "scores": run.compare(), "predictions": run.predictions(), "interrupted": group}
+        return read_workspace(file)
     with nirs4all_core.open_n4a_file(file) as container:
         return container.view()
-
-
-def saved_model(file: Path, kind: str):
-    return (_native_pipeline.NativePipeline if kind == "pipeline" else nirs4all.NativeMultimodal).load(file)
 
 
 def saved_canonical(file: Path, query: Path, data: Path | None, work: Path, plan: dict) -> dict:
@@ -210,10 +203,18 @@ def saved_recipe(file: Path, query: Path | None, data: Path, work: Path, plan: d
 
 
 def saved_native(file: Path, query: Path, data: Path | None, work: Path, plan: dict) -> dict:
-    model, rows = saved_model(file, plan["kind"]), json.loads(query.read_text())
+    if plan["kind"] == "workspace":
+        with nirs4all.open_workspace(file) as workspace:
+            file = workspace.export_model(plan["run_id"], work / f"{HOST}.stored.n4a")
+    model, rows = nirs4all.load_model(file), json.loads(query.read_text())
     if data is not None:
         model = model.retrain(json.loads(data.read_text()))
-    predicted = model.predict(rows["x"], sample_ids=rows["sample_ids"]) if plan["kind"] == "pipeline" else model.predict(rows)
+    if "x" in rows:
+        predicted = model.predict(rows["x"], sample_ids=rows["sample_ids"])
+    elif plan["kind"] == "multimodal":
+        predicted = model.predict(rows)
+    else:
+        predicted = model.predict(dataset=rows)
     return {"model": model.to_dict() if data is not None else None, "prediction": predicted}
 
 
@@ -226,20 +227,12 @@ def saved_roles(file: Path, query: Path, data: Path | None, work: Path, plan: di
 
 
 def saved_host(file: Path, query: Path, data: Path | None, work: Path, plan: dict) -> dict:
-    """A model of this SDK, from an archive or from the workspace that holds it."""
-    def matrix(rows: dict):
-        return [np.asarray(source) for source in rows["sources"]] if "sources" in rows else np.asarray(rows["x"])
-
-    rows = json.loads(query.read_text())
-    if plan["kind"] == "workspace":
-        with nirs4all.open_workspace(file) as workspace:
-            file = workspace.export_model(plan["run_id"], work / f"{HOST}.stored.n4a")
+    """Run the Python operators in a trusted file."""
     if data is not None:
-        new = json.loads(data.read_text())
-        training = {"X": matrix(new), "y": np.asarray(new["y"]), **({"metadata": new["metadata"]} if "metadata" in new else {})}
-        file = nirs4all.retrain(file, training, mode="full").export(work / f"{HOST}.retrained.n4a")
-    predicted = nirs4all.predict(file, {"X": matrix(rows)})
-    return {"sample_ids": rows["sample_ids"], "values": np.ravel(predicted.y_pred).tolist()}
+        training = nirs4all_io.dataset(json.loads(data.read_text())).multimodal
+        file = nirs4all.retrain(file, training).export(work / f"{HOST}.retrained.n4a")
+    predicted = nirs4all.predict(file, nirs4all_io.dataset(json.loads(query.read_text())).multimodal)
+    return {"sample_ids": predicted.sample_ids, "values": np.ravel(predicted.y_pred).tolist()}
 
 
 def read_file(plan: dict) -> dict:
@@ -501,6 +494,8 @@ def observe(plan: dict, work: Path) -> dict:
     else:
         raise ValueError(f"unknown route {route}")
     observation["fit"] = model.outcome
+    if "write" in plan["operations"]:
+        model.export(work / f"{HOST}.n4a")
     if "export" in plan["operations"]:
         archive = work / f"{HOST}.model.json"
         model.export(archive)
