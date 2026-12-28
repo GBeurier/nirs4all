@@ -389,7 +389,7 @@ def test_augmentation_with_by_metadata_separation_matches_group_oracle(tmp_path,
         nirs4all.predict(archive, x_test)
     with pytest.raises(ValueError, match="'group' has 11 values for the 12 rows"):
         nirs4all.predict(archive, {"X": x_test, "metadata": {"group": asked[:-1]}})
-    with pytest.raises(ValueError, match="has 199 features.*expecting 200"):
+    with pytest.raises(ValueError, match="has 199 columns and the training data has 200"):
         nirs4all.predict(archive, {"X": x_test[:, :-1], "metadata": {"group": asked}})
 
 
