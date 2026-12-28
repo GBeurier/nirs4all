@@ -65,7 +65,7 @@ def trained(tmp_path_factory):
 def test_predict(trained, tmp_path, source):
     model = trained[1] if source == "archive" else trained[0].best
     held = SpectroDataset("held")
-    held.add_samples(NEW[BANDS[::-1]].to_numpy(), {"partition": "test"}, headers=BANDS[::-1], header_unit="nm")
+    held.add_samples(NEW[BANDS[::-1]].to_numpy(), {"partition": "test"}, wavelengths=BANDS[::-1], unit="nm")
     files = [(NEW, "1300"), (NEW, None), (NEW[BANDS[::-1]], "1300"), (NEW[KEPT], None), (NEW.add_prefix("X"), "X1300")]
     for data in (*(_data(tmp_path, "test", frame, gap=gap) for frame, gap in files), held):
         np.testing.assert_allclose(np.ravel(nirs4all.predict(model, data).y_pred), _expected(), atol=1e-3)

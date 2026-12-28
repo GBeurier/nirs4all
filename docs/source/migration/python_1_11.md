@@ -37,6 +37,8 @@ The dataset operations take their dataset as the receiver. For example, `data.ro
 | `data.float_headers(src)` | `data.bands(src=src)` |
 | `data.wavelengths_nm(src)`, `data.wavelengths_cm1(src)` | `data.bands("nm", src)`, `data.bands("cm-1", src)` |
 | `data.add_samples(data=X, indexes=rows)` | `data.add_samples(X, rows)` |
+| `data.add_samples(X, rows, headers=bands, header_unit="cm-1")` | `data.add_samples(X, rows, wavelengths=bands, unit="cm-1")` |
+| `data.add_samples(X, rows, headers=names)` | `data.add_samples(X, rows, feature_names=names)` |
 | `data.augment_samples(X, ["raw"], augmentation_id, selector)` | `data.augment_samples(X, augmentation, selector)` |
 | `data.add_metadata(data=table)`, `data.add_targets(y=y)` | `data.add_metadata(metadata=table)`, `data.add_targets(values=y)` |
 | `data.x_rows(sample_ints=ids)`, `data.set_tag(name, indices=ids, values=v)` | Use `sample_ids=ids` in both calls. |

@@ -51,7 +51,7 @@ def test_sources_with_sample_ids_are_joined_by_these_ids(tmp_path):
     blocks, bands = [rng.normal(size=(44, 3)), rng.normal(size=(44, 4))], [["1000", "1100", "1200"], ["4000", "4100", "4200", "4300"]]
     target = 3 * blocks[0][:, 0] - 4 * blocks[1][:, 1]
     data = SpectroDataset("two_sources")
-    data.add_samples([block[:36] for block in blocks], headers=bands, header_unit="cm-1")
+    data.add_samples([block[:36] for block in blocks], wavelengths=bands, unit="cm-1")
     data.add_targets(target[:36])
     each = [Ridge(alpha=1.7).fit(block[:36], target[:36]).predict(block[36:]) for block in blocks]
     names = [f"leaf.{row}" for row in range(36, 44)]

@@ -29,7 +29,7 @@ def _dataset(n_train: int, metadata: dict[str, list[Any]], *, repetition: str | 
     y = X @ np.arange(1.0, X.shape[1] + 1.0) if y is None else y
     dataset = SpectroDataset("related")
     for partition, rows in (("train", slice(0, n_train)), ("test", slice(n_train, total))):
-        dataset.add_samples(X[rows], {"partition": partition}, headers=[str(1000 + i) for i in range(X.shape[1])], header_unit="nm")
+        dataset.add_samples(X[rows], {"partition": partition}, wavelengths=[str(1000 + i) for i in range(X.shape[1])], unit="nm")
         dataset.add_targets(y[rows])
         dataset.add_metadata(pd.DataFrame({name: values[rows] for name, values in metadata.items()}))
     if repetition:

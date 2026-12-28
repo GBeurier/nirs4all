@@ -65,7 +65,7 @@ class SpectroDataset:
 
     Examples:
         >>> dataset = SpectroDataset("wheat")
-        >>> dataset.add_samples(X_train, {"partition": "train"}, headers=wavelengths, header_unit="nm")
+        >>> dataset.add_samples(X_train, {"partition": "train"}, wavelengths=wavelengths, unit="nm")
         >>> dataset.add_targets(y_train)
         >>> X, y = dataset.x({"partition": "train"}), dataset.y({"partition": "train"})
     """
@@ -127,16 +127,20 @@ class SpectroDataset:
     # Samples
 
     def add_samples(
-        self, X: Any, indexes: Mapping[str, Any] | None = None, headers: Sequence[Any] | None = None, header_unit: str | Sequence[str | None] | None = None,
+        self, X: Any, indexes: Mapping[str, Any] | None = None, wavelengths: Sequence[Any] | None = None, unit: str | Sequence[str | None] = "nm",
+        feature_names: Sequence[Any] | None = None,
     ) -> None:
         """Add rows after the others.
 
         Args:
             X: One matrix, or a list or mapping with one matrix for each source. Every matrix has the same rows.
             indexes: `partition`, one name or one for each row (default "train"), and `sample`, the ids of the rows.
-            headers: The names or the positions of the columns, or a list with those of each source.
-            header_unit: The unit of the headers, "nm" or "cm-1", or one for each source. Without it, the unit is unknown.
+            wavelengths: The positions of the columns, or a list with those of each source.
+            unit: The unit of the wavelengths, "nm" or "cm-1", or one for each source. None marks a source whose columns have names.
+            feature_names: The names of the columns in place of wavelengths, or a list with those of each source.
         """
+        if wavelengths is not None and feature_names is not None:
+            raise ValueError("Give `wavelengths` or `feature_names`.")
         given = dict(indexes or {})
         if unknown := sorted(set(given) - {"partition", "sample"}):
             raise ValueError(f"`add_samples` reads the indexes 'partition' and 'sample', and not {unknown[0]!r}. Give other columns with `add_metadata`.")
@@ -144,7 +148,7 @@ class SpectroDataset:
             given["sample"] = nio.metadata_cells(list(given["sample"]))
         if "partition" in given and not isinstance(given["partition"], str):
             given["partition"] = list(map(str, given["partition"]))
-        self._append("add_samples", X, headers, header_unit, **given)
+        self._append("add_samples", X, feature_names if wavelengths is None else wavelengths, None if wavelengths is None else unit, **given)
 
     def _append(self, operation: str, data: Any, headers: Any = None, header_unit: Any = None, **options: Any) -> list[Any]:
         """Apply the source and column order of IO to the new matrices."""

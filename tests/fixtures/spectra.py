@@ -21,8 +21,8 @@ def _dataset(x: np.ndarray, y: np.ndarray, task: str, train_ratio: float) -> Spe
     dataset = SpectroDataset(f"spectra_{task}")
     headers = [str(value) for value in AXIS]
     n_train = int(len(x) * train_ratio)
-    dataset.add_samples(x[:n_train], {"partition": "train"}, headers=headers, header_unit="nm")
-    dataset.add_samples(x[n_train:], {"partition": "test"}, headers=headers, header_unit="nm")
+    dataset.add_samples(x[:n_train], {"partition": "train"}, wavelengths=headers, unit="nm")
+    dataset.add_samples(x[n_train:], {"partition": "test"}, wavelengths=headers, unit="nm")
     dataset.add_targets(y)
     return dataset
 

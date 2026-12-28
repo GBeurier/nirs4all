@@ -29,8 +29,8 @@ def test_fold_file_loader_imports_sample_ids_into_native_foldset(tmp_path) -> No
     target = 1 + features[:, 0] * 2 + features[:, 1] * 3
     dataset = SpectroDataset("nonpositional_fold_ids")
     headers = [str(column) for column in range(4)]
-    dataset.add_samples(features[:3], {"partition": "test"}, headers=headers)
-    dataset.add_samples(features[3:], {"partition": "train"}, headers=headers)
+    dataset.add_samples(features[:3], {"partition": "test"}, feature_names=headers)
+    dataset.add_samples(features[3:], {"partition": "train"}, feature_names=headers)
     dataset.add_targets(target.reshape(-1, 1))
     train_ids = list(map(int, dataset.index_column("sample", {"partition": "train"})))
     assert train_ids[0] == 3  # file IDs are absolute, not offsets into the train matrix
@@ -64,7 +64,7 @@ def test_single_fold_file_is_a_validation_holdout(tmp_path, omit_train_rows: boo
     features[:, 1] = np.sin(features[:, 1])
     target = 1 + features[:, 0] * 2 + features[:, 1] * 3
     dataset = SpectroDataset("single_fold_holdout")
-    dataset.add_samples(features, {"partition": "train"}, headers=[str(column) for column in range(4)])
+    dataset.add_samples(features, {"partition": "train"}, feature_names=[str(column) for column in range(4)])
     dataset.add_targets(target.reshape(-1, 1))
     sample_ids = list(map(int, dataset.index_column("sample", {"partition": "train"})))
     train_ids = sample_ids[:8] if omit_train_rows else sample_ids[:10]

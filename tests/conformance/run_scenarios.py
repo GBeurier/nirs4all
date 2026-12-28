@@ -55,9 +55,9 @@ def host_run(plan: dict, work: Path) -> dict:
 
         dataset = SpectroDataset()
         x, ids, bands = np.asarray(data["x"]), data["sample_ids"], view["bands"]
-        dataset.add_samples(x[:-2], {"sample": ids[:-2]}, headers=bands, header_unit="nm")
+        dataset.add_samples(x[:-2], {"sample": ids[:-2]}, wavelengths=bands, unit="nm")
         dataset.add_targets(data["y"][:-2])
-        dataset.add_samples(x[-2:, ::-1], {"sample": ids[-2:]}, headers=bands[::-1], header_unit="nm")
+        dataset.add_samples(x[-2:, ::-1], {"sample": ids[-2:]}, wavelengths=bands[::-1], unit="nm")
         dataset.add_targets(data["y"][-2:])
         np.testing.assert_array_equal(dataset.x(), x)
         np.testing.assert_array_equal(dataset.y().ravel(), data["y"])

@@ -25,15 +25,15 @@ def _dataset(multi_source):
     first_headers = [str(value) for value in np.linspace(1000, 1200, 20)]
     dataset = SpectroDataset(f"selected_axis_{multi_source}")
     if second is None:
-        dataset.add_samples(first[:24], {"partition": "train"}, headers=first_headers, header_unit="cm-1")
-        dataset.add_samples(first[24:], {"partition": "test"}, headers=first_headers, header_unit="cm-1")
+        dataset.add_samples(first[:24], {"partition": "train"}, wavelengths=first_headers, unit="cm-1")
+        dataset.add_samples(first[24:], {"partition": "test"}, wavelengths=first_headers, unit="cm-1")
         held_out = first[24:]
         targets = [np.linspace(1020, 1180, 7)]
     else:
         second_headers = [str(value) for value in np.linspace(800, 1500, 16)]
         headers = [first_headers, second_headers]
-        dataset.add_samples([first[:24], second[:24]], {"partition": "train"}, headers=headers, header_unit=["cm-1", "cm-1"])
-        dataset.add_samples([first[24:], second[24:]], {"partition": "test"}, headers=headers, header_unit=["cm-1", "cm-1"])
+        dataset.add_samples([first[:24], second[:24]], {"partition": "train"}, wavelengths=headers, unit=["cm-1", "cm-1"])
+        dataset.add_samples([first[24:], second[24:]], {"partition": "test"}, wavelengths=headers, unit=["cm-1", "cm-1"])
         held_out = {"X": [first[24:], second[24:]]}
         targets = [np.linspace(1020, 1180, 7), np.linspace(850, 1450, 7)]
     dataset.add_targets(y)
@@ -99,8 +99,8 @@ def test_selection_accepts_mixed_numeric_and_index_source_axes(tmp_path):
         [str(value) for value in range(16)],
     ]
     dataset = SpectroDataset("mixed_selected_axes")
-    dataset.add_samples([first[:24], second[:24]], {"partition": "train"}, headers=headers, header_unit=["cm-1", "index"])
-    dataset.add_samples([first[24:], second[24:]], {"partition": "test"}, headers=headers, header_unit=["cm-1", "index"])
+    dataset.add_samples([first[:24], second[:24]], {"partition": "train"}, wavelengths=headers, unit=["cm-1", "index"])
+    dataset.add_samples([first[24:], second[24:]], {"partition": "test"}, wavelengths=headers, unit=["cm-1", "index"])
     dataset.add_targets(y)
     pipeline = [roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1), KFold(2), {"model": Ridge()}]
     historical_rmse = 1.0359908284403625
@@ -117,8 +117,8 @@ def test_selection_with_invalid_numeric_headers_uses_indices():
     y = 3 * x[:, 2] - x[:, 9] + rng.normal(size=30) * 0.1
     headers = [f"feature_{index}" for index in range(20)]
     dataset = SpectroDataset("invalid_spectral_headers")
-    dataset.add_samples(x[:24], {"partition": "train"}, headers=headers, header_unit="cm-1")
-    dataset.add_samples(x[24:], {"partition": "test"}, headers=headers, header_unit="cm-1")
+    dataset.add_samples(x[:24], {"partition": "train"}, wavelengths=headers, unit="cm-1")
+    dataset.add_samples(x[24:], {"partition": "test"}, wavelengths=headers, unit="cm-1")
     dataset.add_targets(y)
     pipeline = [roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1), KFold(2), {"model": Ridge()}]
     historical_rmse = 0.10762992565417263

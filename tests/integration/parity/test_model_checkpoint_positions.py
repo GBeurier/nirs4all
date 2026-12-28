@@ -26,7 +26,7 @@ def _dataset(*, outlier: bool = False) -> tuple[SpectroDataset, np.ndarray, np.n
     if outlier:
         targets[3] = 25.0
     dataset = SpectroDataset("checkpoint_positions")
-    dataset.add_samples(features[:30], {"partition": "train"}, headers=[str(index) for index in range(8)])
+    dataset.add_samples(features[:30], {"partition": "train"}, feature_names=[str(index) for index in range(8)])
     dataset.add_samples(features[30:], {"partition": "test"})
     dataset.add_targets(targets.reshape(-1, 1))
     return dataset, features[30:], targets[30:]

@@ -238,9 +238,9 @@ def dataset(case: dict[str, Any], data: Fixture, *, sources: bool = True) -> Any
         tables = [(data.x, axis)]
     for partition, rows in (("train", data.train), ("test", data.test)):
         if len(tables) == 1:
-            stored.add_samples(tables[0][0][rows], {"partition": partition}, headers=axis, header_unit="nm")
+            stored.add_samples(tables[0][0][rows], {"partition": partition}, wavelengths=axis, unit="nm")
         else:
-            stored.add_samples([x[rows] for x, _ in tables], {"partition": partition}, headers=[h for _, h in tables], header_unit=["nm"] * len(tables))
+            stored.add_samples([x[rows] for x, _ in tables], {"partition": partition}, wavelengths=[h for _, h in tables], unit=["nm"] * len(tables))
     stored.add_targets(data.y)
     columns = [name for name in ("groups", "sample_weight") if name in data.raw]
     if columns:

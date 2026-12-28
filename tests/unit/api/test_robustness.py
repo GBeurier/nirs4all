@@ -129,7 +129,7 @@ def test_a_run_result_and_its_file_on_a_dataset(data, tmp_path):
     dataset = SpectroDataset("rows")
     headers = [str(1000 + 10 * at) for at in range(12)]
     for partition, rows in (("train", slice(0, 40)), ("test", slice(40, 60))):
-        dataset.add_samples(X[rows], {"partition": partition}, headers=headers, header_unit="nm")
+        dataset.add_samples(X[rows], {"partition": partition}, wavelengths=headers, unit="nm")
         dataset.add_targets(y[rows])
     with nirs4all.run([KFold(3), Ridge()], dataset, verbose=0, workspace_path=tmp_path / "ws") as result:
         path = result.export(tmp_path / "model.n4a")

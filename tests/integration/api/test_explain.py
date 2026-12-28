@@ -86,7 +86,7 @@ def test_a_dataset_keeps_its_wavelengths(line: Any, tmp_path: Path) -> None:
     x = spectra(30)
     model = fitted([PLSRegression(3)], x, x[:, 4] - x[:, 20], tmp_path)
     data = SpectroDataset("new")
-    data.add_samples(x[:8], {"partition": "test"}, headers=[str(1100 + 2 * column) for column in range(30)], header_unit="nm")
+    data.add_samples(x[:8], {"partition": "test"}, wavelengths=[str(1100 + 2 * column) for column in range(30)], unit="nm")
     result = explained(model, data, group_width=10, output_dir=tmp_path / "out")
     record = result.to_explanation_v1()
     assert (record["axis"]["kind"], record["axis"]["values"][:2]) == ("wavelength", [1100.0, 1102.0])
@@ -98,11 +98,11 @@ def test_a_dataset_keeps_its_wavelengths(line: Any, tmp_path: Path) -> None:
     assert (tmp_path / "out" / "shap_values.csv").is_file()
 
 
-@pytest.mark.parametrize("unit, kind", [({}, "feature_index"), ({"header_unit": "cm-1"}, "wavenumber")])
-def test_only_a_declared_unit_makes_wavenumbers(unit: dict[str, str], kind: str, line: Any) -> None:
+@pytest.mark.parametrize("names, unit, kind", [("feature_names", {}, "feature_index"), ("wavelengths", {"unit": "cm-1"}, "wavenumber")])
+def test_only_a_declared_unit_makes_wavenumbers(names: str, unit: dict[str, str], kind: str, line: Any) -> None:
     model, x = line
     data = SpectroDataset("new")
-    data.add_samples(x, {"partition": "test"}, headers=[str(4000 + 2 * column) for column in range(5)], **unit)
+    data.add_samples(x, {"partition": "test"}, **{names: [str(4000 + 2 * column) for column in range(5)]}, **unit)
     assert explained(model, data).to_explanation_v1()["axis"]["kind"] == kind
 
 
@@ -233,7 +233,7 @@ def test_packages_use_the_same_background_and_bands_as_methods(line, engine):
     pytest.importorskip(engine)
     model, x = line
     data = SpectroDataset("new")
-    data.add_samples(x, {"partition": "test"}, headers=[str(1100 + i) for i in range(5)], header_unit="nm")
+    data.add_samples(x, {"partition": "test"}, wavelengths=[str(1100 + i) for i in range(5)], unit="nm")
     options = dict(sample_indices=[7, 2], background_indices=[1, 4, 10, 6, 8, 16], n_background=4)
     native = explained(model, data, **options).to_explanation_v1()
     result = explained(model, data, engine=engine, **options)

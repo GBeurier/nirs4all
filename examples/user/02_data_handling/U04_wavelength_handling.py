@@ -154,7 +154,7 @@ for partition in ("train", "test"):
     rows = {"partition": partition}
     X = src_dataset.x(rows, layout="2d")
     if len(X):
-        ordered.add_samples(X[:, order], rows, headers=src_wavelengths.astype(str).tolist(), header_unit=src_dataset.header_unit(0))
+        ordered.add_samples(X[:, order], rows, wavelengths=src_wavelengths.astype(str).tolist(), unit=src_dataset.header_unit(0))
         ordered.add_targets(src_dataset.y(rows))
 
 result4 = nirs4all.run(

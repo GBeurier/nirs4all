@@ -117,7 +117,7 @@ class TestSpectraTransformerPipeline:
         axis = [970, 1040, 1120, 1220, 1310, 1420, 1500, 1580, 1670, 1750, 1860, 1900]
         data = SpectroDataset("measured")
         data.set_task_type("regression")
-        data.add_samples(x[:24], indexes={"partition": "train"}, headers=list(map(str, axis)), header_unit="nm")
+        data.add_samples(x[:24], indexes={"partition": "train"}, wavelengths=list(map(str, axis)), unit="nm")
         data.add_samples(x[24:], indexes={"partition": "test"})
         data.add_targets(x[:, 0] + x[:, 1] ** 2)
         return data
@@ -161,7 +161,7 @@ class TestSpectraTransformerPipeline:
         """The first source has its wavelengths, and the second one has positions."""
         data = SpectroDataset("two")
         x = np.random.default_rng(1).normal(size=(12, 4))
-        data.add_samples([x, x + 1], {"partition": ["train"] * 12}, headers=[["1000", "1010", "1020", "1030"], ["0", "1", "2", "3"]], header_unit=["nm", "index"])
+        data.add_samples([x, x + 1], {"partition": ["train"] * 12}, wavelengths=[["1000", "1010", "1020", "1030"], ["0", "1", "2", "3"]], unit=["nm", "index"])
         data.add_targets(x[:, 0])
         with pytest.raises(ValueError, match="WavelengthRecordingTransformer.*__source_1.*requires wavelengths"):
             nirs4all.run([WavelengthRecordingTransformer(), ShuffleSplit(n_splits=2, random_state=1), {"model": PLSRegression(2)}], data, save_artifacts=False, save_charts=False, verbose=0)
@@ -236,7 +236,7 @@ class TestSpectraTransformerPipeline:
         ids = [f"scan.{i:02d}" for i in np.r_[train, held]]
         data = SpectroDataset("physical-axis")
         data.set_task_type("regression")
-        data.add_samples(x[train], indexes={"partition": "train"}, headers=wavelengths.astype(str).tolist(), header_unit="nm")
+        data.add_samples(x[train], indexes={"partition": "train"}, wavelengths=wavelengths.astype(str).tolist(), unit="nm")
         data.add_samples(x[held], indexes={"partition": "test"})
         data.add_targets(y[np.r_[train, held]])
         data.add_metadata(pd.DataFrame({"observation": ids}))

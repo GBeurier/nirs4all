@@ -19,7 +19,7 @@ from nirs4all.data.inputs import array_rows
 def dataset() -> SpectroDataset:
     """Four rows to train and two to test, with a target, two metadata columns and bands in nm."""
     data = SpectroDataset("wheat")
-    data.add_samples(np.arange(12.0).reshape(4, 3), {"partition": "train"}, headers=["1000", "1010", "1020"], header_unit="nm")
+    data.add_samples(np.arange(12.0).reshape(4, 3), {"partition": "train"}, wavelengths=["1000", "1010", "1020"], unit="nm")
     data.add_samples(np.arange(12.0, 18.0).reshape(2, 3), {"partition": "test"})
     data.add_targets([1.5, 2.5, 3.5, 4.5, 5.5, 6.5])
     data.add_metadata(pd.DataFrame({"site": ["A", "A", "B", "B", "A", "C"], "scan": [1, 2, 1, 2, 1, None]}))
@@ -51,7 +51,7 @@ def test_spectra_are_numbers_of_64_bits(dataset):
 
 def test_sources_have_their_own_width_and_bands():
     data = SpectroDataset()
-    data.add_samples([np.ones((2, 3)), np.zeros((2, 2))], headers=[["1000", "1010", "1020"], ["fat", "ash"]], header_unit=["nm", None])
+    data.add_samples([np.ones((2, 3)), np.zeros((2, 2))], wavelengths=[["1000", "1010", "1020"], ["fat", "ash"]], unit=["nm", None])
     data.add_samples([np.full((1, 3), 5), np.full((1, 2), 6)], {"partition": "test"})
     assert (data.features_sources(), data.num_features) == (2, [3, 2])
     assert data.x().shape == (3, 5)
@@ -95,13 +95,13 @@ def test_a_wrong_second_source_adds_no_row_to_the_first(filled):
     data, first = SpectroDataset("pair"), [np.ones((2, 3)), np.zeros((2, 2))]
     headers = [["1", "2", "3"], ["fat", "ash"]]
     if filled:
-        data.add_samples(first, headers=headers)
+        data.add_samples(first, feature_names=headers)
     new = [np.full((1, 3), 5.0), np.full((1, 2), 6.0)]
     for wrong, names in (([new[0], np.full((2, 2), 6.0)], headers), (new, [headers[0], ["fat"]])):
         with pytest.raises(ValueError):
-            data.add_samples(wrong, headers=names)
+            data.add_samples(wrong, feature_names=names)
     assert data.num_samples == (2 if filled else 0)
-    data.add_samples(new, headers=headers)
+    data.add_samples(new, feature_names=headers)
     expected = [np.vstack([old, rows]) if filled else rows for old, rows in zip(first, new, strict=True)]
     for source, matrix in enumerate(data.x(concat_source=False)):
         np.testing.assert_array_equal(matrix, expected[source])
@@ -113,7 +113,7 @@ def test_a_wrong_second_source_adds_no_row_to_the_first(filled):
 
 def test_each_source_keeps_its_bands_and_their_unit():
     data = SpectroDataset()
-    data.add_samples([np.ones((2, 3)), np.ones((2, 2))], headers=[["1000.5", "2000.3", "3000.7"], ["780", "1000"]], header_unit=["cm-1", "nm"])
+    data.add_samples([np.ones((2, 3)), np.ones((2, 2))], wavelengths=[["1000.5", "2000.3", "3000.7"], ["780", "1000"]], unit=["cm-1", "nm"])
     for number in range(2):
         data.augment_samples([np.full((2, 3), number), np.full((2, 2), number)], f"noise_{number}", {"partition": "train"})
     assert data.num_samples == 6 and data.headers(1) == ["780", "1000"] and [data.header_unit(source) for source in (0, 1)] == ["cm-1", "nm"]
@@ -355,8 +355,8 @@ def test_explicit_names_survive_loading_and_editing_metadata():
 
 def test_added_rows_and_copies_follow_the_first_bands():
     data = SpectroDataset()
-    data.add_samples([[1, 11]], headers=[1000, 1010], header_unit="nm")
-    data.add_samples([[12, 2]], headers=[1010, 1000], header_unit="nm")
+    data.add_samples([[1, 11]], wavelengths=[1000, 1010], unit="nm")
+    data.add_samples([[12, 2]], wavelengths=[1010, 1000], unit="nm")
     data.augment_samples(pd.DataFrame([[13, 3]], columns=[1010, 1000]), "raw", "noise", {"sample": 0})
     np.testing.assert_array_equal(data.x(), [[1, 11], [2, 12], [3, 13]])
 

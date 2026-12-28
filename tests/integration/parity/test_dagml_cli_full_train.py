@@ -71,7 +71,7 @@ def test_by_metadata_concat_predicts_the_rows_of_every_trained_partition(
     training = np.arange(20)
     testing = np.arange(20, 24) if heldout != "train-only" else np.array([], dtype=int)
     dataset = SpectroDataset("partition-coverage")
-    dataset.add_samples(x[training], indexes={"partition": "train"}, headers=["X", "Y"])
+    dataset.add_samples(x[training], indexes={"partition": "train"}, feature_names=["X", "Y"])
     dataset.add_targets(y[training, None])
     dataset.add_metadata(groups[training, None], headers=["group"])
     if testing.size:

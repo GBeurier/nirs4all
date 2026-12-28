@@ -86,8 +86,8 @@ def _dataset():
     dataset = SpectroDataset("corn")
     x = np.arange(32.).reshape(8, 4)
     headers = ["1000", "1100", "1200", "1300"]
-    dataset.add_samples(x[:6], {"partition": "train"}, headers=headers, header_unit="nm")
-    dataset.add_samples(x[6:], {"partition": "test"}, headers=headers, header_unit="nm")
+    dataset.add_samples(x[:6], {"partition": "train"}, wavelengths=headers, unit="nm")
+    dataset.add_samples(x[6:], {"partition": "test"}, wavelengths=headers, unit="nm")
     dataset.add_targets(np.array([5., 1., 2., 4., 0., 3., 7., 6.]) + .5)
     dataset.add_metadata(pd.DataFrame({"site": ["a", "b"] * 4}))
     return dataset, x
@@ -111,7 +111,7 @@ def test_spectra_keep_their_wavelengths():
 ])
 def test_the_axis_of_the_spectra_is_named_after_its_unit(unit, headers, label):
     dataset = SpectroDataset("units")
-    dataset.add_samples(np.eye(3), {"partition": "train"}, headers=headers, header_unit=unit)
+    dataset.add_samples(np.eye(3), {"partition": "train"}, wavelengths=headers, unit=unit)
     dataset.add_targets(np.array([1.5, 2.5, 3.5]))
     panel, = chart("spectra", dataset=dataset).description["panels"]
     axis, series = panel["x"], panel["series"][0]

@@ -49,8 +49,8 @@ def test_each_fold_selects_and_resamples_on_its_own_training_rows(tmp_path, name
     y = 2.0 * x[:, 4] - x[:, 15] + 0.3 * np.random.default_rng(8).normal(size=38)
     dataset = SpectroDataset("fold_local_axis")
     headers = [str(value) for value in _WAVELENGTHS]
-    dataset.add_samples(x[:_N_TRAIN], {"partition": "train"}, headers=headers, header_unit="cm-1")
-    dataset.add_samples(x[_N_TRAIN:], {"partition": "test"}, headers=headers, header_unit="cm-1")
+    dataset.add_samples(x[:_N_TRAIN], {"partition": "train"}, wavelengths=headers, unit="cm-1")
+    dataset.add_samples(x[_N_TRAIN:], {"partition": "test"}, wavelengths=headers, unit="cm-1")
     dataset.add_targets(y)
     x_train, y_train, x_test = x[:_N_TRAIN], y[:_N_TRAIN], x[_N_TRAIN:]
 

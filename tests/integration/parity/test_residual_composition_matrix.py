@@ -23,7 +23,7 @@ def test_residual_choices_after_prefix_refit_and_replay(tmp_path, prefix: str) -
 
     def dataset() -> SpectroDataset:
         result = SpectroDataset("residual_composition_matrix")
-        result.add_samples(features[:30], {"partition": "train"}, headers=[str(index) for index in range(8)])
+        result.add_samples(features[:30], {"partition": "train"}, feature_names=[str(index) for index in range(8)])
         result.add_samples(features[30:], {"partition": "test"})
         result.add_targets(targets.reshape(-1, 1))
         return result
@@ -69,7 +69,7 @@ def test_residual_after_target_and_prediction_feature_join_keeps_pls_fit_scope(t
 
     def dataset() -> SpectroDataset:
         result = SpectroDataset("residual_prediction_join_small")
-        result.add_samples(features[:30], {"partition": "train"}, headers=[str(index) for index in range(8)])
+        result.add_samples(features[:30], {"partition": "train"}, feature_names=[str(index) for index in range(8)])
         result.add_samples(features[30:], {"partition": "test"})
         result.add_targets(targets.reshape(-1, 1))
         return result

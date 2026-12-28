@@ -38,7 +38,7 @@ import pandas as pd
 from nirs4all.data import SpectroDataset
 
 data = SpectroDataset("leaves")
-data.add_samples(np.arange(12).reshape(4, 3), headers=[900, 910, 920], header_unit="nm")
+data.add_samples(np.arange(12).reshape(4, 3), wavelengths=[900, 910, 920], unit="nm")
 data.add_targets([1.2, 1.2, 3.2, 3.2])
 data.add_metadata(pd.DataFrame({"plant": ["p", "p", "q", "q"], "day": [1, 2, 1, 2]}))
 data.set_repetition("plant")
