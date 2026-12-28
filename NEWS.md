@@ -1,5 +1,6 @@
 # nirs4all 0.12.0
 
+Added spectra and copies follow the original source and column names. Giving a dataset a new name keeps its folds and other settings.
 Wrapped models check forwarded arguments before fitting. For example, use `ncomp` for `pls::plsr` and `pls::pcr`.
 Use `nirs4all_rows()` to select samples and inspect their origins. Edit targets, metadata, tags, folds and declarations before passing the dataset to `nirs4all_run()`.
 Predictions include `raw_values` beside the labels. Runs accept `prediction_names` for each dataset.

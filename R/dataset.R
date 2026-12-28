@@ -45,13 +45,27 @@
 nirs4all_dataset <- function(X, y = NULL, sample_ids = NULL, metadata = NULL, groups = NULL, repetition = NULL,
                              partition = NULL, wavelengths = NULL, unit = "nm", task_type = NULL, folds = NULL,
                              aggregate = NULL, operands = NULL, target = NULL, name = NULL, independent_unit_ids = NULL) {
-  if (inherits(X, "nirs4all_dataset") && nargs() == 1L) return(X)
-  record <- .nirs4all_record_text(X)
-  if (!is.null(record)) {
+  held <- inherits(X, "nirs4all_dataset")
+  if (held && nargs() == 1L) return(X)
+  record <- if (!held) .nirs4all_record_text(X)
+  if (held || !is.null(record)) {
     if (!is.null(y) || !is.null(sample_ids) || !is.null(metadata) || !is.null(groups) || !is.null(partition) || !is.null(independent_unit_ids))
       stop("this dataset already holds its target, its names, its partitions and its metadata", call. = FALSE)
-    return(structure(list(record = record, folds = .nirs4all_maybe(folds, .nirs4all_folds), operands = .nirs4all_maybe(operands),
-      aggregate = .nirs4all_maybe(aggregate, .nirs4all_name_or), repetition = .nirs4all_maybe(repetition, .nirs4all_quote)), class = "nirs4all_dataset"))
+    if (!is.null(attr(X, "view"))) {
+      fields <- Filter(Negate(is.null), list(name = name, task_type = task_type, repetition = repetition, aggregate = aggregate))
+      if (!missing(folds)) fields$folds <- .nirs4all_decode(.nirs4all_folds(folds))
+      if (!missing(operands)) attr(X, "inputs") <- .nirs4all_maybe(operands)
+      changed <- .nirs4all_edit(X, "declare", fields)
+      data <- .nirs4all_as_dataset(changed)
+      attr(data, "view") <- attr(changed, "view")
+      return(data)
+    }
+    data <- if (held) X else structure(list(record = record), class = "nirs4all_dataset")
+    if (!missing(folds)) data$folds <- .nirs4all_maybe(folds, .nirs4all_folds)
+    if (!missing(operands)) data$operands <- .nirs4all_maybe(operands)
+    if (!missing(aggregate)) data$aggregate <- .nirs4all_maybe(aggregate, .nirs4all_name_or)
+    if (!missing(repetition)) data$repetition <- .nirs4all_maybe(repetition, .nirs4all_quote)
+    return(data)
   }
   files <- .nirs4all_files(X)
   sources <- if (is.null(files)) .nirs4all_sources(X, wavelengths, unit)
@@ -95,7 +109,6 @@ print.nirs4all_dataset <- function(x, ...) {
 
 # The text of a record, or NULL for another value.
 .nirs4all_record_text <- function(value) {
-  if (inherits(value, "nirs4all_dataset")) return(.nirs4all_dataset_text(value))
   if (is.list(value) && !is.data.frame(value) && !is.null(value$schema) && !is.null(value$dataset)) return(.nirs4all_json(value))
   if (.nirs4all_is_path(value) && grepl("^\\s*[{].*\"nirs4all\\.dataset\\.v[0-9]+\"", value)) value
 }
@@ -215,12 +228,17 @@ print.nirs4all_dataset <- function(x, ...) {
 .nirs4all_edit <- function(data, change, options, X = NULL) {
   matrices <- .nirs4all_matrices(data)
   if (!is.null(X)) {
-    more <- .nirs4all_sources(X, NULL, NULL)$matrices
-    options$shapes <- lapply(more, dim)
+    more <- .nirs4all_sources(X, NULL, NULL)
+    options$sources <- .nirs4all_decode(more$described)
+    options$shapes <- lapply(more$matrices, dim)
   }
   made <- .nirs4all_call("dataset-view", record = list(view = attr(data, "view"), change = change, options = options))
   for (message in c(made$warning, made$earlier)) warning(message, call. = FALSE)
-  if (!is.null(X)) matrices <- Map(rbind, matrices, more)
+  if (!is.null(X)) matrices <- Map(function(old, part) {
+    rows <- more$matrices[[part$source + 1L]]
+    if (length(part$columns)) rows <- rows[, unlist(part$columns) + 1L, drop = FALSE]
+    rbind(old, rows)
+  }, matrices, made$order)
   structure(list(), class = "nirs4all_dataset", view = made$view, matrices = matrices, inputs = attr(data, "inputs"))
 }
 

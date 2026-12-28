@@ -114,7 +114,15 @@ user_run <- function(plan, work) {
   if (is.null(view)) {
     dataset <- rows(data, if (!splits) folds)
   } else {
-    dataset <- nirs4all_dataset(matrix_of(data), unlist(data$y), unlist(data$sample_ids))
+    X <- matrix_of(data)
+    colnames(X) <- as.character(unlist(view$bands))
+    last <- (nrow(X) - 1L):nrow(X)
+    y <- unlist(data$y)
+    ids <- unlist(data$sample_ids)
+    dataset <- nirs4all_dataset(X[-last, ], y[-last], ids[-last], wavelengths = unlist(view$bands))
+    dataset <- nirs4all_add_samples(dataset, X[last, ncol(X):1L], sample_ids = ids[last])
+    dataset <- nirs4all_add_targets(dataset, y[last])
+    stopifnot(all(nirs4all_x(dataset) == X), all(nirs4all_y(dataset) == y), all(nirs4all_bands(dataset, "nm") == unlist(view$bands)))
     dataset <- nirs4all_add_metadata(dataset, lapply(data$metadata, unlist))
     dataset <- nirs4all_declare(dataset, repetition = view$column)
     selected <- do.call(nirs4all_rows, c(list(dataset), setNames(list(view$value), view$column)))
