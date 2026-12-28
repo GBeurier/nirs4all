@@ -91,7 +91,5 @@ def points(model: Any, rows: dict[str, Any]) -> dict[str, Any]:
         scores = core.SklearnHost.call_rows(model, "predict_proba", [X], rows) if classes is not None and hasattr(model, "predict_proba") else None
     if classes is None:
         return {"sample_ids": ids, "values": y.reshape(len(y), -1).tolist()}
-    made = {"sample_ids": ids, "labels": y.reshape(-1).tolist()}
-    if scores is None:
-        return made | {"values": [[] for _ in y]}
-    return made | {"values": np.asarray(scores).tolist(), "classes": np.asarray(classes).tolist()}
+    values = [[] for _ in y] if scores is None else np.asarray(scores).tolist()
+    return {"sample_ids": ids, "labels": y.reshape(-1).tolist(), "classes": np.asarray(classes).tolist(), "values": values}

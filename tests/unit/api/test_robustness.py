@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge, RidgeClassifier
 from sklearn.model_selection import KFold
 
 import nirs4all
@@ -84,6 +84,33 @@ def test_a_classifier_has_the_metrics_of_its_classes(data):
     model = LogisticRegression(max_iter=1000).fit(X[:40], names[:40])
     report = nirs4all.robustness(model, (X[40:], names[40:]), scenarios=[OFFSET])
     assert score(report["scenarios"][0], "accuracy") == pytest.approx(np.mean(model.predict(X[40:] + 0.5) == names[40:]))
+
+
+def test_calibration_and_robustness_exclude_training_copies():
+    y = np.arange(10, dtype=float)
+    x = y[:, None]
+    model = LinearRegression().fit(x - 10, y - 10)
+    data = SpectroDataset("leaves")
+    data.add_samples(x)
+    data.add_targets(y)
+    data.augment_samples(x[8:] + 100, "raw", "shift", {"sample": [8, 9]})
+    with pytest.warns(UserWarning, match="2 copies"):
+        calibration = nirs4all.calibrate(model, data, coverages=0.8, training_ids=[])
+    assert calibration["calibrators"][0]["[]"]["radii"][0]["value"] == pytest.approx(0)
+    with pytest.warns(UserWarning, match="2 copies"):
+        report = nirs4all.robustness(model, data, scenarios=[OFFSET], selector={"partition": "train"})
+    assert report["reference"]["n_samples"] == report["scenarios"][0]["n_samples"] == 10
+    assert score(report["reference"]) == pytest.approx(0)
+    assert score(report["scenarios"][0]) == pytest.approx(0.5)
+
+
+def test_negative_class_of_a_classifier_without_probabilities(tmp_path):
+    x = np.array([[-2.0], [-1.0], [1.0], [2.0]])
+    y = np.array([2, 2, 10, 10])
+    with nirs4all.run([RidgeClassifier()], (x, y), verbose=0, workspace_path=tmp_path / "ws") as run:
+        for model in (RidgeClassifier().fit(x, y), run):
+            report = nirs4all.robustness(model, (x[:2], y[:2]))
+            assert score(report["reference"], "specificity_binary") == 1
 
 
 def test_a_run_result_and_its_file_on_a_dataset(data, tmp_path):

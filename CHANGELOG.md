@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Numbers and rows that are checked
 
+- Robustness keeps the class order of fitted classifiers without probabilities and warns when it excludes training copies.
+
 - `calibrate` and `robustness` select rows before prediction for runs, result rows, sessions, files and fitted models. Classifiers with `predict_proba` can now calibrate class sets.
 - A transferred model and its file now recognize unnamed calibration arrays in the same labelled dataset and refuse intervals for those rows.
 - **`OKLMPLS` and its featurizers left the package: use `n4m.roles.KoopmanPLS`.** The step on the dynamics had the wrong sign,
