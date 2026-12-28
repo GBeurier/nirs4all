@@ -40,6 +40,18 @@ pub(super) fn scanned(scans: usize) -> Value {
     data
 }
 
+/// Let IO derive the origins and the default aggregation from the repetition column alone.
+pub(super) fn declared_scans() -> Value {
+    let data = &scanned(2)["dataset"];
+    let rows = json!({"repetition": "leaf", "metadata": data["metadata"], "targets": [data["y"]["values"]],
+        "task_type": "regression"});
+    crate::dataset_read::read_dataset(json!({
+        "rows": rows, "matrices": [data["sources"][0]["array"]["values"]]
+    }))
+    .unwrap()
+    .0
+}
+
 /// The same data with one row for each sample and one source for each scan.
 fn by_hand(scans: usize) -> Value {
     let (data, mut hand) = (scanned(scans), data());

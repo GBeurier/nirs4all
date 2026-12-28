@@ -1797,9 +1797,14 @@ mod operand_tests {
                 .map(|&i| json!([data["dataset"]["y"]["values"][i], i * i]))
                 .collect::<Vec<_>>();
             rows["origin_ids"] = json!(ids);
+            let mut parts = ["train"; 12];
+            parts[1] = "test";
+            parts[6] = "predict";
+            rows["dataset"]["partitions"] = json!({"dtype":"<U7","shape":[12],
+                "values": order.iter().map(|&i| parts[i]).collect::<Vec<_>>()});
             rows["fold_ids"] = json!(order
                 .iter()
-                .map(|&i| format!("k{}", i % 4))
+                .map(|&i| (parts[i] == "train").then(|| format!("k{}", i % 4)))
                 .collect::<Vec<_>>());
             rows["dataset"]["sample_ids"] = json!(ids);
             rows["dataset"]["sources"][0]["sample_ids"] = json!(ids);
@@ -1815,16 +1820,19 @@ mod operand_tests {
             let block = &replay["outputs"][0]["predictions"][0];
             assert_eq!(block["sample_ids"], json!(ids));
             let oof = &outcome["oof_averages"][0]["predictions"];
+            assert_eq!(oof["unit_ids"].as_array().unwrap().len(), 10);
             let mut values = [[0.0; 4]; 12];
             for (at, &i) in order.iter().enumerate() {
                 let j = oof["unit_ids"]
                     .as_array()
                     .unwrap()
                     .iter()
-                    .position(|u| u["id"] == ids[at])
-                    .unwrap();
+                    .position(|u| u["id"] == ids[at]);
+                assert_eq!(j.is_some(), parts[i] == "train");
                 for col in 0..2 {
-                    values[i][col] = oof["values"][j][col].as_f64().unwrap();
+                    if let Some(j) = j {
+                        values[i][col] = oof["values"][j][col].as_f64().unwrap();
+                    }
                     values[i][2 + col] = block["values"][at][col].as_f64().unwrap();
                 }
             }

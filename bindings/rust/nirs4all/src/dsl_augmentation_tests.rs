@@ -307,10 +307,11 @@ fn consecutive_copies_leave_one_score_for_the_original_rows() {
     if !crate::methods::test_runtime::available() {
         return;
     }
+    let data = crate::run_result::tests::data();
     let record = run(
         json!([gaussian_copy(), gaussian_copy(), {"split": "kfold", "n_splits": 3, "shuffle": true},
         {"model": {"class": PLS, "params": {"n_components": 3}}}]),
-        &no_labels(data()),
+        &data,
     )
     .unwrap();
     let reports = record["training_outcome"]["score_set"]["reports"]
@@ -322,8 +323,8 @@ fn consecutive_copies_leave_one_score_for_the_original_rows() {
     let score = scores.next().unwrap();
     assert!(scores.next().is_none());
     assert!(score["metrics"]["rmse"].as_f64().unwrap().is_finite());
-    // Each of the twelve original spectra is held out once. Neither copy is scored.
-    assert_eq!(score["row_count"], 12);
+    // Twelve originals minus three test rows. Each training row is held out once.
+    assert_eq!(score["row_count"], 9);
 }
 
 #[test]
@@ -331,10 +332,7 @@ fn copies_keep_each_group_on_one_side_of_the_split() {
     if !crate::methods::test_runtime::available() {
         return;
     }
-    let mut data = repetitions::scanned(2);
-    data["fold_ids"] = json!(vec![Value::Null; 24]);
-    let leaves = &data["dataset"]["metadata"]["leaf"];
-    data["dataset"]["groups"] = json!({"dtype": "<U3", "shape": [24], "values": leaves});
+    let mut request = repetitions::declared_scans();
     for exclude in [false, true] {
         let mut steps = vec![];
         if exclude {
@@ -345,12 +343,8 @@ fn copies_keep_each_group_on_one_side_of_the_split() {
             json!({"split": "kfold", "shuffle": true, "n_splits": 3}),
             ridge(),
         ]);
-        let record = run_with(
-            json!(steps),
-            &data,
-            json!({"aggregate": {"column": "leaf"}}),
-        )
-        .unwrap();
+        request["pipeline"] = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
+        let record = crate::pipeline_workflow::run(&request, "", &library(), "copies").unwrap();
         assert!(average(&record).1.is_finite());
         let rows = record["results"]["predictions"].as_array().unwrap();
         for fold in ["fold0_agg", "fold1_agg", "fold2_agg"] {
@@ -375,9 +369,7 @@ fn a_filter_after_the_copies_scores_only_kept_originals_on_train() {
         return;
     }
     let mut data = no_labels(data());
-    // In each 8-row training set the upper quartile is at most 31.75.
-    // With one IQR on each side only 100 and 101 are outside the fences.
-    let y = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 100, 101];
+    let y = [0, 1, 2, 3, 4, 5, 6, 16, 17, 18, 100, 101];
     data["dataset"]["y"]["values"] = json!(y);
     let exclude = json!({"exclude": [{"class": "n4m:filters.y_outlier", "params": {"method": "iqr", "threshold": 1.0}}]});
     let split = json!({"split": "kfold", "n_splits": 3, "shuffle": true, "random_state": 42});
@@ -386,6 +378,8 @@ fn a_filter_after_the_copies_scores_only_kept_originals_on_train() {
     let rows = record["results"]["predictions"].as_array().unwrap();
     // Validation rows of sklearn KFold(3, shuffle=True, random_state=42).split(y).
     let folds = [[0, 8, 9, 10], [1, 2, 5, 11], [3, 4, 6, 7]];
+    // NumPy percentiles on each training set give 2*Q3 - Q1 below. The global 31.75 keeps 16.
+    let upper = [14.25, 30.75, 75.25];
     for (fold, held) in folds.into_iter().enumerate() {
         for part in ["train", "val"] {
             let row = rows
@@ -397,7 +391,7 @@ fn a_filter_after_the_copies_scores_only_kept_originals_on_train() {
                 .enumerate()
                 .filter(|(i, v)| {
                     if part == "train" {
-                        !held.contains(i) && *v < 100
+                        !held.contains(i) && (*v as f64) <= upper[fold]
                     } else {
                         held.contains(i)
                     }
