@@ -198,7 +198,7 @@ function controllers(serializer = kept) {
 }
 
 /** Resolve the operators before Core starts the synchronous command. */
-export async function pageControllers(names, operators = {}) {
+export async function page_controllers(names, operators = {}) {
   const loaded = new Map(), act = controllers();
   for (const operator of names) {
     const found = Object.hasOwn(operators, operator) ? operators[operator] : await exported(operator, async (name) => {

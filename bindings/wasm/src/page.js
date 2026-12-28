@@ -1,6 +1,6 @@
 // The commands of Core on a page: Core compiled to WebAssembly, which calls the loaded Methods module.
 import { load_archive_v2_native } from './archive-v2.js';
-import { pageControllers } from './host.js';
+import { page_controllers } from './host.js';
 import { load_methods_wasm } from './upstreams.js';
 import { N4mWasmEstimatorControllers } from './methods/n4m_estimator_controller.mjs';
 
@@ -16,7 +16,7 @@ export async function pageCommand(command, request, { archive, run, source, nume
   if (command === 'expand_recipe') return { text: native.expand_recipe_json(request) };
   if (command === 'get_keyword_registry') return { text: native.recipe_keywords_json() };
   const names = numeric && request.includes('"javascript:') ? native.javascript_operators(request) : [];
-  const javascript = names.length ? await pageControllers(names, settings.operators) : undefined;
+  const javascript = names.length ? await page_controllers(names, settings.operators) : undefined;
   const host = numeric ? await methodsHost(native, { ...settings, javascript }) : undefined;
   let thrown;
   const followed = (follow.task || follow.trials) && ((name, ...args) => {
