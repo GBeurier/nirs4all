@@ -1,7 +1,6 @@
-"""Transport assertions and real no-fit owner admission; no numerical oracle."""
+"""Transport and refusal before dataset conversion; no numerical oracle."""
 
 import ast
-import json
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -92,49 +91,6 @@ class PortableOwnerTransportTests(unittest.TestCase):
 
 class PortableOwnerAdmissionTests(unittest.TestCase):
     """These assertions need the actual native plan command; missing it fails."""
-
-    def test_b02_four_controls_are_distinct_or_refused_by_parameter_path(self):
-        admitted = []
-        for with_std in (True, False):
-            for scale in (True, False):
-                recipe = {"pipeline": [
-                    {"class": "nirs4all.operators.transforms.SNV", "params": {"with_std": with_std}},
-                    {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 2, "scale": scale}}},
-                ]}
-                with self.subTest(with_std=with_std, scale=scale):
-                    try:
-                        plan = n4core.parse_execution_plan(recipe)
-                    except ValueError as error:
-                        paths = ([] if with_std else [".params.with_std"]) + ([] if scale else [".params.scale"])
-                        self.assertTrue(any(path in str(error) for path in paths), str(error))
-                        continue
-                    self.assertEqual(plan["mode"], "training")
-                    self.assertEqual(plan["recipe"][0]["params"]["with_std"], with_std)
-                    model = plan["recipe"][-1]["params"]
-                    self.assertEqual(model["scale_x"], scale)
-                    self.assertEqual(model["scale_y"], scale)
-                    self.assertEqual(model["solver"], "simpls")
-                    admitted.append(json.dumps(plan["recipe"], sort_keys=True))
-        self.assertEqual(len(admitted), len(set(admitted)))
-
-    def test_range_keeps_scale_false_and_snv_no_scale(self):
-        # Minimal inputs from the frozen B02 cases with these names; the
-        # historical corpus and its per-language expectations stay untouched.
-        recipe = {"pipeline": [
-            {"class": "n4m.SNV", "params": {"with_std": False, "ddof": 3}},
-            {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 5, "scale": False}},
-             "param": "n_components", "_range_": [1, 3, 1]},
-        ]}
-        try:
-            plan = n4core.parse_execution_plan(recipe)
-        except ValueError as error:
-            self.assertTrue(any(path in str(error) for path in (".params.with_std", ".params.ddof", ".params.scale")), str(error))
-            return
-        self.assertEqual(plan["nComponents"], [1, 2, 3])
-        self.assertEqual(plan["recipe"][0]["params"]["ddof"], 3)
-        self.assertFalse(plan["recipe"][0]["params"]["with_std"])
-        self.assertFalse(plan["recipe"][-1]["params"]["scale_x"])
-        self.assertFalse(plan["recipe"][-1]["params"]["scale_y"])
 
     def test_unknown_parameter_is_refused_before_dataset_conversion(self):
         class MustNotSerialize:

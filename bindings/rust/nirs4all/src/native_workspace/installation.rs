@@ -509,10 +509,12 @@ mod tests {
     #[test]
     fn measured_inventory_order_defines_training_indices() {
         let temp = tempfile::tempdir().unwrap();
+        let executable = temp.path().join("interpreter");
+        fs::write(&executable, b"must not execute").unwrap();
         let candidates = ["transform:snv", "model:base"].map(|node| {
             let file = temp.path().join(node.split_once(':').unwrap().1);
             fs::write(&file, node).unwrap();
-            json!({"runtime":"fixture","executable":file,"components":[{"id":"lib","path":file}]})
+            json!({"runtime":"fixture","executable":executable,"components":[{"id":"lib","path":file}]})
         });
         let inventories = candidates
             .each_ref()
@@ -524,19 +526,17 @@ mod tests {
             "tests/fixtures/methods/examples/fixtures/training/training_request_refit.v1.json",
         );
         let request = fs::read_to_string(request).unwrap();
-        let bind = |installations| {
-            let input = json!({"schema":"nirs4all.runtime-bind-training.v1",
-                "requirements":requirements, "installations":installations});
-            bind_training(&request, &input.to_string()).unwrap()
-        };
-        let first = bind(candidates.clone());
+        let input = json!({"schema":"nirs4all.runtime-bind-training.v1",
+            "requirements":requirements, "installations":candidates});
+        let first = bind_training(&request, &input.to_string()).unwrap();
         assert_eq!(
             first["installation_indices"],
             json!({"model:base":1,"transform:snv":0})
         );
         assert_eq!(first["inventories"], json!(inventories));
-        let [a, b] = candidates;
-        let second = bind([b, a]);
+        let mut reversed = input.clone();
+        reversed["installations"].as_array_mut().unwrap().reverse();
+        let second = bind_training(&request, &reversed.to_string()).unwrap();
         assert_eq!(
             second["installation_indices"],
             json!({"model:base":0,"transform:snv":1})
@@ -544,6 +544,70 @@ mod tests {
         assert_eq!(
             second["inventories"],
             json!([inventories[1], inventories[0]])
+        );
+        assert_eq!(first["schema"], "nirs4all.training-bindings.v1");
+        assert_eq!(
+            first["requirements"],
+            json!([requirements[1], requirements[0]])
+        );
+        assert_eq!(
+            first["controllers"]["model:base"]["controller_id"],
+            "controller:model.mock"
+        );
+        assert!(!first.to_string().contains(temp.path().to_str().unwrap()));
+        let mut source: Value = serde_json::from_str(&request).unwrap();
+        assert_eq!(
+            first["training_request_fingerprint"],
+            source["request_fingerprint"]
+        );
+        let mut reordered = first;
+        reordered["installation_indices"] = second["installation_indices"].clone();
+        reordered["inventories"] = second["inventories"].clone();
+        assert_eq!(reordered, second);
+
+        for (field, value, reason) in [
+            ("schema", json!("unknown"), "unsupported_training_bindings"),
+            (
+                "requirements",
+                json!([requirements[1]]),
+                "training_requirements_mismatch",
+            ),
+            (
+                "requirements",
+                json!([requirements[0], requirements[0]]),
+                "invalid_requirement",
+            ),
+            (
+                "installations",
+                json!([candidates[1]]),
+                "runtime_installation_coverage",
+            ),
+            (
+                "installations",
+                json!([candidates[0], candidates[0]]),
+                "runtime_inventory_mismatch",
+            ),
+        ] {
+            let mut bad = input.clone();
+            bad[field] = value;
+            assert_eq!(
+                bind_training(&request, &bad.to_string())
+                    .unwrap_err()
+                    .to_string(),
+                reason
+            );
+        }
+        source["request_id"] = json!("changed");
+        assert!(bind_training(&source.to_string(), &input.to_string())
+            .unwrap_err()
+            .to_string()
+            .contains("fingerprint"));
+        fs::write(executable, b"changed").unwrap();
+        assert_eq!(
+            bind_training(&request, &input.to_string())
+                .unwrap_err()
+                .to_string(),
+            "runtime_inventory_mismatch"
         );
     }
 

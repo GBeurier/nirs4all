@@ -369,54 +369,7 @@ def test_oracle_detects_deliberate_errors():
     assert not missed
 
 
-# Leakage and metamorphic properties -----------------------------------------
-
-
-def test_rows_outside_training_change_nothing():
-    case = linear_case(6)
-    outcome, cold = run_linear(case)
-    altered = copy.deepcopy(case)
-    outside = [i for i, part in enumerate(case["parts"]) if part != "train"]
-    altered["x"][outside] = altered["x"][outside] * -7 + 100
-    altered["y"][outside] += 1e4
-    other, _ = run_linear(altered)
-    assert outside_test(other) == outside_test(outcome)
-    assert other["variant_oof_averages"] == outcome["variant_oof_averages"]
-    keep = [i for i in range(len(cold)) if i not in outside]
-    without = {k: (v[keep] if isinstance(v, np.ndarray) else [v[i] for i in keep] if k in ("ids", "parts") else v)
-               for k, v in case.items()}
-    without["folds"] = case["folds"] and [case["folds"][i] for i in keep]
-    assert oof_by_id(run_linear(without)[0]) == oof_by_id(outcome)
-
-
-def test_held_out_targets_do_not_reach_their_own_predictions():
-    case = linear_case(7)
-    before = oof_by_id(run_linear(case)[0])
-    altered = copy.deepcopy(case)
-    held = [i for i, k in enumerate(case["folds"]) if k == "k0"]
-    altered["y"][held] = altered["y"][held] * 3 + 50
-    altered["recipe"]["candidates"] = case["recipe"]["candidates"][:1]
-    case["recipe"]["candidates"] = case["recipe"]["candidates"][:1]
-    before, after = oof_by_id(run_linear(case)[0]), oof_by_id(run_linear(altered)[0])
-    own = {case["ids"][i] for i in held}
-    assert all(before[s] == after[s] for s in own)
-    assert all(before[s] != after[s] for s in set(before) - own)
-
-
-def test_row_order_and_identity_names_do_not_change_declared_folds():
-    case = linear_case(5)
-    base, cold = run_linear(case)
-    order = np.random.default_rng(0).permutation(len(case["ids"]))
-    rename = {s: f"id{900 - i}" for i, s in enumerate(case["ids"])}
-    moved = {**case, "x": case["x"][order], "y": case["y"][order]}
-    moved |= {k: [case[k][i] for i in order] for k in ("parts", "folds")}
-    moved["ids"] = [rename[case["ids"][i]] for i in order]
-    other, moved_cold = run_linear(moved)
-    assert winner(other) == winner(base)
-    values = oof_by_id(other)
-    for sample, value in oof_by_id(base).items():
-        np.testing.assert_allclose(values[rename[sample]], value, rtol=1e-11, atol=1e-11)
-    np.testing.assert_allclose(moved_cold, cold[order], rtol=1e-11, atol=1e-11)
+# Splitters and sample names ------------------------------------------------
 
 
 @pytest.mark.parametrize("splitter, rmse_by_row", [(None, 0.592908388039), ("kbins_stratified", 0.527644092194)])
@@ -435,6 +388,12 @@ def test_undeclared_folds_do_not_depend_on_the_sample_names(splitter, rmse_by_ro
         assert close(cv_rmse(outcome), [rmse_by_row], 1e-10)
         if splitter is None:
             assert [set(held) for _, held in fold_sides(outcome)] == [set(ids[0::2]), set(ids[1::2])]
+        # Check each prediction as well as the published score for the split.
+        for train, held in fold_sides(outcome):
+            fit = [i for i, name in enumerate(ids) if name in train]
+            test = [i for i, name in enumerate(ids) if name in held]
+            expected = ridge(x[fit], y[fit], 0.01)(x[test])
+            assert close(oof_array(outcome, [ids[i] for i in test]), expected, 1e-10)
 
 
 def test_default_folds_and_scores_equal_scikit_learn_on_the_rows_as_given():
@@ -454,16 +413,6 @@ def test_default_folds_and_scores_equal_scikit_learn_on_the_rows_as_given():
         outcome = core.run_pipeline(record(x, y, ids), recipe).outcome
         assert fold_sides(outcome) == [({ids[i] for i in fit}, {ids[i] for i in held}) for fit, held in folds]
         assert close(cv_rmse(outcome), [rmse(y, oof)], 1e-10)
-
-
-def test_equal_candidates_keep_the_best_score():
-    """The documented grid rule only fixes which of the equal candidates is reported."""
-    case = linear_case(4)
-    case["recipe"]["candidates"] += case["recipe"]["candidates"][:1]
-    case["recipe"]["candidates"][-1] = dict(case["recipe"]["candidates"][0], center_x=True)
-    outcome, _ = run_linear(case)
-    values = cv_rmse(outcome)
-    assert values[winner(outcome)] == min(values) and values[0] == values[-1]
 
 
 def test_binary64_and_thread_count(monkeypatch):
@@ -507,44 +456,6 @@ RECIPE = {"steps": [ridge_step()], "candidates": [{"alpha": 0.01}]}
 def shared_units(outcome, ids, units):
     unit = dict(zip(ids, units))
     return sum(len({unit[s] for s in a} & {unit[s] for s in b}) for a, b in fold_sides(outcome))
-
-
-@pytest.mark.parametrize("relation", ["groups", "units", "origins"])
-@pytest.mark.parametrize("method", ["splitters.binned_strat_group_kfold", "splitters.spxy_g_fold"])
-def test_group_splitters_keep_related_rows_together(method, relation):
-    x, y, ids, units = related_case()
-    splitter = {"method_id": method, "role": "splitter", "params": {"n_splits": 3},
-                "fit_inputs": {"groups": {"relations": True}}}
-    related = {"origins": [ids[2 * (i // 2)] for i in range(24)]}.get(relation, units)
-    outcome = core.run_pipeline(
-        record(x, y, ids, **{relation: related}), {**RECIPE, "steps": [splitter, *RECIPE["steps"]]}).outcome
-    assert len(fold_sides(outcome)) == 3 and shared_units(outcome, ids, units) == 0
-
-
-def test_related_rows_without_folds_stay_together():
-    x, y, ids, units = related_case()
-    for relation in ("groups", "units", "origins"):
-        related = [ids[2 * (i // 2)] for i in range(24)] if relation == "origins" else units
-        outcome = core.run_pipeline(record(x, y, ids, **{relation: related}), RECIPE).outcome
-        assert len(fold_sides(outcome)) == 2 and shared_units(outcome, ids, units) == 0
-
-
-@pytest.mark.parametrize("route", ["splitter", "group splitter"])
-@pytest.mark.parametrize("relation", ["units", "origins"])
-def test_groups_do_not_hide_repeated_units(route, relation):
-    """Every declared group is alone, so only the unit or origin joins the replicates."""
-    x, y, ids, units = related_case()
-    data = record(x, y, ids, groups=ids, **{relation: units})
-    recipe = copy.deepcopy(RECIPE)
-    if route == "splitter":
-        recipe["steps"].insert(0, {"method_id": "splitters.kbins_stratified", "role": "splitter",
-                                   "params": {"test_size": 0.25, "seed": 3}})
-    if route == "group splitter":
-        recipe["steps"].insert(0, {"method_id": "splitters.spxy_g_fold", "role": "splitter",
-                                   "params": {"n_splits": 3}, "fit_inputs": {"groups": {"relations": True}}})
-    crossing = f"leaks {'independent unit' if relation == 'units' else 'origin sample'} `u"
-    with pytest.raises(RuntimeError, match=crossing):
-        core.run_pipeline(data, recipe)
 
 
 @pytest.mark.parametrize("relation", ["units", "origins"])

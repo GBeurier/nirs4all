@@ -57,64 +57,6 @@ class PipelineContractTests(unittest.TestCase):
             ],
         )
 
-    def test_pls_sweep_uses_nirs4all_range_syntax(self) -> None:
-        definition = n4core.load_pipeline_definition(FIXTURE_DIR / "portable_methods_pipeline.json")
-        sweep = definition.pipeline[-1]
-
-        self.assertEqual(sweep["param"], "n_components")
-        self.assertEqual(sweep["_range_"], [2, 11, 2])
-        self.assertEqual(sweep["model"]["class"], "sklearn.cross_decomposition.PLSRegression")
-
-    def test_savgol_default_polyorder_matches_full_python_nirs4all(self) -> None:
-        plan = n4core.parse_execution_plan(
-            {
-                "pipeline": [
-                    {
-                        "class": "nirs4all.operators.transforms.SavitzkyGolay",
-                        "params": {"window_length": 11},
-                    },
-                    {
-                        "model": {
-                            "class": "sklearn.cross_decomposition.PLSRegression",
-                            "params": {"n_components": 2},
-                        }
-                    },
-                ]
-            }
-        )
-
-        params = plan["preprocessing"][0]["params"]
-        self.assertEqual(params["window_length"], 11)
-        self.assertEqual(params["polyorder"], 3)
-        self.assertEqual(params["deriv"], 0)
-        self.assertEqual(params["mode"], "interp")
-        self.assertEqual(params["cval"], 0.0)
-
-    def test_savgol_mode_and_cval_are_preserved(self) -> None:
-        plan = n4core.parse_execution_plan(
-            {
-                "pipeline": [
-                    {
-                        "class": "nirs4all.operators.transforms.SavitzkyGolay",
-                        "params": {"window_length": 11, "mode": "constant", "cval": 7.25},
-                    },
-                    {
-                        "model": {
-                            "class": "sklearn.cross_decomposition.PLSRegression",
-                            "params": {"n_components": 2},
-                        }
-                    },
-                ]
-            }
-        )
-
-        params = plan["preprocessing"][0]["params"]
-        self.assertEqual(params["window_length"], 11)
-        self.assertEqual(params["polyorder"], 3)
-        self.assertEqual(params["deriv"], 0)
-        self.assertEqual(params["mode"], "constant")
-        self.assertEqual(params["cval"], 7.25)
-
     def test_steps_alias_and_direct_list_match_nirs4all_loader_surface(self) -> None:
         definition = n4core.load_pipeline_definition(FIXTURE_DIR / "portable_methods_pipeline.json")
 

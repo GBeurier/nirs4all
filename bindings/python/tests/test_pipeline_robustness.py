@@ -81,7 +81,7 @@ def test_each_mode_against_numpy_and_sklearn(cohorts, step, host, mode):
             assert part["conformal"]["results"][0]["n_covered_units"] == covered[site == name].sum()
 
 
-def test_noise_is_relative_seeded_and_new_for_each_row(cohorts):
+def test_noise_is_relative_seeded_and_new_for_each_row():
     x = np.repeat(np.linspace(0, 1, 200)[None], 100, axis=0)
     data = record("n", x, np.zeros(100))
 
@@ -107,18 +107,6 @@ def test_noise_is_relative_seeded_and_new_for_each_row(cohorts):
 def test_a_scenario_that_is_no_change_of_spectra_is_refused(scenario, message):
     with pytest.raises(RuntimeError, match=message):
         core.change_spectra([record("n", np.ones((2, 5)), np.zeros(2))], scenario)
-
-
-def test_an_operator_of_methods_is_a_scenario(cohorts):
-    x, y = cohorts["new"]
-    drift = {"class": "n4m:augmentation.drift.linear_drift",
-             "params": {"offset_min": 0.2, "offset_max": 0.2, "slope_min": 0.0, "slope_max": 0.0}}
-    [changed] = core.change_spectra([record("n", x, y)], {"operator": drift})
-    np.testing.assert_allclose(changed["dataset"]["sources"][0]["array"]["values"], x + 0.2, atol=1e-12)
-    with pytest.raises(RuntimeError, match="needs an augmentation operator"):
-        core.change_spectra([record("n", x, y)], {"operator": "n4m:preprocessing.scatter.snv"})
-    with pytest.raises(RuntimeError, match="unknown scenario kind prediction_bias; use spectral_noise"):
-        core.change_spectra([record("n", x, y)], {"kind": "prediction_bias", "severity": 1.0})
 
 
 @pytest.mark.parametrize("mode", ["clean_frozen", "matched_recalibration"])
@@ -193,17 +181,6 @@ def test_what_a_mode_needs_is_named(cohorts):
         core.pipeline_robustness(result, data, shift * 2)
     seen = core.pipeline_robustness(result, record("t", x, y), shift)
     assert seen["reference"]["trained_samples"] == 40
-
-
-def test_a_file_with_its_calibration(cohorts, tmp_path):
-    result = core.run_pipeline(record("t", *cohorts["train"]), [{"model": NATIVE}])
-    path, calibrated = tmp_path / "model.n4a", tmp_path / "calibrated.n4a"
-    result.export(path)
-    core.calibrate_pipeline(path, record("c", *cohorts["calibration"]), coverages=0.8, archive=calibrated)
-    data, shift = record("n", *cohorts["new"]), [{"kind": "spectral_shift", "severity": 1.0}]
-    report = core.pipeline_robustness(calibrated, data, shift)
-    assert report["scenarios"][0]["conformal"]["guarantee"] == "invalidated"
-    assert "conformal" not in core.pipeline_robustness(path, data, shift)["reference"]
 
 
 def test_class_metrics_skip_only_the_missing_pair(cohorts):

@@ -1166,6 +1166,11 @@ mod tests {
                 "sklearn.cross_decomposition.PLSRegression",
             ]
         );
+        assert_eq!(json_pipeline["pipeline"][3]["param"], "n_components");
+        assert_eq!(
+            json_pipeline["pipeline"][3]["model"]["class"],
+            "sklearn.cross_decomposition.PLSRegression"
+        );
         assert_eq!(
             json_pipeline["pipeline"][3]["_range_"],
             serde_json::json!([2, 11, 2])
@@ -1190,6 +1195,10 @@ mod tests {
         });
         let plan = parse_execution_plan(&definition).unwrap();
 
+        assert_eq!(
+            plan.owner_admission.preprocessing[0]["params"]["mode"],
+            "interp"
+        );
         assert_eq!(
             plan.preprocessing,
             vec![PortablePreprocessing::SavitzkyGolay(SavitzkyGolayParams {
@@ -1251,6 +1260,10 @@ mod tests {
         });
         let plan = parse_execution_plan(&definition).unwrap();
 
+        assert_eq!(
+            plan.owner_admission.preprocessing[0]["params"]["mode"],
+            "constant"
+        );
         assert_eq!(
             plan.preprocessing,
             vec![PortablePreprocessing::SavitzkyGolay(SavitzkyGolayParams {

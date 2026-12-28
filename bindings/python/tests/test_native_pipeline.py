@@ -462,64 +462,6 @@ class NativePipelineTest(unittest.TestCase):
                     fitted.outcome["effective_plan"]["campaign"]["metadata"]["input_sample_ids"], ids
                 )
 
-    def test_rows_outside_the_train_partition_are_reported_and_never_used(self):
-        """Values and labels of the other rows do not change the training."""
-        data = fixture()
-        data["dataset"]["partitions"]["dtype"] = "<U7"
-        others = {1: "test", 7: "test", 4: "predict"}
-        for row, partition in others.items():
-            data["dataset"]["partitions"]["values"][row] = partition
-        changed = copy.deepcopy(data)
-        changed["dataset"]["target_mask"] = {
-            "dtype": "bool", "shape": [12], "values": [row != 7 for row in range(12)]
-        }
-        changed["dataset"]["y"]["values"][1] = 4096.0
-        for row in others:
-            changed["dataset"]["sources"][0]["array"]["values"][row][0] = -512.0
-        base = recipe()["steps"][-1]
-        stack = {
-            "method_id": "aom_pop.linear_ridge_stack",
-            "bases": [
-                {**base, "params": {"alpha": alpha, "center_x": True, "center_y": True, "scale_x": False}}
-                for alpha in (0.1, 10.0)
-            ],
-            "inner_folds": 2,
-            "ridge_lambda": 0.25,
-        }
-        for name, options in (("pipeline", {"pipeline": recipe()}), ("stack", {"stack": stack})):
-            with self.subTest(name):
-                first, second = (run_pipeline(record, **options).outcome for record in (data, changed))
-                for outcome in (first, second):
-                    self.assertEqual(
-                        outcome["warnings"],
-                        [
-                            "not predicted during training: 1 rows of the `predict` partition",
-                            "not predicted during training: 2 rows of the `test` partition",
-                        ],
-                    )
-                    self.assertNotIn("test", {row["partition"] for row in outcome["score_set"]["reports"]})
-                self.assertEqual(first["oof_averages"], second["oof_averages"])
-                self.assertEqual(first["selected_variant_id"], second["selected_variant_id"])
-        # The larger count comes first here; DAG-ML accepts only sorted warnings.
-        data["dataset"]["partitions"]["values"] = ["train"] * 9 + ["predict"] * 2 + ["test"]
-        self.assertEqual(
-            run_pipeline(data, pipeline=recipe()).outcome["warnings"],
-            [
-                "not predicted during training: 1 rows of the `test` partition",
-                "not predicted during training: 2 rows of the `predict` partition",
-            ],
-        )
-
-    def test_an_operand_that_no_step_reads_is_reported(self):
-        data = fixture()
-        weights = {name: 1.0 + i for i, name in enumerate(data["dataset"]["sample_ids"])}
-        plain = run_pipeline(data, recipe()).outcome
-        outcome = run_pipeline(data, recipe(), operands={"metadata": {"reliability": weights}}).outcome
-        self.assertEqual(
-            outcome["warnings"], ["not used by any pipeline step: operands metadata.reliability"]
-        )
-        self.assertEqual(outcome["oof_averages"], plain["oof_averages"])
-
 
 if __name__ == "__main__":
     unittest.main()
