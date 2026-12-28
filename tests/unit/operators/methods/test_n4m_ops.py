@@ -156,6 +156,7 @@ class TestNativePipeline:
                 (row,) = result.predictions.filter_predictions(partition=partition, fold_id=fold)
                 order = np.argsort(row["sample_indices"])
                 np.testing.assert_array_equal(np.asarray(row["sample_indices"])[order], np.sort(ids))
+                np.testing.assert_allclose(np.ravel(row["y_true"])[order], y[np.sort(ids)], rtol=1e-12)
                 np.testing.assert_allclose(np.ravel(row["y_pred"])[order], values[np.argsort(ids)], rtol=0, atol=1e-8)
             live, run_id = result.predictions.filter_predictions(), result.run_id
         with open_workspace(project) as workspace:

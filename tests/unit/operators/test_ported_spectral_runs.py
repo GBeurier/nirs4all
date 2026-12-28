@@ -55,23 +55,6 @@ def test_resampled_spectra_are_interpolated_on_the_declared_axis(tmp_path: Path,
         np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, **TOLERANCE)
 
 
-def test_regression_dataset_matches_an_independent_snv_pls(tmp_path: Path) -> None:
-    dataset = regression_dataset(80, seed=0)
-    train = {"partition": "train"}
-    x, y = np.asarray(dataset.x(train, layout="2d"), dtype=float), np.ravel(dataset.y(train)).astype(float)
-    snv = (x - x.mean(axis=1, keepdims=True)) / x.std(axis=1, keepdims=True)
-    splitter = ShuffleSplit(n_splits=2, random_state=0)
-    pipeline = [roles.SNV(), splitter, {"model": roles.PLSRegression(n_components=5)}]
-    with _run(pipeline, dataset, tmp_path / "workspace") as result:
-        for fold, (fit, held) in enumerate(splitter.split(x)):
-            (row,) = result.predictions.filter_predictions(partition="val", fold_id=f"fold{fold}")
-            ids = np.asarray(row["sample_indices"])
-            np.testing.assert_array_equal(np.sort(ids), np.sort(held))
-            np.testing.assert_allclose(np.ravel(row["y_true"]), y[ids], rtol=1e-12)
-            expected = np.ravel(PLSRegression(5).fit(snv[fit], y[fit]).predict(snv[ids]))
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=0, atol=1e-3 * np.std(y))
-
-
 @pytest.mark.parametrize("task", ["regression", "classification"])
 def test_dataset_runs_through_a_sklearn_recipe(tmp_path: Path, task: str) -> None:
     if task == "regression":
