@@ -236,6 +236,11 @@ The same functions run in the page, with Core and Methods compiled to WebAssembl
 `@nirs4all/methods`, `dag-ml-wasm` and `@nirs4all/io-wasm`. `export` gives the bytes of the file, and `predict`,
 `retrain` and `load_model` read them.
 
+A page can pass a `File` or `{ name, bytes }` with a `Uint8Array` to `dataset`. IO reads a single file or a list
+such as `await dataset([xFile, yFile])`. A configuration names the supplied files, as in
+`await dataset({ train_x: 'Xcal.csv', train_y: 'Ycal.csv' }, null, { files: [xFile, yFile] })`.
+Use `rows` and the same edits as for arrays.
+
 In Node.js, `use_wasm()` uses this form, without the program of Core:
 
 ```js

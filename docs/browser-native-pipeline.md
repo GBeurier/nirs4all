@@ -22,6 +22,24 @@ const prediction = await predict(bytes, X.slice(0, 2));
 The page needs `@nirs4all/methods`, `dag-ml-wasm` and `@nirs4all/io-wasm`. When your bundler gives the module of
 Methods, pass it with `use_wasm({ methods })`.
 
+## Read files
+
+Give `dataset` a `File`, a `{ name, bytes }` object with a `Uint8Array`, or a list of either.
+IO uses the same names, contents and options as on Node.js. For a configuration, supply the files
+by name alongside any tables in memory.
+
+```js
+import { dataset, rows } from 'nirs4all';
+
+const files = Array.from(document.querySelector('input[type=file]').files);
+const data = await dataset(files); // Xcal.csv and Ycal.csv
+const named = await dataset({ train_x: 'Xcal.csv', train_y: 'Ycal.csv' }, null, { files });
+const samples = await rows(named);
+```
+
+For one table with a target column, use `await dataset(file, null, { target: 'moisture' })`.
+Use `dataset(file)` for a JCAMP-DX spectrum. Parquet needs Node.js.
+
 ## What needs Node.js
 
 | Function | On a page |

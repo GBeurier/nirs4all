@@ -6,37 +6,22 @@ use serde_json::{json, Value};
 /// the other inputs of the steps. The answer is an item of `datasets` of [`runs`](crate::runs):
 /// `dataset`, with `folds`, `repetition`, `aggregate`, `row_numbers` and `operands` when there are
 /// some. The second value has the warnings.
-///
-/// The browser has no files: its request has `rows` and `matrices`.
-pub fn read_dataset(mut request: Value) -> Result<(Value, Vec<String>), String> {
-    let request_fields = request.as_object_mut();
-    let given = request_fields.and_then(|fields| fields.remove("operands"));
-    let wrong = |error: serde_json::Error| format!("the request of a dataset: {error}");
-    #[cfg(not(target_arch = "wasm32"))]
-    let made = {
-        let request = serde_json::from_value(request).map_err(wrong)?;
-        nirs4all_io_crate::read_dataset::read_dataset(request).map_err(|error| error.message)?
-    };
-    #[cfg(target_arch = "wasm32")]
-    let made = {
-        use nirs4all_io_core::dataset_item::{dataset_item, declared_rows, Matrix};
-        #[derive(serde::Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Arrays {
-            #[serde(default)]
-            rows: serde_json::Map<String, Value>,
-            matrices: Vec<Matrix>,
-            #[serde(default)]
-            editable: bool,
-        }
-        let arrays: Arrays = serde_json::from_value(request).map_err(wrong)?;
-        let make = if arrays.editable {
-            nirs4all_io_core::dataset_item::editable_dataset
-        } else {
-            dataset_item
-        };
-        make(declared_rows(arrays.rows, arrays.matrices)?)?
-    };
+pub fn read_dataset(request: Value) -> Result<(Value, Vec<String>), String> {
+    read_with_files(request, Default::default())
+}
+
+pub(crate) fn read_with_files(
+    mut request: Value,
+    files: std::collections::HashMap<std::path::PathBuf, Vec<u8>>,
+) -> Result<(Value, Vec<String>), String> {
+    use nirs4all_io_crate::read_dataset::{read_dataset, DatasetRequest};
+    let given = request
+        .as_object_mut()
+        .and_then(|fields| fields.remove("operands"));
+    let mut request: DatasetRequest = serde_json::from_value(request)
+        .map_err(|error| format!("the request of a dataset: {error}"))?;
+    request.files = files.into();
+    let made = read_dataset(request).map_err(|error| error.message)?;
     let mut item = made.item;
     if let Some(given) = given.filter(|given| !given.is_null()) {
         add_operands(&mut item, given)?;

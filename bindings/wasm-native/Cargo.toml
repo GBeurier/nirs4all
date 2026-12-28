@@ -21,7 +21,7 @@ dag-ml-core = { version = "0.13", default-features = false, features = ["onnx-li
 dag_ml_data_crate = { package = "dag-ml-data", version = "0.4" }
 dag_ml_data_provider_crate = { package = "dag-ml-data-provider", version = "0.4" }
 nirs4all-io-core = "0.8"
-# The default `cli` feature pulls the file-IO facade, which WASM cannot link.
+nirs4all_io_crate = { package = "nirs4all-io", version = "0.8" }
 nirs4all_io_dagml = { package = "nirs4all-io-dagml", version = "0.8", default-features = false }
 serde_yaml = { package = "yaml_serde", version = "0.10.7" }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }

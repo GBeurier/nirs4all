@@ -2,6 +2,7 @@
 
 ## [0.11.0] - Unreleased
 
+- JavaScript reads selected files and configurations on a page. Saved dataset records support row queries and edits on Node.js and in a browser.
 - `by_repetition: true` joins the scans of the declared `repetition` also when the dataset turned `aggregate` off. Classes vote.
 - `exclude` works before a stack that reads predictions and columns. The run was refused as soon as the filter removed a row.
 - `by_repetition: true` joins the scans of the declared `repetition` when `aggregate` names another column, and `fold_id: "fold0"`
