@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-import nirs4all_core as core
+from nirs4all_core import _fitted_model, _native_pipeline, _sklearn_host
 import numpy as np
 from nirs4all_io.rows import prediction_names
 
@@ -20,13 +20,13 @@ from .results import PredictResult
 
 
 @contextmanager
-def model_source(model: Any, *, load: bool = False) -> Iterator[core.NativePipeline | str | Path | None]:
+def model_source(model: Any, *, load: bool = False) -> Iterator[_native_pipeline.NativePipeline | str | Path | None]:
     """A run or file of Core. A model of one fit holds the bytes of its file."""
     if not load and isinstance(model, (str, Path)):
         yield model
         return
     fitted = core_model(model)
-    if isinstance(fitted, core.FittedModel):
+    if isinstance(fitted, _fitted_model.FittedModel):
         with TemporaryDirectory() as directory:
             yield fitted.export(Path(directory) / "model.n4a")
     else:
@@ -75,14 +75,14 @@ def points(model: Any, rows: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Give a fitted estimator, the result of nirs4all.run, one of its rows, a session or its .n4a file")
     X = np.asarray(rows["x"], dtype=float)
     ids = rows["sample_ids"]
-    answer = core.SklearnHost.call_rows(model, "predict", [X], rows)
+    answer = _sklearn_host.SklearnHost.call_rows(model, "predict", [X], rows)
     if isinstance(answer, PredictResult):
         if answer.sample_ids is not None:
             ids = answer.sample_ids
         y, scores, classes = answer.y_pred, answer.y_proba, answer.class_names
     else:
         y, classes = np.asarray(answer), getattr(model, "classes_", None)
-        scores = core.SklearnHost.call_rows(model, "predict_proba", [X], rows) if classes is not None and hasattr(model, "predict_proba") else None
+        scores = _sklearn_host.SklearnHost.call_rows(model, "predict_proba", [X], rows) if classes is not None and hasattr(model, "predict_proba") else None
     if classes is None:
         return {"sample_ids": ids, "values": y.reshape(len(y), -1).tolist()}
     values = [[] for _ in y] if scores is None else np.asarray(scores).tolist()

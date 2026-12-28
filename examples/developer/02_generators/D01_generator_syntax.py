@@ -27,14 +27,8 @@ Difficulty: ★★★☆☆
 # Standard library imports
 import argparse
 import json
-from typing import Any
 
 from n4m import roles
-from nirs4all_core.generator import (
-    count_combinations,
-    expand_spec,
-)
-
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -89,8 +83,8 @@ _or_ creates one variant per option:
 # Simple string choices
 spec_or = {"_or_": ["StandardScaler", "MinMaxScaler", "RobustScaler"]}
 print(f"Spec: {spec_or}")
-print(f"Count: {count_combinations(spec_or)}")
-results = expand_spec(spec_or)
+print(f"Count: {nirs4all.expand_recipe(spec_or, stop=0)['total_count']}")
+results = nirs4all.generate_variants(spec_or)
 print(f"Expanded: {results}")
 
 # =============================================================================
@@ -110,14 +104,14 @@ _range_ sweeps through numeric values:
 # Basic range
 spec_range = {"_range_": [2, 10, 2]}
 print(f"Spec: {spec_range}")
-print(f"Count: {count_combinations(spec_range)}")
-results = expand_spec(spec_range)
+print(f"Count: {nirs4all.expand_recipe(spec_range, stop=0)['total_count']}")
+results = nirs4all.generate_variants(spec_range)
 print(f"Expanded: {results}")
 
 # Range in dict syntax
 spec_range_dict = {"_range_": {"from": 5, "to": 20, "step": 5}}
 print(f"\nDict syntax: {spec_range_dict}")
-results = expand_spec(spec_range_dict)
+results = nirs4all.generate_variants(spec_range_dict)
 print(f"Expanded: {results}")
 
 # =============================================================================
@@ -139,8 +133,8 @@ spec_nested = {
     "random_state": {"_or_": [0, 42]}
 }
 print(f"Spec: {json.dumps(spec_nested, indent=2)}")
-print(f"Count: {count_combinations(spec_nested)}")
-results = expand_spec(spec_nested)
+print(f"Count: {nirs4all.expand_recipe(spec_nested, stop=0)['total_count']}")
+results = nirs4all.generate_variants(spec_nested)
 for i, r in enumerate(results):
     print(f"  [{i}]: {r}")
 
@@ -161,8 +155,8 @@ Generates C(4,2) = 6 combinations: [A,B], [A,C], [A,D], [B,C], [B,D], [C,D]
 
 spec_pick = {"_or_": ["A", "B", "C", "D"], "pick": 2}
 print(f"Spec: {spec_pick}")
-print(f"Count: {count_combinations(spec_pick)}")
-results = expand_spec(spec_pick)
+print(f"Count: {nirs4all.expand_recipe(spec_pick, stop=0)['total_count']}")
+results = nirs4all.generate_variants(spec_pick)
 for i, r in enumerate(results):
     print(f"  [{i}]: {r}")
 
@@ -183,8 +177,8 @@ Generates P(3,2) = 6 permutations: [A,B], [A,C], [B,A], [B,C], [C,A], [C,B]
 
 spec_arrange = {"_or_": ["A", "B", "C"], "arrange": 2}
 print(f"Spec: {spec_arrange}")
-print(f"Count: {count_combinations(spec_arrange)}")
-results = expand_spec(spec_arrange)
+print(f"Count: {nirs4all.expand_recipe(spec_arrange, stop=0)['total_count']}")
+results = nirs4all.generate_variants(spec_arrange)
 for i, r in enumerate(results):
     print(f"  [{i}]: {r}")
 
@@ -206,8 +200,8 @@ Use seed for deterministic results.
 
 spec_count = {"_or_": ["A", "B", "C", "D", "E"], "count": 3}
 print(f"Spec: {spec_count}")
-print(f"Count (before limit): 5, Count (after limit): {count_combinations(spec_count)}")
-results = expand_spec(spec_count, seed=42)
+print(f"Count (before limit): 5, Count (after limit): {nirs4all.expand_recipe(spec_count, stop=0)['total_count']}")
+results = nirs4all.generate_variants(spec_count, random_state=42)
 print(f"Expanded (seed=42): {results}")
 
 # =============================================================================
@@ -227,8 +221,8 @@ Generates: [0.001, 0.01, 0.1, 1.0] (log-spaced, 4 values)
 
 spec_log = {"_log_range_": [0.001, 1, 4]}
 print(f"Spec: {spec_log}")
-print(f"Count: {count_combinations(spec_log)}")
-results = expand_spec(spec_log)
+print(f"Count: {nirs4all.expand_recipe(spec_log, stop=0)['total_count']}")
+results = nirs4all.generate_variants(spec_log)
 print(f"Expanded: {results}")
 
 # =============================================================================
@@ -251,8 +245,8 @@ spec_grid = {
     }
 }
 print(f"Spec: {json.dumps(spec_grid, indent=2)}")
-print(f"Count: {count_combinations(spec_grid)}")
-results = expand_spec(spec_grid)
+print(f"Count: {nirs4all.expand_recipe(spec_grid, stop=0)['total_count']}")
+results = nirs4all.generate_variants(spec_grid)
 for i, r in enumerate(results):
     print(f"  [{i}]: {r}")
 
@@ -274,12 +268,12 @@ Unlike _grid_ which generates all combinations!
 
 spec_zip = {"_zip_": {"x": [1, 2, 3], "y": ["A", "B", "C"]}}
 print(f"Spec: {spec_zip}")
-results = expand_spec(spec_zip)
+results = nirs4all.generate_variants(spec_zip)
 print(f"Expanded: {results}")
 
 print("\n--- Comparison: _zip_ vs _grid_ ---")
-zip_result = expand_spec({"_zip_": {"x": [1, 2], "y": ["A", "B"]}})
-grid_result = expand_spec({"_grid_": {"x": [1, 2], "y": ["A", "B"]}})
+zip_result = nirs4all.generate_variants({"_zip_": {"x": [1, 2], "y": ["A", "B"]}})
+grid_result = nirs4all.generate_variants({"_grid_": {"x": [1, 2], "y": ["A", "B"]}})
 print(f"_zip_ (2 pairs):  {zip_result}")
 print(f"_grid_ (4 combos): {grid_result}")
 
@@ -331,8 +325,8 @@ What we learned:
 8. _zip_ for parallel pairing
 
 Key functions:
-- expand_spec(spec) - Expand generator to list of configs
-- count_combinations(spec) - Count without generating
+- nirs4all.generate_variants(spec) - Expand generator to list of configs
+- nirs4all.expand_recipe(spec, stop=0) - Read the total count
 
 Key formulas:
 - _or_: n variants for n options

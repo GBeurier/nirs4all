@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import nirs4all_core
+from nirs4all_core import _scoring_targets
 import numpy as np
 import pandas as pd
 from nirs4all_io.rows import prediction_names
@@ -113,7 +113,7 @@ class PredictResult:
         points = self.metadata.get("cut_points")
         if points is None:
             return None
-        return nirs4all_core.scoring_targets(raw_targets, points, validity_mask, self.y_pred)
+        return _scoring_targets.scoring_targets(raw_targets, points, validity_mask, self.y_pred)
 
     def to_numpy(self) -> np.ndarray:
         """The same as `y_pred`."""

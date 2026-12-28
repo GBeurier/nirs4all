@@ -9,7 +9,8 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from nirs4all_core import SklearnHost, run_pipeline
+from nirs4all_core._native_pipeline import run_pipeline
+from nirs4all_core._sklearn_host import SklearnHost
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.hosts import PythonHost
@@ -152,7 +153,7 @@ def test_a_saved_network_predicts_and_retrains_in_another_process(model, tmp_pat
     np.save(tmp_path / "expected.npy", predicted(result))
     code = """
 import sys, numpy as np
-from nirs4all_core import NativePipeline
+from nirs4all_core._native_pipeline import NativePipeline
 from nirs4all.hosts import PythonHost
 from tests.unit.hosts.test_networks import data, predicted
 model = NativePipeline.load(f"{sys.argv[1]}/model.n4a", host=PythonHost())

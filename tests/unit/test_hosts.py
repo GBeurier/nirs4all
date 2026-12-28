@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from nirs4all_core.methods import UnsupportedRecipe
+from nirs4all import UnsupportedRecipe
 from sklearn.linear_model import Ridge
 
 from nirs4all.hosts import PythonHost, SklearnHost

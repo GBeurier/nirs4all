@@ -23,7 +23,7 @@ from importlib import import_module, metadata
 from typing import Any, ClassVar
 
 import numpy as np
-from nirs4all_core import SklearnHost
+from nirs4all_core._sklearn_host import SklearnHost
 from sklearn.utils.metaestimators import available_if
 
 #: The features and the targets of some rows.

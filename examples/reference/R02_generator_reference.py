@@ -14,7 +14,7 @@ This reference covers:
 * Advanced generators: _log_range_, _grid_, _zip_, _chain_, _sample_
 * Constraints: _mutex_, _requires_, _exclude_
 * Presets: _preset_ for reusable templates
-* Utilities: expand_spec, expand_spec_iter, count_combinations
+* Utilities: generate_variants and expand_recipe
 
 For pipeline syntax, see :ref:`R01_pipeline_syntax`.
 For a runnable all-keywords test, see :ref:`R03_all_keywords`.
@@ -28,7 +28,7 @@ import argparse
 import json
 
 # Generator API imports
-from nirs4all_core.generator import count_combinations, expand_spec, expand_spec_iter, resolve_presets
+import nirs4all
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='R02 Generator Syntax Reference')
@@ -53,10 +53,10 @@ def show_expansion(name: str, spec, max_show: int = 10, seed: int | None = None)
     print(f"Spec: {json.dumps(spec, indent=2, default=str)}")
     print()
 
-    count = count_combinations(spec)
+    count = nirs4all.expand_recipe(spec, random_state=seed, stop=0)["total_count"]
     print(f"Combinations (computed without expanding): {count}")
 
-    results = expand_spec(spec, seed=seed)
+    results = nirs4all.generate_variants(spec, random_state=seed)
     print(f"Actual expanded count: {len(results)}")
 
     if len(results) <= max_show:
@@ -126,7 +126,7 @@ print()
 spec_count = {"_or_": ["A", "B", "C", "D", "E"], "count": 3}
 print(f"Spec: {spec_count}")
 for i in range(3):
-    results = expand_spec(spec_count, seed=42)
+    results = nirs4all.generate_variants(spec_count, random_state=42)
     print(f"  Run {i+1} (seed=42): {results}")
 print()
 
@@ -172,8 +172,8 @@ print("-" * 40)
 print()
 
 choices = ["A", "B", "C"]
-pick_results = expand_spec({"_or_": choices, "pick": 2})
-arrange_results = expand_spec({"_or_": choices, "arrange": 2})
+pick_results = nirs4all.generate_variants({"_or_": choices, "pick": 2})
+arrange_results = nirs4all.generate_variants({"_or_": choices, "arrange": 2})
 
 print(f"From {choices}:")
 print(f"  pick=2 ({len(pick_results)} results):    {pick_results}")
@@ -235,8 +235,8 @@ show_expansion(
 print("Comparison: _zip_ vs _grid_")
 zip_spec = {"_zip_": {"x": [1, 2], "y": ["A", "B"]}}
 grid_spec = {"_grid_": {"x": [1, 2], "y": ["A", "B"]}}
-print(f"_zip_:  {expand_spec(zip_spec)}")
-print(f"_grid_: {expand_spec(grid_spec)}")
+print(f"_zip_:  {nirs4all.generate_variants(zip_spec)}")
+print(f"_grid_: {nirs4all.generate_variants(grid_spec)}")
 print()
 
 # -----------------------------------------------------------------------------
@@ -295,20 +295,20 @@ print("-" * 40)
 print()
 
 choices = ["A", "B", "C", "D"]
-all_combos = expand_spec({"_or_": choices, "pick": 2})
+all_combos = nirs4all.generate_variants({"_or_": choices, "pick": 2})
 print(f"All combinations of 2 from {choices}: {all_combos}")
 print()
 
 # Mutual exclusion
-mutex_combos = expand_spec({"_or_": choices, "pick": 2, "_mutex_": [["A", "B"]]})
+mutex_combos = nirs4all.generate_variants({"_or_": choices, "pick": 2, "_mutex_": [["A", "B"]]})
 print(f"With _mutex_ [A,B] (can't appear together): {mutex_combos}")
 
 # Requires
-requires_combos = expand_spec({"_or_": choices, "pick": 2, "_requires_": [["A", "C"]]})
+requires_combos = nirs4all.generate_variants({"_or_": choices, "pick": 2, "_requires_": [["A", "C"]]})
 print(f"With _requires_ [A,C] (if A then C): {requires_combos}")
 
 # Exclude
-exclude_combos = expand_spec({"_or_": choices, "pick": 2, "_exclude_": [["A", "C"]]})
+exclude_combos = nirs4all.generate_variants({"_or_": choices, "pick": 2, "_exclude_": [["A", "C"]]})
 print(f"With _exclude_ [A,C]: {exclude_combos}")
 print()
 
@@ -328,10 +328,10 @@ config = {
     "transforms": {"_preset_": "spectral_transforms"},
     "n_components": {"_preset_": "pls_components"}
 }
-resolved = resolve_presets(config, presets)
+page = nirs4all.command("expand_recipe", record={"template": config, "presets": presets, "stop": 1})
 print(f"Config with presets: {json.dumps(config, indent=2)}")
-print(f"Resolved: {json.dumps(resolved, indent=2, default=str)}")
-print(f"Total combinations: {count_combinations(resolved)}")
+print("First variant", page["variants"][0]["value"])
+print("Total combinations", page["total_count"])
 print()
 
 # =============================================================================
@@ -339,17 +339,9 @@ print()
 # =============================================================================
 print_section("Utility Functions")
 
-# Iterator for large spaces
-print("Iterator API for large spaces")
-print("-" * 40)
+# Ask for a page of a large search.
 large_spec = {"_range_": [1, 1000]}
-print(f"Spec: {large_spec} ({count_combinations(large_spec)} items)")
-print()
-
-from itertools import islice
-
-first_10 = list(islice(expand_spec_iter(large_spec), 10))
-print(f"First 10 (lazy iteration): {first_10}")
+print("First 10", nirs4all.generate_variants(large_spec, stop=10))
 print()
 
 # =============================================================================
@@ -386,12 +378,12 @@ CONSTRAINTS (Phase 4):
 
 PRESETS (Phase 4):
   _preset_: "name"              -> Name of a template
-  resolve_presets(spec, presets) -> Put the templates in their places
+  nirs4all.command("expand_recipe", record=request) -> Expand with presets
 
 UTILITIES:
-  expand_spec(spec)             -> Get all expansions
-  count_combinations(spec)      -> Count without expanding
-  expand_spec_iter(spec)        -> Lazy iterator
+  nirs4all.generate_variants(spec)          -> Get all expansions
+  nirs4all.expand_recipe(spec, stop=0)      -> Read the total count
+  nirs4all.generate_variants(spec, stop=10) -> Get the first ten
 
 PIPELINE USAGE:
   # In feature_augmentation

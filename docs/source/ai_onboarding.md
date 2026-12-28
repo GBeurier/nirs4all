@@ -283,7 +283,7 @@ This creates all combinations of those stages.
 - Use `_log_range_` for regularization-like parameters.
 - Use `_zip_` when parameter pairs should stay aligned.
 - Use `_grid_` only when the full cartesian product is genuinely wanted.
-- Count the variants of a large search before the run with `count_combinations`.
+- Count the variants of a large search before the run with `nirs4all.expand_recipe(recipe, stop=0)["total_count"]`.
 
 ---
 

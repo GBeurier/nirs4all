@@ -12,8 +12,9 @@ import sys
 
 import numpy as np
 import pytest
-from nirs4all_core import NativePipeline, SklearnHost, run_pipeline
-from nirs4all_core import dataset as io_dataset
+from nirs4all_core._native_pipeline import NativePipeline, run_pipeline
+from nirs4all_core._sklearn_host import SklearnHost
+from nirs4all_core._dataset import dataset as io_dataset
 
 import nirs4all
 from nirs4all.hosts import PythonHost
@@ -401,7 +402,7 @@ def test_a_saved_network_predicts_and_retrains_in_another_process(tmp_path):
     np.save(tmp_path / "x.npy", X)
     code = """
 import sys, numpy as np
-from nirs4all_core import NativePipeline
+from nirs4all_core._native_pipeline import NativePipeline
 import nirs4all
 from nirs4all.hosts import PythonHost
 from tests.unit.hosts.test_networks import data, predicted

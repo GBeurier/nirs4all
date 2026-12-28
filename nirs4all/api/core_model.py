@@ -12,7 +12,13 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from nirs4all_core import Experiment, FittedModel, NativeMultimodal, NativePipeline, RunResult, StepRows, Workspace, load_model
+from nirs4all_core._fitted_model import FittedModel, load_model
+from nirs4all_core._native_multimodal import NativeMultimodal
+from nirs4all_core._native_pipeline import NativePipeline
+from nirs4all_core._results import Experiment
+from nirs4all_core._run_result import RunResult
+from nirs4all_core._step_rows import StepRows
+from nirs4all_core._workspace import Workspace
 
 from nirs4all.data.dataset import real_array
 from nirs4all.hosts import PythonHost

@@ -114,6 +114,6 @@ def test_the_metadata_of_a_mapping_keep_their_types(with_text: bool) -> None:
 
 
 def test_an_import_leaves_the_root_logger() -> None:
-    code = "import logging; root = logging.getLogger(); from nirs4all import run; from nirs4all_core import generator; print(root.handlers, root.level)"
+    code = "import logging; root = logging.getLogger(); from nirs4all import run, generate_variants; print(root.handlers, root.level)"
     answer = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert answer.stdout.split() == ["[]", str(logging.WARNING)]

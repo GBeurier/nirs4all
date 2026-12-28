@@ -35,13 +35,13 @@ class Chart:
         return self._draw("png")
 
     def _draw(self, format: str) -> bytes:
-        from nirs4all_core import draw_chart
+        from nirs4all_core._charts import draw_chart
 
         return draw_chart(self.description, format)
 
     def _repr_mimebundle_(self, **kwargs: Any) -> dict[str, str | bytes]:
         """Show the renderer's picture in a notebook, in the format it gives."""
-        from nirs4all_core import draw_chart
+        from nirs4all_core._charts import draw_chart
 
         if "renderer" not in self.description:
             return {"image/svg+xml": self.svg()}
@@ -202,7 +202,7 @@ def chart(
         >>> chart("top_models", result, k=3).save("top_models.svg")
         >>> chart("score_heatmap", result, x="model", y="steps").figure()
     """
-    from nirs4all_core import chart as core_chart
+    from nirs4all_core._charts import chart as core_chart
 
     from nirs4all.api.core_run import in_text, item_of
     from nirs4all.data.dataset import SpectroDataset

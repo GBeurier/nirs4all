@@ -10,7 +10,7 @@ from types import ModuleType
 
 import numpy as np
 import pytest
-from nirs4all_core import NativePipeline, run_pipeline
+from nirs4all_core._native_pipeline import NativePipeline, run_pipeline
 
 from nirs4all.hosts import PythonHost
 

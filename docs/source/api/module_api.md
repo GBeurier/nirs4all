@@ -92,6 +92,20 @@ records in a workspace.
 | `run_multimodal(data, pipeline, policies)` | One model of Methods for each target, on several sources |
 | `save_experiment(...)`, `open_experiment(path)` | Keep a result in a folder of its own |
 
+## Read an archive member
+
+`inspect_n4a` lists the members of a model. Use `command` to verify and extract one member
+into a new directory. The report gives the file name on disk. Omit `member` for all members.
+
+```python
+from pathlib import Path
+import nirs4all
+
+folder = Path("parts")
+report = nirs4all.command("n4a-read", {"archive": "model.n4a", "member": "recipe.json", "directory": folder})
+recipe = (folder / report["members"][0]["file"]).read_bytes()
+```
+
 ## See Also
 
 - {doc}`sklearn_integration` - Use a trained model as a scikit-learn estimator

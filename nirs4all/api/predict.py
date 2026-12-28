@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from nirs4all_core import RunResult
+from nirs4all_core._run_result import RunResult
 from nirs4all_io import MultimodalDataset, TensorSource, metadata_columns
 
 from .core_model import core_model, refuse

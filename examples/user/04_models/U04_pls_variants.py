@@ -9,7 +9,6 @@ import argparse
 import matplotlib.pyplot as plt
 import numpy as np
 from n4m import roles
-from nirs4all_core import N4mRolePipeline
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
@@ -53,11 +52,8 @@ scores = {name: evaluate(name, estimator, "sample_data/regression.yaml") for nam
 X = np.random.default_rng(42).normal(size=(60, 10))
 y = X[:, 0] - 2 * X[:, 1]
 kernel = roles.KernelPLS(n_components=5, kernel="linear", scale_y=True)
-recipe = {"pipeline": [{"class": "n4m:models.pls.kernel", "params": {
-    key: value for key, value in kernel.get_params().items() if value is not None
-}}]}
-fitted = N4mRolePipeline.fit_recipe(recipe, X[:48], y[:48])
-print("Kernel PLS synthetic query predictions", fitted.predict(X[48:]))
+kernel.fit(X[:48], y[:48])
+print("Kernel PLS synthetic query predictions", kernel.predict(X[48:]))
 
 # Select one interval by inner validation, then fit a separate unscaled
 # SIMPLS model on those columns. No retained test labels enter the search.

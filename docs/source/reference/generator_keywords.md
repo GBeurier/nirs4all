@@ -71,10 +71,10 @@ _or_:
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_or_': ['SNV', 'MSC', 'raw']}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -121,10 +121,10 @@ _range_:
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_range_': [2, 8, 2]}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -171,10 +171,10 @@ _log_range_:
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_log_range_': [0.001, 1.0, 4]}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -225,10 +225,10 @@ _seed_: 42
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_sample_': {'distribution': 'uniform', 'from': 0, 'to': 1, 'num': 3}, '_seed_': 42}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -292,10 +292,10 @@ _grid_:
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_grid_': {'alpha': [0.1, 1.0], 'fit_intercept': [True, False]}}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -354,10 +354,10 @@ _zip_:
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_zip_': {'window_length': [7, 11, 15], 'polyorder': [2, 3, 3]}}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -416,10 +416,10 @@ _cartesian_:
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_cartesian_': [{'_or_': ['SNV', 'MSC']}, {'_or_': ['smooth', 'derivative']}]}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -474,13 +474,13 @@ count: 2
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_chain_': [{'label': 'baseline'},
              {'label': 'normalized'},
              {'label': 'normalized_and_smoothed'}],
  'count': 2}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -542,10 +542,10 @@ pick: 2
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_or_': ['A', 'B', 'C'], 'pick': 2}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -594,10 +594,10 @@ arrange: 2
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_or_': ['A', 'B', 'C'], 'arrange': 2}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -648,10 +648,10 @@ then_pick: 2
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_or_': ['A', 'B', 'C'], 'arrange': 2, 'then_pick': 2}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -702,10 +702,10 @@ then_arrange: 2
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_or_': ['A', 'B', 'C'], 'pick': 2, 'then_arrange': 2}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -762,10 +762,10 @@ _seed_: 42
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_or_': ['A', 'B', 'C', 'D', 'E'], 'count': 2, '_seed_': 42}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -818,10 +818,10 @@ _seed_: 17
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_or_': ['A', 'B', 'C', 'D'], 'count': 2, '_seed_': 17}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -885,10 +885,10 @@ _seed_: 42
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_or_': ['A', 'B', 'C', 'D'], 'count': 2, '_weights_': [3, 1, 1, 1], '_seed_': 42}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -951,10 +951,10 @@ _mutex_:
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_or_': ['A', 'B', 'C', 'D'], 'pick': 2, '_mutex_': [['A', 'B']]}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -1014,10 +1014,10 @@ _requires_:
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_or_': ['A', 'B', 'C', 'D'], 'pick': 2, '_requires_': [['A', 'C']]}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -1083,10 +1083,10 @@ _exclude_:
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_or_': ['A', 'B', 'C', 'D'], 'pick': 2, '_exclude_': [['A', 'C'], ['B', 'D']]}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -1101,8 +1101,7 @@ print(expand_spec(spec))
 (generator-keyword-preset)=
 ### `_preset_`
 
-A preset gives a reusable name to a specification. `resolve_presets` replaces the
-name before the run, which refuses a name that it does not know.
+A preset gives a reusable name to a specification. Pass its definition with the template to Core.
 
 ::::{tab-set}
 :sync-group: language
@@ -1129,10 +1128,10 @@ _preset_: documented_components
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec, resolve_presets
+import nirs4all
 
 presets = {"documented_components": {"_range_": [2, 4]}}
-print(expand_spec(resolve_presets({"_preset_": "documented_components"}, presets)))
+print(nirs4all.command("expand_recipe", record={"template": {"_preset_": "documented_components"}, "presets": presets}))
 ```
 :::
 
@@ -1183,10 +1182,10 @@ _tags_:
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_or_': ['A', 'B'], '_tags_': ['scatter_search']}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -1238,10 +1237,10 @@ _metadata_:
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_or_': ['A', 'B'], '_metadata_': {'purpose': 'baseline comparison'}}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -1304,12 +1303,12 @@ _or_:
 :sync: python
 
 ```python
-from nirs4all_core.generator import expand_spec
+from nirs4all import generate_variants
 
 spec = {'_or_': [{'class': 'sklearn.linear_model.Ridge', 'params': {'alpha': 0.1}},
           {'class': 'sklearn.ensemble.RandomForestRegressor',
            'params': {'n_estimators': 100, 'random_state': 17}}]}
-print(expand_spec(spec))
+print(generate_variants(spec))
 ```
 :::
 
@@ -1331,31 +1330,20 @@ memory. Start by counting, expanding a small specimen, and reviewing the concret
 :sync: python
 
 ```python
-from nirs4all_core.generator import (
-    count_combinations, expand_spec, expand_spec_iter,
-)
+import nirs4all
 
 spec = {"_grid_": {"alpha": [0.1, 1.0], "fit_intercept": [True, False]}}
-print("Candidate count:", count_combinations(spec))
-for candidate in expand_spec(spec):
-    print(candidate)
-# For a large compatible specification, iterate without keeping every result:
-for candidate in expand_spec_iter(spec):
-    print(candidate)
+page = nirs4all.expand_recipe(spec, stop=2)
+print("Candidate count:", page["total_count"])
+for candidate in page["variants"]:
+    print(candidate["value"], candidate["choices"])
 ```
 :::
 
 ::::
 
-
-**Expected result:** candidate count 4 and the four parameter mappings listed in
-the `_grid_` example. Iteration changes storage behavior, not the experiment's
-meaning. Constraints can filter candidates; inspect actual expanded results
-rather than relying only on a theoretical count.
-
-`expand_spec_with_choices` also gives the choices of each candidate. A `_grid_` or
-`_zip_` beside a Python class stays as it is in these functions, and the run
-expands it. `nirs4all recipe-check` counts the variants of a recipe file.
+There are four candidates. The page shows the first two. Use `start=2` for the rest.
+`nirs4all recipe-check` counts the variants of a recipe file.
 
 Executable tutorials:
 [D01 generator syntax](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D01_generator_syntax.py),

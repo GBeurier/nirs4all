@@ -18,7 +18,8 @@ from uuid import uuid4
 import n4m
 import numpy as np
 from n4m import roles
-from nirs4all_core import N4mRolePipeline, _states, methods
+from nirs4all_core import _native, _states
+from nirs4all_core._n4m_roles import N4mRolePipeline
 
 
 def _number(value: float) -> float | str:
@@ -152,7 +153,7 @@ def direct(case: dict[str, Any], fit: dict[str, Any]) -> Any:
             mixing = None
             if y is not None:
                 mixing = [{"partner": ids[i], "primary_weight": float(w)} for i, w in zip(result["partner_indices"], result["primary_weights"].flat, strict=True)]
-            generate_ids = methods.generated_sample_ids_json
+            generate_ids = _native.generated_sample_ids_json
             assert callable(generate_ids)
             generated = json.loads(generate_ids("transform:0", json.dumps(ids), json.dumps(mixing)))
             return {"values": result["X"].tolist(), "targets": result.get("Y", np.asarray(fit["y"]).reshape(-1, 1)).tolist(), "parents": ids, "mixing": mixing, "generated_ids": generated}
@@ -178,7 +179,7 @@ def direct(case: dict[str, Any], fit: dict[str, Any]) -> Any:
 def _core(name: str, *arguments: Any) -> dict[str, Any]:
     """Call a function of Core that takes and gives JSON."""
     texts = [value if isinstance(value, str) else json.dumps(value, allow_nan=False) for value in arguments]
-    answer: dict[str, Any] = json.loads(getattr(methods, name)(*texts))
+    answer: dict[str, Any] = json.loads(getattr(_native, name)(*texts))
     return answer
 
 
@@ -188,7 +189,7 @@ def _library() -> str:
 
 def _fit(request: dict[str, Any], name: str = "") -> dict[str, Any]:
     source = request.pop("source_id", "spectra")
-    text, states = methods.run_pipeline_json(json.dumps(request, allow_nan=False), source, _library(), name or f"pipeline:{uuid4().hex}")
+    text, states = _native.run_pipeline_json(json.dumps(request, allow_nan=False), source, _library(), name or f"pipeline:{uuid4().hex}")
     return _states.complete(_states.read(json.loads(text), states))
 
 

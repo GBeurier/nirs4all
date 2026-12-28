@@ -31,7 +31,7 @@ def main(args: list[str] | None = None) -> int:
 
         configure_logging(verbose=1)
         return 0 if (test_installation if args == ["--test-install"] else test_integration)() else 1
-    from nirs4all_core import run_command
+    from nirs4all_core._native_pipeline import run_command
 
     if not args or args[0] in ("help", "--help", "-h"):
         print(_CHECKS, flush=True)

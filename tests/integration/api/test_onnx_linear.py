@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import pickle
 
-import nirs4all_core
+from nirs4all_core import _onnx_linear
 import numpy as np
 import pandas as pd
 import pytest
@@ -57,7 +57,7 @@ def test_export_onnx_linear_replays_fitted_sklearn_on_unseen_rows(data, estimato
         fitted, feature_names=_FEATURES, target_names=target_names, input_representation=_REPRESENTATION, output_representation=_OUTPUT_REPRESENTATION,
     )
     assert pickle.dumps(fitted) == fitted_state
-    info = nirs4all_core.inspect_onnx_linear(archive)
+    info = _onnx_linear.inspect_onnx_linear(archive)
     assert info["feature_names"] == list(_FEATURES)
     assert info["target_names"] == list(target_names)
     assert info["input_representation"] == _REPRESENTATION
@@ -67,7 +67,7 @@ def test_export_onnx_linear_replays_fitted_sklearn_on_unseen_rows(data, estimato
     for order in ([18, 19, 20, 21, 22, 23], [23, 19, 21, 18, 22, 20]):
         held_out = x[order]
         ids = [f"sample:{i}" for i in order]
-        predicted = nirs4all_core.predict_onnx_linear(
+        predicted = _onnx_linear.predict_onnx_linear(
             archive, held_out, feature_names=list(_FEATURES), sample_ids=ids, input_representation=_REPRESENTATION, ort=ort,
         )
         assert predicted["sample_ids"] == ids
@@ -165,9 +165,9 @@ def test_export_onnx_linear_float64_collinear_nirs() -> None:
     archive = nirs4all.export_onnx_linear(
         fitted, feature_names=features, target_names=["content_pct"], input_representation=_REPRESENTATION, output_representation=_OUTPUT_REPRESENTATION,
     )
-    assert nirs4all_core.inspect_onnx_linear(archive)["output_representation"] == _OUTPUT_REPRESENTATION
+    assert _onnx_linear.inspect_onnx_linear(archive)["output_representation"] == _OUTPUT_REPRESENTATION
     x32 = held_out.astype(np.float32)
-    result = nirs4all_core.predict_onnx_linear(
+    result = _onnx_linear.predict_onnx_linear(
         archive, x32, feature_names=features, sample_ids=[f"holdout:{i}" for i in range(len(x32))], input_representation=_REPRESENTATION, ort=ort,
     )
     reference = fitted.predict(held_out)

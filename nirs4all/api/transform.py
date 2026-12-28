@@ -6,7 +6,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from nirs4all_core import FittedModel, NativePipeline, RunResult, StepRows
+from nirs4all_core._fitted_model import FittedModel
+from nirs4all_core._native_pipeline import NativePipeline
+from nirs4all_core._run_result import RunResult
+from nirs4all_core._step_rows import StepRows
 
 from .core_model import core_model
 from .core_model import transform as transform_on_core

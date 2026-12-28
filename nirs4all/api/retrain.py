@@ -8,7 +8,10 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from uuid import uuid4
 
-from nirs4all_core import FittedModel, NativeMultimodal, NativePipeline, RunResult, retrain_model
+from nirs4all_core._fitted_model import FittedModel, retrain_model
+from nirs4all_core._native_multimodal import NativeMultimodal
+from nirs4all_core._native_pipeline import NativePipeline
+from nirs4all_core._run_result import RunResult
 from nirs4all_core._native_pipeline import _invoke, _warned
 
 from nirs4all.hosts import PythonHost

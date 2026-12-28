@@ -20,17 +20,16 @@ from typing import TYPE_CHECKING, Any
 __version__ = "1.11.0"
 
 if TYPE_CHECKING:
-    from nirs4all_core import (
-        Workspace,
-        apply_calibration,
+    from nirs4all_core._conformal import apply_calibration, calibrate_predictions
+    from nirs4all_core._generator import expand_recipe, generate_variants, get_keyword_registry
+    from nirs4all_core._metrics import diagnostics
+    from nirs4all_core._native import UnsupportedRecipe
+    from nirs4all_core._native_multimodal import NativeMultimodal, run_multimodal
+    from nirs4all_core._native_pipeline import (
         bind_training_runtimes,
         command,
-        create_workspace,
-        diagnostics,
-        expand_recipe,
         generate,
         native_json,
-        open_workspace,
         operator,
         prepare_python_runtime,
         prepare_r_runtime,
@@ -38,6 +37,12 @@ if TYPE_CHECKING:
         resolve_r_runtime,
         restore_runtimes,
     )
+    from nirs4all_core._native_workspace import workspace
+    from nirs4all_core._results import open_experiment, save_experiment
+    from nirs4all_core._robustness import robustness_rows
+    from nirs4all_core._run_result import Predictions, RunResult
+    from nirs4all_core._workspace import Workspace, create_workspace, import_workspace, open_workspace
+
     from ._workspace import (
         get_active_workspace,
         set_active_workspace,
@@ -50,28 +55,18 @@ if TYPE_CHECKING:
     )
     from .api import (
         ExplainResult,
-        NativeMultimodal,
         PredictionInterval,
-        Predictions,
         PredictResult,
-        RunResult,
         Session,
         SessionClosedError,
-        UnsupportedRecipe,
-        calibrate_predictions,
         conformal_metrics,
         export_onnx_linear,
-        generate_variants,
-        get_keyword_registry,
         inspect_n4a,
         load_session,
         load_workspace_calibrated_result,
         load_workspace_robustness_report,
-        open_experiment,
         predict_calibrated,
         robustness_report,
-        robustness_rows,
-        run_multimodal,
         save_workspace_calibrated_result,
         save_workspace_robustness_report,
     )
@@ -157,22 +152,35 @@ __all__ = [
     "workspace",
 ]
 _MODULES = {
-    "Workspace": "nirs4all_core",
-    "apply_calibration": "nirs4all_core",
-    "bind_training_runtimes": "nirs4all_core",
-    "command": "nirs4all_core",
-    "create_workspace": "nirs4all_core",
-    "diagnostics": "nirs4all_core",
-    "expand_recipe": "nirs4all_core",
-    "generate": "nirs4all_core",
-    "native_json": "nirs4all_core",
-    "open_workspace": "nirs4all_core",
-    "operator": "nirs4all_core",
-    "prepare_python_runtime": "nirs4all_core",
-    "prepare_r_runtime": "nirs4all_core",
-    "resolve_python_runtime": "nirs4all_core",
-    "resolve_r_runtime": "nirs4all_core",
-    "restore_runtimes": "nirs4all_core",
+    "NativeMultimodal": "nirs4all_core._native_multimodal",
+    "Predictions": "nirs4all_core._run_result",
+    "RunResult": "nirs4all_core._run_result",
+    "UnsupportedRecipe": "nirs4all_core._native",
+    "Workspace": "nirs4all_core._workspace",
+    "apply_calibration": "nirs4all_core._conformal",
+    "bind_training_runtimes": "nirs4all_core._native_pipeline",
+    "calibrate_predictions": "nirs4all_core._conformal",
+    "command": "nirs4all_core._native_pipeline",
+    "create_workspace": "nirs4all_core._workspace",
+    "diagnostics": "nirs4all_core._metrics",
+    "expand_recipe": "nirs4all_core._generator",
+    "generate": "nirs4all_core._native_pipeline",
+    "generate_variants": "nirs4all_core._generator",
+    "get_keyword_registry": "nirs4all_core._generator",
+    "import_workspace": "nirs4all_core._workspace",
+    "native_json": "nirs4all_core._native_pipeline",
+    "open_experiment": "nirs4all_core._results",
+    "open_workspace": "nirs4all_core._workspace",
+    "operator": "nirs4all_core._native_pipeline",
+    "prepare_python_runtime": "nirs4all_core._native_pipeline",
+    "prepare_r_runtime": "nirs4all_core._native_pipeline",
+    "resolve_python_runtime": "nirs4all_core._native_pipeline",
+    "resolve_r_runtime": "nirs4all_core._native_pipeline",
+    "restore_runtimes": "nirs4all_core._native_pipeline",
+    "robustness_rows": "nirs4all_core._robustness",
+    "run_multimodal": "nirs4all_core._native_multimodal",
+    "save_experiment": "nirs4all_core._results",
+    "workspace": "nirs4all_core._native_workspace",
     "get_active_workspace": "._workspace",
     "set_active_workspace": "._workspace",
     "chart": ".visualization.core_charts",
@@ -210,34 +218,20 @@ def load_model(path: Any) -> Any:
     return core_model(path)
 
 
-def import_workspace(archive: Any, path: Any) -> Any:
-    """Restore a workspace snapshot in a new folder."""
-    import nirs4all_core
-
-    return nirs4all_core.import_workspace(archive, path)
-
-
-def workspace(path: Any, operation: str, *, read_only: bool = False, **fields: Any) -> Any:
-    """Run one operation on a workspace and return its result."""
-    import nirs4all_core
-
-    return nirs4all_core.native_workspace(path, operation, read_only=read_only, **fields)["result"]
-
-
 def change_spectra(datasets: Any, scenario: dict[str, Any], *, sources: Any = None, methods_library_path: Any = None, cli: Any = None) -> list[dict[str, Any]]:
     """Apply one robustness scenario to the spectra of each dataset."""
-    import nirs4all_core
+    from nirs4all_core import _robustness
 
     from .api.core_run import record_of
     from .data.dataset import SpectroDataset
 
     rows = [record_of(data) if isinstance(data, SpectroDataset) else data for data in datasets]
-    return nirs4all_core.change_spectra(rows, scenario, sources=sources, methods_library_path=methods_library_path, cli=cli)
+    return _robustness.change_spectra(rows, scenario, sources=sources, methods_library_path=methods_library_path, cli=cli)
 
 
 def pipeline_columns(recipe: Any, data: Any, source_id: str | None = None) -> dict[str, Any]:
     """Describe the columns before and after each step without fitting."""
-    import nirs4all_core
+    from nirs4all_core import _pipeline_columns
 
     from .api.core_run import record_of
     from .data.dataset import SpectroDataset
@@ -245,12 +239,13 @@ def pipeline_columns(recipe: Any, data: Any, source_id: str | None = None) -> di
 
     if isinstance(data, SpectroDataset):
         data = record_of(data)
-    return nirs4all_core.pipeline_columns(data, recipe, source_id=source_id, host=PythonHost())
+    return _pipeline_columns.pipeline_columns(data, recipe, source_id=source_id, host=PythonHost())
 
 
 def training_columns(object: Any, data: Any) -> Any:
     """Find the columns of the training in new data."""
-    import nirs4all_core
+    from nirs4all_core import _training_columns
+    from nirs4all_core._run_result import RunResult
 
     from .api.core_run import record_of
     from .api.session import Session
@@ -260,9 +255,9 @@ def training_columns(object: Any, data: Any) -> Any:
         data = record_of(data)
     if isinstance(object, SpectroDataset):
         object = record_of(object)
-    elif isinstance(object, (nirs4all_core.RunResult, Session)):
+    elif isinstance(object, (RunResult, Session)):
         object = model(object)
-    return nirs4all_core.training_columns(data, object)
+    return _training_columns.training_columns(data, object)
 
 
 def trained_on(object: Any, data: Any) -> bool:
@@ -279,7 +274,10 @@ def scoring_targets(prediction: Any, values: Any, validity_mask: Any = None) -> 
 
 def results(object: Any, what: str = "top", **options: Any) -> Any:
     """Read or rank the results of a run, session, experiment or workspace."""
-    from nirs4all_core import Experiment, Predictions, RunResult, Workspace, command
+    from nirs4all_core._native_pipeline import command
+    from nirs4all_core._results import Experiment
+    from nirs4all_core._run_result import Predictions, RunResult
+    from nirs4all_core._workspace import Workspace
 
     from .api.session import Session
 
@@ -314,16 +312,3 @@ def model(object: Any, row: Any = None) -> Any:
 def export(object: Any, path: Any) -> Any:
     """Write the trained model to a file."""
     return model(object).export(path)
-
-
-def save_experiment(object: Any, destination: Any, model_archive: Any = None, **identity: Any) -> Any:
-    """Save a run or an existing native results folder as an experiment."""
-    import nirs4all_core
-
-    if isinstance(object, nirs4all_core.RunResult):
-        object.save(destination)
-        return nirs4all_core.open_experiment(destination)
-    if identity:
-        return nirs4all_core.save_experiment(object, destination, model_archive=model_archive, **identity)
-    nirs4all_core.command("save_experiment", {"input": object, "destination": destination, "archive": model_archive})
-    return nirs4all_core.open_experiment(destination)

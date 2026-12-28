@@ -6,19 +6,19 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from nirs4all_core.generator import count_combinations, expand_spec
+import nirs4all
 
 
 @pytest.mark.parametrize("seed", [None, 7])
 def test_each_preprocessing_meets_the_same_models(seed: int | None) -> None:
     path = Path(__file__).resolve().parents[3] / "examples/pipeline_samples/06_generator_syntax.json"
     steps = json.loads(path.read_text(encoding="utf-8"))["pipeline"]
-    variants = expand_spec(steps, seed=seed)
-    assert count_combinations(steps) == len(variants) == 34
+    variants = nirs4all.generate_variants(steps, random_state=seed)
+    assert nirs4all.expand_recipe(steps, stop=0)["total_count"] == len(variants) == 34
     chosen = [variant[2] for variant in variants]
     assert chosen == [chosen[0]] * 17 + [chosen[17]] * 17 and chosen[0] != chosen[17]
     # The step has a seed of its own, so the one of the call does not change the choice.
-    assert chosen == [variant[2] for variant in expand_spec(steps, seed=1)]
+    assert chosen == [variant[2] for variant in nirs4all.generate_variants(steps, random_state=1)]
     assert all(one in steps[2]["_or_"] for one in chosen)
     for group in (variants[:17], variants[17:]):
         models = [variant[-1]["model"] for variant in group]

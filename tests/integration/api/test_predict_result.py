@@ -102,7 +102,6 @@ def test_a_result_is_its_best_model(tmp_path) -> None:
 
 @pytest.mark.methods
 def test_an_exported_native_stack_predicts(tmp_path) -> None:
-    pytest.importorskip("nirs4all_core.methods")
     bases = [PLSRegression(2), PLSRegression(4)]
     data = {"X": X[TRAIN], "y": Y[TRAIN], "sample_ids": [f"s{index}" for index in range(48)]}
     new = {"X": X[NEW], "sample_ids": [f"n{index}" for index in range(12)]}

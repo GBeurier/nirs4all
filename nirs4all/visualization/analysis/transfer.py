@@ -36,7 +36,7 @@ class PreprocPCAEvaluator:
 
         The rows of a dataset are the same samples in the same order everywhere.
         """
-        from nirs4all_core import compare_preprocessings
+        from nirs4all_core._charts import compare_preprocessings
 
         self._comparison: dict[str, Any] = compare_preprocessings(
             {name: np.asarray(x, dtype=float) for name, x in raw_data.items()},

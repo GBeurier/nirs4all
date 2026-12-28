@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 import pandas as pd
-from nirs4all_core.methods import UnsupportedRecipe
+from nirs4all_core._native import UnsupportedRecipe
 from nirs4all_io import metadata_columns
 
 from nirs4all.data.inputs import read_dataset

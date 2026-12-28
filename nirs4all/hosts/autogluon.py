@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from nirs4all_core import SklearnHost
+from nirs4all_core._sklearn_host import SklearnHost
 from sklearn.utils.metaestimators import available_if
 
 

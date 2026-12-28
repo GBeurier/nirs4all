@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+- Install and import `nirs4all` for all Python functions. The compiled wheel is internal and the `n4a` import is gone.
+
 - `inspect_n4a` can read a native training archive that requires the Web host to run.
 - RESULT-CHANGES File headers, explicit DataFrame labels and a Series name identify bands and targets, including digits. Default DataFrame columns match training labels such as `1, 0`, `y1, y0` or `V2, V1` by number. If training columns had no names, these labels on new rows also match by number. Bare arrays and headerless files keep their positions.
 - `change_spectra` accepts datasets created with `nirs4all.dataset`.

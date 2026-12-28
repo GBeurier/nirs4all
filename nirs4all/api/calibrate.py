@@ -8,9 +8,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
-import nirs4all_core as core
 import numpy as np
-from nirs4all_core._conformal import _apply
+from nirs4all_core._conformal import _apply, calibrate_pipeline
 
 from nirs4all.hosts import PythonHost
 from nirs4all._workspace.records import read_record, save_record
@@ -44,7 +43,7 @@ def calibrate(
 
     Args:
         model: What :func:`nirs4all.predict` accepts, a fitted estimator, or the result of
-            ``nirs4all_core.run_pipeline``.
+            ``nirs4all.run``.
         data: The rows to calibrate with: ``(X, y)``, a mapping with ``X``, ``y``, ``sample_ids``,
             ``groups`` and ``metadata``, or a dataset with ``selector``. An estimator receives the names, the
             groups and the metadata, one mapping for each row, when its ``predict`` or ``predict_proba`` asks for them.
@@ -78,7 +77,7 @@ def calibrate(
             raise ValueError("archive needs a .n4a file as model")
         predictor = source if source is not None else lambda rows: points(model, rows)
         warnings.simplefilter("always")
-        calibration = core.calibrate_pipeline(predictor, dataset, selector=chosen, host=PythonHost(), archive=archive, **options)
+        calibration = calibrate_pipeline(predictor, dataset, selector=chosen, host=PythonHost(), archive=archive, **options)
     for entry in caught:
         warnings.warn(entry.message, UserWarning, stacklevel=2)
     return cast(dict[str, Any], calibration)
