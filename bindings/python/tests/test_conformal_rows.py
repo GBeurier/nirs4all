@@ -75,7 +75,7 @@ def test_another_process_applies_the_calibration_of_a_file(tmp_path):
     _native_pipeline.run_pipeline({**data, "numbered_rows": True}, pls_recipe()).export(model)
     with pytest.warns(UserWarning, match="nobody could check"):  # Nobody named the training rows.
         calibration = _conformal.calibrate_predictions(MEASURED, PREDICTED, SCANS, coverages=[0.5], model=model, archive=calibrated)
-    script = "import json, sys, nirs4all_core as core; print(json.dumps(_conformal.apply_calibration(sys.argv[1], [0.0], ['d'])))"
+    script = "import json, sys; from nirs4all_core import _conformal; print(json.dumps(_conformal.apply_calibration(sys.argv[1], [0.0], ['d'])))"
     result = subprocess.run([sys.executable, "-c", script, str(calibrated)], capture_output=True, text=True, check=True)
     assert json.loads(result.stdout) == _conformal.apply_calibration(calibration, [0.0], ["d"])
 
