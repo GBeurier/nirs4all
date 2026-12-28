@@ -11,6 +11,8 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.api.core_run import record_of
 from nirs4all.data import SignalType, SpectroDataset, detect_signal_type, normalize_signal_type
+from nirs4all.data.dataset import view
+from nirs4all.data.inputs import array_rows
 
 
 @pytest.fixture
@@ -334,3 +336,37 @@ def test_rows_index_a_numpy_matrix(dataset):
     np.testing.assert_array_equal(dataset.x({"flag": True}), dataset.x()[::2])
     encoded, _ = dataset.metadata_numeric("site", method="onehot")
     assert encoded.shape == (6, 3) and encoded.dtype == np.float64
+
+
+def test_extra_target_is_refused_before_raw_selection():
+    data = SpectroDataset()
+    data.add_samples(np.ones((12, 1)))
+    data.add_targets(np.arange(13))
+    with pytest.raises(ValueError, match="13 rows for 12"):
+        data.declared()
+
+
+def test_explicit_names_survive_loading_and_editing_metadata():
+    rows = array_rows(np.ones((2, 1)), [1, 2], sample_ids=["one", "two"], metadata={"sample_id": ["a", "b"]})
+    data = view(*rows)
+    data.update_metadata("sample_id", ["leaf", "leaf"])
+    assert data.declared()[0]["sample_ids"] == ["one", "two"]
+
+
+def test_added_rows_and_copies_follow_the_first_bands():
+    data = SpectroDataset()
+    data.add_samples([[1, 11]], headers=[1000, 1010], header_unit="nm")
+    data.add_samples([[12, 2]], headers=[1010, 1000], header_unit="nm")
+    data.augment_samples(pd.DataFrame([[13, 3]], columns=[1010, 1000]), "raw", "noise", {"sample": 0})
+    np.testing.assert_array_equal(data.x(), [[1, 11], [2, 12], [3, 13]])
+
+
+def test_named_sources_follow_the_first_order():
+    data = SpectroDataset()
+    data.add_samples({"A": [[1]], "B": [[11]]})
+    data.add_samples({"B": [[12]], "A": [[2]]})
+    np.testing.assert_array_equal(data.x(), [[1, 11], [2, 12]])
+    assert [data.source_name(i) for i in range(2)] == ["A", "B"]
+    data.source_ids = ["left", "right"]
+    data.add_samples({"right": [[13]], "left": [[3]]})
+    np.testing.assert_array_equal(data.x()[-1], [3, 13])
