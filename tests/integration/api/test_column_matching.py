@@ -379,3 +379,11 @@ def test_robustness_reads_the_names_of_predictions():
     points = {"sample_ids": ids, "values": truth[["oil", "ash"]]}
     report = n.robustness_report(data, {"points": points}, [], training_ids=[])
     assert [row["metrics"]["rmse"] for row in report["reference"]["metrics"]] == [0, 0]
+
+
+def test_robustness_takes_a_calibration_on_rows_without_names():
+    run = n.run([KFold(2), Ridge()], (X, Y[:, 0]), **QUIET)
+    calibration = n.calibrate(run, (X + .1, Y[:, 0]), coverages=.75)
+    assert "dataset" in calibration
+    report = n.robustness(run, (X + .2, Y[:, 0]), [], calibration=calibration)
+    assert report["reference"]["conformal"]

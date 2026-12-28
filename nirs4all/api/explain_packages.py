@@ -55,7 +55,7 @@ def explain_with(engine: str, model: NativePipeline, x: np.ndarray, *, method: s
                 answer = fitted._ask_rows("predict", request, None, None)
                 return np.asarray(answer["values"]).reshape(len(values), params["outputs"])
 
-            seed, outputs = params["seed"], params["outputs"]
+            seed, outputs = params["seed"] % 2**32, params["outputs"]  # NumPy takes 32 bits.
             if engine == "lime":
                 values, expected = _lime(predict, rows, background, seed, outputs)
             elif call["operator"] == "kernel":
@@ -83,7 +83,7 @@ def explain_with(engine: str, model: NativePipeline, x: np.ndarray, *, method: s
 def _kernel(shap: Any, predict: Predict, x: np.ndarray, background: np.ndarray, seed: int) -> tuple[np.ndarray, np.ndarray]:
     """KernelExplainer draws from the NumPy generator that the whole process shares."""
     state = np.random.get_state()  # noqa: NPY002
-    np.random.seed(seed % 2**32)  # noqa: NPY002
+    np.random.seed(seed)  # noqa: NPY002
     try:
         explainer = shap.KernelExplainer(predict, background)
         return np.asarray(explainer.shap_values(x, silent=True)), np.asarray(explainer.expected_value)

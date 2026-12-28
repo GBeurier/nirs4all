@@ -278,7 +278,7 @@ def test_masks_keep_the_group_in_one_batch(engine: str, method: str, tmp_path: P
     run = fitted([GroupLine()], x[:12], y[:12], tmp_path)
     GroupLine.calls = 0
     data = x[12:], y[12:], {"groups": groups[12:]}
-    result = explained(run, data, engine=engine, method=method, sample_indices=[0, 2], random_state=5)
+    result = explained(run, data, engine=engine, method=method, sample_indices=[0, 2], random_state=2**34)
     assert GroupLine.calls == 3
     expected = (x[[12, 14], 0] - x[12:, 0].mean()) * groups[[12, 14]]
     np.testing.assert_allclose(result.values[:, 0], expected, rtol=0.01 if engine == "lime" else 1e-10)

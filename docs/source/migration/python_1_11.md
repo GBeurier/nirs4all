@@ -38,6 +38,9 @@ The dataset operations take their dataset as the receiver. For example, `data.ro
 | `nirs4all.generate_variants(choices, strategy=...)` | `nirs4all.generate(choices, strategy=...)` for lists of choices. Use `generate_variants(recipe)` for generators such as `_or_`. |
 | `nirs4all.predict_calibrated(calibration, y_pred=p)` | `nirs4all.predict_calibrated(calibration, prediction=p)` |
 | `nirs4all.explain(model, data, explainer_type=..., n_samples=...)` | `nirs4all.explain(model, data, method=..., n_background=...)` |
+| `explain(..., explainer_type="tree")` or `"deep"` | Removed: they explained the last model after its preprocessing. `method="auto"` explains your columns through all steps. `method="exact"` is exact for at most 16 groups of columns |
+| `explain(..., explainer_backend="methods")`, `explainer_backend="shap"` | `engine="n4m"`, the default, or `engine="shap"` |
+| `explain(..., background_samples=10)`, `output_index=0`, `workspace_path=folder` | `n_background=10`, `output=0`, `output_dir=folder` |
 | `explanation.explainer_type` | `explanation.kind` |
 | `data.float_headers(src)` | `data.bands(src=src)` |
 | `data.wavelengths_nm(src)`, `data.wavelengths_cm1(src)` | `data.bands("nm", src)`, `data.bands("cm-1", src)` |
