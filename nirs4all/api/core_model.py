@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 from nirs4all_core import FittedModel, NativePipeline, RunResult, StepRows, load_model, retrain_model
-from nirs4all_io import dataset_item, metadata_cells, metadata_column
+from nirs4all_io import dataset_item
 
 from nirs4all.data.dataset import SpectroDataset, real_array
 from nirs4all.data.inputs import rows_of
@@ -70,35 +70,9 @@ def transform(model: NativePipeline | FittedModel, data: Any, step: str | None) 
 
 def _given(data: Any) -> dict[str, Any]:
     """New rows as a model of Core takes them."""
-    if _is_matrix(data):
-        rows, names = _rows(data)
-        return {"x": rows, **names}
-    # The sources go to the steps that read them, by their names, and their columns by their bands.
+    if isinstance(data, np.ndarray):
+        return {"x": np.atleast_2d(real_array(data))}
     return {"dataset": dict(data) if isinstance(data, Mapping) and "schema" in data else record_of(data)}
-
-
-def _is_matrix(data: Any) -> bool:
-    """Whether the data is a matrix, with or without the names and the metadata of its rows. A list of matrices is one matrix for each source."""
-    if isinstance(data, Mapping):
-        several = isinstance(data.get("X"), list) and any(np.ndim(source) > 1 for source in data["X"])
-        return "X" in data and data.keys() <= {"X", "y", "sample_ids", "metadata"} and not several
-    return isinstance(data, np.ndarray) or isinstance(data, tuple) and bool(data) and isinstance(data[0], np.ndarray)
-
-
-def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
-    """The matrix of new rows, with the names and the metadata that the user gave."""
-    names = {}
-    if isinstance(data, Mapping):
-        names = {key: data[key] for key in ("sample_ids", "metadata") if data.get(key) is not None}
-        if "sample_ids" in names:
-            names["sample_ids"] = [str(name) for name in names["sample_ids"]]
-        data = data["X"]
-    if isinstance(data, tuple) and data and isinstance(data[0], np.ndarray):
-        data = data[0]
-    rows = real_array(data)
-    if "metadata" in names:
-        names["metadata"] = {name: metadata_column(metadata_cells(cells)) for name, cells in dict(names["metadata"]).items()}
-    return rows[None, :] if rows.ndim == 1 else rows, names
 
 
 def name_of(model: NativePipeline) -> str:
@@ -116,15 +90,15 @@ def rows_to_explain(model: NativePipeline | FittedModel, data: Any) -> tuple[np.
     The columns are those of the training, in its order, also for the figures and for the other engines. Several
     sources have no matrix for these two.
     """
-    if not _is_matrix(data):
-        rows = rows_of(data)
-        declared, matrices = bands_in(rows, model) if isinstance(model, NativePipeline) else rows
-        record = dataset_item(declared, matrices, targets_read=isinstance(data, SpectroDataset))["dataset"]
-        if len(declared["sources"]) > 1:
-            return None, {"dataset": in_text(record)}
-        headers = declared["sources"][0]["headers"]
-        return record["dataset"]["sources"][0]["array"]["values"], {"dataset": in_text(record), **({"feature_names": headers} if headers else {})}
-    return _rows(data)
+    if isinstance(data, np.ndarray):
+        return np.atleast_2d(real_array(data)), {}
+    rows = rows_of(data)
+    declared, matrices = bands_in(rows, model) if isinstance(model, NativePipeline) else rows
+    record = dataset_item(declared, matrices, targets_read=isinstance(data, SpectroDataset))["dataset"]
+    if len(declared["sources"]) > 1:
+        return None, {"dataset": in_text(record)}
+    headers = declared["sources"][0]["headers"]
+    return record["dataset"]["sources"][0]["array"]["values"], {"dataset": in_text(record), **({"feature_names": headers} if headers else {})}
 
 
 def retrain(model: NativePipeline | FittedModel, data: Any, options: Mapping[str, Any], *, mode: str, new_model: Any = None) -> RunResult | FittedModel:
