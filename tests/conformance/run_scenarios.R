@@ -263,7 +263,7 @@ observe <- function(plan, work) {
         data <- nirs4all_add_targets(data, data.frame(b = unlist(more$b), a = unlist(more$a)))
       }
       if ("run" %in% plan$operations) {
-        rows <- if (isTRUE(case$files)) nirs4all_dataset(plan$data) else nirs4all_dataset(matrix_of(recipe$train$x), unlist(recipe$train$y))
+        rows <- if (isTRUE(case$train_file)) nirs4all_dataset(plan$data) else nirs4all_dataset(matrix_of(recipe$train$x), matrix_of(recipe$train$y))
         run <- nirs4all_run(recipe$pipeline, rows, test_data = data, save_artifacts = FALSE, save_charts = FALSE)
         search <- nirs4all_run(recipe$pipeline[-1], rows, tuning = c(recipe$tuning, list(score_data = data)), save_artifacts = FALSE, save_charts = FALSE)
         cal <- nirs4all_calibrate(run, data, coverages = .5)
