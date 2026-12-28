@@ -132,7 +132,11 @@ end
 if isempty(strfind(steps, '"split"')), data.folds = folds; end %#ok<STREMP>
 if isfield(plan.recipe, 'dataset_view')
     view = plan.recipe.dataset_view;
-    table = nirs4all.dataset(data.X, data.y, 'sampleIds', data.sampleIds);
+    table = nirs4all.dataset(data.X(1:end-2,:), data.y(1:end-2), 'sampleIds', data.sampleIds(1:end-2), 'wavelengths', view.bands);
+    table = nirs4all.addSamples(table, data.X(end-1:end,end:-1:1), 'sampleIds', data.sampleIds(end-1:end), 'wavelengths', flip(view.bands));
+    table = nirs4all.addTargets(table, data.y(end-1:end));
+    assert(isequal(nirs4all.x(table), data.X) && isequal(nirs4all.y(table), data.y));
+    assert(isequal(nirs4all.bands(table, 'nm'), view.bands));
     data = nirs4all.declare(nirs4all.addMetadata(table, data.metadata), 'repetition', view.column);
     selected = nirs4all.rows(data, view.column, view.value);
     assert(isequal(selected.sample, view.samples));

@@ -37,28 +37,47 @@ function data = dataset(X, y, varargin)
 %                   keep these rows together too
 %     operands      other inputs of the steps, by name, as the recipe language describes them
 %     name          the name of the dataset in the results. By default that of the file
-if nargin == 1 && isstruct(X) && isscalar(X) && isfield(X, 'kind') && strcmp(X.kind, 'dataset'), data = X; return; end
+held = isstruct(X) && isscalar(X) && isfield(X, 'kind') && strcmp(X.kind, 'dataset');
+if held && nargin == 1, data = X; return; end
 if nargin < 2, y = []; end
 o = nirs4all.internal.options(struct('sampleIds', {{}}, 'metadata', [], 'groups', [], 'repetition', '', 'independentUnitIds', '', 'partition', '', ...
     'wavelengths', [], 'unit', 'nm', 'featureNames', {{}}, 'targetNames', {{}}, 'taskType', '', 'folds', [], ...
     'aggregate', [], 'operands', [], 'target', '', 'name', ''), varargin);
 text = known(X); some = @nirs4all.internal.optional; quoted = @jsonencode;
 beside = struct('folds', nirs4all.internal.datasetFolds(o.folds), 'operands', some(o.operands), 'aggregate', some(o.aggregate), 'repetition', some(o.repetition, quoted), 'row_numbers', '');
-if ~isempty(text)
+if held || ~isempty(text)
     if ~all(cellfun(@isempty, {y, o.sampleIds, o.metadata, o.groups, o.independentUnitIds, o.partition, o.target}))
         error('nirs4all:Argument', 'This dataset already holds its target, its names, its partitions and its metadata');
     end
-    data = struct('kind', 'dataset', 'record', text, 'beside', beside); return
+    if ~held, data = struct('kind', 'dataset', 'record', text, 'beside', beside); return; end
+    data = X; given = varargin(1:2:end);
+    if ~isfield(data, 'view')
+        for key = given
+            if isfield(beside, key{1}), data.beside.(key{1}) = beside.(key{1}); end
+        end
+        return
+    end
+    if any(strcmp(given, 'operands')), data.inputs = beside.operands; end
+    if any(strcmp(given, 'folds')), data = nirs4all.setFolds(data, o.folds); end
+    fields = struct();
+    for key = {'name', 'taskType', 'aggregate', 'repetition'}
+        if any(strcmp(given, key{1})), fields.(key{1}) = o.(key{1}); end
+    end
+    changed = nirs4all.internal.datasetEdit(data, 'declare', nirs4all.internal.snake(fields));
+    data = nirs4all.internal.asDataset(changed);
+    data.view = changed.view; return
 end
-input = files(X); sources = ''; matrices = {}; count = 0; limit = {};
+input = files(X); sources = ''; matrices = {}; count = 0;
 if isempty(input)
-    [sources, matrices, count] = sourcesOf(X, o); limit = {count}; if isempty(o.name), o.name = 'dataset'; end
+    [described, matrices] = nirs4all.internal.datasetSources(X, o);
+    sources = nirs4all.internal.toJSON(described); count = size(matrices{1}, 1);
+    if isempty(o.name), o.name = 'dataset'; end
 end
 [columns, names, task] = nirs4all.internal.datasetTargets(y, count, o);
 single_ = ''; if isa(y, 'single'), single_ = '"float32"'; end
 metadata = ''; if ~isempty(o.metadata), metadata = nirs4all.internal.metadataText(o.metadata); end
 groups = ''; if ischar(o.groups) && size(o.groups, 1) == 1, groups = jsonencode(o.groups); elseif ~isempty(o.groups), groups = nirs4all.internal.list(o.groups); end
-rows = nirs4all.internal.object('name', some(o.name, quoted), 'sources', sources, 'sample_ids', some(o.sampleIds, @(ids) nirs4all.internal.nameList(ids, 'sampleIds', limit{:})), ...
+rows = nirs4all.internal.object('name', some(o.name, quoted), 'sources', sources, 'sample_ids', some(o.sampleIds, @(ids) nirs4all.internal.nameList(ids, 'sampleIds')), ...
     'targets', columns, 'target_dtype', single_, 'target_names', names, 'task_type', task, 'metadata', metadata, 'groups', groups, 'repetition', beside.repetition, ...
     'independent_unit_ids', some(o.independentUnitIds, quoted), 'partitions', some(o.partition, @partitions), 'folds', beside.folds, 'aggregate', beside.aggregate);
 data = nirs4all.internal.readDataset(rows, matrices, beside, input, some(o.target, quoted));
@@ -86,21 +105,6 @@ elseif iscell(X)
 elseif isstruct(X) && isscalar(X) && ~all(structfun(@isnumeric, X))
     text = nirs4all.internal.toJSON(X);
 end
-end
-
-% The matrices, and what the user says of their columns.
-function [described, matrices, count] = sourcesOf(X, o)
-if isa(X, 'containers.Map'), names = X.keys(); sources = X.values();
-elseif isstruct(X) && isscalar(X), names = fieldnames(X).'; sources = struct2cell(X).';
-else, names = {'spectra'}; sources = {X}; end
-if ~isempty(o.wavelengths) && ~isempty(o.featureNames), error('nirs4all:Argument', 'wavelengths and featureNames both describe the columns: give one of them'); end
-if numel(sources) > 1 && ~(isempty(o.wavelengths) && isempty(o.featureNames)), error('nirs4all:Argument', 'wavelengths and featureNames describe one source'); end
-headers = ''; unit = '';
-if ~isempty(o.wavelengths), headers = nirs4all.internal.list(double(o.wavelengths)); unit = jsonencode(o.unit); end
-if ~isempty(o.featureNames), headers = nirs4all.internal.nameList(o.featureNames, 'featureNames'); end
-matrices = cellfun(@(source) nirs4all.internal.matrix(source, 'X'), sources, 'UniformOutput', false);
-described = cellfun(@(name) nirs4all.internal.object('name', jsonencode(name), 'headers', headers, 'unit', unit), names, 'UniformOutput', false); described = ['[' strjoin(described, ',') ']'];
-count = size(sources{1}, 1);
 end
 
 % The partition of the rows, or the rows of each partition, which IO counts from 0.

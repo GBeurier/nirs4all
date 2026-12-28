@@ -505,8 +505,8 @@ export function addMetadata(data: Dataset, table: Metadata): Promise<Dataset>;
 export function addMetadataColumn(data: Dataset, column: string, values: Metadata[string]): Promise<Dataset>;
 export function updateMetadata(data: Dataset, column: string, values: Metadata[string], selector?: Selector, includeAugmented?: boolean): Promise<Dataset>;
 export function addTargets(data: Dataset, values: Targets): Promise<Dataset>;
-export function addSamples(data: Dataset, X: Matrix | Record<string, Matrix>, options?: Pick<DatasetOptions, 'partition' | 'sampleIds'>): Promise<Dataset>;
-export function augmentSamples(data: Dataset, X: Matrix | Record<string, Matrix>, augmentation: string, selector?: Selector, count?: number | Numbers): Promise<Dataset>;
+export function addSamples(data: Dataset, X: Matrix | Record<string, Matrix>, options?: Pick<DatasetOptions, 'partition' | 'sampleIds' | 'wavelengths' | 'unit' | 'featureNames'>): Promise<Dataset>;
+export function augmentSamples(data: Dataset, X: Matrix | Record<string, Matrix>, augmentation: string, selector?: Selector, count?: number | Numbers, bands?: Pick<DatasetOptions, 'wavelengths' | 'unit' | 'featureNames'>): Promise<Dataset>;
 export function signalType(data: Dataset, src?: number, redetect?: boolean): Promise<string>;
 
 /** Descriptive scores for truth and predicted arrays, or pooled and mean scores for folds. */

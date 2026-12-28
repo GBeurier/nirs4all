@@ -105,8 +105,13 @@ async function userRun(plan, recipe, work) {
   const { folds } = json(plan.folds), steps = recipe.method_id ? [{ model: { class: `n4m:${recipe.method_id}`, params: recipe.params } }] : recipe.pipeline;
   let data = { ...rowsOf(plan.data), folds: steps.some((step) => step?.split) ? undefined : folds };
   if (plan.recipe.dataset_view) {
-    const { column, value, samples } = plan.recipe.dataset_view;
-    const table = await n4a.dataset(data.X, data.y, { sampleIds: data.sampleIds });
+    const { column, value, samples, bands } = plan.recipe.dataset_view;
+    const { X, y, sampleIds } = data;
+    let table = await n4a.dataset(X.slice(0, -2), y.slice(0, -2), { sampleIds: sampleIds.slice(0, -2), wavelengths: bands });
+    table = await n4a.addSamples(table, X.slice(-2).map((row) => row.toReversed()), { sampleIds: sampleIds.slice(-2), wavelengths: bands.toReversed() });
+    table = await n4a.addTargets(table, y.slice(-2));
+    if (JSON.stringify(await n4a.x(table)) !== JSON.stringify(X) || JSON.stringify((await n4a.y(table)).flat()) !== JSON.stringify(y)) throw new Error('Different rows');
+    if (JSON.stringify(await n4a.bands(table, 'nm')) !== JSON.stringify(bands)) throw new Error('Different bands');
     data = await n4a.declare(await n4a.addMetadata(table, data.metadata), { repetition: column });
     const selected = await n4a.rows(data, { [column]: value });
     if (JSON.stringify(selected.sample) !== JSON.stringify(samples)) throw new Error('Different sample ids');

@@ -2,6 +2,7 @@
 
 ## [0.11.0] - Unreleased
 
+- JavaScript and Octave keep folds and other settings when renaming a dataset, align added spectra by source and band, and find integer sample IDs stored as text.
 Python Core now uses recipes for Methods training, stacking, multimodal prediction and refitting. Use `run_pipeline`, `model.export` and `load_model`.
 - Explanations keep the names, groups and metadata of masked rows and compare contributions with the model's prediction.
 - Classification robustness scores use the rows with a measured label.
