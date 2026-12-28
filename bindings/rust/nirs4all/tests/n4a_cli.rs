@@ -406,8 +406,7 @@ fn produce_inspect_and_predict_keep_physical_row_order_and_target_axes() {
     assert_eq!(readability["training_view"]["status"], "readable");
     // The reader of a package without its training rows names the command that reads this file.
     let error = nirs4all::n4a_native_package::load_native_predictor_package(&source.archive)
-        .err()
-        .expect("a file with its training rows");
+        .expect_err("a file with its training rows");
     assert!(error
         .to_string()
         .contains("keeps the rows of its training: `n4a-predict` reads it"));
