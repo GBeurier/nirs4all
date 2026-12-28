@@ -165,11 +165,6 @@ def test_github_delivery_checks_keep_scientific_suites_local() -> None:
     assert trigger["jobs"]["exhaustive"]["uses"] == "./.github/workflows/shared-test-and-docs.yml"
     assert trigger["jobs"]["exhaustive"]["with"]["skip-tests"] == "false"
     assert trigger["jobs"]["exhaustive"]["with"]["upload-coverage"] == "false"
-
-    for workflow_name in ("pre-publish.yml", "publish.yml"):
-        workflow = _load_named_workflow(workflow_name)
-        assert "local-qualification" not in workflow["jobs"]
-        assert "scripts/verify_local_qualification.py" not in yaml.safe_dump(workflow)
     examples = _load_named_workflow("examples.yml")
     assert set(examples["on"]) == {"workflow_dispatch"}
     assert set(examples["jobs"]) == {"example-source"}

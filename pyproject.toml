@@ -222,11 +222,10 @@ python_version = "3.11"
 warn_return_any = true
 warn_unused_ignores = true
 ignore_missing_imports = true
-# Give each SDK's assemble_evidence.py its own module name.
+# Scripts of different folders have the same name.
 explicit_package_bases = true
 exclude = [
     "bench", "build", "\\.venv", "docs/_build",
-    "^qualification/[^/]+/originals/",  # Frozen command captures repeated across platforms.
 ]
 
 [tool.nirs4all]
