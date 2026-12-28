@@ -81,6 +81,11 @@ Each edit returns a dataset you can pass to `run` or `predict`. Append rows with
 `set_tag` and `set_folds`. With `declare` you can set `repetition`, `aggregate`, `groups`,
 `independent_unit_ids`, `identity`, `task_type`, `signal_type` and `header_unit`.
 
+Use `{ by_repetition: true }` in `results` or `chart` to join the scans of each declared sample.
+To choose a metadata column and override the run's settings, pass for example
+`{ by_repetition: 'leaf', repetition_method: 'median', repetition_exclude_outliers: true }`.
+In `results(run, 'top', { aggregated: true })`, the ranking uses the stored sample scores.
+
 ## Compare variants and search parameters
 
 ```js

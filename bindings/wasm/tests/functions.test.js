@@ -194,7 +194,14 @@ test('full retraining keeps the predictions and scores by sample', { skip }, asy
   const again = await n4a.retrain(run, data, { random_state: 7 });
   const read = async (result) => (await n4a.results(result, 'query')).map(({ partition, fold_id, scores, y_pred }) => [partition, fold_id, scores, y_pred]);
   const first = await read(run);
-  assert.ok(first.some(([, fold]) => fold.endsWith('_agg')));
+  const options = { partition: 'train', scope: 'refit' };
+  const [stored] = await n4a.results(run, 'top', { ...options, aggregated: true });
+  assert.equal(stored.y_pred.length, 8);
+  for (const by_repetition of [true, 'leaf']) {
+    const [joined] = await n4a.results(run, 'top', { ...options, by_repetition });
+    close(joined.rank_score, stored.rank_score);
+    close(joined.y_pred, stored.y_pred);
+  }
   assert.deepEqual(await read(again), first);
 });
 

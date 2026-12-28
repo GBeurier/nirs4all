@@ -80,6 +80,26 @@ for `.mat`. An array holds numbers or texts, as the names of classes.
            "train_y": "wheat.npz", "train_y_params": {"key": "y"}}}
 ```
 
+## Join scans after a run
+
+Use the same options for `results` and for a chart of predictions. For example, in JavaScript:
+
+```javascript
+const options = { by_repetition: 'leaf', repetition_method: 'median' };
+const rows = await results(run, 'top', options);
+const figure = await chart('observed_predicted', { result: run, ...options });
+```
+
+Set `by_repetition` to a metadata column name or to `true` for the dataset's repetitions.
+If only `aggregate` was declared, `true` uses its column. Omit the option or set it to `false` to keep scans separate.
+With a join, `repetition_method` selects `mean`, `median` (regression) or `vote` (classification).
+`repetition_exclude_outliers` controls whether to leave out outliers within a sample.
+The run supplies both defaults, otherwise Core uses the mean and keeps all scans.
+
+`top` and `best` rank the new scores. `query` includes the joined rows beside the scans, and
+`compare` scores the scans common to both models. To rank sample scores already stored by a run
+with `aggregate`, use `aggregated: true` in `top`. In a heatmap, `aggregate` combines scores in each cell.
+
 ## Name the folds in a recipe
 
 A recipe names the usual folds by a word. They need no library: DAG-ML makes them.

@@ -84,7 +84,11 @@ export interface RowTable extends Answer { sample_ids: string[]; values: number[
 export function transform(model: ModelSource, data: Data, step?: string, options?: { sample_ids?: Names }): Promise<RowTable[]>;
 export function retrain(source: ModelSource, data: Data, options?: { mode?: 'full' | 'transfer'; new_model?: Recipe; random_state?: number | bigint }): Promise<Model>;
 export type ResultKind = 'top' | 'best' | 'query' | 'report' | 'models' | 'classes' | 'notes' | 'validate' | 'compare' | 'summary' | 'steps';
-export function results(object: Model | Session | Workspace | Experiment, what?: ResultKind, options?: Record<string, unknown>): Promise<any>;
+/** Join scans for top, best, query, compare and charts. True uses the declared repetitions. */
+export interface RepetitionOptions {
+  by_repetition?: boolean | string; repetition_method?: 'mean' | 'median' | 'vote'; repetition_exclude_outliers?: boolean;
+}
+export function results(object: Model | Session | Workspace | Experiment, what?: ResultKind, options?: RepetitionOptions & { aggregated?: boolean; [option: string]: unknown }): Promise<any>;
 export function model(object: ModelSource | Workspace | Experiment, row?: string | Answer): Promise<Model>;
 export interface ExplainOptions {
   method?: string; n_background?: number; background_indices?: Numbers; sample_indices?: Numbers; output?: number | string;
@@ -156,7 +160,7 @@ export function save_workspace_robustness_report(workspace_path: WorkspacePlace,
 export function load_workspace_robustness_report(workspace_path: WorkspacePlace, robustness_id: string): Promise<Answer>;
 
 export function command(name: string, options?: Record<string, unknown>, record?: unknown): Promise<any>;
-export function chart(name: string | Answer, options?: { result?: unknown; dataset?: Data; file?: string; renderer?: string | Step; [option: string]: unknown }): Promise<any>;
+export function chart(name: string | Answer, options?: RepetitionOptions & { aggregate?: 'mean' | 'median' | 'best' | 'worst'; result?: unknown; dataset?: Data; file?: string; renderer?: string | Step; [option: string]: unknown }): Promise<any>;
 export function resolve_python_runtime(requirements: unknown, python: string, uv: string, wheelhouse: string): Promise<Answer>;
 export function resolve_r_runtime(requirements: unknown, bundle: string): Promise<Answer>;
 export function prepare_python_runtime(lock: unknown, destination: string, python: string, uv: string, wheelhouse: string, restore_inventory_sha256?: string): Promise<Answer>;

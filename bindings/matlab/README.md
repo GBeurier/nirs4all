@@ -57,6 +57,10 @@ error of these functions stops the run too. Both need Octave: MATLAB does not gi
 `nirs4all.run` keeps its results in a workspace, the folder that `nirs4all.get_active_workspace()` names.
 `'save_artifacts', false` keeps them in memory only.
 
+For a run with repeated scans, `nirs4all.results(result, 'top', 'by_repetition', true)` ranks one prediction
+per sample. To choose another column, pass its name in place of `true`. The same options work in
+`nirs4all.chart`, including `'repetition_method', 'median'` and `'repetition_exclude_outliers', true`.
+
 ## Compare variants and search parameters
 
 The words of the recipe language, as `_range_`, are no field names of MATLAB. Write such a recipe as JSON text, or

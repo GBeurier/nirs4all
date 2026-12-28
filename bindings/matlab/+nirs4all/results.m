@@ -3,7 +3,7 @@ function rows = results(object, what, varargin)
 %   OBJECT is the result of nirs4all.run, a session, an experiment of nirs4all.open_experiment, or a workspace.
 %   WHAT is
 %     'top'       the best rows by the validation score (by default). Its options are n, metric, partition, scope
-%                 ('cv', 'folds' or 'refit'), ascending, group_by, aggregated, aggregate, filters and arrays
+%                 ('cv', 'folds' or 'refit'), ascending, group_by, aggregated, filters and arrays
 %     'best'      final, the model that cross-validation chose, and cv, the best one in cross-validation
 %     'query'     the rows that have each value of filters, as struct('partition', 'test')
 %     'report'    one row for each model. With the option naming, 'ml', the scores have the names of machine learning
@@ -15,6 +15,9 @@ function rows = results(object, what, varargin)
 %                 rows, as {struct('model_name', 'pls'), struct('model_name', 'ridge')}
 %     'summary'   the mean and the spread of the scores in metrics, by the fields of a row in by
 %     'steps'     the steps before the model: node, name, operator and params. nirs4all.transform reads them
+%   For top, best, query and compare, use by_repetition with true for the declared repetitions or a metadata
+%   column name. With a join, set repetition_method ('mean', 'median' or 'vote') and repetition_exclude_outliers
+%   to override the run's settings. In top, aggregated ranks sample scores already stored by the run.
 %   best, notes and validate return a struct, classes gives labels, and other requests give cells. A row has its names, its scores, and sample_ids, y_true and y_pred.
 if nargin < 2, what = 'top'; end
 request = nirs4all.internal.pairs(varargin); request.name = what;

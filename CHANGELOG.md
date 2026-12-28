@@ -2,6 +2,7 @@
 
 ## [0.11.0] - Unreleased
 
+- Results and charts now join scans with `by_repetition`, `repetition_method` and `repetition_exclude_outliers` in every language. These replace `aggregate` in results and `by_sample` in charts.
 - A run reads a single recipe file in the same way as a list of files, including in Octave.
 - Python workspace predictions accept NumPy sample IDs. After a failed archive read, even an empty read reports the failure.
 - Saving a run writes its model once and shares the same experiment files between the workspace and the results folder.

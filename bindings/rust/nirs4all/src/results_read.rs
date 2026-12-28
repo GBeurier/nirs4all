@@ -138,7 +138,8 @@ enum Request {
         filters: Filters,
         #[serde(default)]
         arrays: bool,
-        aggregate: Option<BySample>,
+        #[serde(flatten)]
+        repetition: Repetition,
     },
     Top(Ranking),
     /// One answer: `final`, the refitted model that cross-validation selected, and `cv`, the
@@ -149,6 +150,8 @@ enum Request {
         metric: Option<String>,
         #[serde(default)]
         with_scope: bool,
+        #[serde(flatten)]
+        repetition: Repetition,
     },
     Unique {
         field: String,
@@ -177,29 +180,70 @@ enum Request {
 
 /// One prediction for the rows of each sample, made from the stored predictions.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BySample {
-    /// The metadata column that names the sample of each row. Without it, the repetitions
-    /// that the dataset declares, then the column of the `_agg` rows of the run.
-    column: Option<String>,
+pub struct Repetition {
+    /// True uses the repetitions the dataset declares, then the column of the run's
+    /// `_agg` rows. A name selects a metadata column.
+    #[serde(default)]
+    pub by_repetition: Value,
     /// Without it, the method that the run declares in `aggregate`, or the mean.
-    method: Option<RowReduction>,
+    pub repetition_method: Option<RowReduction>,
     /// Without it, the choice of the run.
-    exclude_outliers: Option<bool>,
+    pub repetition_exclude_outliers: Option<bool>,
 }
 
-impl BySample {
+impl Repetition {
+    pub(crate) fn requested(&self) -> Result<Option<&Self>, String> {
+        match &self.by_repetition {
+            Value::Bool(true) => return Ok(Some(self)),
+            Value::String(column) if !column.is_empty() => return Ok(Some(self)),
+            Value::Null | Value::Bool(false) | Value::String(_) => {}
+            _ => {
+                return Err("`by_repetition` must be true, false or a metadata column name".into())
+            }
+        }
+        if self.repetition_method.is_some() || self.repetition_exclude_outliers.is_some() {
+            return Err("Set `by_repetition` to true or a column name to use `repetition_method` or `repetition_exclude_outliers`.".into());
+        }
+        Ok(None)
+    }
+
+    fn views(&self, views: &[NativeResultsView]) -> Result<Option<Vec<NativeResultsView>>, String> {
+        self.requested()?
+            .map(|by| views.iter().map(|view| by.view(view)).collect())
+            .transpose()
+    }
+
     /// The rows of a run, then the same rows by sample.
     pub(crate) fn view(&self, view: &NativeResultsView) -> Result<NativeResultsView, String> {
-        let invalid = |reason: &str| format!("`aggregate`: {reason}");
+        let mut joined = view.clone();
+        joined.predictions.retain(|row| row.aggregation.is_none());
+        let units = self.units(view, &joined.predictions)?;
+        joined
+            .aggregate(&units)
+            .map_err(|error| error.to_string())?;
+        joined.add_further_scores();
+        Ok(joined)
+    }
+
+    /// Read the defaults from the run, even when comparing only the scans common to two models.
+    fn units(
+        &self,
+        view: &NativeResultsView,
+        rows: &[NativePredictionRow],
+    ) -> Result<AggregationUnits, String> {
+        let invalid = |reason: &str| format!("`by_repetition`: {reason}");
         let samples = &view.manifest["run"]["samples"];
-        let declared = view.predictions.iter();
-        let declared = declared.filter_map(|row| row.aggregation.as_ref()).next();
-        let of_run = declared.map(|declared| &declared.by);
-        let of_run = of_run.filter(|_| samples["repetition"].is_null());
-        let column = self.column.as_ref().or(of_run);
+        let declared = view
+            .predictions
+            .iter()
+            .find_map(|row| row.aggregation.as_ref());
+        let of_run = declared.filter(|_| samples["repetition"].is_null());
+        let column = self
+            .by_repetition
+            .as_str()
+            .or(of_run.map(|by| by.by.as_str()));
         let (by, cells) = match column {
-            Some(column) => (column.as_str(), &samples["metadata"][column]),
+            Some(column) => (column, &samples["metadata"][column]),
             None => ("repetition", &samples["repetition"]),
         };
         let cells = cells.as_array().ok_or_else(|| {
@@ -216,12 +260,10 @@ impl BySample {
         })?;
         let declared = declared.map(|by| (by.method, by.exclude_outliers));
         let (method, exclude_outliers) = declared.unwrap_or_default();
-        let mut view = view.clone();
-        view.predictions.retain(|row| row.aggregation.is_none());
         let mut unit_by_sample = BTreeMap::new();
-        for row in &view.predictions {
+        for row in rows {
             if !row.arrays_present {
-                return Err(needs_arrays("`aggregate`"));
+                return Err(needs_arrays("`by_repetition`"));
             }
             for (id, at) in row.sample_ids.iter().flatten().zip(&row.sample_indices) {
                 let unit = cells.get(*at as usize).and_then(metadata_text);
@@ -232,15 +274,12 @@ impl BySample {
                 unit_by_sample.insert(id.clone(), unit);
             }
         }
-        let units = AggregationUnits {
+        Ok(AggregationUnits {
             by: by.into(),
             unit_by_sample,
-            method: self.method.unwrap_or(method),
-            exclude_outliers: self.exclude_outliers.unwrap_or(exclude_outliers),
-        };
-        view.aggregate(&units).map_err(|error| error.to_string())?;
-        view.add_further_scores();
-        Ok(view)
+            method: self.repetition_method.unwrap_or(method),
+            exclude_outliers: self.repetition_exclude_outliers.unwrap_or(exclude_outliers),
+        })
     }
 }
 
@@ -281,7 +320,8 @@ struct Ranking {
     #[serde(default)]
     aggregated: bool,
     /// Make the scores by sample now, and rank them.
-    aggregate: Option<BySample>,
+    #[serde(flatten)]
+    repetition: Repetition,
     #[serde(default)]
     arrays: bool,
     /// Refuse runs whose scores do not compare. Without it, a notice says so.
@@ -344,9 +384,9 @@ impl ResultsReader {
             Request::Query {
                 filters,
                 arrays,
-                aggregate,
+                repetition,
             } => {
-                let made = by_sample(views, aggregate.as_ref())?;
+                let made = repetition.views(views)?;
                 let views = made.as_ref().unwrap_or(views);
                 let rows = views.iter().flat_map(|view| {
                     let rows = view.predictions.iter().map(move |row| (view, row));
@@ -355,7 +395,7 @@ impl ResultsReader {
                 rows.map(|(view, row)| shown(view, row, arrays)).collect()
             }
             Request::Top(mut ranking) => {
-                let made = by_sample(views, ranking.aggregate.as_ref())?;
+                let made = ranking.repetition.views(views)?;
                 ranking.aggregated |= made.is_some();
                 let mut rows = top(made.as_ref().unwrap_or(views), &ranking)?;
                 // A row without a score, as the R2 of a fold with one sample, has no rank.
@@ -366,8 +406,15 @@ impl ResultsReader {
                 filters,
                 metric,
                 with_scope,
+                repetition,
             } => {
-                let mut answer = best(views, filters, metric)?;
+                let made = repetition.views(views)?;
+                let mut answer = best(
+                    made.as_ref().unwrap_or(views),
+                    filters,
+                    metric,
+                    made.is_some(),
+                )?;
                 if with_scope {
                     answer["scope"] = Value::from(if answer["final"].is_null() {
                         "cv"
@@ -445,18 +492,11 @@ impl ResultsReader {
     }
 }
 
-fn by_sample(
-    views: &[NativeResultsView],
-    by: Option<&BySample>,
-) -> Result<Option<Vec<NativeResultsView>>, String> {
-    let made = by.map(|by| views.iter().map(|view| by.view(view)).collect());
-    made.transpose()
-}
-
 fn best(
     views: &[NativeResultsView],
     filters: Filters,
     metric: Option<String>,
+    aggregated: bool,
 ) -> Result<Value, String> {
     let first = |scope: RankScope, partition: &str| {
         let ranking = Ranking {
@@ -468,8 +508,8 @@ fn best(
             scope,
             group_by: Vec::new(),
             stack_inputs: false,
-            aggregated: false,
-            aggregate: None,
+            aggregated,
+            repetition: Repetition::default(),
             arrays: true,
             one_winner: true,
         };
@@ -614,7 +654,7 @@ fn incomparable(rows: &[Found<'_>]) -> Option<String> {
 /// One answer for each model name in each run: `cv_entry`, its best row in cross-validation, and
 /// `final_entry`, its final model when the run made one, with their scores.
 fn models(views: &[NativeResultsView]) -> Result<Vec<Value>, String> {
-    let last = best(views, Filters::default(), None)?["final"].take();
+    let last = best(views, Filters::default(), None, false)?["final"].take();
     let ranking = json!({"n": 1, "group_by": ["run_id", "model_name"], "arrays": true});
     let ranking = Ranking::deserialize(ranking).map_err(|e| e.to_string())?;
     let mut rows = top(views, &ranking)?;
@@ -674,7 +714,7 @@ fn notes(views: &[NativeResultsView]) -> Value {
         texts
     };
     let (mut warnings, mut notices) = (texts("warnings"), texts("notices"));
-    match best(views, Filters::default(), None) {
+    match best(views, Filters::default(), None, false) {
         Ok(mut best) => {
             let mut of_ranking =
                 |name: &str| Some(best["cv"][name].take()).filter(|v| !v.is_null());

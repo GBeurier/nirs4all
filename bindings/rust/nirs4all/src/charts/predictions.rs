@@ -187,7 +187,7 @@ impl Results {
     }
 
     /// The scored rows, or with `by` the rows by sample in their place.
-    pub(super) fn level(mut self, by: Option<&crate::results_read::BySample>) -> Result<Self> {
+    pub(super) fn level(mut self, by: Option<&crate::results_read::Repetition>) -> Result<Self> {
         // The rows by sample of the run say how it joins them.
         if let Some(by) = by {
             self.view = by.view(&self.view)?;
