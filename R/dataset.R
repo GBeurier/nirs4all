@@ -158,10 +158,13 @@ print.nirs4all_dataset <- function(x, ...) {
 
 .nirs4all_values <- function(values) as.character(jsonlite::toJSON(unname(values), digits = I(17L), na = "null", auto_unbox = FALSE))
 
-# A data frame made from an unnamed matrix gets V1, V2, ... from R.
-.nirs4all_column_names <- function(table) {
+# R counts columns from V1. In another order, use the numbers IO shows for those columns.
+.nirs4all_column_names <- function(table, prefix = "y") {
   labels <- colnames(table)
-  if (length(labels) && !identical(labels, paste0("V", seq_along(labels)))) .nirs4all_values(labels)
+  counted <- paste0("V", seq_along(labels))
+  if (!length(labels) || identical(labels, counted)) return(NULL)
+  if (setequal(labels, counted)) labels <- paste0(prefix, match(labels, counted) - 1L)
+  .nirs4all_values(labels)
 }
 
 # The matrices and what the user says of their columns.
@@ -171,7 +174,7 @@ print.nirs4all_dataset <- function(x, ...) {
   names <- if (is.null(names(matrices))) rep("", length(matrices)) else names(matrices)
   described <- Map(function(source, name) {
     .nirs4all_object(name = if (nzchar(name)) .nirs4all_quote(name),
-                     columns = .nirs4all_column_names(source))
+                     columns = .nirs4all_column_names(source, ""))
   }, matrices, names)
   list(matrices = unname(matrices), described = .nirs4all_list(described))
 }
