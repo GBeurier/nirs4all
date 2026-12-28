@@ -514,6 +514,46 @@ fn a_filter_before_the_branches_serves_every_stack_and_its_columns() {
     }
 }
 
+/// Two stacks below a last model predict as each does alone, also when their inner folds differ.
+#[test]
+fn stacks_side_by_side_have_their_own_inner_folds() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = spectra();
+    let own = |name: &str, folds: &Value| {
+        let mut last = ridge(0.5);
+        last["name"] = json!(name);
+        last["inner_cv"] = folds.clone();
+        stack(last)
+    };
+    let predicted = |dsl: Value, name: &str| {
+        let record = run(dsl, &data).unwrap();
+        let filters = json!({"model_name": name, "partition": "val", "fold_id": "avg"});
+        let rows = crate::results(
+            &record["results"],
+            &json!({"name": "query", "filters": filters, "arrays": true}),
+        );
+        let values = rows.unwrap()[0]["y_pred"].clone();
+        assert_eq!(values.as_array().unwrap().len(), 36);
+        values
+    };
+    let kfold = |n: u32| json!({"kind": "kfold", "n_splits": n});
+    let shuffled =
+        |seed: u32| json!({"kind": "kfold", "n_splits": 2, "shuffle": true, "seed": seed});
+    for folds in [
+        [kfold(2), kfold(3)],
+        [shuffled(1), shuffled(2)],
+        [shuffled(1), shuffled(1)],
+    ] {
+        let [a, b] = [("a", &folds[0]), ("b", &folds[1])].map(|(name, folds)| own(name, folds));
+        let both = json!([{"branch": {"a": a, "b": b}}, {"merge": "predictions"}, ridge(0.5)]);
+        for (name, alone) in [("a", a), ("b", b)] {
+            assert_eq!(predicted(both.clone(), name), predicted(alone, name));
+        }
+    }
+}
+
 /// A mean counts every model of its branches once: a model that another step follows, and one
 /// that learns from fewer rows. Each gives what it gives alone.
 #[test]
