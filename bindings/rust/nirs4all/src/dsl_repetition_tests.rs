@@ -58,14 +58,14 @@ fn by_hand(scans: usize) -> Value {
 fn fit(dsl: Value, data: &Value) -> Result<Value, String> {
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl});
     let record = json!({"dataset": data, "pipeline": recipe});
-    let run = run_pipeline(&record, "", &library(), "repetition-test");
+    let run = crate::pipeline_workflow::run(&record, "", &library(), "repetition-test");
     run.map_err(String::from)
 }
 
 fn ask(record: &Value, data: &Value) -> Result<Value, String> {
     let stored = crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string());
     let request = json!({"model": stored?, "dataset": data});
-    predict_pipeline(&request, &library(), "repetition-replay")
+    crate::pipeline_workflow::predict(&request, &library(), "repetition-replay")
 }
 
 fn ridge() -> Value {
@@ -124,7 +124,9 @@ fn the_scans_of_a_sample_give_one_row() {
             }
             let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
             let source_id = record["config"]["source_id"].as_str().unwrap();
-            let again = run_pipeline(&again, source_id, &library(), "repetition-again").unwrap();
+            let again =
+                crate::pipeline_workflow::run(&again, source_id, &library(), "repetition-again")
+                    .unwrap();
             assert_eq!(oof(&again), oof(&record));
         }
     }
@@ -169,7 +171,8 @@ fn the_model_keeps_its_number_of_scans() {
         "{error}"
     );
     let request = json!({"model": record, "sample_ids": ["q"], "x": [[1, 2, 3, 4, 5, 6, 7]]});
-    let error = predict_pipeline(&request, &library(), "repetition-replay").unwrap_err();
+    let error =
+        crate::pipeline_workflow::predict(&request, &library(), "repetition-replay").unwrap_err();
     assert!(
         error.contains("reads 2 repetition(s) of each sample; give `dataset`"),
         "{error}"
@@ -244,7 +247,7 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
     let run = |aggregate: Value, data: &Value| {
         let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": recipe});
         let record = json!({"dataset": data, "pipeline": recipe, "aggregate": aggregate});
-        run_pipeline(&record, "", &library(), "aggregate-test")
+        crate::pipeline_workflow::run(&record, "", &library(), "aggregate-test")
     };
     let record = run(json!({"column": "leaf", "method": "median"}), &data).unwrap();
     let plain = fit(recipe.clone(), &data).unwrap();
@@ -285,7 +288,7 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
         text.starts_with("1 of 2 units") && text.contains("test rows"),
         "{text}"
     );
-    let best = |request: Value| crate::read_results(results, &request).unwrap();
+    let best = |request: Value| crate::results(results, &request).unwrap();
     let top = best(json!({"name": "top"}));
     assert_eq!((top.len(), &top[0]["fold_id"]), (1, &json!("avg")));
     let top = best(json!({"name": "top", "aggregated": true, "scope": "refit"}));
@@ -293,7 +296,7 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
     assert_eq!(best(json!({"name": "report"})).len(), 1);
 
     // A run without `aggregate` gives the same rows when a question asks for them.
-    let finished = |request: Value| crate::read_results(&plain["results"], &request);
+    let finished = |request: Value| crate::results(&plain["results"], &request);
     let by = json!({"column": "leaf", "method": "median"});
     let all = json!({"name": "query", "arrays": true, "aggregate": by});
     let nameless = |mut rows: Vec<Value>| {
@@ -361,7 +364,7 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
 
 #[test]
 fn a_calibration_has_one_score_for_each_sample() {
-    use crate::pipeline_uncertainty::conformal_pipeline;
+    use crate::pipeline_uncertainty::calibrate;
     let dsl = json!([{"rep_to_sources": "leaf"}, {"model": {"class": RIDGE}}]);
     let model = fit(dsl, &scanned(2)).unwrap();
     let mut new = scanned(2);
@@ -375,7 +378,7 @@ fn a_calibration_has_one_score_for_each_sample() {
     let ask = |dataset: &Value, more: &str, value: Value| {
         let request = json!({"model": model, "dataset": dataset, more: value}).to_string();
         let budget = crate::n4a::N4aMemoryBudget::host_allocator();
-        conformal_pipeline(&request, None, None, &library(), "calibration", budget)
+        calibrate(&request, None, None, &library(), "calibration", budget)
     };
     let options = json!({"coverages": [0.5], "multi_target_policy": "marginal", "small_sample_policy": "error"});
     let calibration = ask(&new, "options", options.clone()).unwrap();
@@ -400,14 +403,11 @@ fn a_calibration_has_one_score_for_each_sample() {
     let named = fit(recipe, &named).unwrap();
     let request = json!({"model": named, "dataset": new, "options": options}).to_string();
     let budget = crate::n4a::N4aMemoryBudget::host_allocator();
-    let other = conformal_pipeline(&request, None, None, &library(), "calibration", budget);
+    let other = calibrate(&request, None, None, &library(), "calibration", budget);
     let other = other.unwrap();
     assert_eq!(other["guarantee"], "active", "{}", other["warnings"]);
-    let again = crate::pipeline_workflow::retrain_pipeline(
-        &named,
-        &new,
-        None,
-        None,
+    let again = crate::pipeline_workflow::retrain(
+        json!({"model": &named, "dataset": &new}),
         &library(),
         "other-name",
     );
@@ -420,7 +420,7 @@ fn a_calibration_has_one_score_for_each_sample() {
 /// SNV removes an offset and a scale from each scan, before and after a new fit.
 #[test]
 fn a_scenario_changes_each_scan() {
-    use crate::pipeline_robustness::robustness_pipeline;
+    use crate::pipeline_robustness::robustness;
     let dsl = json!([{"rep_to_sources": "leaf"}, {"class": SNV}, ridge()]);
     let model = fit(dsl, &scanned(2)).unwrap();
     let scenarios = json!([{"kind": "spectral_offset", "severity": 0.5},
@@ -432,8 +432,7 @@ fn a_scenario_changes_each_scan() {
             request["training"] = scanned(2);
         }
         let budget = crate::n4a::N4aMemoryBudget::host_allocator();
-        let report =
-            robustness_pipeline(&request.to_string(), None, &library(), "scans", budget).unwrap();
+        let report = robustness(&request.to_string(), None, &library(), "scans", budget).unwrap();
         let rmse = |case: &Value| case["metrics"][0]["metrics"]["rmse"].as_f64().unwrap();
         let clean = &report["reference"];
         assert_eq!(clean["n_samples"], 12, "a leaf is one row");
@@ -462,7 +461,7 @@ fn the_rows_without_a_sample_name_stay_in_one_part_of_each_fold() {
     let fit = |data: &Value| {
         let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [split, ridge()]});
         let record = json!({"dataset": data, "pipeline": recipe, "repetition": "leaf"});
-        run_pipeline(&record, "", &library(), "unnamed-test").unwrap()
+        crate::pipeline_workflow::run(&record, "", &library(), "unnamed-test").unwrap()
     };
     let told = |record: &Value| {
         let mut all = warnings(record).into_iter();
@@ -483,4 +482,38 @@ fn the_rows_without_a_sample_name_stay_in_one_part_of_each_fold() {
     let groups = (0..12).map(|i| format!("g{}", i / 2)).collect::<Vec<_>>();
     data["dataset"]["groups"] = json!({"dtype": "<U2", "shape": [12], "values": groups});
     assert!(told(&fit(&data)).contains("the groups of the dataset decide"));
+}
+
+#[test]
+fn retraining_keeps_the_scores_by_sample() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut request = json!({"dataset": scanned(3), "repetition": "leaf",
+        "aggregate": {"column":"leaf", "method":"median"},
+        "pipeline":{"schema":"dag-ml.pipeline-dsl.v1", "dsl":[ridge()]}});
+    let run = crate::pipeline_workflow::run(&request, "", &library(), "by-leaf").unwrap();
+    request.as_object_mut().unwrap().remove("pipeline");
+    request["model"] = run.clone();
+    let again = crate::pipeline_workflow::retrain(request, &library(), "by-leaf").unwrap();
+    let rows = &again["results"]["predictions"];
+    check_scores_by_leaf(rows.as_array().unwrap(), 0);
+    assert_eq!(rows, &run["results"]["predictions"]);
+}
+
+#[test]
+fn audit_selects_measured_rows_by_metadata_and_name() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = scanned(3);
+    let ids = &data["dataset"]["sample_ids"];
+    let request =
+        json!({"datasets":[data], "selectors":[{"leaf":row(0), "sample":[ids[0],ids[1],ids[12]]}]});
+    let answer =
+        crate::pipeline_robustness::change_spectra(&request.to_string(), &library()).unwrap();
+    assert_eq!(
+        answer["datasets"][0]["sample_ids"],
+        json!([ids[0], ids[12]])
+    );
 }

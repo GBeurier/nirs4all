@@ -66,22 +66,6 @@ def required_cells():
     import onnx_linear
 
     yield from onnx_linear.expected_observations()
-    for case in ("valid", "unicode"):
-        yield "u07", "python", "predict", case, "passed"
-    for case in (
-        "scalar",
-        "blank",
-        "empty",
-        "multiple",
-        "null",
-        "null_item",
-        "nested_name",
-        "number",
-        "nested_state",
-    ):
-        yield "u07", "python", "load", case, "invalid_predictor"
-    for host in ("sdk", "core"):
-        yield "u07", host, "select", "grid", "passed"
     for host in ("cli", "python", "node", "go", "r", "octave"):
         yield "score_links", host, "query", "ridge-experiment-backup", "passed"
         yield "score_links", host, "query", "ridge-full-train-no-validation", "passed"
@@ -141,17 +125,6 @@ def required_cells():
                 f"portable_methods_pipeline_{representation}",
                 "passed",
             )
-        for case in ("ordered", "permuted"):
-            yield "conformal", host, "metrics", case, "passed"
-            yield "conformal", host, "metrics", case, "invalid_truth_ids"
-    for host in ("cli", "sdk", "python", "r", "octave", "js"):
-        yield "conformal", host, "predict", "small-sample-mixed", "passed"
-    for host in ("cli", "python", "r", "octave", "js"):
-        yield "conformal", host, "calibrate", "strict-rank-finite", "passed"
-        yield "conformal", host, "calibrate", "strict-rank-exhausted", "small_sample_rank"
-    for host in ("cli", "sdk", "python", "r", "octave", "js"):
-        yield "tuning_r2", host, "tune", "pooled_r2_refit", "passed"
-        yield "tuning_r2", host, "tune", "heldout", "invalid_partition"
     for profile, targets in (
         ("ragged", ("protein", "moisture")),
         ("classification", ("binary", "grade")),
@@ -251,21 +224,6 @@ def run_example(name, *, client=None, go_reader=None):
         return workspace.run(
             include_go=True, classifier=name == "classification", go_reader=go_reader
         )
-    if name == "u07":
-        import raw_u07
-        import u07_selection
-
-        root = Path(os.environ["NIRS4ALL_MULTIMODAL_FIXTURE"])
-        source = Path(os.environ["NIRS4ALL_SDK_SOURCE"]) / u07_selection.EXAMPLE
-        return raw_u07.main() + u07_selection.run(root, source)
-    if name == "conformal":
-        import conformal
-
-        return conformal.run()
-    if name == "tuning_r2":
-        import tuning_r2
-
-        return tuning_r2.run()
     import kennard_stone
 
     if name == "portable_selection":
@@ -320,22 +278,7 @@ def main():
         print(f"Verified {len(rows)} observations for {args.example}")
         return
 
-    import conformal
-    import u07_selection
-
-    root = Path(os.environ["NIRS4ALL_MULTIMODAL_FIXTURE"])
-    files = {
-        name: root / name
-        for name in (
-            "train.json",
-            "recipe.json",
-            "predictor.json",
-            "predict.json",
-            "expected.json",
-            "oracle-evidence.json",
-        )
-    }
-    files["workflow_dense.json"] = conformal.FIXTURE
+    files = {}
     for source in ("onnx_linear.py", "onnx_linear.mjs"):
         files[source] = Path(__file__).with_name(source)
     files["standalone_prediction.json"] = (
@@ -346,9 +289,6 @@ def main():
     )
     files["weighted_pls.json"] = (
         Path(__file__).resolve().parents[1] / "fixtures" / "weighted_pls.json"
-    )
-    files["u07_example"] = (
-        Path(os.environ["NIRS4ALL_SDK_SOURCE"]) / u07_selection.EXAMPLE
     )
     files["sdk_cases"] = (
         Path(os.environ["NIRS4ALL_SDK_SOURCE"])
@@ -385,7 +325,7 @@ def main():
     require_complete(observations)
     # A missing consumer result must fail even if another replaces it and
     # the number of observations is unchanged.
-    for example in ("u07", "standalone_workspace", "score_links", "stacking", "weighted_pls", "onnx_linear"):
+    for example in ("standalone_workspace", "score_links", "stacking", "weighted_pls", "onnx_linear"):
         rows = observations[example]
         for damaged in (rows[:-1], [*rows[:-1], rows[0]]):
             with TestCase().assertRaisesRegex(

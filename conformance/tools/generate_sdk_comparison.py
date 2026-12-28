@@ -3,9 +3,9 @@
     python conformance/tools/generate_sdk_comparison.py            # rewrite
     python conformance/tools/generate_sdk_comparison.py --check    # fail when stale
 
-Sources: ``scenarios/*.yaml``, ``batteries/nodes.v0.json`` and
+Sources: ``api.yaml``, ``scenarios/*.yaml``, ``batteries/nodes.v0.json`` and
 ``batteries/hosts/*.json``. Outputs: ``docs/_static/sdk-comparison.json`` and
-``docs/SDK_COMPARISON.md``.
+``docs/SDK_COMPARISON.md`` and ``docs/SDK_API_PARITY.md``.
 
 A status is what a host must show. The conformance run fails when a host shows
 something else. The few facts that the declarations leave out are in ``NOTES``,
@@ -53,7 +53,7 @@ NOTES = [
 STEP_KEYWORDS: dict[str, tuple[str, ...]] = {
     "branch": ("by_source", "by_metadata", "by_tag", "by_filter"), "merge": ("features", "predictions", "sources", "concat"),
     **dict.fromkeys(("split", "exclude", "tag", "y_processing", "sample_augmentation", "feature_augmentation", "concat_transform",
-                     "rep_to_sources", "rep_to_pp", "model", "finetune_params", "residual", "_or_", "_range_", "_log_range_", "_grid_",
+                     "rep_to_sources", "rep_to_pp", "model", "tuning", "finetune_params", "residual", "_or_", "_range_", "_log_range_", "_grid_",
                      "_zip_", "_cartesian_", "_chain_", "_sample_", "pick", "arrange", "count"), ()),
 }
 
@@ -620,13 +620,41 @@ To write the page again after a change in `conformance/`, run
 """
 
 
+def render_api() -> str:
+    """One row per shared operation, including the dataset methods of Python."""
+    api = json.loads((ROOT / "conformance/api.yaml").read_text(encoding="utf-8"))
+    labels = {**LABELS, "javascript": "JavaScript"}
+    lines = [
+        "# Public functions across languages", "",
+        "Generated from [Core’s API table](../conformance/api.yaml). See [conformance](SDK_COMPARISON.md) for tested scenarios and limits.", "",
+        *[f"- **{labels.get(key, key.capitalize())}** — {text}" for key, text in api["calling"].items()], "",
+        "| Task | Python | R | MATLAB/Octave | JavaScript | Rust | Command |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for name, spec in api["functions"].items():
+        python = "data" if "method" in spec else "nirs4all"
+        rust = f"`nirs4all::{name}`" if "command" in spec or name == "command" else "—"
+        command = f"`nirs4all {name}`" if "command" in spec else "—"
+        lines.append(f"| {spec['help']} | `{python}.{name}` | `nirs4all_{name}` | `nirs4all.{name}` | `{name}` | {rust} | {command} |")
+    lines += ["", "## Arguments and defaults", "", "| Function | Ordered arguments | Result and fields | Refusals |", "| --- | --- | --- | --- |"]
+    for name, spec in api["functions"].items():
+        args = ", ".join(f"`{arg}`" for arg in spec["arguments"])
+        fields = ", ".join(f"`{field}`" for field in spec["fields"])
+        result = spec["result"] + (f" ({fields})" if fields else "")
+        lines.append(f"| `{name}` | {args} | {result} | {spec['refuses']} |")
+    lines += ["", "## Choices shared by the hosts", "", *["- " + text for text in api["decisions"]]]
+    lines += ["", "## Host facilities", "", *["- " + text for text in api["local"].values()]]
+    lines += ["", "## Internal commands", "", ", ".join(f"`{name}`" for name in api["internal_commands"])]
+    return "\n".join(lines) + "\n"
+
+
 def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="fail when a committed output is stale")
     check = parser.parse_args(arguments).check
     data = build(ROOT / "conformance")
     stale = []
-    for name, content in ((DATA, render_data(data)), (PAGE, render_page(data))):
+    for name, content in ((DATA, render_data(data)), (PAGE, render_page(data)), ("docs/SDK_API_PARITY.md", render_api())):
         path = ROOT / name
         if check:
             if not path.is_file() or path.read_text(encoding="utf-8") != content:

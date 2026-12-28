@@ -1,5 +1,5 @@
 //! A model of a DAG-ML recipe outside its run: what its file holds, its training on new
-//! rows, and its answer in the shape of `pipeline-predict`.
+//! rows, and its answer in the shape of `predict`.
 use super::*;
 use crate::conformal_rows::RowIdentity;
 #[cfg(not(target_arch = "wasm32"))]
@@ -134,7 +134,50 @@ pub fn retrain_request(
     retrain_model(source, &rows, mode, seed, library, run_id)
 }
 
-/// Predict new rows with the model of an archive, as `pipeline-predict` does with the one of a
+/// The program and a page take the same fields for a model.
+pub(crate) fn model_fields(command: &str, input: &Value) -> Result<(), String> {
+    let allowed: &[&str] = match command {
+        "model" => &["model", "row"],
+        "predict" => &["model", "dataset", "x", "sample_ids", "metadata"],
+        "transform" => &["model", "dataset", "x", "sample_ids", "metadata", "step"],
+        "retrain" => &["model", "dataset", "mode", "new_model", "random_state"],
+        _ => return Ok(()),
+    };
+    let fields = input.as_object().ok_or("the input is not an object")?;
+    if let Some(name) = fields.keys().find(|name| !allowed.contains(&name.as_str())) {
+        return Err(format!("the input of {command} has no `{name}`"));
+    }
+    Ok(())
+}
+
+/// Predict with a file, a run or the models of a multimodal recipe.
+pub fn predict_request(
+    archive: Option<&OwnedN4a>,
+    mut input: Value,
+    library: &Path,
+    run_id: &str,
+) -> Result<Value, String> {
+    match (archive, input.get("model")) {
+        (Some(file), None) => {
+            predict_rows(file, &input, library, run_id).map_err(|e| e.to_string())
+        }
+        (None, Some(model)) => {
+            if model["schema"] == "nirs4all.native-multimodal.v1" {
+                #[cfg(not(target_arch = "wasm32"))]
+                return crate::multimodal_workflow::predict_multimodal(&input, library, run_id);
+                #[cfg(target_arch = "wasm32")]
+                return Err("a page does not run native-multimodal-predict".into());
+            }
+            if model.get("runs").is_some() {
+                input["model"] = crate::read_run::final_model(model, None)?;
+            }
+            crate::pipeline_workflow::predict(&input, library, run_id)
+        }
+        _ => Err("give the model as an archive or in the request, and not both".into()),
+    }
+}
+
+/// Predict new rows with the model of an archive, as `predict` does with the one of a
 /// run. `rows` has the record `dataset`, whose rows are all read without the name of a `partition`,
 /// or `x` with `sample_ids` and `metadata`.
 pub fn predict_rows(
@@ -146,6 +189,7 @@ pub fn predict_rows(
     let mut answer = answer_rows(container, rows, library, run_id)?;
     let count = rows["x"].as_array().map_or(0, Vec::len);
     RowIdentity::of_new_rows(rows, count).write_to(&mut answer);
+    crate::pipeline_workflow::prediction_columns(&mut answer);
     Ok(answer)
 }
 
@@ -224,7 +268,7 @@ fn predict_package(
 }
 
 /// The rows of [`predict_rows`] through the fitted steps of the model: see
-/// [`crate::pipeline_workflow::transform_pipeline`], whose optional `step` is in `rows`.
+/// [`crate::pipeline_workflow::transform`], whose optional `step` is in `rows`.
 pub fn transform_rows(
     container: &OwnedN4a,
     mut rows: Value,
@@ -246,7 +290,7 @@ pub fn transform_rows(
     answer.map_err(NativeActionError::Record)
 }
 
-/// The steps before the model of an archive: those that `results-read` gives with `steps` for the
+/// The steps before the model of an archive: those that `results` gives with `steps` for the
 /// record of a run.
 pub fn model_steps(container: &OwnedN4a) -> ActionResult<Vec<Value>> {
     let stored = read_stored_training(container, container.memory_budget())?;
@@ -409,7 +453,7 @@ fn library_sha256(library: &Path) -> ActionResult<String> {
 }
 
 impl ModelPrediction {
-    /// The answer of `pipeline-predict`, with the rows in the order of the record.
+    /// The answer of `predict`, with the rows in the order of the record.
     pub fn answer_json(&self) -> Result<Value, String> {
         let mut replay = self.replay_json().map_err(|e| e.to_string())?;
         let output = &replay["outputs"][0];

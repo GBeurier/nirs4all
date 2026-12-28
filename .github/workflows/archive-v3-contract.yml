@@ -34,21 +34,3 @@ jobs:
         run: python scripts/validate_archive_v3_contract.py
       - name: Archive V3 regression tests
         run: python -m unittest discover -s tests -p test_archive_v3_contract.py -v
-      - name: Compare the four Core fixture mirrors
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-
-          owner = Path("docs/contracts/archive-v3")
-          mirror = Path("bindings/rust/nirs4all/src/archive_v3_fixtures")
-          pairs = [
-              ("archive_workspace_manifest.v3.schema.json", "archive_workspace_manifest.v3.schema.json"),
-              ("fixtures/positive/storage_only_native_refit.json", "positive/storage_only_native_refit.json"),
-              ("fixtures/positive/synthetic_members.v3.json", "positive/synthetic_members.v3.json"),
-              ("fixtures/negative/refusals.v3.json", "negative/refusals.v3.json"),
-          ]
-          for source, target in pairs:
-              if (owner / source).read_bytes() != (mirror / target).read_bytes():
-                  raise SystemExit(f"Archive V3 mirror drift: {source}")
-          print("Archive V3 mirror comparison: executed (four byte-exact owner files)")
-          PY

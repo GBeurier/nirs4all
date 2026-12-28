@@ -187,7 +187,7 @@ fn two_sensors() -> Value {
 fn trained(steps: Value, data: &Value) -> Result<Value, crate::runs::RunError> {
     let pipeline = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
     let record = json!({"dataset": data, "pipeline": pipeline});
-    run_pipeline(&record, "", &library(), "dsl-test")
+    crate::pipeline_workflow::run(&record, "", &library(), "dsl-test")
 }
 
 /// One choice for all the sources: a candidate changes each one alone, as in the run.

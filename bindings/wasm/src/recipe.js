@@ -1,7 +1,7 @@
 // A recipe as JSON. Core reads it: nothing is interpreted here.
 import { ask, call, fullPath, isPath, needsNode, warned } from './core.js';
 import { exactJson, optional } from './json.js';
-import { members, options } from './dataset.js';
+import { members, check_options } from './dataset.js';
 
 /** A step of a recipe: the name of a method and its parameters. Without a language, `name` is a
  * controller of JavaScript, `./model.mjs#ridge`: see `controller`. */
@@ -35,28 +35,35 @@ const isStep = (value) => isObject(value) && ('class' in value || 'method_id' in
 export const isRecipe = (value) => !isStep(value) && (typeof value === 'string' || Array.isArray(value)
   || isObject(value) && ['pipeline', 'steps', 'schema', 'dsl', 'candidates', 'bases'].some((name) => name in value));
 
-const expand = async (recipe, whole, given) => {
-  const { seed, sample, start = 0, stop, changes } = options(given, ['seed', 'sample', 'start', 'stop', 'changes']);
-  return warned(await call('recipe-expand', { template: await recipeText(recipe), recipe: String(whole), seed: optional(seed), sample: optional(sample),
+const expand = async (recipe, whole, options) => {
+  const { random_state, sample, start = 0, stop, changes = false } = check_options(options, ['random_state', 'sample', 'start', 'stop', ...(whole ? ['changes'] : [])]);
+  return warned(await call('expand_recipe', { template: await recipeText(recipe), recipe: String(whole), random_state: optional(random_state), sample: optional(sample),
     start: optional(start), stop: optional(stop), changes: optional(changes) }));
 };
 
 /** The recipes that the generators of `recipe` give, without a run. `start` and `stop` are places from
  * 0. `changes` says in words the steps of the first one and what each variant changes. */
-export const expandRecipe = (recipe, given) => expand(recipe, true, given);
+export const expand_recipe = (recipe, options) => expand(recipe, true, options);
 
 /** The same as plain values: `_or_`, `_range_` and the other generators of any object. */
-export const generateVariants = async (recipe, given) => (await expand(recipe, false, given)).variants.map(({ value }) => value);
+export const generate_variants = async (recipe, options) => (await expand(recipe, false, options)).variants.map(({ value }) => value);
 
 /** The number of columns that each step of `recipe` receives and gives, without a fit. `data` is a dataset, a
  * number of columns, or the number of each source, as `{ nir: 200, raman: 900 }`. In an item of `steps`, `reads` and
  * `gives` have the `form` `exact`, `at_most` or `unknown`, with the number `columns`. `refusal` says why no pipeline of the
  * recipe can be fitted. */
-export async function pipelineColumns(recipe, data, given) {
-  const { sourceId } = options(given, ['sourceId']), text = await recipeText(recipe);
+export async function pipeline_columns(recipe, data, options) {
+  const { source_id } = check_options(options, ['source_id']), text = await recipeText(recipe);
   const isCount = (value) => typeof value === 'number', counted = isCount(data) || isObject(data) && Object.values(data).every(isCount);
-  return call('pipeline-columns', { ...counted ? { columns: exactJson(data) } : await members(data), pipeline: text }, { flags: { source_id: sourceId } });
+  return call('pipeline_columns', { ...counted ? { columns: exactJson(data) } : await members(data), pipeline: text }, { flags: { source_id } });
 }
 
 /** The words of a recipe, with their place, their status and their meaning. */
-export const getKeywordRegistry = () => call('recipe-keywords');
+export const get_keyword_registry = () => call('get_keyword_registry');
+
+/** Combine named lists of choices, preserving array values. */
+export async function generate(choices, options) {
+  const { strategy = 'cartesian', constraints, count, random_state = 0, max_variants = 10000 } =
+    check_options(options, ['strategy', 'constraints', 'count', 'random_state', 'max_variants']);
+  return (await call('generate', exactJson({ choices, strategy, constraints, count, random_state, max_variants }, true))).variants;
+}

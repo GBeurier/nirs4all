@@ -98,8 +98,6 @@ its physical manifest validator before callbacks. Those physical builders and
 validators have been removed from the active API. Current native packages use
 Core V1 containers and DAG-ML native facet closure validation before execution;
 Package V2/V3 semantics and explicit controller trust remain owner contracts.
-Python `replay_loaded_predictor_package` accepts
-`trusted_controller_manifests`; consumers supply them explicitly.
 
 The process-separated Node/web qualification is:
 

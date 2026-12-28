@@ -1,0 +1,94 @@
+{
+ "provenance": {
+  "tool": "tools/derive_workflow_scenarios.py",
+  "method": "Methods random proposals and scikit-learn PLSRegression with PredefinedSplit",
+  "owners": {
+   "nirs4all-methods": "1.11.0",
+   "scikit-learn": "1.9.1",
+   "scipy": "1.17.1"
+  }
+ },
+ "trials": [
+  {
+   "steps": [
+    "n4m:preprocessing.scatter.snv",
+    "n4m:preprocessing.derivatives.savitzky_golay",
+    "n4m:models.pls.pls_regression"
+   ],
+   "params": {
+    "n_components": 3,
+    "scale_x": false
+   },
+   "status": "scored",
+   "score": 0.9259540570932784
+  },
+  {
+   "steps": [
+    "n4m:preprocessing.scatter.snv",
+    "n4m:preprocessing.derivatives.savitzky_golay",
+    "n4m:models.pls.pls_regression"
+   ],
+   "params": {
+    "n_components": 2,
+    "scale_x": true
+   },
+   "status": "scored",
+   "score": 0.8092481402396516
+  },
+  {
+   "steps": [
+    "n4m:preprocessing.scatter.snv",
+    "n4m:preprocessing.derivatives.savitzky_golay",
+    "n4m:models.pls.pls_regression"
+   ],
+   "params": {
+    "n_components": 2,
+    "scale_x": true
+   },
+   "status": "scored",
+   "score": 0.8092481402396516
+  },
+  {
+   "steps": [
+    "n4m:preprocessing.scatter.snv",
+    "n4m:preprocessing.derivatives.savitzky_golay",
+    "n4m:models.pls.pls_regression"
+   ],
+   "params": {
+    "n_components": 2,
+    "scale_x": true
+   },
+   "status": "scored",
+   "score": 0.8092481402396516
+  }
+ ],
+ "best_trial": 0,
+ "selection": {
+  "ranked_scores": [
+   0.9265626339033483
+  ]
+ },
+ "oof": {
+  "s0": 0.2375245917437958,
+  "s1": -0.06302908017075715,
+  "s2": -0.4021669123686973,
+  "s3": -0.6626423793237974,
+  "s4": 1.4344557051720919,
+  "s5": 1.7097521798273998,
+  "s6": 2.0607877929026293,
+  "s7": 2.7738674233295892,
+  "s8": 3.303853647446343,
+  "s9": 4.241314224474771,
+  "s10": 5.5488750666247295
+ },
+ "replay": {
+  "sample_ids": [
+   "new-z",
+   "new-a"
+  ],
+  "values": [
+   2.4361717842758868,
+   0.2634113246201173
+  ]
+ }
+}

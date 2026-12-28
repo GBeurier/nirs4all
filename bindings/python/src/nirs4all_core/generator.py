@@ -17,6 +17,8 @@ from typing import Any
 __all__ = [
     "count_combinations",
     "describe_variants",
+    "expand_recipe",
+    "generate_variants",
     "expand_spec",
     "expand_spec_iter",
     "expand_spec_with_choices",
@@ -28,9 +30,27 @@ __all__ = [
 _SLOT = "\x00nirs4all-slot"
 _KEY = "\x00nirs4all-key:"
 _COMPARISON = "\x00nirs4all-value"
-_SEQUENCES = frozenset({"pick", "arrange", "then_pick", "then_arrange", "_or_", "_weights_"})
-_CONSTRAINTS = frozenset({"_mutex_", "_requires_", "_exclude_"})
 _PAGE = 256
+
+
+def expand_recipe(recipe: Any, random_state: int | None = None, sample: int | None = None, start: int = 0, stop: int | None = None, changes: bool = False) -> dict[str, Any]:
+    """Expand a page of a recipe with the choices of each variant."""
+    from ._native import RecipeExpansion
+
+    projection = _Projection()
+    request = {"template": projection.encode(recipe), "recipe": True, "changes": changes, "random_state": random_state, "sample": sample}
+    expansion = RecipeExpansion(_json(request))
+    page = json.loads(expansion.page_json(start, expansion.total_count if stop is None else stop))
+    for variant in page["variants"]:
+        variant["value"] = projection.restore(variant["value"])
+    for message in expansion.warnings:
+        warnings.warn(message, UserWarning, stacklevel=2)
+    return page
+
+
+def generate_variants(recipe: Any, random_state: int | None = None, sample: int | None = None, start: int = 0, stop: int | None = None) -> list[Any]:
+    """Expand generators of a value, preserving Python objects."""
+    return [value for value, _ in _Projection().variants(recipe, random_state, sample=sample, start=start, stop=stop)]
 
 
 def expand_spec(node: Any, seed: int | None = None) -> list[Any]:
@@ -78,7 +98,7 @@ def describe_variants(node: Any, seed: int | None = None, *, sample_size: int | 
     from ._native import RecipeExpansion
 
     projection = _Projection()
-    request = {"template": projection.shown(projection.encode(node)), "recipe": True, "changes": True, "seed": seed, "sample": sample_size}
+    request = {"template": projection.shown(projection.encode(node)), "recipe": True, "changes": True, "random_state": seed, "sample": sample_size}
     expansion = RecipeExpansion(_json(request))
     page = json.loads(expansion.page_json(0, expansion.total_count))
     for text in expansion.warnings:
@@ -163,7 +183,7 @@ class _Projection:
         if _is_json(value):
             return value
         # The comparison uses the number. The variant gets the same NumPy scalar back, with its type.
-        slot: dict[str, Any] = {_SLOT: self._index(value)}
+        slot: dict[str, Any] = {_SLOT: self._index(value), _COMPARISON: None}
         scalar = _scalar(value)
         if scalar is not value and _is_json(scalar):
             slot[_COMPARISON] = scalar
@@ -179,26 +199,28 @@ class _Projection:
         return slot
 
     def _encode_mapping(self, node: Mapping[Any, Any], compare: bool | None) -> dict[str, Any]:
-        choices = node.get("_or_")
-        constrained = ("_or_" in node or "_cartesian_" in node) and any(node.get(key) for key in _CONSTRAINTS)
-        selects = ("_cartesian_" in node or node.get("pick") is not None or node.get("arrange") is not None
-                   or (isinstance(choices, (list, tuple)) and bool(choices) and isinstance(choices[0], list)))
+        from ._native import template_arguments
+
+        def shape(item: Any) -> tuple[bool, bool, bool]:
+            sequence = isinstance(item, (list, tuple))
+            return (not sequence or bool(item), sequence and bool(item) and isinstance(item[0], list), isinstance(item, tuple))
+
+        arguments = template_arguments({key: shape(item) for key, item in node.items() if type(key) is str and item is not None})
         kept = self._keep is not None and self._keep(node)
         encoded = {}
         for key, item in node.items():
             plain = type(key) is str and key not in (_SLOT, _COMPARISON) and not key.startswith((_KEY, "_") if kept else _KEY)
-            if key in _SEQUENCES and isinstance(item, tuple):
+            kind, compared = arguments.get(key, (None, None))
+            if kind == "list" and isinstance(item, tuple):
                 item = list(item)
-            elif key in _CONSTRAINTS and isinstance(item, (list, tuple)):
+            elif kind == "groups" and isinstance(item, (list, tuple)):
                 item = [list(group) if isinstance(group, tuple) else group for group in item]
-            elif key == "_sample_" and isinstance(item, dict) and isinstance(item.get("values"), tuple):
+            elif kind == "values" and isinstance(item, dict) and isinstance(item.get("values"), tuple):
                 item = {**item, "values": list(item["values"])}
-            elif key in ("_range_", "_log_range_"):
-                if isinstance(item, tuple):
-                    raise ValueError(f"{'Range' if key == '_range_' else 'Log range'} specification must be array or dict")
+            elif kind == "numbers":
                 item = _python_numbers(item)
-            members = constrained and (key in _CONSTRAINTS or key in ("_or_", "_cartesian_"))
-            encoded[key if plain else f"{_KEY}{self._index(key)}"] = self.encode(item, compare is True or selects if members else compare)
+            mode = compare if compare is True or compared is None else compared
+            encoded[key if plain else f"{_KEY}{self._index(key)}"] = self.encode(item, mode)
         return encoded
 
     def restore(self, value: Any) -> Any:
@@ -208,8 +230,6 @@ class _Projection:
         if not isinstance(value, dict):
             return value
         if _SLOT in value:
-            if len(value) != 1 + (_COMPARISON in value):
-                raise ValueError("Top-level '_or_' choices in a mixed dict must be dicts, not opaque Python objects")
             return self.objects[value[_SLOT]]
         return {self.objects[int(key[len(_KEY):])] if key.startswith(_KEY) else key: self.restore(item) for key, item in value.items()}
 
@@ -230,19 +250,20 @@ class _Projection:
         return {str(one(int(key[len(_KEY):]))) if key.startswith(_KEY) else key: self.shown(item) for key, item in value.items()}
 
     def variants(
-        self, node: Any, seed: int | None, *, recipe: bool = False, sample: int | None = None,
+        self, node: Any, seed: int | None, *, recipe: bool = False, sample: int | None = None, start: int = 0, stop: int | None = None,
     ) -> Iterator[tuple[Any, list[dict[str, Any]]]]:
         from ._native import RecipeExpansion
 
         if seed is not None and type(seed) is not int:
             raise ValueError("seed must be an integer or None")
         request = {"template": self.encode(node), "constraint_key": _COMPARISON, "recipe": recipe,
-                   "seed": None if seed is None else abs(seed), "sample": sample}
+                   "random_state": seed, "sample": sample}
         expansion = RecipeExpansion(_json(request))
         for text in expansion.warnings:
             warnings.warn(text, UserWarning, stacklevel=2)
-        for start in range(0, expansion.total_count, _PAGE):
-            page = json.loads(expansion.page_json(start, start + _PAGE))
+        end = expansion.total_count if stop is None else min(stop, expansion.total_count)
+        for place in range(start, end, _PAGE):
+            page = json.loads(expansion.page_json(place, min(place + _PAGE, end)))
             for variant in page["variants"]:
                 value, choices = variant["value"], variant["choices"]
                 yield (self.restore(value), self.restore(choices)) if self.objects else (value, choices)

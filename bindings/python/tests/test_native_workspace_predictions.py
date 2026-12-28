@@ -6,26 +6,13 @@ import os
 import pytest
 from nirs4all_core import SklearnHost, native_workspace, open_workspace, run_pipeline
 from nirs4all_core._results import save_experiment
-from nirs4all_core._workflow import run
+from test_native_pipeline import saved_run
 from test_run_result import data
-from test_workflow_native import fixture
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("NIRS4ALL_CORE_CLI") or not os.environ.get("N4M_LIBRARY_PATH"),
     reason="native CLI and Methods required to produce experiments",
 )
-
-
-def make_results(tmp_path, run_id):
-    triple = tmp_path / run_id
-    model = run(
-        fixture(),
-        components=[1, 2],
-        archive=tmp_path / f"{run_id}.n4a",
-        results_directory=triple,
-        run_id=run_id,
-    )
-    return triple, model.archive
 
 
 def import_results(workspace, triple, archive=None):
@@ -55,10 +42,10 @@ def query(workspace, run_ids, limit=1, **fields):
 def test_ordered_pages_equal_dag_rows_and_preserve_scope(tmp_path, monkeypatch):
     workspace = tmp_path / "workspace"
     native_workspace(workspace, "create", project_id="predictions")
-    first, archive = make_results(tmp_path, "first")
+    first, archive = saved_run(tmp_path / "first", "first")
     a = import_results(workspace, first, archive)
     import_results(workspace, first)  # Complementary retention is the same run.
-    second, _ = make_results(tmp_path, "second")
+    second, _ = saved_run(tmp_path / "second", "second")
     b = import_results(workspace, second)
     run_ids = ["second", "first"]
     expected = [
@@ -115,7 +102,7 @@ def test_ordered_pages_equal_dag_rows_and_preserve_scope(tmp_path, monkeypatch):
 def test_query_refuses_cursor_drift_and_corruption(tmp_path):
     workspace = tmp_path / "workspace"
     native_workspace(workspace, "create", project_id="predictions")
-    triple, archive = make_results(tmp_path, "first")
+    triple, archive = saved_run(tmp_path / "first", "first")
     import_results(workspace, triple)
     cursor = query(workspace, ["first"])["result"]["next_cursor"]
     for fields, reason in [
@@ -212,7 +199,7 @@ def test_refuse_unsupported_dag_blocks_before_filtering(tmp_path, field, value, 
     parquet = pytest.importorskip("pyarrow.parquet")
     workspace = tmp_path / "workspace"
     native_workspace(workspace, "create", project_id="predictions")
-    triple, _ = make_results(tmp_path, "first")
+    triple, _ = saved_run(tmp_path / "first", "first")
     path = triple / "predictions.parquet"
     table = parquet.read_table(path)
     rows = table.to_pylist()

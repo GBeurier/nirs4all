@@ -1,0 +1,19 @@
+schema: nirs4all.test-scenario.v0
+id: native.batch.prediction_names_refused
+title: "Two copies of a dataset with repeated prediction names"
+families: [T05]
+origin:
+  kind: new
+  ref: "run with prediction_names on several datasets"
+route: native
+data: data/native_dense_14x3.no_folds.json
+operations: [fit]
+recipe:
+  datasets: 2
+  run: {prediction_names: [yield, yield]}
+  pipeline:
+    steps:
+      - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0, scale_x: false}}
+    candidates: [{}]
+expect:
+  outcome: {refused: "unscored predictions require unique output names and one fixed model"}

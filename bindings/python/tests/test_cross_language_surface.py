@@ -7,7 +7,7 @@ unavailable (those runtime gates simply skip):
 
 1. The upstream registry (keys and role strings) is identical across all four
    bindings and the machine-readable ``compat`` registry.
-2. Every binding exposes a thin facade or re-export for the upstream DAG-ML
+2. WASM and Rust expose a facade or re-export for the upstream DAG-ML
    process-local loss/metric registry.
 
 Native execution profiles are gated separately by ``test_capability_matrix.py``.
@@ -34,8 +34,7 @@ except ModuleNotFoundError:  # pragma: no cover - local Python < 3.11 fallback
 
 
 ROOT = Path(__file__).resolve().parents[3]
-PYTHON_INIT = ROOT / "bindings/python/src/nirs4all_core/__init__.py"
-PYTHON_UPSTREAMS = ROOT / "bindings/python/src/nirs4all_core/_upstreams.py"
+
 WASM_UPSTREAMS = ROOT / "bindings/wasm/src/upstreams.js"
 WASM_TYPES = ROOT / "bindings/wasm/src/index.d.ts"
 WASM_PACKAGE = ROOT / "bindings/wasm/package.json"
@@ -115,37 +114,6 @@ class VersionMetadataParityTests(unittest.TestCase):
         self.assertEqual(wasm_lock["packages"][""]["version"], cargo_version)
         self.assertEqual(wasm_native["package"]["version"], cargo_version)
 
-    def test_release_surface_version_metadata_covers_all_bindings(self) -> None:
-        manifest = n4core.release_topology_manifest()
-        surfaces = {item["ecosystem"]: item for item in manifest["v1_release_surfaces"]}
-        expected = {
-            "python": ("bindings/python/pyproject.toml:project.version", "pep440"),
-            "javascript_wasm": ("bindings/wasm/package.json:version", "cargo-semver"),
-            "rust": (
-                "bindings/rust/nirs4all/Cargo.toml:package.version",
-                "cargo-semver",
-            ),
-            "matlab_octave": (
-                "bindings/rust/nirs4all/Cargo.toml:package.version",
-                "derived-cargo-semver",
-            ),
-        }
-
-        self.assertEqual(set(surfaces), set(expected))
-        for ecosystem, (source, spelling) in expected.items():
-            with self.subTest(ecosystem=ecosystem):
-                surface = surfaces[ecosystem]
-                self.assertEqual(
-                    (surface["version_source"], surface["version_spelling"]),
-                    (source, spelling),
-                )
-                self.assertTrue((ROOT / surface["package_manifest"]).exists())
-
-        self.assertTrue(surfaces["rust"]["version_source_of_truth"])
-        self.assertEqual(
-            surfaces["matlab_octave"]["package_manifest"],
-            "bindings/matlab/README.md",
-        )
         self.assertTrue(MATLAB_README.exists())
         self.assertIn("bindings/rust/nirs4all/Cargo.toml", _read(MATLAB_BUILDER))
 
@@ -187,14 +155,8 @@ class UpstreamRegistryParityTests(unittest.TestCase):
 
 
 class LocalImplementationRegistryFacadeParityTests(unittest.TestCase):
-    def test_all_bindings_expose_the_upstream_dag_ml_registry(self) -> None:
+    def test_wasm_and_rust_expose_the_upstream_dag_ml_registry(self) -> None:
         markers = {
-            "python-export": (PYTHON_INIT, r"\blocal_implementation_registry\b"),
-            "python-delegation": (
-                PYTHON_UPSTREAMS,
-                r"(?s)def local_implementation_registry\(\).*require_upstream\(\"dag_ml\"\)",
-            ),
-            "python-task-bound-loss": (PYTHON_UPSTREAMS, r"\bbind_training_loss\b"),
             "wasm-module": (WASM_TYPES, r"loadDagMlWasm\("),
             "rust-reexport": (RUST_LIB, r"pub use dag_ml_crate::\*;"),
             "rust-facade": (

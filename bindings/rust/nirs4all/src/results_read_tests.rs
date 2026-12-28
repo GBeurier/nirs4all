@@ -1533,8 +1533,8 @@ fn the_folds_of_two_runs_are_summed_up_apart_and_do_not_choose_the_model() {
         let steps = json!([{"split": {"folds": folds}}, {"branch": {"light": model(0.2), "strong": model(45.0)}}]);
         let record = json!({"dataset": data, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}});
         let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
-        crate::pipeline_workflow::run_pipeline(&record, "spectra", library.as_ref(), run_id)
-            .unwrap()["results"]
+        crate::pipeline_workflow::run(&record, "spectra", library.as_ref(), run_id).unwrap()
+            ["results"]
             .take()
     };
     let named = |rows: &[Value], field: &str| -> Vec<String> {
@@ -1584,4 +1584,36 @@ fn no_results_have_no_best_rows() {
         ask(&json!([]), json!({"name": "top", "n": 5})).unwrap(),
         Vec::<Value>::new()
     );
+}
+
+#[test]
+fn scoring_requires_the_same_target_columns_across_runs() {
+    // Identical errors of 2 on protein. A perfect second column halves the mean RMSE.
+    let mut one = run_with_errors("a", 0, &[2.; 2]);
+    one["predictions"][0]["target_names"] = json!(["protein"]);
+    for names in [json!(["moisture"]), json!(["protein", "moisture"])] {
+        let mut other = run_with_errors("b", 0, &[2.; 2]);
+        let row = &mut other["predictions"][0];
+        row["target_names"] = names.clone();
+        if names.as_array().unwrap().len() == 2 {
+            row["target_width"] = json!(2);
+            row["y_true"] = json!([0., 0., 0., 0.]);
+            row["y_pred"] = json!([2., 0., 2., 0.]);
+            row["y_true_shape"] = json!([2, 2]);
+            row["y_pred_shape"] = json!([2, 2]);
+            row["val_score"] = json!(1.);
+            row["scores"]["val"]["rmse"] = json!(1.);
+        }
+        let both = json!([one, other]);
+        for message in said_of(&both) {
+            assert!(
+                message
+                    .as_deref()
+                    .is_some_and(|s| s.contains("target columns")),
+                "{message:?}"
+            );
+        }
+        let chosen = ask(&both, json!({"name":"best","filters":{"model_name":"a"}})).unwrap();
+        assert_eq!(chosen[0]["cv"]["model_name"], "a");
+    }
 }

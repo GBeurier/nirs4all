@@ -44,13 +44,13 @@ class NativePackageTransportTests(unittest.TestCase):
             self.assertEqual(retained.package_bytes(), package)
             self.assertEqual(retained.training_outcome_bytes(), outcome)
             self.assertEqual(retained.payloads()["package"], package)
-            self.assertEqual(_native.read_native_package_view(path), retained.view())
+            self.assertEqual(_native.open_native_package(path).view(), retained.view())
             with self.assertRaises(ValueError):
                 _native.open_native_package(retained, operation="calibrate-external")
             with self.assertRaises(ValueError):
                 _native.read_portable_predictor_package_v2(calibration)
             with self.assertRaises(ValueError):
-                _native.read_native_package_view(retained, entrypoint="other-entry")
+                _native.open_native_package(retained, entrypoint="other-entry")
             with self.assertRaises(ValueError):
                 _native.read_portable_predictor_package_v2(retained, memory_budget_bytes=0)
             refused = Path(directory) / "refused-calibration.n4a"
@@ -65,8 +65,8 @@ class NativePackageTransportTests(unittest.TestCase):
             self.assertEqual(reused.package_bytes(), package)
             self.assertEqual(_native.read_portable_predictor_package_v2(reused), package)
             self.assertEqual(_native.read_archive_v2_payloads(reused), retained.payloads())
-            self.assertEqual(_native.read_native_package_view(reused), retained.view())
-            self.assertEqual(_native.read_native_package_view(calibration, operation="calibrate-external"), calibration.view())
+            self.assertEqual(reused.view(), retained.view())
+            self.assertEqual(_native.open_native_package(calibration, operation="calibrate-external").view(), calibration.view())
 
     def test_exact_package_bytes_shared_file_receipt_and_budget(self) -> None:
         outcome = (FIXTURES / "training_outcome.json").read_bytes()
@@ -106,12 +106,11 @@ class NativePackageTransportTests(unittest.TestCase):
             _native.write_native_refit_package(path, package, container_id="python:child")
             with _native.open_n4a_file(path) as handle:
                 retained = _native.open_native_package(handle)
-                self.assertEqual(_native.read_portable_refit_package_v3(retained), package)
                 self.assertEqual(retained.package_bytes(), package)
                 self.assertIsNone(retained.payloads()["training_outcome"])
                 with self.assertRaises(ValueError):
                     retained.training_outcome_bytes()
-                view = _native.read_archive_v3_view(retained)
+                view = retained.view()
                 self.assertEqual(view["schema_version"], 1)
                 self.assertEqual(view["package_schema_version"], 3)
                 self.assertEqual(view["root_artifact"], "full_refit")
@@ -136,18 +135,16 @@ class NativePackageTransportTests(unittest.TestCase):
                 n4core.write_native_refit_package(refused, child, container_id="python:refused", memory_budget_bytes=1)
             self.assertFalse(refused.exists())
 
-            view = n4core.read_archive_v3_view(child_path)
+            self.assertEqual(n4core.read_portable_predictor_package_v2(path), package)
+            view = n4core.open_native_package(child_path).view()
             self.assertEqual((view["package_schema_version"], view["root_artifact"]), (3, "full_refit"))
-            for read, source, expected in (
-                (n4core.read_portable_predictor_package_v2, path, package),
-                (n4core.read_portable_refit_package_v3, child_path, child),
-            ):
+            for source, expected in ((path, package), (child_path, child)):
                 with n4core.open_n4a_file(source) as handle:
                     retained = n4core.open_native_package(handle)
                 for form in (str(source), source, retained):
-                    self.assertEqual(read(form), expected)
-                    self.assertEqual(read(form, entrypoint="predict-external", memory_budget_bytes=2**24), expected)
+                    opened = n4core.open_native_package(form, entrypoint="predict-external", memory_budget_bytes=2**24)
+                    self.assertEqual(opened.package_bytes(), expected)
                     with self.assertRaises(ValueError):
-                        read(form, entrypoint="missing")
+                        n4core.open_native_package(form, entrypoint="missing")
                     with self.assertRaises(ValueError):
-                        read(form, memory_budget_bytes=1)
+                        n4core.open_native_package(form, memory_budget_bytes=1)

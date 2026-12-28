@@ -5,7 +5,7 @@ from typing import Any
 
 import numpy as np
 
-from ._workflow import _invoke
+from ._native_pipeline import _invoke
 
 
 def _cells(values: Any) -> Any:
@@ -29,7 +29,7 @@ def scoring_targets(values: Any, cut_points: list[list[float]], validity_mask: A
     if validity_mask is not None:
         request["validity_mask"] = _cells(validity_mask)
     try:
-        scoring = _invoke(None, "scoring-targets", request)["scoring"]
+        scoring = _invoke(None, "scoring_targets", request)["scoring"]
     except RuntimeError as refusal:
         raise ValueError(str(refusal)) from None
     return {**scoring, "values": np.array(scoring["values"], dtype=float), "validity_mask": np.array(scoring["validity_mask"], dtype=bool)}

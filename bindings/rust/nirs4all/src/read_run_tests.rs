@@ -1,21 +1,18 @@
 use super::*;
-use crate::pipeline_workflow::run_pipeline;
 use crate::run_result::tests::{data, SCALE};
 
 const RIDGE: &str = "n4m:models.regularized.ridge";
 
 fn run(record: Value) -> Value {
     let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
-    run_pipeline(&record, "spectra", library.as_ref(), "run:read").unwrap()
+    crate::pipeline_workflow::run(&record, "spectra", library.as_ref(), "run:read").unwrap()
 }
 
 /// The names of the classes, or their numbers.
 #[test]
 fn a_run_gives_the_classes_of_its_final_model() {
-    let read = |answer: &Value| {
-        let rows = read_run(answer, &json!({"name": "classes"})).unwrap();
-        rows[0]["classes"].clone()
-    };
+    let read =
+        |answer: &Value| results(json!({"model":answer, "request":{"name":"classes"}})).unwrap();
     let model = |labels: Value, values: Value| {
         json!({"package": {"output_bindings": [{"class_labels": labels}],
             "template": {"campaign": {"metadata": {"class_values": values}}}}})
@@ -130,4 +127,48 @@ fn a_row_names_its_final_model_and_the_notes_name_the_failed_recipe() {
             .any(|text| text.as_str().unwrap().contains(seed)),
         "{notices:?}"
     );
+}
+
+#[test]
+fn explicit_row_needs_no_ranking_between_different_targets() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    use crate::run_result::tests::{ridges, run_as};
+    let mut first = run_as("run:first", ridges(), &data());
+    first["results"]["manifest"]["run"]["searches"] =
+        json!([{"fold_id":"f0"},{"params":{"alpha":1}}]);
+    let row = read_run(&first, &json!({"name":"best","with_scope":true}))
+        .unwrap()
+        .remove(0);
+    assert_eq!(row["scope"], "final");
+    let mut other = data();
+    other["dataset"]["y"]["values"][0] = json!(1000.);
+    let second = run_as("run:second", ridges(), &other);
+    let all = json!({"runs":[first,second]});
+    assert!(final_model(&all, None).is_err());
+    let selected = final_model(&all, Some(&row["final"])).unwrap();
+    assert_eq!(selected["results"]["manifest"]["run_id"], "run:first");
+    let groups = read_run(&all, &json!({"name":"by_dataset"})).unwrap();
+    let datasets = read_run(&all, &json!({"name":"unique","field":"dataset"})).unwrap();
+    assert_eq!(groups[0][datasets[0].as_str().unwrap()], json!([0, 1]));
+    let searches = read_run(&all, &json!({"name":"searches","final_of":"run:first"})).unwrap();
+    assert_eq!(
+        searches,
+        [json!({"params":{"alpha":1},"run_id":"run:first"})]
+    );
+}
+
+#[test]
+fn results_options_and_shape_depend_on_the_question() {
+    let request = json!({"by":"rmse", "metrics":"r2", "group_by":"model_name"});
+    let rows = answer(request, |q| {
+        assert_eq!(*q, json!({"name":"top", "arrays":true, "by":["rmse"], "metrics":["r2"], "group_by":["model_name"]}));
+        Ok(vec![json!({"rank":1})])
+    }).unwrap();
+    assert_eq!(rows, json!([{"rank":1}]));
+    for name in ["best", "notes", "validate"] {
+        let row = answer(json!({"name":name}), |_| Ok(vec![json!({"one":true})])).unwrap();
+        assert_eq!(row, json!({"one":true}));
+    }
 }

@@ -12,7 +12,7 @@ Exactly six profiles, all at version 1:
 | Profile | Content type | Owner of the content type |
 | --- | --- | --- |
 | `native-workflow@1` | `nirs4all.native-pipeline.v1` (native pipeline JSON envelope) | `nirs4all-core` |
-| `native-conformal@1` | `nirs4all.calibrated.v1` (Core wrapper JSON, on the routes listed below only) | `nirs4all-core` |
+| `native-conformal@1` | `nirs4all.conformal.v1` (recipe calibration) | `nirs4all-core` |
 | `native-methods-package@1` | `dagml.portable_predictor_package` (Package V2 root artifact `model`) and `dagml.portable_refit_package` (Package V3 root artifact `full_refit`), both carried in a Core V1 container (`nirs4all.n4a.container.v1`) that requires the `native-methods-package@1` feature | `dag-ml` (carried by `nirs4all-core`) |
 | `native-n4a-canonical@1` | `nirs4all.n4a.container.v1` (raw canonical `.n4a` archive bytes) and the input IO record `nirs4all.dataset.v1` | `nirs4all-core`, `nirs4all-io` |
 | `n4a-container@1` | `nirs4all.n4a.container.v1` (raw canonical `.n4a` archive bytes holding opaque owner or host members) | `nirs4all-core` |
@@ -32,11 +32,11 @@ and `predict`; every other operation, including `inspect`, `read`, `write` and
 
 | Action | Python | JavaScript/WASM | Rust |
 | --- | --- | --- | --- |
-| `import` | `open_native_package`, `read_archive_v2_payloads` | `readPortableArchiveV2` | `read_native_package` |
+| `import` | `open_native_package`, `read_archive_v2_payloads` | `read_portable_archive_v2` | `read_native_package` |
 | `export` | `write_native_predictor_package`, `write_native_refit_package` | unsupported | `write_native_package_file` |
-| `predict` | `predict_methods_archive_v2_matrix` | `replayMethodsArchiveV2` | `predict_methods_archive_v2_matrix` |
+| `predict` | `predict_methods_archive_v2_matrix` | `replay_methods_archive_v2` | `predict_methods_archive_v2_matrix` |
 
-MATLAB/Octave declares no entrypoint in this profile: its generic `inspectN4a`
+MATLAB/Octave declares no entrypoint in this profile: its generic `inspect_n4a`
 lists the content of such a file.
 Package V3 execution is not claimed on JavaScript/WASM (readable and storable,
 execution refused). `native-n4a-canonical` stays closed and refuses this feature
@@ -57,12 +57,12 @@ and unknown owners stay opaque in the inspect view.
 
 | Action | Python | JavaScript/WASM | Rust | MATLAB/Octave |
 | --- | --- | --- | --- | --- |
-| `inspect` | `open_n4a_container` | `openN4aContainer` | `n4a_container_view` | `inspectN4a` |
-| `read` | `N4aContainer.member` | `openN4aContainer` | `open_owned_n4a_bytes` | `command('n4a-read', ...)` |
-| `write` | `write_n4a_container` | `writeN4aContainer` | `write_n4a_bytes` | `command('n4a-write', ...)` |
-| `update` | `write_n4a_container` (`base=`) | `writeN4aContainer` | `write_n4a_update` | `command('n4a-write', ...)` with `archive` |
+| `inspect` | `open_n4a_container` | `open_n4a_container` | `n4a_container_view` | `inspect_n4a` |
+| `read` | `N4aContainer.member` | `open_n4a_container` | `open_owned_n4a_bytes` | `command('n4a-read', ...)` |
+| `write` | `write_n4a_container` | `write_n4a_container` | `write_n4a_bytes` | `command('n4a-write', ...)` |
+| `update` | `write_n4a_container` (`base=`) | `write_n4a_container` | `write_n4a_update` | `command('n4a-write', ...)` with `archive` |
 
-MATLAB/Octave and R go through the `n4a-write`, `n4a-read` and `n4a-inspect` CLI
+MATLAB/Octave and R go through the `n4a-write`, `n4a-read` and `inspect_n4a` CLI
 commands. The storage actions use their own symbols, so they never alias a
 canonical native action. The profile is source-declared and its common
 write/read/update/refusal gate over `tests/parity/fixtures/n4a_host_opaque_v1`
@@ -81,9 +81,9 @@ initializers, functions, external data and alternative graph shapes.
 
 | Action | Python | JavaScript/WASM | Rust (`onnx-linear` feature) |
 | --- | --- | --- | --- |
-| `write` | `write_onnx_linear` | `writeOnnxLinear` | `n4a_onnx_linear::write` |
-| `inspect` | `inspect_onnx_linear` | `inspectOnnxLinear` | `n4a_onnx_linear::inspect` |
-| `predict` | `predict_onnx_linear` | `predictOnnxLinear` | unsupported |
+| `write` | `write_onnx_linear` | `write_onnx_linear` | `n4a_onnx_linear::write` |
+| `inspect` | `inspect_onnx_linear` | `inspect_onnx_linear` | `n4a_onnx_linear::inspect` |
+| `predict` | `predict_onnx_linear` | `predict_onnx_linear` | unsupported |
 
 - `write` packs the graph bytes unchanged. Core owns the archive descriptor
   and binds the graph digest to ordered feature and target names and to the
@@ -120,23 +120,19 @@ exists in the host source:
 
 | Action | Python | JavaScript/WASM | Rust | MATLAB/Octave |
 | --- | --- | --- | --- | --- |
-| `produce` | `produce_n4a_native` | `produceN4aNative` | `produce_n4a_native` | `command('n4a-produce', ...)` |
-| `inspect` | `inspect_n4a_bytes` | `inspectN4aBytes` | `inspect_n4a_view_json` | `inspectN4a` |
-| `predict` | `predict_n4a_native` | `predictN4aNative` | `predict_n4a_native` | `command('n4a-predict', ...)` |
+| `produce` | `produce_n4a_native` | `produce_n4a_native` | `produce_n4a_native` | `command('n4a-produce', ...)` |
+| `inspect` | `inspect_n4a_bytes` | `inspect_n4a_bytes` | `inspect_n4a_view_json` | `inspect_n4a` |
+| `predict` | `predict_n4a_native` | `predict_n4a_native` | `predict_n4a_native` | `command('n4a-predict', ...)` |
 | `calibrate` | unsupported | unsupported | `calibrate_n4a_native` | unsupported |
-| `retrain` | `retrain_n4a_native` | `retrainN4aNative` | `retrain_n4a_native` | `command('n4a-retrain', ...)` |
+| `retrain` | `retrain_n4a_native` | `retrain_n4a_native` | `retrain_n4a_native` | `command('n4a-retrain', ...)` |
 
 `compile`, `fit`, `import` and `export` are explicitly unsupported in this
 profile: `inspect` is not `import` (it reads and reports and grants no
 executable admission), `calibrate` is not `fit`, and the sealed bytes are
 returned by `produce` and `retrain`. The generator refuses one symbol under two
-canonical actions. Conversely the workflow and conformal profiles declare the canonical
-actions unsupported, because the workflow profile transfers its own JSON envelope and the
-conformal profile transfers a DAG-ML Package V2 inside the neutral Core V1
-container (`transport` = `native-methods-package@1`), and `native-methods-package@1` declares them unsupported because the
-canonical actions belong to this profile. R is an external federation over the same `n4a-*` CLI commands
-(`nirs4all_command("n4a-produce", ...)` and the others) and declares no
-calibration.
+canonical actions. The workflow profile describes a pipeline run and the conformal
+profile describes its calibration. R calls the same `n4a-*` commands through
+`nirs4all_command`.
 
 **Source support is not qualification.** `supported` means the entrypoint exists
 in the host source. Executed evidence is so far bounded to the IO JSON record to
@@ -147,33 +143,12 @@ Rust behavior); browser, whole-Core, general-ingestion and publication claims
 remain unqualified. The container schema, profile version, Methods ABI and wire
 format, recipe language and package release are independent dimensions.
 
-Content is declared **per operation, surface and route** (`content_routes`), never
-as one global assumption. For `native-conformal@1` the routes are:
-
-- `public_return`: what the host function returns. Rust `calibrate_archive`
-  returns the Core wrapper JSON `nirs4all.calibrated.v1` (`calibration`,
-  `calibration_replay`, `archive_sha256`, `model_archive`, `training_outcome`).
-  The Python `CalibratedWorkflow` carries no schema id. JavaScript in Node.js and MATLAB/Octave
-  return this wrapper from `command('conformal-calibrate', ...)`.
-- `cli_response`: the internal CLI JSON behind the Python and MATLAB routes.
-  `conformal-calibrate` returns the full wrapper; `conformal-load` returns only
-  `schema` and `calibration` (no `model_archive` or `archive_sha256`).
-- `archive_transfer`: import and export move a DAG-ML Package V2 (package
-  `schema_version` 2) carried by the neutral Core V1 container
-  (`nirs4all.n4a.container.v1`; route `transport` = `native-methods-package@1`,
-  immutable base carried over). The pre-V1 physical Archive V2 ZIP route is not
-  current. The calibration is the DAG-ML-owned
-  `PortablePredictorPackage.conformal_calibration` field; no wrapper schema id
-  is attached. Rust has no public import or export entrypoint in this profile.
-
-Every schema id and field in the registry is checked against the producing
-source. DAG-ML has no validator under `nirs4all.calibrated.v1`. The conformal
-and workflow profiles transfer their own envelopes or Archive V2 bytes; the
-canonical V1 container is declared only by `native-n4a-canonical@1`. Content schema
-versions, archive container versions, Methods wire formats, recipe-language
-versions and package releases are independent compatibility dimensions. DAG-ML
-owns the numerical calibration, scoring types and context; Methods owns
-numerical kernels; Core owns the wrappers above.
+The `native-conformal@1` profile uses `nirs4all.conformal.v1` for both
+the calibration returned by `calibrate` and the member
+`conformal/calibration.json` of the calibrated model. The same command
+predicts with that file. `calibrate_predictions` works with caller-supplied
+predictions. DAG-ML computes the radii, intervals and scores. Core binds
+the calibration to the fitted model.
 
 Nothing else is supported: no parity-labelled, legacy or extension profile
 exists. The temporary portable runner and compiler that active callers still use
@@ -187,7 +162,7 @@ Every host returns a fresh deep copy of the same payload
 | Host | Profiles | Manifest |
 | --- | --- | --- |
 | Python (`nirs4all_core`, `n4a`) | `execution_profiles()` | `capability_manifest()` |
-| JavaScript/WASM | `capabilityManifest().executionProfiles` | `capabilityManifest()` |
+| JavaScript/WASM | `capability_manifest().execution_profiles` | `capability_manifest()` |
 | Rust | `execution_profiles()` | `capability_manifest()` |
 
 The manifest holds `schema`, `aggregate`, the runtime surfaces and the profiles.
@@ -205,10 +180,10 @@ Payload fields:
   no code exists.
 - `runtime_requirements` is per surface because the routes differ. JavaScript/WASM
   runs in the browser and needs matching Core, DAG-ML, Methods and IO WASM
-  builds, with no native library path and no CLI. For the workflow and conformal
-  profiles Python and MATLAB/Octave shell out to the `nirs4all-core-archive` CLI
-  and need a Methods native library; the canonical profile needs the Python
-  native extension (no CLI) and, on MATLAB/Octave, the CLI with the `n4a-*`
+  builds, with no native library path and no CLI. Python can run the recipe
+  and calibration commands through its native extension or the Core CLI.
+  MATLAB/Octave uses the CLI. Both need a Methods library. The canonical
+  profile uses the Python native extension or the MATLAB/Octave `n4a-*`
   commands. The Rust library API takes the libn4m path directly and needs no CLI.
   The ONNX linear profile needs no Methods library and no CLI; only its `predict`
   needs the caller's ONNX runtime module.

@@ -13,7 +13,7 @@ import numpy as np
 from nirs4all_core import NativeMultimodal, _native, chart, native_workspace, run_multimodal, run_pipeline
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
-from test_workflow_native import fixture
+from test_native_pipeline import fixture
 
 
 def ragged_fixture():
@@ -209,6 +209,7 @@ class NativeMultimodalTest(unittest.TestCase):
         replay = model.predict(fresh)
         scaler = StandardScaler().fit(x)
         for target, entry in enumerate(replay["target_results"]):
+            self.assertEqual(entry["replay"]["row_identity"]["numbered_rows"], [])
             oracle = Ridge(alpha=1.0).fit(
                 scaler.transform(x[mask[:, target]]), y[mask[:, target], target]
             )

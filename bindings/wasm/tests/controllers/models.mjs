@@ -20,7 +20,7 @@ export const line = {
   },
   predict: (state, x) => Array.from({ length: x.rows }, (_, row) => state.map(({ level, centers, slopes }) =>
     slopes.reduce((sum, slope, c) => sum + slope * (x.values[row * x.cols + c] - centers[c]), level))),
-  multiOutput: true, weights: true, params: { alpha: 1 },
+  multi_output: true, weights: true, params: { alpha: 1 },
 };
 
 /** Classes by the distance to their mean, with probabilities. `noise` moves the means with the seed. */
@@ -33,7 +33,7 @@ export const nearMean = {
       return rows.reduce((sum, row) => sum + x.values[row * x.cols + c], 0) / rows.length + noise * draw();
     }));
   },
-  predictProba: (means, x) => Array.from({ length: x.rows }, (_, row) => {
+  predict_proba: (means, x) => Array.from({ length: x.rows }, (_, row) => {
     const found = means.map((center) => Math.exp(-center.reduce((sum, value, c) => sum + (x.values[row * x.cols + c] - value) ** 2, 0)));
     return found.map((value) => value / found.reduce((a, b) => a + b, 0));
   }),
@@ -52,8 +52,39 @@ export const unitRange = {
 /** A stateless step, which a recipe can also place before the folds. */
 export const half = { transform: (_, x) => Array.from({ length: x.rows }, (_, row) => Array.from(x.values.slice(row * x.cols, (row + 1) * x.cols), (value) => value / 2)) };
 
-/** The first `count` columns, whose number `pipelineColumns` knows. */
+/** The first `count` columns, whose number `pipeline_columns` knows. */
 export const firstColumns = {
   transform: ({ count }, x) => Array.from({ length: x.rows }, (_, row) => x.values.slice(row * x.cols, row * x.cols + count)),
   params: { count: 2 }, columns: ({ count }) => ({ form: 'exact', columns: count }),
 };
+
+export const makeLine = () => line;
+export const halve = (x) => half.transform(null, x);
+
+export const halves = {
+  split(x, y, params, { groups }) {
+    const rows = [...groups.keys()];
+    return [0, 1].map((k) => ({ train: rows.filter((i) => groups[i] % 2 !== k), validation: rows.filter((i) => groups[i] % 2 === k) }));
+  },
+};
+export const dry = { metadata_only: true, keep: (_, x, y, { metadata }) => metadata.dry };
+export const aboveMean = {
+  fit: (x, y) => y.values.reduce((sum, value) => sum + value, 0) / x.rows,
+  keep: (mean, x, y) => Array.from(y.values, (value) => value > mean),
+};
+export const offset = {
+  fit(x, y, params, { metadata, groups, axis }) {
+    if (axis[0] !== 'nm' || new Set(groups).size * 2 !== x.rows) throw new Error('wrong axis or groups');
+    return y.values.reduce((sum, value, i) => sum + value - metadata.offset[i], 0) / x.rows + axis[1][0];
+  },
+  predict: (state, x, { metadata }) => metadata.offset.map((value) => Number(value) + state),
+};
+
+export const column = {
+  params: { index: 0 }, fit: (x, y, params) => params.index,
+  predict: (index, x) => Array.from({ length: x.rows }, (_, i) => x.values[i * x.cols + index]),
+};
+
+export function spectra(chart) {
+  return `<svg><text>${chart.panels[0].series[0].y.length} spectra</text></svg>`;
+}

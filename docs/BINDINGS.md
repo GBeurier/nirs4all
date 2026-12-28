@@ -33,36 +33,23 @@ The canonical source repository for core-owned bindings is `nirs4all-core`.
 Python publishes as `nirs4all-core`; its core-owned non-Python targets publish
 as `nirs4all`.
 
-## Native conformal and workflow routes (current)
+## Train and use a recipe
 
-The [execution profiles](EXECUTION_PROFILES.md) describe all six contracts,
-including [ONNX linear regression](EXECUTION_PROFILES.md#onnx-linear-regression-profile).
-This section covers workflow and conformal routes. A binding keeps
-every algorithm upstream: the supported conformal routes call the native DAG-ML
-implementation (directly, through the Core CLI, or in WASM) and never compute
-quantiles, intervals or coverage locally. What each `native-conformal@1` route
-actually carries today:
+Use `run` in Python and Rust, `nirs4all_run` in R and `run` in
+MATLAB/Octave and JavaScript. Put preprocessing, model choices and `tuning`
+in the [recipe](native_pipeline_contract.md). A trial scores each fold and
+takes the mean. Use the same storage file with `resume` to continue a search.
 
-| Operation | Rust | Python | MATLAB/Octave | JS/WASM |
-| --- | --- | --- | --- | --- |
-| fit (return value) | `calibrate_archive` returns the Core wrapper JSON `nirs4all.calibrated.v1` (`calibration`, `calibration_replay`, `archive_sha256`, `model_archive`, `training_outcome`) | `CalibratedWorkflow(archive path, calibration)`, no schema id | the wrapper JSON, from `command('conformal-calibrate', ...)` | as MATLAB/Octave, in Node.js |
-| fit/import (internal CLI response) | n/a | wrapper JSON (`conformal-calibrate` full wrapper; `conformal-load` only `schema` + `calibration`) | same CLI responses | same CLI responses in Node.js |
-| import | not supported | reads the archive file, CLI validates it | `command('conformal-load', ...)` | `command('conformal-load', ...)`, on a page with the bytes of the file |
-| export | not supported | copies the archive file | the file that the command wrote | the file that the command wrote |
+The program runs the recipe with `run` and replays it with
+`predict`. Use `calibrate` with separate labelled rows to
+calibrate the model. The resulting `.n4a` includes `conformal/calibration.json`.
+Use the same command on the calibrated file to get intervals or class sets.
+`robustness` includes `sample_ids`, `point_predictions` and `intervals`
+in the reference and each scenario. For predictions supplied by the caller,
+use `calibrate_predictions` and `robustness_report`.
 
-For `native-conformal@1`, import and export move a DAG-ML Package V2 (package
-`schema_version` 2) inside the neutral Core V1 container
-(`nirs4all.n4a.container.v1`), declared by the route `transport`
-`native-methods-package@1`, with the immutable base carried over; the wrapper
-JSON is unchanged, and the pre-V1 physical Archive V2 ZIP route is not current.
-The calibration lives in the DAG-ML-owned
-`PortablePredictorPackage.conformal_calibration` field. The native Methods
-Package profile (`native-methods-package@1`) carries DAG-ML Package V2/V3
-payloads in the same container, with Python, JavaScript/WASM and Rust entrypoints
-and none for MATLAB/Octave beyond the generic `inspectN4a`; the container, Package schemas and Methods ABI are independent
-versions. R is an external federation through the CLI, not a Core runtime. Tuning, robustness and
-keyword-registry artifacts of the full Python `nirs4all` package are not
-published by this aggregate.
+The [execution profiles](EXECUTION_PROFILES.md) also describe the readers
+for DAG-ML Packages V2 and V3 in a Core container.
 
 ## Python
 
@@ -72,6 +59,8 @@ published by this aggregate.
   full brand-aligned aggregate facade (`import n4a`) over `nirs4all_core`.
   `nirs4all_core.__all__` advertises the complete aggregate contract, including
   execution helpers that delegate to upstream projects.
+- `open_native_package(source).view()` gives the selected package version, its
+  entry point and its archive identity. Keep the handle to reuse the verified package.
 - `read_portable_predictor_package_v2(source)` accepts a path, an `N4aFile` or
   a `NativePackage`, validates the selected native closure of the Core V1
   container in Rust and returns exact DAG-ML Package V2 bytes. It is not a Python ZIP parser, package
@@ -81,7 +70,7 @@ published by this aggregate.
   Core Methods inspection contract, and returns typed descriptor data only.
   Historical V2 packages without an embedded descriptor stay readable; an
   embedded descriptor must exactly match the native inspection.
-- `replay_methods_archive_v2(...)` and `replay_methods_archive_v3(...)` validate
+- `replay_methods_archive_v2(...)` validates
   the archive in Rust. DAG-ML validates requests and envelopes. Core supplies
   a fresh Methods runtime for the native payload. This profile accepts only
   numeric Methods inputs and excludes callbacks, joblib sidecars and
@@ -107,10 +96,7 @@ published by this aggregate.
   `dafb8b6fb98f9d380d30559a3f4b868c91e5b5c4` and Methods
   `48ad1e5a50844f68c2b99e93b02ad6a3b491c07b`. Current releases compile against
   the published registry cohort listed in the root README.
-- `replay_methods_archive_v2_conformal_presentation_v2(...)` exposes the
-  additive, content-bound multi-target presentation. The scalar V1 entry point
-  remains unchanged; neither path recalculates quantiles, endpoints, or joins
-  in Python.
+- Use `predict_intervals` on a calibrated recipe archive.
 - Framework idioms: sklearn-style estimators, `fit`/`predict`/`transform`,
   NumPy arrays, pandas data frames, and clear optional extras.
 - Future external operator adapters should look like normal sklearn-compatible
@@ -118,8 +104,7 @@ published by this aggregate.
 - Do not shadow the full Python `nirs4all` package until the core replacement
   migration is intentional. The `n4a` / `nirs4all_core` facades are additive and
   intentionally do **not** define a top-level `nirs4all` Python module.
-- Keep `release_topology_manifest()` green against the package metadata before
-  changing distribution names, facade imports, or the core execution boundary.
+- Check package names and imports against `compat/upstreams.toml` and the binding manifests.
 
 Owner-neutral storage (`n4a-container@1`): `open_n4a_container` returns an
 immutable `N4aContainer` (validated once; `view`, `manifest_bytes`, `member`,
@@ -148,14 +133,8 @@ never deserializes a stored host payload; a refusal is a `ValueError`.
   limits.
 - Historical portable KS/SNV/Savitzky-Golay/PLS references use a caller-supplied
   `libn4m` path and the retained shared full-Python `nirs4all` oracle.
-- `train_dataset_package_methods_archive_v2(...)` composes one selected dense
-  IO `DatasetPackage` source with DAG-ML training and Methods numerics, then
-  persists the portable Package V2 as Core Archive V2. The conformal variant
-  requires a distinct calibration package with matching target order and
-  delegates interval derivation to DAG-ML. Multi-source fusion, N-D payloads,
-  Python callbacks, and hidden preprocessing remain outside this route.
-- `predict_methods_archive_v2_matrix_conformal_presentation_v2(...)` and the
-  replay/load V2 functions expose validated named multi-target presentations;
+- `predict_methods_archive_v2_matrix_conformal_presentation_v2(...)`
+  exposes validated named multi-target presentations.
   Core supplies archive and predictor identity but does not recalibrate.
 
 Owner-neutral storage (`n4a-container@1`): `parse_n4a_manifest`,
@@ -173,20 +152,19 @@ paths. Every `n4a-*` command accepts `--memory-budget-bytes <decimal u64>`.
 
 - npm package name: `nirs4all`.
 - Expose typed ESM APIs and browser-safe WASM loaders.
-- Future external operator adapters should be ESM functions/classes over
-  browser-safe values and `TypedArray` data, with async initialization where
-  WASM is required.
+- In Node.js a recipe names a module export. See [controllers and ml.js classes](../bindings/wasm/README.md)
+  for models, transformations, row filters and folds. A web page cannot start a host program.
 - The JS portable runner, its coefficient DTOs and execution exports are retired.
   Original source/tests remain non-executable historical references under
   `tests/parity/reference/core-js-runner/`; no compatibility replay is provided.
-- `run`, `loadModel`, `predict` and the functions around them are the functions of Core: its
+- `run`, `load_model`, `predict` and the functions around them are the functions of Core: its
   WebAssembly module on a page, its program in Node.js. `command` calls any other command of Core,
   such as `portable-pipeline-run`, which gives the evidence of each candidate and the decision.
-- `loadPipelineDefinition` retains JSON/YAML text and array / `pipeline` / `steps`
+- `load_pipeline_definition` retains JSON/YAML text and array / `pipeline` / `steps`
   envelopes, augmentation parsing and manifest-resolved `n4m:<method id>` roles.
-  Legacy class aliases are refused. `portableClassNames` extracts supplied names,
+  Legacy class aliases are refused. `portable_class_names` extracts supplied names,
   not supported capabilities.
-- `capabilityManifest()` is the authoritative custom-host signal for the
+- `capability_manifest()` is the authoritative custom-host signal for the
   supported native profiles; retirement changes none of those declarations.
 - `nirs4all-web` consumes this package; UI code does not live here.
 - Current upstream package candidates prefer the target scoped names
@@ -198,10 +176,9 @@ paths. Every `n4a-*` command accepts `--memory-budget-bytes <decimal u64>`.
 
 - Package name: `nirs4all`.
 - Source repository: `GBeurier/nirs4all-r`, not this core repository.
-- The R product records the shared domains and delegates methods-backed
-  execution to `n4m`.
-- Future R controllers/adapters should expose formula/data-frame paths and S3
-  methods where that is the natural R interface.
+- The R package sends the recipe to Core, which runs the operators of Methods.
+- R runs package functions, including formula models, mlr3 learners and parsnip models,
+  and user functions through `nirs4all_controller()`. See the [R guide](https://github.com/GBeurier/nirs4all-r/blob/main/docs/README.md).
 - Keep native handles opaque and expose provenance in returned objects.
 - Current R package candidates include `nirs4allformats`, `nirs4allio`,
   `nirs4alldatasets`, `dagmldata`, `dagml`, and `n4m` / `pls4all` for methods.
@@ -221,7 +198,8 @@ Set `NIRS4ALL_CORE_CLI`, `N4M_LIBRARY_PATH` and
 
 - Namespace: `+nirs4all`.
 - Every function sends its request to the program of Core and shapes the answer. Prefer matrices/tables and explicit options structs.
-- A model of your own is a `nirs4all.controller(...)` with `fit` and `predict` handles.
+- [Octave controllers](../bindings/matlab/README.md) run models, transformations, filters and splitters.
+  A recipe can also name a function of a matrix or a class with a `controller()` method.
 - Keep Octave compatibility in the public subset unless a function is marked
   MATLAB-only.
 - The KS/SNV/Savitzky-Golay/PLS subset of the portable runner is

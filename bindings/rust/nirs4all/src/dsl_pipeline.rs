@@ -273,9 +273,9 @@ impl<'a> Operators<'a> {
         }
     }
 
-    fn admit(&mut self, operator: DslOperatorBinding<'_>) -> dag_ml_core::Result<()> {
+    fn admit(&mut self, operator: DslOperatorBinding<'_>, shared: bool) -> dag_ml_core::Result<()> {
         let path = operator.path.to_string();
-        self.bind(operator).map_err(|error| {
+        self.bind(operator, shared).map_err(|error| {
             if error.unsupported {
                 DagMlError::TrainingRecipeRefused(Box::new(TrainingRecipeRefusal {
                     path,
@@ -290,7 +290,7 @@ impl<'a> Operators<'a> {
     }
 
     /// Replace the DSL parameters by the controller parameters of the step.
-    fn bind(&mut self, operator: DslOperatorBinding<'_>) -> Result<(), RunError> {
+    fn bind(&mut self, operator: DslOperatorBinding<'_>, shared: bool) -> Result<(), RunError> {
         let params = operator.params;
         let hosted = |reference: &str| self.catalog.method(reference).is_ok();
         let method_id = operator
@@ -422,7 +422,7 @@ impl<'a> Operators<'a> {
             let method = self.catalog.method(method_id)?;
             // A search continues its trials whether the recipe writes a default or leaves it out.
             params.retain(|name, value| !method.is_default(name, value));
-            tried = write_searched(operator.searched, method, params)?;
+            tried = write_searched(operator.searched, method, params, shared)?;
         }
         // Every operator but some networks receives a table without the option.
         if (self.catalog.method(method_id)?.param("force_layout")).is_none() {
@@ -456,10 +456,60 @@ impl<'a> Operators<'a> {
         let step = single.steps.remove(0);
         *params = step.bound_params(self.target_names)?;
         let described = match host::describe_step(method_id, role, params) {
-            // The values of a search are not known yet.
-            Err(_) if searched => None,
+            // A search may leave values unknown. The assembled steps still name their
+            // parameters even when a nested setting could not be applied.
+            Err(_) if searched => {
+                let mut base = params.clone();
+                base.retain(|name, _| !name.contains("__"));
+                if base.len() == params.len() {
+                    None
+                } else {
+                    host::describe_step(method_id, role, &base).ok().flatten()
+                }
+            }
             described => described?,
         };
+        if method.kind.as_deref() == Some(host::HOST_METHOD_KIND) {
+            let open = method.capabilities.contains("open_params");
+            let fixed = host::operator_params(params);
+            if !open && !method.params.is_empty() {
+                for name in fixed.keys() {
+                    let outer = name.split_once("__").map(|(outer, _)| outer);
+                    if method
+                        .param(name)
+                        .or_else(|| method.param(outer?))
+                        .is_none()
+                    {
+                        return Err(unknown_parameter(method_id, name, &method.params).into());
+                    }
+                }
+            } else if let Some(step) = described
+                .as_ref()
+                .filter(|step| !step.capabilities.contains("open_params"))
+            {
+                let names = fixed.keys().chain(tried.iter().map(|(name, _)| name));
+                for name in names {
+                    if step.params.iter().any(|param| param.name == *name) {
+                        continue;
+                    }
+                    // A trial can replace one of the steps of a composition.
+                    let outer = name.split_once("__").map(|(outer, _)| outer);
+                    let changes = tried.iter().filter(|(key, _)| Some(key.as_str()) == outer);
+                    let mut choices = changes.flat_map(|(key, choices)| {
+                        choices.iter().flatten().map(move |value| (key, value))
+                    });
+                    if !choices.any(|(key, value)| {
+                        let mut model = params.clone();
+                        model.insert(key.clone(), value.clone());
+                        let other = host::describe_step(method_id, role, &model).ok().flatten();
+                        other
+                            .is_some_and(|step| step.params.iter().any(|param| param.name == *name))
+                    }) {
+                        return Err(unknown_parameter(method_id, name, &step.params).into());
+                    }
+                }
+            }
+        }
         self.columns
             .note(method_id, params, searched, described.as_ref());
         if let Some(step) = described {
@@ -513,6 +563,17 @@ impl<'a> Operators<'a> {
         }
         Ok(named.pop_first())
     }
+}
+
+fn unknown_parameter(method: &str, name: &str, params: &[NativeParam]) -> String {
+    let names = params
+        .iter()
+        .map(|param| param.name.as_str())
+        .collect::<Vec<_>>();
+    format!(
+        "`{method}` has no parameter `{name}`. Its parameters are {}",
+        names.join(", ")
+    )
 }
 
 /// The values that the models of a search give to one parameter. None: the one of the step.
@@ -581,6 +642,7 @@ fn write_searched(
     searched: Vec<(&str, DslSearchedParameter<'_>)>,
     method: &N4mManifestMethod,
     params: &mut BTreeMap<String, Value>,
+    shared: bool,
 ) -> Result<Vec<Tried>, String> {
     let mut tried = Vec::new();
     for (name, values) in searched {
@@ -610,6 +672,10 @@ fn write_searched(
         });
         let listed = own.or_else(|| method.param(outer?));
         let Some(param) = listed.or(open.as_ref()) else {
+            // A pipeline search can name a parameter of another choice of model.
+            if !shared && method.kind.as_deref() == Some(host::HOST_METHOD_KIND) {
+                return Err(unknown_parameter(&method.method_id, name, &method.params));
+            }
             continue;
         };
         let fits = |value: &Value| {
@@ -854,7 +920,7 @@ pub(super) fn run_dsl_pipeline(
 fn split_record(record: &Value) -> Result<(&Value, Map<String, Value>), String> {
     let dataset = record
         .get("dataset")
-        .ok_or("pipeline-run with a DSL recipe: missing field `dataset`")?;
+        .ok_or("run with a DSL recipe: missing field `dataset`")?;
     let fields = record.as_object().into_iter().flatten();
     let fields = fields.filter(|(name, _)| {
         !["dataset", "retrain_of"].contains(&name.as_str())
@@ -947,12 +1013,12 @@ pub fn pipeline_columns(
     library: &Path,
 ) -> Result<Value, RunError> {
     if crate::written_recipe::is_native(&record["pipeline"]) {
-        return Err("pipeline-columns reads a recipe that is a list of steps".into());
+        return Err("pipeline_columns reads a recipe that is a list of steps".into());
     }
     let written = crate::written_recipe::read(&record["pipeline"], record)?;
     if let Some(columns) = record.get("columns") {
         if record.get("dataset").is_some() {
-            return Err("pipeline-columns reads `dataset` or `columns`, not both".into());
+            return Err("pipeline_columns reads `dataset` or `columns`, not both".into());
         }
         let sources = dsl_columns::sources_of(columns)?;
         return columns_of_widths(sources, written.record, source_id, library);
@@ -984,7 +1050,7 @@ fn columns_of_widths(
     let mut manifest = methods_manifest(library)?;
     let hosted = read_operators(&mut recipe, &manifest)?;
     let recipe: DslTrainingRecipe = Deserialize::deserialize(&recipe)
-        .map_err(|e: serde_json::Error| format!("pipeline-columns with a DSL recipe: {e}"))?;
+        .map_err(|e: serde_json::Error| format!("pipeline_columns with a DSL recipe: {e}"))?;
     let places = recipe.step_places().map_err(refused)?;
     let mut recipe = recipe.without_charts();
     crate::generation::seed_draws(&mut recipe)?;
@@ -1052,7 +1118,7 @@ fn graph_for_sources(
             if let Some(Value::Object(inputs)) = operator.params.get_mut(FIT_INPUTS) {
                 inputs.retain(|input, _| !["y", "labels"].contains(&input.as_str()));
             }
-            operators.admit(operator)
+            operators.admit(operator, recipe.tuning.is_some())
         },
     )
     .map_err(refused)?;
@@ -1148,9 +1214,10 @@ fn fit_dsl_fields(
     purpose: Purpose<'_>,
 ) -> Result<DslFit, RunError> {
     let mut warnings = Vec::new();
-    let own_rows = super::training_dataset::parent(dataset);
+    let parent = RowIdentity::parent_of(dataset);
+    let own_rows = parent.as_ref().map(super::training_dataset::parent);
     let (mut joined, mut not_given) =
-        super::dsl_more_rows::join(dataset, &mut recipe, &mut warnings)?;
+        super::dsl_more_rows::join(dataset, parent, &mut recipe, &mut warnings)?;
     let unlabelled = &joined.as_ref().unwrap_or(dataset)["dataset"];
     if let Some((groups, warning)) = nirs4all_io_core::dataset_rows::complete_groups(unlabelled) {
         warnings.extend(warning);
@@ -1169,8 +1236,14 @@ fn fit_dsl_fields(
     let mut manifest = methods_manifest(library)?;
     let hosted = read_operators(&mut recipe["pipeline"], &manifest)?;
     manifest.methods.extend(hosted.into_values());
-    let mut input: Input = Deserialize::deserialize(&recipe)
-        .map_err(|e: serde_json::Error| format!("pipeline-run with a DSL recipe: {e}"))?;
+    let mut input: Input = Deserialize::deserialize(&recipe).map_err(|e: serde_json::Error| {
+        let message = format!("run with a DSL recipe: {e}");
+        if e.to_string().starts_with("unknown field") {
+            RunError::unsupported(message)
+        } else {
+            RunError::from(message)
+        }
+    })?;
     let step_places = input.pipeline.step_places()?;
     let charts = match input.charts {
         true => input.pipeline.charts()?,
@@ -1515,7 +1588,7 @@ fn fit_dsl_fields(
             &input.pipeline,
             &catalog.controllers,
             &data,
-            &mut |operator| operators.admit(operator),
+            &mut |operator| operators.admit(operator, input.pipeline.tuning.is_some()),
         )
         .map_err(RunError::from)
     };
@@ -1629,7 +1702,7 @@ fn fit_dsl_fields(
     notices.extend(super::dsl_sources::positions_without_unit(
         &request.graph,
         |id| catalog.method(id).ok(),
-        &features.dataset["dataset"]["sources"],
+        &features,
     ));
     // `aggregate` asks for the scores by unit beside a training that counts every row.
     if units.is_none() {

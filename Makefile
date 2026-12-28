@@ -28,7 +28,7 @@ test-cross-language-e2e: test-e2e-entrypoints
 			--artifacts-dir "$(E2E_ARTIFACTS_DIR)" run "$$scenario" --execute; \
 	done
 
-# Installed clients and U07 fixture as documented in tests/parity/workflows.
+# Installed clients as documented in tests/parity/workflows.
 test-workflow-parity:
 	$(PYTHON) tests/parity/workflows/qualify.py $(if $(WORKFLOW_EVIDENCE),--output "$(WORKFLOW_EVIDENCE)")
 	$(PYTHON) -m pytest -q -rs -p no:cacheprovider bindings/python/tests/test_native_workspace.py

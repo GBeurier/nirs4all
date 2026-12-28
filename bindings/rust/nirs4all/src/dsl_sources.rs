@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use dag_ml_core::{sources_read, GraphSpec, NumericMatrix, DSL_SOURCES_METADATA_KEY};
+use dag_ml_core::{sources_read, GraphSpec, NumericMatrix};
 use nirs4all_io_core::bands::{self, take_training_bands, unchecked_bands};
 use nirs4all_io_core::dataset_rows::UNNAMED_SOURCE;
 use nirs4all_io_core::public_dataset as io;
@@ -285,9 +285,10 @@ pub(crate) fn axis(source: &Value) -> Option<Arc<(String, Vec<f64>)>> {
 pub(super) fn positions_without_unit<'a>(
     graph: &GraphSpec,
     method: impl Fn(&str) -> Option<&'a N4mManifestMethod>,
-    sources: &Value,
+    features: &Features<'_>,
 ) -> BTreeSet<String> {
     let mut notices = BTreeSet::new();
+    let sources = &features.dataset["dataset"]["sources"];
     for node in &graph.nodes {
         let id = node.params.get(dag_ml_core::ESTIMATOR_METHOD_PARAM);
         let Some(id) = id.and_then(Value::as_str) else {
@@ -297,16 +298,9 @@ pub(super) fn positions_without_unit<'a>(
         if !method(id).is_some_and(|method| crate::methods::reads_positions(method, unit)) {
             continue;
         }
-        // A view has the name of its source before `/`.
-        let read = node.metadata.get(DSL_SOURCES_METADATA_KEY);
-        let read = read.and_then(Value::as_array);
         for source in sources.as_array().into_iter().flatten() {
-            let name = source["name"].as_str().unwrap_or_default();
-            let of_source = |view: &Value| {
-                let view = view.as_str().unwrap_or_default();
-                view == name || view.starts_with(&format!("{name}/"))
-            };
-            if read.is_some_and(|views| !views.iter().any(of_source)) || axis(source).is_some() {
+            let name = &features.source_id;
+            if source["name"] != *name || axis(source).is_some() {
                 continue;
             }
             let names = source["feature_names"].as_array().into_iter().flatten();

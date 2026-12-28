@@ -17,7 +17,7 @@ const SHOWN: [&str; 9] = [
 ];
 
 /// The rows of a report. A row without intervals has no column of them.
-pub(super) fn rows(report: &Value) -> Result<Vec<Value>, String> {
+pub fn rows(report: &Value) -> Result<Vec<Value>, String> {
     let cases = report["scenarios"].as_array();
     let cases = cases.filter(|_| report["reference"]["metrics"].is_array());
     let cases =

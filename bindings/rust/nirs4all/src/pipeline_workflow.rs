@@ -49,14 +49,15 @@ use crate::conformal_rows::RowIdentity;
 pub use dsl_transfer::transfer_choice;
 pub(crate) use fitted_pipeline::FittedPipeline;
 use nirs4all_io_core::public_dataset::{unnamed_rows, NUMBERED};
-pub use pipeline_explain::explain_pipeline;
+pub use pipeline_explain::explain;
+pub(crate) use pipeline_explain::explanation_summary;
 pub use pipeline_result::*;
-pub use pipeline_steps::{transform_pipeline, transform_pipeline_matrix, STEP_ROWS_SCHEMA};
+pub use pipeline_steps::{transform, transform_pipeline_matrix, STEP_ROWS_SCHEMA};
 #[cfg(not(target_arch = "wasm32"))]
 pub use stack_recipe::export_stack_affine;
 pub use stack_recipe::{run_stack, StackKind, StackRecipe};
 pub use training_dataset::trained_on;
-pub(crate) use training_dataset::{parent_of, parent_of_plan, unnamed_of_plan};
+pub(crate) use training_dataset::{parent_of_plan, unnamed_of_plan};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -77,12 +78,12 @@ use crate::run_options::{with_options, RUN_OPTIONS};
 use crate::runs::RunError;
 use crate::written_recipe::{is_native, RECIPE_OPTIONS};
 
-use crate::io_training::{DatasetPackage, DatasetPackageMethodsProvider};
 use crate::n4a_owner_portable::io_package_provider::{bind_reference_source, listed_folds};
 use crate::n4a_owner_portable::{
     canonical_export_training_request, check_training_retention, provider_linear_facts,
     UnscoredRetrain, CLASS_LABELS_METADATA, PREDICTION_NAMES_METADATA, TRANSFER_OF_METADATA,
 };
+use crate::{DatasetPackage, DatasetPackageMethodsProvider};
 
 /// Execute a ranked selection pipeline from its JSON recipe, using the
 /// registered host controller for the owner fits. DAG validates and schedules
@@ -384,7 +385,7 @@ pub fn train_native_pipeline_for_export(
 }
 
 /// Fit one fixed model on every training row, without folds, score or selection.
-/// `prediction_names` names its outputs, as in [`run_pipeline`]: the response
+/// `prediction_names` names its outputs, as in [`run`]: the response
 /// columns (time and event of a survival model) are not what it predicts.
 /// The folds of the record serve out-of-fold predictions, which this omits.
 /// A `retrain` takes any number of rows, repetitions and a classifier. It learns from the
@@ -553,7 +554,7 @@ fn execute_ranked_training(
     let bundle = dag_ml_core::BundleId::new(format!("bundle:{run_id}"));
     let ids = (outcome.as_str(), run, bundle.map_err(|e| e.to_string())?);
     let mut artifacts = dag_ml_core::InMemoryArtifactStore::new();
-    crate::io_training::execute_ranked_training(
+    crate::package_training::execute_ranked_training(
         provider,
         request,
         ids,
@@ -589,7 +590,7 @@ fn predictor_package(
 /// `n_jobs` is the number of workers of the cross-validation, and `checkpoint` the file that
 /// keeps its finished folds: a run that stopped goes on from there. `workspace` is the folder
 /// of a workspace, which keeps each run, also a failed one. None changes a score.
-pub fn run_pipeline(
+pub fn run(
     record: &Value,
     source_id: &str,
     library: &Path,
@@ -698,35 +699,67 @@ pub(crate) fn run_pipeline_with_contract(
     serde_json::to_value(run).map_err(|e| e.to_string())
 }
 
-/// Fit the recipe of `model` again on `dataset`, with the `operands` and the `random_state` of a
-/// run.
-pub(crate) fn retrain_pipeline(
-    model: &Value,
-    dataset: &Value,
-    operands: Option<&Value>,
-    random_state: Option<&Value>,
-    library: &Path,
-    run_id: &str,
-) -> Result<Value, String> {
-    validate_pipeline(model)?;
+/// Train the saved recipe again with the folds, operands and seed of this request.
+pub fn retrain(mut request: Value, library: &Path, run_id: &str) -> Result<Value, String> {
+    use crate::n4a_owner_native::RetrainMode;
+    let fields = request
+        .as_object_mut()
+        .ok_or("retraining needs a model and a dataset")?;
+    let model = fields.remove("model").ok_or("retraining needs a model")?;
+    let mode = fields.remove("mode").unwrap_or_else(|| "full".into());
+    let replacement = fields
+        .remove("new_model")
+        .filter(|value| !value.is_null())
+        .map(|value| value.to_string());
+    let mode = RetrainMode::parse(
+        mode.as_str().unwrap_or_default(),
+        replacement.as_deref(),
+        crate::n4a::N4aMemoryBudget::host_allocator(),
+    )
+    .map_err(|error| error.to_string())?;
+    if !matches!(mode, RetrainMode::Full) {
+        return Err("retrain fits every step again; a transfer needs a .n4a file".into());
+    }
     let config = &model["config"];
-    let key = match config.get("stack") {
-        Some(_) => "stack",
-        None => "pipeline",
-    };
-    let mut retrain = serde_json::json!({"dataset": dataset, (key): config[key]});
-    for (name, value) in [("operands", operands), ("random_state", random_state)] {
-        if let Some(value) = value {
-            retrain[name] = value.clone();
+    let multimodal = model["schema"] == "nirs4all.native-multimodal.v1";
+    for name in fields.keys() {
+        match name.as_str() {
+            "dataset" => (),
+            "operands" | "random_state" | "folds" | "repetition" | "aggregate" | "row_numbers"
+                if !multimodal =>
+            {
+                ()
+            }
+            _ => return Err(format!("retrain does not take `{name}`").into()),
         }
     }
-    let lists_steps = key == "pipeline" && !is_native(&config[key]);
-    if lists_steps || crate::read_run::inner_output(model).is_some() {
-        retrain["retrain_of"] = model.clone();
+    if multimodal {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            crate::multimodal_workflow::validate_multimodal(&model)?;
+            request["pipeline"] = config["pipeline"].clone();
+            request["source_policies"] = config["source_policies"].clone();
+            return crate::multimodal_workflow::run_multimodal(&request, library, run_id);
+        }
+        #[cfg(target_arch = "wasm32")]
+        return Err("a page does not run native-multimodal-retrain".into());
     }
-    let source = config["source_id"].as_str();
-    let source = source.ok_or("Invalid native source ID")?;
-    run_pipeline(&retrain, source, library, run_id).map_err(String::from)
+    validate_pipeline(&model)?;
+    let key = if config.get("stack").is_some() {
+        "stack"
+    } else {
+        "pipeline"
+    };
+    request[key] = config[key].clone();
+    let source = config["source_id"]
+        .as_str()
+        .ok_or("Invalid native source ID")?
+        .to_owned();
+    let lists_steps = key == "pipeline" && !is_native(&config[key]);
+    if lists_steps || crate::read_run::inner_output(&model).is_some() {
+        request["retrain_of"] = model;
+    }
+    crate::pipeline_workflow::run(&request, &source, library, run_id).map_err(String::from)
 }
 
 /// Execute an IO dataset and a catalog recipe, preserving the typed
@@ -890,13 +923,85 @@ pub(crate) fn listed_classes(classes: &[Vec<String>]) -> Value {
     }
 }
 
+/// The values that a host presents alongside the full replay. Each multimodal target was
+/// predicted on the same rows, in the order of the input.
+pub(crate) fn prediction_columns(answer: &mut Value) {
+    let targets = answer["target_results"].as_array();
+    let parts: Vec<_> = match targets {
+        Some(results) => results.iter().map(|one| &one["replay"]).collect(),
+        None => vec![&*answer],
+    };
+    let first = parts[0];
+    let block = |i: usize| {
+        let output = &parts[i]["outputs"][0];
+        output
+            .get("prediction")
+            .unwrap_or(&output["predictions"][0])
+    };
+    let ids = &block(0)["sample_ids"];
+    let mut fields = serde_json::Map::new();
+    fields.insert("sample_ids".into(), ids.clone());
+    if let Some(results) = targets {
+        fields.insert(
+            "target_names".into(),
+            results
+                .iter()
+                .map(|one| one["target_name"].clone())
+                .collect(),
+        );
+        for key in ["row_identity", "unnamed_matrix"] {
+            fields.insert(key.into(), first[key].clone());
+        }
+    } else {
+        fields.insert("target_names".into(), block(0)["target_names"].clone());
+    }
+    let one = parts.len() == 1;
+    let column = |i: usize, row: usize, labels: bool| {
+        if labels && parts[i].get("labels").is_some() {
+            return parts[i]["labels"][row].clone();
+        }
+        let values = &block(i)["values"][row];
+        match values.as_array().map(Vec::as_slice) {
+            Some([value]) => value.clone(),
+            _ => values.clone(),
+        }
+    };
+    for (name, labels) in [("raw_values", false), ("y_pred", true)] {
+        let rows = 0..ids.as_array().map_or(0, Vec::len);
+        let values = rows.map(|row| {
+            if one {
+                column(0, row, labels)
+            } else {
+                (0..parts.len()).map(|i| column(i, row, labels)).collect()
+            }
+        });
+        fields.insert(name.into(), values.collect());
+    }
+    for (name, path) in [
+        ("class_names", "/class_labels"),
+        ("y_proba", "/classification_probabilities/0/values"),
+    ] {
+        if one {
+            if let Some(value) = first.pointer(path) {
+                fields.insert(name.into(), value.clone());
+            }
+        } else if parts.iter().any(|part| part.pointer(path).is_some()) {
+            let values = parts
+                .iter()
+                .map(|part| part.pointer(path).cloned().unwrap_or_default());
+            fields.insert(name.into(), values.collect());
+        }
+    }
+    answer.as_object_mut().unwrap().extend(fields);
+}
+
 /// Cold, target-free replay is executed entirely by native DAG controllers. A
 /// recipe with a branch by metadata needs its column in `metadata`; the other
 /// columns are not read. A `dataset` holds the rows with their sources and metadata;
 /// a model of several sources needs it.
-pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
+pub fn predict(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
     runtime_for_series(record, library)?;
-    let rows = read_rows(record, "pipeline-predict", &[], None)?;
+    let rows = read_rows(record, "predict", &[], None)?;
     answer_rows(record, rows, library, run_id)
 }
 
@@ -911,17 +1016,19 @@ fn answer_rows(
     let mut answer =
         FittedPipeline::open(&record["model"], library, run_id)?.answer(rows, run_id)?;
     identity.write_to(&mut answer);
+    prediction_columns(&mut answer);
+    answer["model_name"] = crate::read_run::model_name(&record["model"]).into();
     Ok(answer)
 }
 
-/// [`predict_pipeline`] for a host that has the rows as a matrix, whatever `x` holds.
+/// [`predict`] for a host that has the rows as a matrix, whatever `x` holds.
 pub fn predict_pipeline_matrix(
     record: &Value,
     x: dag_ml_core::NumericMatrix,
     library: &Path,
     run_id: &str,
 ) -> Result<Value, String> {
-    let rows = read_rows(record, "pipeline-predict", &[], Some(x))?;
+    let rows = read_rows(record, "predict", &[], Some(x))?;
     answer_rows(record, rows, library, run_id)
 }
 
@@ -1090,7 +1197,7 @@ mod operand_tests {
         let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
         data["dataset"]["sources"][0]["feature_names"] =
             json!(["f0", "f1", "f2", "f3", "f4", "f5", "f6"]);
-        Ok(run_pipeline(
+        Ok(crate::pipeline_workflow::run(
             &json!({"dataset":data,"operands":operands,"pipeline":{"steps":steps,"candidates":[{}]}}),
             "spectra",
             Path::new(&library),
@@ -1206,7 +1313,8 @@ mod operand_tests {
             .remove(0);
         let request = json!({"model": named, "dataset": reference});
         let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
-        let failure = predict_pipeline(&request, Path::new(&library), "predict").unwrap_err();
+        let failure = crate::pipeline_workflow::predict(&request, Path::new(&library), "predict")
+            .unwrap_err();
         assert!(failure.contains("it has \"standards\""), "{failure}");
 
         for (fit_inputs, message) in [
@@ -1320,7 +1428,7 @@ mod operand_tests {
             let x = crate::test_fixture::dense_training_record();
             let x = &x["dataset"]["sources"][0]["array"]["values"];
             let query = json!({"model":model,"sample_ids":["q1","q0"],"x":[x[9],x[0]]});
-            predict_pipeline(&query, Path::new(&library), "names").unwrap()
+            crate::pipeline_workflow::predict(&query, Path::new(&library), "names").unwrap()
         };
         let (answer, plain) = (predict(&named), predict(&numbers));
         let block = |answer: &Value| answer["outputs"][0]["predictions"][0]["values"].clone();
@@ -1339,18 +1447,10 @@ mod operand_tests {
         let query = json!({"model":named,"sample_ids":["q1","q0"],"x":[x[9],x[0]]});
         let rows = read_rows(&query, "test", &[], None).unwrap();
         let mut model = FittedPipeline::open(&named, Path::new(&library), "names").unwrap();
-        let replay = json!(model.replay(rows, "names").unwrap());
-        assert_eq!(replay["outputs"], answer["outputs"]);
-        let relations = json!({"records":[{"observation_id":"o0","sample_id":"q0"}]});
-        let truth = json!({"sample_ids":["q1","q0"],"target_names":["target"],
-            "values":[[0.0],[1.0]],"validity_masks":[[true],[true]]});
-        let refusal = crate::conformal_json::calibrate_workflow_replay_json(
-            &json!(crate::run_states::outcome(&named).unwrap()).to_string(),
-            &replay.to_string(),
-            &relations.to_string(),
-            &truth.to_string(),
-            "[0.9]",
-            "error",
+        let replay = model.replay(rows, "names").unwrap();
+        assert_eq!(json!(replay.outputs), answer["outputs"]);
+        let refusal = crate::n4a_owner_portable::io_package_provider::refuse_text_classes(
+            &replay.outputs[0].binding,
         );
         assert_eq!(
             refusal.unwrap_err(),
@@ -1392,7 +1492,9 @@ mod operand_tests {
         // A column that one candidate alone reads is in use.
         let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
         let warnings = |record: Value, run_id: &str| {
-            let run = run_pipeline(&record, "spectra", Path::new(&library), run_id).unwrap();
+            let run =
+                crate::pipeline_workflow::run(&record, "spectra", Path::new(&library), run_id)
+                    .unwrap();
             serde_json::to_value(run).unwrap()["training_outcome"]["warnings"].clone()
         };
         assert_eq!(
@@ -1500,7 +1602,7 @@ mod operand_tests {
             let steps = json!([
                 {"method_id":"preprocessing.scaling.standard_scale","role":"transformer"},
                 {"method_id":"models.regularized.ridge","role":"regressor","params":{"alpha":1}}]);
-            run_pipeline(
+            crate::pipeline_workflow::run(
                 &json!({"dataset":crate::test_fixture::dense_training_record(),
                     "pipeline":{"steps":steps,"candidates":[{"alpha":0.25},{"alpha":alpha}]}}),
                 "spectra",
@@ -1531,7 +1633,7 @@ mod operand_tests {
         }
         let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
         let base = |alpha: Value| json!({"method_id":"models.regularized.ridge","role":"regressor","params":{"alpha":alpha}});
-        let record = run_pipeline(
+        let record = crate::pipeline_workflow::run(
             &json!({"dataset":crate::test_fixture::dense_training_record(),
                 "stack":{"method_id":"aom_pop.linear_ridge_stack","bases":[base(json!(1)),base(json!(4))],
                     "inner_folds":2,"ridge_lambda":1}}),

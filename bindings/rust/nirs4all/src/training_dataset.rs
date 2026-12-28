@@ -7,8 +7,6 @@ use dag_ml_core::ExecutionPlan;
 use nirs4all_io_core::public_dataset as io;
 use serde_json::Value;
 
-use crate::conformal_rows::RowIdentity;
-
 const IDENTITY: &str = "dataset_content";
 /// The dataset of the rows that nobody named, see [`io::row_parent`].
 const PARENT: &str = "dataset_rows";
@@ -21,10 +19,9 @@ pub(super) fn identity(dataset: &Value, known: Option<&Value>) -> Option<(String
     identity.map(|identity| (IDENTITY.into(), identity))
 }
 
-/// The entry of a run that tells the numbers of its rows from those of another dataset. `dataset`
-/// is the one that the user gave.
-pub(super) fn parent(dataset: &Value) -> Option<(String, Value)> {
-    RowIdentity::dataset_of(dataset).map(|identity| (PARENT.into(), identity))
+/// The entry of a run that tells the numbers of its rows from those of another dataset.
+pub(super) fn parent(rows: &Value) -> (String, Value) {
+    (PARENT.into(), rows["dataset"].clone())
 }
 
 /// Whether the run in `model` trained on `dataset`: the same samples, with their names,
@@ -48,9 +45,4 @@ pub(crate) fn parent_of_plan(plan: &ExecutionPlan) -> Option<&Value> {
 pub(crate) fn unnamed_of_plan(plan: &ExecutionPlan) -> Option<BTreeSet<String>> {
     let names = plan.campaign.metadata.get(io::NUMBERED)?;
     serde_json::from_value(names.clone()).ok()
-}
-
-/// The same for the record of a run.
-pub(crate) fn parent_of(model: &Value) -> Option<&Value> {
-    model["training_outcome"]["effective_plan"]["campaign"]["metadata"].get(PARENT)
 }

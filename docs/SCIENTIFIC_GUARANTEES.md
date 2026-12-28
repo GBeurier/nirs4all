@@ -130,7 +130,7 @@ depends on how you wrote the candidates:
 
 - separate models, or alternatives listed in `_or_`: the first one you declared;
 - a tuning study: the earliest trial;
-- a parameter grid of one model, or the candidates of `run_pipeline`: the order of an
+- a parameter grid of one model, or the candidates of `run`: the order of an
   internal identifier, which is not the order of your list.
 
 If two settings can give exactly the same score, for example class counts on a small
@@ -152,7 +152,7 @@ rows only, and the holdout rows stay out.
 
 After a splitter that makes one single split, such as Kennard-Stone, the refit of a DSL
 recipe uses all training rows. `refit_scope: holdout_train` keeps the reserved rows out of
-the refit. A list of `steps`, the older form of `run_pipeline`, always keeps them out.
+the refit. A list of `steps`, the older form of `run`, always keeps them out.
 <!-- probe, 40 rows, test_size 0.25: nirs4all.run with ShuffleSplit(1) or Kennard-Stone fits 30 then 40 rows; nirs4all_core.run_pipeline with splitters.kennard_stone fits 30 then 30 -->
 <!-- SRC/runtime/tests/nested_stacking.rs holdout_refit_readers_keep_holdout_rows_out_of_every_refit_fit; nirs4all/docs/source/user_guide/data/loading_data.md "Declare a Validation Holdout" -->
 
@@ -177,7 +177,7 @@ member before it is used. A changed, truncated or incomplete file is refused.
   <!-- docs/PARITY.md, native .n4a actions and native snapshot exchange with FIT disabled -->
 - **Rows keep their identity.** Reordering the new samples reorders the predictions
   and nothing else, for models that treat each row alone.
-  <!-- bindings/python/tests/test_methods_fit_scopes.py test_replay_permutation_only_moves_predictions_and_keeps_native_source_pointer -->
+  <!-- bindings/python/tests/test_reopened_results.py test_a_reopened_stack_predicts_without_a_fit -->
 - **Retraining is a new run.** It fits the recipe on the data you give. The old
   archive does not change.
 - **A transfer has no score.** `mode: transfer` keeps the fitted preprocessing and fits

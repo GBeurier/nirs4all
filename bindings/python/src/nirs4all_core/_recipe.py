@@ -32,7 +32,9 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
         value = {key: [[item] if _writer(item) else item for item in _of_one_kind(items)] if key in ("_or_", "_chain_") and isinstance(items, list) else items for key, items in value.items()}
         written = {}
         for key, item in value.items():
-            if key in ("branch", "steps") and isinstance(item, Mapping):  # The steps of each name.
+            if key == "renderer" and callable(item):
+                written[key] = reference(item, role="chart_renderer")
+            elif key in ("branch", "steps") and isinstance(item, Mapping):  # The steps of each name.
                 written[key] = {name: _named(steps, reference, _steps) if name == "steps" else write_recipe(steps, reference, _steps=_steps) for name, steps in item.items()}
             else:
                 item = _search(item) if key in ("finetune_params", "tuning") else item
@@ -42,9 +44,7 @@ def write_recipe(value: Any, reference: Callable[..., Any], *, _steps: bool = Tr
         steps = _expanded(value) if _steps else value
         if _steps:
             _warn_of_two_models(steps)
-        items = [write_recipe(step, reference, _steps=_steps, _transforms=_transforms) for step in steps]
-        # Written folds have no class, so no role.
-        return [{"split": item} if isinstance(item, dict) and item.keys() == {"folds"} else item for item in items]
+        return [write_recipe(step, reference, _steps=_steps, _transforms=_transforms) for step in steps]
     if isinstance(value, str) and value.startswith("n4m.") and value.count(".") > 1:  # Core knows the short names, such as `n4m.PLS`.
         return n4m_reference(_imported(value))
     if hasattr(value, "tolist"):

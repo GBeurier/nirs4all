@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use n4m::roles::{method_info, run_procedure, Estimator, FitInputs, ParamType, ParamValue, Params};
 use n4m::{Context, Matrix};
-use nirs4all::pipeline_workflow::{predict_pipeline, run_pipeline};
+use nirs4all::pipeline_workflow::{predict, run};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Map, Value};
 use support::{command, read, typed, Result};
@@ -393,7 +393,7 @@ impl Case<'_> {
         if survival {
             request["prediction_names"] = json!(["risk"]);
         }
-        let model = match run_pipeline(&request, "spectra", library, RUN) {
+        let model = match run(&request, "spectra", library, RUN) {
             Ok(_) if refused => return Err("the pipeline accepted what Methods refuses".into()),
             Err(error) if refused && mentions(&error, declared) => return Ok(false),
             result => result?,
@@ -409,7 +409,7 @@ impl Case<'_> {
         let file = |name: &str| folder.path().join(name);
         if !survival {
             let flags = json!({"destination": file("model.json")});
-            command("pipeline-export", &model, &flags)?;
+            command("export", &model, &flags)?;
         }
         std::fs::write(file("recipe.json"), recipe.to_string())?;
         let mut flags = json!({"archive": file("model.n4a"), "recipe": file("recipe.json"),
@@ -498,10 +498,10 @@ fn replay(folder: &Path, library: &Path) -> Result<()> {
     let check = |block: &Value| compare(&by_id(block)?, &test, &saved["limit"]);
     let package = folder.join("model.json");
     if package.is_file() {
-        let model = command("pipeline-load", &read(&package)?, &json!({}))?;
+        let model = command("load_model", &read(&package)?, &json!({}))?;
         let x = &query["dataset"]["sources"][0]["array"]["values"];
         let request = json!({"model": model, "sample_ids": query["origin_ids"], "x": x});
-        let reply = predict_pipeline(&request, library, RUN)?;
+        let reply = predict(&request, library, RUN)?;
         check(&reply["outputs"][0]["predictions"][0])?;
     }
     let flags = json!({"archive": folder.join("model.n4a"), "source-id": "spectra",

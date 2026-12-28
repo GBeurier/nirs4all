@@ -50,7 +50,7 @@ conformance/run_all.sh <out>
   checkout next to the SDK. If the folder is absent, `run.sh` prints `SKIP` and
   exits with 0. A CI job must therefore check that the folder is there.
 - In Node, `run` starts the native Core program. `NIRS4ALL_JS_ROUTE=browser` with the `run.sh` of Node
-  gives the same scenarios to `run` with `useWasm()`, the engine compiled to WebAssembly that a web page uses.
+  gives the same scenarios to `run` with `use_wasm()`, the engine compiled to WebAssembly that a web page uses.
   Use another `<out>` folder. The host is then named `browser`.
 - The scripts build the verifier with Cargo. `N4T_VERIFY` names one that is already
   built.
@@ -128,8 +128,8 @@ when hosts word it differently.
 | `native` | Native pipeline: folds from the dataset or a splitter, candidates, refit, replay |
 | `native-stack` | The same with stacked models |
 | `native-multimodal` | Several sources, one outcome per target |
-| `native-tune` | Native hyperparameter search |
-| `native-conformal` | Native workflow, calibration, intervals and their metrics |
+| `native-conformal` | Recipe fit and export, calibration, intervals and their metrics |
+| `native-robustness` | Train on `data`, measure the changes of `query_record` and optionally recalibrate on `calibration`. NumPy and scikit-learn supply the expected fields in `tools/derive_robustness.py` |
 | `conformal-rows` | Calibration and its application to the predictions of any model. `data` holds the rows of both, and `recipe` the options |
 | `portable` | Portable pipeline document on a dense dataset or a dataset record |
 | `fold-cv` | Cross-validation on a fold list given by the user, refit, replay |
@@ -198,6 +198,7 @@ For each `<out>/<id>/plan.json` the launcher writes `<out>/<id>/<host>.observati
 - The plan holds absolute paths. An input that the scenario does not use is `null`.
 - `native-conformal` puts `calibration`, `prediction`, `metrics` and
   `reversed_truth_refusal` in `fit`.
+- `native-robustness` puts the complete report in `fit`. Each key of its anchor is a JSON pointer into that report.
 - `archive` puts one answer per operation in `fit`: see
   [Files of earlier releases](#files-of-earlier-releases).
 - `fold-cv` has no owner document on every host. `fit` is `{"folds": [{"fold_id",

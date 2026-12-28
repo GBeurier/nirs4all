@@ -34,11 +34,15 @@ pub struct RowIdentity {
 }
 
 impl RowIdentity {
+    /// The parent and positions of rows that have no name.
+    pub(crate) fn parent_of(record: &Value) -> Option<Value> {
+        let numbers = !io::unnamed_rows(record).is_empty();
+        numbers.then(|| io::row_parent(record).ok()).flatten()
+    }
+
     /// The dataset that the rows of a record come from, for the numbers of those without a name.
     pub(crate) fn dataset_of(record: &Value) -> Option<Value> {
-        let numbers = !io::unnamed_rows(record).is_empty();
-        let parent = numbers.then(|| io::row_parent(record).ok()).flatten();
-        parent.map(|mut parent| parent["dataset"].take())
+        Self::parent_of(record).map(|mut parent| parent["dataset"].take())
     }
 
     /// The `count` new rows of a request: its `dataset`, or a matrix, which has no identity.
@@ -325,7 +329,8 @@ impl ConformalOptions {
         let number = |row: usize, value: &Value| {
             if classes.is_empty() {
                 let refusal = || format!("truth of row {row} is not a number: {value}");
-                return value.as_f64().ok_or_else(refusal);
+                return nirs4all_io_core::training_record::measured_value(value)
+                    .ok_or_else(refusal);
             }
             let name = label(value)?;
             let found = classes.iter().position(|class| *class == name);
@@ -351,8 +356,11 @@ pub fn calibrate_predictions(
     rows: &ConformalRows,
     options: &ConformalOptions,
 ) -> Result<PredictionCalibration, String> {
-    let ids = options.identities(rows)?;
     let mut options = options.clone();
+    if options.group_by.is_empty() {
+        options.group_by.extend(rows.groups.keys().cloned());
+    }
+    let ids = options.identities(rows)?;
     options.coverages.sort_by(f64::total_cmp);
     options.coverages.dedup();
     let clean = |names: BTreeSet<String>| names.iter().map(|name| name.trim().into()).collect();
@@ -700,10 +708,36 @@ impl ConformalRequest {
 }
 
 pub fn conformal_request(request: &str) -> Result<Value, String> {
-    let mut request: ConformalRequest = serde_json::from_str(request).map_err(text)?;
-    match (request.options.take(), request.calibration.take()) {
-        (Some(options), None) => Ok(json!(calibrate_predictions(&request.rows, &options)?)),
-        (None, Some(stored)) => request.apply(PredictionCalibration::from_value(stored)?),
-        _ => Err("give either options or a calibration".into()),
+    serde_json::from_str::<ConformalRequest>(request)
+        .map_err(text)?
+        .answer()
+}
+
+/// Apply a stored calibration to the supplied predictions.
+pub fn apply_calibration(
+    calibration: &PredictionCalibration,
+    rows: &ConformalRows,
+) -> Result<Value, String> {
+    calibration.apply(rows)
+}
+
+impl ConformalRequest {
+    pub(crate) fn read(command: &str, request: &str) -> Result<Self, String> {
+        let asked: Self = serde_json::from_str(request).map_err(text)?;
+        if asked.options.is_some() != (command == "calibrate_predictions") {
+            return Err(
+                "give options to calibrate_predictions and a calibration to apply_calibration"
+                    .into(),
+            );
+        }
+        Ok(asked)
+    }
+
+    pub(crate) fn answer(mut self) -> Result<Value, String> {
+        match (self.options.take(), self.calibration.take()) {
+            (Some(options), None) => Ok(json!(calibrate_predictions(&self.rows, &options)?)),
+            (None, Some(stored)) => self.apply(PredictionCalibration::from_value(stored)?),
+            _ => Err("give either options or a calibration".into()),
+        }
     }
 }

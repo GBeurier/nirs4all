@@ -1,29 +1,15 @@
-use nirs4all::n4a_native_package::load_native_predictor_package as load_archive_v2;
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
-
-use nirs4all::dag_ml::{BundleId, RunId};
-use nirs4all::pipeline_workflow::native_pipeline_training_request;
+use nirs4all::pipeline_workflow::{native_pipeline_training_request, run};
 use nirs4all::{
-    canonical_pls_training_request, formats, load_spectrum_dataset_package,
-    load_spectrum_methods_provider, predict_methods_archive_v2_matrix,
-    preflight_methods_archive_v2_library, train_dataset_package_methods_archive_v2,
-    CanonicalPlsProfile, DatasetPackage, DatasetPackageMethodsArchiveV2Request,
-    DatasetPackageMethodsProvider, FormatsIoError, MethodsArchiveMatrixPredictRequest,
+    formats, load_spectrum_dataset_package, load_spectrum_methods_provider, DatasetPackage,
+    FormatsIoError,
 };
 use nirs4all_io_crate::core::{
     materialize::{assemble_in_memory, InMemorySource, SourcePayload},
     spec::DatasetSpec,
 };
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
-
-fn sha256(path: &Path) -> String {
-    let bytes = fs::read(path).expect("read exact Methods library");
-    format!("{:x}", Sha256::digest(bytes))
-}
-
+use std::fs;
+use std::path::PathBuf;
 #[test]
 fn real_delimited_format_reaches_io_package_and_core_provider() {
     let directory = tempfile::tempdir().expect("temporary fixture directory");
@@ -85,10 +71,6 @@ fn real_spectrum_file_trains_archive_reloads_and_fresh_predicts() {
     let library = std::env::var_os("N4M_LIBRARY_PATH")
         .map(PathBuf::from)
         .expect("N4M_LIBRARY_PATH must name the exact candidate ABI 2.20 libn4m");
-    let library_sha256 = sha256(&library);
-    preflight_methods_archive_v2_library(&library, &library_sha256)
-        .expect("exact candidate Methods ABI 2.20 library passes Core preflight");
-
     let directory = tempfile::tempdir().expect("temporary E2E directory");
     let spectrum_path = directory.path().join("canonical_raw_pls.csv");
     fs::write(
@@ -106,70 +88,30 @@ fn real_spectrum_file_trains_archive_reloads_and_fresh_predicts() {
         ),
     )
     .expect("write real supported spectrum file");
-    let archive_path = directory.path().join("canonical_raw_pls.n4a");
-
-    {
-        let loaded = load_spectrum_dataset_package(&spectrum_path)
-            .expect("Formats parses and IO assembles the spectrum file");
-        let provider = load_spectrum_methods_provider(&spectrum_path)
-            .expect("IO DatasetPackage reaches the Core data provider");
-        let training_request =
-            canonical_pls_training_request(&provider, CanonicalPlsProfile::SnvSavitzkyGolay)
-                .expect("bounded canonical PLS request composes from provider identities");
-        drop(provider);
-        let trained =
-            train_dataset_package_methods_archive_v2(DatasetPackageMethodsArchiveV2Request {
-                dataset: &loaded.package,
-                source_id: &loaded.source_id,
-                training_request: &training_request,
-                outcome_id: "outcome:core001:e2e",
-                run_id: RunId::new("run:core001:e2e:train").expect("valid run id"),
-                bundle_id: BundleId::new("bundle:core001:e2e").expect("valid bundle id"),
-                package_id: "predictor:core001:e2e",
-                archive_id: "archive:core001:e2e",
-                archive_path: &archive_path,
-                methods_library_path: &library,
-            })
-            .expect("DAG and Methods train canonical PLS and persist Archive V2");
-        assert_eq!(trained.training.execution_bundle.refit_artifacts.len(), 1);
-        let descriptor = trained.training.execution_bundle.refit_artifacts[0]
-            .artifact
-            .native_predictor_descriptor
-            .as_ref()
-            .expect("portable native predictor descriptor");
-        assert_eq!(descriptor.format_version, 3);
-        assert!(descriptor.writer_abi.minor >= 20);
-        assert_eq!(
-            trained.training.execution_bundle.refit_artifacts[0]
-                .artifact
-                .abi_min_minor,
-            Some(20)
-        );
-        assert!(descriptor.pipeline.is_some());
-    }
-
-    let archive = load_archive_v2(&archive_path).expect("fresh Archive V2 reload");
-    let predicted = predict_methods_archive_v2_matrix(
-        &archive,
-        MethodsArchiveMatrixPredictRequest {
-            sample_ids: vec!["fresh:1".into(), "fresh:2".into()],
-            x: vec![vec![4.5, 5.1, 5.7, 6.8, 7.2], vec![4.9, 5.7, 5.4, 7.1, 7.6]],
-            expected_target_names: vec!["protein".into()],
-            methods_library_path: library,
-            methods_library_sha256: library_sha256,
-            request_id: "predict:core001:e2e".into(),
-            outcome_id: "outcome:core001:e2e:fresh".into(),
-            run_id: RunId::new("run:core001:e2e:fresh").expect("valid run id"),
-            warnings: vec![],
-            diagnostics: BTreeMap::new(),
-        },
-    )
-    .expect("fresh process-style replay predicts from reloaded Archive V2");
-    let values = &predicted.outputs[0].predictions[0].values;
+    let (mut request, _) = nirs4all::dataset_read::read_dataset(json!({
+        "input": spectrum_path, "target":"protein", "metadata":["sample_id"]
+    }))
+    .unwrap();
+    request["pipeline"] = json!({"schema":"dag-ml.pipeline-dsl.v1","dsl":[
+        {"model":{"class":"n4m:models.pls.pls_regression","params":{"n_components":1}}}
+    ]});
+    let run = run(&request, "", &library, "run:spectrum").unwrap();
+    let archive = nirs4all::n4a_owner_native::recipe_archive(&run, Default::default()).unwrap();
+    let model = directory.path().join("model.n4a");
+    fs::write(&model, archive.archive_bytes()).unwrap();
+    let file =
+        nirs4all::n4a::open_owned_n4a_bytes(fs::read(model).unwrap().into(), Default::default())
+            .unwrap();
+    let rows = json!({"sample_ids":["fresh:1","fresh:2"],
+        "x":[[4.5, 5.1, 5.7, 6.8, 7.2], [4.9, 5.7, 5.4, 7.1, 7.6]]});
+    let replay =
+        nirs4all::n4a_owner_native::predict_rows(&file, &rows, &library, "run:fresh").unwrap();
+    let block = &replay["outputs"][0]["predictions"][0];
+    assert_eq!(block["sample_ids"], rows["sample_ids"]);
+    assert_eq!(block["target_names"], json!(["protein"]));
+    let values: Vec<[f64; 1]> = serde_json::from_value(block["values"].clone()).unwrap();
     assert_eq!(values.len(), 2);
-    assert!(values
-        .iter()
-        .all(|row| row.len() == 1 && row[0].is_finite()));
+    assert!(values.iter().all(|row| row[0].is_finite()));
 }
 
 /// Eight rows whose names are not sorted; `scan` names each row once.
@@ -322,8 +264,5 @@ fn declared_folds_hold_the_rows_that_the_file_declares() {
     ] {
         let package = file_package(ROWS, identity, metadata, true);
         assert_eq!(request_folds(&package).unwrap(), expected);
-        let provider = DatasetPackageMethodsProvider::new(&package, "nir").unwrap();
-        let refusal = canonical_pls_training_request(&provider, CanonicalPlsProfile::Raw);
-        assert!(refusal.unwrap_err().contains("declared folds"));
     }
 }

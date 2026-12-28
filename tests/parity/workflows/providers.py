@@ -12,23 +12,23 @@ HERE = Path(__file__).resolve().parent
 
 def python_client():
     import nirs4all_core as core
+    from nirs4all_core._native_pipeline import _invoke
 
     # Exercise the embedded wheel and retain the same locks as the CLI clients.
     os.environ.pop("NIRS4ALL_CORE_CLI", None)
     env = os.environ
     inventories = {}
     approvals = []
-    for name, provider, options in [
+    for name, options in [
         (
             "python",
-            core.prepare_python_runtime,
             {
                 "python": env["NIRS4ALL_PYTHON_BASE"],
                 "uv": env["NIRS4ALL_UV"],
                 "wheelhouse": env["NIRS4ALL_WHEELHOUSE"],
             },
         ),
-        ("r", core.prepare_r_runtime, {"bundle": env["NIRS4ALL_R_BUNDLE"]}),
+        ("r", {"bundle": env["NIRS4ALL_R_BUNDLE"]}),
     ]:
         lock = json.loads(Path(env[f"NIRS4ALL_{name.upper()}_LOCK"]).read_bytes())
         if name == "python":
@@ -43,7 +43,7 @@ def python_client():
                 },
             }
             Path("requirements.json").write_text(json.dumps(requirements))
-            resolved = core.resolve_python_runtime(requirements, **options)
+            resolved = _invoke(None, "resolve_python_runtime", requirements, **options)
         else:
             requirements = {
                 "schema": "nirs4all.r-requirements.v1",
@@ -52,10 +52,10 @@ def python_client():
                 "packages": {"jsonlite": {"min": "1.0", "before": "3.0"}},
             }
             Path("r-requirements.json").write_text(json.dumps(requirements))
-            resolved = core.resolve_r_runtime(requirements, **options)
+            resolved = _invoke(None, "resolve_r_runtime", requirements, **options)
         assert resolved == lock
         lock = resolved
-        reply = provider(lock, destination=Path("first"), **options)
+        reply = _invoke(None, f"runtime-prepare-{name}", lock, destination=Path("first"), **options)
         assert not reply["reused"]
         inventories[name] = {
             **reply["inventory"],
@@ -70,8 +70,8 @@ def python_client():
         )
         Path(f"first-{name}.json").write_text(json.dumps(reply))
         try:
-            provider(
-                lock,
+            _invoke(
+                None, f"runtime-prepare-{name}", lock,
                 destination=Path("first"),
                 restore_inventory_sha256="0" * 64,
                 **options,
@@ -142,15 +142,15 @@ def python_client():
         ),
     ]:
         try:
-            core.restore_runtimes(
-                "history", {**request, **override}, destination="restored"
+            _invoke(
+                None, "restore_runtimes", {**request, **override}, workspace="history", destination="restored"
             )
         except RuntimeError as err:
             assert reason in str(err), err
         else:
             raise AssertionError(reason)
         assert not list(Path("restored").iterdir())
-    restored = core.restore_runtimes("history", request, destination="restored")
+    restored = _invoke(None, "restore_runtimes", request, workspace="history", destination="restored")
     prepared = restored["prepared"]
     assert not any(p["reused"] for p in prepared)
     verified = core.native_workspace(
@@ -182,7 +182,7 @@ def python_client():
         "installations": [p["installation"] for p in prepared[::-1]],
     }
     Path("binding.json").write_text(json.dumps(binding))
-    bound = core.bind_training_runtimes("training.json", binding)
+    bound = _invoke(None, "bind_training_runtimes", binding, training_request="training.json")
     assert bound["installation_indices"] == {"model:base": 1, "transform:snv": 0}
     Path("bound.json").write_text(json.dumps(bound))
     Path("verified.json").write_text(

@@ -1,6 +1,6 @@
 // Both real WASM hosts run the same actions, fit traps and refusal probes.
-export async function exchange(job, { methods, actions, loadArchiveV2Native, read, writeArchive }) {
-  const { inspectN4aBytes, predictN4aNative, produceN4aNative, retrainN4aNative } = actions;
+export async function exchange(job, { methods, actions, load_archive_v2_native, read, writeArchive }) {
+  const { inspect_n4a_bytes, predict_n4a_native, produce_n4a_native, retrain_n4a_native } = actions;
   const text = path => new TextDecoder('utf-8', { fatal: true }).decode(read(path));
 
   const runtime = { methods };
@@ -22,28 +22,28 @@ export async function exchange(job, { methods, actions, loadArchiveV2Native, rea
 
   const commands = {
     async produce(job) {
-      const result = await produceN4aNative(read(job.record), { ...runtime, sourceId: job.sourceId,
-        recipe: text(job.recipe), runId: job.runId, containerId: job.containerId });
-      const inspected = await inspectN4aBytes(result.archiveBytes);
-      writeArchive(result.archiveBytes);
-      return { outcome: result.view.training.outcome, sourceId: result.view.training.source_id,
+      const result = await produce_n4a_native(read(job.record), { ...runtime, source_id: job.source_id,
+        recipe: text(job.recipe), run_id: job.run_id, container_id: job.container_id });
+      const inspected = await inspect_n4a_bytes(result.archive_bytes);
+      writeArchive(result.archive_bytes);
+      return { outcome: result.view.training.outcome, source_id: result.view.training.source_id,
         containerSha256: result.view.receipt.container_sha256, inspectedContainerSha256: inspected.receipt.container_sha256,
         inspectedRequestFingerprint: inspected.training.outcome.training_request_fingerprint };
     },
     async retrain(job) {
-      const result = await retrainN4aNative(read(job.archive), read(job.record), { ...runtime, runId: job.runId, containerId: job.containerId, mode: job.mode });
-      writeArchive(result.archiveBytes);
-      return { outcome: result.view.training.outcome, sourceId: result.view.training.source_id, containerSha256: result.view.receipt.container_sha256 };
+      const result = await retrain_n4a_native(read(job.archive), read(job.record), { ...runtime, run_id: job.run_id, container_id: job.container_id, mode: job.mode });
+      writeArchive(result.archive_bytes);
+      return { outcome: result.view.training.outcome, source_id: result.view.training.source_id, containerSha256: result.view.receipt.container_sha256 };
     },
     async predict(job) {
       const archive = read(job.archive), cases = [];
       for (const item of job.cases) {
-        const prediction = await noFit(() => predictN4aNative(archive, { ...runtime, record: item.record ? read(item.record) : undefined,
-          entrypoint: item.entrypoint, sourceId: job.sourceId, partition: item.partition }));
+        const prediction = await noFit(() => predict_n4a_native(archive, { ...runtime, record: item.record ? read(item.record) : undefined,
+          entrypoint: item.entrypoint, source_id: job.source_id, partition: item.partition }));
         cases.push({ name: item.name, ...prediction });
       }
       // Y is unreachable: the native plan has no target accessor.
-      const native = await loadArchiveV2Native();
+      const native = await load_archive_v2_native();
       const planMembers = Object.getOwnPropertyNames(native.N4aPredictPlan.prototype);
       return { cases, planMembers };
     },
@@ -51,7 +51,7 @@ export async function exchange(job, { methods, actions, loadArchiveV2Native, rea
       const archive = read(job.archive), train = JSON.parse(text(job.trainRecord));
       const recipe = JSON.parse(text(job.recipe));
       const encode = (value) => new TextEncoder().encode(JSON.stringify(value));
-      const produce = (record, changed = recipe) => () => produceN4aNative(encode(record), { ...runtime, sourceId: job.sourceId, recipe: changed });
+      const produce = (record, changed = recipe) => () => produce_n4a_native(encode(record), { ...runtime, source_id: job.source_id, recipe: changed });
       const out = {};
 
       // A record mixing train and test partitions is supported: the training
@@ -76,8 +76,8 @@ export async function exchange(job, { methods, actions, loadArchiveV2Native, rea
 
       const changed = JSON.parse(text(job.externalRecord));
       changed.dataset.sources[0].axis_units = { wavelength: 'changed' };
-      out.schemaChange = await refusal(() => predictN4aNative(archive, { ...runtime, record: encode(changed),
-        entrypoint: 'predict-external', sourceId: job.sourceId }));
+      out.schemaChange = await refusal(() => predict_n4a_native(archive, { ...runtime, record: encode(changed),
+        entrypoint: 'predict-external', source_id: job.source_id }));
       return out;
     },
   };

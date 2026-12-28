@@ -15,28 +15,38 @@ fn result_fixture() -> (
     )
     .canonicalize()
     .unwrap();
+    let request = serde_json::json!({"dataset": test_fixture::dense_training_record(),
+    "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl":[
+        {"model":{"class":"n4m:models.pls.pls_regression", "params":{
+            "solver":"nipals", "scale_x":true, "scale_y":true, "n_components":{"_or_":[1,2]}
+        }}}
+    ]}});
+    let run = nirs4all::pipeline_workflow::run(
+        &request,
+        "spectra",
+        &library,
+        "run:results:qualification",
+    )
+    .unwrap();
+    let native = root.path().join("results");
+    let archive = root.path().join("model.n4a");
+    let model = nirs4all::n4a_owner_native::recipe_archive(&run, Default::default()).unwrap();
+    std::fs::write(&archive, model.archive_bytes()).unwrap();
+    let package = nirs4all::n4a_native_package::load_native_predictor_package(&archive).unwrap();
     let dataset = nirs4all_io_crate::core::public_dataset::dense_dataset_package(
-        &test_fixture::dense_training_record(),
+        &request["dataset"],
         "spectra",
     )
     .unwrap();
-    let archive = root.path().join("model.n4a");
-    let outcome =
-        nirs4all::run_dense_regression_workflow(nirs4all::DenseRegressionWorkflowRequest {
-            dataset: &dataset,
-            source_id: "spectra",
-            components: &[1, 2],
-            preprocessing: nirs4all::DenseRegressionPreprocessing::SnvSavitzkyGolay,
-            methods_library_path: &library,
-            archive_path: &archive,
-            run_id: "run:results:qualification",
-        })
-        .unwrap();
-    let native = root.path().join("native");
-    nirs4all::results::write_training_results(&outcome.training, &dataset, "spectra", &native)
-        .unwrap();
+    nirs4all::results::write_training_results(
+        package.training_outcome().unwrap(),
+        &dataset,
+        "spectra",
+        &native,
+    )
+    .unwrap();
     let experiment = root.path().join("experiment");
-    save_experiment_results(&native, &experiment, Some(&archive)).unwrap();
+    save_experiment_results(&native, &experiment, Some(&archive), None).unwrap();
     (root, native, archive, experiment)
 }
 
@@ -60,6 +70,7 @@ fn native_experiment_cold_queries_and_copy_preserve_result() {
         std::path::Path::new(&fixture).join("results"),
         root.path().join("copy"),
         original.model_archive.as_deref(),
+        None,
     )
     .expect("native save");
     assert_eq!(original.native, copied.native);
@@ -140,9 +151,8 @@ fn a_workspace_answers_with_the_rows_of_the_owner_and_refuses_a_changed_byte() {
     }
 }
 
-/// The archive of this run has no recipe of DAG-ML. Its rows are a matrix.
 #[test]
-fn a_workspace_predicts_with_the_model_of_a_workflow() {
+fn a_workspace_predicts_with_the_model_of_a_recipe() {
     use serde_json::{json, Value};
     let (temp, _native, archive, experiment) = result_fixture();
     let library = std::path::PathBuf::from(std::env::var_os("N4M_LIBRARY_PATH").unwrap());
@@ -165,29 +175,6 @@ fn a_workspace_predicts_with_the_model_of_a_workflow() {
     let run = "run:results:qualification";
     let ask = json!({"name": "predict_matrix", "run_id": run, "x": x, "sample_ids": ids});
     let answer = call(ask.clone()).unwrap();
-    let loaded = nirs4all::n4a_native_package::load_native_predictor_package(&archive).unwrap();
-    let alone = nirs4all::predict_methods_archive_v2_matrix(
-        &loaded,
-        nirs4all::MethodsArchiveMatrixPredictRequest {
-            sample_ids: ids.map(String::from).into(),
-            x: serde_json::from_value(json!(x)).unwrap(),
-            expected_target_names: serde_json::from_value(
-                answer["metadata"]["target_names"].clone(),
-            )
-            .unwrap(),
-            methods_library_sha256: format!(
-                "{:x}",
-                <sha2::Sha256 as sha2::Digest>::digest(std::fs::read(&library).unwrap())
-            ),
-            methods_library_path: library.clone(),
-            request_id: "predict:alone".into(),
-            outcome_id: "outcome:alone".into(),
-            run_id: nirs4all::dag_ml::RunId::new("run:alone").unwrap(),
-            warnings: vec![],
-            diagnostics: Default::default(),
-        },
-    )
-    .unwrap();
     // The same archive as a model file, with the rows as a host sends them.
     let bytes = std::fs::read(&archive).unwrap();
     let file = nirs4all::n4a::open_owned_n4a_bytes(bytes.into(), Default::default()).unwrap();
@@ -199,18 +186,6 @@ fn a_workspace_predicts_with_the_model_of_a_workflow() {
         (&answer["sample_ids"], &answer["y_pred"])
     );
     assert_eq!(answer["sample_ids"], json!(ids));
-    assert_eq!(
-        answer["y_pred"],
-        json!(alone.outputs[0].predictions[0].values)
-    );
-    // It has no metadata to read.
-    let mut more = ask;
-    more["metadata"] = json!({"site": ["a", "b", "a"]});
-    let error = call(more).unwrap_err();
-    assert!(
-        error.contains("only a DAG-ML recipe reads `metadata`"),
-        "{error}"
-    );
 }
 
 #[test]
@@ -221,6 +196,7 @@ fn native_model_closure_rejects_another_training_fingerprint() {
         &native,
         root.path().join("model-experiment"),
         Some(std::path::Path::new(&archive)),
+        None,
     )
     .expect("native model closes over native scores");
     assert!(saved.model_archive.is_some());
@@ -238,11 +214,15 @@ fn native_model_closure_rejects_another_training_fingerprint() {
     )
     .unwrap();
     let rejected = root.path().join("rejected");
-    let error =
-        match save_experiment_results(altered, &rejected, Some(std::path::Path::new(&archive))) {
-            Err(error) => error,
-            Ok(_) => panic!("mismatched model closure accepted"),
-        };
+    let error = match save_experiment_results(
+        altered,
+        &rejected,
+        Some(std::path::Path::new(&archive)),
+        None,
+    ) {
+        Err(error) => error,
+        Ok(_) => panic!("mismatched model closure accepted"),
+    };
     assert!(error.contains("does not close"), "{error}");
     assert!(
         !rejected.exists(),
@@ -286,12 +266,15 @@ fn model_closure_rejects_rewritten_native_prediction_arrays_and_identities() {
         )
         .unwrap();
         let rejected = root.path().join(format!("{field}-experiment"));
-        let error =
-            match save_experiment_results(&forged, &rejected, Some(std::path::Path::new(&archive)))
-            {
-                Err(error) => error,
-                Ok(_) => panic!("forged {field} accepted by model closure"),
-            };
+        let error = match save_experiment_results(
+            &forged,
+            &rejected,
+            Some(std::path::Path::new(&archive)),
+            None,
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("forged {field} accepted by model closure"),
+        };
         assert!(error.contains("predictions differ"), "{field}: {error}");
         assert!(!rejected.exists());
         eprintln!("native signed prediction closure rejects forged {field}");
@@ -333,7 +316,7 @@ fn sample_names_change_neither_the_default_folds_nor_the_scores() {
     let mut scores = Vec::new();
     for ids in &names {
         let record = thirty_rows(ids);
-        let pipeline = nirs4all::pipeline_workflow::run_pipeline(
+        let pipeline = nirs4all::pipeline_workflow::run(
             &serde_json::json!({"dataset":record,"pipeline":recipe}),
             "spectra",
             &library,
@@ -341,46 +324,29 @@ fn sample_names_change_neither_the_default_folds_nor_the_scores() {
         )
         .unwrap()["training_outcome"]
             .clone();
-        let dataset =
-            nirs4all_io_crate::core::public_dataset::dense_dataset_package(&record, "spectra")
-                .unwrap();
-        let root = tempfile::tempdir().unwrap();
-        let workflow =
-            nirs4all::run_dense_regression_workflow(nirs4all::DenseRegressionWorkflowRequest {
-                dataset: &dataset,
-                source_id: "spectra",
-                components: &[1, 2],
-                preprocessing: nirs4all::DenseRegressionPreprocessing::Raw,
-                methods_library_path: &library,
-                archive_path: &root.path().join("model.n4a"),
-                run_id: "run:rows:workflow",
-            })
-            .unwrap();
-        let outcomes = [pipeline, serde_json::to_value(&workflow.training).unwrap()];
-        for outcome in &outcomes {
-            for (fold, assignment) in outcome["effective_plan"]["fold_set"]["folds"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .enumerate()
-            {
-                let held: Vec<_> = ids.iter().skip(fold).step_by(2).collect();
-                assert_eq!(assignment["validation_sample_ids"], serde_json::json!(held));
-            }
+        let outcome = pipeline;
+        for (fold, assignment) in outcome["effective_plan"]["fold_set"]["folds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            let held: Vec<_> = ids.iter().skip(fold).step_by(2).collect();
+            assert_eq!(assignment["validation_sample_ids"], serde_json::json!(held));
         }
-        scores.push(outcomes.map(|outcome| {
+        scores.push(
             outcome["score_set"]["reports"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .map(|report| report["metrics"]["rmse"].as_f64().unwrap())
-                .collect::<Vec<_>>()
-        }));
+                .collect::<Vec<_>>(),
+        );
     }
     assert_eq!(scores[0], scores[1]);
     assert_eq!(scores[0], scores[2]);
     // scikit-learn: cross_val_predict(Ridge(0.5), x, y, cv=PredefinedSplit(arange(30) % 2)).
-    assert!(scores[0][0]
+    assert!(scores[0]
         .iter()
         .any(|rmse| (rmse - 0.4881710927281768).abs() < 1e-12));
 }

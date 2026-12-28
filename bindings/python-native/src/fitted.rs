@@ -111,7 +111,7 @@ fn transform_model_json(
     .map_err(refused)
 }
 
-/// The steps before the model of an archive, as `results-read` gives those of a run.
+/// The steps before the model of an archive, as `results` gives those of a run.
 #[pyfunction]
 fn model_steps_json(archive: &[u8]) -> PyResult<String> {
     let archive = open_caller_bytes(archive, memory_budget(None)).map_err(core_error)?;

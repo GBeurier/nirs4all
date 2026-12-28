@@ -1,7 +1,7 @@
 1; % A script with a function.
 function text = receipt(name, workspace, operation, fields)
 % Write the exact text of one operation.
-fields.readOnly = true; pairs = [fieldnames(fields), struct2cell(fields)].';
+fields.read_only = true; pairs = [fieldnames(fields), struct2cell(fields)].';
 [~, text] = nirs4all.workspace(workspace, operation, pairs{:});
 file = fopen(name, 'w'); fprintf(file, '%s', text); fclose(file);
 end
@@ -25,5 +25,5 @@ assert(entry.model_retained && strcmp(entry.host_refit.requirement.runtime, 'pyt
 fields = struct('run_id', entry.run_id, 'expected_revision', catalog.revision);
 query = jsondecode(receipt('octave-query.json', 'moved', 'query', fields));
 assert(strcmp(query.result.manifest.selected_variant_id, entry.winner_variant_id));
-exported = nirs4all.workspace('moved', 'export_run', 'runId', entry.run_id, 'expectedRevision', catalog.revision, 'destination', 'export', 'readOnly', true);
+exported = nirs4all.workspace('moved', 'export_run', 'run_id', entry.run_id, 'expected_revision', catalog.revision, 'destination', 'export', 'read_only', true);
 assert(strcmp(exported.sha256, entry.sha256));

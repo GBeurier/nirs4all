@@ -18,14 +18,14 @@ Use an installed Core build with the `workspace` command. Start with the
 run ID. Each call opens and closes the catalog.
 
 ```python
-from nirs4all_core import native_workspace, run_multimodal
+from nirs4all import run_multimodal, workspace
 
-native_workspace("fruit", "create", project_id="fruit")
-native_workspace("fruit", "save_recipe", recipe_id="ridge.1",
+workspace("fruit", "create", project_id="fruit")
+workspace("fruit", "save_recipe", recipe_id="ridge.1",
                  pipeline=pipeline, source_policies=policies)
 model = run_multimodal(data, pipeline, policies, run_id="batch.1")
 model.export("first.json")
-native_workspace("fruit", "append", recipe_id="ridge.1",
+workspace("fruit", "append", recipe_id="ridge.1",
                  run_id="batch.1", artifact="first.json")
 ```
 
@@ -35,8 +35,8 @@ For a second append use `nirs4all_run_multimodal` with a distinct run ID and
 list. In Octave and MATLAB, the fields of an operation are pairs of a name and a value:
 
 ```matlab
-runs = nirs4all.workspace('fruit', 'find_runs', 'readOnly', true);
-[view, text] = nirs4all.workspace('fruit', 'query', 'runId', runs(1).run_id, 'readOnly', true);
+runs = nirs4all.workspace('fruit', 'find_runs', 'read_only', true);
+[view, text] = nirs4all.workspace('fruit', 'query', 'run_id', runs(1).run_id, 'read_only', true);
 ```
 
 The [Node reader](../examples/adapters/read-workspace.mjs) and
@@ -61,26 +61,26 @@ the inspected catalog revision to reject a stale read.
 
 Keep the original JSON for lossless exchange. R exposes it as
 `attr(response, "native_json")`. Octave exposes the second output, and JavaScript
-`nativeJSON(answer)`. Re-encoding decoded host arrays can change singleton
-dimensions and integer precision. In every language, `expectedRevision` refuses a
+`native_json(answer)`. Re-encoding decoded host arrays can change singleton
+dimensions and integer precision. In every language, `expected_revision` refuses a
 workspace that has changed since you read it.
 
 ### Node and browser access
 
 In Node, `workspace(path, operation, fields)` runs an operation. Its fields have the names of the
-[command contract](#command-contract) in camelCase. A recipe given as JSON text keeps its exact numbers.
+[command contract](#command-contract) in snake_case. A recipe given as JSON text keeps its exact numbers.
 Choose the paths in the program, never from an input that you do not trust.
 
 ```js
-import { workspace, nativeJSON } from 'nirs4all';
+import { workspace, native_json } from 'nirs4all';
 
-const [run] = await workspace('fruit', 'find_runs', { readOnly: true });
-const view = await workspace('fruit', 'query', { runId: run.run_id, readOnly: true });
-const exact = nativeJSON(view);
+const [run] = await workspace('fruit', 'find_runs', { read_only: true });
+const view = await workspace('fruit', 'query', { run_id: run.run_id, read_only: true });
+const exact = native_json(view);
 ```
 
 A page cannot open a workspace, which is a folder. It opens the files of one experiment, as `export_run`
-writes them, with `openExperiment(files)`. See
+writes them, with `open_experiment(files)`. See
 [workspace and browser transport](WORKSPACE_BROWSER_TRANSPORT.md).
 
 ## Discover workspace operations
@@ -122,7 +122,7 @@ Two optional fields next to `operation` select a revision:
 
 The Python `open_workspace` handle requires its own revision for each read.
 `open_workspace(path, snapshot=True)` reads with `at_revision` instead, so
-another process can write while you read. In JavaScript, pass `atRevision` to
+another process can write while you read. In JavaScript, pass `at_revision` to
 `workspace`.
 
 | Operation | Fields and semantics |
@@ -138,7 +138,7 @@ another process can write while you read. In JavaScript, pass `atRevision` to
 | remove_recipe | `recipe_id`. Remove a named recipe. Its name is free again. |
 | append | `run_id`, `recipe_id`, local `artifact` path and optional `dataset_id`. Core checks the package, DAG outcomes, ordered per-target run IDs and recipe. The original bytes are copied by SHA-256. |
 | import_experiment | `artifact`, a closed experiment directory. Core validates the DAG results and optional model before retaining the original members. |
-| record_failed_run | `run_id` and `error`, optional `recipe` (its name), `dataset`, `started_at`, `completed_at` and `trials`, the finished trials of its search. List a run that ended with an error. The option `workspace` of a run does it. |
+| record_failed_run | `run_id` and `error`, optional `recipe` (its name), `dataset`, `started_at`, `completed_at` and `trials`, the finished trials of its search. List a run that ended with an error. The option `workspace_path` of a run does it. |
 | merge | `source`, the folder of another workspace. See [Merge two workspaces](#merge-two-workspaces). |
 | import_host_experiment | `artifact` and `workspace_id`. Publish a closed experiment and its opaque host REFIT in one revision. Optional `inventories` keep the measured installations. |
 | import_training | `outcome`, `package` and `requirements`, optional `workspace_id`, `inventories`, `binding` and `training_request`. Retain a linked DAG training outcome and predictor package under the run ID supplied by DAG. |
@@ -179,18 +179,19 @@ the original revision. A different entry at that ID fails with
 
 ### Keep every run
 
-The option `workspace` of a run names a folder. Core creates the workspace when the folder has
+The option `workspace_path` of a run names a folder. Core creates the workspace when the folder has
 none. Each run of a DSL recipe is stored when it ends.
 
 ```python
-from nirs4all_core import native_workspace, run_pipeline
+import nirs4all
+from nirs4all import workspace
 
-run_pipeline(dataset, recipe, workspace="fruit")
-native_workspace("fruit", "find_runs", read_only=True)["result"]
+run = nirs4all.run(recipe, dataset, workspace_path="fruit")
+workspace("fruit", "find_runs", read_only=True)
 ```
 
-It is `'workspace', 'fruit'` in Octave, `{ workspace: 'fruit' }` in JavaScript and the field
-`workspace` of the record of `pipeline-run`. `find_runs` shows the name, the status and the
+It is `'workspace_path', 'fruit'` in Octave, `{ workspace_path: 'fruit' }` in JavaScript and the field
+`workspace` of the record of `run`. `find_runs` shows the name, the status and the
 dates of each run. A run that ended with an error has the status `failed`, its error, and in `trials` the finished trials of `tuning`. It has
 no result, so no ranking reads it, and `list` has it in `failed_runs`, apart from `runs`. When
 a run with the same ID finishes later, for example from its checkpoint, only the finished run
@@ -203,14 +204,14 @@ A workspace keeps recipes under a name. A recipe is a list of steps, a mapping w
 runs. Core checks the form of the recipe and not its operators: use `recipe-check` before.
 
 ```python
-native_workspace("fruit", "save_recipe", recipe_id="snv.pls", pipeline=[
+workspace("fruit", "save_recipe", recipe_id="snv.pls", pipeline=[
     {"class": "n4m:preprocessing.scatter.snv"},
     {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 10}}},
 ], category="regression", tags=["reference"], description="The first model to try")
-native_workspace("fruit", "save_recipe", recipe_id="best", from_run="run:12")
-found = native_workspace("fruit", "find_recipes", tags=["reference"])["result"]
-recipe = native_workspace("fruit", "read_recipe", recipe_id=found[0]["recipe_id"])["result"]
-run_pipeline(dataset, recipe["pipeline"], workspace="fruit")
+workspace("fruit", "save_recipe", recipe_id="best", from_run=run.run_id)
+found = workspace("fruit", "find_recipes", tags=["reference"])
+recipe = workspace("fruit", "read_recipe", recipe_id=found[0]["recipe_id"])
+nirs4all.run(recipe["pipeline"], dataset, workspace_path="fruit")
 ```
 
 `find_recipes` keeps the recipes of one `category` that have at least one of the `tags`. `text`
@@ -228,14 +229,14 @@ failed trials. Recording a study does not establish that a later refit
 succeeded.
 
 ```python
-from nirs4all_core import native_workspace
+from nirs4all import workspace
 
 identity = {"profile": "example.study.v1", "record_id": "étude:1"}
 text = '{"trials":[{"number":0,"loss":0.12300}]}'
-native_workspace("fruit", "append_record", **identity,
+workspace("fruit", "append_record", **identity,
                  fingerprint="study:001", payload_json=text)
-record = native_workspace("fruit", "read_record", read_only=True, **identity)
-assert record["result"]["payload_json"] == text
+record = workspace("fruit", "read_record", read_only=True, **identity)
+assert record["payload_json"] == text
 ```
 
 The profile and fingerprint follow the ASCII identifier rules. The record
@@ -249,9 +250,9 @@ Use `read_records` to load a profile's history in one call. Each result
 item is identical to the `read_record` result for the same ID.
 
 ```python
-page = native_workspace("fruit", "read_records", read_only=True,
+page = workspace("fruit", "read_records", read_only=True,
                         profile="example.study.v1", offset=0, limit=20)
-for record in page["result"]:
+for record in page:
     print(record["record_id"], record["fingerprint"])
 ```
 
@@ -277,12 +278,12 @@ To link a host result to a run, a retained IO dataset or another record, supply 
 array. Each entry must resolve to the declared digest in the transaction
 that publishes the result. A run reference can select either member of a
 complementary experiment pair. A record reference uses the envelope hash
-from the catalog, including the original spelling of `payload_json`.
+from the catalog, with the original spelling of `payload_json`. Here `run_entry`, `dataset_entry` and `note` are catalog entries.
 
 ```python
 references = [
-    dict(kind="run", run_id=run["run_id"], sha256=run["sha256"]),
-    dict(kind="dataset", dataset_id=data["dataset_id"], sha256=data["sha256"]),
+    dict(kind="run", run_id=run_entry["run_id"], sha256=run_entry["sha256"]),
+    dict(kind="dataset", dataset_id=dataset_entry["dataset_id"], sha256=dataset_entry["sha256"]),
     dict(kind="record", profile=note["profile"], record_id=note["record_id"],
          sha256=note["sha256"]),
 ]
@@ -344,7 +345,7 @@ classification = {
         "values": [[0.8, 0.1, 0.1], [0.2, 0.7, 0.1]],
     },
 }
-native_workspace("fruit", "append_prediction", prediction_id="crop.1",
+workspace("fruit", "append_prediction", prediction_id="crop.1",
                  profile="dag-ml.standalone-classification-prediction.v1",
                  prediction=classification)
 ```
@@ -425,21 +426,21 @@ and unbounded coverages.
 import json
 from pathlib import Path
 
-from nirs4all_core import native_workspace
+from nirs4all import workspace
 
 fixture = json.loads(
     Path("tests/parity/fixtures/standalone_prediction.json").read_text(encoding="utf-8")
 )
-native_workspace("predictions", "create", project_id="predictions")
-native_workspace(
+workspace("predictions", "create", project_id="predictions")
+workspace(
     "predictions", "append_prediction", prediction_id=fixture["prediction_id"],
     prediction=fixture["prediction"], bounds=fixture["bounds"],
 )
-result = native_workspace(
+result = workspace(
     "predictions", "read_prediction", prediction_id=fixture["prediction_id"], read_only=True
-)["result"]
-batch = native_workspace("predictions", "read_predictions", read_only=True)
-assert batch["result"] == [result]
+)
+batch = workspace("predictions", "read_predictions", read_only=True)
+assert batch == [result]
 assert result["prediction"]["sample_labels"][0] == "Thé vert n° 12"
 assert result["intervals"][0]["bounds"]["upper"][0][0] == 0.30000000000000004
 assert result["intervals"][1]["bounds"] is None
@@ -452,11 +453,11 @@ file yourself or explicitly ask Core to retain the original. Registration
 does not persist its path or load any Methods library.
 
 ```python
-native_workspace("fruit", "register_dataset", dataset_id="harvest.1",
+workspace("fruit", "register_dataset", dataset_id="harvest.1",
                  artifact="harvest.json")
-native_workspace("fruit", "verify_dataset", dataset_id="harvest.1",
+workspace("fruit", "verify_dataset", dataset_id="harvest.1",
                  artifact="relocated/harvest.json", read_only=True)
-native_workspace("fruit", "append", recipe_id="ridge.1", dataset_id="harvest.1",
+workspace("fruit", "append", recipe_id="ridge.1", dataset_id="harvest.1",
                  run_id="batch.2", artifact="second.json")
 ```
 
@@ -527,13 +528,15 @@ storage, or provide general cross-run ranking, migration or incremental backups.
 ## Retire a run and compact a copy
 
 Back up the project before retiring a run. Check the workspace identity,
-revision and run ID together. For example, after reviewing the listing
-in `view`, issue the following request.
+revision and run ID together before removing the run.
 
 ```python
-receipt = native_workspace("fruit", "remove_run", run_id="batch.1",
-                           workspace_id=view["workspace_id"],
-                           expected_revision=view["revision"])
+from nirs4all import open_workspace, workspace
+
+view = open_workspace("fruit")
+receipt = workspace("fruit", "remove_run", run_id="batch.2",
+                           workspace_id=view.workspace_id,
+                           expected_revision=view.revision)
 ```
 
 Core retires both retention choices of an experiment together. Recipes and
@@ -572,7 +575,7 @@ this one does not have. The other workspace does not change. Everything that one
 the other workspace holds stays together in one new revision.
 
 ```python
-receipt = native_workspace("fruit", "merge", source="second")["result"]
+receipt = workspace("fruit", "merge", source="colleague")
 receipt["copied"]    # {"run": 3, "recipe": 1}
 receipt["left_out"]  # [{"kind": "recipe", "id": "best", "reason": "this workspace has ..."}]
 ```
@@ -589,13 +592,13 @@ uses `append` for full validation. A second identical append is idempotent.
 This example continues from the first run above.
 
 ```python
-entry = native_workspace("fruit", "export_run", run_id="batch.1",
-                         destination="selected.json", read_only=True)["result"]
-recipes = native_workspace("fruit", "list", read_only=True)["result"]["recipes"]
+entry = workspace("fruit", "export_run", run_id="batch.1",
+                         destination="selected.json", read_only=True)
+recipes = workspace("fruit", "list", read_only=True)["recipes"]
 recipe = next(item for item in recipes if item["recipe_id"] == entry["recipe_id"])
-native_workspace("second", "create", project_id="second")
-native_workspace("second", "save_recipe", **recipe)
-native_workspace("second", "append", recipe_id=entry["recipe_id"],
+workspace("second", "create", project_id="second")
+workspace("second", "save_recipe", **recipe)
+workspace("second", "append", recipe_id=entry["recipe_id"],
                  run_id=entry["run_id"], artifact="selected.json")
 ```
 
@@ -612,20 +615,20 @@ the opened catalog before staging any object and uses that same connection
 to commit. A different project at the same path and revision returns
 `workspace_identity_mismatch`. Keep the project directory in place while
 Core is using it.
-This operation also supports runs whose predictors require different
-hosts. For a Python and R graph with exactly two predictor nodes, supply
-the SHA-256 digests of the respective environment locks.
+For the [example package](https://github.com/GBeurier/nirs4all-core/tree/main/bindings/rust/nirs4all/tests/fixtures/methods/multi_output_target_claims/explain),
+assign both models to Python and the transform to R. Supply the digest of each environment lock.
 
 ```python
 requirements = [
-    dict(node="model:compat.0", runtime="python", lock_sha256=python_lock_sha256),
-    dict(node="model:r", runtime="r", lock_sha256=r_lock_sha256),
+    dict(node="model:base", runtime="python", lock_sha256=python_lock_sha256),
+    dict(node="model:second", runtime="python", lock_sha256=python_lock_sha256),
+    dict(node="transform:snv", runtime="r", lock_sha256=r_lock_sha256),
 ]
-entry = native_workspace("fruit", "import_training", outcome="outcome.json",
-                         package="package.json", requirements=requirements)["result"]
-scores = native_workspace("fruit", "query", run_id=entry["run_id"],
-                          read_only=True)["result"]["score_set"]
-native_workspace("fruit", "export_run", run_id=entry["run_id"],
+entry = workspace("fruit", "import_training", outcome="outcome.json",
+                         package="package.json", requirements=requirements)
+scores = workspace("fruit", "query", run_id=entry["run_id"],
+                          read_only=True)["score_set"]
+workspace("fruit", "export_run", run_id=entry["run_id"],
                  destination="retained-package.json", read_only=True)
 ```
 
@@ -661,11 +664,11 @@ refit predictions. Core preserves unit levels, order, truth masks and the
 separate `avg` and `w_avg` blocks. It never recalculates a prediction.
 
 ```python
-view = native_workspace(
+view = workspace(
     "fruit", "query_observations", read_only=True, run_id=entry["run_id"],
-    producer_node="model:r", partition="validation", fold_id="avg",
-    unit={"level": "sample", "id": "sample.23.13"}, target_name="y",
-)["result"]
+    producer_node="model:base", partition="validation", fold_id="avg",
+    unit={"level": "sample", "id": "sample:1"}, target_name="protein",
+)
 for block in view["blocks"]:
     predictions, truth = block["predictions"], block["y_true"]
     assert predictions["unit_ids"] == truth["unit_ids"]
@@ -718,18 +721,18 @@ installation paths in the receipt.
 import json
 from pathlib import Path
 
-native_workspace("fruit", "export_training", run_id=entry["run_id"],
+workspace("fruit", "export_training", run_id=entry["run_id"],
                  destination="transfer", read_only=True)
 receipt = json.loads(Path("transfer/receipt.json").read_bytes())
 request = "transfer/training_request.json" if "training_request" in receipt["members"] else None
-native_workspace("fresh", "create", project_id="fresh")
-copied = native_workspace("fresh", "import_training",
+workspace("fresh", "create", project_id="fresh")
+copied = workspace("fresh", "import_training",
                           outcome="transfer/outcome.json",
                           package="transfer/package.json",
                           training_request=request,
                           binding=receipt.get("binding"),
                           requirements=receipt["requirements"],
-                          inventories=receipt.get("inventories"))["result"]
+                          inventories=receipt.get("inventories"))
 assert copied["outcome_fingerprint"] == receipt["outcome_fingerprint"]
 assert copied["sha256"] == receipt["sha256"]
 assert "observations" in copied["members"]
@@ -742,7 +745,7 @@ inspection. Neither operation requires a local controller installation.
 
 ### Bind installations before training
 
-Use the original signed DAG request file. Supply a separate, trusted
+Save the [original DAG request](https://github.com/GBeurier/dag-ml/blob/main/crates/dag-ml-core/tests/fixtures/multi_output_target_claims/explain/training-request.json) as `training.json`. Supply a trusted
 `nirs4all.runtime-bind-training.v1` document containing `requirements`
 (one node, runtime and independently approved inventory digest per node)
 and `installations` (one private candidate per distinct runtime and digest).
@@ -751,22 +754,9 @@ coverage, rejects conflicting assignments within a controller and measures
 the local files without launching workers. Training may require more
 nodes than the exported predictor.
 
-```python
-from nirs4all_core import bind_training_runtimes
-
-binding = bind_training_runtimes("training.json", {
-    "schema": "nirs4all.runtime-bind-training.v1",
-    "requirements": approved_requirements,
-    "installations": candidates,
-})
-assert binding["training_request_fingerprint"] == approved_request_fingerprint
-for node, index in binding["installation_indices"].items():
-    print(node, binding["controllers"][node]["controller_id"], index)
-```
-
-The same operation is available as `runtime-bind-training --training-request
+Use `bind_training_runtimes --training-request
 training.json --input local.json`, `nirs4all_bind_training_runtimes` in R and
-`nirs4all.bindTrainingRuntimes` in Octave. The response schema is
+`nirs4all.bind_training_runtimes` in Octave. The response schema is
 `nirs4all.training-bindings.v1`. Its indices are zero-based in every host.
 The measured `inventories` follow candidate order. Use the indices only
 with that same array and immutable installations. The receipt carries no
@@ -778,14 +768,14 @@ the preflight alongside the outcome. Core checks the request fingerprint,
 controller identities and versions, training coverage, inventory digests,
 indices and predictor subset before publishing any objects. This records
 the host's declaration. It cannot attest which processes actually ran.
-Imports without a binding remain readable and make no preflight claim.
+Use another workspace if the run was already imported without a binding.
 
 ```python
-entry = native_workspace(
-    "fruit", "import_training", outcome="outcome.json", package="package.json",
+bound = workspace(
+    "second", "import_training", outcome="outcome.json", package="package.json",
     binding=binding, requirements=predictor_requirements,
     inventories=predictor_inventories,
-)["result"]
+)
 ```
 
 The top-level requirements and optional inventories cover only predictor
@@ -808,21 +798,21 @@ architecture if known, retained resolution if any and one status.
 | `unsupported_provider` | The provider is unavailable on this platform. |
 | `approval_required` | The host can review the resolution and supply trusted local inputs. |
 
-Inspection runs no tools and makes no availability claim. For a fully
-managed run, use a separate, explicit `runtime-restore` command. This can
-execute code. Pin the workspace ID, catalog revision and run ID. Approve
-both digests for every installation from independent trusted records.
-Keep local paths and the resulting receipt private.
+Here `entry` must be a managed run with retained resolutions. The first
+import above has only lock digests. Restoration can execute code. Pin the
+workspace ID, revision and run ID. Check both digests for each installation
+against trusted records. Keep the paths and receipt private.
 
 ```python
-from nirs4all_core import native_workspace, restore_runtimes
+from nirs4all import open_workspace, restore_runtimes, workspace
 
-plan = native_workspace("fruit", "plan_installations", read_only=True,
+project = open_workspace("fruit")
+plan = workspace(project, "plan_installations", read_only=True, expected_revision=project.revision,
                         run_id=entry["run_id"])
-# Review plan["result"]["targets"] and the packages before proceeding.
+# Review plan["targets"] and the packages before proceeding.
 request = dict(
-    schema="nirs4all.runtime-restore.v1", workspace_id=plan["workspace_id"],
-    expected_revision=plan["revision"], run_id=entry["run_id"],
+    schema="nirs4all.runtime-restore.v1", workspace_id=project.workspace_id,
+    expected_revision=project.revision, run_id=entry["run_id"],
     approvals=[
         dict(lock_sha256=python_lock_sha256, resolution_sha256=python_resolution_sha256,
              source=dict(runtime="python", python=python_path, uv=uv_path,
@@ -831,8 +821,8 @@ request = dict(
              source=dict(runtime="r", bundle=approved_r_distribution)),
     ],
 )
-reply = restore_runtimes("fruit", request, destination="private-cache")
-checked = native_workspace(
+reply = restore_runtimes("fruit", request, "private-cache")
+checked = workspace(
     "fruit", "verify_installations", run_id=entry["run_id"], read_only=True,
     expected_revision=reply["revision"],
     installations=[item["installation"] for item in reply["prepared"]],
@@ -840,8 +830,8 @@ checked = native_workspace(
 ```
 
 The same request works with `nirs4all_restore_runtimes` in R and
-`nirs4all.restoreRuntimes` in Octave. In the CLI use
-`runtime-restore --workspace fruit --input approved.json --destination private-cache`.
+`nirs4all.restore_runtimes` in Octave. In the CLI use
+`restore_runtimes --workspace fruit --input approved.json --destination private-cache`.
 Use a private existing directory outside the project. Python requires
 the [offline Python provider](python_provider.md) and R requires the
 [Linux R provider](r_provider.md). Multiple versions can coexist.
@@ -863,8 +853,8 @@ and a private package directory, measure one installation as follows.
 ```python
 python_spec = dict(runtime="python", executable=python_path,
                    components=[dict(id="package", path=package_path)])
-inventory = native_workspace("fruit", "runtime_inventory", read_only=True,
-                             installation=python_spec)["result"]
+inventory = workspace("fruit", "runtime_inventory", read_only=True,
+                             installation=python_spec)
 python_lock_sha256 = inventory["lock_sha256"]
 ```
 
@@ -880,10 +870,10 @@ or older runs that only declare requirements. The original entry is
 immutable. No installation paths are stored.
 
 ```python
-checked = native_workspace("fruit", "verify_installations", read_only=True,
+checked = workspace("fruit", "verify_installations", read_only=True,
                            run_id=entry["run_id"],
-                           installations=[r_spec, python_spec])["result"]
-assert checked["installation_indices"] == {"model:compat.0": 1, "model:r": 0}
+                           installations=[r_spec, python_spec])
+assert checked["installation_indices"] == {"model:base": 1, "model:second": 1, "transform:snv": 0}
 ```
 
 Supply one installation per distinct runtime and lock pair. Multiple
@@ -935,10 +925,10 @@ copy through `open_experiment_results` before publishing a run. Repeating
 an identical import preserves the revision.
 
 ```python
-native_workspace("fruit", "import_experiment", artifact="experiment")
-entry = native_workspace("fruit", "list")["result"]["runs"][-1]
-view = native_workspace("fruit", "query", run_id=entry["run_id"])["result"]
-native_workspace("fruit", "export_run", run_id=entry["run_id"],
+workspace("fruit", "import_experiment", artifact="experiment")
+entry = workspace("fruit", "list")["runs"][-1]
+view = workspace("fruit", "query", run_id=entry["run_id"])
+workspace("fruit", "export_run", run_id=entry["run_id"],
                  destination="restored-experiment", read_only=True)
 ```
 
@@ -946,13 +936,11 @@ In Python, the live project reader provides the same `Experiment`
 inspection methods as a closed directory.
 
 ```python
-from nirs4all_core import native_workspace, open_workspace_experiment
+from nirs4all import open_workspace
 
-snapshot = native_workspace("fruit", "list", read_only=True)
-run_id = snapshot["result"]["runs"][-1]["run_id"]
-experiment = open_workspace_experiment(
-    "fruit", run_id, expected_revision=snapshot["revision"]
-)
+snapshot = open_workspace("fruit", snapshot=True)
+run_id = snapshot.runs()[-1]["run_id"]
+experiment = snapshot.experiment(run_id)
 summary = experiment.summary()
 scores = experiment.compare()
 predictions = experiment.predictions()
@@ -1002,11 +990,11 @@ original index explicitly. This prevents accidentally sharing fitted
 state. To export just the results from a paired run, use
 
 ```python
-catalog = native_workspace("fruit", "list", read_only=True)["result"]
+catalog = workspace("fruit", "list", read_only=True)
 choices = catalog["runs"] + catalog.get("experiment_variants", [])
 selected = next(item for item in choices
                 if item["run_id"] == run_id and not item["model_retained"])
-native_workspace("fruit", "export_run", run_id=run_id, destination="results-only",
+workspace("fruit", "export_run", run_id=run_id, destination="results-only",
                  experiment_sha256=selected["sha256"], read_only=True)
 ```
 
@@ -1021,10 +1009,10 @@ The host writes the exact bytes beside
 `experiment.json` as `host_state`. This form excludes a second native model.
 
 ```python
-project = native_workspace("fruit", "identity", read_only=True)
-native_workspace("fruit", "import_host_experiment", artifact="host-run",
-                 workspace_id=project["workspace_id"],
-                 expected_revision=project["revision"])
+project = open_workspace("fruit")
+workspace("fruit", "import_host_experiment", artifact="host-run",
+                 workspace_id=project.workspace_id,
+                 expected_revision=project.revision)
 ```
 
 Core verifies the result files and the digest of the opaque state before
@@ -1083,8 +1071,7 @@ the run order. Within each run, the reader preserves DAG file order.
 request = dict(run_ids=["dense.2", "dense.1"], limit=2,
                filters={"partition": "validation", "target_name": "y"})
 while True:
-    reply = native_workspace("fruit", "query_predictions", read_only=True, **request)
-    page = reply["result"]
+    page = workspace("fruit", "query_predictions", read_only=True, **request)
     for block in page["rows"]:
         row = block["prediction"]
         print(block["run_id"], block["row_index"], row["variant_id"],
@@ -1133,7 +1120,7 @@ the requested page would omit that block. Querying a multimodal append returns
 
 ## Private backup and opaque state
 
-Use `native_workspace("fruit", "verify_objects", read_only=True)` to check
+Use `workspace("fruit", "verify_objects", read_only=True)` to check
 the objects a backup would copy without creating a destination. Core reads
 the catalog at the returned revision and releases the SQLite transaction
 before checking the bytes. Each distinct digest contributes once to
@@ -1147,8 +1134,8 @@ workspace ID and revision. Open the copy directly to restore it. Keep one
 active copy per identity. There is no reconciliation of divergent writes.
 
 ```python
-native_workspace("fruit", "backup", destination="saved", read_only=True)
-native_workspace("saved", "list", read_only=True)
+workspace("fruit", "backup", destination="saved", read_only=True)
+workspace("saved", "list", read_only=True)
 ```
 
 SQLite copies the catalog at one committed revision. Core then releases
@@ -1166,9 +1153,9 @@ expected digest from the producer. The input path is local to this request.
 
 ```python
 state = {"artifact": "refit.bin", "codec": "example.v1", "sha256": expected_digest}
-native_workspace("fruit", "register", artifact_id="custom",
+workspace("fruit", "register", artifact_id="custom",
                  controller="lab.regressor", requirements=requirements, state=state)
-native_workspace("fruit", "export_state", artifact_id="custom",
+workspace("fruit", "export_state", artifact_id="custom",
                  destination="restored.bin", read_only=True)
 ```
 

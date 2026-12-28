@@ -85,8 +85,8 @@ function refitEnvelope(methods, digest, text, bytes) {
   const pipeline = methods.RolePipeline.fromStates(recipe.pipeline, bytes);
   try {
     // Core has already enforced the node retention policy on state export.
-    const nFeatures = pipeline.stepInfo(0).nFeaturesIn;
-    return exactJson(roleEnvelope({ pipeline, recipe, nFeatures }, true, (b) => digest(b)));
+    const n_features = pipeline.stepInfo(0).nFeaturesIn;
+    return exactJson(roleEnvelope({ pipeline, recipe, n_features }, true, (b) => digest(b)));
   } finally {
     pipeline.dispose();
   }
@@ -137,8 +137,8 @@ function n4mProcedureOutputsJson(outputs) {
   }).join(",") + "]";
 }
 
-function roleEnvelope({pipeline, recipe, nFeatures, featureNames}, allowTrainingRows, digest) {
-  const states = pipeline.exportStates({ allowTrainingRows }).map((state) => {
+function roleEnvelope({pipeline, recipe, n_features, feature_names}, allow_training_rows, digest) {
+  const states = pipeline.exportStates({ allowTrainingRows: allow_training_rows }).map((state) => {
     const n4meBase64 = bytesToBase64(state.n4me);
     return {
       method_id: state.methodId,
@@ -150,21 +150,21 @@ function roleEnvelope({pipeline, recipe, nFeatures, featureNames}, allowTraining
   // Classifier label names (N4ME holds integer class ids only): the facade's label table.
   const classNames = pipeline.labelNames();
   if (classNames !== undefined) states.at(-1).class_names = [...classNames];
-  const envelope = { schema: 'nirs4all.n4m.trained_pipeline.v8', recipe, n_features: nFeatures };
-  if (featureNames !== undefined) envelope.feature_names = featureNames;
+  const envelope = { schema: 'nirs4all.n4m.trained_pipeline.v8', recipe, n_features: n_features };
+  if (feature_names !== undefined) envelope.feature_names = feature_names;
   envelope.states = states;
   return envelope;
 }
 
 /** The fitted pipeline of an envelope that `roleEnvelope` wrote. */
-function loadFitted(methods, digest, { schema, recipe, states, feature_names: featureNames }) {
+function loadFitted(methods, digest, { schema, recipe, states, feature_names: feature_names }) {
   if (schema !== 'nirs4all.n4m.trained_pipeline.v8') throw new Error('The fitted model must be a nirs4all.n4m.trained_pipeline.v8');
   const bytes = states.map(({ n4me_base64: text, sha256, method_id: id }) => {
     const state = Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
     if (digest(state) !== sha256) throw new Error(`The state of ${id} fails its checksum`);
     return state;
   });
-  return methods.RolePipeline.fromStates(recipe.pipeline, bytes, { featureNames, classNames: states.at(-1).class_names });
+  return methods.RolePipeline.fromStates(recipe.pipeline, bytes, { featureNames: feature_names, classNames: states.at(-1).class_names });
 }
 
 function bytesToBase64(bytes) {
@@ -189,7 +189,7 @@ function namedValues(info, params) {
 export function bindOperations(methods, native, options, inspectState) {
   const manifest = methods.manifest(),
     catalog = new Map(manifest.methods.map((m) => [m.method_id, m]));
-  const manifestJson = JSON.stringify(manifest);
+  const manifest_json = JSON.stringify(manifest);
   const payloads = new WeakMap(),
     contexts = new WeakMap();
   const create = (id, params) => new (methods.methodClass(id))(parseExact(params));
@@ -213,7 +213,7 @@ export function bindOperations(methods, native, options, inspectState) {
         revision: methods.gitRevision(),
         sha256: options.methodsWasmSha256,
       }),
-    manifest: () => manifestJson,
+    manifest: () => manifest_json,
     methodInfo: (id) => {
       if (!catalog.has(id)) throw new TypeError('Unknown Methods method ' + id);
       return JSON.stringify(catalog.get(id));
@@ -223,8 +223,8 @@ export function bindOperations(methods, native, options, inspectState) {
       const { scores, eigenvalues, fullMoments } = methods.preflightPca(x, components);
       return [scores, eigenvalues, Float64Array.from(fullMoments)];
     },
-    observing: () => typeof options.onTrainingAugmentation === 'function',
-    augmentation: (...args) => options.onTrainingAugmentation(receipt(...args)),
+    observing: () => typeof options.on_training_augmentation === 'function',
+    augmentation: (...args) => options.on_training_augmentation(receipt(...args)),
     create,
     dispose: (model) => model.dispose(),
     fit: (model, x, { y, ...inputs }) => model.fit(x, y, inputs),
@@ -248,23 +248,23 @@ export function bindOperations(methods, native, options, inspectState) {
       payloads.set(model, bytes);
       return model;
     },
-    export: (model, allowTrainingRows) => model.toN4me({ allowTrainingRows }),
+    export: (model, allow_training_rows) => model.toN4me({ allowTrainingRows: allow_training_rows }),
     capabilities: (model) =>
       String(inspectState(methods, payloads.get(model), catalog.get(model.methodId), {}).bits),
     check: (model, id, params) =>
       inspectState(methods, payloads.get(model), catalog.get(id), namedValues(catalog.get(id), parseExact(params))),
     rolePipeline: (steps) => methods.RolePipeline.fromSteps(parseExact(steps)),
-    roleFit: (pipeline, x, { y, labels, ...inputs }, featureNames) => {
+    roleFit: (pipeline, x, { y, labels, ...inputs }, feature_names) => {
       if (y !== undefined && labels !== undefined) throw new TypeError('Expected either targets or class IDs');
       // Rust supplies i64 IDs. Methods rejects integers outside the safe JS range.
       const target = labels === undefined ? y : Array.from(labels, Number);
-      pipeline.fit(x, target, { ...inputs, featureNames });
+      pipeline.fit(x, target, { ...inputs, featureNames: feature_names });
     },
     rolePredict: (pipeline, x, names) => pipeline.predict(x, names),
     roleLabels: (pipeline, x, names) => exactJson(pipeline.predictLabels(x, names), true),
-    roleExport: (pipeline, allowTrainingRows) =>
-      pipeline.exportStates({ allowTrainingRows }).map(({ n4me }) => n4me),
-    roleImport: (steps, states, featureNames) => methods.RolePipeline.fromStates(parseExact(steps), states, { featureNames }),
+    roleExport: (pipeline, allow_training_rows) =>
+      pipeline.exportStates({ allowTrainingRows: allow_training_rows }).map(({ n4me }) => n4me),
+    roleImport: (steps, states, feature_names) => methods.RolePipeline.fromStates(parseExact(steps), states, { featureNames: feature_names }),
     rowTransform: (pipeline, x, inputs, names) => pipeline.transform(x, names, inputs),
     roleEnvelope: (text, bytes) => refitEnvelope(methods, native.sha256_bytes, text, bytes),
     procedure: (id, params, x, { y, ...inputs }) => {
@@ -277,7 +277,7 @@ export function bindOperations(methods, native, options, inspectState) {
       if (!entry) throw new Error('Missing Methods result ' + name);
       return entry.value;
     },
-    scalars: (entries) => JSON.stringify(entries.filter((e) => e.kind === 'scalar').map((e) => [e.name, e.value])),
+    scalars: (entries) => JSON.stringify(entries.filter((e) => e.kind === 'scalar').map((e) => [e.name, Number.isFinite(e.value) ? e.value : String(e.value)])),
     outputs: (entries) => n4mProcedureOutputsJson(wireOutputs(entries)),
     ridge: (x, y, lambda, scaleX) => owned((ctx) => ridge(methods, ctx, x, y, lambda, scaleX)),
     n4mm: (model) => model.toN4mm(),

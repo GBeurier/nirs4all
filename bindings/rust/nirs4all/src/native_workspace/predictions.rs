@@ -252,7 +252,7 @@ mod tests {
                 vec![serde_json::from_value(row.clone())?],
             )?;
             let artifact = scratch.path().join(run_id);
-            crate::results::save_experiment_results(native, &artifact, None)?;
+            crate::results::save_experiment_results(native, &artifact, None, None)?;
             request(
                 json!({"name":"import_experiment","artifact":artifact}),
                 false,

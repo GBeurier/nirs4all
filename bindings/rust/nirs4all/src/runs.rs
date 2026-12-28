@@ -2,7 +2,7 @@
 //!
 //! The record has `datasets`, each one with its `dataset` and its optional `folds` and
 //! `operands`, and `pipelines`. The answer holds the complete record of each pair, datasets
-//! first. `results-read` ranks the results of all of them together. A pair whose operator fails
+//! first. `results` ranks the results of all of them together. A pair whose operator fails
 //! in cross-validation is in `failed`, and `warnings` says it: the others go on.
 use std::collections::BTreeSet;
 use std::fmt;
@@ -106,7 +106,8 @@ pub(crate) fn run_pairs(
     };
     let (datasets, pipelines) = (list("datasets")?, list("pipelines")?);
     let is_option = |key: &str| RUN_OPTIONS.contains(&key) || RECIPE_OPTIONS.contains(&key);
-    let of_call = |key: &&str| ["datasets", "pipelines"].contains(key) || is_option(key);
+    let of_call =
+        |key: &&str| ["datasets", "pipelines", "prediction_names"].contains(key) || is_option(key);
     if let Some(key) = keys(record).find(|key| !of_call(key)) {
         return Err(format!("`{key}` belongs in an item of `datasets`").into());
     }
@@ -126,11 +127,20 @@ pub(crate) fn run_pairs(
             let fields = fields.filter(|(name, _)| *name != "dataset");
             let fields = fields.map(|(name, value)| (name.clone(), value.clone()));
             let mut one: Map<_, _> = fields.collect();
+            if let Some(names) = record.get("prediction_names") {
+                if one
+                    .insert("prediction_names".into(), names.clone())
+                    .is_some()
+                {
+                    return Err(format!("datasets[{d}]: prediction_names were given twice").into());
+                }
+            }
             let run_id = format!("{run_id}.{}", d * pipelines.len() + p + 1);
             let numbers = &dataset["dataset"];
             let pair = format!("pipelines[{p}] on datasets[{d}]");
             let run = || {
-                let written = written_recipe::read(pipeline, record)?;
+                let written =
+                    written_recipe::read(pipeline, record).map_err(RunError::unsupported)?;
                 if !is_native(pipeline) {
                     written_recipe::place(written, &mut one)?;
                     if let Some(name) = &names[d] {
@@ -144,7 +154,7 @@ pub(crate) fn run_pairs(
                 }
                 one.insert("pipeline".into(), written.record);
                 one.insert("dataset".into(), numbers);
-                crate::pipeline_workflow::run_pipeline(&one.into(), source_id, library, &run_id)
+                crate::pipeline_workflow::run(&one.into(), source_id, library, &run_id)
             };
             let run = at_place(&pair, several, || {
                 crate::methods::host::with_same_hosts(run)

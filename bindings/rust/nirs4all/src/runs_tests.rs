@@ -1,5 +1,4 @@
 use super::*;
-use crate::pipeline_workflow::run_pipeline;
 use crate::results_read::read_results;
 use crate::run_result::tests::{data, SCALE};
 
@@ -10,7 +9,7 @@ fn recipe(id: &str, model: &str) -> Value {
 
 fn run(record: Value) -> Result<Value, RunError> {
     let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
-    run_pipeline(&record, "spectra", library.as_ref(), "run:many")
+    crate::pipeline_workflow::run(&record, "spectra", library.as_ref(), "run:many")
 }
 
 #[test]

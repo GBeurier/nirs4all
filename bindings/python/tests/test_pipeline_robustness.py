@@ -66,6 +66,10 @@ def test_each_mode_against_numpy_and_sklearn(cohorts, step, host, mode):
             limit = radius(np.abs(cal_y - fitted.predict(change(cal_x, 0.4))), 0.8)
         assert case["scenario"]["id"] == f"{kind}:0.4"
         check(case["metrics"], new_y, points)
+        assert case["sample_ids"] == [f"n{i}" for i in range(len(points))]
+        np.testing.assert_allclose(case["point_predictions"], points[:, None], atol=1e-9)
+        [band] = case["intervals"]
+        np.testing.assert_allclose([row[0]["lower"] for row in band["cells"]], points - limit, atol=1e-9)
         [level] = case["conformal"]["results"]
         covered = np.abs(new_y - points) <= limit
         assert level["n_covered_units"] == covered.sum()
@@ -82,7 +86,7 @@ def test_noise_is_relative_seeded_and_new_for_each_row(cohorts):
     data = record("n", x, np.zeros(100))
 
     def noise(seed, *more):
-        changed = core.change_spectra([data, *more], {"kind": "spectral_noise", "severity": 0.1, "seed": seed})
+        changed = core.change_spectra([data, *more], {"kind": "spectral_noise", "severity": 0.1, "random_state": seed})
         return [np.array(each["dataset"]["sources"][0]["array"]["values"]) - x for each in changed]
     [first], [again], [other], (both, second) = noise(1), noise(1), noise(2), noise(1, data)
     np.testing.assert_array_equal(first, again)
@@ -96,7 +100,7 @@ def test_noise_is_relative_seeded_and_new_for_each_row(cohorts):
     ({"kind": "spectral_scale", "severity": -1.0}, "must be more than 0"),
     ({"kind": "spectral_scale", "severity": -1.5}, "must be more than 0"),
     ({"kind": "spectral_noise", "severity": -0.1}, "sigma"),
-    ({"kind": "spectral_noise", "severity": 0.1, "seed": -1}, "expected u32"),
+    ({"kind": "spectral_noise", "severity": 0.1, "random_state": -1}, "expected u32"),
     ({"kind": "spectral_noise", "severity": True}, "expected f64"),
     ({"kind": "spectral_noise", "severity": "0.1"}, "expected f64"),
     ({"kind": "spectral_noise"}, "finite severity")])
@@ -120,7 +124,7 @@ def test_an_operator_of_methods_is_a_scenario(cohorts):
 @pytest.mark.parametrize("mode", ["clean_frozen", "matched_recalibration"])
 def test_predictions_of_an_outside_model_have_the_same_report(cohorts, mode):
     (x, y), cal, new = cohorts["train"], cohorts["calibration"], cohorts["new"]
-    scenarios = [{"kind": "spectral_noise", "severity": 0.2, "seed": 3}, {"kind": "spectral_shift", "severity": 0.5}]
+    scenarios = [{"kind": "spectral_noise", "severity": 0.2, "random_state": 3}, {"kind": "spectral_shift", "severity": 0.5}]
     calibration = {"dataset": record("c", *cal), "coverages": [0.5, 0.8]}
     result = core.run_pipeline(record("t", x, y), [{"model": Ridge(alpha=1.0)}], host=core.SklearnHost())
     expected = core.pipeline_robustness(result, record("n", *new), scenarios, mode=mode, calibration=calibration)
@@ -143,6 +147,19 @@ def test_predictions_of_an_outside_model_have_the_same_report(cohorts, mode):
     # Nobody knows which samples trained the model: the report says it, and does not count zero.
     unknown = core.robustness_report(record("n", *new), case(), [], calibration=calibration)["reference"]
     assert unknown["trained_samples"] is None and unknown["conformal"]["training_overlap"] == "not checked"
+
+
+def test_row_numbers_of_an_outside_model_belong_to_their_dataset(cohorts):
+    x, y = cohorts["new"]
+    held = record("s", x, y) | {"numbered_rows": True}
+    other = record("s", x, y + 1) | {"numbered_rows": True}
+    points = {"sample_ids": held["dataset"]["sample_ids"], "values": y[:, None]}
+    case = {"points": points, "calibration": points}
+    calibration = {"dataset": held, "coverages": 0.8}
+    with pytest.raises(ValueError, match="24 samples or units were used to calibrate"):
+        core.robustness_report(held, case, [], calibration=calibration)
+    report = core.robustness_report(other, case, [], calibration=calibration)
+    assert report["reference"]["conformal"]["guarantee"] == "active"
 
 
 @pytest.mark.parametrize("classifier", [LogisticRegression(), RidgeClassifier()])
@@ -187,3 +204,17 @@ def test_a_file_with_its_calibration(cohorts, tmp_path):
     report = core.pipeline_robustness(calibrated, data, shift)
     assert report["scenarios"][0]["conformal"]["guarantee"] == "invalidated"
     assert "conformal" not in core.pipeline_robustness(path, data, shift)["reference"]
+
+
+def test_class_metrics_skip_only_the_missing_pair(cohorts):
+    x, y = cohorts["new"]
+    labels = np.where(y > 0, "01", "02")
+    data = record("n", x, labels) | {"schema": "nirs4all.dataset.v2", "schema_version": 2}
+    mask = np.arange(len(y)) != 3
+    data["dataset"]["target_mask"] = {"dtype": "bool", "shape": [len(y)], "values": mask.tolist()}
+    data["dataset"]["y"]["values"][3] = ""
+    points = {"sample_ids": data["dataset"]["sample_ids"], "values": np.column_stack((y > 0, y <= 0)).astype(float), "classes": ["01", "02"]}
+    report = core.robustness_report(data, {"points": points}, [])
+    [result] = report["reference"]["metrics"]
+    assert result["n_samples"] == len(y) - 1
+    assert result["metrics"]["accuracy"] == 1

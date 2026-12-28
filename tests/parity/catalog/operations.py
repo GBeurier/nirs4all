@@ -76,7 +76,7 @@ def check_training_only():
         },
     ):
         request, fits = materialize([step, ridge])
-        model = execute("pipeline-run", request)
+        model = execute("run", request)
         assert len(model["package"]["execution_bundle"]["refit_artifacts"]) == 1
         refit = predictions(model)
         if step == split:
@@ -89,12 +89,12 @@ def check_training_only():
         else:
             assert refit["sample_ids"] == fits[0]["sample_ids"]
         retrained = execute(
-            "pipeline-retrain", {"model": model, "dataset": request["dataset"]}
+            "retrain", {"model": model, "dataset": request["dataset"]}
         )
         assert predictions(retrained) == refit
         probe = dict(zip(fits[0]["sample_ids"], fits[0]["x"], strict=True))
         cold = execute(
-            "pipeline-predict",
+            "predict",
             {
                 "model": model,
                 "sample_ids": refit["sample_ids"],
@@ -111,7 +111,7 @@ def check_training_only():
         "shape": [24],
         "values": [f"g{i // 2}" for i in range(24)],
     }
-    execute("pipeline-run", request, refuse="group")
+    execute("run", request, refuse="group")
 
 
 def check_procedures():
@@ -124,7 +124,7 @@ def check_procedures():
     data = request["dataset"]["dataset"]
     data.update(y=None, target_names=[])
     data["partitions"]["values"][-2:] = ["test", "test"]
-    standalone = execute("pipeline-run", request)
+    standalone = execute("run", request)
     assert standalone["split"] is None
     (block,) = standalone["blocks"]
     ids = block["sample_ids"]
@@ -161,7 +161,7 @@ def check_procedures():
         else:
             data.update(y=None, target_names=[], task_type="regression")
         request["pipeline"]["steps"] = [transform, step]
-        operation = execute("pipeline-run", request)
+        operation = execute("run", request)
         (result,) = operation["blocks"]
         assert result["sample_ids"] == ids
         chart = {
@@ -184,7 +184,7 @@ def check_procedures():
         changed["operation"]["draws"]["sample_ids"] = ids[::-1]
         execute("procedure-charts-run", changed, block["values"], "recorded draws")
         draws["sample_ids"] = ids[::-1]
-        execute("pipeline-run", request, refuse="missing draws for ordered fit scope")
+        execute("run", request, refuse="missing draws for ordered fit scope")
         print(method, "terminal and raw chart match, wrong draw scope refused")
 
 
@@ -217,7 +217,7 @@ def check_partial():
     x = [[i + 0.125] for i in range(24)]
     source["array"].update(shape=[24, 1], values=x)
     source.update(feature_names=["prediction"], axis_coordinates={"wavelength": [900]})
-    (result,) = execute("pipeline-run", request)["blocks"]
+    (result,) = execute("run", request)["blocks"]
     observed = [i for i in range(24) if i != 7]
     observed_ids = [ids[i] for i in observed]
     assert result["sample_ids"] == observed_ids
@@ -244,7 +244,7 @@ def check_perturbation():
         "augmentation_policy": {"sample_scope": "none", "feature_scope": "train_only"},
     }
     request, fits = materialize([step])
-    first, second, refit = execute("pipeline-run", request)["blocks"]
+    first, second, refit = execute("run", request)["blocks"]
     for block, fit in zip([first, second, refit], fits[1:] + fits[:1], strict=True):
         assert block["sample_ids"] == fit["train_ids"]
         assert block["values"] != fit["x"]
@@ -254,7 +254,7 @@ def check_perturbation():
                 "values": fit["probe"],
             }
     request["dataset"]["dataset"].update(y=None, target_names=[])
-    (target_free,) = execute("pipeline-run", request)["blocks"]
+    (target_free,) = execute("run", request)["blocks"]
     assert target_free["values"] == refit["values"]
     print("Training perturbation preserves validation and works without targets")
 
@@ -320,12 +320,12 @@ def check_stack():
     request, _ = stack_case({"method_id": "aom_pop.linear_ridge_stack"})
     data = request["dataset"]["dataset"]
     data["partitions"]["values"][-2:] = ["test", "test"]
-    before = execute("pipeline-run", request)
+    before = execute("run", request)
     assert execute("stack-export-affine", before)["n4mm"]
     data["sources"][0]["array"]["values"][-1][1] += 2048
     data["y"]["values"][-1] += 2048
     after = execute(
-        "pipeline-retrain",
+        "retrain",
         {
             "model": before,
             "dataset": request["dataset"],
@@ -342,7 +342,7 @@ def check_stack():
         == after["training_outcome"]["oof_averages"]
     )
     request["stack"]["bases"][0]["params"]["heads"] = "pls"
-    execute("pipeline-run", request, refuse="incompatible stack base")
+    execute("run", request, refuse="incompatible stack base")
     print(
         "Nested stack retraining preserves all fitted states and OOF evidence under retained-test perturbation"
     )
@@ -363,7 +363,7 @@ def check_group_stack():
         base["fit_inputs"]["fold_ids"] = {
             "inner_cv": {"kind": "group_kfold", "n_splits": 3}
         }
-    package = execute("pipeline-run", request)["package"]
+    package = execute("run", request)["package"]
     assert package["effective_plan"]["node_plans"]["model:ridge"]["inner_cv"] == {
         "kind": "group_kfold",
         "n_splits": 2,

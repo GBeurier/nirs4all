@@ -11,8 +11,7 @@ from uuid import uuid4
 
 from . import _states
 from ._dataset import dataset
-from ._native_pipeline import _library
-from ._workflow import _invoke
+from ._native_pipeline import _invoke, _library
 
 
 class NativeMultimodal:
@@ -52,7 +51,7 @@ class NativeMultimodal:
     ) -> dict[str, Any]:
         return _invoke(
             cli or self._cli,
-            "native-multimodal-predict",
+            "predict",
             {"model": self._record, "dataset": dataset(data).to_dict()},
             methods_library=_library(
                 methods_library_path or self._methods_library_path
@@ -75,15 +74,23 @@ class NativeMultimodal:
         data: Any,
         *,
         methods_library_path: str | Path | None = None,
+        mode: str = "full",
+        new_model: Any = None,
+        random_state: int | None = None,
         run_id: str | None = None,
         cli: str | Path | None = None,
     ) -> NativeMultimodal:
         cli = cli or self._cli
         library = _library(methods_library_path or self._methods_library_path)
+        request = {"model": self._record, "dataset": dataset(data).to_dict(), "mode": mode}
+        if new_model is not None:
+            request["new_model"] = new_model
+        if random_state is not None:
+            request["random_state"] = random_state
         record = _invoke(
             cli,
             "native-multimodal-retrain",
-            {"model": self._record, "dataset": dataset(data).to_dict()},
+            request,
             methods_library=library,
             run_id=run_id or "run:multimodal:" + uuid4().hex,
         )
@@ -119,7 +126,7 @@ def run_multimodal(
     library = _library(methods_library_path)
     record = _invoke(
         cli,
-        "native-multimodal-run",
+        "run_multimodal",
         {
             "dataset": dataset(data).to_dict(),
             "pipeline": dict(pipeline),

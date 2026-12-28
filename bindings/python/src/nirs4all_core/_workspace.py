@@ -64,19 +64,19 @@ class Workspace:
         self._exports: tempfile.TemporaryDirectory[str] | None = None
         self.closed = False
 
-    def _pin(self) -> dict[str, Any]:
+    def _pin(self, *, write: bool = False) -> dict[str, Any]:
         if self.closed:
             raise RuntimeError("workspace is closed")
-        return {self._revision_field: self.revision, "expected_workspace_id": self.workspace_id}
+        return {"expected_revision" if write else self._revision_field: self.revision, "expected_workspace_id": self.workspace_id}
 
     def _read(self, operation: str, **fields: Any) -> dict[str, Any]:
         return native_workspace(self.path, operation, read_only=True, cli=self._cli, **self._pin(), **fields)
 
     def _write(self, operation: str, **fields: Any) -> Any:
         """Change the catalog, then pin the new revision."""
-        self._pin()
-        receipt = native_workspace(self.path, operation, cli=self._cli, expected_workspace_id=self.workspace_id, **fields)
-        view = native_workspace(self.path, "list", read_only=True, cli=self._cli, expected_workspace_id=self.workspace_id)
+        receipt = native_workspace(self.path, operation, cli=self._cli, **self._pin(write=True), **fields)
+        view = native_workspace(self.path, "list", read_only=True, cli=self._cli,
+                                expected_workspace_id=self.workspace_id, expected_revision=receipt["revision"])
         self.revision, self._catalog = view["revision"], view["result"]
         return receipt["result"]
 
@@ -114,9 +114,7 @@ class Workspace:
 
     def predictions(self, *run_ids: str) -> Predictions:
         """The scored rows of these runs, or of every finished run, to rank and filter together."""
-        self._pin()
-        stored = [entry["run_id"] for entry in self._catalog["runs"] if entry["profile"] == "nirs4all.experiment.v2"]
-        return Predictions(self._read("query", run_id=list(run_ids) or stored)["result"], self._cli)
+        return Predictions(self._read("query", run_id=list(run_ids) or None)["result"], self._cli)
 
     def import_run(self, experiment: Experiment | str | Path) -> None:
         """Add a saved run: the folder that `RunResult.save` writes."""
@@ -131,7 +129,7 @@ class Workspace:
 
     def remove_run(self, run_id: str) -> None:
         """Remove a run, finished or failed. `backup` then makes a copy without its files."""
-        self._write("remove_run", run_id=run_id, workspace_id=self.workspace_id, expected_revision=self.revision)
+        self._write("remove_run", run_id=run_id, workspace_id=self.workspace_id)
 
     def merge(self, source: Workspace | str | Path) -> dict[str, Any]:
         """Copy what another workspace has and this one does not. The answer counts the
@@ -141,10 +139,10 @@ class Workspace:
 
     def backup(self, destination: str | Path) -> Path:
         """Copy this revision to a new folder, without the files that nothing uses."""
-        self._pin()
+        pin = self._pin(write=True)
         target = _new_path(destination).absolute()
         native_workspace(self.path, "backup", destination=str(target), read_only=True, cli=self._cli,
-                         expected_revision=self.revision, expected_workspace_id=self.workspace_id)
+                         **pin)
         return target
 
     def save_recipe(
@@ -185,32 +183,27 @@ class Workspace:
         """Read a profile's history, ordered by descending publication revision."""
         return self._read("read_records", profile=profile, offset=offset, limit=limit)["result"]
 
-    def _entry(self, run_id: str) -> dict[str, Any]:
-        self._pin()
-        for entry in self._catalog["runs"]:
-            if entry["run_id"] == run_id:
-                if not entry.get("model_retained"):
-                    for other in self._catalog.get("experiment_variants", ()):
-                        if other["run_id"] == run_id:
-                            return other
-                return entry
-        raise KeyError(run_id)
+    def _entry(self, run_id: str, *, session: bool = False) -> str | None:
+        try:
+            return self._read("experiment_entry", run_id=run_id, session=session)["result"]
+        except RuntimeError as error:
+            if str(error).endswith("unknown_entry"):
+                raise KeyError(run_id) from None
+            raise
 
     def _view(self, run_id: str) -> Experiment:
         return open_workspace_experiment(self.path, run_id, cli=self._cli, **self._pin())
 
     def experiment(self, run_id: str) -> Experiment:
         """Open a closed result, retaining a portable model until handle close."""
-        entry = self._entry(run_id)
-        if "model.n4a" not in entry.get("members", {}):
+        digest = self._entry(run_id)
+        if digest is None:
             return self._view(run_id)
         if self._exports is None:
             self._exports = tempfile.TemporaryDirectory(prefix="nirs4all-models-")
-        path = Path(self._exports.name) / entry["sha256"]
-        if path.exists():
-            self._read("identity")
-        else:
-            self._read("export_run", run_id=run_id, experiment_sha256=entry["sha256"], destination=str(path))
+        path = Path(self._exports.name) / digest
+        if not path.exists():
+            self._read("export_run", run_id=run_id, experiment_sha256=digest, destination=str(path))
         return open_experiment(path)
 
     def query_predictions(self, run_id: str) -> list[dict[str, Any]]:
@@ -227,19 +220,15 @@ class Workspace:
 
     def session(self, run_id: str, *, methods_library_path: str | Path | None = None, host: Any = None) -> WorkspaceSession:
         """Bind prediction to a single native archive. ``host`` runs its operators: see ``run_pipeline``."""
-        entry = self._entry(run_id)
-        if entry.get("host_refit") is not None:
-            raise ValueError("host_runtime_required")
-        if "model.n4a" not in entry.get("members", {}):
-            raise ValueError("model_not_retained")
+        self._entry(run_id, session=True)
         return WorkspaceSession(self, run_id, methods_library_path, host)
 
     def export(self, destination: str | Path) -> Path:
         """Pack the complete revision, including opaque records and states."""
-        self._pin()
+        pin = self._pin(write=True)
         target = _new_path(destination)
         native_workspace(self.path, "pack", destination=str(target), read_only=True, cli=self._cli,
-                         expected_revision=self.revision, expected_workspace_id=self.workspace_id)
+                         **pin)
         return target
 
 
@@ -308,17 +297,8 @@ def save_workspace(
 ) -> Workspace:
     """Publish a group of distinct experiments to an absent destination."""
     target = _new_path(destination)
-    with tempfile.TemporaryDirectory(prefix=".workspace-", dir=target.parent) as scratch:
-        stage = Path(scratch) / "project"
-        native_workspace(stage, "create", project_id=project_id, cli=cli)
-        for value in experiments:
-            source = value.path if isinstance(value, Experiment) else value
-            native_workspace(stage, "import_experiment", artifact=str(source), cli=cli)
-        view = native_workspace(stage, "list", read_only=True, cli=cli)
-        if len(view["result"]["runs"]) != len(experiments):
-            raise ValueError("Duplicate native workspace run")
-        native_workspace(stage, "backup", destination=str(target), read_only=True,
-                         expected_revision=view["revision"], expected_workspace_id=view["workspace_id"], cli=cli)
+    paths = [str(value.path if isinstance(value, Experiment) else value) for value in experiments]
+    native_workspace(target, "create", project_id=project_id, experiments=paths, cli=cli)
     return open_workspace(target, cli=cli)
 
 

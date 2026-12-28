@@ -1,0 +1,8 @@
+function X = x(data, selector, include_augmented)
+%X The spectra of the selected rows, with sources side by side. See nirs4all.rows.
+if nargin < 2, selector = struct(); end
+if nargin < 3, include_augmented = true; end
+table = nirs4all.rows(data, selector, include_augmented);
+blocks = nirs4all.internal.datasetMatrices(data, table.position);
+X = [blocks{:}];
+end

@@ -2,10 +2,66 @@
 
 ## [0.11.0] - Unreleased
 
+- Calibration and robustness use dataset selectors. Use `random_state` for draws. Full retraining keeps folds, repetitions and scores by sample. Core returns the same results and explanation options to all four SDKs.
+
+- SHAP and LIME use the same background draw, row checks, feature order and output names as Methods. Predictions and explanations name the fitted model.
+- A search accepts `n_jobs: 1` and refuses other values. Give the run its own `n_jobs` to train folds together.
+- Rust and the command line use short names such as `run` and `predict`. JavaScript and Octave use snake_case for functions, arguments and fields. See `conformance/api.yaml`.
+
+- JavaScript and Octave keep folds and other settings when renaming a dataset, align added spectra by source and band, and find integer sample IDs stored as text.
+Python Core now uses recipes for Methods training, stacking, multimodal prediction and refitting. Use `run_pipeline`, `model.export` and `load_model`.
+- Explanations send masks to user models in batches, keeping the name, group, unit and metadata of the explained row.
+- Explanations compare contributions with the model's prediction.
+- Robustness reads numeric text, keeps model class order and leaves R² undefined for one row. Calibration and robustness exclude training copies and report their count. Runs with different target columns cannot share a winner.
+- Explanations keep the names, groups and metadata of masked rows and compare contributions with the model's prediction.
+- Classification robustness scores use the rows with a measured label.
+- Searches check parameter names before fitting, including ml.js options and the steps of a scikit-learn Pipeline. Python estimators can take extra constructor arguments through `**kwargs`.
+Regression calibration accepts measured targets written as numeric text and names the first unreadable row.
+Datasets in Octave and JavaScript now support row selection, tags, copies, metadata edits and declarations before training.
+Predictions include class labels and their `raw_values`. Each dataset in a batch receives `prediction_names`.
+Full retraining reads the supplied folds and refuses a replacement model, including for multimodal runs.
+A page checks the experiment index, results and model together. Core saves and reads calibration and robustness records for all languages.
+- The `diagnostics` command scores arrays and validation folds in Python, R, Octave and JavaScript.
+- Python and JavaScript read workspace `dsl` documents and require nonnegative integer seeds.
+  Use `await` with `loadPipelineDefinition` and `portableClassNames`. Display accepts host classes.
+- Saving and opening Python experiments no longer requires the DAG-ML Python package.
+- Python workspace writes refuse a stale handle. Selecting a model by row works across runs whose targets cannot be ranked together.
+- Python expansion and variant descriptions both refuse negative global seeds. A sample cannot hide an invalid mixed choice.
+- Python no longer exports the duplicate release topology manifest and facade lists. Use `__all__` for exports and `compat/upstreams.toml` for package names and roles.
+
+Train with a recipe in every language. Search trials now use the mean of the fold scores.
+Robustness reports include `sample_ids`, `point_predictions` and `intervals` for the reference and each scenario.
+
+| Removed from Python Core | Use instead | Program commands |
+| --- | --- | --- |
+| `run`, `Workflow` | `run_pipeline`, `NativePipeline` | `workflow-run` → `pipeline-run` |
+| `predict`, `retrain` | `model.predict`, `model.retrain` | `workflow-predict` → `pipeline-predict`, repeat `pipeline-run` to retrain |
+| `export`, `load` | `model.export`, `load_model` | `workflow-load` → `pipeline-load`, write with `pipeline-export` |
+| `tune`, `TuningResult` | `run_pipeline` with `tuning` in the recipe | `tuning-run` → `pipeline-run` |
+| `resume_tuning`, `load_tuning` | `search_checkpoint` with `storage` and `resume` for trials, `load_model` for a saved model | `tuning-load` → `pipeline-load` for the model |
+| `calibrate`, `CalibratedWorkflow`, `export_calibrated` | `calibrate_pipeline` with `archive` | `conformal-calibrate` → `conformal-pipeline` |
+| `load_calibrated`, `predict_calibrated`, `conformal_metrics` | `predict_intervals` on the file with labelled rows, or `apply_calibration` | `conformal-load`, `conformal-predict`, `conformal-metrics` → `conformal-pipeline` or `conformal-predictions` |
+| `robustness` | `pipeline_robustness` or `robustness_report` | `robustness` → `robustness-pipeline` or `robustness-predictions` |
+
+- Calibration and robustness now select rows before prediction, including for transferred models. Octave and JavaScript also accept a function, and JavaScript accepts an object with `predict`.
+- Use `n4a-inspect` and `n4a-read` in place of `inspect` and `read-member`, and `results-read` for run directories. Replay verified packages with the loaded replay functions. In Python, use `open_native_package(path).view()` for the package view and `predict_methods_archive_v2_matrix(experiment.model_archive, ...)` for matrix predictions.
+- In R and Node.js, `role-apply` returns the class labels stored by a Python classifier.
+- Corrected the workspace and transform examples and the options for explaining predictions in Octave.
+- Chart steps and chart commands accept a host operator as `renderer`. Core calls it only when drawing the picture.
+- Octave and Node.js controllers can split rows, filter them and make training copies. They receive row metadata and the spectral axis.
+  Recipes can also name Octave functions and classes, JavaScript functions and models of ml.js.
+- Workspace predictions and each target of a multimodal prediction now say which rows were numbered, so calibration can tell them from named samples.
+- `best_params` returns NaN and infinities as numbers in Python, R, Octave and JavaScript.
+- A search checks the parameter names declared by a host before the first fit, including those in `train_params`.
+- The notice about an axis without a unit names only the selected source.
+- A run hashes the Methods library once and checks the private copy against the original bytes.
+- A search with extra rows computes the parent of unnamed training rows once.
+- Robustness reports for an outside model compare row numbers only within the same dataset.
+
 - A name given after a matrix prediction counts as a name in calibration, even when it is `predict:3`.
 - An `exclude` on metadata leaves the rows of `score_data` and `calibration_data` intact.
 
-- Model files and workspaces of earlier versions are refused. Train again or predict with the version that wrote the file.
+- Model files and workspaces of earlier versions are refused, including native models from 1.10. Train again or predict with the version that wrote the file.
 - The shared scenarios now check residual models and grouped topology searches in all five SDKs, and repeated
   cross-validation and aggregation of scans from arrays in Rust.
 

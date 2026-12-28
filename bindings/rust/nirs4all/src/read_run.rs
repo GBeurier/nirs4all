@@ -1,8 +1,9 @@
-//! What a host reads in the answer of `pipeline-run`, whose text it keeps as it is: the results
+//! What a host reads in the answer of `run`, whose text it keeps as it is: the results
 //! of one or several runs, and the final model of one row of them.
 use std::collections::BTreeSet;
 
 use dag_ml_core::{without_states, NodeId};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::results_read::read_results;
@@ -47,12 +48,76 @@ fn classes(run: &Value) -> Vec<Value> {
     }
 }
 
+/// The name of the output, including a join or a base model selected by row.
+pub(crate) fn model_name(run: &Value) -> String {
+    let output = &run["package"]["output_bindings"][0]["node_id"];
+    if let Some(id) = output.as_str() {
+        if let Some(name) = run["results"]["manifest"]["run"]["models"][id]["name"].as_str() {
+            return name.into();
+        }
+    }
+    // A saved model has its fitted graph even without the results of the run.
+    let nodes = &run["package"]["template"]["graph"]["nodes"];
+    let mut models = nodes
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .filter(|node| node["kind"] == "model");
+    models
+        .clone()
+        .find(|node| node["id"] == *output)
+        .or_else(|| models.next())
+        .and_then(|node| dag_ml_core::NodeSpec::deserialize(node).ok())
+        .and_then(|node| crate::run_result::described(&node, &Value::Null))
+        .and_then(|model| model["name"].as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// The public results command reads a live model or stored results.
+pub fn results(mut input: Value) -> Result<Value, String> {
+    let request = input
+        .get_mut("request")
+        .map(Value::take)
+        .unwrap_or_else(|| json!({}));
+    answer(request, |request| match input.get("model") {
+        Some(run) => read_run(run, request),
+        None => read_results(&input["results"], request),
+    })
+}
+
+/// The command and an in-process reader give the same answer.
+pub fn answer(
+    mut request: Value,
+    read: impl FnOnce(&Value) -> Result<Vec<Value>, String>,
+) -> Result<Value, String> {
+    request
+        .as_object_mut()
+        .ok_or("give the results options as an object")?
+        .entry("name")
+        .or_insert(json!("top"));
+    if matches!(request["name"].as_str(), Some("top" | "query")) && request["arrays"].is_null() {
+        request["arrays"] = json!(true);
+    }
+    for key in ["group_by", "by", "metrics"] {
+        if request[key].is_string() {
+            request[key] = Value::Array(vec![request[key].take()]);
+        }
+    }
+    let mut rows = read(&request)?;
+    Ok(match request["name"].as_str() {
+        Some("classes") => rows[0]["classes"].take(),
+        Some("best" | "notes" | "validate") => rows.remove(0),
+        _ => Value::Array(rows),
+    })
+}
+
 /// The answer of [`read_results`] for `answer`, one run or several. `notes` also has the recipes
 /// that failed beside the others, in `failed`, and says it first in `warnings`. `classes` are
 /// those of the final model, and `steps` its steps before the models.
 pub fn read_run(answer: &Value, request: &Value) -> Result<Vec<Value>, String> {
     let records = records(answer);
-    if ["classes", "steps"]
+    if ["classes", "steps", "model_name"]
         .iter()
         .any(|name| request["name"] == *name)
     {
@@ -64,9 +129,10 @@ pub fn read_run(answer: &Value, request: &Value) -> Result<Vec<Value>, String> {
                 &best
             }
         };
-        return match request["name"] == "steps" {
-            true => crate::pipeline_workflow::pipeline_steps::pipeline_steps(run),
-            false => Ok(vec![json!({ "classes": classes(run) })]),
+        return match request["name"].as_str() {
+            Some("model_name") => Ok(vec![json!({"model_name":model_name(run)})]),
+            Some("steps") => crate::pipeline_workflow::pipeline_steps::pipeline_steps(run),
+            _ => Ok(vec![json!({ "classes": classes(run) })]),
         };
     }
     if records.iter().any(|run| run["results"].is_null()) {
@@ -107,11 +173,9 @@ pub fn final_model(answer: &Value, row: Option<&Value>) -> Result<Value, String>
     let best = match row {
         Some(_) => Value::Null,
         None => {
-            let mut found = read_run(answer, &json!({"name": "best"}))?[0].take();
-            match found["final"].take() {
-                Value::Null => found["cv"].take(),
-                last => last,
-            }
+            let mut found = read_run(answer, &json!({"name": "best","with_scope":true}))?[0].take();
+            let scope = found["scope"].take();
+            found[scope.as_str().unwrap()].take()
         }
     };
     let wanted = row.unwrap_or(&best);

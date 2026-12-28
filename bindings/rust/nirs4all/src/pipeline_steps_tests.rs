@@ -1,7 +1,7 @@
 //! The rows after the steps of a stored model, against values computed here from their formula.
 use super::*;
 use crate::pipeline_workflow::pipeline_steps::pipeline_steps;
-use crate::pipeline_workflow::transform_pipeline;
+use crate::pipeline_workflow::transform;
 
 type Table = Vec<Vec<f64>>;
 
@@ -17,7 +17,7 @@ fn new_rows() -> Table {
 fn ask(record: &Value, x: &Table, step: Value) -> Result<Vec<Value>, String> {
     let ids = ["z", "a", "m"];
     let request = json!({"model": record, "x": x, "sample_ids": ids, "step": step});
-    let answer = transform_pipeline(&request, &library(), "transform")?;
+    let answer = transform(&request, &library(), "transform")?;
     let tables = answer["tables"].as_array().unwrap().clone();
     for table in &tables {
         assert_eq!(table["sample_ids"], json!(ids));
@@ -177,13 +177,13 @@ fn each_source_keeps_its_place_and_its_name() {
     let dsl = json!([{"class": SNV}, model()]);
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl});
     let request = json!({"dataset": data, "pipeline": recipe});
-    let record = run_pipeline(&request, "", &library(), "step-sources").unwrap();
+    let record = crate::pipeline_workflow::run(&request, "", &library(), "step-sources").unwrap();
     let mut rows = data.clone();
     rows["dataset"]["partitions"]["values"] = json!(vec!["predict"; 12]);
     rows["dataset"]["partitions"]["dtype"] = json!("<U7");
     rows["fold_ids"] = json!(vec![Value::Null; 12]);
     let request = json!({"model": record, "dataset": rows});
-    let answer = transform_pipeline(&request, &library(), "transform").unwrap();
+    let answer = transform(&request, &library(), "transform").unwrap();
     let read = &answer["tables"][0];
     assert_eq!(read["sample_ids"], data["dataset"]["sample_ids"]);
     let own = |at: usize| snv(&table(&data["dataset"]["sources"][at]["array"]["values"]));

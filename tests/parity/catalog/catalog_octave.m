@@ -54,14 +54,14 @@ fclose(fid);
 end
 
 function [text,cold,prob] = sdk(root,r)
-cold = false; prob = false; library = struct('methodsLibrary',getenv('N4M_LIBRARY_PATH'));
+cold = false; prob = false; library = struct('methods_library',getenv('N4M_LIBRARY_PATH'));
 if isfield(r,'operation')
     s = r.source; matrix = fullfile(root,'matrix');
     file = fopen(matrix,'wb','ieee-le'); fwrite(file,s.x,'double'); fclose(file);
     record = nirs4all.internal.toJSON(struct('sample_ids',{s.sample_ids(:).'},'cols',s.cols,'package_id','package:octave:catalog'),true);
     operation = r.operation; if ~ischar(operation), operation = nirs4all.internal.toJSON(operation,true); end
-    [~,text] = nirs4all.command('procedure-charts-run', struct('matrix',matrix,'methodsLibrary',getenv('N4M_LIBRARY_PATH'), ...
-        'methodsLibrarySha256',getenv('N4M_EXPECTED_LIBRARY_SHA256')), [record(1:end-1) ',"operation":' operation '}']);
+    [~,text] = nirs4all.command('procedure-charts-run', struct('matrix',matrix,'methods_library',getenv('N4M_LIBRARY_PATH'), ...
+        'methods_library_sha256',getenv('N4M_EXPECTED_LIBRARY_SHA256')), [record(1:end-1) ',"operation":' operation '}']);
 elseif isfield(r,'numerical')
     request = r.numerical;
     if strcmp(r.op.method_id,'diagnostics.explain.model_agnostic')
@@ -72,12 +72,12 @@ elseif isfield(r,'numerical')
     end
     [~,text] = nirs4all.command('numerical-procedure-run', library, request);
 else
-    operands = []; args = {'saveArtifacts',false};
+    operands = []; args = {'save_artifacts',false};
     if isfield(r,'operands'), operands = nirs4all.internal.fromJSON(r.operands); end
-    if isfield(r,'prediction_names'), args = [args {'predictionNames',r.prediction_names}]; end
+    if isfield(r,'prediction_names'), args = [args {'prediction_names',r.prediction_names}]; end
     if isfield(r,'stack'), recipe = r.stack; else, recipe = r.pipeline; end
     model = nirs4all.run(recipe,nirs4all.dataset(r.dataset,[],'operands',operands),args{:});
-    text = nirs4all.nativeJSON(model);
+    text = nirs4all.native_json(model);
     if r.replay || isfield(r,'stack')
         data = jsondecode(r.dataset).dataset;
         x = reshape(r.replayValues, data.sources.array.shape(2), []).';
@@ -95,7 +95,7 @@ else
                 prob = true;
             end
         else
-            replay = nirs4all.nativeJSON(nirs4all.predict(model,x,'sampleIds',data.sample_ids));
+            replay = nirs4all.native_json(nirs4all.predict(model,x,'sample_ids',data.sample_ids));
             if isfield(r, "stack")
                 bytes = uint8(nirs4all.command('stack-export-affine', library, text).n4mm);
                 assert(isequal(char(reshape(bytes(1:4),1,4)), "N4MM"));
@@ -194,7 +194,7 @@ for i=1:numel(steps)
         out = struct('sample_ids',{d.sample_ids},'values',{rows(model.predict(probe))});
         if strcmp(role,'classifier') && isfield(r,'prediction_names')
             out.classes = model.classes();
-            out.probabilities = rows(model.predictProba(probe));
+            out.probabilities = rows(model.predict_proba(probe));
         end
     end
     model.close();

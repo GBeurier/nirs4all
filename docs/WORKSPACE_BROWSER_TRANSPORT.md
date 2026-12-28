@@ -23,15 +23,16 @@ examples.
 ## Read an experiment in the browser
 
 A page cannot open a workspace, because it has no folder. It opens one experiment. The operation `export_run` writes
-its files in a folder, and the page gets their bytes, by their path in this folder:
+its files in a folder. Give the page the bytes of `experiment.json`, the three files under `results/` and
+`model.n4a` when the index names it. Use each file's path relative to the folder as its key in `files`.
 
 ```js
-import { openExperiment, results, predict } from 'nirs4all';
+import { open_experiment, results, predict } from 'nirs4all';
 
-const experiment = await openExperiment(files); // { 'results/manifest.json': Uint8Array, ... }
+const experiment = await open_experiment(files); // { 'results/manifest.json': Uint8Array, ... }
 const { final, cv } = await results(experiment, 'best');
 const rows = await results(experiment, 'top', { n: 5 });
 const prediction = await predict(experiment.model, X); // when the files have model.n4a
 ```
 
-`openExperiment` checks the hash of each file. It refuses an experiment with a file that is missing or changed.
+`open_experiment` checks the hash of each file. It refuses an experiment with a file that is missing or changed.

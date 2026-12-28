@@ -20,8 +20,6 @@ pub trait FacetMemberSource {
 }
 
 /// A requirement derived from validated owner content, never a manifest hint.
-/// N4MC's importer also makes its producer minor a runtime admission minimum;
-/// other wire families retain their declared capability floors.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativeRuntimeRequirement {
     pub artifact_id: dag_ml_core::ArtifactId,
@@ -70,7 +68,6 @@ fn state_path(path: &str, folder: &str, extension: &str) -> bool {
 
 fn native_requirements(
     records: &[dag_ml_core::RefitArtifactRecord],
-    raw_artifact_payloads: &FittedStates,
 ) -> FacetResult<Vec<NativeRuntimeRequirement>> {
     let mut requirements = Vec::new();
     for record in records {
@@ -84,27 +81,6 @@ fn native_requirements(
                 crate::methods_contracts::METHODS_N4ME_MIN_ABI_MINOR,
             )),
             "methods_role_pipeline" => Some((crate::methods_contracts::METHODS_ABI_MAJOR, 14)),
-            "methods_role_classifier_pipeline" => {
-                Some((crate::methods_contracts::METHODS_ABI_MAJOR, 17))
-            }
-            "methods_multimodal_classifier_pipeline" => {
-                // The root proof already validated the wrapper, signed recipe,
-                // raw identity and complete nested state. Read only its state
-                // projection here; ArtifactRef ABI hints cannot override bytes.
-                #[derive(serde::Deserialize)]
-                struct N4mcState {
-                    state: Vec<u8>,
-                }
-                let raw = raw_artifact_payloads
-                    .get(&artifact.id)
-                    .ok_or_else(|| invalid_payload("missing validated N4MC wrapper"))?;
-                let wrapper: N4mcState = serde_json::from_slice(raw)?;
-                Some(
-                    crate::methods_contracts::classification_state::validated_n4mc_abi_requirement(
-                        &wrapper.state,
-                    )?,
-                )
-            }
             // N4MF has no producer-minor restriction; do not invent one.
             _ => None,
         };
@@ -209,11 +185,7 @@ fn native_records(
                     ));
                 }
             }
-            "methods_multimodal_pipeline"
-            | "methods_role_classifier_pipeline"
-            | "methods_multimodal_classifier_pipeline"
-                if !child =>
-            {
+            "methods_multimodal_pipeline" if !child => {
                 super::composites::validate_record_composite(record, Some(bytes), plan)?;
             }
             _ => {
@@ -514,7 +486,7 @@ pub fn validate_selected_native_closure(
                 .map(|package| &package.outcome.execution_bundle.refit_artifacts)
         })
         .ok_or_else(|| error("expected native package"))?;
-    let runtime_requirements = native_requirements(records, raw_model_payloads(&root)?)?;
+    let runtime_requirements = native_requirements(records)?;
     let state_members = expected_facet_state_members(root_id, &root)?;
     Ok(NativePackageClosure {
         root,
@@ -522,93 +494,6 @@ pub fn validate_selected_native_closure(
         state_members,
         runtime_requirements,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn n4mc_requirements_use_validated_producer_bytes_not_artifact_abi_hints() {
-        // Header projection witness only. The private caller runs after the
-        // complete owner proof; this unit creates no scientific closure proof.
-        let mut state = b"N4MC".to_vec();
-        for value in [1_u32, 2, 20, 0] {
-            state.extend(value.to_le_bytes());
-        }
-        let raw = serde_json::to_vec(&json!({"state": state})).unwrap();
-        let digest = facet_sha256(&raw);
-        let record: dag_ml_core::RefitArtifactRecord = serde_json::from_value(json!({
-            "node_id":"model:n4mc", "controller_id":"controller:methods.python.multimodal.classification",
-            "params_fingerprint":"a".repeat(64),
-            "artifact":{"id":"artifact:n4mc", "kind":"methods_multimodal_classifier_pipeline",
-                "controller_id":"controller:methods.python.multimodal.classification", "backend":"raw",
-                "uri":format!("artifacts/{digest}.json"), "content_fingerprint":digest,
-                "size_bytes":raw.len(), "abi_major":2, "abi_min_minor":17}
-        })).unwrap();
-        let raw_payloads = BTreeMap::from([(record.artifact.id.clone(), raw.into())]);
-        let requirements =
-            native_requirements(std::slice::from_ref(&record), &raw_payloads).unwrap();
-        assert_eq!(
-            requirements,
-            vec![NativeRuntimeRequirement {
-                artifact_id: record.artifact.id.clone(),
-                artifact_kind: record.artifact.kind.clone(),
-                abi_major: 2,
-                abi_min_minor: 20,
-            }]
-        );
-        let required = &requirements[0];
-        assert!(
-            crate::methods_contracts::validate_methods_abi_compatibility(
-                2,
-                17,
-                required.abi_major,
-                required.abi_min_minor
-            )
-            .is_err()
-        );
-        crate::methods_contracts::validate_methods_abi_compatibility(
-            2,
-            20,
-            required.abi_major,
-            required.abi_min_minor,
-        )
-        .unwrap();
-
-        // Other wire importers do not require runtime minor >= producer minor.
-        let mut other = record;
-        for (kind, expected_minor) in [
-            (
-                crate::methods_contracts::NATIVE_ESTIMATOR_ARTIFACT_KIND,
-                Some(13),
-            ),
-            ("methods_role_classifier_pipeline", Some(17)),
-            ("methods_multimodal_pipeline", None),
-        ] {
-            other.artifact.kind = kind.into();
-            let requirements =
-                native_requirements(std::slice::from_ref(&other), &raw_payloads).unwrap();
-            assert_eq!(
-                requirements.first().map(|required| required.abi_min_minor),
-                expected_minor
-            );
-        }
-        other.artifact.kind = "n4m_model".into();
-        other.artifact.controller_id =
-            dag_ml_core::ControllerId::new(crate::methods_contracts::METHODS_PLS_CONTROLLER_ID)
-                .unwrap();
-        other.controller_id = other.artifact.controller_id.clone();
-        other.artifact.abi_min_minor =
-            Some(crate::methods_contracts::METHODS_PLS_N4MM_MIN_ABI_MINOR);
-        let requirements =
-            native_requirements(std::slice::from_ref(&other), &raw_payloads).unwrap();
-        assert_eq!(
-            requirements[0].abi_min_minor,
-            crate::methods_contracts::METHODS_PLS_N4MM_MIN_ABI_MINOR
-        );
-    }
 }
 
 #[cfg(test)]
@@ -773,35 +658,19 @@ mod legacy_semantics_tests {
     }
 
     #[test]
-    fn mixed_classifier_and_regression_requirements_retain_exact_families() {
-        // Requirement projection only, like the old storage inventory witness.
-        // Full fitted classifier admission remains covered by its owner tests.
+    fn each_model_has_its_own_runtime_requirement() {
         let (_, package) = role_transport_fixture(true);
-        let mut records = package.execution_bundle.refit_artifacts.clone();
-        let mut raw = package.execution_bundle.raw_artifact_payloads.clone();
-        for (kind, suffix) in [
-            ("methods_role_classifier_pipeline", "role-classifier"),
-            (
-                "methods_multimodal_classifier_pipeline",
-                "multimodal-classifier",
-            ),
-            ("methods_multimodal_pipeline", "multimodal-regression"),
+        let mut records = package.execution_bundle.refit_artifacts;
+        for kind in [
+            crate::methods_contracts::NATIVE_ESTIMATOR_ARTIFACT_KIND,
+            "methods_multimodal_pipeline",
         ] {
             let mut record = records[0].clone();
-            record.artifact.id =
-                dag_ml_core::ArtifactId::new(format!("artifact:{suffix}")).unwrap();
+            record.artifact.id = dag_ml_core::ArtifactId::new(format!("artifact:{kind}")).unwrap();
             record.artifact.kind = kind.into();
-            let mut state = b"N4MC".to_vec();
-            for value in [1_u32, 2, 20, 0] {
-                state.extend(value.to_le_bytes());
-            }
-            raw.insert(
-                record.artifact.id.clone(),
-                serde_json::to_vec(&json!({"state": state})).unwrap().into(),
-            );
             records.push(record);
         }
-        let requirements = native_requirements(&records, &raw).unwrap();
+        let requirements = native_requirements(&records).unwrap();
         for record in &records {
             let requirement = requirements
                 .iter()
@@ -809,8 +678,7 @@ mod legacy_semantics_tests {
             let minor = match record.artifact.kind.as_str() {
                 "n4m_model" => Some(crate::methods_contracts::METHODS_PLS_N4MM_MIN_ABI_MINOR),
                 "methods_role_pipeline" => Some(14),
-                "methods_role_classifier_pipeline" => Some(17),
-                "methods_multimodal_classifier_pipeline" => Some(20),
+                crate::methods_contracts::NATIVE_ESTIMATOR_ARTIFACT_KIND => Some(13),
                 "methods_multimodal_pipeline" => None,
                 _ => unreachable!(),
             };
@@ -987,30 +855,6 @@ mod legacy_semantics_tests {
         record.artifact.content_fingerprint = Some(raw);
         record.artifact.size_bytes = Some(modified.len() as u64);
         assert!(role_payload::validate_role_payload(&record, &modified).is_err());
-    }
-
-    #[test]
-    fn python_role_plugin_requires_both_exact_controller_owners() {
-        let (_, package) = role_transport_fixture(false);
-        let original = &package.execution_bundle.refit_artifacts[0];
-        let bytes = &package.execution_bundle.raw_artifact_payloads[&original.artifact.id];
-        let mut python = original.clone();
-        python.artifact.plugin = Some("dagml.methods.python.regression".into());
-        assert!(role_payload::validate_role_payload(&python, bytes).is_err());
-        python.artifact.controller_id =
-            dag_ml_core::ControllerId::new("controller:methods.python.regression").unwrap();
-        assert!(role_payload::validate_role_payload(&python, bytes).is_err());
-        python.controller_id = python.artifact.controller_id.clone();
-        role_payload::validate_role_payload(&python, bytes).unwrap();
-        let mut foreign = python.clone();
-        foreign.artifact.controller_id = original.artifact.controller_id.clone();
-        assert!(role_payload::validate_role_payload(&foreign, bytes).is_err());
-        let mut unknown = python.clone();
-        unknown.artifact.plugin = Some("dagml.methods.python.regression.v2".into());
-        assert!(role_payload::validate_role_payload(&unknown, bytes).is_err());
-        let mut wrong_version = python;
-        wrong_version.artifact.plugin_version = Some("1.0.1".into());
-        assert!(role_payload::validate_role_payload(&wrong_version, bytes).is_err());
     }
 
     #[test]

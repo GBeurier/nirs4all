@@ -31,8 +31,8 @@ class HostProgram:
     """The program of another language, for the ``host`` of a run or of a prediction.
 
     Core starts it for the operators of ``language``, as ``r:mixOmics::pls``. ``program`` is the
-    path of ``Rscript`` for ``r``, of a Python for ``python``, or the ``executable`` that
-    `prepare_r_runtime` and `prepare_python_runtime` give. Without it, Core takes the path in
+    path of ``Rscript`` for ``r``, of a Python for ``python``, or of an executable prepared by Core.
+    Without it, Core takes the path in
     the variable ``NIRS4ALL_HOST_R`` or ``NIRS4ALL_HOST_PYTHON``.
     """
 
@@ -138,3 +138,21 @@ def installed_host() -> Any:
     from .._sklearn_host import SklearnHost
 
     return SklearnHost()
+
+
+def prediction_rows(datasets: list[Any], selectors: list[Any], scenario: Any = None, sources: Any = None, random_state: int = 0) -> list[Any]:
+    """The selected rows of each dataset for a host predictor, optionally after a change of spectra."""
+    from .._native_pipeline import _invoke, _library, _record
+
+    request = {"datasets": [_record(data) for data in datasets], "selectors": selectors, "random_state": random_state, "scenario": scenario, "sources": sources}
+    answer = _invoke(None, "change_spectra", request, methods_library=_library(None))
+    return answer["datasets"]
+
+
+def calibrate_points(data: Any, points: dict[str, Any], *, repetition: str | None = None, **options: Any) -> dict[str, Any]:
+    """Calibrate a host prediction against its rows in a labelled dataset."""
+    from .._conformal import _options
+    from .._native_pipeline import _invoke, _library, _record, _warned
+
+    request = {"dataset": _record(data), "points": points, "repetition": repetition, "options": _options(**options)}
+    return _warned(_invoke(None, "calibrate", request, methods_library=_library(None), run_id="run:calibrate"))

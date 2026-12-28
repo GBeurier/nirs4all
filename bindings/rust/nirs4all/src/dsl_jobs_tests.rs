@@ -51,7 +51,7 @@ fn watched_run(toy: &Arc<Toy>, stop_at: usize, run_id: &str, record: &Value) -> 
     };
     let run = || {
         watch(watcher, || {
-            run_pipeline(record, "spectra", &library(), run_id)
+            crate::pipeline_workflow::run(record, "spectra", &library(), run_id)
         })
     };
     let answer = with_toys(&[toy], run);
@@ -115,7 +115,7 @@ fn the_workers_change_no_number() {
     let data = data();
     for (name, dsl) in recipes() {
         let plain = with_toys(&[&toy("toy")], || {
-            run_pipeline(
+            crate::pipeline_workflow::run(
                 &record(&dsl, &data, json!({})),
                 "spectra",
                 &library(),

@@ -29,6 +29,7 @@ const CENTER: &str = "toy:lib.Center";
 /// mean, `lib.Net` is one of these two after its role, `lib.Halves` splits in two,
 /// `lib.Broken` refuses. `lib.Few` is a line that was asked for two components. `lib.Own` doubles the rows of its fit and leaves the others. `lib.Read` makes the sum of an image, or the number and one mark for
 /// "clay" of each row of a table. `lib.Fusion` is a line that takes its sources apart.
+/// `lib.Labelled` takes its slope from the name and group and its offset from metadata.
 struct Toy {
     language: &'static str,
     /// Version of `toy-lib`; 3 does not read an older state.
@@ -88,6 +89,11 @@ fn operator(name: &str) -> Option<Value> {
             json!(["warm_start"][usize::from(name != "lib.Line")..]),
             json!({"y": "required", "sample_weight": "optional", "groups": "optional"}),
         ),
+        "lib.Labelled" => (
+            "regressor",
+            json!(["labelled_rows"]),
+            json!({"y": "required"}),
+        ),
         "lib.Nearest" => (
             "classifier",
             json!(["predict_proba"]),
@@ -107,6 +113,7 @@ fn operator(name: &str) -> Option<Value> {
         "params": [{"name": "slope", "type": "any", "default": 1}],
     });
     match name {
+        "lib.Site" => answer["params"][0]["name"] = json!("drop"),
         "lib.Center" => answer["columns"] = json!({"form": "exact"}),
         "lib.Best" => answer["columns"] = json!({"form": "exact", "columns": 3}),
         "lib.Fusion" => {
@@ -150,7 +157,7 @@ impl Toy {
         let mut answer = HostAnswer::default();
         let model = match acting(call) {
             "lib.Shift" => vec![(call.task.seed.unwrap() % 7) as f64 + mean(column(x, 0))],
-            "lib.Root" | "lib.Read" | "lib.Site" => vec![],
+            "lib.Root" | "lib.Read" | "lib.Site" | "lib.Labelled" => vec![],
             "lib.Own" => {
                 let values = x.values.iter().map(|v| 2. * v).collect();
                 answer.values = Some(NumericMatrix { values, ..*x });
@@ -259,6 +266,17 @@ impl Toy {
                 let sign = f64::from(action == HostAction::InverseTransform) * 2. - 1.;
                 let shift = |(i, v): (usize, &f64)| v + sign * model[i % x.cols];
                 (x.cols, x.values.iter().enumerate().map(shift).collect())
+            }
+            ("lib.Labelled", _) => {
+                let rows = &call.rows;
+                let predict = |(i, value): (usize, f64)| {
+                    let name = rows.sample_ids[i].as_str();
+                    let group = rows.group_names.as_ref().unwrap()[i];
+                    let slope = name[1..].parse::<f64>().unwrap() + group.parse::<f64>().unwrap();
+                    let offset = rows.metadata["offset"][i].as_str().unwrap();
+                    slope * value + offset.parse::<f64>().unwrap()
+                };
+                (1, column(x, 0).enumerate().map(predict).collect())
             }
             ("lib.Nearest", action) => {
                 let pairs = model.chunks(2).collect::<Vec<_>>();
@@ -417,7 +435,7 @@ fn later(toys: &[&Arc<Toy>], record: &Value) -> Result<f64, String> {
     let request = json!({"model": stored.unwrap(), "sample_ids": ["new"],
         "x": [[1., 2., 3., 4., 5., 6., 7.]]});
     let answer = with_toys(toys, || {
-        crate::pipeline_workflow::predict_pipeline(&request, &library(), "later")
+        crate::pipeline_workflow::predict(&request, &library(), "later")
     })?;
     let value = &answer["outputs"][0]["predictions"][0]["values"][0][0];
     Ok(value.as_f64().unwrap())
@@ -695,7 +713,7 @@ fn a_search_continues_when_a_step_cannot_compute_a_test_row() {
             "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "tuning": tuning,
                 "dsl": ["toy:lib.Root", {"model": ridge()}]}});
         with_toys(&[&toy], || {
-            run_pipeline(&record, "spectra", &library(), "search-test")
+            crate::pipeline_workflow::run(&record, "spectra", &library(), "search-test")
         })
     };
     let whole = search(4, "whole").unwrap();
@@ -1086,7 +1104,7 @@ fn a_host_receives_only_the_columns_that_all_the_rows_of_a_call_were_given() {
         let tuning = json!({"sampler": "grid", "space": {"line.slope": [0.5, 1.0]}});
         let record = json!({"dataset": own, "score_data": more,
             "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "tuning": tuning, "dsl": steps}});
-        let run = || run_pipeline(&record, "spectra", &library(), "columns");
+        let run = || crate::pipeline_workflow::run(&record, "spectra", &library(), "columns");
         with_toys(&[&toy], run).unwrap();
         let fits = calls(&toy, "fit");
         assert!(!fits.is_empty());
@@ -1512,6 +1530,11 @@ fn a_grid_searches_the_parameters_of_a_host_model() {
     let recipe = json!([{"model": "lib.Line", "refit_params": {"slope": 2.0},
         "finetune_params": {"sampler": "grid", "model_params": {"slope": [0.5, 1.0]}}}]);
     let host = toy("toy");
+    let mut wrong = recipe.clone();
+    wrong[0]["train_params"] = json!({"slpoe": 2.0});
+    let error = hosted(&host, wrong, &data, json!({})).unwrap_err();
+    assert!(error.contains("slpoe"), "{error}");
+    assert!(calls(&host, "fit").is_empty());
     let record = hosted(&host, recipe, &data, json!({})).unwrap();
     let last = &record["results"]["manifest"]["run"]["searches"][3];
     assert_eq!(last["params"], json!({"slope": 1.0}));
@@ -1663,7 +1686,7 @@ fn a_host_step_reads_each_source_alone() {
     let steps = json!([{"class": CENTER}, {"class": SNV}, {"model": ridge()}]);
     let record =
         json!({"dataset": two, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}});
-    let fit = || run_pipeline(&record, "", &library(), "host-sources");
+    let fit = || crate::pipeline_workflow::run(&record, "", &library(), "host-sources");
     let record = with_toys(&[&host], fit).unwrap();
     let widths = calls(&host, "fit").into_iter();
     let mut widths = widths
@@ -1673,7 +1696,7 @@ fn a_host_step_reads_each_source_alone() {
     assert_eq!(json!(widths), json!([3, 3, 3, 3, 4, 4, 4, 4]));
     let new = json!({"model": record, "dataset": two});
     with_toys(&[&host], || {
-        predict_pipeline(&new, &library(), "host-replay")
+        crate::pipeline_workflow::predict(&new, &library(), "host-replay")
     })
     .unwrap();
 }
@@ -1766,7 +1789,7 @@ fn a_merge_stacks_or_chooses_the_sources() {
         let record = json!({"dataset": two,
             "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}});
         with_toys(&[&host], || {
-            run_pipeline(&record, "", &library(), "host-merge")
+            crate::pipeline_workflow::run(&record, "", &library(), "host-merge")
         })
     };
     let even = two_sources(0..3, 3..6);
@@ -1777,7 +1800,7 @@ fn a_merge_stacks_or_chooses_the_sources() {
     assert_eq!(read(calls(&host, "fit")), array);
     let new = json!({"model": record, "dataset": even});
     let replayed = with_toys(&[&host], || {
-        predict_pipeline(&new, &library(), "host-merge")
+        crate::pipeline_workflow::predict(&new, &library(), "host-merge")
     });
     replayed.unwrap();
     // A splitter reads the rows when no step comes before the stack.
@@ -1787,7 +1810,7 @@ fn a_merge_stacks_or_chooses_the_sources() {
     let split =
         json!({"dataset": even, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}});
     with_toys(&[&host], || {
-        run_pipeline(&split, "", &library(), "host-merge")
+        crate::pipeline_workflow::run(&split, "", &library(), "host-merge")
     })
     .unwrap();
     assert_eq!(read(calls(&host, "fit")), array);
@@ -1868,14 +1891,14 @@ fn a_source_that_nothing_reads_can_be_absent() {
         let pipeline = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps});
         let record = json!({"dataset": data, "pipeline": pipeline});
         with_toys(&[&host], || {
-            run_pipeline(&record, "", &library(), "host-unread")
+            crate::pipeline_workflow::run(&record, "", &library(), "host-unread")
         })
     };
     let reads = |names: Value| json!({"class": "toy:lib.Fusion", "params": {"reads": names}});
     let predicted = |model: &Value, data: &Value| {
         let rows = json!({"model": model, "dataset": data});
         let answer = with_toys(&[&host], || {
-            predict_pipeline(&rows, &library(), "host-unread")
+            crate::pipeline_workflow::predict(&rows, &library(), "host-unread")
         });
         answer.map(|answer| answer["outputs"][0]["predictions"][0]["values"].clone())
     };

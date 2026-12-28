@@ -1,12 +1,12 @@
 // One command of Core: its program on Node.js, or Core compiled to WebAssembly on a page.
 import { answered, object } from './json.js';
 
-let page; // The settings of `useWasm`.
+let page; // The settings of `use_wasm`.
 
 /** Run in this process with Core and Methods compiled to WebAssembly, without the program of Core. A
  * page always does. `methods` is the module `@nirs4all/methods` when the bundler gives it, and
- * `onTrainingAugmentation` receives the rows of each augmentation. `useWasm(false)` ends it. */
-export function useWasm(settings = {}) { page = settings || undefined; }
+ * `on_training_augmentation` receives the rows of each augmentation. `use_wasm(false)` ends it. */
+export function use_wasm(settings = {}) { page = settings || undefined; }
 
 const isNode = () => Boolean(globalThis.process?.versions?.node);
 export const onPage = () => page !== undefined || !isNode();
@@ -24,21 +24,21 @@ export function library(needed = true) {
   return path || undefined;
 }
 
-const RUNS = new Set(['pipeline-run', 'pipeline-predict', 'pipeline-retrain', 'pipeline-transform', 'pipeline-explain', 'model-predict',
-  'model-retrain', 'conformal-pipeline', 'robustness-pipeline', 'native-multimodal-run', 'native-multimodal-predict', 'native-multimodal-retrain']);
-const NUMERIC = new Set([...RUNS, 'pipeline-columns', 'robustness-datasets', 'robustness-predictions', 'chart', 'portable-pipeline-run', 'numerical-procedure-run', 'procedure-charts-run']);
+const RUNS = new Set(['run', 'predict', 'retrain', 'transform', 'explain',
+   'calibrate', 'robustness', 'run_multimodal', 'native-multimodal-predict', 'native-multimodal-retrain']);
+const NUMERIC = new Set([...RUNS, 'dataset-signal', 'diagnostics', 'pipeline_columns', 'change_spectra', 'robustness_report', 'chart', 'portable-pipeline-run', 'numerical-procedure-run', 'procedure-charts-run']);
 
 /** Ask Core. `request` is a JSON text, or the JSON texts of its members. `archive` is the path or the bytes of
  * a `.n4a` file, `makes` asks for the bytes of the file that the command writes, and `output` is a
  * path that takes the answer. `follow` has the functions that receive the finished tasks (`task`) and
  * the finished trials (`trials`) of a run. The result is `{ text, made }`. */
-export async function ask(command, request, { archive, makes, output, flags = {}, follow = {} } = {}) {
+export async function ask(command, request, { archive, matrix, makes, output, flags = {}, follow = {} } = {}) {
   const record = request !== null && typeof request === 'object' ? object(request) : request;
   const run = RUNS.has(command) ? `run:javascript:${command}:${globalThis.crypto.randomUUID()}` : undefined;
   if (onPage()) {
     if (typeof archive === 'string') throw new TypeError('A page reads a .n4a file from its bytes, a Uint8Array');
     const { pageCommand } = await import('./page.js');
-    return pageCommand(command, record ?? '', { archive, run, source: flags.source_id ?? flags.format, numeric: NUMERIC.has(command), settings: page ?? {}, follow });
+    return pageCommand(command, record ?? '', { archive: matrix ?? archive, run, source: flags.source_id ?? flags.format, numeric: NUMERIC.has(command), settings: page ?? {}, follow });
   }
   const [{ mkdtemp, writeFile, readFile, rm }, { tmpdir }, { join }] = await Promise.all([
     import('node:fs/promises'), import('node:os'), import('node:path')]);
@@ -47,6 +47,7 @@ export async function ask(command, request, { archive, makes, output, flags = {}
     const answer = output ?? join(folder, 'output'), given = { output: answer, run_id: run, ...flags };
     if (NUMERIC.has(command)) given.methods_library ??= library();
     if (record !== undefined) await writeFile(given.input = join(folder, 'input.json'), record);
+    if (matrix) await writeFile(given.matrix = join(folder, 'matrix'), matrix);
     if (typeof archive === 'string') given.archive = archive;
     else if (archive) await writeFile(given.archive = join(folder, 'model.n4a'), archive);
     if (makes) given.destination = join(folder, 'made.n4a');

@@ -86,7 +86,6 @@ CORE_INPUTS = [
     "bindings/python/src/nirs4all_core/_capability_profiles.py",
     "bindings/python/src/nirs4all_core/_capabilities.py",
     "bindings/python/src/nirs4all_core/__init__.py",
-    "bindings/python/src/nirs4all_core/_topology.py",
     "bindings/python/src/nirs4all_core/_native_pipeline.py",
     "bindings/python/src/nirs4all_core/_conformal.py",
     "bindings/python/src/nirs4all_core/onnx_linear.py",
@@ -103,7 +102,7 @@ CORE_INPUTS = [
     "bindings/rust/nirs4all/src/pipeline_workflow.rs",
     "bindings/rust/nirs4all/src/native_pipeline_contract.rs",
     "bindings/rust/nirs4all/src/conformal.rs",
-    "bindings/rust/nirs4all/src/conformal_json.rs",
+    "bindings/rust/nirs4all/src/pipeline_uncertainty.rs",
     "bindings/rust/nirs4all/src/n4a_onnx_linear.rs",
     "bindings/matlab/+nirs4all/command.m",
     "bindings/matlab/+nirs4all/run.m",
@@ -344,8 +343,8 @@ def js_refusal_probe(node: str, node_env: dict[str, str]) -> dict[str, Any]:
         "import * as core from './src/index.js';"
         f"const removed = {json.dumps(list(REMOVED_JS))};"
         "const present = removed.filter((name) => name in core);"
-        "const keys = Object.keys(core.capabilityManifest()).sort();"
-        "const ok = present.length === 0 && JSON.stringify(keys) === JSON.stringify(['aggregate','executionProfiles','runtimeSurfaces','schema']);"
+        "const keys = Object.keys(core.capability_manifest()).sort();"
+        "const ok = present.length === 0 && JSON.stringify(keys) === JSON.stringify(['aggregate','execution_profiles','runtime_surfaces','schema']);"
         "console.log(JSON.stringify({ok, present, keys}));"
         "process.exit(ok ? 0 : 3);"
     )

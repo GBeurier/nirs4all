@@ -326,7 +326,7 @@ def refuse_wrong_target(root, backup, env):
     cli = env["NIRS4ALL_CORE_CLI"]
     output = root / "wrong-target-cli.json"
     commands = {
-        "cli": [cli, "experiment-open", "--input", changed, "--output", output],
+        "cli": [cli, "open_experiment", "--input", changed, "--output", output],
         "r": [
             os.environ.get("RSCRIPT", "Rscript"),
             "--vanilla",

@@ -1,15 +1,15 @@
-function pairs = auditMembers(calibration, sliceBy, trainingIds)
+function pairs = auditMembers(calibration, slice_by, training_ids)
 %AUDITMEMBERS The members of a robustness request that say how the errors are read.
 plan = ''; calibrated = ''; seen = '';
 if isstruct(calibration) && isfield(calibration, 'data')
-    partition = ''; rest = rmfield(calibration, 'data');
-    if isfield(rest, 'partition'), partition = jsonencode(rest.partition); rest = rmfield(rest, 'partition'); end
+    selector = ''; rest = rmfield(calibration, 'data');
+    if isfield(rest, 'selector'), selector = nirs4all.internal.toJSON(rest.selector); rest = rmfield(rest, 'selector'); end
     given = [fieldnames(rest) struct2cell(rest)].';
     data = nirs4all.internal.asDataset(calibration.data);
-    plan = nirs4all.internal.object('dataset', data.record, 'repetition', data.beside.repetition, 'partition', partition, 'options', nirs4all.internal.calibrationOptions(given{:}));
+    plan = nirs4all.internal.object('dataset', data.record, 'repetition', data.beside.repetition, 'selector', selector, 'options', nirs4all.internal.calibrationOptions(given{:}));
 elseif ~isempty(calibration)
     calibrated = nirs4all.internal.untouched(calibration);
 end
-if ~isempty(trainingIds), seen = nirs4all.internal.list(trainingIds); end
-pairs = {'slice_by', nirs4all.internal.list(sliceBy), 'training_ids', seen, 'calibration', plan, 'calibrated', calibrated};
+if ~isnumeric(training_ids) || ~isempty(training_ids), seen = nirs4all.internal.list(training_ids); end
+pairs = {'slice_by', nirs4all.internal.list(slice_by), 'training_ids', seen, 'calibration', plan, 'calibrated', calibrated};
 end

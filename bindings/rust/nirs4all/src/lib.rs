@@ -13,18 +13,19 @@ use methods_raw::{transform_portable_preprocessing, MethodsLibrary, PlsFitInput}
 mod archive_codec;
 pub mod archive_command;
 mod archive_storage;
-mod archive_view;
 mod capability_profiles_data;
 pub mod charts;
 mod clock;
 pub mod conformal;
-pub mod conformal_json;
 pub mod conformal_rows;
 pub mod dataset_read;
+pub mod diagnostics;
 mod durability;
 mod formats_io;
 pub mod generation;
-mod io_training;
+mod package_training;
+pub use n4a_owner_portable::io_package_provider::DatasetPackageMethodsProvider;
+pub use nirs4all_io_dagml::DatasetPackage;
 pub mod n4a_owner_native;
 pub use n4a_owner_native::{
     calibrate_n4a_native, parse_native_recipe_json, predict_n4a_model, predict_n4a_native,
@@ -83,9 +84,47 @@ pub mod read_run;
 pub mod result_projection;
 pub mod results;
 mod results_read;
-pub use results_read::read_results;
-pub mod robustness;
-pub mod robustness_json;
+pub use archive_command::execute_archive_command as command;
+#[cfg(not(target_arch = "wasm32"))]
+pub use archive_command::project::{
+    create_workspace, import_workspace, load_workspace_calibrated_result,
+    load_workspace_robustness_report, open_workspace, robustness_page::rows as robustness_rows,
+    save_workspace_calibrated_result, save_workspace_robustness_report,
+};
+pub use charts::chart_json as chart;
+pub use conformal_rows::{apply_calibration, calibrate_predictions};
+pub use dataset_read::{
+    add_metadata, add_metadata_column, add_samples, add_targets, augment_samples, bands,
+    dataset_summary, declare, get_tag, metadata, metadata_numeric, read_dataset as dataset, rows,
+    set_folds, set_tag, signal_type, update_metadata, x, x_rows, y,
+};
+pub use diagnostics::diagnostics;
+pub use generation::{
+    expand_recipe_json as expand_recipe, generate_variants, generate_variants_json as generate,
+    recipe_keywords_json as get_keyword_registry,
+};
+pub use multimodal_workflow::run_multimodal;
+pub use n4a_owner_native::{recipe_archive as export, recipe_record as load_model};
+pub use n4a_owner_portable::inspect_n4a_view_json as inspect_n4a;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native_workspace::{bind_training as bind_training_runtimes, execute as workspace};
+pub use pipeline_robustness::{change_spectra, robustness, robustness_report};
+pub use pipeline_uncertainty::calibrate;
+pub use pipeline_workflow::{
+    dsl_cut_target::scoring_targets, dsl_sources::training_columns, explain, pipeline_columns,
+    predict, retrain, run, trained_on, transform,
+};
+#[cfg(unix)]
+pub use python_provider::{prepare as prepare_python_runtime, resolve as resolve_python_runtime};
+#[cfg(target_os = "linux")]
+pub use r_provider::{prepare as prepare_r_runtime, resolve as resolve_r_runtime};
+pub use read_run::final_model as model;
+pub use results::{
+    open_experiment_results as open_experiment, save_experiment_results as save_experiment,
+};
+pub use results_read::read_results as results;
+#[cfg(unix)]
+pub use runtime_restore::restore as restore_runtimes;
 mod run_options;
 mod run_result;
 pub mod run_states;
@@ -95,47 +134,27 @@ mod run_workspace;
 pub mod runs;
 #[cfg(test)]
 mod test_fixture;
-pub mod tuning;
-mod workflow;
 mod written_recipe;
 pub use crate::methods::{MethodsRuntime, MethodsRuntimeIdentity, MethodsRuntimeLinkage};
 pub use archive_storage::ArchiveStoreError;
-pub use archive_view::{native_package_view, ArchiveViewError};
 pub use dag_ml_core::NativePredictorDescriptorV1;
 pub use formats_io::{
     load_spectrum_dataset_package, load_spectrum_methods_provider, FormatsIoError,
     LoadedSpectrumDataset,
 };
-pub use io_training::{
-    canonical_pls_training_request, train_dataset_package_methods_archive_v2,
-    train_dataset_package_methods_conformal_archive_v2, CanonicalPlsProfile, DatasetPackage,
-    DatasetPackageMethodsArchiveV2Outcome, DatasetPackageMethodsArchiveV2Request,
-    DatasetPackageMethodsConformalArchiveV2Outcome, DatasetPackageMethodsConformalArchiveV2Request,
-    DatasetPackageMethodsProvider,
-};
-pub(crate) use methods::robustness as methods_robustness;
 pub use n4m_roles::{
-    n4m_role_capabilities, n4m_role_method_id, resolve_n4m_role, CalibrationRetention, ClassLabel,
-    ComponentScores, IntegerRowValues, N4mRolePipeline, OrderedDraws, RolePredictions, RoleTarget,
-    RowInputs, RowValues, Spectra, SpectraFitInputs, SpectralAxisBasis, SpectralAxisStep,
-    TargetDomain, TransformedSpectra, N4M_ROLE_PREFIX, N4M_TRAINED_PIPELINE_SCHEMA,
+    n4m_role_capabilities, resolve_n4m_role, CalibrationRetention, ClassLabel, ComponentScores,
+    IntegerRowValues, N4mRolePipeline, OrderedDraws, RolePredictions, RoleTarget, RowInputs,
+    RowValues, Spectra, SpectraFitInputs, SpectralAxisBasis, SpectralAxisStep, TargetDomain,
+    TransformedSpectra, N4M_TRAINED_PIPELINE_SCHEMA,
 };
 pub use native_methods_replay::{
-    inspect_methods_archive_v2_predictors, inspect_methods_archive_v2_predictors_json,
-    load_methods_archive_v2_conformal_presentation_v2, methods_runtime_attestation,
+    inspect_methods_archive_v2_predictors, methods_runtime_attestation,
     predict_methods_archive_v2_matrix, predict_methods_archive_v2_matrix_conformal_presentation_v2,
     predict_methods_archive_v2_matrix_json, predict_tuning_archive_v2_matrix,
-    predict_tuning_archive_v2_matrix_json, preflight_methods_archive_v2_library,
-    replay_methods_archive_v2, replay_methods_archive_v2_conformal_presentation_v1,
-    replay_methods_archive_v2_conformal_presentation_v1_json,
-    replay_methods_archive_v2_conformal_presentation_v1_loaded_json,
-    replay_methods_archive_v2_conformal_presentation_v2,
-    replay_methods_archive_v2_conformal_presentation_v2_json,
-    replay_methods_archive_v2_conformal_presentation_v2_loaded_json,
-    replay_methods_archive_v2_json, replay_methods_archive_v2_loaded_json,
-    replay_methods_archive_v3, replay_methods_archive_v3_json,
-    replay_methods_archive_v3_loaded_json, MethodsArchiveMatrixPredictJsonRequest,
-    MethodsArchiveMatrixPredictRequest, MethodsArchivePredictRequest, MethodsArchiveRefitRequestV3,
+    preflight_methods_archive_v2_library, replay_methods_archive_v2,
+    replay_methods_archive_v2_loaded_json, MethodsArchiveMatrixPredictJsonRequest,
+    MethodsArchiveMatrixPredictRequest, MethodsArchivePredictRequest,
     MethodsArchiveReplayJsonRequest, MethodsRuntimeAttestation, NativeMethodsReplayError,
     METHODS_RUNTIME_LINKAGE,
 };
@@ -143,11 +162,6 @@ pub use portable_session::{
     PortableSession, PortableSessionError, PortableSessionState, PORTABLE_SESSION_SCHEMA,
 };
 pub use publication::publish_directory_noreplace;
-pub use workflow::{
-    dense_regression_training_request, dense_regression_workflow_config,
-    preflight_workflow_archive_path, run_dense_regression_workflow, DenseRegressionPreprocessing,
-    DenseRegressionWorkflowRequest,
-};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Upstream {
@@ -189,22 +203,6 @@ pub const UPSTREAMS: &[Upstream] = &[
     },
 ];
 
-// Private runner constant: the temporary portable runner/compiler still validates
-// against it until its callers migrate to owner APIs. It is not a capability claim.
-const PORTABLE_OPERATOR_CLASSES: &[&str] = &[
-    "nirs4all.operators.transforms.SNV",
-    "nirs4all.operators.transforms.StandardNormalVariate",
-    "nirs4all.operators.transforms.scalers.StandardNormalVariate",
-    "n4m.SNV",
-    "nirs4all.operators.transforms.SavitzkyGolay",
-    "nirs4all.operators.transforms.nirs.SavitzkyGolay",
-    "n4m.SavitzkyGolay",
-    "sklearn.cross_decomposition.PLSRegression",
-    "sklearn.cross_decomposition._pls.PLSRegression",
-    "n4m.PLS",
-    "n4m.PLSRegression",
-];
-
 pub const RUNTIME_SURFACES: &[&str] = &["python", "javascript_wasm", "rust", "matlab_octave"];
 
 /// Versioned native execution profiles and the external R federation record,
@@ -233,58 +231,16 @@ pub fn local_implementation_registry<T>() -> LocalImplementationRegistry<T> {
     LocalImplementationRegistry::new()
 }
 
-pub fn load_pipeline_definition_str(input: &str) -> Result<Value, String> {
-    let mut value = match serde_json::from_str::<Value>(input) {
-        Ok(value) => value,
-        Err(json_error) => {
-            let yaml_value =
-                serde_yaml::from_str::<serde_yaml::Value>(input).map_err(|yaml_error| {
-                    format!("invalid JSON ({json_error}) and YAML ({yaml_error})")
-                })?;
-            serde_json::to_value(yaml_value)
-                .map_err(|error| format!("could not normalize YAML to JSON value: {error}"))?
-        }
-    };
+mod pipeline_definition;
+pub use pipeline_definition::{n4m_role_method_id, portable_class_names, N4M_ROLE_PREFIX};
 
-    normalize_pipeline_root(&mut value)?;
-
-    let pipeline = value.get_mut("pipeline").ok_or_else(|| {
-        "pipeline definition must contain a 'pipeline' or 'steps' key".to_string()
-    })?;
-    if !pipeline.is_array() {
-        return Err(
-            "pipeline definition key 'pipeline' or 'steps' must contain an array of steps"
-                .to_string(),
-        );
-    }
-    written_recipe::strip_comments_in_place(pipeline);
-
-    let classes = portable_class_names(&value);
-    let mut unsupported = Vec::new();
-    for name in &classes {
-        if n4m_role_method_id(name).is_some() {
-            resolve_n4m_role(name)?;
-        } else if methods::distance_splitter(name).is_none()
-            && !PORTABLE_OPERATOR_CLASSES.contains(&name.as_str())
-        {
-            unsupported.push(name.clone());
-        }
-    }
-    if !unsupported.is_empty() {
-        return Err(format!(
-            "unsupported profile/operator {}",
-            unsupported.join(", ")
-        ));
-    }
-
-    Ok(value)
+/// The original document and the display view. Only execution admits a profile.
+pub fn pipeline_document(input: &str) -> Result<(Value, Value), String> {
+    pipeline_definition::read(input, |name| resolve_n4m_role(name).map(|_| ()))
 }
 
-pub fn portable_class_names(value: &Value) -> Vec<String> {
-    let root = value.get("pipeline").unwrap_or(value);
-    let mut classes = Vec::new();
-    collect_classes(root, &mut classes);
-    classes
+pub fn load_pipeline_definition_str(input: &str) -> Result<Value, String> {
+    pipeline_document(input).map(|(_, view)| view)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -711,56 +667,6 @@ pub mod io {
 pub mod methods;
 pub(crate) use methods::contracts as methods_contracts;
 
-fn normalize_pipeline_root(value: &mut Value) -> Result<(), String> {
-    match value {
-        Value::Array(items) => {
-            let pipeline = Value::Array(std::mem::take(items));
-            let mut root = serde_json::Map::new();
-            root.insert("pipeline".to_string(), pipeline);
-            *value = Value::Object(root);
-            Ok(())
-        }
-        Value::Object(map) => {
-            if !map.contains_key("pipeline") {
-                let steps = map.remove("steps").ok_or_else(|| {
-                    "invalid pipeline definition format: expected an array or an object with a 'pipeline' or 'steps' key"
-                        .to_string()
-                })?;
-                map.insert("pipeline".to_string(), steps);
-            }
-            Ok(())
-        }
-        _ => Err(
-            "pipeline definition must be an array or an object with a 'pipeline'/'steps' key"
-                .to_string(),
-        ),
-    }
-}
-
-fn collect_classes(value: &Value, output: &mut Vec<String>) {
-    match value {
-        Value::Array(items) => {
-            for item in items {
-                match item {
-                    Value::String(token) if n4m_role_method_id(token).is_some() => {
-                        output.push(token.clone())
-                    }
-                    _ => collect_classes(item, output),
-                }
-            }
-        }
-        Value::Object(map) => {
-            if let Some(Value::String(class_name)) = map.get("class") {
-                output.push(class_name.clone());
-            }
-            for item in map.values() {
-                collect_classes(item, output);
-            }
-        }
-        _ => {}
-    }
-}
-
 fn flatten_matrix(
     value: &Value,
     rows: usize,
@@ -1100,9 +1006,9 @@ mod tests {
         assert_eq!(
             profile(&profiles, "native-conformal")["content_types"],
             serde_json::json!([{
-                "schema": "nirs4all.calibrated.v1",
+                "schema": "nirs4all.conformal.v1",
                 "owner": "nirs4all-core",
-                "carried_in": "Core calibration wrapper JSON, only on the content_routes that name this schema: the Rust calibrate_archive return value, and the CLI fit/load responses. The host objects of JavaScript, MATLAB/Octave and Python carry no schema id; import/export transfer the native DAG Package V2 (scientific package schema2) carried in the owner-neutral Core V1 container (physical schema1) via native-methods-package@1"
+                "carried_in": "Recipe calibration JSON or conformal/calibration.json in a .n4a file"
             }])
         );
 
@@ -1150,18 +1056,11 @@ mod tests {
             storage_limits.contains("Readable never implies executable")
                 && storage_limits.contains("not parity")
         );
-        let routes = profile(&profiles, "native-conformal")["content_routes"]
-            .as_array()
-            .unwrap();
-        assert_eq!(routes.len(), 17);
-        assert!(profile(&profiles, "native-workflow")["content_routes"]
-            .as_array()
-            .unwrap()
-            .is_empty());
-        for route in routes {
-            if route["surface"] == "javascript_wasm" || route["route"] == "archive_transfer" {
-                assert!(route.get("schema").is_none(), "{route}");
-            }
+        for name in ["native-workflow", "native-conformal"] {
+            assert_eq!(
+                profile(&profiles, name)["content_routes"],
+                serde_json::json!([])
+            );
         }
         let text = capability_manifest().to_string();
         for retired in [
@@ -1736,6 +1635,3 @@ mod tests {
             .fold(0.0, f64::max)
     }
 }
-
-#[cfg(test)]
-mod format3_qualification;

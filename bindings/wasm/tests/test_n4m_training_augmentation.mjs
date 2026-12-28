@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { requireMethodsArtifact } from './methods-artifact.js';
-import { run, useWasm } from '../src/index.js';
+import { run, use_wasm } from '../src/index.js';
 import { Dataset } from '@nirs4all/io-wasm/public-dataset';
 
 test('Execute fold-local Methods augmentation through the WASM DAG scheduler.', async (t) => {
@@ -25,9 +25,9 @@ test('Execute fold-local Methods augmentation through the WASM DAG scheduler.', 
       'utf8',
     ),
   );
-  const { sample_ids: sampleIds, x: X, y: Y } = shared;
-  const targetNames = ['y'];
-  const index = new Map(sampleIds.map((id, i) => [id, i]));
+  const { sample_ids: sample_ids, x: X, y: Y } = shared;
+  const target_names = ['y'];
+  const index = new Map(sample_ids.map((id, i) => [id, i]));
   const dense = (values) => ({
     data: Float64Array.from(values.flat()),
     rows: values.length,
@@ -37,12 +37,12 @@ test('Execute fold-local Methods augmentation through the WASM DAG scheduler.', 
   // IO's package identifiers permit hyphens, whereas the DAG-only fixture
   // uses colons. Apply one bijection to the public input and its expectations.
   const key = (id) => id.replace(':', '-');
-  const foldIds = sampleIds.map(
+  const foldIds = sample_ids.map(
     (id) => 'fold-' + shared.folds.findIndex((f) => f.validation_sample_ids.includes(id)),
   );
   const input = Dataset.fromSources(
     { spectra: X },
-    { sampleIds: sampleIds.map(key), foldIds, y: Y, targetNames },
+    { sample_ids: sample_ids.map(key), foldIds, y: Y, target_names },
   ).toJSON();
   const receipts = [];
   const pipeline = {
@@ -57,7 +57,7 @@ test('Execute fold-local Methods augmentation through the WASM DAG scheduler.', 
     candidates: [{}],
   };
   const modelParams = shared.learner.params;
-  useWasm({ methods, onTrainingAugmentation: (r) => receipts.push(r) });
+  use_wasm({ methods, on_training_augmentation: (r) => receipts.push(r) });
   const result = await run(pipeline, input);
   const oof = result.outcome.oof_averages[0].predictions;
   const predictions = new Map(oof.unit_ids.map(({ id }, i) => [id, oof.values[i]]));
@@ -65,7 +65,7 @@ test('Execute fold-local Methods augmentation through the WASM DAG scheduler.', 
   for (const [i, receipt] of receipts.slice(0, 3).entries()) {
     const fold = shared.folds[i];
     assert.equal(receipt.phase, 'FIT_CV');
-    assert.equal(receipt.foldId, 'native.fold.' + i);
+    assert.equal(receipt.fold_id, 'native.fold.' + i);
     assert.deepEqual(receipt.calibrationIds, fold.train_sample_ids.map(key));
     assert.deepEqual(receipt.evaluationIds, fold.validation_sample_ids.map(key));
     assert.ok(receipt.parentIds.flat().every((id) => receipt.calibrationIds.includes(id)));
@@ -102,7 +102,7 @@ test('Execute fold-local Methods augmentation through the WASM DAG scheduler.', 
     }
   }
   assert.equal(receipts[3].phase, 'REFIT');
-  assert.deepEqual(receipts[3].calibrationIds, sampleIds.map(key));
+  assert.deepEqual(receipts[3].calibrationIds, sample_ids.map(key));
   assert.deepEqual(receipts[3].evaluationIds, []);
   assert.equal(result.outcome.execution_bundle.refit_artifacts.length, 1);
 });

@@ -13,13 +13,13 @@ import { exchange } from './n4a-exchange-cases.mjs';
 if (!process.env.NIRS4ALL_METHODS_JS) throw new Error('Qualification environment incomplete: NIRS4ALL_METHODS_JS');
 
 async function inNode(job) {
-  const { loadArchiveV2Native } = await import(pathToFileURL('src/archive-v2.js'));
+  const { load_archive_v2_native } = await import(pathToFileURL('src/archive-v2.js'));
   const actions = await import(pathToFileURL('src/n4a.js'));
   const methods = await import(pathToFileURL(process.env.NIRS4ALL_METHODS_JS));
   await methods.loadModule();
 
   return exchange(job, {
-    methods, actions, loadArchiveV2Native,
+    methods, actions, load_archive_v2_native,
     read: path => new Uint8Array(fs.readFileSync(path)),
     writeArchive: bytes => fs.writeFileSync(job.archiveOut, bytes),
   });

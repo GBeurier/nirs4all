@@ -1,10 +1,12 @@
 function id = saveRecord(path, profile, result, varargin)
 %SAVERECORD Keep a result in a workspace, with the profile that every language reads.
-o = nirs4all.internal.options(struct('name', '', 'id', '', 'metadata', []), varargin);
+key = [profile '_id'];
+o = nirs4all.internal.options(struct('name', '', key, '', 'metadata', []), varargin);
 if isstruct(path), path = path.path; end
-if exist(fullfile(path, 'catalog.sqlite'), 'file') ~= 2, nirs4all.createWorkspace(path); end
-id = o.id; if isempty(id), id = ['r-' nirs4all.internal.sha256([tempname() sprintf('%.17g', now())])]; end
-extra = '{}'; if ~isempty(o.metadata), extra = nirs4all.internal.toJSON(o.metadata); end
-payload = nirs4all.internal.object('name', ['"' strrep(strrep(o.name, '\', '\\'), '"', '\"') '"'], 'metadata', extra, 'result', nirs4all.internal.untouched(result));
-nirs4all.workspace(path, 'append_record', 'profile', profile, 'recordId', id, 'payloadJson', payload, 'fingerprint', nirs4all.internal.sha256(payload));
+if strcmp(profile, 'conformal'), command = 'save_workspace_calibrated_result'; else, command = 'save_workspace_robustness_report'; end
+options = struct('workspace', path);
+payload = nirs4all.internal.object('record_id', nirs4all.internal.optional(o.(key)), 'name', jsonencode(o.name), ...
+    'metadata', nirs4all.internal.optional(o.metadata), 'result', nirs4all.internal.untouched(result));
+saved = nirs4all.internal.call(command, options, payload);
+id = saved.record_id;
 end

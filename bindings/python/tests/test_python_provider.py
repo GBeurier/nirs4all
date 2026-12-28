@@ -62,7 +62,7 @@ def test_offline_python_preparation(tmp_path: Path) -> None:
         result = subprocess.run(
             [
                 CLI,
-                "runtime-prepare-python",
+                "prepare_python_runtime",
                 "--input",
                 request,
                 "--destination",
@@ -239,7 +239,7 @@ def test_resolve_offline_python_requirements(tmp_path: Path) -> None:
         return subprocess.run(
             [
                 CLI,
-                "runtime-resolve-python",
+                "resolve_python_runtime",
                 "--input",
                 path,
                 "--wheelhouse",

@@ -107,10 +107,10 @@ identify the operations and boundaries of each qualified path.
 
 ## Pipeline definitions
 
-The JavaScript `loadPipelineDefinition` loader accepts JSON/YAML text, direct
+The JavaScript `load_pipeline_definition` loader accepts JSON/YAML text, direct
 step arrays and `pipeline` / `steps` envelopes for manifest-resolved
 `n4m:<method id>` role recipes. Pass `{methods}` or first await
-`loadMethodsWasm()`. Legacy Python class aliases are refused. `portableClassNames`
+`load_methods_wasm()`. Legacy Python class aliases are refused. `portable_class_names`
 only extracts names from supplied content; it does not list executable operators.
 `run` trains a recipe, on a page and in Node.js.
 
@@ -222,11 +222,9 @@ The same workflow uses Python SDK 1.11 and R SDK 0.12. The installed gate,
 its requirements and the resulting evidence are described in the
 [workflow guide](tests/parity/workflows/README.md#installed-linux-release-check).
 The owner parity refs and intended versions are recorded in
-[`compat/upstreams.toml`](compat/upstreams.toml). New PLS models
-use N4MM format 3 with an explicit ABI minimum and an exact content-bound
-descriptor. Embedded preprocessing remains
-attested by Methods. Historical format 1/2 archives keep their wire formats and
-integrity checks.
+[`compat/upstreams.toml`](compat/upstreams.toml). Train PLS by including
+`n4m:models.pls.pls_regression` in a recipe. The native archive readers also
+check Methods descriptors and the integrity of packaged states.
 
 `scripts/stage_local_format3.py` stages unpublished owner sources for local
 candidate work: it copies the source unchanged and records every local
@@ -235,11 +233,5 @@ override; it never rewrites dependency versions. Supply `--dag-root`,
 commands use the same declared versions with a local `.cargo/config.toml`,
 which is ignored and must never be published as a registry substitute.
 
-The explicit `live_format_three_v2_v3_native_roundtrip_and_replay` test runs
-with `--ignored`, `N4M_LIBRARY_PATH` naming a canonical non-symlink library,
-and `NIRS4ALL_CORE_FORMAT3_ARTIFACTS` naming a new artifact directory. It fits
-real raw/pipeline models, checks V2 and full-refit V3 replay against direct
-native predictions, and preserves archives for `qualify-format3.mjs` to test
-real WASM projection, unsupported ABI rejection and pre-import tamper refusal.
 The separate DAG-owned current/historical reader oracles retain their exact
 version identities; the immutable Core 0.4.3 oracle is never relabelled.

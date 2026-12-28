@@ -422,8 +422,8 @@ const pipeline = readFileSync(pipelinePath, 'utf8');
 const pipelineObject = JSON.parse(pipeline);
 const payload = JSON.parse(readFileSync(datasetPath, 'utf8'));
 const portable = payload.portable_view;
-const manifest = n4a.capabilityManifest();
-const definition = n4a.loadPipelineDefinition(pipelineObject);
+const manifest = n4a.capability_manifest();
+const definition = n4a.load_pipeline_definition(pipelineObject);
 const dataset = {
   X: Float64Array.from(portable.X),
   y: Float64Array.from(portable.y),
@@ -450,8 +450,8 @@ actual.web_core_import = {
   backend_api_calls: 0,
   aggregate: manifest.aggregate,
   capability_schema: manifest.schema,
-  runtime_surfaces: manifest.runtimeSurfaces,
-  execution_profile_ids: manifest.executionProfiles.profiles.map((item) => item.id),
+  runtime_surfaces: manifest.runtime_surfaces,
+  execution_profile_ids: manifest.execution_profiles.profiles.map((item) => item.id),
   pipeline_imported: true,
   loaded_pipeline_name: definition.name,
   original_pipeline_name: pipelineObject.name,

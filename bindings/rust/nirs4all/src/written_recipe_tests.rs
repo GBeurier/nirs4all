@@ -145,3 +145,18 @@ fn a_command_reads_the_steps_of_every_form() {
         assert_eq!(steps(&recipe).unwrap(), list);
     }
 }
+
+#[test]
+fn a_search_has_one_trial_at_a_time() {
+    let steps = json!([{"model":{"class":RIDGE}}]);
+    let tuning = |jobs| json!({"tuning":{"n_jobs": jobs,"space":{"model.alpha":[1.]}}});
+    let one = record(steps.clone(), tuning(json!(1)));
+    assert_eq!(one["tuning"], json!({"space":{"model.alpha":[1.]}}));
+    let scenario: Value = serde_yaml::from_str(include_str!(
+        "../../../../conformance/scenarios/native.tune.jobs_refused.yaml"
+    ))
+    .unwrap();
+    let message = scenario["expect"]["outcome"]["refused"].as_str().unwrap();
+    assert!(refused(steps, tuning(json!(true))).contains(message));
+    assert!(refused(scenario["recipe"].clone(), Value::Null).contains(message));
+}

@@ -1,5 +1,5 @@
 classdef Model
-    %MODEL What run, retrain and loadModel return. Its functions are those of the package: predict, export...
+    %MODEL What run, retrain and load_model return. Its functions are those of the package: predict, export...
     %   KIND is 'run', 'runs' (several recipes or datasets), 'fit' (a model without folds) or 'multimodal'.
     %   RUN has the seeds, the searches, the notices and the operators; FAILED the recipes that did not run.
     properties (SetAccess = private)
@@ -33,7 +33,12 @@ classdef Model
                     if isfield(answer, 'training_outcome'), self.outcome = answer.training_outcome; end
                     if isfield(answer, 'blocks'), self.blocks = answer.blocks; end
                 case 'runs'
-                    self.run_id = cellfun(@(one) one.results.manifest.run_id, nirs4all.internal.cells(answer.runs), 'UniformOutput', false);
+                    self.run_id = {}; self.blocks = {};
+                    for item = nirs4all.internal.cells(answer.runs)
+                        one = item{1};
+                        if isfield(one, 'results'), self.run_id{end + 1} = one.results.manifest.run_id; end
+                        if isfield(one, 'blocks'), self.blocks{end + 1} = one.blocks; end
+                    end
                     self.failed = answer.failed; self.warnings = nirs4all.internal.cells(answer.warnings);
                 case 'multimodal'
                     self.config = answer.config;

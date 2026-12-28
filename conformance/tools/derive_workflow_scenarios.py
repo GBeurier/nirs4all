@@ -432,7 +432,7 @@ def weighted_pls(root: Path, core: Path) -> None:
     record, operands = case["dataset"], case["operands"]
     write_data(root / "data/weighted_pls_10x2.json", record)
     write_data(root / "data/weighted_pls_10x2.query.json", case["query"])
-    ids, x, y, train, folds = native_case(record)
+    ids, x, y, _, folds = native_case(record)
     origins = dict(zip(ids, record["origin_ids"], strict=True))
     folds = np.asarray(folds, dtype=object)
     is_train = np.asarray(record["dataset"]["partitions"]["values"]) == "train"
@@ -495,9 +495,12 @@ def weighted_pls(root: Path, core: Path) -> None:
 
 
 def tuning(root: Path, core: Path) -> None:
-    """Bounded native PLS HPO, pooled OOF R2, seed 91 proposals."""
+    """PLS search at seed 91. Rank by the mean fold R² and report pooled OOF R²."""
+    from n4m.model_selection import Direction, Optimizer, SearchSpace
     from scipy.signal import savgol_filter
     from sklearn.cross_decomposition import PLSRegression
+    from sklearn.metrics import r2_score
+    from sklearn.model_selection import PredefinedSplit
 
     record = json.loads((core / "bindings/matlab/tests/fixtures/workflow_dense.json").read_bytes())
     write_data(root / "data/workflow_dense_12x7.json", record)
@@ -517,55 +520,50 @@ def tuning(root: Path, core: Path) -> None:
     query = {"sample_ids": ["new-z", "new-a"], "x": probe.tolist()}
     write_data(root / "data/workflow_dense_12x7.query.json", query)
 
-    def features(m, kind):
-        if kind == "n4m":
-            s = snv64(m)
-            return np.asarray(roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp").fit(s).transform(s))
-        s = (m - m.mean(axis=1, keepdims=True)) / m.std(axis=1, keepdims=True)
-        return savgol_filter(s, 5, 2, axis=1, mode="interp")
+    def features(m):
+        snv = (m - m.mean(axis=1, keepdims=True)) / m.std(axis=1, keepdims=True)
+        return savgol_filter(snv, 5, 2, axis=1, mode="interp")
 
-    # The proposal sequence is pinned by the native sampler at seed 91 (frozen in the driver).
-    proposals = ((3, False), (3, False), (3, True), (2, True))
-    frozen = (0.9486783985607619, 0.9486783985607619, 0.9494844150840375, 0.9198371463771471)
-    order = np.arange(len(ids))  # two folds; the sorted IDs give the same ones
-    out = {}
-    for kind in ("n4m", "sklearn"):
-        x = features(raw, kind)
-        scores, pooled_all = [], []
-        for n, scale in proposals:
-            pooled = np.empty(len(y))
-            for k in (0, 1):
-                fit, valid = order[1 - k :: 2], order[k::2]
-                model = pls(n, scale) if kind == "n4m" else PLSRegression(n_components=n, scale=scale)
-                pooled[valid] = np.asarray(model.fit(x[fit], y[fit]).predict(x[valid])).ravel()
-            scores.append(float(1 - np.sum((y - pooled) ** 2) / np.sum((y - y.mean()) ** 2)))
-            pooled_all.append(pooled)
-        winner = int(np.argmax(scores))
-        n, scale = proposals[winner]
-        model = pls(n, scale) if kind == "n4m" else PLSRegression(n_components=n, scale=scale)
-        cold = np.asarray(model.fit(x, y).predict(features(probe, kind))).ravel()
-        out[kind] = (scores, pooled_all, winner, cold)
-    scores, pooled, winner, cold = out["n4m"]
-    assert winner == 2
-    ranked = sorted(range(len(scores)), key=lambda i: (-scores[i], i))
-    prov = provenance(
-        "owner-composition",
-        "nirs4all-core/tests/parity/workflows/tuning_r2.py::oracle",
-        proposals="stored: native sampler sequence at seed 91, frozen in the driver",
-        frozen_scores_max_abs=max_abs(scores, frozen),
-        sklearn_scipy_scores_max_abs=max_abs(scores, out["sklearn"][0]),
-        sklearn_scipy_cold_max_abs=max_abs(cold, out["sklearn"][3]),
-    )
-    anchor = {
-        "provenance": prov,
-        "selection": {
-            "ranked_scores": [scores[i] for i in ranked],
-            "selected_patch": {"n_components": proposals[winner][0], "scale": proposals[winner][1]},
-        },
-        "oof": dict(zip(ids, map(float, pooled[winner]), strict=True)),
-        "replay": {"sample_ids": query["sample_ids"], "values": cold.tolist()},
-    }
-    write(root / "anchors/native.tune.pls_r2.json", anchor)
+    steps = ["n4m:preprocessing.scatter.snv", "n4m:preprocessing.derivatives.savitzky_golay", "n4m:models.pls.pls_regression"]
+    for case, source in (("pls_r2", renamed), ("heldout", heldout)):
+        table = source["dataset"]
+        train = np.array(table["partitions"]["values"]) == "train"
+        names = np.array(table["sample_ids"])[train]
+        x, target = features(raw[train]), y[train]
+        folds = PredefinedSplit(np.arange(len(target)) % 2)
+        trials, predictions = [], []
+        with SearchSpace() as space:
+            space.add_int("model.n_components", 1, 3)
+            space.add_categorical("model.scale_x", [False, True])
+            # The sampler draws the structure last, even with a single recipe.
+            space.add_categorical("structure", ["pls"])
+            with Optimizer(space, seed=91, direction=Direction.MAXIMIZE) as optimizer:
+                for _ in range(4):
+                    trial = optimizer.ask()
+                    n = trial.get_int("model.n_components")
+                    scale = json.loads(trial.get_category("model.scale_x")[1])
+                    pooled = np.empty(len(target))
+                    scores = []
+                    for fit, valid in folds.split():
+                        model = PLSRegression(n_components=n, scale=scale).fit(x[fit], target[fit])
+                        pooled[valid] = model.predict(x[valid]).ravel()
+                        scores.append(r2_score(target[valid], pooled[valid]))
+                    score = float(np.mean(scores))
+                    optimizer.tell(trial.id, score)
+                    trials.append({"steps": steps, "params": {"n_components": n, "scale_x": scale},
+                                   "status": "scored", "score": score})
+                    predictions.append(pooled)
+        best = int(np.argmax([trial["score"] for trial in trials]))
+        winner = trials[best]["params"]
+        model = PLSRegression(n_components=winner["n_components"], scale=winner["scale_x"]).fit(x, target)
+        write(root / f"anchors/native.tune.{case}.json", {
+            "provenance": {"tool": "tools/derive_workflow_scenarios.py", "method": "Methods random proposals and scikit-learn PLSRegression with PredefinedSplit",
+                           "owners": {**owners(), "scikit-learn": version("scikit-learn"), "scipy": version("scipy")}},
+            "trials": trials, "best_trial": best,
+            "selection": {"ranked_scores": [r2_score(target, predictions[best])]},
+            "oof": dict(zip(names, map(float, predictions[best]), strict=True)),
+            "replay": {"sample_ids": query["sample_ids"], "values": model.predict(features(probe)).ravel().tolist()},
+        })
 
 
 def conformal(root: Path, core: Path) -> None:
@@ -573,14 +571,10 @@ def conformal(root: Path, core: Path) -> None:
 
     The base workflow (SNV, Savitzky-Golay, PLS with two-fold component
     selection) is fitted on the 12-spectrum dense fixture with NumPy, SciPy and
-    scikit-learn. These points are stored. The Core native workflow only checks
-    them: a difference stops the tool before it writes a conformal file. The
+    scikit-learn. These points are stored. The
     verifier derives quantiles, bands and metrics from the known residuals in
     the data, independently of the conformal implementation.
     """
-    import tempfile
-
-    import nirs4all_core
     import scipy
     import sklearn
     from scipy.signal import savgol_filter
@@ -628,22 +622,6 @@ def conformal(root: Path, core: Path) -> None:
     calibration, test = cohort("cal.", 0.13), cohort("test.", -0.07)
     cal_points, test_points = (model.predict(features(spectra(c))).ravel() for c in (calibration, test))
 
-    # Core is the code under test: its output is compared here and never stored.
-    with tempfile.TemporaryDirectory() as folder:
-        core_model = nirs4all_core.run(copy.deepcopy(record), archive=Path(folder) / "model.n4a")
-        (patch,) = core_model.outcome["training_outcome"]["parameter_patches"]
-        if patch["value"] != selected:
-            raise SystemExit(f"conformal: Core selects {patch}, the independent workflow {selected} components")
-        core_max_abs = 0.0
-        for cohort_record, expected in ((calibration, cal_points), (test, test_points)):
-            ids = cohort_record["dataset"]["sample_ids"]
-            out = nirs4all_core.predict(core_model, spectra(cohort_record).tolist(), sample_ids=ids)
-            (block,) = out["outputs"][0]["predictions"]
-            assert block["sample_ids"] == ids
-            core_max_abs = max(core_max_abs, max_abs(np.asarray(block["values"], dtype=float)[:, 0], expected))
-    if not core_max_abs <= 1e-12:
-        raise SystemExit(f"conformal: Core differs from the independent points by {core_max_abs}")
-
     calibration["dataset"]["y"]["values"] = (cal_points + cal_errors).tolist()
     write_data(root / "data/conformal_calibration_12x7.json", calibration)
     ids = test["dataset"]["sample_ids"]
@@ -673,7 +651,6 @@ def conformal(root: Path, core: Path) -> None:
         "residuals, so the verifier derives quantiles, bands and metrics from the data",
         "selected_components": selected,
         "oof_rmse": {str(count): value for count, value in oof_rmse.items()},
-        "cross_checks": {"nirs4all-core": nirs4all_core.__version__, "core_max_abs": core_max_abs},
     }
     anchor = {
         "provenance": prov,

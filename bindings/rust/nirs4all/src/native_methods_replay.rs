@@ -14,31 +14,25 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::methods::{
-    execute_loaded_methods_portable_refit_replay_v3, execute_loaded_methods_predictor_replay,
-    inspect_methods_native_predictor_descriptor_v1, is_browser_role_package,
-    MethodsPortablePredictorReplayInput, MethodsPortableRefitReplayInputV3, MethodsRuntime,
+    execute_loaded_methods_predictor_replay, inspect_methods_native_predictor_descriptor_v1,
+    is_browser_role_package, MethodsPortablePredictorReplayInput, MethodsRuntime,
     MethodsRuntimeIdentity, MethodsRuntimeLinkage,
 };
 use dag_ml_core::training::PredictionSource;
 use dag_ml_core::{
-    build_conformal_presentation_v1, build_conformal_presentation_v2,
-    deserialize_external_contract, numeric_predict_feature_content_fingerprint,
-    ConformalPresentationV1, ConformalPresentationV2, ExternalDataPlanEnvelope,
+    build_conformal_presentation_v2, deserialize_external_contract,
+    numeric_predict_feature_content_fingerprint, ConformalPresentationV2, ExternalDataPlanEnvelope,
     NativePredictorDescriptorV1, NumericMatrix, NumericView, ObservationId, Phase,
-    PortablePredictorPackage, PortableRefitReplayOutcomeV3, PredictionKind, PredictionPartition,
-    RunId, RuntimeControllerRegistry, SampleId, SampleRelation, SampleRelationSet,
-    TrainingReplayOutcome, TrainingReplayRequest, EXTERNAL_DATA_PLAN_ENVELOPE_SCHEMA_VERSION_V1,
-    TRAINING_REPLAY_REQUEST_SCHEMA_VERSION,
+    PortablePredictorPackage, PredictionKind, PredictionPartition, RunId, SampleId, SampleRelation,
+    SampleRelationSet, TrainingReplayOutcome, TrainingReplayRequest,
+    EXTERNAL_DATA_PLAN_ENVELOPE_SCHEMA_VERSION_V1, TRAINING_REPLAY_REQUEST_SCHEMA_VERSION,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 #[cfg(feature = "methods-dynamic")]
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
-use crate::n4a_native_package::{
-    load_native_predictor_package as load_archive_v2, load_native_refit_package as load_archive_v3,
-    LoadedNativePackage,
-};
+use crate::n4a_native_package::LoadedNativePackage;
 
 #[path = "matrix_replay.rs"]
 mod matrix_replay;
@@ -195,24 +189,6 @@ fn running_methods_library(file: &FileStamp) -> Option<AttestedMethodsLibrary> {
     })
 }
 
-/// Typed current-cohort input for a target-bound Archive V3 full-refit replay.
-///
-/// `supplemental_controllers` is deliberately invocation-local and owns only
-/// the non-Methods controllers declared by the persisted V3 plan. Core never
-/// interprets, hydrates, or caches model artifacts itself: DAG-ML owns all
-/// package validation, scheduler execution, and Methods N4MM lifecycle.
-pub struct MethodsArchiveRefitRequestV3 {
-    pub request: TrainingReplayRequest,
-    pub data_envelopes: BTreeMap<String, ExternalDataPlanEnvelope>,
-    pub methods_inputs: BTreeMap<String, NumericView>,
-    pub methods_library_path: PathBuf,
-    pub supplemental_controllers: RuntimeControllerRegistry,
-    pub outcome_id: String,
-    pub run_id: RunId,
-    pub warnings: Vec<String>,
-    pub diagnostics: BTreeMap<String, serde_json::Value>,
-}
-
 /// JSON inputs accepted by host-language bindings for callback-free replay.
 ///
 /// The JSON documents remain DAG-ML contracts. Core only performs the strict
@@ -279,10 +255,7 @@ fn methods_dataset_from_json(
 }
 
 #[cfg(feature = "methods-dynamic")]
-fn hash_reader(
-    mut reader: impl Read,
-    label: &str,
-) -> Result<(String, Vec<u8>), NativeMethodsReplayError> {
+fn read_library(mut reader: impl Read, label: &str) -> Result<Vec<u8>, NativeMethodsReplayError> {
     let mut bytes = Vec::new();
     reader
         .by_ref()
@@ -294,8 +267,7 @@ fn hash_reader(
             "{label} exceeds the {MAX_ATTESTED_METHODS_LIBRARY_BYTES} byte limit"
         )));
     }
-    let sha256 = format!("{:x}", Sha256::digest(&bytes));
-    Ok((sha256, bytes))
+    Ok(bytes)
 }
 
 fn attest_methods_library(
@@ -417,7 +389,8 @@ pub(crate) fn read_methods_library_identity(
                 "libn4m identity changed while opening the attested file",
             ));
         }
-        let (actual, bytes) = hash_reader(file, "attested libn4m")?;
+        let bytes = read_library(file, "attested libn4m")?;
+        let actual = format!("{:x}", Sha256::digest(&bytes));
         if let Ok(mut hashed) = HASHED_METHODS_LIBRARY.lock() {
             *hashed = Some((read, actual.clone()));
         }
@@ -523,12 +496,12 @@ fn write_attested_methods_snapshot(
         })?;
     }
 
-    let (snapshot_sha256, _) = hash_reader(
+    let written = read_library(
         File::open(&snapshot_path)
             .map_err(|error| replay_error(format!("cannot reopen libn4m snapshot: {error}")))?,
         "private libn4m snapshot",
     )?;
-    if snapshot_sha256 != attested.sha256 {
+    if written != attested.bytes {
         return Err(replay_error(
             "private libn4m snapshot does not match the attested source bytes",
         ));
@@ -1084,25 +1057,6 @@ pub fn predict_tuning_archive_v2_matrix(
     Ok(outcome)
 }
 
-/// Replay RolePipeline calibration through the scalar presentation supported
-/// by DAG-ML, retaining its native interval block and validated replay closure.
-pub(crate) fn predict_tuning_archive_v2_calibrated(
-    archive: &LoadedNativePackage,
-    input: MethodsArchiveMatrixPredictRequest,
-) -> Result<serde_json::Value, NativeMethodsReplayError> {
-    let package = load_v2_predictor_package(archive)?;
-    let composition = compose_methods_archive_matrix_predict(&package, input.clone())?;
-    let request_json = serde_json::to_string(&composition.input.request).map_err(replay_error)?;
-    let outcome = replay_matrix(archive, input).map_err(replay_error)?;
-    let result = crate::conformal_json::calibrated_prediction_json(
-        &serde_json::to_string(&package).map_err(replay_error)?,
-        &request_json,
-        &serde_json::to_string(&outcome).map_err(replay_error)?,
-    )
-    .map_err(replay_error)?;
-    serde_json::from_str(&result).map_err(replay_error)
-}
-
 /// Execute the closed X-only product surface and return DAG-ML's Archive-bound
 /// multi-target conformal presentation. Core supplies the archive digest and
 /// descriptors inspected from the inventoried N4MM bytes; it does not
@@ -1182,148 +1136,6 @@ pub fn predict_methods_archive_v2_matrix_json(
             "cannot serialize Archive V2 matrix prediction outcome: {error}"
         ))
     })
-}
-
-pub fn predict_tuning_archive_v2_matrix_json(
-    archive: &LoadedNativePackage,
-    input_json: &str,
-) -> Result<String, NativeMethodsReplayError> {
-    let input = parse_contract::<MethodsArchiveMatrixPredictJsonRequest>(
-        input_json,
-        "Archive V2 matrix prediction request",
-    )?;
-    let run_id = RunId::new(&input.run_id).map_err(|error| {
-        replay_error(format!("DAG-ML rejected matrix prediction run_id: {error}"))
-    })?;
-    let outcome = predict_tuning_archive_v2_matrix(
-        archive,
-        MethodsArchiveMatrixPredictRequest {
-            sample_ids: input.sample_ids,
-            x: input.x,
-            expected_target_names: input.expected_target_names,
-            methods_library_path: input.methods_library_path,
-            methods_library_sha256: input.methods_library_sha256,
-            request_id: input.request_id,
-            outcome_id: input.outcome_id,
-            run_id,
-            warnings: input.warnings,
-            diagnostics: input.diagnostics,
-        },
-    )?;
-    serde_json::to_string(&outcome).map_err(|error| {
-        replay_error(format!(
-            "cannot serialize Archive V2 matrix prediction outcome: {error}"
-        ))
-    })
-}
-
-/// Open one Archive V2 and return its native predictor descriptors as JSON.
-///
-/// The native Methods library is content-attested before any descriptor is
-/// derived. The returned JSON is serialized from DAG-ML's typed contract; no
-/// host-supplied descriptor or capability metadata is accepted.
-pub fn inspect_methods_archive_v2_predictors_json(
-    archive_path: &Path,
-    methods_library_path: &Path,
-    methods_library_sha256: &str,
-) -> Result<String, NativeMethodsReplayError> {
-    let archive = load_archive_v2(archive_path)
-        .map_err(|error| replay_error(format!("Core Archive V2 validation refused: {error}")))?;
-    let descriptors = inspect_methods_archive_v2_predictors(
-        &archive,
-        methods_library_path,
-        methods_library_sha256,
-    )?;
-    serde_json::to_string(&descriptors).map_err(|error| {
-        replay_error(format!(
-            "cannot serialize Archive V2 native predictor descriptors: {error}"
-        ))
-    })
-}
-
-/// Replay an integrity-checked Archive V2 and project its already-calculated
-/// split-conformal intervals through DAG-ML's closed presentation contract.
-///
-/// Core keeps the validated package, signed request and resulting replay
-/// together only for this call. DAG-ML validates their complete provenance,
-/// binding, sample-order and interval closure before returning the projection;
-/// Core neither calculates an interval nor selects a target.
-pub fn replay_methods_archive_v2_conformal_presentation_v1(
-    archive: &LoadedNativePackage,
-    input: MethodsArchivePredictRequest,
-) -> Result<ConformalPresentationV1, NativeMethodsReplayError> {
-    let package = load_v2_predictor_package(archive)?;
-    let request = input.request.clone();
-    let replay = replay_methods_predictor_package(&package, input)?;
-    build_conformal_presentation_v1(&package, &request, &replay).map_err(|error| {
-        replay_error(format!(
-            "DAG-ML could not build Core Archive V2 conformal presentation: {error}"
-        ))
-    })
-}
-
-/// Replay an integrity-checked Archive V2 and project the complete persisted
-/// multi-target conformal result. V1 remains unchanged for scalar consumers.
-pub fn replay_methods_archive_v2_conformal_presentation_v2(
-    archive: &LoadedNativePackage,
-    input: MethodsArchivePredictRequest,
-) -> Result<ConformalPresentationV2, NativeMethodsReplayError> {
-    let package = load_v2_predictor_package(archive)?;
-    let request = input.request.clone();
-    let replay = replay_methods_predictor_package(&package, input)?;
-    let native_predictors = inspect_package_native_predictors(archive, &package)?;
-    build_conformal_presentation_v2(
-        archive.reference().archive_sha256(),
-        &package,
-        &request,
-        &replay,
-        &native_predictors,
-    )
-    .map_err(|error| {
-        replay_error(format!(
-            "DAG-ML could not build Core Archive V2 conformal presentation V2: {error}"
-        ))
-    })
-}
-
-/// Parse persisted presentation JSON only in the presence of its exact
-/// integrity-checked archive and byte-attested Methods library.
-pub fn load_methods_archive_v2_conformal_presentation_v2(
-    archive: &LoadedNativePackage,
-    presentation_json: &str,
-    methods_library_path: impl AsRef<Path>,
-    methods_library_sha256: &str,
-) -> Result<ConformalPresentationV2, NativeMethodsReplayError> {
-    let package = load_v2_predictor_package(archive)?;
-    configure_attested_methods_library(methods_library_path.as_ref(), methods_library_sha256)?;
-    let native_predictors = inspect_package_native_predictors(archive, &package)?;
-    let presentation = ConformalPresentationV2::from_json_for_package(
-        presentation_json,
-        &package,
-        &native_predictors,
-    )
-    .map_err(|error| {
-        replay_error(format!(
-            "DAG-ML rejected Core Archive V2 conformal presentation V2: {error}"
-        ))
-    })?;
-    require_conformal_archive_identity(
-        &presentation.archive_sha256,
-        archive.reference().archive_sha256(),
-    )?;
-    Ok(presentation)
-}
-
-fn require_conformal_archive_identity(
-    presentation_archive_sha256: &str,
-    loaded_archive_sha256: &str,
-) -> Result<(), NativeMethodsReplayError> {
-    if presentation_archive_sha256 != loaded_archive_sha256 {
-        return Err(replay_error(
-            "conformal presentation V2 archive SHA-256 does not match validated Archive V2 bytes",
-        ));
-    }
-    Ok(())
 }
 
 fn load_v2_predictor_package(
@@ -1431,18 +1243,12 @@ fn require_archive_methods_abi_for_runtime(
             .as_array()
             .ok_or_else(|| replay_error("RolePipeline references must be an array"))?
         {
-            let minimum = match reference
-                .get("semantic_profile")
-                .and_then(serde_json::Value::as_str)
-            {
-                Some("dagml_methods_role_pipeline_raw_sha256") => 14,
-                Some("dagml_methods_role_classifier_pipeline_raw_sha256") => 17,
-                _ => {
-                    return Err(replay_error(
-                        "unsupported Methods RolePipeline semantic profile",
-                    ))
-                }
-            };
+            if reference["semantic_profile"] != "dagml_methods_role_pipeline_raw_sha256" {
+                return Err(replay_error(
+                    "unsupported Methods RolePipeline semantic profile",
+                ));
+            }
+            let minimum = 14;
             if runtime_major != 2 || runtime_minor < minimum {
                 return Err(replay_error(format!(
                     "{archive_label} RolePipeline payload requires Methods ABI 2.{minimum}; Core provides ABI {runtime_major}.{runtime_minor}"
@@ -1451,52 +1257,6 @@ fn require_archive_methods_abi_for_runtime(
         }
     }
     Ok(())
-}
-
-/// Replay a Core-validated Archive V3 target-bound refit package.
-///
-/// V3 remains a DAG-ML package family: Core provides only integrity-checked
-/// bytes and the caller's attested current cohort. The public DAG-ML entry
-/// point validates the complete package then registers a fresh Methods runtime
-/// for this invocation, so no process-local N4MM handle can survive the call.
-pub fn replay_methods_archive_v3(
-    archive: &LoadedNativePackage,
-    input: MethodsArchiveRefitRequestV3,
-) -> Result<PortableRefitReplayOutcomeV3, NativeMethodsReplayError> {
-    archive
-        .require_operation("predict-external")
-        .map_err(replay_error)?;
-    let package = archive.refit_package().map_err(replay_error)?;
-    validate_methods_replay_inputs(&input.request, &input.data_envelopes, &input.methods_inputs)?;
-    let runtime = configure_methods_runtime_for_source(&input.methods_library_path)?;
-    require_configured_archive_methods_abi(archive, "Archive V3")?;
-    execute_loaded_methods_portable_refit_replay_v3(MethodsPortableRefitReplayInputV3 {
-        package,
-        request: &input.request,
-        data_envelopes: &input.data_envelopes,
-        methods_inputs: &input.methods_inputs,
-        runtime,
-        supplemental_controllers: input.supplemental_controllers,
-        outcome_id: input.outcome_id,
-        run_id: input.run_id,
-        warnings: input.warnings,
-        diagnostics: input.diagnostics,
-    })
-    .map_err(|error| NativeMethodsReplayError(format!("DAG-ML Methods V3 replay failed: {error}")))
-}
-
-/// Open, validate, and replay an Archive V2 from strict host JSON contracts.
-///
-/// Archive validation is deliberately completed before any request parsing or
-/// Methods runtime configuration. The returned JSON is the exact serialized
-/// DAG-ML replay outcome.
-pub fn replay_methods_archive_v2_json(
-    archive_path: &Path,
-    input: MethodsArchiveReplayJsonRequest,
-) -> Result<String, NativeMethodsReplayError> {
-    let archive = load_archive_v2(archive_path)
-        .map_err(|error| replay_error(format!("Core Archive V2 validation refused: {error}")))?;
-    replay_methods_archive_v2_loaded_json(&archive, input)
 }
 
 pub fn replay_methods_archive_v2_loaded_json(
@@ -1508,94 +1268,6 @@ pub fn replay_methods_archive_v2_loaded_json(
     serde_json::to_string(&outcome).map_err(|error| {
         replay_error(format!(
             "cannot serialize DAG-ML V2 replay outcome: {error}"
-        ))
-    })
-}
-
-/// Open, validate and replay an Archive V2, returning DAG-ML's exact closed
-/// conformal-presentation JSON for binding and Studio transport.
-pub fn replay_methods_archive_v2_conformal_presentation_v1_json(
-    archive_path: &Path,
-    input: MethodsArchiveReplayJsonRequest,
-) -> Result<String, NativeMethodsReplayError> {
-    let archive = load_archive_v2(archive_path)
-        .map_err(|error| replay_error(format!("Core Archive V2 validation refused: {error}")))?;
-    replay_methods_archive_v2_conformal_presentation_v1_loaded_json(&archive, input)
-}
-
-pub fn replay_methods_archive_v2_conformal_presentation_v1_loaded_json(
-    archive: &LoadedNativePackage,
-    input: MethodsArchiveReplayJsonRequest,
-) -> Result<String, NativeMethodsReplayError> {
-    let input = parse_json_request(input)?;
-    let presentation = replay_methods_archive_v2_conformal_presentation_v1(archive, input)?;
-    serde_json::to_string(&presentation).map_err(|error| {
-        replay_error(format!(
-            "cannot serialize DAG-ML V2 conformal presentation: {error}"
-        ))
-    })
-}
-
-/// Open, validate and replay an Archive V2, returning DAG-ML's exact
-/// content-bound multi-target conformal-presentation V2 JSON.
-pub fn replay_methods_archive_v2_conformal_presentation_v2_json(
-    archive_path: &Path,
-    input: MethodsArchiveReplayJsonRequest,
-) -> Result<String, NativeMethodsReplayError> {
-    let archive = load_archive_v2(archive_path)
-        .map_err(|error| replay_error(format!("Core Archive V2 validation refused: {error}")))?;
-    replay_methods_archive_v2_conformal_presentation_v2_loaded_json(&archive, input)
-}
-
-pub fn replay_methods_archive_v2_conformal_presentation_v2_loaded_json(
-    archive: &LoadedNativePackage,
-    input: MethodsArchiveReplayJsonRequest,
-) -> Result<String, NativeMethodsReplayError> {
-    let input = parse_json_request(input)?;
-    let presentation = replay_methods_archive_v2_conformal_presentation_v2(archive, input)?;
-    serde_json::to_string(&presentation).map_err(|error| {
-        replay_error(format!(
-            "cannot serialize DAG-ML V2 conformal presentation V2: {error}"
-        ))
-    })
-}
-
-/// Open, validate, and replay an Archive V3 from strict host JSON contracts.
-///
-/// Python bindings intentionally get an empty supplemental controller registry:
-/// the portable path is Methods-only and cannot hydrate a Python callback or a
-/// joblib sidecar.
-pub fn replay_methods_archive_v3_json(
-    archive_path: &Path,
-    input: MethodsArchiveReplayJsonRequest,
-) -> Result<String, NativeMethodsReplayError> {
-    let archive = load_archive_v3(archive_path)
-        .map_err(|error| replay_error(format!("Core Archive V3 validation refused: {error}")))?;
-    replay_methods_archive_v3_loaded_json(&archive, input)
-}
-
-pub fn replay_methods_archive_v3_loaded_json(
-    archive: &LoadedNativePackage,
-    input: MethodsArchiveReplayJsonRequest,
-) -> Result<String, NativeMethodsReplayError> {
-    let input = parse_json_request(input)?;
-    let outcome = replay_methods_archive_v3(
-        archive,
-        MethodsArchiveRefitRequestV3 {
-            request: input.request,
-            data_envelopes: input.data_envelopes,
-            methods_inputs: input.methods_inputs,
-            methods_library_path: input.methods_library_path,
-            supplemental_controllers: RuntimeControllerRegistry::new(),
-            outcome_id: input.outcome_id,
-            run_id: input.run_id,
-            warnings: input.warnings,
-            diagnostics: input.diagnostics,
-        },
-    )?;
-    serde_json::to_string(&outcome).map_err(|error| {
-        replay_error(format!(
-            "cannot serialize DAG-ML V3 replay outcome: {error}"
         ))
     })
 }
@@ -1767,18 +1439,6 @@ mod json_tests {
     }
 
     #[test]
-    fn conformal_presentation_v2_archive_identity_is_exact() {
-        let digest = "a".repeat(64);
-        require_conformal_archive_identity(&digest, &digest)
-            .expect("the exact validated archive identity is accepted");
-        let error = require_conformal_archive_identity(&digest, &"b".repeat(64))
-            .expect_err("a presentation from another archive must be refused");
-        assert!(error
-            .to_string()
-            .contains("does not match validated Archive V2 bytes"));
-    }
-
-    #[test]
     fn archive_methods_abi_minimum_is_checked_before_native_import() {
         let mut manifest = serde_json::json!({
             "payloads": {"methods": {
@@ -1827,9 +1487,8 @@ mod json_tests {
         require_archive_methods_abi(&manifest, "Archive V3").unwrap();
         assert!(require_archive_methods_abi_for_runtime(&manifest, "Archive V3", 3, 99).is_err());
         manifest["payloads"]["methods"]["role_pipelines"][0]["semantic_profile"] =
-            serde_json::json!("dagml_methods_role_classifier_pipeline_raw_sha256");
-        assert!(require_archive_methods_abi_for_runtime(&manifest, "Archive V2", 2, 16).is_err());
-        require_archive_methods_abi_for_runtime(&manifest, "Archive V2", 2, 17).unwrap();
+            serde_json::json!("unknown");
+        assert!(require_archive_methods_abi_for_runtime(&manifest, "Archive V2", 2, 17).is_err());
     }
 
     fn attested_fixture(source_canonical_path: PathBuf, sha256: String) -> AttestedMethodsLibrary {
@@ -1922,46 +1581,6 @@ mod json_tests {
                 .expect("filesystem aliases of the same snapshot remain usable"),
             canonical_snapshot
         );
-    }
-
-    fn invalid_json_input() -> MethodsArchiveReplayJsonRequest {
-        MethodsArchiveReplayJsonRequest {
-            request_json: "not-json".to_owned(),
-            data_envelopes_json: "not-json".to_owned(),
-            methods_inputs_json: "not-json".to_owned(),
-            methods_library_path: PathBuf::from("/must-not-open-libn4m"),
-            outcome_id: "outcome:must-not-run".to_owned(),
-            run_id: "not a run id".to_owned(),
-            warnings_json: "not-json".to_owned(),
-            diagnostics_json: "not-json".to_owned(),
-        }
-    }
-
-    #[test]
-    fn json_replay_validates_archive_before_host_contracts() {
-        let missing = std::env::temp_dir().join(format!(
-            "nirs4all-core-missing-archive-{}-{}.n4a",
-            std::process::id(),
-            std::thread::current().name().unwrap_or("json-test")
-        ));
-        let v2 = replay_methods_archive_v2_json(&missing, invalid_json_input())
-            .expect_err("missing V2 archive must be rejected first");
-        assert!(v2
-            .to_string()
-            .starts_with("Core Archive V2 validation refused:"));
-        let conformal = replay_methods_archive_v2_conformal_presentation_v1_json(
-            &missing,
-            invalid_json_input(),
-        )
-        .expect_err("missing conformal V2 archive must be rejected first");
-        assert!(conformal
-            .to_string()
-            .starts_with("Core Archive V2 validation refused:"));
-        let v3 = replay_methods_archive_v3_json(&missing, invalid_json_input())
-            .expect_err("missing V3 archive must be rejected first");
-        assert!(v3
-            .to_string()
-            .starts_with("Core Archive V3 validation refused:"));
     }
 
     #[test]

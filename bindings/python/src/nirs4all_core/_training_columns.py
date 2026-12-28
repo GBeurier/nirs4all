@@ -6,8 +6,7 @@ from typing import Any
 
 import numpy as np
 
-from ._native_pipeline import NativePipeline, _record, _warned
-from ._workflow import _invoke
+from ._native_pipeline import NativePipeline, _invoke, _record, _warned
 
 
 def _sources(data: Any) -> list[dict[str, Any]]:
@@ -36,7 +35,7 @@ def training_columns(data: Any, trained: NativePipeline | Any) -> list[np.ndarra
     else:
         training = {"trained": _sources(trained)}
     try:
-        answer = _invoke(None, "training-columns", {"given": _sources(data), **training})
+        answer = _invoke(None, "training_columns", {"given": _sources(data), **training})
     except RuntimeError as refusal:
         raise ValueError(str(refusal)) from None
     return [np.asarray(columns, dtype=int) for columns in _warned(answer)["columns"]]

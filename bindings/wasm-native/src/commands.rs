@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 
 use crate::bridge::n4a_owner_native::{
-    predict_rows, recipe_archive, recipe_record, retrain_request, transform_rows, ModelFile,
+    predict_request, recipe_archive, recipe_record, retrain_request, transform_rows, ModelFile,
 };
 use crate::conformal_rows::{
     calibrate_container, ConformalOptions, ConformalRequest, ConformalRows, PredictionCalibration,
@@ -17,16 +17,14 @@ use crate::conformal_rows::{
 use crate::n4a::{
     open_owned_n4a_bytes, write_n4a_update, N4aMemberInput, N4aMemoryBudget, OwnedN4a,
 };
-use crate::n4a_native_package::read_native_package;
 use crate::n4a_owner_portable::n4a_container_view;
 use crate::pipeline_workflow::dsl_cut_target::scoring_targets;
 use crate::pipeline_workflow::dsl_sources::training_columns;
 use crate::pipeline_workflow::{
-    explain_pipeline, pipeline_columns, predict_pipeline, retrain_pipeline, run_pipeline,
-    trained_on, transform_pipeline, validate_pipeline,
+    explain, pipeline_columns, retrain, run as run_recipe, trained_on, transform, validate_pipeline,
 };
 use crate::runs::{watch, RunError, RunWatcher};
-use crate::{charts, conformal, conformal_rows, results_read, robustness_page};
+use crate::{charts, conformal, robustness_page};
 use crate::{dataset_read, procedure_charts, procedure_page, read_run};
 use crate::{pipeline_robustness, pipeline_uncertainty, portable_execution};
 
@@ -101,6 +99,15 @@ fn execute(
         let kind = ModelFile::kind(file.manifest(), "This file").map_err(text)?;
         return Ok((json!({"kind": kind}).to_string(), None));
     }
+    if command == "generate" {
+        return Ok((
+            format!(
+                r#"{{"variants":{}}}"#,
+                crate::generation::generate_variants_json(request)?
+            ),
+            None,
+        ));
+    }
     if command == "chart" {
         let format = if source.is_empty() {
             "description"
@@ -110,30 +117,43 @@ fn execute(
         let chart = charts::chart_json(request, format)?;
         return Ok((String::from_utf8(chart).map_err(text)?, None));
     }
+    if command == "dataset-signal" {
+        let matrix = archive.ok_or("dataset-signal needs a matrix")?;
+        let info = serde_json::from_str(request).map_err(text)?;
+        return Ok((
+            dataset_read::dataset_signal(&info, &matrix)?.to_string(),
+            None,
+        ));
+    }
     let archive = archive.map(open).transpose().map_err(text)?;
     let mut input: Value = match request {
         "" => json!({}),
         _ => serde_json::from_str(request).map_err(text)?,
     };
+    if command == "retrain" && archive.is_none() && input["mode"] != "transfer" {
+        return Ok((retrain(input, library, run)?.to_string(), None));
+    }
+    crate::n4a_owner_native::model_fields(command, &input)?;
     let answer = match command {
-        "pipeline-run" if follow => followed(|| run_pipeline(&input, source, library, run))?,
-        "pipeline-run" => run_pipeline(&input, source, library, run)?,
-        "pipeline-model" => {
+        "diagnostics" => crate::diagnostics::diagnostics(&input)?,
+        "run" if follow => followed(|| run_recipe(&input, source, library, run))?,
+        "run" => run_recipe(&input, source, library, run)?,
+        "model" => {
             let row = input.get("row").filter(|row| !row.is_null());
             read_run::final_model(&input["model"], row)?
         }
-        "pipeline-load" => match archive {
+        "load_model" => match archive {
             Some(archive) => recipe_record(&archive).map_err(text)?,
             None => {
                 validate_pipeline(&input).map_err(text)?;
                 input
             }
         },
-        "pipeline-export" => {
+        "export" => {
             let made = recipe_archive(&input, budget).map_err(text)?;
             return Ok(("{}".into(), Some(made.into_archive_bytes())));
         }
-        "pipeline-explain" => {
+        "explain" => {
             if let Some(archive) = archive {
                 let model = recipe_record(&archive).map_err(text)?;
                 let fields = input.as_object_mut();
@@ -141,14 +161,7 @@ fn execute(
                     .ok_or("the request is an object")?
                     .insert("model".into(), model);
             }
-            explain_pipeline(&input, library, run)?
-        }
-        "pipeline-predict" => predict_pipeline(&input, library, run)?,
-        "pipeline-retrain" => {
-            let (model, dataset) = (&input["model"], &input["dataset"]);
-            let beside = |name| input.get(name);
-            let (operands, seed) = (beside("operands"), beside("random_state"));
-            retrain_pipeline(model, dataset, operands, seed, library, run)?
+            explain(&input, library, run)?
         }
         "portable-pipeline-plan" | "portable-pipeline-run" => {
             portable_execution::check_json_keys(request)?;
@@ -161,66 +174,62 @@ fn execute(
             let request = serde_json::from_value(input).map_err(text)?;
             procedure_charts::run_numerical_procedure(&request).map_err(text)?
         }
-        "dataset-read" => {
+
+        "dataset" => {
             let (mut answer, warnings) = dataset_read::read_dataset(input)?;
             answer["summary"] = dataset_read::summary(&answer["dataset"]);
             answer["warnings"] = json!(warnings);
             answer
         }
         "procedure-charts-run" => procedure_page::run(request).map_err(text)?,
-        "n4a-inspect" => {
-            n4a_container_view(&archive.ok_or("n4a-inspect reads the bytes of a file")?)
+        "inspect_n4a" => {
+            n4a_container_view(&archive.ok_or("inspect_n4a reads the bytes of a file")?)
         }
-        "pipeline-trained-on" => json!({"trained_on": trained_on(&input)?}),
-        "results-read" => json!({"rows": match input.get("model") {
-            Some(run) => read_run::read_run(run, &input["request"])?,
-            None => results_read::read_results(&input["results"], &input["request"])?,
-        }}),
-        "training-columns" => training_columns(&input)?,
-        "scoring-targets" => scoring_targets(&input)?,
-        "pipeline-columns" => pipeline_columns(&input, source, library)?,
-        "model-predict" => {
-            let archive = archive.ok_or("model-predict reads the bytes of a file")?;
-            predict_rows(&archive, &input, library, run).map_err(text)?
-        }
-        "pipeline-transform" => match archive {
+        "trained_on" => json!({"trained_on": trained_on(&input)?}),
+        "results" => json!({"rows": read_run::results(input)?}),
+        "training_columns" => training_columns(&input)?,
+        "prediction-names" => nirs4all_io_core::dataset_rows::prediction_names(&input)?,
+        "explanation-summary" => crate::pipeline_workflow::explanation_summary(&input)?,
+        "scoring_targets" => scoring_targets(&input)?,
+        "pipeline_columns" => pipeline_columns(&input, source, library)?,
+        "predict" => predict_request(archive.as_ref(), input, library, run)?,
+        "transform" => match archive {
             Some(archive) => transform_rows(&archive, input, library, run).map_err(text)?,
-            None => transform_pipeline(&input, library, run)?,
+            None => transform(&input, library, run)?,
         },
-        "model-retrain" => {
+        "retrain" => {
             let made = retrain_request(archive.as_ref(), &input, library, run).map_err(text)?;
             let answer = json!({"warnings": made.warnings}).to_string();
             return Ok((answer, Some(made.container.into_archive_bytes())));
         }
-        "conformal-pipeline" | "robustness-pipeline" => {
+        "calibrate" | "robustness" => {
             if let Some(archive) = archive {
-                if command == "conformal-pipeline" && !input["options"].is_null() {
+                if command == "calibrate" && !input["options"].is_null() {
                     let asked: pipeline_uncertainty::ModelCalibration =
                         serde_json::from_value(input).map_err(text)?;
                     if asked.model.is_some() || asked.calibration.is_some() {
                         return Err("with the bytes of a file, give a dataset with options, or a dataset alone".into());
                     }
                     let model = recipe_record(&archive).map_err(text)?;
-                    let (rows, options) = asked.calibrate(&model, library, run)?;
+                    let mut pipeline = pipeline_uncertainty::Model::run(model, library, run)?;
+                    let (rows, options) = asked.calibrate(&mut pipeline, run)?;
                     return calibrated(&archive, &rows, options, budget);
                 }
                 with_model(command, &mut input, &archive)?;
             }
             let request = input.to_string();
             match command {
-                "conformal-pipeline" => {
-                    let audit = pipeline_uncertainty::conformal_pipeline;
+                "calibrate" => {
+                    let audit = pipeline_uncertainty::calibrate;
                     audit(&request, None, None, library, run, budget)?
                 }
-                _ => {
-                    pipeline_robustness::robustness_pipeline(&request, None, library, run, budget)?
-                }
+                _ => pipeline_robustness::robustness(&request, None, library, run, budget)?,
             }
         }
-        "conformal-predictions" => match archive {
-            Some(archive) => {
-                let mut asked: ConformalRequest = serde_json::from_value(input).map_err(text)?;
-                match (asked.options.take(), asked.calibration.take()) {
+        "calibrate_predictions" | "apply_calibration" => {
+            let mut asked = ConformalRequest::read(command, request)?;
+            match archive {
+                Some(archive) => match (asked.options.take(), asked.calibration.take()) {
                     (Some(options), None) => {
                         return calibrated(&archive, &asked.rows, options, budget)
                     }
@@ -231,22 +240,14 @@ fn execute(
                                 .into(),
                         )
                     }
-                }
+                },
+                None => asked.answer()?,
             }
-            None => conformal_rows::conformal_request(request)?,
-        },
-        "conformal-load" => {
-            let archive = archive.ok_or("conformal-load reads the bytes of a file")?;
-            let archive = read_native_package(&archive, None).map_err(text)?;
-            let package = archive.predictor_package().map_err(text)?;
-            let calibration = package.conformal_calibration.as_ref();
-            let calibration = calibration.ok_or("archive has no calibrator")?;
-            json!({"schema": "nirs4all.calibrated.v1", "calibration": calibration})
         }
-        "robustness-report" => json!({"rows": robustness_page::rows(&input)?}),
-        "robustness-datasets" => pipeline_robustness::robustness_datasets(request, library)?,
-        "robustness-predictions" => pipeline_robustness::robustness_predictions(request, library)?,
-        _ => return Err(refusal(command)),
+        "robustness_rows" => json!({"rows": robustness_page::rows(&input)?}),
+        "change_spectra" => pipeline_robustness::change_spectra(request, library)?,
+        "robustness_report" => pipeline_robustness::robustness_report(request, library)?,
+        _ => dataset_read::view_command(command).ok_or_else(|| refusal(command))?(input)?,
     };
     Ok((answer.to_string(), None))
 }
@@ -274,13 +275,13 @@ fn with_model(command: &str, input: &mut Value, archive: &OwnedN4a) -> Result<()
     let stored = archive.member(conformal::CALIBRATION_MEMBER).is_some();
     let frozen = absent("mode") || fields["mode"] == "clean_frozen";
     let reads = match command {
-        "conformal-pipeline" => absent("options") && absent("calibration"),
+        "calibrate" => absent("options") && absent("calibration"),
         _ => stored && frozen && absent("calibration") && absent("calibrated"),
     };
     let model = recipe_record(archive).map_err(text)?;
     if reads {
         let name = match command {
-            "conformal-pipeline" => "calibration",
+            "calibrate" => "calibration",
             _ => "calibrated",
         };
         let read = PredictionCalibration::of_file(archive)?;
@@ -293,9 +294,34 @@ fn with_model(command: &str, input: &mut Value, archive: &OwnedN4a) -> Result<()
 /// Why a command does not run on a page.
 fn refusal(command: &str) -> String {
     match command {
-        "pipeline-save" => {
-            "a page has no folder for an experiment: export the model to a .n4a file".into()
+        "save_experiment" => {
+            "a page has no folder for save_experiment: export the model to a .n4a file".into()
         }
         _ => format!("a page does not run {command}: use the program of Core"),
     }
+}
+
+/// The display fields of a portable definition. The Methods module of the page resolves role names.
+#[wasm_bindgen]
+pub fn pipeline_document(text: &str, resolve: &Function) -> Result<String, JsError> {
+    let (_, view) = crate::pipeline_definition::read(text, |name| {
+        resolve
+            .call1(
+                &JsValue::NULL,
+                &crate::pipeline_definition::n4m_role_method_id(name)
+                    .unwrap()
+                    .into(),
+            )
+            .map(|_| ())
+            .map_err(|e| format!("unknown n4m role token {name}: {e:?}"))
+    })
+    .map_err(|e| JsError::new(&e))?;
+    Ok(view.to_string())
+}
+
+#[wasm_bindgen]
+pub fn portable_class_names(input: &str) -> Result<Vec<String>, JsError> {
+    Ok(crate::pipeline_definition::portable_class_names(
+        &serde_json::from_str(input)?,
+    ))
 }

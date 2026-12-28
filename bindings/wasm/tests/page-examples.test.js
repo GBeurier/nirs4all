@@ -18,46 +18,46 @@ const y = X.map((row) => row[0] * 2 - row[2] + 0.7);
 
 /** The files that the pages take as known: the tables, and the workspace `fruit` with a run. */
 async function files() {
-  const { createWorkspace, operator, run, saveExperiment } = await import('nirs4all');
+  const { create_workspace, operator, run, save_experiment } = await import('nirs4all');
   const table = (rows, name) => rows.map((row, i) => [`${name}${i}`, ...row.map((value) => value.toFixed(6).replace('.', ','))].join(';'));
   const head = ['sample_id', ...X[0].map((_, j) => 1100 + 20 * j)].join(';');
   fs.writeFileSync('spectra.csv', [`${head};protein`, ...table(X.map((row, i) => [...row, y[i]]), 's')].join('\n'));
   fs.writeFileSync('new.csv', [head, ...table(X.slice(0, 3), 'n')].join('\n'));
   fs.writeFileSync('wheat.csv', [`plot,${X[0].map((_, j) => 1100 + 20 * j)},protein`, ...X.map((row, i) => `p${i % 6},${row},${y[i]}`)].join('\n'));
-  await createWorkspace('fruit', 'fruit');
+  await create_workspace('fruit', 'fruit');
   const recipe = [{ split: 'n4m:splitters.spxy_fold', params: { n_splits: 3 } }, { model: operator('n4m:models.regularized.ridge') }];
-  await saveExperiment(await run(recipe, { X, y }, { workspacePath: 'fruit' }), 'experiment');
+  await save_experiment(await run(recipe, { X, y }, { workspace_path: 'fruit' }), 'experiment');
 }
 
-/** What docs/WORKSPACE_BROWSER_TRANSPORT.md gives to `openExperiment`. */
+/** What docs/WORKSPACE_BROWSER_TRANSPORT.md gives to `open_experiment`. */
 const experiment = () => ({ X: X.slice(0, 2), files: Object.fromEntries(fs.readdirSync('experiment', { recursive: true, withFileTypes: true })
   .filter((item) => item.isFile()).map((item) => path.join(item.parentPath, item.name))
   .map((file) => [path.relative('experiment', file), new Uint8Array(fs.readFileSync(file))])) });
 
 async function hostContainer() {
   const hostModelBytes = Uint8Array.of(0, 255, 13, 10), member = 'payloads/model.bin', chunks = [];
-  const manifestJson = JSON.stringify({ schema: 'nirs4all.n4a.container.v1', schema_version: 1, minimum_reader_version: 1,
+  const manifest_json = JSON.stringify({ schema: 'nirs4all.n4a.container.v1', schema_version: 1, minimum_reader_version: 1,
     container_id: 'container:example', required_features: [], physical_profile: 'zip-stored.v1',
     members: [{ path: member, byte_length: 0, sha256: '0'.repeat(64) }],
     artifacts: [{ id: 'artifact:model', kind: 'model', owner: 'host.example', content_type: { id: 'host.example.model', version: 1 },
       identity: { owner: 'host.example', schema: 'host.example.model', schema_version: 1, fingerprint_profile: 'sha256.raw.v1',
         fingerprint: createHash('sha256').update(hostModelBytes).digest('hex') },
       storage: { kind: 'embedded', root_member: member, member_paths: [member] }, requirements: null }], links: [], entrypoints: [] });
-  const { writeN4aContainer } = await import('nirs4all'), { archiveBytes } = await writeN4aContainer(manifestJson, [{ path: member, bytes: hostModelBytes }]);
-  return { manifestJson, hostModelBytes, file: new Blob([archiveBytes]), modelFile: new Blob([hostModelBytes]), consume: (chunk) => chunks.push(...chunk), sink: { write() {} }, chunks };
+  const { write_n4a_container } = await import('nirs4all'), { archive_bytes } = await write_n4a_container(manifest_json, [{ path: member, bytes: hostModelBytes }]);
+  return { manifest_json, hostModelBytes, file: new Blob([archive_bytes]), modelFile: new Blob([hostModelBytes]), consume: (chunk) => chunks.push(...chunk), sink: { write() {} }, chunks };
 }
 
 const receipts = [];
 // `has` is a text of the block, `inputs` what the page takes as known, and `check` what the page says about the result.
 const examples = [
-  { has: 'writeN4aStream(', inputs: hostContainer, check: ({ same }, { chunks, hostModelBytes }) => { assert.deepEqual(chunks, [...hostModelBytes]); assert.deepEqual([...same], chunks); } },
-  { has: 'openExperiment(files)', page: true, inputs: experiment, check: ({ rows, prediction }) => { assert.ok(rows.length); assert.equal(prediction.y_pred.length, 2); } },
+  { has: 'write_n4a_stream(', inputs: hostContainer, check: ({ same }, { chunks, hostModelBytes }) => { assert.deepEqual(chunks, [...hostModelBytes]); assert.deepEqual([...same], chunks); } },
+  { has: 'open_experiment(files)', page: true, inputs: experiment, check: ({ rows, prediction }) => { assert.ok(rows.length); assert.equal(prediction.y_pred.length, 2); } },
   { has: 'const bytes = await save(model); // a .n4a', page: true, inputs: () => ({ X, y }), check: ({ prediction }) => assert.equal(prediction.y_pred.length, 2) },
-  { has: 'onTrainingAugmentation', page: true, inputs: () => ({ X, y, keep: (receipt) => receipts.push(receipt) }), check: () => assert.ok(receipts.length) },
+  { has: 'on_training_augmentation', page: true, inputs: () => ({ X, y, keep: (receipt) => receipts.push(receipt) }), check: () => assert.ok(receipts.length) },
   { has: 'const data = await dataset(wheat', check: ({ data }) => assert.equal(data.toJSON().dataset.groups.values[6], 'p0') },
   { has: "group_by: 'plot'", inputs: async () => ({ data: { X, y, metadata: { plot: X.map((_, i) => `p${i % 6}`) }, groups: 'plot' } }),
     check: ({ result }) => assert.equal(result.outcome.effective_plan.fold_set.folds.length, 5) },
-  { has: 'nativeJSON(view)', check: ({ exact, view }) => assert.deepEqual(Object.keys(JSON.parse(exact)), Object.keys(view)) },
+  { has: 'native_json(view)', check: ({ exact, view }) => assert.deepEqual(Object.keys(JSON.parse(exact)), Object.keys(view)) },
 ];
 
 function blocks(page) {
@@ -76,7 +76,7 @@ async function runBlock(code, inputs) {
 }
 
 test('the JavaScript examples of the pages run', { skip: missing.length > 0 && `not available: ${missing.join(', ')}` }, async (t) => {
-  const directory = fs.mkdtempSync(path.join(tmpdir(), 'page examples ')), previous = process.cwd(), { useWasm } = await import('nirs4all');
+  const directory = fs.mkdtempSync(path.join(tmpdir(), 'page examples ')), previous = process.cwd(), { use_wasm } = await import('nirs4all');
   process.chdir(directory);
   fs.mkdirSync('node_modules'); fs.symlinkSync(fileURLToPath(new URL('..', import.meta.url)), 'node_modules/nirs4all');
   t.after(() => { process.chdir(previous); fs.rmSync(directory, { recursive: true }); });
@@ -88,11 +88,11 @@ test('the JavaScript examples of the pages run', { skip: missing.length > 0 && `
       if (file) { fs.writeFileSync(file, code); return; }
       const example = examples.find(({ has }) => code.includes(has));
       unused.delete(example);
-      if (example?.page) useWasm();
+      if (example?.page) use_wasm();
       try {
         const inputs = await example?.inputs?.() ?? {};
         example?.check?.(await runBlock(code, inputs), inputs);
-      } finally { useWasm(false); }
+      } finally { use_wasm(false); }
     });
   }
   assert.deepEqual([...unused].map(({ has }) => has), [], 'every entry has its block');

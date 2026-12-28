@@ -11,7 +11,7 @@ use super::{read_rows, runtime_for_series, FittedPipeline};
 use crate::methods::{ReadColumns, ShownSteps, StepRows};
 use crate::run_result::{described, RANDOM_STATE};
 
-/// The answer of [`transform_pipeline`].
+/// The answer of [`transform`].
 pub const STEP_ROWS_SCHEMA: &str = "nirs4all.step-rows.v1";
 
 /// The pipeline of a stored model, with what its signed metadata say.
@@ -192,24 +192,24 @@ pub(crate) fn pipeline_steps(model: &Value) -> Result<Vec<Value>, String> {
 }
 
 /// New rows through the fitted steps of a stored model: what each of its models reads, or what
-/// `step` gives. The request is the one of [`super::predict_pipeline`] with an optional `step`: the name
+/// `step` gives. The request is the one of [`super::predict`] with an optional `step`: the name
 /// of a step, which can be in several branches, or its `node`. The answer has one table for each
 /// model or step, with the rows in the order of the request.
-pub fn transform_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
-    transform(record, None, library, run_id)
+pub fn transform(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
+    transform_rows_at_step(record, None, library, run_id)
 }
 
-/// [`transform_pipeline`] for a host that has the rows as a matrix, whatever `x` holds.
+/// [`transform`] for a host that has the rows as a matrix, whatever `x` holds.
 pub fn transform_pipeline_matrix(
     record: &Value,
     x: dag_ml_core::NumericMatrix,
     library: &Path,
     run_id: &str,
 ) -> Result<Value, String> {
-    transform(record, Some(x), library, run_id)
+    transform_rows_at_step(record, Some(x), library, run_id)
 }
 
-fn transform(
+fn transform_rows_at_step(
     record: &Value,
     x: Option<dag_ml_core::NumericMatrix>,
     library: &Path,
@@ -222,7 +222,7 @@ fn transform(
     };
     let step = asked_step(record.get("step"))?;
     runtime_for_series(record, library)?;
-    let rows = read_rows(record, "pipeline-transform", &["step"], x)?;
+    let rows = read_rows(record, "transform", &["step"], x)?;
     let order = rows.sample_ids.clone();
     steps.rows(step, &order, || {
         FittedPipeline::open(&record["model"], library, run_id)?.answer(rows, run_id)

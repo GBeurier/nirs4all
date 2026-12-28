@@ -31,7 +31,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
   ],
   "limits": [
     "Metadata contract only: it names operations, entrypoints and content types; it is not numerical certification or a release gate.",
-    "Content schema versions (for example nirs4all.calibrated.v1), container schemas (nirs4all.n4a.container.v1, archive V2), profile ids and versions, Methods ABI and wire formats, recipe language and package releases are independent compatibility dimensions. The workflow and conformal profiles transfer their own JSON envelopes or Archive V2 bytes; the canonical V1 container is declared only by native-n4a-canonical.",
+    "Content schemas such as nirs4all.conformal.v1, container schemas, profile versions, Methods ABI and wire formats, recipe language and package releases have independent versions.",
     "Supported means the entrypoint exists in the host source. Source support and executed qualification are separate statements; no entry here is parity, numerical certification or release approval.",
     "Scoring types and context are owned by DAG-ML and numerical kernels by Methods; Core transports and presents them."
   ],
@@ -122,7 +122,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "run_pipeline",
+                "symbol": "run",
                 "source": "bindings/rust/nirs4all/src/pipeline_workflow.rs"
               }
             ]
@@ -160,7 +160,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "predict_pipeline",
+                "symbol": "predict",
                 "source": "bindings/rust/nirs4all/src/pipeline_workflow.rs"
               }
             ]
@@ -189,21 +189,21 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "loadModel",
+                "symbol": "load_model",
                 "source": "bindings/wasm/src/model.js"
               }
             ]
           },
           "rust": {
             "status": "unsupported",
-            "reason": "no public Rust load entrypoint is claimed; the envelope is consumed by predict_pipeline"
+            "reason": "no public Rust load entrypoint is claimed; the envelope is consumed by predict"
           },
           "matlab_octave": {
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "loadModel",
-                "source": "bindings/matlab/+nirs4all/loadModel.m"
+                "symbol": "load_model",
+                "source": "bindings/matlab/+nirs4all/load_model.m"
               }
             ]
           }
@@ -405,210 +405,12 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
       },
       "content_types": [
         {
-          "schema": "nirs4all.calibrated.v1",
+          "schema": "nirs4all.conformal.v1",
           "owner": "nirs4all-core",
-          "carried_in": "Core calibration wrapper JSON, only on the content_routes that name this schema: the Rust calibrate_archive return value, and the CLI fit/load responses. The host objects of JavaScript, MATLAB/Octave and Python carry no schema id; import/export transfer the native DAG Package V2 (scientific package schema2) carried in the owner-neutral Core V1 container (physical schema1) via native-methods-package@1"
+          "carried_in": "Recipe calibration JSON or conformal/calibration.json in a .n4a file"
         }
       ],
-      "content_routes": [
-        {
-          "operation": "fit",
-          "surface": "rust",
-          "route": "public_return",
-          "entrypoint": "calibrate_archive",
-          "carries": "wrapper_json",
-          "schema": "nirs4all.calibrated.v1",
-          "fields": [
-            "calibration",
-            "calibration_replay",
-            "archive_sha256",
-            "model_archive",
-            "training_outcome"
-          ]
-        },
-        {
-          "operation": "fit",
-          "surface": "rust",
-          "route": "archive_transfer",
-          "entrypoint": "calibrate_archive",
-          "carries": "native_archive_v2",
-          "transport": "native-methods-package@1",
-          "mechanism": "rust_writes_file",
-          "archive_schema_version": 2,
-          "calibration_in_archive": "PortablePredictorPackage.conformal_calibration"
-        },
-        {
-          "operation": "fit",
-          "surface": "python",
-          "route": "cli_response",
-          "entrypoint": "calibrate",
-          "carries": "wrapper_json",
-          "cli_command": "conformal-calibrate",
-          "schema": "nirs4all.calibrated.v1",
-          "fields": [
-            "calibration",
-            "calibration_replay",
-            "archive_sha256",
-            "model_archive",
-            "training_outcome"
-          ]
-        },
-        {
-          "operation": "fit",
-          "surface": "python",
-          "route": "public_return",
-          "entrypoint": "calibrate",
-          "carries": "host_object",
-          "fields": [
-            "archive",
-            "calibration"
-          ]
-        },
-        {
-          "operation": "fit",
-          "surface": "python",
-          "route": "archive_transfer",
-          "entrypoint": "calibrate",
-          "carries": "native_archive_v2",
-          "transport": "native-methods-package@1",
-          "mechanism": "cli_writes_file",
-          "archive_schema_version": 2,
-          "calibration_in_archive": "PortablePredictorPackage.conformal_calibration"
-        },
-        {
-          "operation": "fit",
-          "surface": "matlab_octave",
-          "route": "public_return",
-          "entrypoint": "calibrate",
-          "carries": "host_object",
-          "fields": [
-            "calibration",
-            "calibrators"
-          ]
-        },
-        {
-          "operation": "fit",
-          "surface": "matlab_octave",
-          "route": "archive_transfer",
-          "entrypoint": "calibrate",
-          "carries": "native_archive_v2",
-          "transport": "native-methods-package@1",
-          "mechanism": "cli_writes_file",
-          "archive_schema_version": 2,
-          "calibration_in_archive": "PortablePredictorPackage.conformal_calibration"
-        },
-        {
-          "operation": "fit",
-          "surface": "javascript_wasm",
-          "route": "public_return",
-          "entrypoint": "calibrate",
-          "carries": "host_object",
-          "fields": [
-            "calibration",
-            "calibrators"
-          ]
-        },
-        {
-          "operation": "fit",
-          "surface": "javascript_wasm",
-          "route": "archive_transfer",
-          "entrypoint": "calibrate",
-          "carries": "native_archive_v2",
-          "transport": "native-methods-package@1",
-          "mechanism": "cli_writes_file",
-          "archive_schema_version": 2,
-          "calibration_in_archive": "PortablePredictorPackage.conformal_calibration"
-        },
-        {
-          "operation": "import",
-          "surface": "python",
-          "route": "cli_response",
-          "entrypoint": "load_calibrated",
-          "carries": "wrapper_json",
-          "cli_command": "conformal-load",
-          "schema": "nirs4all.calibrated.v1",
-          "fields": [
-            "calibration"
-          ]
-        },
-        {
-          "operation": "import",
-          "surface": "python",
-          "route": "public_return",
-          "entrypoint": "load_calibrated",
-          "carries": "host_object",
-          "fields": [
-            "archive",
-            "calibration"
-          ]
-        },
-        {
-          "operation": "import",
-          "surface": "python",
-          "route": "archive_transfer",
-          "entrypoint": "load_calibrated",
-          "carries": "native_archive_v2",
-          "transport": "native-methods-package@1",
-          "mechanism": "reads_file_validated_by_cli",
-          "archive_schema_version": 2,
-          "calibration_in_archive": "PortablePredictorPackage.conformal_calibration"
-        },
-        {
-          "operation": "import",
-          "surface": "matlab_octave",
-          "route": "archive_transfer",
-          "entrypoint": "applyCalibration",
-          "carries": "native_archive_v2",
-          "transport": "native-methods-package@1",
-          "mechanism": "reads_file_validated_by_cli",
-          "archive_schema_version": 2,
-          "calibration_in_archive": "PortablePredictorPackage.conformal_calibration"
-        },
-        {
-          "operation": "import",
-          "surface": "javascript_wasm",
-          "route": "archive_transfer",
-          "entrypoint": "applyCalibration",
-          "carries": "native_archive_v2",
-          "transport": "native-methods-package@1",
-          "mechanism": "reads_file_validated_by_cli",
-          "archive_schema_version": 2,
-          "calibration_in_archive": "PortablePredictorPackage.conformal_calibration"
-        },
-        {
-          "operation": "export",
-          "surface": "python",
-          "route": "archive_transfer",
-          "entrypoint": "export_calibrated",
-          "carries": "native_archive_v2",
-          "transport": "native-methods-package@1",
-          "mechanism": "file_copy",
-          "archive_schema_version": 2,
-          "calibration_in_archive": "PortablePredictorPackage.conformal_calibration"
-        },
-        {
-          "operation": "export",
-          "surface": "matlab_octave",
-          "route": "archive_transfer",
-          "entrypoint": "calibrate",
-          "carries": "native_archive_v2",
-          "transport": "native-methods-package@1",
-          "mechanism": "cli_writes_file",
-          "archive_schema_version": 2,
-          "calibration_in_archive": "PortablePredictorPackage.conformal_calibration"
-        },
-        {
-          "operation": "export",
-          "surface": "javascript_wasm",
-          "route": "archive_transfer",
-          "entrypoint": "calibrate",
-          "carries": "native_archive_v2",
-          "transport": "native-methods-package@1",
-          "mechanism": "cli_writes_file",
-          "archive_schema_version": 2,
-          "calibration_in_archive": "PortablePredictorPackage.conformal_calibration"
-        }
-      ],
+      "content_routes": [],
       "operations": {
         "compile": {
           "python": {
@@ -633,7 +435,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "calibrate",
+                "symbol": "calibrate_pipeline",
                 "source": "bindings/python/src/nirs4all_core/_conformal.py"
               }
             ]
@@ -651,8 +453,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "calibrate_archive",
-                "source": "bindings/rust/nirs4all/src/conformal.rs"
+                "symbol": "calibrate",
+                "source": "bindings/rust/nirs4all/src/pipeline_uncertainty.rs"
               }
             ]
           },
@@ -671,7 +473,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "predict_calibrated",
+                "symbol": "predict_intervals",
                 "source": "bindings/python/src/nirs4all_core/_conformal.py"
               }
             ]
@@ -680,7 +482,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "predictCalibrated",
+                "symbol": "predict_calibrated",
                 "source": "bindings/wasm/src/audit.js"
               }
             ]
@@ -689,8 +491,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "calibrated_prediction_json",
-                "source": "bindings/rust/nirs4all/src/conformal_json.rs"
+                "symbol": "calibrate",
+                "source": "bindings/rust/nirs4all/src/pipeline_uncertainty.rs"
               }
             ]
           },
@@ -698,8 +500,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "predictCalibrated",
-                "source": "bindings/matlab/+nirs4all/predictCalibrated.m"
+                "symbol": "predict_calibrated",
+                "source": "bindings/matlab/+nirs4all/predict_calibrated.m"
               }
             ]
           }
@@ -709,7 +511,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "load_calibrated",
+                "symbol": "apply_calibration",
                 "source": "bindings/python/src/nirs4all_core/_conformal.py"
               }
             ]
@@ -718,7 +520,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "applyCalibration",
+                "symbol": "apply_calibration",
                 "source": "bindings/wasm/src/audit.js"
               }
             ]
@@ -731,8 +533,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "applyCalibration",
-                "source": "bindings/matlab/+nirs4all/applyCalibration.m"
+                "symbol": "apply_calibration",
+                "source": "bindings/matlab/+nirs4all/apply_calibration.m"
               }
             ]
           }
@@ -742,7 +544,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "export_calibrated",
+                "symbol": "calibrate_pipeline",
                 "source": "bindings/python/src/nirs4all_core/_conformal.py"
               }
             ]
@@ -898,9 +700,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
         }
       },
       "limits": [
-        "DAG-ML owns calibration, interval calculation and scoring types (ADR-20); Core transports and presents. Hosts must not reimplement conformal quantiles.",
-        "Import and export transfer the native DAG Package V2 (scientific package schema2) carried in the owner-neutral Core V1 container (physical schema1) via native-methods-package@1; the calibration lives in the DAG-ML PortablePredictorPackage.conformal_calibration field, which DAG-ML owns. nirs4all.calibrated.v1 is a Core wrapper emitted only on the listed routes; no DAG-ML validator exists under that schema id.",
-        "Rust has no public import or export entrypoint in this profile. The canonical V1 container is a separate profile, native-n4a-canonical; this profile transfers its own wrapper JSON and the native DAG Package V2 (scientific package schema2) carried in the owner-neutral Core V1 container (physical schema1) via native-methods-package@1 only."
+        "DAG-ML computes the radii, intervals and scores. Core binds calibration to the fitted model.",
+        "Use the calibrated file directly for prediction. Export writes the calibration with the model."
       ]
     },
     {
@@ -992,7 +793,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "replayMethodsArchiveV2",
+                "symbol": "replay_methods_archive_v2",
                 "source": "bindings/wasm/src/archive-v2.js"
               }
             ]
@@ -1029,7 +830,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "readPortableArchiveV2",
+                "symbol": "read_portable_archive_v2",
                 "source": "bindings/wasm/src/archive-v2.js"
               }
             ]
@@ -1249,7 +1050,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
           "Methods native library path and SHA-256 passed in NativeRuntime for produce, predict, calibrate and retrain; inspect_n4a_view_json needs no runtime; no CLI"
         ],
         "matlab_octave": [
-          "Methods native library (methodsLibrary argument or N4M_LIBRARY_PATH) and its SHA-256 (methodsLibrarySha256 or N4M_EXPECTED_LIBRARY_SHA256) for produce, predict and retrain",
+          "Methods native library (methods_library argument or N4M_LIBRARY_PATH) and its SHA-256 (methods_library_sha256 or N4M_EXPECTED_LIBRARY_SHA256) for produce, predict and retrain",
           "nirs4all-core-archive CLI with the n4a-* commands (cli argument or NIRS4ALL_CORE_CLI)"
         ]
       },
@@ -1317,7 +1118,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "predictN4aNative",
+                "symbol": "predict_n4a_native",
                 "source": "bindings/wasm/src/n4a.js"
               }
             ]
@@ -1391,7 +1192,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "produceN4aNative",
+                "symbol": "produce_n4a_native",
                 "source": "bindings/wasm/src/n4a.js"
               }
             ]
@@ -1429,7 +1230,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "inspectN4aBytes",
+                "symbol": "inspect_n4a_bytes",
                 "source": "bindings/wasm/src/n4a.js"
               }
             ]
@@ -1447,8 +1248,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "inspectN4a",
-                "source": "bindings/matlab/+nirs4all/inspectN4a.m"
+                "symbol": "inspect_n4a",
+                "source": "bindings/matlab/+nirs4all/inspect_n4a.m"
               }
             ]
           }
@@ -1490,7 +1291,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "retrainN4aNative",
+                "symbol": "retrain_n4a_native",
                 "source": "bindings/wasm/src/n4a.js"
               }
             ]
@@ -1602,7 +1403,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
           "No runtime library and no CLI; the functions run in process over caller bytes"
         ],
         "matlab_octave": [
-          "nirs4all-core-archive CLI with the n4a-write, n4a-read and n4a-inspect commands (NIRS4ALL_CORE_CLI); no Methods library"
+          "nirs4all-core-archive CLI with the n4a-write, n4a-read and inspect_n4a commands (NIRS4ALL_CORE_CLI); no Methods library"
         ]
       },
       "content_types": [
@@ -1736,7 +1537,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "openN4aContainer",
+                "symbol": "open_n4a_container",
                 "source": "bindings/wasm/src/n4a.js"
               }
             ]
@@ -1754,8 +1555,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "inspectN4a",
-                "source": "bindings/matlab/+nirs4all/inspectN4a.m"
+                "symbol": "inspect_n4a",
+                "source": "bindings/matlab/+nirs4all/inspect_n4a.m"
               }
             ]
           }
@@ -1810,7 +1611,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "openN4aContainer",
+                "symbol": "open_n4a_container",
                 "source": "bindings/wasm/src/n4a.js"
               }
             ]
@@ -1848,7 +1649,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "writeN4aContainer",
+                "symbol": "write_n4a_container",
                 "source": "bindings/wasm/src/n4a.js"
               }
             ]
@@ -1886,7 +1687,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "writeN4aContainer",
+                "symbol": "write_n4a_container",
                 "source": "bindings/wasm/src/n4a.js"
               }
             ]
@@ -1919,7 +1720,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
         "Executing, predicting with or retraining a stored host model is a decision of its owner or the SDK outside Core. Closed native-produced models keep their actions under native-n4a-canonical, and a container mixing native and foreign models stays readable but is refused by those actions.",
         "The profile id and version, the container schema nirs4all.n4a.container.v1, owner schemas, the Methods ABI and wire format, the recipe language and the package releases are independent compatibility dimensions; none implies another.",
         "Container content has no intrinsic cap: the zip-stored.v1 profile uses ZIP64 exactly where a value requires it, and only an optional working-memory budget, allocator failure, ZIP and host representation limits and integrity checks refuse. This is source support, not a huge-file, Windows, browser or MATLAB qualification.",
-        "R is an external federation owned by nirs4all-r over the n4a-write, n4a-read and n4a-inspect CLI commands; it is not a Core runtime surface."
+        "R is an external federation owned by nirs4all-r over the n4a-write, n4a-read and inspect_n4a CLI commands; it is not a Core runtime surface."
       ]
     },
     {
@@ -2006,7 +1807,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "predictOnnxLinear",
+                "symbol": "predict_onnx_linear",
                 "source": "bindings/wasm/src/onnx-linear.js"
               }
             ]
@@ -2088,7 +1889,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "inspectOnnxLinear",
+                "symbol": "inspect_onnx_linear",
                 "source": "bindings/wasm/src/onnx-linear.js"
               }
             ]
@@ -2175,7 +1976,7 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
             "status": "supported",
             "entrypoints": [
               {
-                "symbol": "writeOnnxLinear",
+                "symbol": "write_onnx_linear",
                 "source": "bindings/wasm/src/onnx-linear.js"
               }
             ]

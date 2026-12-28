@@ -1,7 +1,6 @@
 //! Explanations of the fitted recipes. Methods checks its explainers; here a line whose
 //! slope is known, or two explainers that must agree, check what they are asked.
 use super::*;
-use crate::pipeline_workflow::explain_pipeline;
 
 const RIDGE_STEP: &str =
     r#"{"model": {"class": "n4m:models.regularized.ridge", "params": {"alpha": 0.5}}}"#;
@@ -12,7 +11,7 @@ fn step(text: &str) -> Value {
 
 fn explain(record: &Value, data: &Value, options: Value) -> Result<Value, String> {
     let request = json!({"model": record, "dataset": data, "options": options});
-    explain_pipeline(&request, &library(), "explain")
+    crate::pipeline_workflow::explain(&request, &library(), "explain")
 }
 
 type Table = Vec<Vec<f64>>;
@@ -103,6 +102,39 @@ fn a_host_line_gives_its_slope() {
         refused.contains("toy:lib.Line") && refused.contains("permutation"),
         "{refused}"
     );
+}
+
+/// Masks of one row share its slope and offset, even in a single prediction call.
+#[test]
+fn a_host_gets_the_masks_of_a_labelled_row_in_batches() {
+    let (mut data, toy) = (data(), toy("toy"));
+    let groups = (1..=12).map(|i| i.to_string()).collect::<Vec<_>>();
+    data["dataset"]["groups"] = json!({"dtype": "<U2", "shape": [12], "values": groups});
+    data["dataset"]["metadata"] =
+        json!({"offset": (10..22).map(|i| i.to_string()).collect::<Vec<_>>()});
+    let model = hosted(&toy, json!(["lib.Labelled"]), &data, json!({})).unwrap();
+    let x = rows(&data);
+    let center = (x[2][0] + x[5][0]) / 2.;
+    for numbered in [false, true] {
+        data["numbered_rows"] = json!(numbered);
+        toy.calls.lock().unwrap().clear();
+        let options = json!({"method": "permutation", "n_permutations": 4,
+            "background_indices": [2, 5], "sample_indices": [9, 0]});
+        let answer = with_toys(&[&toy], || explain(&model, &data, options)).unwrap();
+        let values = attributions(&answer, 0);
+        let expected: Table = read(&answer["expected_value"]);
+        // s00 in group 10, s03 in group 1.
+        for (i, row, slope) in [(0, 9, 10.), (1, 0, 4.)] {
+            assert!((expected[i][0] - (slope * center + 10. + row as f64)).abs() < 1e-10);
+            assert!((values[i][0] - slope * (x[row][0] - center)).abs() < 1e-10);
+        }
+        let predictions = calls(&toy, "predict");
+        // One call on the original rows, then one per explained row.
+        assert_eq!(predictions.len(), 3);
+        for call in predictions {
+            assert_eq!(call["rows"]["numbered_rows"] == true, numbered);
+        }
+    }
 }
 
 /// The coefficients of affine steps, also on the target, agree with the permutations.
@@ -198,7 +230,7 @@ fn the_values_explain_the_raw_spectra_through_the_complete_recipe() {
     });
     let hybrids: Table = hybrids.collect();
     let ids = (0..hybrids.len()).map(|at| format!("h{at:04}"));
-    let known = predict_pipeline(
+    let known = crate::pipeline_workflow::predict(
         &json!({"model": record, "x": hybrids, "sample_ids": ids.collect::<Vec<_>>()}),
         &library(),
         "hybrids",
@@ -294,7 +326,7 @@ fn a_branch_by_metadata_explains_each_row_in_its_group() {
     .unwrap();
     let answer = explain(&record, &data, json!({"method": "exact"})).unwrap();
     attributions(&answer, 0);
-    let replay = predict_pipeline(
+    let replay = crate::pipeline_workflow::predict(
         &json!({"model": record, "dataset": data}),
         &library(),
         "replay",
@@ -339,7 +371,7 @@ fn a_wrong_option_says_what_to_change() {
         (json!({"n_background": 0}), "n_background"),
         (json!({"group_width": 0}), "starts at 1"),
         (json!({"group_ranges": []}), "is empty"),
-        (json!({"seed": 1_u64 << 53}), "2^53"),
+        (json!({"random_state": 1_u64 << 53}), "2^53"),
         (
             json!({"method": "kernel", "n_permutations": 4}),
             "n_coalitions",
@@ -400,7 +432,7 @@ fn the_command_explains_an_archive() {
     crate::results::publish_archive(&sealed, &path("model.n4a")).unwrap();
     let request = json!({"dataset": data, "options": {"group_width": 3}});
     std::fs::write(path("input.json"), request.to_string()).unwrap();
-    let mut command: Vec<std::ffi::OsString> = vec!["pipeline-explain".into()];
+    let mut command: Vec<std::ffi::OsString> = vec!["explain".into()];
     for (name, value) in [
         ("--input", path("input.json")),
         ("--archive", path("model.n4a")),
@@ -440,4 +472,42 @@ fn a_group_is_named_by_its_wavelengths() {
     data["dataset"]["sources"][0]["axis_units"] = json!({});
     let answer = explain(&record, &data, json!({})).unwrap();
     assert_eq!(answer["axis"]["kind"], "feature_index");
+}
+
+#[test]
+fn the_answer_names_the_model_and_ranks_the_columns() {
+    let data = data();
+    let mut ridge = step(RIDGE_STEP);
+    ridge["name"] = json!("moisture");
+    let model = run(json!([ridge]), &data).unwrap();
+    let answer = explain(&model, &data, json!({"sample_indices":[2,1]})).unwrap();
+    assert_eq!(answer["model_name"], "moisture");
+    let summary = &answer["summary"];
+    let importance: Vec<f64> = read(&summary["mean_abs"]);
+    let order: Vec<usize> = read(&summary["order"]);
+    assert_eq!(order.len(), importance.len());
+    assert!(order
+        .windows(2)
+        .all(|pair| importance[pair[0]] >= importance[pair[1]]));
+    let shares: Vec<f64> = read(&summary["shares"]);
+    assert!((shares.iter().sum::<f64>() - 1.).abs() < 1e-12);
+    assert_eq!(summary["base_value"], answer["expected_value"][0][0]);
+    let predicted = crate::pipeline_workflow::predict(
+        &json!({"model":model,"dataset":data}),
+        &library(),
+        "predict",
+    )
+    .unwrap();
+    assert_eq!(predicted["model_name"], "moisture");
+}
+
+#[test]
+fn a_package_uses_the_same_row_checks() {
+    let data = data();
+    let model = run(json!([step(RIDGE_STEP)]), &data).unwrap();
+    for engine in ["shap", "lime"] {
+        let options = json!({"engine":engine, "sample_indices":[1,1]});
+        let refusal = explain(&model, &data, options).unwrap_err();
+        assert!(refusal.contains("each row once"), "{refusal}");
+    }
 }

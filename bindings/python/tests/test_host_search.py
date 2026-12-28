@@ -401,6 +401,15 @@ class Recorder(RegressorMixin, BaseEstimator):
         return np.full(len(X), self.mean_)
 
 
+def test_a_search_returns_nonfinite_parameters_as_numbers():
+    params = {"rate": [np.nan], "batch": [np.inf], "epochs": [-np.inf]}
+    pipeline, _ = searched(Recorder(), {"sampler": "grid", "model_params": params})
+    result = RunResult(pipeline)
+    for chosen in (result.best["best_params"], result.tuning_best_params):
+        assert np.isnan(chosen["rate"])
+        assert chosen["batch"] == np.inf and chosen["epochs"] == -np.inf
+
+
 @pytest.mark.parametrize("engine", ["n4m", "optuna"])
 def test_the_values_of_a_trial_reach_the_fits(engine):
     pytest.importorskip("optuna")
@@ -472,3 +481,57 @@ def test_both_engines_find_the_best_number_of_components():
     for engine in ("n4m", "optuna"):
         _, searches = searched(PLSRegression(), {"engine": engine, "sampler": "tpe", "n_trials": 30, "seed": 5, "model_params": {"n_components": ("int", 1, 12)}}, record=record)
         assert searches[-1]["params"] == {"n_components": best}
+
+
+class ExtraRidge(OpenRidge):
+    def get_params(self, deep=True):
+        return {"alpha": 1.0, **self.options}
+
+
+def test_search_keeps_extra_constructor_parameters():
+    options = {"sampler": "grid", "model_params": {"alpha": [0.1, 1.0]}}
+    _, searches = searched(ExtraRidge(fit_intercept=False), options)
+    check(searches, lambda **params: Ridge(fit_intercept=False, **params))
+
+
+@pytest.mark.parametrize("fixed", [False, True])
+def test_bad_pipeline_parameter_stops_before_fit(monkeypatch, fixed):
+    fits = []
+    fit = StandardScaler.fit
+
+    def counted(self, X, y=None):
+        fits.append(len(X))
+        return fit(self, X, y)
+
+    monkeypatch.setattr(StandardScaler, "fit", counted)
+    params = {"ridge__alpha" if fixed else "ridge__alpa": [0.1, 1.0]}
+    with pytest.raises((ValueError, RuntimeError), match="ridge__alpa"):
+        searched(make_pipeline(StandardScaler(), Ridge()), {"sampler": "grid", "model_params": params},
+                 StandardScaler(), train_params={"ridge__alpa": 1.0} if fixed else {})
+    assert not fits
+
+
+class PartialRidge(OpenRidge):
+    """Like CatBoost, get_params only lists the settings supplied by the caller."""
+
+    def __init__(self, alpha=None, fit_intercept=True):
+        self.options = {"fit_intercept": fit_intercept}
+        if alpha is not None:
+            self.options["alpha"] = alpha
+
+    def get_params(self, deep=True):
+        return dict(self.options)
+
+
+def test_constructor_names_missing_from_get_params():
+    options = {"sampler": "grid", "model_params": {"alpha": [0.1, 1.0]}}
+    _, searches = searched(PartialRidge(), options)
+    check(searches, Ridge)
+
+
+def test_each_choice_in_a_search_reads_its_own_parameters():
+    recipe = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [{"model": {"_or_": [Ridge(), PLSRegression()]}}]}
+    space = {"model.alpha": [0.1, 1.0], "model.n_components": [1, 2]}
+    recipe["tuning"] = {"sampler": "random", "n_trials": 12, "seed": 3, "space": space}
+    search, = RunResult(run_pipeline(RECORD, recipe, host=SklearnHost())).searches
+    assert {tuple(trial["params"]) for trial in search["trials"]} == {("model.alpha",), ("model.n_components",)}

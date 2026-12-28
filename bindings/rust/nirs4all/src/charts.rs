@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use dag_ml_core::DslChartRenderer;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -26,9 +27,6 @@ mod scores;
 #[path = "charts/steps.rs"]
 mod steps;
 
-#[cfg(not(target_arch = "wasm32"))]
-pub use draw::draw_png;
-pub use draw::draw_svg;
 pub use preprocessings::{
     compare_preprocessings, DatasetDistances, PreprocessingComparison, PreprocessingMeasures,
     PreprocessingPlane, PreprocessingSets,
@@ -43,6 +41,8 @@ type Result<T> = std::result::Result<T, String>;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Chart {
     pub schema: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub renderer: Option<DslChartRenderer>,
     pub chart: String,
     pub title: String,
     pub columns: usize,
@@ -155,6 +155,8 @@ pub enum Marks {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ChartOptions {
+    /// The operator of a host that draws this chart. Without one, Core uses kuva.
+    pub renderer: Option<DslChartRenderer>,
     /// Metric shown, and used to rank. By default the selection metric of the run.
     pub metric: Option<String>,
     /// Partition that ranks the models: `val` by default.
@@ -262,12 +264,17 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
         name => Err(format!("unknown chart `{name}`")),
     }?;
     chart.chart.clone_from(&request.chart);
+    chart.renderer.clone_from(&options.renderer);
     Ok(chart)
 }
 
 /// A chart from JSON: a [`ChartRequest`], or a description to draw.
-/// `format` is `description` (JSON), `svg` or `png`.
 pub fn chart_json(input: &str, format: &str) -> Result<Vec<u8>> {
+    chart_output(input, format).map(|(_, bytes)| bytes)
+}
+
+/// The file type and its content. With `auto`, use the renderer's format, PNG by default.
+pub fn chart_output(input: &str, format: &str) -> Result<(String, Vec<u8>)> {
     let json = |error: serde_json::Error| error.to_string();
     let input: Value = serde_json::from_str(input).map_err(json)?;
     let chart = if input["schema"] == CHART_SCHEMA {
@@ -275,17 +282,70 @@ pub fn chart_json(input: &str, format: &str) -> Result<Vec<u8>> {
     } else {
         describe(&serde_json::from_value(input).map_err(json)?)?
     };
-    match format {
-        "description" => serde_json::to_vec(&chart).map_err(json),
-        "svg" => draw_svg(&chart).map(String::into_bytes),
+    if format == "description" {
+        return Ok((format.into(), serde_json::to_vec(&chart).map_err(json)?));
+    }
+    picture(&chart, format)
+}
+
+/// Draw a description as SVG text.
+pub fn draw_svg(chart: &Chart) -> Result<String> {
+    String::from_utf8(picture(chart, "svg")?.1).map_err(|error| error.to_string())
+}
+
+/// Draw a description as PNG.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn draw_png(chart: &Chart) -> Result<Vec<u8>> {
+    picture(chart, "png").map(|(_, bytes)| bytes)
+}
+
+fn picture(chart: &Chart, asked: &str) -> Result<(String, Vec<u8>)> {
+    let format = if asked == "auto" { "png" } else { asked };
+    if let Some(renderer) = &chart.renderer {
+        let name = renderer.name();
+        let failure = |why: String| format!("chart renderer `{name}`: {why}");
+        let supported = |kind: &str| matches!(kind, "svg" | "png" | "pdf" | "html");
+        if !supported(format) {
+            return Err(failure(format!(
+                "unknown format `{format}`; use svg, png, pdf or html"
+            )));
+        }
+        let mut params = match renderer {
+            DslChartRenderer::Name(_) => BTreeMap::new(),
+            DslChartRenderer::Operator { params, .. } => params.clone(),
+        };
+        params.insert(
+            "chart".into(),
+            serde_json::to_value(chart).map_err(|e| e.to_string())?,
+        );
+        params.insert("format".into(), format.into());
+        let answer = crate::methods::host::render(name, &params).map_err(failure)?;
+        let found = answer.result.as_ref().and_then(Value::as_str);
+        let Some(found) = found.filter(|kind| supported(kind)) else {
+            return Err(failure(
+                "give the format of the picture: svg, png, pdf or html".into(),
+            ));
+        };
+        if asked != "auto" && found != asked {
+            return Err(failure(format!("gave {found} for a request for {asked}")));
+        }
+        let bytes = answer
+            .state
+            .filter(|bytes| !bytes.is_empty())
+            .ok_or_else(|| failure("gave no picture".into()))?;
+        return Ok((found.into(), bytes.to_vec()));
+    }
+    let bytes = match format {
+        "svg" => draw::draw_svg(chart).map(String::into_bytes),
         #[cfg(not(target_arch = "wasm32"))]
-        "png" => draw_png(&chart),
+        "png" => draw::draw_png(chart),
         #[cfg(target_arch = "wasm32")]
         "png" => Err("a page draws svg, which every browser shows: use svg, or Node.js".into()),
         _ => Err(format!(
             "unknown format `{format}`; use description, svg or png"
         )),
-    }
+    }?;
+    Ok((format.into(), bytes))
 }
 
 /// The colours of nirs4all-ui: one for each partition, then those of other categories.
@@ -326,6 +386,7 @@ fn figure(title: String, columns: usize, panels: Vec<Panel>) -> Chart {
     }
     Chart {
         schema: CHART_SCHEMA.into(),
+        renderer: None,
         chart: String::new(),
         title,
         columns,

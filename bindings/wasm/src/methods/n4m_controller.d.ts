@@ -6,10 +6,10 @@ export declare const N4M_PIPELINE_STEPS_PROFILE: "pipeline_steps.v1";
 export type MethodsRecipeStep =
   | { class: string; methodId?: never; params?: Record<string, unknown> }
   | { methodId: string; class?: never; params?: Record<string, unknown> };
-/** Reserved node parameter; opt into controllerVersion 1.1.0. */
+/** Reserved node parameter; opt into controller_version 1.1.0. */
 export interface N4mPipelineStepsV1Params {
   pipeline_steps_v1: MethodsRecipeStep[];
-  [modelParameter: string]: unknown;
+  [model_parameter: string]: unknown;
 }
 
 export interface HostMatrix {
@@ -18,9 +18,9 @@ export interface HostMatrix {
   cols: number;
 }
 export interface HostRows {
-  sampleIds: string[];
+  sample_ids: string[];
   matrix: HostMatrix;
-  featureNames?: string[];
+  feature_names?: string[];
 }
 export interface HostView {
   sample_ids: string[];
@@ -32,12 +32,12 @@ export interface MethodsRegressionControllerOptions {
   methods: { RolePipeline: typeof RolePipeline };
   /** Operators from the compiled graph; NodeTask intentionally has no operator object. */
   operators: Record<string, { type: string; steps?: Array<{ class?: string; methodId?: string; params?: Record<string, unknown> }> }>;
-  resolveFeatures(request: { key: string; view: HostView; task: Record<string, unknown> }): HostRows;
-  resolveTargets(request: { sampleIds: string[]; targetNames: string[]; task: Record<string, unknown> }): HostRows;
-  targetNames?: string[];
-  controllerId?: string;
+  resolve_features(request: { key: string; view: HostView; task: Record<string, unknown> }): HostRows;
+  resolve_targets(request: { sample_ids: string[]; target_names: string[]; task: Record<string, unknown> }): HostRows;
+  target_names?: string[];
+  controller_id?: string;
   /** Default 1.0.0; pipeline_steps_v1 requires 1.1.0 and payload profile v2. */
-  controllerVersion?: string;
+  controller_version?: string;
   /** Synchronous lowercase SHA-256; required for REFIT and portable hydration. */
   /** Synchronous SHA-256 for portable state and lineage identifiers beyond 128 UTF-8 bytes. */
   digest?: ((bytes: Uint8Array) => string) | null;
@@ -56,12 +56,12 @@ export interface ControllerArtifactRequest {
 /** Numerical buffers and model ownership are host-local; CV/OOF/scoring are native. */
 export declare class N4mWasmRegressionController {
   constructor(options: MethodsRegressionControllerOptions);
-  readonly controllerId: string;
-  readonly controllerVersion: string;
-  readonly callback: (controllerId: string, taskJson: string, exactSeed?: string | null) => string;
-  manifest(dagMl: { derive_controller_manifest_json(json: string): string }): Record<string, unknown>;
-  invoke(controllerId: string, taskJson: string): string;
-  artifactPayload(artifactId: string): Uint8Array;
+  readonly controller_id: string;
+  readonly controller_version: string;
+  readonly callback: (controller_id: string, task_json: string, exact_seed?: string | null) => string;
+  manifest(dag_ml: { derive_controller_manifest_json(json: string): string }): Record<string, unknown>;
+  invoke(controller_id: string, task_json: string): string;
+  artifact_payload(artifact_id: string): Uint8Array;
   hydrate(request: ControllerArtifactRequest, payload: Uint8Array): ControllerModelHandle;
   close(): void;
 }
@@ -86,14 +86,14 @@ export interface MethodsNestedStackRefitOptions {
         values: number[][]; validity_masks?: boolean[][] | null };
     };
   };
-  resolveTrainingFeatures(request: { nodeId: string; sampleIds: string[] }): HostRows;
-  metaSteps: NonNullable<MethodsRegressionControllerOptions["operators"][string]["steps"]>;
-  responseNames?: string[];
+  resolve_training_features(request: { node_id: string; sample_ids: string[] }): HostRows;
+  meta_steps: NonNullable<MethodsRegressionControllerOptions["operators"][string]["steps"]>;
+  response_names?: string[];
 }
-export declare function refitMethodsNestedStack(options: MethodsNestedStackRefitOptions): {
-  predictBase(queryIds: string[], resolveFeatures: MethodsNestedStackRefitOptions["resolveTrainingFeatures"]): HostMatrix;
-  predict(queryIds: string[], resolveFeatures: MethodsNestedStackRefitOptions["resolveTrainingFeatures"]): HostMatrix;
-  exportAffine(): { coefficients: HostMatrix; intercept: HostMatrix };
+export declare function refit_methods_nested_stack(options: MethodsNestedStackRefitOptions): {
+  predict_base(query_ids: string[], resolve_features: MethodsNestedStackRefitOptions["resolve_training_features"]): HostMatrix;
+  predict(query_ids: string[], resolve_features: MethodsNestedStackRefitOptions["resolve_training_features"]): HostMatrix;
+  export_affine(): { coefficients: HostMatrix; intercept: HostMatrix };
   close(): void;
 };
 
@@ -106,15 +106,15 @@ interface MethodsRidgeGridHost {
   };
 }
 
-export declare function prepareLinearRidgeCandidates(
+export declare function prepare_linear_ridge_candidates(
   methods: MethodsRidgeGridHost,
   matrix: HostMatrix,
 ): Array<{ candidate_id: string; params: { alpha: number } }>;
 
-export declare function prepareLinearRidgeStackRequest<Request extends MethodsNestedStackRefitOptions["request"]>(options: {
+export declare function prepare_linear_ridge_stack_request<Request extends MethodsNestedStackRefitOptions["request"]>(options: {
   methods: MethodsRidgeGridHost;
-  dagMl: { contiguous_stack_training_scopes_json(json: string, splits: number): string };
+  dag_ml: { contiguous_stack_training_scopes_json(json: string, splits: number): string };
   request: Request;
-  resolveRawFeatures(request: { sampleIds: string[] }): HostRows;
-  innerSplits?: number;
+  resolve_raw_features(request: { sample_ids: string[] }): HostRows;
+  inner_splits?: number;
 }): Request & { scope_overrides: Record<string, unknown> };

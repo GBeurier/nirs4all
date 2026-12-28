@@ -5,7 +5,7 @@ use crate::run_result::tests::{data, numbers, ridges, rmse, stored};
 fn run(dsl: Value, refit: Value) -> Result<Value, String> {
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl, "refit": refit});
     let record = json!({"dataset": data(), "pipeline": recipe});
-    let run = run_pipeline(&record, "spectra", &library(), "run:refit-test");
+    let run = crate::pipeline_workflow::run(&record, "spectra", &library(), "run:refit-test");
     run.map_err(String::from)
 }
 
@@ -47,7 +47,7 @@ fn a_run_without_refit_has_its_scores_and_no_model() {
     stored(&without["results"]);
     assert!(saved(&without).model_archive.is_none() && saved(&with).model_archive.is_some());
     let question = json!({"model": without, "sample_ids": ["q"], "x": [vec![0.5; 7]]});
-    let refusal = predict_pipeline(&question, &library(), "none").unwrap_err();
+    let refusal = crate::pipeline_workflow::predict(&question, &library(), "none").unwrap_err();
     assert!(refusal.contains("no fitted model") && refusal.contains("`refit: true`"));
 }
 
@@ -96,7 +96,7 @@ fn a_ranked_refit_gives_each_of_the_best_pipelines_as_a_model() {
     assert_eq!(averages.len(), alphas.len());
     let refits = refits.as_array().unwrap();
     assert!(refits.iter().all(|refit| averages.contains(&refit)));
-    let named = crate::read_results(&record["results"], &json!({"name": "query"})).unwrap();
+    let named = crate::results(&record["results"], &json!({"name": "query"})).unwrap();
     assert!(named.iter().all(|row| row["branch_name"].is_null()));
     stored(&record["results"]);
     assert_eq!(
@@ -174,4 +174,50 @@ fn each_model_of_the_recipe_has_a_final_model() {
         found.next().unwrap()["y_pred"].clone()
     };
     assert_eq!(train(&rows), train(&finals(&alone)));
+}
+
+#[test]
+fn experiment_members_and_identity_are_checked_before_publication() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    use crate::results::{open_experiment_results, save_experiment_results, save_run};
+    use std::fs;
+    let root = tempfile::tempdir().unwrap();
+    let record = run(ridges(), json!(false)).unwrap();
+    let experiment = save_run(&record, root.path().join("saved")).unwrap();
+    let native = experiment.path.join("results");
+    let target = root.path().join("rejected");
+    for ids in [
+        ("wrong", experiment.winner_variant_id.as_str()),
+        (experiment.run_id.as_str(), "wrong"),
+    ] {
+        assert!(save_experiment_results(&native, &target, None, Some(ids)).is_err());
+        assert!(!target.exists());
+    }
+    assert_eq!(experiment.summary()["validation_level"], "native_results");
+    assert!(experiment
+        .scores(None, None)
+        .unwrap()
+        .iter()
+        .any(|r| r["is_winner"] == true));
+    let path = native.join("manifest.json");
+    for field in ["run_id", "selected_variant_id"] {
+        let mut manifest = experiment.native.manifest.clone();
+        manifest.as_object_mut().unwrap().remove(field);
+        fs::write(&path, manifest.to_string()).unwrap();
+        assert!(save_experiment_results(&native, &target, None, None).is_err());
+        assert!(!target.exists());
+    }
+    #[cfg(unix)]
+    {
+        let file = root.path().join("manifest.json");
+        fs::write(&file, experiment.native.manifest.to_string()).unwrap();
+        fs::rename(&path, root.path().join("original.json")).unwrap();
+        std::os::unix::fs::symlink(file, path).unwrap();
+        assert!(open_experiment_results(&experiment.path)
+            .err()
+            .unwrap()
+            .contains("regular file"));
+    }
 }

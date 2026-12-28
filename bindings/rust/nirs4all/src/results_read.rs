@@ -43,9 +43,13 @@ pub(crate) fn without_arrays(mut row: NativePredictionRow) -> serde_json::Result
     let named = row.sample_ids.as_ref().is_some_and(|ids| !ids.is_empty());
     row.scored_rows = named.then(|| format!("{:x}", Sha256::digest(rows)));
     let mut row = serde_json::to_value(row)?;
+    drop_arrays(&mut row);
+    Ok(row)
+}
+
+pub(crate) fn drop_arrays(row: &mut Value) {
     let fields = row.as_object_mut().expect("a row is an object");
     fields.retain(|name, _| name != "weights" && !ARRAYS.contains(&name.as_str()));
-    Ok(row)
 }
 
 /// Names that a row must have; an absent one accepts every row.
@@ -143,6 +147,15 @@ enum Request {
         #[serde(default)]
         filters: Filters,
         metric: Option<String>,
+        #[serde(default)]
+        with_scope: bool,
+    },
+    Unique {
+        field: String,
+    },
+    ByDataset,
+    Searches {
+        final_of: Option<String>,
     },
     Report {
         #[serde(default)]
@@ -349,7 +362,79 @@ impl ResultsReader {
                 rows.retain(|row| !row["rank_score"].is_null());
                 Ok(rows)
             }
-            Request::Best { filters, metric } => Ok(vec![best(views, filters, metric)?]),
+            Request::Best {
+                filters,
+                metric,
+                with_scope,
+            } => {
+                let mut answer = best(views, filters, metric)?;
+                if with_scope {
+                    answer["scope"] = Value::from(if answer["final"].is_null() {
+                        "cv"
+                    } else {
+                        "final"
+                    });
+                }
+                Ok(vec![answer])
+            }
+            Request::Unique { field } => {
+                let mut values = Vec::new();
+                for view in views {
+                    for row in &view.predictions {
+                        let mut record = shown(view, row, false)?;
+                        let value = record
+                            .get_mut(&field)
+                            .ok_or_else(|| format!("unknown row field {field}"))?
+                            .take();
+                        if !value.is_null() && !values.contains(&value) {
+                            values.push(value);
+                        }
+                    }
+                }
+                Ok(values)
+            }
+            Request::ByDataset => {
+                let mut groups = serde_json::Map::new();
+                for (index, view) in views.iter().enumerate() {
+                    let mut datasets = BTreeSet::new();
+                    for row in &view.predictions {
+                        if datasets.insert(&row.dataset) {
+                            groups
+                                .entry(&row.dataset)
+                                .or_insert_with(|| json!([]))
+                                .as_array_mut()
+                                .unwrap()
+                                .push(json!(index));
+                        }
+                    }
+                }
+                Ok(vec![Value::Object(groups)])
+            }
+            Request::Searches { final_of } => {
+                let mut found = Vec::new();
+                for view in views {
+                    let run = &view.manifest["run_id"];
+                    for search in view.manifest["run"]["searches"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                    {
+                        if final_of
+                            .as_ref()
+                            .is_some_and(|id| run != id || !search["fold_id"].is_null())
+                        {
+                            continue;
+                        }
+                        let mut entry = search.clone();
+                        entry["run_id"] = run.clone();
+                        found.push(entry);
+                    }
+                }
+                if final_of.is_some() && found.len() != 1 {
+                    return Ok(vec![json!({})]);
+                }
+                Ok(found)
+            }
             Request::Report { naming } => report(views, naming),
             Request::Models => models(views),
             Request::Compare(rows) => rows.read(views),
@@ -457,7 +542,7 @@ fn incomparable(rows: &[Found<'_>]) -> Option<String> {
     let mut seen = BTreeSet::new();
     blocks.retain(|(view, row)| {
         let run = std::ptr::from_ref(*view);
-        seen.insert((run, &row.dataset, &row.sample_ids))
+        seen.insert((run, &row.dataset, &row.target_names, &row.sample_ids))
     });
     let targets = blocks.iter().map(|one| target(*one)).collect::<Vec<_>>();
     let (mut first, mut classed) = (BTreeMap::new(), BTreeMap::new());
@@ -471,6 +556,16 @@ fn incomparable(rows: &[Found<'_>]) -> Option<String> {
             Some(format!("{runs} {reason}, so their scores do not compare"))
         };
         let dataset = &row.dataset;
+        let previous = other.1;
+        if previous.target_names != row.target_names || previous.target_width != row.target_width {
+            return both(
+                **other,
+                &format!(
+                    "predict different target columns of `{dataset}`, {:?} and {:?}",
+                    previous.target_names, row.target_names
+                ),
+            );
+        }
         if *points != cut {
             let reason = match points.is_null() || cut.is_null() {
                 false => format!("cut the target of `{dataset}` into other classes"),

@@ -60,9 +60,6 @@
     "chemometrics",
     "wasm"
   ],
-  "dependencies": {
-    "yaml": "^2.9.0"
-  },
   "devDependencies": {
     "@nirs4all/io-wasm": "^0.8.0",
     "@tensorflow/tfjs": "^3.21.0",

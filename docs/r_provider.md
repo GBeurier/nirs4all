@@ -53,7 +53,7 @@ This example accepts R 4.3 or 4.4 and requires a private copy of jsonlite.
 ```
 
 ```sh
-nirs4all-core-archive runtime-resolve-r \
+nirs4all-core-archive resolve_r_runtime \
   --input requirements.json --bundle "$DISTRIBUTION" --output resolution.json
 ```
 
@@ -65,8 +65,7 @@ The result pins the whole private library, including packages outside the
 request. No packages are installed or fetched. The preparation step checks
 that these packages can actually load.
 
-The same operation is available through `resolve_r_runtime` in Python,
-`nirs4all_resolve_r_runtime` in R and `nirs4all.resolveRRuntime` in Octave.
+The same operation is available through `nirs4all_resolve_r_runtime` in R and `nirs4all.resolve_r_runtime` in Octave.
 Keep the original JSON in Octave to preserve dotted package names.
 
 Review the lock before preparation. You can also supply an exact lock
@@ -85,7 +84,7 @@ this resolution.
 ## Restore and verify
 
 ```sh
-nirs4all-core-archive runtime-prepare-r \
+nirs4all-core-archive prepare_r_runtime \
   --input resolution.json --destination "$CACHE" \
   --bundle "$DISTRIBUTION" --output prepared.json
 ```

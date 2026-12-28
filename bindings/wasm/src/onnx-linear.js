@@ -1,4 +1,4 @@
-import { loadArchiveV2Native } from './archive-v2.js';
+import { load_archive_v2_native } from './archive-v2.js';
 
 function snapshot(values, Type, name) {
   if (!(values instanceof Type) || !(values.buffer instanceof ArrayBuffer)) {
@@ -7,23 +7,23 @@ function snapshot(values, Type, name) {
   return new Type(values);
 }
 
-export async function writeOnnxLinear(graph, { featureNames, targetNames, inputRepresentation, outputRepresentation }) {
+export async function write_onnx_linear(graph, { feature_names, target_names, input_representation, output_representation }) {
   const bytes = snapshot(graph, Uint8Array, 'ONNX graph');
   const axes = JSON.stringify({
-    feature_names: featureNames, target_names: targetNames,
-    input_representation: inputRepresentation, output_representation: outputRepresentation,
+    feature_names, target_names,
+    input_representation, output_representation,
   });
-  const native = await loadArchiveV2Native();
+  const native = await load_archive_v2_native();
   return native.write_onnx_linear(bytes, axes);
 }
 
-export async function inspectOnnxLinear(archive) {
+export async function inspect_onnx_linear(archive) {
   const bytes = snapshot(archive, Uint8Array, 'ONNX archive');
-  const native = await loadArchiveV2Native();
+  const native = await load_archive_v2_native();
   return JSON.parse(native.inspect_onnx_linear(bytes));
 }
 
-export async function predictOnnxLinear(archive, { values, shape, featureNames, inputRepresentation, sampleIds }, { ort } = {}) {
+export async function predict_onnx_linear(archive, { values, shape, feature_names, input_representation, sample_ids }, { ort } = {}) {
   const runtime = ort?.env?.versions?.web;
   if (typeof runtime !== 'string' || runtime.length === 0 ||
       typeof ort.InferenceSession?.create !== 'function' || typeof ort.Tensor !== 'function') {
@@ -32,9 +32,9 @@ export async function predictOnnxLinear(archive, { values, shape, featureNames, 
   const bytes = snapshot(archive, Uint8Array, 'ONNX archive');
   const input = snapshot(values, Float32Array, 'Prediction values');
   const request = JSON.stringify({
-    feature_names: featureNames, input_representation: inputRepresentation, sample_ids: sampleIds, shape,
+    feature_names, input_representation, sample_ids, shape,
   });
-  const native = await loadArchiveV2Native();
+  const native = await load_archive_v2_native();
   const plan = native.prepare_onnx_linear(bytes, request, input);
   try {
     const { input_name: inputName, output_name: outputName } = JSON.parse(plan.info());

@@ -3,10 +3,10 @@
 ## Read a dataset
 
 One request gives the dataset of a run, whatever the language. IO has the rules, and Core has the
-command `dataset-read`.
+command `dataset`.
 
 ```sh
-nirs4all-core-archive dataset-read --input request.json --output dataset.json
+nirs4all-core-archive dataset --input request.json --output dataset.json
 ```
 
 The request has `input` or `matrices`:
@@ -112,6 +112,8 @@ pipeline:
 ```
 
 ```python
+import nirs4all
+
 nirs4all.run([{"split": "kfold", "params": {"n_splits": 5, "shuffle": True}, "group_by": "plot"},
               {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 5}}}], data)
 ```

@@ -844,7 +844,7 @@ def absent_source(data: Path, anchors: Path) -> None:
         # Without kinetics in the training rows, the model is a model of the spectra alone.
         assert np.allclose(oof[held == "a"], predict(held != "a", [0, 1], alpha, z[held == "a"]), atol=1e-12)
         runs.append((rmse(oof - target), alpha, oof))
-    score, alpha, oof = min(runs, key=lambda run: run[0])
+    _, alpha, oof = min(runs, key=lambda run: run[0])
     replay = predict(slice(None), full, alpha, new)
     dropped = Ridge(alpha).fit(StandardScaler().fit(z[held == "a"]).transform(z[held == "a"]), target[held == "a"])
     write(anchors / "native.multimodal.absent_source.json", {

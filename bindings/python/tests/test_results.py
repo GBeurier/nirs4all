@@ -6,16 +6,14 @@ import hashlib
 import importlib.util
 import json
 import os
-import shutil
+import sys
 import tempfile
 import unittest
-from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
 from nirs4all_core._results import open_experiment, save_experiment
-from nirs4all_core._workflow import run
-from test_workflow_native import fixture
+from test_native_pipeline import saved_run
 
 
 @unittest.skipUnless(importlib.util.find_spec("dag_ml") and importlib.util.find_spec("nirs4all_core._native"),
@@ -65,38 +63,20 @@ class ExperimentTest(unittest.TestCase):
 
     def _trained(self) -> tuple[Path, Path]:
         """The result files and the model of one run."""
-        native, archive = self.root / "trained", self.root / "trained.n4a"
-        run(fixture(), archive=archive, results_directory=native, run_id="run:trained")
-        return native, archive
+        return saved_run(self.root / "trained", "run:trained")
 
     def test_reopen_preserves_native_scores_and_sample_identities(self) -> None:
-        experiment = save_experiment(
-            self.native, self.root / "saved", run_id="run:experiment", winner_variant_id="variant:two",
-        )
-        reopened = open_experiment(experiment.path)
+        with patch.dict(sys.modules, {"dag_ml": None}):
+            experiment = save_experiment(
+                self.native, self.root / "saved", run_id="run:experiment", winner_variant_id="variant:two",
+            )
+            reopened = open_experiment(experiment.path)
         self.assertEqual(reopened.summary()["variant_ids"], ["variant:one", "variant:two"])
         self.assertEqual(reopened.winner_variant_id, "variant:two")
         self.assertEqual([report["metrics"]["rmse"] for report in reopened.compare()], [0.4, 0.2])
         self.assertEqual(reopened.predictions(variant_id="variant:two")[0]["sample_ids"], ["s:3", "s:8"])
         self.assertEqual(reopened.predictions(variant_id="variant:two")[0]["y_pred"], [1.2, 2.2])
         self.assertEqual(reopened.compare(partition="test"), [])
-
-    def test_tampering_and_false_winner_refused(self) -> None:
-        with self.assertRaisesRegex(ValueError, "absent"):
-            save_experiment(self.native, self.root / "false", run_id="run:experiment", winner_variant_id="variant:other")
-        save_experiment(self.native, self.root / "saved", run_id="run:experiment", winner_variant_id="variant:two")
-        with (self.root / "saved" / "results" / "score_set.json").open("ab") as output:
-            output.write(b" ")
-        with self.assertRaisesRegex(ValueError, "hash mismatch"):
-            open_experiment(self.root / "saved")
-
-    def test_symlinked_prediction_member_refused(self) -> None:
-        save_experiment(self.native, self.root / "saved", run_id="run:experiment", winner_variant_id="variant:two")
-        member = self.root / "saved" / "results" / "predictions.parquet"
-        member.unlink()
-        member.symlink_to(self.native / "predictions.parquet")
-        with self.assertRaisesRegex(ValueError, "regular file"):
-            open_experiment(self.root / "saved")
 
     def test_queries_are_independent_and_export_keeps_native_scopes(self) -> None:
         saved = save_experiment(self.native, self.root / "saved", run_id="run:experiment", winner_variant_id="variant:two")
@@ -116,120 +96,10 @@ class ExperimentTest(unittest.TestCase):
         with self.assertRaises(KeyError):
             saved.predictions(variant_id="variant:missing")
 
-    def test_manifest_must_name_the_native_winner(self) -> None:
-        manifest = json.loads((self.native / "manifest.json").read_text())
-        del manifest["selected_variant_id"]
-        (self.native / "manifest.json").write_text(json.dumps(manifest))
-        with self.assertRaisesRegex(ValueError, "manifest selected_variant_id"):
-            save_experiment(self.native, self.root / "missing-winner", run_id="run:experiment", winner_variant_id="variant:two")
-
-    def test_manifest_must_name_the_native_run_on_save_and_reopen(self) -> None:
-        saved = save_experiment(self.native, self.root / "saved", run_id="run:experiment", winner_variant_id="variant:two")
-        manifest = json.loads((self.native / "manifest.json").read_text())
-        del manifest["run_id"]
-        (self.native / "manifest.json").write_text(json.dumps(manifest))
-        with self.assertRaisesRegex(ValueError, "manifest run_id"):
-            save_experiment(self.native, self.root / "missing-run", run_id="run:experiment", winner_variant_id="variant:two")
-        self.assertFalse((self.root / "missing-run").exists())
-        member = saved.path / "results" / "manifest.json"
-        member.write_text(json.dumps(manifest))
-        index_path = saved.path / "experiment.json"
-        index = json.loads(index_path.read_text())
-        index["results"]["manifest.json"] = hashlib.sha256(member.read_bytes()).hexdigest()
-        index_path.write_text(json.dumps(index))
-        with self.assertRaisesRegex(ValueError, "manifest run_id"):
-            open_experiment(saved.path)
-
     @unittest.skipUnless(os.environ.get("N4M_LIBRARY_PATH"), "requires the Methods runtime")
-    def test_real_model_closure_and_mismatched_training_refusal(self) -> None:
+    def test_model_archive_path(self) -> None:
         native, archive = self._trained()
         manifest = json.loads((native / "manifest.json").read_text())
         saved = save_experiment(native, self.root / "model", run_id=manifest["run_id"],
                                 winner_variant_id=manifest["selected_variant_id"], model_archive=archive)
-        self.assertIsNotNone(open_experiment(saved.path).model_archive)
-        altered = self.root / "altered"
-        shutil.copytree(native, altered)
-        manifest["training_outcome_fingerprint"] = "f" * 64
-        (altered / "manifest.json").write_text(json.dumps(manifest))
-        rejected = self.root / "rejected"
-        with self.assertRaisesRegex(ValueError, "does not close over experiment winner"):
-            save_experiment(altered, rejected, run_id=manifest["run_id"],
-                            winner_variant_id=manifest["selected_variant_id"], model_archive=archive)
-        self.assertFalse(rejected.exists())
-
-        # Valid native scores with unchanged run/winner fingerprints must still
-        # agree with the bound model, rather than trusting provenance strings.
-        import dag_ml
-        view = dag_ml.read_native_results_v2(native)
-        view["score_set"]["reports"][0]["metrics"]["rmse"] += 1.0
-        canonical = json.dumps(view["score_set"], sort_keys=True, separators=(",", ":"))
-        view["manifest"]["score_set_hash"] = hashlib.sha256(canonical.encode()).hexdigest()
-        other_scores = self.root / "other_scores"
-        other_scores.mkdir()
-        dag_ml.write_native_results_v2(other_scores, view["manifest"], view["score_set"], view["predictions"])
-        with self.assertRaisesRegex(ValueError, "does not close over experiment winner"):
-            save_experiment(other_scores, self.root / "wrong_scores", run_id=manifest["run_id"],
-                            winner_variant_id=manifest["selected_variant_id"], model_archive=archive)
-        self.assertFalse((self.root / "wrong_scores").exists())
-
-    @unittest.skipUnless(os.environ.get("N4M_LIBRARY_PATH"), "requires the Methods runtime")
-    def test_rehashed_prediction_forgery_is_refused_on_save_and_open(self) -> None:
-        import dag_ml
-        native, archive = self._trained()
-        original = dag_ml.read_native_results_v2(native)
-        manifest = original["manifest"]
-        for field in ("y_pred", "y_true", "sample_ids", "sample_indices", "target_names", "refit_context"):
-            with self.subTest(field=field):
-                view = deepcopy(original)
-                row = next(row for row in view["predictions"] if row["y_true"])
-                if field in ("y_pred", "y_true"):
-                    row[field][0] += 1000.0
-                elif field == "sample_ids" or field == "sample_indices":
-                    row[field][0], row[field][1] = row[field][1], row[field][0]
-                elif field == "target_names":
-                    row[field][0] = "forged-target"
-                else:
-                    row[field] = "forged-context"
-                source = self.root / field
-                source.mkdir()
-                dag_ml.write_native_results_v2(source, manifest, view["score_set"], view["predictions"])
-                rejected = self.root / f"{field}-model"
-                with self.assertRaisesRegex(ValueError, "predictions differ"):
-                    save_experiment(source, rejected, run_id=manifest["run_id"],
-                                    winner_variant_id=manifest["selected_variant_id"], model_archive=archive)
-                self.assertFalse(rejected.exists())
-                # A model-free native store proves internal consistency only.
-                plain = save_experiment(source, self.root / f"{field}-plain", run_id=manifest["run_id"],
-                                        winner_variant_id=manifest["selected_variant_id"])
-                self.assertEqual(plain.summary()["validation_level"], "native_results")
-                shutil.copyfile(archive, plain.path / "model.n4a")
-                index = json.loads((plain.path / "experiment.json").read_text())
-                index["model_archive"] = {"path": "model.n4a", "sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}
-                (plain.path / "experiment.json").write_text(json.dumps(index))
-                with self.assertRaisesRegex(ValueError, "predictions differ"):
-                    open_experiment(plain.path)
-
-    @unittest.skipUnless(os.environ.get("N4M_LIBRARY_PATH"), "requires the Methods runtime")
-    def test_changed_copy_is_verified_before_publication(self) -> None:
-        import dag_ml
-        native, archive = self._trained()
-        forged = dag_ml.read_native_results_v2(native)
-        forged["predictions"][0]["y_pred"][0] += 1000.0
-        modified = self.root / "modified-copy"
-        modified.mkdir()
-        dag_ml.write_native_results_v2(modified, forged["manifest"], forged["score_set"], forged["predictions"])
-        original_copy = shutil.copyfile
-        def changing_copy(source, destination, *args, **kwargs):
-            if Path(source).name == "predictions.parquet":
-                source = modified / "predictions.parquet"
-            return original_copy(source, destination, *args, **kwargs)
-        target = self.root / "changed-during-copy"
-        with patch("nirs4all_core._results.shutil.copyfile", side_effect=changing_copy), self.assertRaisesRegex(ValueError, "predictions differ"):
-            save_experiment(native, target, run_id=forged["manifest"]["run_id"],
-                            winner_variant_id=forged["manifest"]["selected_variant_id"], model_archive=archive)
-        self.assertFalse(target.exists())
-        self.assertFalse(list(self.root.glob(f".{target.name}.*")))
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.assertEqual(open_experiment(saved.path).model_archive, saved.path / "model.n4a")

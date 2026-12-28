@@ -267,7 +267,9 @@ pub(super) fn run(command: &str, text: &str) -> Result<Value> {
         crate::RolePredictions::ClassIds(ids) => {
             json!(ids.iter().map(|id| [*id]).collect::<Vec<_>>())
         }
-        _ => return Err("Expected numeric predictions".into()),
+        crate::RolePredictions::Labels(labels) => {
+            json!(labels.iter().map(|label| [label]).collect::<Vec<_>>())
+        }
     };
     Ok(result)
 }
@@ -310,4 +312,26 @@ fn predict_sealed_signal(
     _: Option<&[&str]>,
 ) -> Result<Value> {
     Err("Sealed signal transport requires little-endian Linux".into())
+}
+
+#[test]
+fn role_apply_returns_the_labels_of_a_python_classifier() {
+    let Ok(path) = std::env::var("NIRS4ALL_METHODS_LIB") else {
+        return;
+    };
+    crate::methods::configure_methods_runtime_for_source(Path::new(&path)).unwrap();
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../tests/parity/fixtures/n4m_roles_v8_python_trained.json"
+    ))
+    .unwrap();
+    let classifier = &fixture["classification"];
+    let input = json!({"fitted": classifier["envelope"], "x": fixture["x_test"]});
+    let applied = run("role-apply", &input.to_string()).unwrap();
+    let expected: Vec<_> = classifier["predict"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| [name])
+        .collect();
+    assert_eq!(applied["values"], json!(expected));
 }

@@ -121,13 +121,19 @@ impl HostNode {
                 )));
             }
         }
+        // Look up each mask by its own ID, then give the host the name of the original row.
+        let masked = self.labels.get().and_then(|layout| layout.masked.as_ref());
+        let names = masked.map(|id| vec![id.clone(); rows.sample_ids.len()]);
         let call = HostCall {
             action,
             operator: id.split_once(':').map_or(id.as_str(), |(_, name)| name),
             params: &self.params,
             task: &self.task,
             handle,
-            rows,
+            rows: HostRows {
+                sample_ids: names.as_deref().unwrap_or(rows.sample_ids),
+                ..rows
+            },
             state,
         };
         let HostTask {

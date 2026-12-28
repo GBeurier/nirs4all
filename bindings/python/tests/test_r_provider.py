@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from nirs4all_core import resolve_r_runtime
+from nirs4all_core._native_pipeline import _invoke
 
 CLI = os.environ.get("NIRS4ALL_CORE_CLI")
 pytestmark = pytest.mark.skipif(
@@ -22,7 +22,7 @@ def prepare(destination, bundle, spec, *, expected=None, refusal=None):
     lock.write_text(json.dumps(spec))
     args = [
         CLI,
-        "runtime-prepare-r",
+        "prepare_r_runtime",
         "--input",
         lock,
         "--bundle",
@@ -62,9 +62,9 @@ def test_wrong_distribution_never_starts_r(tmp_path: Path):
         "packages": {"test": bounds},
     }
     with pytest.raises(RuntimeError, match="runtime_inventory_mismatch"):
-        resolve_r_runtime(request, bundle=bundle)
+        _invoke(CLI, "resolve_r_runtime", request, bundle=bundle)
     with pytest.raises(RuntimeError, match="invalid_r_requirements"):
-        resolve_r_runtime({**request, "packages": {"../test": bounds}}, bundle=bundle)
+        _invoke(CLI, "resolve_r_runtime", {**request, "packages": {"../test": bounds}}, bundle=bundle)
     assert not marker.exists()
     prepare(
         tmp_path,
@@ -91,7 +91,7 @@ def test_private_library_restore(tmp_path: Path):
         "version": {"min": spec["version"], "before": "5.0"},
         "packages": {name: {"min": version, "before": "9999.0"}},
     }
-    assert resolve_r_runtime(request, bundle=bundle) == spec
+    assert _invoke(CLI, "resolve_r_runtime", request, bundle=bundle) == spec
     for override, reason in [
         ({"version": {"min": "1.0", "before": spec["version"]}}, "R .* outside"),
         ({"packages": {name: {"min": "0.0", "before": version}}}, "outside"),
@@ -101,7 +101,7 @@ def test_private_library_restore(tmp_path: Path):
         ),
     ]:
         with pytest.raises(RuntimeError, match=reason):
-            resolve_r_runtime({**request, **override}, bundle=bundle)
+            _invoke(CLI, "resolve_r_runtime", {**request, **override}, bundle=bundle)
     first = prepare(tmp_path, bundle, spec)
     assert not first["reused"]
     saved = first["inventory"]["lock_sha256"]

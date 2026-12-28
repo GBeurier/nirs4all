@@ -6,7 +6,7 @@ import { batteryRuntime } from './node-battery-runtime.mjs';
 import { byId } from './node-battery-cases.mjs';
 
 const directory = process.argv[2], runtime = await batteryRuntime(), { methods } = runtime;
-n4a.useWasm({ methods });
+n4a.use_wasm({ methods });
 // Loading a saved model must never fit one.
 for (const kind of ['RolePipeline', 'NativeEstimator']) methods[kind].prototype.fit = () => { throw new Error('a replay must not fit'); };
 const attempt = async (call) => { try { return { values: await call() }; } catch (error) { return { error: String(error?.message ?? error) }; } };
@@ -17,10 +17,10 @@ const predicted = async (model, query) => {
 
 for (const name of readdirSync(directory).filter((file) => file.endsWith('.test.json'))) {
   const prefix = join(directory, name.slice(0, -'.test.json'.length)), query = readFileSync(join(directory, name), 'utf8'), answers = {};
-  if (existsSync(`${prefix}.pipeline.json`)) answers.pipeline = await attempt(async () => predicted(await n4a.loadModel(readFileSync(`${prefix}.pipeline.json`, 'utf8')), query));
+  if (existsSync(`${prefix}.pipeline.json`)) answers.pipeline = await attempt(async () => predicted(await n4a.load_model(readFileSync(`${prefix}.pipeline.json`, 'utf8')), query));
   if (existsSync(`${prefix}.n4a`)) answers.archive = await attempt(async () => {
-    const { replay } = await n4a.predictN4aNative(new Uint8Array(readFileSync(`${prefix}.n4a`)),
-      { ...runtime, record: new TextEncoder().encode(query), entrypoint: 'predict-external', sourceId: 'spectra' });
+    const { replay } = await n4a.predict_n4a_native(new Uint8Array(readFileSync(`${prefix}.n4a`)),
+      { ...runtime, record: new TextEncoder().encode(query), entrypoint: 'predict-external', source_id: 'spectra' });
     const [output] = replay.outputs, { sample_ids: ids, values } = output.prediction ?? output.predictions[0];
     return byId(ids, values);
   });

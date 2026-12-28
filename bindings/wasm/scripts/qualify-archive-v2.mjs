@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 import * as methodsModule from '@nirs4all/methods';
-import { replayMethodsArchiveV2 } from '../src/index.js';
+import { replay_methods_archive_v2 } from '../src/index.js';
 
 const [archivePath, scenarioPath] = process.argv.slice(2);
 if (!archivePath || !scenarioPath) {
@@ -33,37 +33,37 @@ const request = {
   X: prediction.x,
   rows: prediction.x.length,
   cols: prediction.x[0].length,
-  sampleIds: prediction.sample_ids,
+  sample_ids: prediction.sample_ids,
 };
-const result = await replayMethodsArchiveV2(archive, request);
+const result = await replay_methods_archive_v2(archive, request);
 
 assert.equal(result.schema, 'nirs4all.core.archive-v2-replay.v1');
 assert.equal(result.engine, 'nirs4all-methods-wasm');
 assert.equal(result.fallback, false);
-assert.deepEqual(result.sampleIds, ['predict.0', 'predict.1']);
-assert.deepEqual(result.targetNames, ['protein', 'moisture']);
+assert.deepEqual(result.sample_ids, ['predict.0', 'predict.1']);
+assert.deepEqual(result.target_names, ['protein', 'moisture']);
 assert.equal(result.rows, 2);
 assert.equal(result.cols, 2);
 assert.equal(
-  result.nativePredictorDescriptor.descriptor_type,
+  result.native_predictor_descriptor.descriptor_type,
   'dagml.native_predictor_descriptor.v1',
 );
-assert.equal(result.nativePredictorDescriptor.schema_version, 1);
-assert.equal(result.nativePredictorDescriptor.owner_controller, 'controller:methods.pls');
-assert.equal(result.nativePredictorDescriptor.storage_algorithm, 0);
-assert.equal(result.nativePredictorDescriptor.dimensions.n_features, 2);
-assert.equal(result.nativePredictorDescriptor.dimensions.n_targets, 2);
-if (result.nativePredictorDescriptor.format_version === 2) {
-  assert.equal(result.nativePredictorDescriptor.writer_abi.minor, 5);
+assert.equal(result.native_predictor_descriptor.schema_version, 1);
+assert.equal(result.native_predictor_descriptor.owner_controller, 'controller:methods.pls');
+assert.equal(result.native_predictor_descriptor.storage_algorithm, 0);
+assert.equal(result.native_predictor_descriptor.dimensions.n_features, 2);
+assert.equal(result.native_predictor_descriptor.dimensions.n_targets, 2);
+if (result.native_predictor_descriptor.format_version === 2) {
+  assert.equal(result.native_predictor_descriptor.writer_abi.minor, 5);
   assert.equal(
-    result.nativePredictorDescriptor.pipeline?.pipeline_type,
+    result.native_predictor_descriptor.pipeline?.pipeline_type,
     'n4m.snv_savgol_smooth.v1',
   );
-  assert.equal(result.nativePredictorDescriptor.pipeline?.fingerprint_algorithm, 'fnv1a64.v1');
-  assert.match(result.nativePredictorDescriptor.pipeline?.native_fingerprint ?? '', /^[0-9a-f]{16}$/);
+  assert.equal(result.native_predictor_descriptor.pipeline?.fingerprint_algorithm, 'fnv1a64.v1');
+  assert.match(result.native_predictor_descriptor.pipeline?.native_fingerprint ?? '', /^[0-9a-f]{16}$/);
 } else {
-  assert.equal(result.nativePredictorDescriptor.format_version, 1);
-  assert.equal(result.nativePredictorDescriptor.pipeline, undefined);
+  assert.equal(result.native_predictor_descriptor.format_version, 1);
+  assert.equal(result.native_predictor_descriptor.pipeline, undefined);
 }
 assert.deepEqual(result.data, [
   1.6363636363636365,
@@ -82,7 +82,7 @@ const tampered = mutateStoredMember(archive, 'methods/model_compat.0.n4mm', (pay
   payload[4] ^= 0x01;
 });
 await assert.rejects(
-  replayMethodsArchiveV2(tampered, request),
+  replay_methods_archive_v2(tampered, request),
   /Core Archive V2 refusal.*inventory (?:identity|hash or size) mismatch/,
 );
 
@@ -90,7 +90,7 @@ const badInventory = mutateStoredMember(archive, 'manifest.json', (payload) => {
   replaceAscii(payload, '"uncompressed_size_bytes":5921', '"uncompressed_size_bytes":5922');
 });
 await assert.rejects(
-  replayMethodsArchiveV2(badInventory, request),
+  replay_methods_archive_v2(badInventory, request),
   /Core Archive V2 refusal.*inventory must contain each payload exactly once/,
 );
 
@@ -98,8 +98,8 @@ console.log(JSON.stringify({
   status: 'passed',
   runtime: `node-${process.versions.node}`,
   operation: scenario.operation,
-  archive_sha256: result.archiveSha256,
-  target_names: result.targetNames,
+  archive_sha256: result.archive_sha256,
+  target_names: result.target_names,
   predictions: result.data,
   methods_import_calls: ccallCounts.get('n4m_model_import_from_buffer'),
   methods_inspect_calls: ccallCounts.get('n4m_serialization_inspect_model_v1'),

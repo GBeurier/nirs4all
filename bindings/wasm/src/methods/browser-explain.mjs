@@ -23,7 +23,7 @@ export function explainOperations(methods) {
     }
   };
   return {
-    groupWidth: (method, features) =>
+    group_width: (method, features) =>
       buffers([8], (out) => {
         call('default_group_width', [METHODS.indexOf(method), BigInt(features), out]);
         return String(integer(out));

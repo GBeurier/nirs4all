@@ -9,19 +9,16 @@ import zipfile
 import numpy as np
 import pytest
 from nirs4all_core import (
-    calibrate,
+    calibrate_pipeline,
     import_workspace,
+    load_model,
     native_workspace,
     open_workspace,
-    predict,
-    predict_calibrated,
-    read_archive_v2_payloads,
-    run,
+    predict_intervals,
     save_experiment,
     save_workspace,
 )
-from test_conformal_native import cohort
-from test_workflow_native import fixture
+from test_native_pipeline import fixture, saved_run
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("NIRS4ALL_CORE_CLI") or not os.environ.get("N4M_LIBRARY_PATH"),
@@ -32,18 +29,17 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture(scope="module")
 def trained(tmp_path_factory):
     directory = tmp_path_factory.mktemp("experiment")
-    triple = directory / "results"
-    model = run(fixture(), archive=directory / "model.n4a", results_directory=triple, run_id="run:trial")
-    manifest = json.loads((triple / "manifest.json").read_bytes())
-    return save_experiment(triple, directory / "experiment", run_id=manifest["run_id"],
-                           winner_variant_id=manifest["selected_variant_id"], model_archive=model.archive)
+    results, model = saved_run(directory, "run:trial")
+    manifest = json.loads((results / "manifest.json").read_bytes())
+    return save_experiment(results, directory / "saved", run_id="run:trial",
+                           winner_variant_id=manifest["selected_variant_id"], model_archive=model)
 
 
 def test_closed_workspace_replays_without_sdk_or_refit(tmp_path, trained, monkeypatch):
-    independent = cohort("new.")["dataset"]
+    independent = fixture("new.")["dataset"]
     sample_ids = independent["sample_ids"][::-1]
     matrix = independent["sources"][0]["array"]["values"][::-1]
-    original = predict(trained.model_archive, matrix, sample_ids=sample_ids)["outputs"][0]["predictions"][0]
+    original = load_model(trained.model_archive).predict(matrix, sample_ids=sample_ids)["outputs"][0]["predictions"][0]
     with save_workspace([trained], tmp_path / "source", project_id="trial") as workspace:
         run_id = workspace.runs()[0]["run_id"]
         assert run_id == "run:trial"
@@ -256,31 +252,35 @@ def test_records_are_pinned_and_preserve_host_json_and_links(tmp_path, trained):
         assert [x["record_id"] for x in restored.records("note")] == ["second", "first"]
 
 
-def test_workspace_intervals_follow_the_calibrated_outcome(tmp_path, trained):
-    from dag_ml import write_native_results_v2
-
-    calibrated = calibrate(trained.model_archive, cohort("cal."), coverages=[0.8, 0.999], small_sample_policy="unbounded",
-                           archive=tmp_path / "calibrated.n4a")
-    outcome = json.loads(read_archive_v2_payloads(calibrated.archive)["training_outcome"])
-    # Attaching the calibration changes the signed training outcome. A model
-    # published against the uncalibrated manifest would have the wrong closure.
-    assert outcome["score_set"] == trained.view["score_set"]
-    manifest = dict(trained.view["manifest"], training_outcome_fingerprint=outcome["outcome_fingerprint"])
-    triple = tmp_path / "calibrated-results"
-    triple.mkdir()
-    write_native_results_v2(triple, manifest, outcome["score_set"], trained.predictions())
-    saved = save_experiment(triple, tmp_path / "calibrated", run_id="run:trial",
-                            winner_variant_id=trained.winner_variant_id, model_archive=calibrated.archive)
-    data = cohort("independent.")["dataset"]
-    x, ids = data["sources"][0]["array"]["values"], data["sample_ids"]
-    expected = predict_calibrated(calibrated, x, sample_ids=ids)
-    with save_workspace([saved], tmp_path / "workspace") as handle, handle.session("run:trial") as session:
-        result = session.predict(x, sample_ids=ids)
-        assert result["sample_ids"] == ids
-        assert result["y_pred"] == expected["point_prediction"]["values"]
-        assert result["intervals"] == expected["interval_block"]["intervals"]
-        assert [block["coverage"] for block in result["intervals"]] == [0.8, 0.999]
-        for block, status in zip(result["intervals"], ("finite", "unbounded"), strict=True):
+def test_workspace_retains_the_calibration_with_the_model(tmp_path, trained):
+    archive = tmp_path / "calibrated.n4a"
+    with pytest.warns(UserWarning, match="intervals are infinite"):
+        calibrate_pipeline(trained.model_archive, fixture("cal."), coverages=[0.8, 0.999],
+                           small_sample_policy="unbounded", archive=archive)
+    saved = save_experiment(trained.path / "results", tmp_path / "calibrated", run_id="run:trial",
+                            winner_variant_id=trained.winner_variant_id, model_archive=archive)
+    with save_workspace([saved], tmp_path / "workspace") as handle:
+        model = handle.experiment("run:trial").model_archive
+        prediction = predict_intervals(model, fixture("independent."))
+        assert [block["coverage"] for block in prediction["results"]] == [0.8, 0.999]
+        for block, status in zip(prediction["results"], ("finite", "unbounded"), strict=True):
             assert all(cell["status"] == status for row in block["cells"] for cell in row)
-        with pytest.raises(RuntimeError):
-            session.predict(x, sample_ids=cohort("cal.")["dataset"]["sample_ids"])
+        with pytest.raises(RuntimeError, match="used to calibrate"):
+            predict_intervals(model, fixture("cal."))
+
+
+@pytest.mark.parametrize("snapshot", [False, True])
+def test_writes_pass_the_revision_even_for_snapshot_handles(tmp_path, trained, snapshot):
+    root = tmp_path / "workspace"
+    recipe = ["n4m:preprocessing.scatter.snv"]
+    with save_workspace([], root) as writer, save_workspace([], tmp_path / "other") as other:
+        writer.save_recipe("one", recipe)
+        other.save_recipe("three", recipe)
+        with open_workspace(root, snapshot=snapshot) as stale:
+            writer.save_recipe("two", recipe)
+            for write, args in (
+                (stale.import_run, (trained,)), (stale.merge, (other,)),
+                (stale.save_recipe, ("three", recipe)), (stale.remove_recipe, ("one",)),
+            ):
+                with pytest.raises(RuntimeError, match="revision_conflict"):
+                    write(*args)

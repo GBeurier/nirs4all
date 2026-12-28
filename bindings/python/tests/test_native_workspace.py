@@ -17,6 +17,7 @@ from nirs4all_core import (
     run_multimodal,
 )
 from test_native_multimodal import ragged_fixture
+from test_native_pipeline import fixture, saved_run
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("NIRS4ALL_CORE_CLI") or not os.environ.get("N4M_LIBRARY_PATH"),
@@ -455,16 +456,8 @@ def test_opaque_state_backup(tmp_path):
 
 def test_import_experiment_keeps_model_optional_and_owner_bytes(tmp_path):
     from nirs4all_core._results import open_experiment, save_experiment
-    from nirs4all_core._workflow import run
-    from test_workflow_native import fixture
 
-    triple = tmp_path / "native"
-    fitted = run(
-        fixture(),
-        archive=tmp_path / "dense.n4a",
-        results_directory=triple,
-        run_id="run:dense",
-    )
+    triple, archive = saved_run(tmp_path / "native", "run:dense")
     manifest = json.loads((triple / "manifest.json").read_bytes())
     run_id = manifest["run_id"]
     for with_model in (False, True):
@@ -475,7 +468,7 @@ def test_import_experiment_keeps_model_optional_and_owner_bytes(tmp_path):
             source,
             run_id=run_id,
             winner_variant_id=manifest["selected_variant_id"],
-            model_archive=fitted.archive if with_model else None,
+            model_archive=archive if with_model else None,
         )
         root = base / "workspace"
         native_workspace(root, "create", project_id="dense")
@@ -550,8 +543,6 @@ def test_unknown_run_profile_never_exports_an_incomplete_backup(tmp_path):
 
 def test_companion_identity_conflict_rolls_back_new_run(tmp_path):
     from nirs4all_core._results import save_experiment
-    from nirs4all_core._workflow import run
-    from test_workflow_native import fixture
 
     root = tmp_path / "workspace"
     native_workspace(root, "create", project_id="lab")
@@ -561,13 +552,7 @@ def test_companion_identity_conflict_rolls_back_new_run(tmp_path):
     }
     for index in (1, 2):
         run_id = f"run:copy:{index}"
-        triple = tmp_path / f"triple{index}"
-        run(
-            fixture(),
-            archive=tmp_path / f"model{index}.n4a",
-            results_directory=triple,
-            run_id=run_id,
-        )
+        triple, _ = saved_run(tmp_path / f"triple{index}", run_id)
         manifest = json.loads((triple / "manifest.json").read_bytes())
         artifact = tmp_path / f"experiment{index}"
         save_experiment(
@@ -655,20 +640,11 @@ def _check_prediction_source(root, retained, reports_only):
 
 
 def test_experiment_model_is_an_explicit_export_choice(tmp_path):
-    from nirs4all_core import open_workspace, predict
+    from nirs4all_core import load_model, open_workspace
     from nirs4all_core._results import save_experiment
-    from nirs4all_core._workflow import run
-    from test_conformal_native import cohort
-    from test_workflow_native import fixture
 
-    triple = tmp_path / "triple"
     run_id = "run:paired"
-    fitted = run(
-        fixture(),
-        archive=tmp_path / "model.n4a",
-        results_directory=triple,
-        run_id=run_id,
-    )
+    triple, archive = saved_run(tmp_path / "triple", run_id)
     manifest = json.loads((triple / "manifest.json").read_bytes())
     sources = {}
     for with_model in (False, True):
@@ -678,20 +654,14 @@ def test_experiment_model_is_an_explicit_export_choice(tmp_path):
             source,
             run_id=run_id,
             winner_variant_id=manifest["selected_variant_id"],
-            model_archive=fitted.archive if with_model else None,
+            model_archive=archive if with_model else None,
         )
         digest = hashlib.sha256((source / "experiment.json").read_bytes()).hexdigest()
         sources[digest] = source
 
     changed = fixture()
     changed["dataset"]["y"]["values"][0] += 3
-    foreign = tmp_path / "different"
-    other = run(
-        changed,
-        archive=tmp_path / "foreign.n4a",
-        results_directory=foreign,
-        run_id=run_id,
-    )
+    foreign, other = saved_run(tmp_path / "different", run_id, changed)
     other_manifest = json.loads((foreign / "manifest.json").read_bytes())
     conflict = tmp_path / "conflict"
     save_experiment(
@@ -699,7 +669,7 @@ def test_experiment_model_is_an_explicit_export_choice(tmp_path):
         conflict,
         run_id=run_id,
         winner_variant_id=other_manifest["selected_variant_id"],
-        model_archive=other.archive,
+        model_archive=other,
     )
 
     for order, pair in enumerate((list(sources), list(reversed(sources)))):
@@ -730,11 +700,11 @@ def test_experiment_model_is_an_explicit_export_choice(tmp_path):
         native_workspace(backup, "backup", destination=str(linked))
         retained, reports_only = (first, second) if first["model_retained"] else (second, first)
         _check_prediction_source(linked, retained, reports_only)
-        data = cohort("new.")["dataset"]
+        data = fixture("new.")["dataset"]
         x, ids = data["sources"][0]["array"]["values"], data["sample_ids"]
-        expected = predict(fitted.archive, x, sample_ids=ids)["outputs"][0]["predictions"][0]
+        expected = load_model(archive).predict(x, sample_ids=ids)["outputs"][0]["predictions"][0]
         with open_workspace(backup) as handle:
-            assert handle.experiment(run_id).model_archive.read_bytes() == fitted.archive.read_bytes()
+            assert handle.experiment(run_id).model_archive.read_bytes() == archive.read_bytes()
             with handle.session(run_id) as session:
                 replay = session.predict(x, sample_ids=ids)
             assert replay["sample_ids"] == ids

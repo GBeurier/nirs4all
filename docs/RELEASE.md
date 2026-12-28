@@ -31,14 +31,9 @@ Before release:
    projects.
 8. Publish artifacts and record provenance in the release notes.
 
-`nirs4all_core.release_topology_manifest()` is the aggregate-side consumer
-contract for ecosystem release manifests (schema
-`nirs4all-core.release-topology.v2`). It records the current `nirs4all-core`
-Python distribution, per-registry aggregate artifact rows, explicit V1
-Python/R/JavaScript-WASM surface gates, Python facade namespaces, optional
-upstream policy (notably external `nirs4all-datasets`), and
-license/SBOM/`nirs4all-methods` C ABI pointers. Central release tooling should
-consume these fields instead of re-deriving topology from prose.
+The upstream registry in `compat/upstreams.toml` lists packages, imports and roles.
+Read distribution names and versions from each binding's package manifest. The
+release workflows and the Makefile specify the checks for each distribution.
 
 Local artifact commands:
 

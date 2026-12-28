@@ -133,7 +133,7 @@ def test_training_installations(tmp_path: Path) -> None:
 
 
 def test_bind_training_before_dispatch(tmp_path: Path) -> None:
-    from nirs4all_core import bind_training_runtimes
+    from nirs4all_core._native_pipeline import _invoke
 
     training = (
         Path(__file__).resolve().parents[2]
@@ -174,7 +174,7 @@ def test_bind_training_before_dispatch(tmp_path: Path) -> None:
             "requirements": requirements,
             "installations": candidates,
         }
-        return bind_training_runtimes(path, {**request, **changes})
+        return _invoke(None, "bind_training_runtimes", {**request, **changes}, training_request=path)
 
     result = bind()
     assert result["schema"] == "nirs4all.training-bindings.v1"

@@ -1,21 +1,17 @@
 // A fresh browser per Rust job. Only the installed modules and the shared
 // qualification cases are served, with no network or workspace file access.
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
 import { basename, dirname, extname, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const origin = 'https://exchange.test';
 const core = process.cwd();
-const requireFromCore = createRequire(resolve(core, 'package.json'));
 const roots = {
   core,
-  yaml: dirname(requireFromCore.resolve('yaml/package.json')),
   methods: dirname(process.env.NIRS4ALL_METHODS_JS),
   dag: dirname(process.env.NIRS4ALL_DAG_JS),
 };
 const imports = {
-  yaml: '/yaml/browser/index.js',
   '@nirs4all/methods': '/methods/' + basename(process.env.NIRS4ALL_METHODS_JS),
   'dag-ml-wasm': '/dag/' + basename(process.env.NIRS4ALL_DAG_JS),
 };
@@ -25,18 +21,18 @@ function serve(route) {
   if (url.origin !== origin) return route.abort();
   if (url.pathname === '/') {
     const body = '<script type="importmap">' + JSON.stringify({ imports }) + '</script>';
-    return route.fulfill({ contentType: 'text/html', body });
+    return route.fulfill({ content_type: 'text/html', body });
   }
   if (url.pathname === '/cases.mjs') {
     const body = fs.readFileSync(new URL('./n4a-exchange-cases.mjs', import.meta.url));
-    return route.fulfill({ contentType: 'text/javascript', body });
+    return route.fulfill({ content_type: 'text/javascript', body });
   }
   const [, key, ...parts] = url.pathname.split('/');
   if (!Object.hasOwn(roots, key)) return route.abort();
   const path = resolve(roots[key], ...parts);
   if (!path.startsWith(roots[key] + sep)) return route.abort();
-  const contentType = extname(path) === '.wasm' ? 'application/wasm' : 'text/javascript';
-  return route.fulfill({ path, contentType });
+  const content_type = extname(path) === '.wasm' ? 'application/wasm' : 'text/javascript';
+  return route.fulfill({ path, content_type });
 }
 
 export async function inChromium(job) {
@@ -54,11 +50,11 @@ export async function inChromium(job) {
     const { archive, result } = await page.evaluate(async ({ job, bytes }) => {
       const { exchange } = await import('/cases.mjs');
       const actions = await import('/core/src/index.js');
-      const { loadArchiveV2Native } = await import('/core/src/archive-v2.js');
-      const methods = await actions.loadMethodsWasm();
+      const { load_archive_v2_native } = await import('/core/src/archive-v2.js');
+      const methods = await actions.load_methods_wasm();
       let archive;
       const result = await exchange(job, {
-        methods, actions, loadArchiveV2Native,
+        methods, actions, load_archive_v2_native,
         read: path => Uint8Array.fromBase64(bytes[path]),
         writeArchive: data => { archive = data.toBase64(); },
       });

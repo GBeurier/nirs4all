@@ -8,7 +8,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { command, predictN4aNative, produceN4aNative } from '../src/index.js';
+import { command, predict_n4a_native, produce_n4a_native } from '../src/index.js';
 import { byId, pack, pipelineCase, read, record } from './node-battery-cases.mjs';
 import { batteryRuntime } from './node-battery-runtime.mjs';
 
@@ -43,16 +43,16 @@ test('Node and the native host read the archives of each other', { skip }, async
   const runtime = await batteryRuntime(), directory = await mkdtemp(join(tmpdir(), 'n4a-exchange-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-  const native = { methodsLibrary: library, methodsLibrarySha256: sha256(await readFile(library)), sourceId: 'spectra' };
+  const native = { methods_library: library, methods_library_sha256: sha256(await readFile(library)), source_id: 'spectra' };
   const nodePredict = async (bytes, query) => {
-    const { replay } = await predictN4aNative(bytes, { ...runtime, record: query, entrypoint: 'predict-external', sourceId: 'spectra' });
+    const { replay } = await predict_n4a_native(bytes, { ...runtime, record: query, entrypoint: 'predict-external', source_id: 'spectra' });
     const [block] = replay.outputs[0].predictions;
     return byId(block.sample_ids, block.values);
   };
   const nativePredict = async (path, query) => {
     const { sample_ids: ids, values } = await command('n4a-predict', { ...native, archive: path,
       expectedArchiveSha256: sha256(await readFile(path)), entrypoint: 'predict-external', partition: 'predict',
-      requestId: 'req:exchange', runId: 'run:exchange' }, query);
+      request_id: 'req:exchange', run_id: 'run:exchange' }, query);
     return byId(ids, values);
   };
   const largest = { replay: 0, refit: 0 };
@@ -60,13 +60,13 @@ test('Node and the native host read the archives of each other', { skip }, async
     await t.test(`${family}: ${item.id}`, async () => {
       const name = join(directory, family), train = JSON.stringify(record(item, 'train')), query = JSON.stringify(record(item, 'test'));
       const queryBytes = new TextEncoder().encode(query);
-      const { archiveBytes } = await produceN4aNative(new TextEncoder().encode(train), { ...runtime, recipe, sourceId: 'spectra' });
-      await writeFile(`${name}.node.n4a`, archiveBytes);
+      const { archive_bytes } = await produce_n4a_native(new TextEncoder().encode(train), { ...runtime, recipe, source_id: 'spectra' });
+      await writeFile(`${name}.node.n4a`, archive_bytes);
       await writeFile(`${name}.recipe.json`, JSON.stringify(recipe));
-      await command('n4a-produce', { ...native, recipe: `${name}.recipe.json`, runId: 'run:exchange:produce',
-        containerId: 'exchange', archive: `${name}.native.n4a`, embedTrainingRecord: true }, train);
+      await command('n4a-produce', { ...native, recipe: `${name}.recipe.json`, run_id: 'run:exchange:produce',
+        container_id: 'exchange', archive: `${name}.native.n4a`, embed_training_record: true }, train);
       const nativeBytes = new Uint8Array(await readFile(`${name}.native.n4a`));
-      const answers = { node: [await nodePredict(archiveBytes, queryBytes), await nativePredict(`${name}.node.n4a`, query)],
+      const answers = { node: [await nodePredict(archive_bytes, queryBytes), await nativePredict(`${name}.node.n4a`, query)],
         native: [await nativePredict(`${name}.native.n4a`, query), await nodePredict(nativeBytes, queryBytes)] };
       for (const [writer, [own, other]] of Object.entries(answers)) {
         const difference = largestDifference(own, other);

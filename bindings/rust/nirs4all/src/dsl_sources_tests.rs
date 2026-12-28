@@ -61,14 +61,14 @@ fn fit(dsl: Value, data: &Value) -> Result<Value, String> {
         "dataset": data,
         "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl},
     });
-    let run = run_pipeline(&record, "", &library(), "sources-test");
+    let run = crate::pipeline_workflow::run(&record, "", &library(), "sources-test");
     run.map_err(String::from)
 }
 
 fn ask(record: &Value, data: &Value) -> Result<Value, String> {
     let stored = crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string());
     let request = json!({"model": stored?, "dataset": data});
-    let replay = predict_pipeline(&request, &library(), "sources-replay")?;
+    let replay = crate::pipeline_workflow::predict(&request, &library(), "sources-replay")?;
     Ok(replay["outputs"][0]["predictions"][0]["values"].clone())
 }
 
@@ -113,7 +113,7 @@ fn a_step_prepares_each_source_alone() {
         assert!((a - b).abs() < 1e-9, "{a} != {b}");
     }
     let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
-    let again = run_pipeline(&again, "", &library(), "sources-again").unwrap();
+    let again = crate::pipeline_workflow::run(&again, "", &library(), "sources-again").unwrap();
     assert_eq!(oof(&again), oof(&record));
 }
 
@@ -230,13 +230,14 @@ fn new_rows_need_the_sources_of_the_training() {
     let request = json!({
         "model": record, "sample_ids": joined["sample_ids"], "x": joined["array"]["values"],
     });
-    let given = predict_pipeline(&request, &library(), "sources-replay").unwrap();
+    let given = crate::pipeline_workflow::predict(&request, &library(), "sources-replay").unwrap();
     assert_eq!(
         given["outputs"][0]["predictions"][0]["values"],
         ask(&record, &data).unwrap()
     );
     let request = json!({"model": record, "sample_ids": ["q"], "x": [[1, 2, 3, 4]]});
-    let error = predict_pipeline(&request, &library(), "sources-replay").unwrap_err();
+    let error =
+        crate::pipeline_workflow::predict(&request, &library(), "sources-replay").unwrap_err();
     let text = r#"["swir","nir"], and the matrix has 4 columns where the sources of the training have 3 + 4; give a dataset"#;
     assert!(error.contains(text), "{error}");
     let refused = |change: &dyn Fn(&mut Value), text: &str| {
@@ -319,7 +320,8 @@ fn sources_go_through_the_other_steps() {
     for name in ["swir", "nir"] {
         let record = json!({"dataset": data,
             "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [snv, ridge()]}});
-        let record = run_pipeline(&record, name, &library(), "sources-alone").unwrap();
+        let record =
+            crate::pipeline_workflow::run(&record, name, &library(), "sources-alone").unwrap();
         alone.push(oof(&record).remove(0));
     }
     for (id, value) in super::stack::held_out(&models) {
@@ -380,7 +382,7 @@ fn a_source_that_cannot_be_joined_is_refused() {
     );
     let recipe = json!({"steps": [{"method_id": "models.regularized.ridge", "role": "regressor"}], "candidates": [{}]});
     let error = json!({"dataset": two(), "pipeline": recipe});
-    let error = run_pipeline(&error, "", &library(), "sources").unwrap_err();
+    let error = crate::pipeline_workflow::run(&error, "", &library(), "sources").unwrap_err();
     assert!(
         error.to_string().contains("name it with `source_id`"),
         "{error}"
@@ -389,7 +391,7 @@ fn a_source_that_cannot_be_joined_is_refused() {
 
 #[test]
 fn a_scenario_changes_the_sources_that_it_names() {
-    use crate::pipeline_robustness::robustness_datasets;
+    use crate::pipeline_robustness::change_spectra;
     if !crate::methods::test_runtime::available() {
         return;
     }
@@ -407,7 +409,7 @@ fn a_scenario_changes_the_sources_that_it_names() {
         for (key, value) in more.as_object().unwrap() {
             request[key] = value.clone();
         }
-        robustness_datasets(&request.to_string(), &library())
+        change_spectra(&request.to_string(), &library())
     };
     let ids = before["dataset"]["sample_ids"].as_array().unwrap();
     for (names, touched) in [(Value::Null, [true, true]), (json!(["nir"]), [false, true])] {
@@ -447,7 +449,7 @@ fn an_explanation_reads_each_source() {
     let explained = |data: &Value, options: Value| {
         let model = fit(json!([{"class": SCALE}, ridge()]), data).unwrap();
         let request = json!({"model": model, "dataset": data, "options": options});
-        crate::pipeline_workflow::explain_pipeline(&request, &library(), "explain").unwrap()
+        crate::pipeline_workflow::explain(&request, &library(), "explain").unwrap()
     };
     let flat = |answer: &Value| {
         let rows: Vec<Vec<Vec<f64>>> =
@@ -627,7 +629,7 @@ fn a_model_of_each_source_is_a_candidate_that_needs_this_source_alone() {
     let request = json!({
         "model": record, "sample_ids": source["sample_ids"], "x": source["array"]["values"],
     });
-    let given = predict_pipeline(&request, &library(), "one-source").unwrap();
+    let given = crate::pipeline_workflow::predict(&request, &library(), "one-source").unwrap();
     let given = &given["outputs"][0]["predictions"][0];
     let place = |id: &Value| {
         let ids = data["dataset"]["sample_ids"].as_array().unwrap();
@@ -784,7 +786,8 @@ fn a_step_that_fits_against_a_source_reads_the_other() {
             "dataset": data,
             "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps(json!(position))},
         });
-        let named = run_pipeline(&record, read, &library(), "sources-test").unwrap();
+        let named =
+            crate::pipeline_workflow::run(&record, read, &library(), "sources-test").unwrap();
         let found = fit(steps(json!(position)), &data).unwrap();
         assert_eq!(oof(&found), oof(&named));
         assert_eq!(found["config"]["source_id"], read);
@@ -855,4 +858,24 @@ fn a_merge_reads_the_sources_of_every_branch() {
     assert!(once
         .iter()
         .any(|(id, value)| (value - rows[id]).abs() > 1e-4));
+}
+
+#[test]
+fn the_axis_notice_names_only_the_source_that_the_step_reads() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = two();
+    let sources = &mut data["dataset"]["sources"];
+    sources[0]["name"] = json!("a");
+    sources[0]["feature_names"] = json!(["900", "902", "904"]);
+    sources[1]["name"] = json!("a/z");
+    sources[1]["feature_names"] = json!(["900", "902", "904", "906"]);
+    let step = json!({"class": "n4m:preprocessing.resampling.resampler", "params": {"target_wavelengths": [901.0, 903.0]}});
+    let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [step, ridge()]});
+    let record = json!({"dataset": data, "pipeline": recipe});
+    let run = crate::pipeline_workflow::run(&record, "a", &library(), "sources-test").unwrap();
+    let notices = run["results"]["manifest"]["run"]["notices"].to_string();
+    assert!(notices.contains("source `a` has no unit"), "{notices}");
+    assert!(!notices.contains("source `a/z` has no unit"), "{notices}");
 }

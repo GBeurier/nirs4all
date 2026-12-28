@@ -58,7 +58,7 @@ pub use spectra::{
     TransformedSpectra,
 };
 
-pub const N4M_ROLE_PREFIX: &str = "n4m:";
+use crate::{n4m_role_method_id, N4M_ROLE_PREFIX};
 pub const N4M_TRAINED_PIPELINE_SCHEMA: &str = "nirs4all.n4m.trained_pipeline.v8";
 
 const RECIPE_ROLES: &[(u32, &str)] = &[
@@ -77,11 +77,6 @@ const OPERATION_OUTPUTS: &[(&str, &str)] = &[
     ("selected_indices", "selected_indices"),
     ("apply_mask", "mask"),
 ];
-
-/// Catalog method id of an `n4m:<id>` class name.
-pub fn n4m_role_method_id(class_name: &str) -> Option<&str> {
-    class_name.strip_prefix(N4M_ROLE_PREFIX)
-}
 
 /// Manifest entry of an `n4m:<id>` class name.
 pub fn resolve_n4m_role(class_name: &str) -> Result<MethodInfo, String> {
@@ -146,7 +141,8 @@ pub enum RoleTarget {
 }
 
 /// One entry of a classifier label table (`class_names`, index = class id).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(untagged)]
 pub enum ClassLabel {
     Name(String),
     /// A finite number.
@@ -177,13 +173,6 @@ impl ClassLabel {
             other => Err(format!(
                 "class label {other} is not a string or a finite number"
             )),
-        }
-    }
-
-    fn to_json(&self) -> Value {
-        match self {
-            Self::Name(name) => json!(name),
-            Self::Number(number) => json!(number),
         }
     }
 }
@@ -599,7 +588,7 @@ impl N4mRolePipeline {
             })
             .collect();
         if let (Some(names), Some(state)) = (&self.class_names, states.last_mut()) {
-            state["class_names"] = names.iter().map(ClassLabel::to_json).collect();
+            state["class_names"] = json!(names);
         }
         let mut document = json!({
             "schema": N4M_TRAINED_PIPELINE_SCHEMA,

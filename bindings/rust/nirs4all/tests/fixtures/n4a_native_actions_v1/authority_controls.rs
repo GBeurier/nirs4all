@@ -33,16 +33,20 @@ fn trained(edit: impl FnOnce(&mut TrainingRequest)) -> TrainingOutcome {
     request.request_fingerprint = request.compute_fingerprint().unwrap();
     request.validate().unwrap();
     let provider = DatasetPackageMethodsProvider::new(&dataset, "spectra").unwrap();
-    crate::io_training::execute_dataset_package_methods_training(
+    crate::package_training::execute_ranked_training(
         &provider,
         &request,
-        "outcome:authority",
-        RunId::new("run:authority").unwrap(),
-        BundleId::new("bundle:authority").unwrap(),
+        (
+            "outcome:authority",
+            RunId::new("run:authority").unwrap(),
+            BundleId::new("bundle:authority").unwrap(),
+        ),
         &library,
         &mut dag_ml_core::InMemoryArtifactStore::new(),
+        1,
     )
     .unwrap()
+    .0
 }
 fn seal(outcome: &TrainingOutcome) -> OwnedN4a {
     let package = outcome

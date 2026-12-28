@@ -115,7 +115,7 @@ def test_validation_rows_that_chose_the_model_do_not_calibrate(data, alphas, gua
     held["dataset"]["partitions"]["values"] = ["test" if name in measured else "train" for name in held["origin_ids"]]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        calibration = core.calibrate_pipeline(result, held, coverages=0.8, partition="test")
+        calibration = core.calibrate_pipeline(result, held, coverages=0.8, selector={"partition": "test"})
     assert calibration["guarantee"] == guarantee
 
 
@@ -145,7 +145,7 @@ def test_the_scans_that_a_dataset_declares_are_one_unit(data):
         whole["dataset"]["metadata"]["leaf"][30:33] = [leaf] * 3
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            made = core.calibrate_pipeline(model, whole, coverages=0.8, repetition="leaf", partition="test")
+            made = core.calibrate_pipeline(model, whole, coverages=0.8, repetition="leaf", selector={"partition": "test"})
         assert overlap in made["training_overlap"], made["training_overlap"]
 
 
@@ -154,30 +154,31 @@ def test_one_partition_calibrates(data):
     whole = record("t", np.vstack([x, more[::3]]), np.concatenate([y, truth[::3]]))
     whole["dataset"]["partitions"]["values"] = ["train"] * 30 + ["test"] * 40
     result = core.run_pipeline(whole, [{"model": NATIVE}])
-    calibration = core.calibrate_pipeline(result, whole, partition="test")
+    calibration = core.calibrate_pipeline(result, whole, selector={"partition": "test"})
     assert (calibration["guarantee"], len(calibration["sample_ids"])) == ("active", 40)
     errors = np.abs(truth[::3] - Ridge(alpha=1.0).fit(x, y).predict(more[::3]))
     found = calibration["calibrators"][0]["[]"]["radii"][0]["value"]
     np.testing.assert_allclose(found, radius(errors, 0.9), rtol=0, atol=1e-9)
 
     ids = whole["dataset"]["sample_ids"]
+    whole["dataset"]["metadata"] = {"site": ["north"] * 30 + ["south"] * 40}
     for part, kept in [
-        ("test", ids[30:]),
+        ({"site": "south"}, ids[30:]),
         ({"partition": ["test", "val"]}, ids[30:]),
-        ({"samples": ids[30:50]}, ids[30:50]),
-        ({"partition": "test", "samples": ids[20:50]}, ids[30:50]),
+        ({"sample": ids[30:50]}, ids[30:50]),
+        ({"partition": "test", "sample": ids[20:50]}, ids[30:50]),
     ]:
-        made = core.calibrate_pipeline(result, whole, partition=part, coverages=0.8)
+        made = core.calibrate_pipeline(result, whole, selector=part, coverages=0.8)
         assert (made["guarantee"], made["sample_ids"]) == ("active", kept)
-        report = core.pipeline_robustness(result, whole, [], partition=part)
+        report = core.pipeline_robustness(result, whole, [], selector=part)
         assert report["reference"]["metrics"][0]["n_samples"] == len(kept)
-    for part, message in [("val", "no row in the partition val. Its partitions are: test, train"),
-                          ({"site": "north"}, "the rows to read: unknown field `site`")]:
+    for part, message in [({"partition": "val"}, "no row in the partition val. Its partitions are: test, train"),
+                          ({"region": "north"}, "Unknown selector .*region")]:
         with pytest.raises(Exception, match=message):
-            core.pipeline_robustness(result, whole, [], partition=part)
+            core.pipeline_robustness(result, whole, [], selector=part)
     # Two scans of a sample `t60`, and the row `t60` of another one: the name is the one of the row.
     whole["origin_ids"] = [{"t30": "t60", "t31": "t60", "t60": "leaf"}.get(name, name) for name in ids]
-    report = core.pipeline_robustness(result, whole, [], partition={"samples": ["t60", "t61"]})
+    report = core.pipeline_robustness(result, whole, [], selector={"sample": ["t60", "t61"]})
     assert report["reference"]["metrics"][0]["n_samples"] == 2
 
 
@@ -223,7 +224,7 @@ def test_refusals_say_what_to_change(data):
     with pytest.raises(Exception, match="no metadata column plot; it has: leaf"):
         core.calibrate_pipeline(result, record("c", x, y, leaf=data["leaf"]), unit="plot")
     with pytest.raises(Exception, match="no row in the partition test"):
-        core.calibrate_pipeline(result, record("c", x, y), partition="test")
+        core.calibrate_pipeline(result, record("c", x, y), selector={"partition": "test"})
     without = record("c", x, y)
     without["dataset"]["y"] = None
     with pytest.raises(Exception, match="needs the measured truth"):

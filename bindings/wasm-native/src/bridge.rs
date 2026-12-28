@@ -35,9 +35,7 @@ pub(crate) mod native_methods_replay {
     ) -> dag_ml_core::artifact_facets::FacetResult<super::methods::MethodsRuntime> {
         super::facets::configure_facet_methods_runtime(path)
     }
-    pub(crate) fn configure_methods_runtime_for_source(_: &std::path::Path) -> Result<(), String> {
-        Ok(())
-    }
+    pub(crate) use super::methods::configure_methods_runtime_for_source;
 }
 #[path = "../../rust/nirs4all/src/methods/controllers/pls.rs"]
 mod pls;
@@ -50,20 +48,14 @@ pub(crate) mod residual;
 #[path = "../../rust/nirs4all/src/methods/controllers/role_pipeline.rs"]
 mod role_pipeline;
 pub(crate) use native_methods_replay::MethodsArchiveMatrixPredictRequest;
+#[path = "../../rust/nirs4all/src/package_training.rs"]
+pub(crate) mod package_training;
 #[path = "../../rust/nirs4all/src/pipeline_workflow.rs"]
 pub(crate) mod pipeline_workflow;
 #[path = "../../rust/nirs4all/src/procedure_charts.rs"]
 pub(crate) mod procedure_charts;
-#[path = "../../rust/nirs4all/src/package_training.rs"]
-mod training;
 pub(crate) use crate::n4a_owner_portable::io_package_provider::DatasetPackageMethodsProvider;
 pub(crate) use nirs4all_io_dagml::DatasetPackage;
-pub(crate) mod io_training {
-    pub(crate) use super::{
-        training::{execute_dataset_package_methods_training, execute_ranked_training},
-        DatasetPackage, DatasetPackageMethodsProvider,
-    };
-}
 pub(crate) mod methods {
     pub(crate) use super::{
         contracts,
@@ -567,11 +559,18 @@ pub(crate) mod n4m_roles {
     }
 
     pub(crate) fn scalars(result: &roles::MethodResult) -> Transport<Vec<(String, f64)>> {
-        let read: Vec<(String, Option<f64>)> =
-            decode(call("scalars", std::slice::from_ref(&result.0))?)?;
+        let read: Vec<(String, Value)> = decode(call("scalars", std::slice::from_ref(&result.0))?)?;
         let read = read.into_iter();
         Ok(read
-            .map(|(name, value)| (name, value.unwrap_or(f64::NAN)))
+            .map(|(name, value)| {
+                (
+                    name,
+                    value
+                        .as_f64()
+                        .or_else(|| value.as_str()?.parse().ok())
+                        .unwrap_or(f64::NAN),
+                )
+            })
             .collect())
     }
 

@@ -556,7 +556,7 @@ fn cli_write_read_update_roundtrip_with_spaces_and_numbered_files() {
 
     // Inspect uses the shared view and stays storage-only.
     run(&[
-        "n4a-inspect",
+        "inspect_n4a",
         "--archive",
         s(&base),
         "--output",
@@ -564,6 +564,6 @@ fn cli_write_read_update_roundtrip_with_spaces_and_numbered_files() {
     ])
     .unwrap();
     let inspect = json_file(&dir.join("inspect.json"));
-    assert_eq!(inspect["operation"], "n4a-inspect");
+    assert_eq!(inspect["operation"], "inspect_n4a");
     assert_eq!(inspect["executability"], "not_evaluated");
 }

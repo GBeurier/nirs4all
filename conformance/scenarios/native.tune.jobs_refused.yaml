@@ -1,0 +1,17 @@
+schema: nirs4all.test-scenario.v0
+id: native.tune.jobs_refused
+title: A search runs one trial at a time
+families: [T04]
+origin:
+  kind: new
+  ref: written_recipe_tests::a_search_has_one_trial_at_a_time
+route: native
+data: data/composition_batches_12x3.record.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - model: {class: "n4m:models.regularized.ridge"}
+  tuning: {sampler: grid, n_jobs: 2, space: {model.alpha: [1.0]}}
+expect:
+  outcome: {refused: "`n_jobs` of `tuning`"}

@@ -75,7 +75,12 @@ fn run_with(dsl: Value, data: &Value, extra: Value) -> Result<Value, String> {
     for (key, value) in extra.as_object().unwrap() {
         record[key] = value.clone();
     }
-    Ok(run_pipeline(&record, "spectra", &library(), "dsl-test")?)
+    Ok(crate::pipeline_workflow::run(
+        &record,
+        "spectra",
+        &library(),
+        "dsl-test",
+    )?)
 }
 
 fn run(dsl: Value, data: &Value) -> Result<Value, String> {
@@ -83,7 +88,7 @@ fn run(dsl: Value, data: &Value) -> Result<Value, String> {
 }
 
 fn run_steps(steps: Value, candidates: Value, data: &Value) -> Value {
-    run_pipeline(
+    crate::pipeline_workflow::run(
         &json!({"dataset": data, "pipeline": {"steps": steps, "candidates": candidates}}),
         "spectra",
         &library(),
@@ -148,7 +153,7 @@ fn predict(record: &Value) -> Value {
                 .collect()
         })
         .collect::<Vec<Vec<f64>>>();
-    let replay = predict_pipeline(
+    let replay = crate::pipeline_workflow::predict(
         &json!({"model": stored, "sample_ids": ["q2", "q0", "q1"], "x": x,
             "metadata": {"site": ["A", "B", "A"]}}),
         &library(),
@@ -408,7 +413,7 @@ fn a_branched_pipeline_predicts_and_retrains_from_its_stored_record() {
     ]);
     let record = run(dsl, &data).unwrap();
     let predicted = predict(&record);
-    let retrained = run_pipeline(
+    let retrained = crate::pipeline_workflow::run(
         &json!({"dataset": data, "pipeline": record["config"]["pipeline"]}),
         "spectra",
         &library(),
@@ -445,7 +450,7 @@ fn a_choice_selects_between_a_chain_and_merged_branches() {
     .unwrap();
     let variants = &record["training_outcome"]["effective_plan"]["variants"];
     assert_eq!(variants.as_array().unwrap().len(), 2);
-    let retrained = run_pipeline(
+    let retrained = crate::pipeline_workflow::run(
         &json!({"dataset": data, "pipeline": record["config"]["pipeline"]}),
         "spectra",
         &library(),
@@ -731,7 +736,7 @@ fn run_listed(folds: &Value, data: &Value) -> [Result<Value, RunError>; 2] {
         dsl["dsl"] = json!([{"model": {"class": WEIGHTED_PLS, "params": params}}]);
     }
     [steps, dsl].map(|pipeline| {
-        run_pipeline(
+        crate::pipeline_workflow::run(
             &json!({"dataset": data, "pipeline": pipeline, "folds": folds}),
             "spectra",
             &library(),
@@ -830,7 +835,7 @@ fn listed_folds_of_one_visit_equal_the_fold_labels() {
     let folds = listed(&[&[0, 3, 6, 9], &[1, 4, 7, 10], &[2, 5, 8, 11]], &[]);
     for run in run_listed(&folds, &no_labels(data())) {
         let run = run.unwrap();
-        let same = run_pipeline(
+        let same = crate::pipeline_workflow::run(
             &json!({"dataset": labelled, "pipeline": run["config"]["pipeline"]}),
             "spectra",
             &library(),
@@ -954,7 +959,8 @@ fn listed_folds_that_break_a_rule_are_refused() {
         ),
     ] {
         let record = json!({"dataset": clean, key: recipe, "folds": folds});
-        let error = run_pipeline(&record, "spectra", &library(), "folds-refused").unwrap_err();
+        let error = crate::pipeline_workflow::run(&record, "spectra", &library(), "folds-refused")
+            .unwrap_err();
         assert!(error.message.contains(expected), "{error} lacks {expected}");
     }
 
@@ -968,7 +974,8 @@ fn listed_folds_that_break_a_rule_are_refused() {
         ("stack", stack, "a stack needs at least two folds"),
     ] {
         let record = json!({"dataset": label, key: recipe});
-        let error = run_pipeline(&record, "spectra", &library(), "label-refused").unwrap_err();
+        let error = crate::pipeline_workflow::run(&record, "spectra", &library(), "label-refused")
+            .unwrap_err();
         assert!(error.message.contains(expected), "{error} lacks {expected}");
     }
 }
@@ -1061,7 +1068,7 @@ fn a_row_branch_puts_every_row_back_in_its_place() {
     // The rows of each mark take their own chain: MSC for one mark moves the result.
     let routed = run(by_filter(leverage(), snv, json!([{"class": MSC}])), &data).unwrap();
     assert_ne!(oof(&routed), oof(&plain));
-    let retrained = run_pipeline(
+    let retrained = crate::pipeline_workflow::run(
         &json!({"dataset": data, "pipeline": routed["config"]["pipeline"]}),
         "spectra",
         &library(),
@@ -1246,7 +1253,7 @@ fn new_rows_do_not_depend_on_the_rows_beside_them() {
     let ask = |rows: &[usize]| {
         let names = rows.iter().map(|i| format!("q{i}")).collect::<Vec<_>>();
         let x = rows.iter().map(|i| values(&data, *i)).collect::<Vec<_>>();
-        let replay = predict_pipeline(
+        let replay = crate::pipeline_workflow::predict(
             &json!({"model": record, "sample_ids": names, "x": x}),
             &library(),
             "dsl-replay",

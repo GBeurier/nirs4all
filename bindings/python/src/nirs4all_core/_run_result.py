@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import json
 import math
 import pickle
@@ -12,9 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from . import _states
-from ._native_pipeline import NativePipeline, PipelineRuns
+from ._native_pipeline import NativePipeline, PipelineRuns, _invoke
 from ._step_rows import StepRows
-from ._workflow import _invoke
 
 _ARRAYS = ("y_true", "y_pred", "y_proba")
 
@@ -28,8 +26,21 @@ class ResultRow(dict[str, Any]):
         return dict, (dict(self),)
 
 
+def _numbers(value: Any) -> Any:
+    """Copy the search values, restoring the numbers that JSON cannot write."""
+    if isinstance(value, list):
+        return [_numbers(item) for item in value]
+    if isinstance(value, dict):
+        if value.keys() == {"float"} and value["float"] in ("nan", "inf", "-inf"):
+            return float(value["float"])
+        return {key: _numbers(item) for key, item in value.items()}
+    return value
+
+
 def _shaped(row: dict[str, Any]) -> dict[str, Any]:
     """Give the arrays of a row their shape. The values of one target are a vector."""
+    if row.get("best_params"):
+        row["best_params"] = _numbers(row["best_params"])
     if "y_pred" in row:
         import numpy as np
 
@@ -79,11 +90,11 @@ class Predictions:
         """A copy makes its own reader."""
         return {name: value for name, value in self.__dict__.items() if name != "_reader"}
 
-    def _answers(self, name: str, **request: Any) -> list[Any]:
+    def _answers(self, name: str, **request: Any) -> Any:
         request = {"name": name, **request}
         if self._cli is None:
-            return list(json.loads(self._reader.read(json.dumps(request))))
-        return list(_invoke(self._cli, "results-read", {"results": self._results, "request": request})["rows"])
+            return json.loads(self._reader.read(json.dumps(request)))
+        return _invoke(self._cli, "results", {"results": self._results, "request": request})["rows"]
 
     def _ask(self, name: str, **request: Any) -> list[dict[str, Any]]:
         return [self._row(row) for row in self._answers(name, **request)]
@@ -96,7 +107,7 @@ class Predictions:
     def best(self, metric: str | None = None, **filters: str) -> dict[str, dict[str, Any] | None]:
         """`final`, the refitted model that cross-validation selected, and `cv`, the best
         model in cross-validation. The test scores take no part."""
-        return {scope: row and self._row(row) for scope, row in self._answers("best", metric=metric, filters=filters)[0].items()}
+        return {scope: row and self._row(row) for scope, row in self._answers("best", metric=metric, filters=filters).items()}
 
     def filter_predictions(self, *, load_arrays: bool = True, **filters: str) -> list[dict[str, Any]]:
         """Rows that have every given value.
@@ -147,7 +158,7 @@ class Predictions:
             partition=rank_partition,
             scope=score_scope,
             ascending=ascending,
-            group_by=[group_by] if isinstance(group_by, str) else list(group_by or ()),
+            group_by=group_by or (),
             stack_inputs=stack_inputs,
             aggregated=aggregated,
             aggregate=_by_sample(by_repetition, repetition_method, repetition_exclude_outliers),
@@ -201,20 +212,19 @@ class Predictions:
         them predict: `rank_score_common` is then the mean on these rows, as in `top`. Scores of folds rank before
         those of the declared validation rows, and a group with both ranks by its folds.
         """
-        by = [by] if isinstance(by, str) else list(by)
-        return self._answers("summary", by=by, metrics=[metrics] if isinstance(metrics, str) else list(metrics), partition=partition, scope=score_scope, filters=filters)
+        return self._answers("summary", by=by, metrics=metrics, partition=partition, scope=score_scope, filters=filters)
 
     def notes(self) -> dict[str, list[str]]:
         """`warnings`, and in `notices` what Core set and what limits the ranking of `best`."""
-        return dict(self._answers("notes")[0])
+        return dict(self._answers("notes"))
 
     def validate(self) -> dict[str, Any]:
         """See `RunResult.validate`."""
-        return dict(self._answers("validate")[0])
+        return dict(self._answers("validate"))
 
     @property
     def num_predictions(self) -> int:
-        return sum(len(results["predictions"]) for results in self._results)
+        return self.validate()["total_count"]
 
     def __len__(self) -> int:
         return self.num_predictions
@@ -230,8 +240,7 @@ class Predictions:
 
     def get_unique_values(self, field: str) -> list[Any]:
         """The values of a row field, in the order of the runs. A row without a value gives none."""
-        values = (row[field] for row in self.filter_predictions(load_arrays=False))
-        return list(dict.fromkeys(value for value in values if value is not None))
+        return self._answers("unique", field=field)
 
     def get_datasets(self) -> list[str]:
         return self.get_unique_values("dataset")
@@ -294,14 +303,15 @@ class RunResult:
     @property
     def per_dataset(self) -> dict[str, RunResult]:
         """The result of each dataset, by its name."""
-        found: dict[str, list[NativePipeline]] = {}
-        for run in self.pipelines:
-            found.setdefault(run._record["results"]["predictions"][0]["dataset"], []).append(run)
-        return {name: RunResult(runs) for name, runs in found.items()}
+        groups = self.predictions._answers("by_dataset")[0]
+        return {name: RunResult(self.pipelines[i] for i in indices) for name, indices in groups.items()}
 
     @cached_property
-    def _best(self) -> dict[str, dict[str, Any] | None]:
-        return self.predictions.best()
+    def _best(self) -> dict[str, Any]:
+        answer = self.predictions._answers("best", with_scope=True)
+        scope = answer.pop("scope")
+        rows = {key: row and self.predictions._row(row) for key, row in answer.items()}
+        return {**rows, "selected": rows[scope]}
 
     def top(self, n: int | None = 5, **options: Any) -> list[dict[str, Any]]:
         """See `Predictions.top`."""
@@ -345,7 +355,7 @@ class RunResult:
 
     @property
     def best(self) -> dict[str, Any]:
-        return self.final or self.cv_best
+        return self._best["selected"] or {}
 
     @property
     def _shown(self) -> dict[str, Any]:
@@ -401,14 +411,12 @@ class RunResult:
         chosen `params` with their `score`, and its `trials`: `params`, `status`, `score`
         and `elapsed_ns`.
         """
-        manifests = [run._record["results"]["manifest"] for run in self.pipelines]
-        return [{"run_id": manifest["run_id"], **copy.deepcopy(search)} for manifest in manifests for search in manifest["run"]["searches"]]
+        return _numbers(self.predictions._answers("searches"))
 
     @property
     def _search(self) -> dict[str, Any]:
         """The search of the final model of `best`, when there is one."""
-        found = [search for search in self.searches if search.get("fold_id") is None and search["run_id"] == self.run_id]
-        return found[0] if len(found) == 1 else {}
+        return _numbers(self.predictions._answers("searches", final_of=self.run_id)[0])
 
     @property
     def tuning_best_params(self) -> dict[str, Any]:
@@ -490,14 +498,15 @@ class RunResult:
         A model whose predictions another one reads, as a base model of a stack, keeps the complete recipe and answers alone.
         A row of one fold of several is refused: a run keeps no model of a fold.
         """
-        runs = [run._record for run in self.pipelines if run._record["results"]["manifest"]["run_id"] == row.get("run_id")]
+        owner = self._runs.get(str(row.get("run_id")))
+        runs = [] if owner is None else [owner._record]  # Core reads the run of the row, so the others stay here.
         wanted = {name: row.get(name) for name in ("run_id", "variant_id", "model_id", "model_name", "fold_id")}
-        first = self.pipeline
         try:
-            record = _invoke(first._cli, "pipeline-model", {"model": {"runs": runs}, "row": wanted})
+            record = _invoke(self.predictions._cli, "model", {"model": {"runs": runs}, "row": wanted})
         except RuntimeError as refusal:
             raise ValueError(str(refusal)) from None
-        return NativePipeline(record, first._cli, first._methods_library_path, first._hosts)
+        assert owner is not None
+        return NativePipeline(record, owner._cli, owner._methods_library_path, owner._hosts)
 
     def export(self, path: str | Path, source: Mapping[str, Any] | None = None) -> Path:
         """Write the model of `source`, a row of this result, else the best one: see `NativePipeline.export`."""
@@ -524,4 +533,4 @@ class RunResult:
     def save(self, path: str | Path) -> dict[str, Any]:
         """Save the results and the model of `best` as an experiment, which a workspace imports."""
         destination = Path(path).resolve()
-        return _invoke(self.pipeline._cli, "pipeline-save", self.pipeline._record, destination=destination)
+        return _invoke(self.pipeline._cli, "save_experiment", self.pipeline._record, destination=destination)

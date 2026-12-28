@@ -24,7 +24,7 @@ reply = nirs4all.command('role-apply', struct('methods_library', getenv('N4M_LIB
 end
 
 function values = predicted(file, query)
-reply = nirs4all.predict(nirs4all.loadModel(file), query.xTest, 'sampleIds', query.idsTest); values = reply.y_pred;
+reply = nirs4all.predict(nirs4all.load_model(file), query.xTest, 'sample_ids', query.idsTest); values = reply.y_pred;
 end
 
 function values = fromArchive(prefix, query)

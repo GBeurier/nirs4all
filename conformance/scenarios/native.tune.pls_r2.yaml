@@ -1,21 +1,34 @@
 schema: nirs4all.test-scenario.v0
 id: native.tune.pls_r2
-title: Bounded native PLS tuning, four trials at seed 91, pooled OOF R2 maximization, refit and cold replay
+title: PLS search ranks four trials by mean fold R2 and reports pooled R2 for the refit
 families: [T04, T05, T06, T14]
 origin:
-  kind: catalogue
-  ref: nirs4all-core/tests/parity/workflows/tuning_r2.py (pooled_r2_refit)
-route: native-tune
+  kind: definition
+  ref: tools/derive_workflow_scenarios.py (scikit-learn on alternating folds)
+route: native
 data: data/workflow_dense_12x7.renamed.json
 query: data/workflow_dense_12x7.query.json
-operations: [fit, predict]
-recipe: {trials: 4, seed: 91, metric: r2}
-# Dataset order and sorted order give the same two folds here; the fold rule is checked by
-# native.structural.default_folds. Traps: the repeated proposal keeps its own identity; trial 3
-# is the R2 minimum, so an inverted objective selects it.
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {class: "n4m:preprocessing.scatter.snv", params: {ddof: 0}}
+    - {class: "n4m:preprocessing.derivatives.savitzky_golay", params: {window_length: 5, polyorder: 2, deriv: 0, mode: interp}}
+    - model: {class: "n4m:models.pls.pls_regression", params: {solver: nipals, scale_y: true}}
+  tuning:
+    engine: n4m
+    sampler: random
+    seed: 91
+    metric: r2
+    direction: maximize
+    n_trials: 4
+    space:
+      model.n_components: {type: int, low: 1, high: 3}
+      model.scale_x: [false, true]
 expect:
   outcome: run
   anchor: anchors/native.tune.pls_r2.json
+  search: {atol: 2.0e-10}
   selection: {metric: r2, objective: maximize, scope: oof, atol: 2.0e-10}
   oof: {atol: 2.0e-10}
   fit_scope: {folds: interleaved, count: 2}

@@ -33,7 +33,7 @@ pub(super) fn ask(
     if !metadata.is_null() {
         request["metadata"] = metadata;
     }
-    let replay = predict_pipeline(&request, &library(), "dsl-replay")?;
+    let replay = crate::pipeline_workflow::predict(&request, &library(), "dsl-replay")?;
     Ok(replay["outputs"][0]["predictions"][0]["values"].clone())
 }
 
@@ -135,7 +135,8 @@ fn each_chain_learns_from_the_rows_of_its_group() {
     }
 
     let retrained = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
-    let retrained = run_pipeline(&retrained, "spectra", &library(), "dsl-retrain").unwrap();
+    let retrained =
+        crate::pipeline_workflow::run(&retrained, "spectra", &library(), "dsl-retrain").unwrap();
     assert_eq!(oof(&retrained), oof(&record));
 }
 
@@ -467,7 +468,7 @@ fn ask_groups(record: &Value, rows: &[usize]) -> BTreeMap<usize, f64> {
     let x = rows.iter().map(|row| residual::spectrum(*row));
     let request = json!({"model": stored, "sample_ids": names, "x": x.collect::<Vec<_>>(),
         "metadata": {"site": rows.iter().map(|row| group(*row)).collect::<Vec<_>>()}});
-    let replay = predict_pipeline(&request, &library(), "groups-replay").unwrap();
+    let replay = crate::pipeline_workflow::predict(&request, &library(), "groups-replay").unwrap();
     let blocks = replay["outputs"][0]["predictions"].as_array().unwrap();
     assert_eq!(blocks.len(), 1);
     // Like one model, the join answers in the order of the request.
@@ -519,7 +520,7 @@ fn one_model_for_each_group_is_the_model_of_the_rows_of_the_group() {
             }
         }
         // The rows of the result name the group as the data do.
-        let rows = |request| crate::read_results(&record["results"], &request).unwrap();
+        let rows = |request| crate::results(&record["results"], &request).unwrap();
         for site in ["A 1", "B", "Lot é"] {
             let filters = json!({"branch_name": site, "fold_id": "avg"});
             let found = rows(json!({"name": "query", "filters": filters}));
@@ -533,7 +534,9 @@ fn one_model_for_each_group_is_the_model_of_the_rows_of_the_group() {
             assert_eq!(ask_groups(&record, &[*row])[row], asked[row]);
         }
         let request = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
-        let retrained = run_pipeline(&request, "spectra", &library(), "groups-retrain").unwrap();
+        let retrained =
+            crate::pipeline_workflow::run(&request, "spectra", &library(), "groups-retrain")
+                .unwrap();
         assert_eq!(joined_oof(&retrained), oof);
         assert_eq!(warnings(&record), Vec::<String>::new());
 

@@ -42,7 +42,7 @@ def test_the_python_functions_exist():
     if util.find_spec("nirs4all"):
         known["nirs4all"] = import_module("nirs4all")
     listed = {name for name in names(1) if name.startswith(("core.", "nirs4all."))}
-    assert "core.calibrate_pipeline" in listed
+    assert "nirs4all.calibrate" in listed
     missing = []
     for name in sorted(listed):
         package, *path = name.split(".")

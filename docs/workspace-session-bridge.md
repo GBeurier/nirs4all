@@ -19,7 +19,7 @@ Use a native closed experiment as input to `save_workspace`, or open a
 project that Core has already created.
 
 ```python
-from nirs4all_core import import_workspace, open_workspace, save_workspace
+from nirs4all import import_workspace, open_workspace, save_workspace
 
 with save_workspace([experiment], "project", cli=core_cli) as project:
     run_id = project.runs()[0]["run_id"]
@@ -59,7 +59,7 @@ report for fold-local target definitions. With no CV metrics the basis is
 `none`. REFIT measurements appear in `final_scores`. These descriptive
 scores never determine the winner. Unlinked experiments refuse this query.
 The R call `nirs4all_workspace(workspace, "query_score_summaries", run_id = run_id)` and the
-MATLAB/Octave call `nirs4all.workspace(path, 'query_score_summaries', 'runId', run_id)` make the same read.
+MATLAB/Octave call `nirs4all.workspace(path, 'query_score_summaries', 'run_id', run_id)` make the same read.
 
 `record(profile, record_id)` returns a verified envelope or `None`.
 `records(profile, offset=0, limit=None)` reads the newest records first.
@@ -91,15 +91,15 @@ nirs4all_workspace(workspace, "pack", destination = "project.n4w")
 ```
 
 ```matlab
-space = nirs4all.openWorkspace('project');
-runs = nirs4all.workspace(space, 'find_runs', 'readOnly', true);
+space = nirs4all.open_workspace('project');
+runs = nirs4all.workspace(space, 'find_runs', 'read_only', true);
 model = nirs4all.model(space, runs(1).run_id);
-prediction = nirs4all.predict(model, X, 'sampleIds', sampleIds);
+prediction = nirs4all.predict(model, X, 'sample_ids', sample_ids);
 nirs4all.workspace(space, 'pack', 'destination', 'project.n4w');
 ```
 
 Restore into a new directory with `nirs4all_import_workspace` or
-`nirs4all.importWorkspace`.
+`nirs4all.import_workspace`.
 The direct clients use the same [native workspace CLI contract](native_workspace.md)
 for catalog reads, matrix replay and pack/unpack. The local R qualification
 exercised query, fitted prediction, archive round-trip, Unicode paths and

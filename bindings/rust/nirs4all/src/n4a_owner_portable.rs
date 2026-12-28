@@ -2315,7 +2315,7 @@ fn n4a_training_view_report<C: N4aMemberBytes>(container: &C) -> Value {
 
 /// Generic, owner-neutral view of any opened canonical container.
 ///
-/// This is the one source of the `n4a-inspect` report body: storage identity,
+/// This is the one source of the `inspect_n4a` report body: storage identity,
 /// the exact typed manifest, report-only owner semantics and the optional native
 /// training view. It loads no runtime, deserializes no host payload and grants
 /// no operation, so `executability` is always `not_evaluated`. Unknown owners

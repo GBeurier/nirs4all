@@ -2,21 +2,20 @@
 //! or of one fit, its predictions, the rows after its steps, and its
 //! training on new rows.
 use super::*;
-use crate::n4a_owner_native::{predict_rows, retrain_request, transform_rows, ModelFile};
-use crate::pipeline_workflow::transform_pipeline;
+use crate::n4a_owner_native::{predict_request, retrain_request, transform_rows, ModelFile};
+use crate::pipeline_workflow::transform;
 use crate::read_run::final_model;
 
 /// The options of a command of this file.
 pub(super) fn options(command: &str) -> Option<&'static [&'static str]> {
     Some(match command {
-        "pipeline-model" => &["input", "output"],
-        "pipeline-transform" => &["input", "archive", "output", "methods-library", "run-id"],
+        "model" => &["input", "output"],
+        "transform" => &["input", "archive", "output", "methods-library", "run-id"],
         "model-file" => &["archive", "output"],
-        "model-predict" => &["input", "archive", "output", "methods-library", "run-id"],
-        "model-retrain" => &[
+        "predict" => &[
+            "source-id",
             "input",
             "archive",
-            "destination",
             "output",
             "methods-library",
             "run-id",
@@ -35,17 +34,8 @@ pub(super) fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Res
     }
     let input = read_json_transport(Path::new(required(values, "input")?))?;
     let input: Value = serde_json::from_str(&input)?;
-    let allowed: &[&str] = match command {
-        "pipeline-model" => &["model", "row"],
-        "model-predict" => &["dataset", "x", "sample_ids", "metadata"],
-        "pipeline-transform" => &["model", "dataset", "x", "sample_ids", "metadata", "step"],
-        _ => &["model", "dataset", "mode", "new_model"],
-    };
-    let fields = input.as_object().ok_or("the input is not an object")?;
-    if let Some(name) = fields.keys().find(|name| !allowed.contains(&name.as_str())) {
-        return Err(format!("the input of {command} has no `{name}`").into());
-    }
-    if command == "pipeline-model" {
+    crate::n4a_owner_native::model_fields(command, &input)?;
+    if command == "model" {
         let row = input.get("row").filter(|row| !row.is_null());
         return emit_json(values, &final_model(&input["model"], row)?);
     }
@@ -54,14 +44,16 @@ pub(super) fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Res
     let archive = values.get("archive").map(Path::new);
     let archive = archive.map(|path| open_n4a_file(path, budget)?.into_owned(budget));
     let archive = archive.transpose()?;
-    if command == "model-predict" {
-        let archive = archive.ok_or("model-predict reads the model of --archive")?;
-        return emit_json(values, &predict_rows(&archive, &input, library, run_id)?);
+    if command == "predict" {
+        return emit_json(
+            values,
+            &predict_request(archive.as_ref(), input, library, run_id)?,
+        );
     }
-    if command == "pipeline-transform" {
+    if command == "transform" {
         let answer = match (archive, input.get("model")) {
             (Some(archive), None) => transform_rows(&archive, input, library, run_id)?,
-            (None, Some(_)) => transform_pipeline(&input, library, run_id)?,
+            (None, Some(_)) => transform(&input, library, run_id)?,
             _ => return Err("give the model as --archive or in the input, and not both".into()),
         };
         return emit_json(values, &answer);

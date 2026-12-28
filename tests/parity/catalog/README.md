@@ -61,7 +61,7 @@ diagnostics through the same parameter contract.
 ## Running fixed operations
 
 `pipeline_workflow::run_pipeline_typed` returns a `NativePipelineRun`.
-The JSON API and `pipeline-run` retain the predictor envelope for scored
+The JSON API and `run` retain the predictor envelope for scored
 training. A fixed operation takes one empty candidate map and returns
 `nirs4all.native-operation.v1` with its materialized split and ordered blocks.
 
@@ -159,7 +159,7 @@ OOF scores to fit fANOVA. A separate evaluation set must use disjoint IDs.
 Undefined floating-point statistics retain their positions as JSON nulls.
 A missing backend, unknown sample or incompatible shape fails the operation.
 
-Use `pipeline-run` with `dataset`, optional `operands` and a `stack` object.
+Use `run` with `dataset`, optional `operands` and a `stack` object.
 See `stack_case` for executable examples of both recipes. Set `inner_folds`
 for DAG stacking, `ridge_lambda` for the final Ridge and `bases` to an ordered
 list of regressor steps. Each AOM chain sweep needs its own fit-scoped
@@ -172,7 +172,7 @@ without its held-out rows. It compares all memberships, the base and meta
 validation predictions, the meta-model's predictions on its training OOF
 matrix and the cold predictions of the full refits. It selects DAG outputs
 by producer and sample ID. The first OOF block can belong to a base.
-`pipeline-predict` uses the full fitted graph. `stack-export-affine` takes the
+`predict` uses the full fitted graph. `stack-export-affine` takes the
 trained envelope and returns N4MM bytes for eligible scalar affine stacks.
 Only this optional compression check uses an error budget of
 `1e-12 * (1 + abs(graph_prediction))` because flattening affine maps changes

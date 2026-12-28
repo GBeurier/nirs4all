@@ -298,7 +298,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             return Ok(json!([{"sample_ids":result.sample_ids,"outputs":result.outputs}]));
         }
-        let record = nirs4all::pipeline_workflow::run_pipeline(case, "spectra", &path, "catalog")?;
+        let record = nirs4all::pipeline_workflow::run(case, "spectra", &path, "catalog")?;
         if case.get("stack").is_some() {
             return stack::sdk(case, &record, &path);
         }
@@ -365,7 +365,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         if input["replay"] == true {
             let source = &case["dataset"]["dataset"];
-            let replay = nirs4all::pipeline_workflow::predict_pipeline(
+            let replay = nirs4all::pipeline_workflow::predict(
                 &json!({"model":record,"sample_ids":source["sample_ids"],"x":source["sources"][0]["array"]["values"]}),
                 &path,
                 "cold",

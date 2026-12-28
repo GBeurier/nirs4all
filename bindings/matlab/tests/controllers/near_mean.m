@@ -1,6 +1,6 @@
 function made = near_mean()
 %NEAR_MEAN Classes by the distance to their mean, with probabilities. noise moves the means with rand.
-made = nirs4all.controller('fit', @learn, 'predictProba', @chances, 'task', 'classification', 'params', struct('noise', 0));
+made = nirs4all.controller('fit', @learn, 'predict_proba', @chances, 'task', 'classification', 'params', struct('noise', 0));
 end
 
 function state = learn(x, y, params, info)
