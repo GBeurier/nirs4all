@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Self
 
 from ._native_workspace import native_workspace
-from ._native_pipeline import _record
+from ._native_pipeline import _cells, _rows
 from ._results import Experiment, open_experiment, open_workspace_experiment
 from ._run_result import Predictions, _model_row
 from .host import installed_host
@@ -263,16 +263,7 @@ class WorkspaceSession:
         if self.closed:
             raise RuntimeError("workspace session is closed")
         library = self._library or os.environ.get("N4M_LIBRARY_PATH") or os.environ.get("N4M_LIB_PATH")
-        if (X is None) == (dataset is None) or (dataset is not None and (sample_ids is not None or metadata is not None)):
-            raise ValueError("Give `dataset`, or `X` with `sample_ids` and `metadata`")
-        if dataset is not None:
-            rows = {"dataset": _record(dataset)}
-        else:
-            rows = {"x": X.tolist() if hasattr(X, "tolist") else X}
-            if sample_ids is not None:
-                rows["sample_ids"] = list(sample_ids)
-            if metadata is not None:
-                rows["metadata"] = {name: list(metadata[name]) for name in metadata}
+        rows = _rows(_cells(X), dataset, sample_ids, metadata)
         answer = self._workspace._read(
             "predict_matrix", run_id=self._run_id, methods_library_path=library, host=self._host, **rows,
         )["result"]

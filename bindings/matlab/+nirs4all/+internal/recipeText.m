@@ -1,8 +1,9 @@
-function text = recipeText(recipe)
+function text = recipeText(recipe, run)
 %RECIPETEXT JSON text of a recipe: text, the path of a JSON or YAML file, or a value.
 if isstring(recipe) && isscalar(recipe), recipe = char(recipe); end
 if ~ischar(recipe), text = nirs4all.internal.toJSON(steps(recipe)); return; end
 if ~nirs4all.internal.isPath(recipe), text = recipe; return; end
+if nargin > 1 && run, text = jsonencode(recipe); return; end
 if exist(recipe, 'file') ~= 2, error('nirs4all:Argument', 'There is no recipe file %s', recipe); end
 if strcmpi(recipe(max(1, end-4):end), '.json'), text = fileread(recipe); return; end
 [~, text] = nirs4all.internal.call('recipe-read', struct('input', nirs4all.internal.fullPath(recipe)));

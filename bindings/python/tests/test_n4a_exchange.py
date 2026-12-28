@@ -549,7 +549,12 @@ class N4aFileTests(unittest.TestCase):
 
     def test_a_truncated_file_is_refused(self) -> None:
         handle = self.open()
+        reader = handle.open_member(self.MODEL)
         os.truncate(self.path, 10)
+        with self.assertRaises(ValueError):
+            reader.read()
+        with self.assertRaises(ValueError):
+            reader.read(0)
         with self.assertRaises(ValueError):
             handle.member("host/recipe.json")
         with self.assertRaises(ValueError):

@@ -198,9 +198,9 @@ def test_snapshot_rechecks_rehashed_scores_against_the_model(tmp_path, trained):
         members[name]["sha256"] = digest
         return digest
 
-    # A foreign producer can recompute every transport digest. The scores
-    # must still agree with those of the trained model.
-    scores = replace("results/score_set.json", lambda obj: obj["reports"][0]["metrics"].update(rmse=1234.5))
+    # Add a score outside the displayed metrics so the row links still agree.
+    # Even after rehashing, the report must agree with the trained model.
+    scores = replace("results/score_set.json", lambda obj: obj["reports"][0]["metrics"].update(bias=1234.5))
     manifest = replace("results/manifest.json", lambda obj: obj.update(score_set_hash=scores))
     entry["sha256"] = replace("experiment.json", lambda obj: obj["results"].update({
         "score_set.json": scores, "manifest.json": manifest}))

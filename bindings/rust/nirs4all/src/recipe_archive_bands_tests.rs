@@ -251,7 +251,8 @@ fn a_transfer_keeps_the_bands_of_its_first_training() {
     assert_known(&rows, 2);
     // The archive holds the rows as the model read them.
     assert_known(&stored_rows(&made.container).unwrap().0, 1);
-    let error = again(&archive, &one(1, &[1000, 1200, 1300, 1400]), transfer());
+    let other = one(1, &[1000, 1200, 1300, 1400]);
+    let error = again(&archive, &other, transfer());
     let error = error.err().unwrap();
     assert!(
         error.contains("lacks 1 band(s) of the training data: 1100"),
@@ -259,4 +260,5 @@ fn a_transfer_keeps_the_bands_of_its_first_training() {
     );
     // A full training fits every step again, so it takes the bands of its rows.
     again(&archive, &one(1, &TURNED), RetrainMode::Full).unwrap();
+    again(&archive, &other, RetrainMode::Full).unwrap();
 }

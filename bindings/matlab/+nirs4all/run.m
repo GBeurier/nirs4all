@@ -56,7 +56,6 @@ if ~isempty(o.tuning)
     if isfield(o.tuning, 'storage'), o.tuning.storage = nirs4all.internal.fullPath(o.tuning.storage); end
 end
 datasets = {dataset}; if iscell(dataset), datasets = dataset; end
-recipe = nirs4all.internal.recipeText(pipeline);
 refit = ''; if ~isequal(o.refit, 'of the recipe'), refit = nirs4all.internal.toJSON(o.refit); end
 names = '';
 if iscell(o.prediction_names) || ~isempty(o.prediction_names), names = nirs4all.internal.list(o.prediction_names); end
@@ -68,7 +67,7 @@ if o.save_artifacts, workspace = o.workspace_path; if isempty(workspace), worksp
 workspace = nirs4all.internal.fullPath(workspace);
 items = cellfun(@nirs4all.internal.members, datasets(:).', 'UniformOutput', false);
 items = cellfun(@(item) nirs4all.internal.object(item{:}), items, 'UniformOutput', false);
-request = nirs4all.internal.object('datasets', ['[' strjoin(items, ',') ']'], 'pipeline', recipe, beside{:}, ...
+request = nirs4all.internal.object('datasets', ['[' strjoin(items, ',') ']'], 'pipeline', nirs4all.internal.recipeText(pipeline, true), beside{:}, ...
     'score_data', extra.score_data, 'calibration_data', extra.calibration_data, 'test_data', nirs4all.internal.optional(o.test_data, @nirs4all.internal.datasetText), ...
     'save_charts', nirs4all.internal.toJSON(logical(o.save_charts)), 'n_jobs', nirs4all.internal.optional(o.n_jobs), ...
     'checkpoint', nirs4all.internal.pathJSON(o.checkpoint), 'workspace', nirs4all.internal.pathJSON(workspace), 'results_path', nirs4all.internal.pathJSON(o.results_path));

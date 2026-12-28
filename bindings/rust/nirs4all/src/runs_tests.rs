@@ -364,6 +364,8 @@ fn each_recipe_gets_the_budget_of_the_call() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("first.json");
     std::fs::write(&file, ridge("a").to_string()).unwrap();
+    let alone = run(json!({"datasets": [{"dataset": data()}], "pipeline": file})).unwrap();
+    assert_eq!(alone["results"]["manifest"]["run"]["pipeline"], "a");
     let request = json!({
         "datasets": [{"dataset": data()}], "pipeline": [file, ridge("b")],
         "tuning": {"n_trials": 2, "seed": 3, "space": {"model.alpha": [0.125, 8.0]}}
