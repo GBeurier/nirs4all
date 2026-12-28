@@ -168,9 +168,9 @@ class ExplainResult:
     """How much each feature moves the predictions of a model.
 
     Attributes:
-        values: One row for each explained sample, one column for each feature or group of features.
+        values: One value per feature or group for a fitted profile, one row per sample for row explanations.
         feature_names: The names of these columns.
-        base_value: The mean prediction of the background, from which the values start.
+        base_value: The mean prediction of the background, or None for a fitted profile.
         visualizations: The files of the figures, by name.
         kind: The method.
         model_name: The name of the final model.
@@ -184,7 +184,7 @@ class ExplainResult:
 
     values: np.ndarray
     feature_names: list[str]
-    base_value: float | np.ndarray
+    base_value: float | np.ndarray | None
     explanation: dict[str, Any]
     kind: str = "auto"
     model_name: str = ""
@@ -207,6 +207,7 @@ class ExplainResult:
     @property
     def mean_abs_shap(self) -> np.ndarray:
         """The mean of the absolute values of each feature."""
+        self._require_rows()
         return np.asarray(self._summary()["mean_abs"])
 
     @property
@@ -223,10 +224,17 @@ class ExplainResult:
         """
         summary = self._summary()
         importance = summary["shares" if normalize else "mean_abs"]
-        return {self.feature_names[at]: importance[at] for at in summary["order"][:top_n]}
+        if importance is None:
+            raise ValueError("An infinite selectivity ratio has no share of a finite total.")
+        return {self.feature_names[at]: float(importance[at]) for at in summary["order"][:top_n]}
+
+    def _require_rows(self) -> None:
+        if self.values.ndim == 1:
+            raise ValueError(f"`{self.kind}` gives one profile for the model. Use `auto` for values per sample.")
 
     def get_sample_explanation(self, idx: int) -> dict[str, float]:
         """The value of each feature for one sample."""
+        self._require_rows()
         if idx >= len(self.values):
             raise IndexError(f"There is no sample {idx}: {len(self.values)} samples are explained")
         return dict(zip(self.feature_names, map(float, self.values[idx]), strict=True))
@@ -236,7 +244,9 @@ class ExplainResult:
         return copy.deepcopy(self.explanation)
 
     def to_dataframe(self) -> pd.DataFrame:
-        """The values, with one column for each feature."""
+        """One row per feature for a fitted profile, one row per sample otherwise."""
+        if self.values.ndim == 1:
+            return pd.DataFrame({"feature": self.feature_names, self.kind: self.values})
         return pd.DataFrame(self.values, columns=self.feature_names)
 
     def __repr__(self) -> str:
@@ -244,4 +254,6 @@ class ExplainResult:
 
     def __str__(self) -> str:
         shown: Sequence[str] = self.top_features[:5]
+        if self.values.ndim == 1:
+            return f"{self.model_name or 'Model'}: {self.kind}. Most important features: {', '.join(shown)}"
         return f"{self.model_name or 'Model'}: {self.n_samples} samples explained by {self.kind}. Most important features: {', '.join(shown)}"

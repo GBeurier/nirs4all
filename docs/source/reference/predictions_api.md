@@ -85,12 +85,14 @@ and in `nirs4all.chart`. See {doc}`/user_guide/data/aggregation` for the default
 
 | Member | Content |
 | --- | --- |
-| `values`, `shape` | The value of each feature for each row |
-| `feature_names`, `base_value` | The names, and the prediction that the values start from |
+| `values`, `shape` | One vector per row, or one vector for the model with `vip`, `selectivity_ratio` and `coefficients` |
+| `feature_names`, `base_value` | The names, and the prediction that the values start from (`None` for a fitted profile) |
 | `top_features`, `mean_abs_shap` | The most important features, and the mean size of their values |
 | `get_feature_importance(top_n)`, `get_sample_explanation(i)`, `to_dataframe()` | Tables |
 | `to_explanation_v1()` | The complete record, which every language reads |
 | `visualizations` | The files of the figures |
+
+`mean_abs_shap` and `get_sample_explanation(i)` require a row explanation. Use `get_feature_importance()` to rank a fitted profile.
 
 ## See Also
 

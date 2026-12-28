@@ -269,3 +269,41 @@ def test_masks_keep_the_group_in_one_batch(engine: str, method: str, tmp_path: P
     assert GroupLine.calls == 3
     expected = (x[[12, 14], 0] - x[12:, 0].mean()) * groups[[12, 14]]
     np.testing.assert_allclose(result.values[:, 0], expected, rtol=0.01 if engine == "lime" else 1e-10)
+
+
+def test_fitted_importance(tmp_path: Path) -> None:
+    from sklearn.linear_model import Ridge
+
+    x = spectra()
+    y = x @ SLOPES
+    model = fitted([{"model": {"class": "n4m:models.regularized.ridge", "params": {"alpha": 0.5, "scale_x": False}}}], x, y, tmp_path)
+    result = explained(model, x, method="coefficients", sample_indices=[3, 0], feature_names=list("abcde"))
+    assert list(result.to_dataframe().columns) == ["feature", "coefficients"]
+    expected = Ridge(alpha=0.5).fit(x, y).coef_
+    np.testing.assert_allclose(result.values, expected, atol=1e-10)
+    assert result.n_samples == 2 and result.base_value is None
+    assert result.top_features[0] == "e"
+    assert result.get_feature_importance()["b"] == pytest.approx(abs(expected[1]))
+    with pytest.raises(ValueError, match="per sample"):
+        result.get_sample_explanation(0)
+    with pytest.raises(ValueError, match="per sample"):
+        explained(model, x, method="coefficients", visualizations=["beeswarm"])
+
+
+def test_infinite_selectivity_ratio(tmp_path: Path) -> None:
+    x = spectra()
+    model = fitted([{"model": {"class": "n4m:models.regularized.ridge"}}], x, x @ SLOPES, tmp_path)
+    query = np.array([[-1., 0, 0, 0, 0], [1., 0, 0, 0, 0]])
+    result = explained(model, query, method="selectivity_ratio", visualizations=["spectral"], output_dir=tmp_path / "out")
+    assert result.visualizations["spectral"].is_file()
+    assert result.values[0] == np.inf
+    assert result.get_feature_importance()["x0"] == np.inf
+    with pytest.raises(ValueError, match="infinite"):
+        result.get_feature_importance(normalize=True)
+    assert (tmp_path / "out" / "importance.csv").is_file()
+    assert json.loads(result.visualizations["explanation_v1"].read_text())["values"][0] == "Infinity"
+
+
+def test_fitted_importance_refuses_host(line: Any) -> None:
+    with pytest.raises(ValueError, match="native"):
+        explained(*line, method="vip")

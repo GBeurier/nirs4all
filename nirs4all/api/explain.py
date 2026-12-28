@@ -54,7 +54,7 @@ def explain(
 ) -> ExplainResult:
     """Explain the predictions of a model that ``nirs4all.run`` fitted.
 
-    The columns are those of the data that you give: the explanation goes through every step of the recipe.
+    By default the explanation follows the whole recipe back to the columns of the data.
     A regression model is explained in the unit of its target, a classifier by the probability of each class.
     Nothing is fitted, and no target is read.
 
@@ -84,6 +84,11 @@ def explain(
             - ``"lime"``: coefficients of a local ridge model on random masks of the groups.
             - ``"occlusion"``: change of the prediction when one group is hidden. The values of these
               two do not add up to the prediction.
+            - ``"vip"`` and ``"selectivity_ratio"``: one profile on the inputs of a native fitted regressor.
+              VIP needs latent components and combines all targets.
+            - ``"coefficients"``: signed slopes on the measured bands of an affine recipe.
+              With non-affine preprocessing, standardized coefficients on the inputs of the regressor.
+              For all three profiles, groups report the mean absolute value and only ``spectral`` applies.
 
         sample_ids: Names of the rows of a matrix.
         include_rows: Keep the input rows in the explanation record.
@@ -98,7 +103,7 @@ def explain(
         lime_kernel_width: Width of the LIME kernel.
         lime_ridge: Ridge penalty for LIME.
         random_state: Seed of the draws.
-        output: Name or number of the target or class of ``values``. The record has all of them.
+        output: Name or number of the target or class of ``values``. VIP uses all targets together.
         feature_names: Names of the columns.
         visualizations: Figures to draw, among ``"spectral"``, ``"summary"``, ``"waterfall"``,
             ``"force"`` and ``"beeswarm"``. Only ``summary`` and ``force`` need the package ``shap``.
@@ -136,7 +141,7 @@ def explain(
         options["baseline"] = baseline
     figures, folder = visualizations or (), output_dir
     layout = dict(bin_size=bin_size, bin_stride=bin_stride, bin_aggregation=bin_aggregation, max_display=max_display)
-    layouts = explanation_figures(engine, method, [*figures, "summary"], {key: value for key, value in layout.items() if value is not None})
+    layouts = explanation_figures(engine, method, list(figures), {key: value for key, value in layout.items() if value is not None})
     fitted = core_model(model)
     if not isinstance(fitted, NativePipeline):
         raise ValueError("`explain` reads a model that `nirs4all.run` fitted: its result, `result.best`, or the `.n4a` file of `result.export` of nirs4all 1.11 or later.")
@@ -163,9 +168,13 @@ def explain(
     else:
         record_for_result = record
     index = record["output"]["index"]
-    base = record["summary"]["base_value"]
+    base = record["summary"].get("base_value")
+    if record.get("scope") == "global":
+        values = np.asarray(record["values"], dtype=float)
+    else:
+        values = np.asarray(record["attributions"], dtype=float)[:, :, index]
     result = ExplainResult(
-        values=np.asarray(record["attributions"], dtype=float)[:, :, index],
+        values=values,
         feature_names=[group["label"] for group in record["groups"]],
         base_value=np.asarray(base) if isinstance(base, list) else base,
         kind=record["kind"],
@@ -177,7 +186,8 @@ def explain(
         made = record["engine"]
         output = record["output"]["label"] or index
         print(f"{name}: {result.n_samples} rows explained by {record['kind']} of {made['name']} {made['version']}, output {output}")
-        print(result.get_feature_importance(top_n=layouts["summary"].get("max_display", 20)))
+        limit = max_display.get("summary", 20) if isinstance(max_display, Mapping) else max_display
+        print(result.get_feature_importance(top_n=limit if limit is not None else 20))
     if figures or folder is not None:
         target = Path(folder) if folder is not None else Path("workspace") / "explanations" / uuid4().hex
         explained = None if inputs is None else np.asarray(inputs, dtype=float)
@@ -192,7 +202,8 @@ def _write(result: ExplainResult, x: np.ndarray | None, folder: Path) -> None:
 
     folder.mkdir(parents=True, exist_ok=True)
     record = result.to_explanation_v1()
-    result.to_dataframe().to_csv(folder / "shap_values.csv", index=False)
+    filename = "importance.csv" if result.values.ndim == 1 else "shap_values.csv"
+    result.to_dataframe().to_csv(folder / filename, index=False)
     if x is not None:
         names = record["feature_names"] if len(record["feature_names"]) == x.shape[1] else None
         pd.DataFrame(x, columns=names).to_csv(folder / "input_features.csv", index=False)

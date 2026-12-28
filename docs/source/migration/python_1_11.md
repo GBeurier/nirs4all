@@ -453,7 +453,7 @@ another order.
 | The member `pipeline.json` of an `.n4a` | `nirs4all.command("n4a-read", {"archive": path, "member": "recipe.json", "directory": "parts"})` |
 | `inspect_n4a(path, include_host_json=True)` | `nirs4all.inspect_n4a(path)["manifest"]`: its `schema` and the list `members`. Core checks the bytes without loading a Python object |
 | The archive reference of a run, with its identifier and SHA-256 | `view = nirs4all.inspect_n4a(path)`, then `view["manifest"]["container_id"]` and `view["receipt"]["container_sha256"]` |
-| `explain(..., attribution_space="transformed_features")` | Removed: the values are those of the columns that you give. `nirs4all.transform(result, data)` gives the rows after the steps, to train and explain the last model alone |
+| `explain(..., attribution_space="transformed_features")` | Removed. Row explanations use the columns you give. VIP, selectivity ratios and standardized coefficients use the columns entering the model. `nirs4all.transform(result, data)` gives the rows after the steps |
 | `RtError` | `nirs4all.UnsupportedRecipe` and `ValueError` |
 | `Nirs4AllCalibrationNotImplementedError` | Nothing raises it: `nirs4all.calibrate` takes a model and rows, and an error is a `ValueError` |
 | `StepParser`, `ControllerRouter`, `TransformerMixinController`, `capture_dag_trace` | Removed. `chart("pipeline_diagram", result)` draws the steps of a run |

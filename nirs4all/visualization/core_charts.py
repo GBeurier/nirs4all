@@ -67,7 +67,7 @@ class Chart:
         kind = self.description["chart"]
         size = {"spectral": (16, 10), "beeswarm": (12, 8), "waterfall": (12, 8)}.get(kind, (max(6.4, 5 * columns), 4.5 * rows))
         figure = plt.figure(figsize=size, layout="constrained")
-        grid = figure.add_gridspec(rows, columns, height_ratios=[2, 1.5] if kind == "spectral" else None)
+        grid = figure.add_gridspec(rows, columns, height_ratios=[2, 1.5] if kind == "spectral" and rows == 2 else None)
         figure.suptitle(self.description["title"])
         legend = dict(self.description["legend"])
         for at, panel in enumerate(panels):
@@ -195,7 +195,7 @@ def chart(
     Charts of a ``result``: ``observed_predicted``, ``residuals``, ``top_models``, ``confusion_matrix``,
     ``score_heatmap``, ``score_distribution``, ``candlestick``, ``branch_summary`` and ``pipeline_diagram``.
 
-    An explanation made with ``include_rows=True`` gives ``spectral``, ``beeswarm`` and ``waterfall``.
+    A fitted profile gives ``spectral``. A row explanation made with ``include_rows=True`` also gives ``beeswarm`` and ``waterfall``.
     The options are ``bin_size``, ``bin_stride``, ``bin_aggregation`` and ``max_display``.
 
     Charts of a ``dataset``: ``spectra``, ``spectral_distribution``, ``folds``, ``targets`` and ``exclusion_chart``. With the ``result``

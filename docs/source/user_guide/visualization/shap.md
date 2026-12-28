@@ -1,7 +1,7 @@
 # Explain a model
 
 `nirs4all.explain` shows how much each part of a spectrum moves the prediction of a fitted
-model. Its numbers are SHAP values: for each row, they add up to the difference between the
+model. By default it gives SHAP values: for each row, they add up to the difference between the
 prediction of this row and the mean prediction of a set of background rows.
 
 ```python
@@ -16,9 +16,33 @@ explanation.top_features[:5]
 ```
 
 The model is a result of `nirs4all.run`, one of its rows (`result.best`), or a `.n4a` file.
-The explanation goes through the complete recipe, so it is about the columns of your data and
+By default the explanation goes through the complete recipe, so it is about the columns of your data and
 not about those of a transformed table. A regression is explained in the unit of its target, a
 classifier by the probability of each class. Nothing is trained and no target is read.
+
+## Importance of a fitted model
+
+```python
+profile = nirs4all.explain(result, X_train, method="vip", verbose=0)
+print(profile.get_feature_importance(top_n=5))
+nirs4all.chart("spectral", profile).save("vip.svg")
+```
+
+For one native regressor, `values` is a vector with one number per feature and `base_value`
+is `None`. Use representative rows for these statistics. With `group_width` or `group_ranges`
+each group gives the mean absolute value.
+
+- `vip` combines all targets of a latent model such as PLS.
+- `selectivity_ratio` uses the selected `output` of an affine model such as Ridge or PLS.
+  A nonzero column reconstructed exactly has ratio `np.inf`.
+- `coefficients` gives signed slopes for the selected target on the measured bands of an
+  affine recipe. With non-affine preprocessing it gives standardized
+  coefficients on the columns entering the model, using at least two rows.
+
+VIP, selectivity ratios and standardized coefficients use the model inputs. The spectral chart
+shows measured wavelengths only when the steps preserve band positions. After PCA it shows
+component indices. Use a row explanation for `waterfall`, `beeswarm`, `summary` or `force`,
+or to explain a host model, classifier, stack or mean.
 
 ## Methods
 
@@ -167,11 +191,13 @@ and a bin holds whole groups of the explanation. The bins of a waterfall never s
 since its bars must add up to the prediction.
 
 `output_dir` also receives `shap_values.csv`, `input_features.csv` and `explanation_v1.json`.
+A fitted profile writes `importance.csv` in place of `shap_values.csv`.
 
 ## The complete record
 
 `explanation.to_explanation_v1()` returns the record `nirs4all.explanation.v1`, which every
-language reads. It holds the values of all targets or classes, the groups with their limits on the
+language reads. A fitted profile has `scope="global"` and one vector in `values`. A row explanation
+holds the values of all targets or classes, the groups with their limits on the
 wavelength axis, the explained rows, the background rows, the method with its budget and seed, the
 version of nirs4all-methods, and the warnings.
 

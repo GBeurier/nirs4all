@@ -290,6 +290,12 @@ def observe(plan: dict, work: Path) -> dict:
     route = plan["route"]
     if route == "dataset-calls":
         return dataset_calls(plan["recipe"])
+    if route == "importance":
+        recipe = plan["recipe"]
+        data = nirs4all.dataset(np.array(recipe["x"]), recipe["y"], sample_ids=recipe["sample_ids"])
+        model = nirs4all.run(recipe["pipeline"], data, save_artifacts=False, save_charts=False, verbose=0)
+        fit = {name: nirs4all.explain(model, data, method=name, verbose=0).values.tolist() for name in recipe["methods"]}
+        return {"status": "ok", "message": "", "fit": fit}
     if route == "workspace-rows":
         recipe = plan["recipe"]
         folder = work / f"{HOST}.workspace"
