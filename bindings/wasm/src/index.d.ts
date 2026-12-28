@@ -99,8 +99,8 @@ export interface ExplainOptions {
   random_state?: number; engine?: string; include_rows?: boolean; sample_ids?: Names;
   /** Return descriptions in visualizations. A waterfall ignores shared stride and aggregation settings. */
   visualizations?: readonly ExplanationChart[];
-  bin_size?: Layout<number>; bin_stride?: Layout<number>; max_display?: Layout<number>;
-  bin_aggregation?: Layout<'sum' | 'mean' | 'sum_abs' | 'mean_abs'>;
+  bin_size?: Layout<number>; bin_stride?: Layout<number>;
+  bin_aggregation?: Layout<'sum' | 'mean' | 'sum_abs' | 'mean_abs'>; max_display?: Layout<number>;
 }
 export function explain(model: ModelSource, data: Data, options?: ExplainOptions): Promise<Answer>;
 declare function export_model(object: ModelSource): Promise<Uint8Array>;

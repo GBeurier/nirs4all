@@ -205,11 +205,9 @@ test('browser requirements name WASM builds and every surface has its own requir
     const browser = profile.runtime_requirements.javascript_wasm.join(' ');
     assert.match(browser, /WASM builds/);
     assert.equal(profile.runtime_requirements.rust.some((row) => row.includes('CLI') && !row.includes('no CLI')), false);
-    // The envelope/V2 profiles shell out to the CLI on Python and MATLAB/Octave; the canonical profile
-    // uses the Python native extension (no CLI) and the CLI only on MATLAB/Octave; so does n4a-container.
-    const cliSurfaces = [NATIVE_PACKAGE, ONNX_LINEAR].includes(profile.id) ? [] : [CANONICAL, CONTAINER].includes(profile.id) ? ['matlab_octave'] : ['python', 'matlab_octave'];
-    for (const surface of cliSurfaces) {
-      assert.ok(profile.runtime_requirements[surface].some((row) => row.includes('nirs4all-core-archive CLI')), surface);
+    // Only MATLAB/Octave runs the program of Core.
+    if (![NATIVE_PACKAGE, ONNX_LINEAR].includes(profile.id)) {
+      assert.ok(profile.runtime_requirements.matlab_octave.some((row) => row.includes('nirs4all-core-archive CLI')));
     }
   }
 });
