@@ -94,7 +94,7 @@ Generated from [Core’s API table](../conformance/api.yaml). See [conformance](
 | --- | --- | --- | --- |
 | `add_metadata` | `data:Data`, `metadata:Record` | Dataset | Invalid selector, missing column or incompatible row counts. |
 | `add_metadata_column` | `data:Data`, `column:Text`, `values:List` | Dataset | Invalid selector, missing column or incompatible row counts. |
-| `add_samples` | `data:Data`, `X:Matrix`, `indexes:Record=null` | Dataset | Invalid selector, missing column or incompatible row counts. |
+| `add_samples` | `data:Data`, `X:Matrix`, `indexes:Record=null`, `wavelengths:List=null`, `unit:Text="nm"`, `feature_names:List=null` | Dataset | Invalid selector, missing column or incompatible row counts. |
 | `add_targets` | `data:Data`, `values:List` | Dataset | Invalid selector, missing column or incompatible row counts. |
 | `apply_calibration` | `calibration:Calibration`, `y_pred:Targets`, `sample_ids:List`, `y_true:Targets=null`, `unit_ids:List=null`, `groups:List=null`, `origin_ids:List=null`, `row_identity:Record=null`, `given_ids:List=null` | Record (`schema`, `sample_ids`, `classes`, `predictions`, `results`, `guarantee`, `training_overlap`, `row_identity`, `unnamed_matrix`) | Missing identities, overlapping samples or incompatible prediction shapes. |
 | `augment_samples` | `data:Data`, `X:Matrix`, `augmentation:Text`, `selector:Record=null`, `count:Integer=1` | Dataset | Invalid selector, missing column or incompatible row counts. |
@@ -134,7 +134,7 @@ Generated from [Core’s API table](../conformance/api.yaml). See [conformance](
 | `open_workspace` | `path:Path` | Workspace (`path`, `workspace_id`, `revision`) | Missing, damaged or occupied workspace path, or unsupported project format. |
 | `operator` | `name:Text`, `params:Record=null` | Record (`class`, `params`) | Invalid parameters or a step without a name. |
 | `pipeline_columns` | `recipe:Recipe`, `data:Data`, `source_id:Text=null` | Record (`schema`, `steps`, `variants`, `refusal`) | Invalid recipe or missing source. |
-| `predict` | `model:Model`, `data:Data`, `sample_ids:List=null` | Prediction (`y_pred`, `sample_ids`, `y_proba`, `class_names`) | Unsupported recipe, missing fitted state or incompatible data. |
+| `predict` | `model:Model`, `data:Data`, `sample_ids:List=null` | Prediction (`y_pred`, `raw_values`, `sample_ids`, `y_proba`, `class_names`) | Unsupported recipe, missing fitted state or incompatible data. |
 | `predict_calibrated` | `calibration:Calibration`, `prediction:Prediction`, `sample_ids:List=null`, `unit_ids:List=null`, `groups:List=null` | Record (`y_pred`, `sample_ids`, `intervals`) | Missing identities, overlapping samples or incompatible prediction shapes. |
 | `prepare_python_runtime` | `lock:Record`, `destination:Path`, `python:Path`, `uv:Path`, `wheelhouse:Path`, `restore_inventory_sha256:Text=null` | Record | Missing runtime or packages, invalid lock or inconsistent inventory. |
 | `prepare_r_runtime` | `lock:Record`, `destination:Path`, `bundle:Path`, `restore_inventory_sha256:Text=null` | Record | Missing runtime or packages, invalid lock or inconsistent inventory. |
