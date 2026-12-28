@@ -8,9 +8,9 @@ New here? [A first model](https://github.com/GBeurier/nirs4all-core/blob/main/do
 trains a PLS model with cross-validation, saves it as `.n4a` and predicts.
 The other languages can open the same file.
 
-`pipeline_workflow::run_pipeline` trains a recipe. With `tuning` each trial
-takes the mean of its fold scores. Use `conformal_pipeline` to calibrate
-the model and `robustness_pipeline` to measure the effect of changes to the
+`pipeline_workflow::run` trains a recipe. With `tuning` each trial
+takes the mean of its fold scores. Use `calibrate` to calibrate
+the model and `robustness` to measure the effect of changes to the
 spectra. The reference and each scenario include `sample_ids`,
 `point_predictions` and `intervals`.
 

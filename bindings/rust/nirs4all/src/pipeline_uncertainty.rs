@@ -390,11 +390,15 @@ impl Points {
             Some(_) => one_row_per_sample(dataset, &config["pipeline"]["dsl"], source, scans)?,
             None => None,
         };
-        let record = match reshaped {
+        let mut record = match reshaped {
             Some(reshaped) => reshaped.record,
             None if part.is_none() => selected,
             None => io::normalize_dataset(dataset)?,
         };
+        if let Some(points) = answer.get(crate::pipeline_workflow::dsl_cut_target::CUT_POINTS) {
+            let points: Vec<Vec<f64>> = Deserialize::deserialize(points).map_err(text)?;
+            nirs4all_io_core::training_record::cut_targets(&mut record, &points)?;
+        }
         let [output] = answer["outputs"].as_array().map_or(&[][..], Vec::as_slice) else {
             return Err("this reads a model with one output".into());
         };

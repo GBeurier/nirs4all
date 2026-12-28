@@ -270,7 +270,7 @@ once or never:
 - a fold that trains on one of its validation rows is refused.
 
 `native.repeated_cv.*` runs the same folds on the five hosts, against the same anchors,
-with the member `folds` of the `run_pipeline` request. `native.structural.repeated_visits`
+with the member `folds` of the `run` request. `native.structural.repeated_visits`
 adds a scaler and a choice between two penalties. The verifier expects the warning
 (`warnings`) and reads the training rows from the list (`fit_scope: {folds: listed}`).
 

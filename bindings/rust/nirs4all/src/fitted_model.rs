@@ -243,7 +243,7 @@ fn is_package(manifest: &N4aManifest) -> bool {
 /// A page reads the package of [`is_package`] in JavaScript.
 #[cfg(target_arch = "wasm32")]
 fn predict_package(_: &OwnedN4a, _: &Value, _: &Path, _: &str) -> ActionResult<Value> {
-    let text = "a page predicts with a native Methods package through `replayMethodsArchiveV2`";
+    let text = "a page predicts with a native Methods package through `replay_methods_archive_v2`";
     Err(NativeActionError::Record(text.into()))
 }
 

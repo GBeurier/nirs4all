@@ -417,7 +417,6 @@ fn metrics(seen: &Observed, targets: &[String], classes: &[Value]) -> Result<Vec
         if classes.is_empty() {
             return Ok::<_, String>(value.clone());
         }
-        // A new class in the evaluation rows is a miss. Keep it after the fitted classes.
         let name = label(value)?;
         if !names.contains(&name) {
             names.push(name.clone());
@@ -430,6 +429,14 @@ fn metrics(seen: &Observed, targets: &[String], classes: &[Value]) -> Result<Vec
         .filter(|(row, _)| !row[0].is_null());
     let pairs = pairs.map(|(row, point)| Ok((class(&row[0])?, class(&point)?)));
     let (observed, predicted): (Vec<_>, Vec<_>) = pairs.collect::<Result<_, String>>()?;
+    // Only a complete class list defines the order of the columns.
+    if names.len() > classes.len() {
+        if classes[0].is_number() {
+            names.sort_by_key(|name| name.parse::<i128>().ok());
+        } else {
+            names.sort();
+        }
+    }
     let labels = (!names.is_empty()).then_some(names);
     let request = json!({"task":"classification","truth":observed,"predicted":predicted,"class_labels":labels});
     scores(targets.first().map_or("", String::as_str), request).map(|s| vec![s])

@@ -119,39 +119,39 @@ EXPECTED_STATUS = {
 # Exact entrypoint symbols per surface (None = unsupported); a tuple lists several symbols.
 EXPECTED_SYMBOLS = {
     ("native-workflow", "compile"): (None, None, "validate_pipeline", None),
-    ("native-workflow", "fit"): ("run_pipeline", "run", "run_pipeline", "run"),
+    ("native-workflow", "fit"): ("run_pipeline", "run", "run", "run"),
     ("native-workflow", "predict"): (
         "NativePipeline.predict",
         "predict",
-        "predict_pipeline",
+        "predict",
         "predict",
     ),
-    ("native-workflow", "import"): ("NativePipeline.load", "loadModel", None, "loadModel"),
+    ("native-workflow", "import"): ("NativePipeline.load", "load_model", None, "load_model"),
     ("native-workflow", "export"): ("NativePipeline.export", "export", None, "export"),
-    ("native-conformal", "fit"): ("calibrate_pipeline", "calibrate", "conformal_pipeline", "calibrate"),
-    ("native-conformal", "predict"): ("predict_intervals", "predictCalibrated", "conformal_pipeline", "predictCalibrated"),
-    ("native-conformal", "import"): ("apply_calibration", "applyCalibration", None, "applyCalibration"),
+    ("native-conformal", "fit"): ("calibrate_pipeline", "calibrate", "calibrate", "calibrate"),
+    ("native-conformal", "predict"): ("predict_intervals", "predict_calibrated", "calibrate", "predict_calibrated"),
+    ("native-conformal", "import"): ("apply_calibration", "apply_calibration", None, "apply_calibration"),
     ("native-conformal", "export"): ("calibrate_pipeline", "calibrate", None, "calibrate"),
-    (NATIVE_PACKAGE, "predict"): ("predict_methods_archive_v2_matrix", "replayMethodsArchiveV2", "predict_methods_archive_v2_matrix", None),
-    (NATIVE_PACKAGE, "import"): (("open_native_package", "read_archive_v2_payloads"), "readPortableArchiveV2", "read_native_package", None),
+    (NATIVE_PACKAGE, "predict"): ("predict_methods_archive_v2_matrix", "replay_methods_archive_v2", "predict_methods_archive_v2_matrix", None),
+    (NATIVE_PACKAGE, "import"): (("open_native_package", "read_archive_v2_payloads"), "read_portable_archive_v2", "read_native_package", None),
     (NATIVE_PACKAGE, "export"): (
         ("write_native_predictor_package", "write_native_refit_package"),
         "export",
         "write_native_package_file",
         None,
     ),
-    (CANONICAL, "predict"): ("predict_n4a_native", "predictN4aNative", "predict_n4a_native", "command"),
-    (CANONICAL, "produce"): ("produce_n4a_native", "produceN4aNative", "produce_n4a_native", "command"),
-    (CANONICAL, "inspect"): ("inspect_n4a_bytes", "inspectN4aBytes", "inspect_n4a_view_json", "inspectN4a"),
+    (CANONICAL, "predict"): ("predict_n4a_native", "predict_n4a_native", "predict_n4a_native", "command"),
+    (CANONICAL, "produce"): ("produce_n4a_native", "produce_n4a_native", "produce_n4a_native", "command"),
+    (CANONICAL, "inspect"): ("inspect_n4a_bytes", "inspect_n4a_bytes", "inspect_n4a_view_json", "inspect_n4a"),
     (CANONICAL, "calibrate"): (None, None, "calibrate_n4a_native", None),
-    (CANONICAL, "retrain"): ("retrain_n4a_native", "retrainN4aNative", "retrain_n4a_native", "command"),
-    (STORAGE, "inspect"): ("open_n4a_container", "openN4aContainer", "n4a_container_view", "inspectN4a"),
-    (STORAGE, "read"): ("N4aContainer.member", "openN4aContainer", "open_owned_n4a_bytes", "command"),
-    (STORAGE, "write"): ("write_n4a_container", "writeN4aContainer", "write_n4a_bytes", "command"),
-    (STORAGE, "update"): ("write_n4a_container", "writeN4aContainer", "write_n4a_update", "command"),
-    (ONNX_LINEAR, "write"): ("write_onnx_linear", "writeOnnxLinear", "write", None),
-    (ONNX_LINEAR, "inspect"): ("inspect_onnx_linear", "inspectOnnxLinear", "inspect", None),
-    (ONNX_LINEAR, "predict"): ("predict_onnx_linear", "predictOnnxLinear", None, None),
+    (CANONICAL, "retrain"): ("retrain_n4a_native", "retrain_n4a_native", "retrain_n4a_native", "command"),
+    (STORAGE, "inspect"): ("open_n4a_container", "open_n4a_container", "n4a_container_view", "inspect_n4a"),
+    (STORAGE, "read"): ("N4aContainer.member", "open_n4a_container", "open_owned_n4a_bytes", "command"),
+    (STORAGE, "write"): ("write_n4a_container", "write_n4a_container", "write_n4a_bytes", "command"),
+    (STORAGE, "update"): ("write_n4a_container", "write_n4a_container", "write_n4a_update", "command"),
+    (ONNX_LINEAR, "write"): ("write_onnx_linear", "write_onnx_linear", "write", None),
+    (ONNX_LINEAR, "inspect"): ("inspect_onnx_linear", "inspect_onnx_linear", "inspect", None),
+    (ONNX_LINEAR, "predict"): ("predict_onnx_linear", "predict_onnx_linear", None, None),
 }
 # Per-surface runtime requirements, exact. JS/WASM runs in the browser: no native library path, no CLI.
 _LIBRARY_CLI = (
@@ -187,7 +187,7 @@ EXPECTED_REQUIREMENTS[CANONICAL] = {
         "Methods native library path and SHA-256 passed in NativeRuntime for produce, predict, calibrate and retrain; inspect_n4a_view_json needs no runtime; no CLI",
     ],
     "matlab_octave": [
-        "Methods native library (methodsLibrary argument or N4M_LIBRARY_PATH) and its SHA-256 (methodsLibrarySha256 or N4M_EXPECTED_LIBRARY_SHA256) for produce, predict and retrain",
+        "Methods native library (methods_library argument or N4M_LIBRARY_PATH) and its SHA-256 (methods_library_sha256 or N4M_EXPECTED_LIBRARY_SHA256) for produce, predict and retrain",
         "nirs4all-core-archive CLI with the n4a-* commands (cli argument or NIRS4ALL_CORE_CLI)",
     ],
 }
@@ -388,7 +388,7 @@ def _defines(source: Path, symbol: str) -> bool:
         return False
     if suffix == ".js":
         if not member:
-            owner = "exportModel" if owner == "export" else owner  # `export` is a word of the language: index.js gives the name
+            owner = "export_model" if owner == "export" else owner  # `export` is a word of the language: index.js gives the name
             return bool(re.search(rf"^export (async )?function {owner}\b|^export class {owner}\b", text, re.MULTILINE))
         cls = re.search(rf"^export class {owner}\b", text, re.MULTILINE)
         return bool(cls) and bool(re.search(rf"^  (async |static )?{member}\(", text[cls.end():], re.MULTILINE))
@@ -870,11 +870,11 @@ class HostDataAndApiTests(unittest.TestCase):
                     checked.add(owner)
         self.assertEqual(
             checked,
-            {"run", "predict", "loadModel", "export", "calibrate", "predictCalibrated", "applyCalibration",
-             "produceN4aNative", "inspectN4aBytes", "predictN4aNative", "retrainN4aNative",
-             "openN4aContainer", "writeN4aContainer",
-             "readPortableArchiveV2", "replayMethodsArchiveV2",
-             "writeOnnxLinear", "inspectOnnxLinear", "predictOnnxLinear"},
+            {"run", "predict", "load_model", "export", "calibrate", "predict_calibrated", "apply_calibration",
+             "produce_n4a_native", "inspect_n4a_bytes", "predict_n4a_native", "retrain_n4a_native",
+             "open_n4a_container", "write_n4a_container",
+             "read_portable_archive_v2", "replay_methods_archive_v2",
+             "write_onnx_linear", "inspect_onnx_linear", "predict_onnx_linear"},
         )
 
     def test_python_returns_independent_deep_copies(self) -> None:
@@ -894,7 +894,7 @@ class HostDataAndApiTests(unittest.TestCase):
         wasm_exports = set(re.findall(r"^export (?:async )?(?:const|function|class) (\w+)", _read(ROOT / "bindings/wasm/src/index.js"), re.MULTILINE))
         for name in ("runtimeContracts", "artifactContracts", "controllerCapabilities", "requiredKeywordRegistryEntries", "portableOperatorClasses"):
             self.assertNotIn(name, wasm_exports)
-        self.assertIn("capabilityManifest", _read(ROOT / "bindings/wasm/src/index.js"))
+        self.assertIn("capability_manifest", _read(ROOT / "bindings/wasm/src/index.js"))
         rust_public = set(re.findall(r"^pub (?:const|fn|struct) (\w+)", _read(ROOT / "bindings/rust/nirs4all/src/lib.rs"), re.MULTILINE))
         for name in ("RUNTIME_CONTRACTS", "RuntimeContract", "runtime_contracts", "ARTIFACT_CONTRACTS", "ArtifactContract",
                      "artifact_contracts", "CONTROLLER_CAPABILITIES", "ControllerCapability", "PORTABLE_OPERATOR_CLASSES",

@@ -30,7 +30,7 @@ const CENTER: &str = "toy:lib.Center";
 /// `lib.Broken` refuses. `lib.Few` is a line that was asked for two components. `lib.Own` doubles the rows of its fit and leaves the others. `lib.Read` makes the sum of an image, or the number and one mark for
 /// "clay" of each row of a table. `lib.Fusion` is a line that takes its sources apart.
 /// `lib.Labelled` takes its slope from the name and group and its offset from metadata.
-struct Toy {
+pub(crate) struct Toy {
     language: &'static str,
     /// Version of `toy-lib`; 3 does not read an older state.
     version: &'static str,
@@ -46,7 +46,7 @@ struct Toy {
     workers: Mutex<Vec<Arc<Toy>>>,
 }
 
-fn toy(language: &'static str) -> Arc<Toy> {
+pub(crate) fn toy(language: &'static str) -> Arc<Toy> {
     Arc::new(Toy {
         language,
         version: "1.4.0",
@@ -62,7 +62,7 @@ fn toy(language: &'static str) -> Arc<Toy> {
 
 fn operator(name: &str) -> Option<Value> {
     let (role, capabilities, inputs) = match name {
-        "lib.Center" => (
+        "lib.Center" | "lib.Log" => (
             "transformer",
             json!(["inverse_transform", "column_aligned"]),
             json!({}),
@@ -114,7 +114,7 @@ fn operator(name: &str) -> Option<Value> {
     });
     match name {
         "lib.Site" => answer["params"][0]["name"] = json!("drop"),
-        "lib.Center" => answer["columns"] = json!({"form": "exact"}),
+        "lib.Center" | "lib.Log" => answer["columns"] = json!({"form": "exact"}),
         "lib.Best" => answer["columns"] = json!({"form": "exact", "columns": 3}),
         "lib.Fusion" => {
             let reads = json!({"name": "reads", "type": "any", "default": []});
@@ -157,7 +157,7 @@ impl Toy {
         let mut answer = HostAnswer::default();
         let model = match acting(call) {
             "lib.Shift" => vec![(call.task.seed.unwrap() % 7) as f64 + mean(column(x, 0))],
-            "lib.Root" | "lib.Read" | "lib.Site" | "lib.Labelled" => vec![],
+            "lib.Root" | "lib.Log" | "lib.Read" | "lib.Site" | "lib.Labelled" => vec![],
             "lib.Own" => {
                 let values = x.values.iter().map(|v| 2. * v).collect();
                 answer.values = Some(NumericMatrix { values, ..*x });
@@ -232,6 +232,14 @@ impl Toy {
         let (cols, values) = match (acting(call), call.action) {
             ("lib.Shift", _) => (x.cols, x.values.iter().map(|v| v + model[0]).collect()),
             ("lib.Own", _) => (x.cols, x.values.clone()),
+            ("lib.Log", action) => {
+                let transform = if action == HostAction::InverseTransform {
+                    f64::exp
+                } else {
+                    f64::ln
+                };
+                (x.cols, x.values.iter().copied().map(transform).collect())
+            }
             ("lib.Root", _) => (x.cols, x.values.iter().map(|v| v.sqrt()).collect()),
             ("lib.Read", _) => {
                 let [source] = call.rows.sources.as_slice() else {

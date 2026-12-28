@@ -1319,7 +1319,7 @@ fn is_distribution(classes: &[i64], values: &NumericMatrix) -> bool {
 pub(crate) fn class_labels(data: &NumericView, method_id: &str) -> Result<Vec<i64>> {
     let invalid = || {
         DagMlError::RuntimeValidation(format!(
-            "`{method_id}` learns whole class numbers of one target: with several targets, name the one to learn in `fit_inputs`, as {{\"y\": {{\"target\": \"<name>\"}}}}, or use a classifier of several targets"
+            "`{method_id}` learns whole class numbers of one target: with several targets, name the one to learn in `fit_inputs`, or use a classifier of several targets"
         ))
     };
     let y = data

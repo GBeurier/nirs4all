@@ -157,7 +157,7 @@ class UpstreamRegistryParityTests(unittest.TestCase):
 class LocalImplementationRegistryFacadeParityTests(unittest.TestCase):
     def test_wasm_and_rust_expose_the_upstream_dag_ml_registry(self) -> None:
         markers = {
-            "wasm-module": (WASM_TYPES, r"loadDagMlWasm\("),
+            "wasm-module": (WASM_TYPES, r"load_dag_ml_wasm\("),
             "rust-reexport": (RUST_LIB, r"pub use dag_ml_crate::\*;"),
             "rust-facade": (
                 RUST_LIB,
