@@ -795,7 +795,10 @@ fn a_second_save_replaces_the_experiment_and_no_other_folder() {
     let folder = tempfile::tempdir().unwrap();
     let place = folder.path().join("experiment");
     let save = |record: &Value, place: &std::path::Path| crate::results::save_run(record, place);
-    save(&run("first"), &place).unwrap();
+    let first = run("first");
+    crate::n4a::WRITES.set(0);
+    save(&first, &place).unwrap();
+    assert_eq!(crate::n4a::WRITES.get(), 1);
     let record = run("second");
     let saved = save(&record, &place).unwrap();
     assert!(saved.model_archive.unwrap().is_file());

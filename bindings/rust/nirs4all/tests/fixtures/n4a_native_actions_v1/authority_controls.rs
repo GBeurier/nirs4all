@@ -57,17 +57,13 @@ fn seal(outcome: &TrainingOutcome) -> OwnedN4a {
         )
         .unwrap();
     let facets = build_training_artifact_facets(outcome, &package).unwrap();
-    let empty = ArtifactFacetExport {
-        graph: ArtifactFacetGraph::default(),
-        members: BTreeMap::new(),
-        context: FacetValidationContext::default(),
-    };
     compose(
         None,
-        &empty,
         facets,
         "authority",
         N4aMemoryBudget::default(),
+        None,
+        vec![],
     )
     .unwrap()
 }

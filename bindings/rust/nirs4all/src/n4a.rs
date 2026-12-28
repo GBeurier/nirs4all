@@ -633,12 +633,48 @@ pub fn write_n4a_bytes(
     Ok((metadata.receipt, bytes))
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The same writer, returning the handle directly: nothing reparses its output.
 pub fn write_n4a_owned(
     request: N4aWriteRequest<'_>,
     budget: N4aMemoryBudget,
 ) -> Result<OwnedN4a, N4aError> {
     let (manifest, parts) = request_parts(request);
+    write_owned_parts(manifest, parts, budget)
+}
+
+/// Owner members already have the SHA-256 used by the references in the graph.
+pub(crate) fn write_owner_members(
+    manifest: N4aManifest,
+    members: &BTreeMap<String, dag_ml_core::StateBytes>,
+    budget: N4aMemoryBudget,
+) -> Result<OwnedN4a, N4aError> {
+    let parts = members
+        .iter()
+        .map(|(path, bytes)| WritePart {
+            path,
+            bytes,
+            digest: Some(N4aMemberDigest {
+                byte_length: bytes.len() as u64,
+                sha256: bytes.sha256().to_owned(),
+                crc32: crc32fast::hash(bytes),
+            }),
+        })
+        .collect();
+    write_owned_parts(manifest, parts, budget)
+}
+
+fn write_owned_parts(
+    manifest: N4aManifest,
+    parts: Vec<WritePart<'_>>,
+    budget: N4aMemoryBudget,
+) -> Result<OwnedN4a, N4aError> {
+    #[cfg(test)]
+    WRITES.set(WRITES.get() + 1);
     let (metadata, bytes) = write_parts(manifest, parts, budget)?;
     Ok(N4aContainer {
         bytes: bytes.into_boxed_slice(),

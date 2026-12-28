@@ -8,6 +8,7 @@ use dag_ml_core::{HostHpoTerminalTrial, TrialNames};
 use serde_json::{json, Value};
 
 use crate::native_workspace::{self, CATALOG, SCHEMA};
+use crate::pipeline_workflow::dsl_pipeline::ScoredRun;
 use crate::runs::RunError;
 
 fn call(root: &Path, operation: Value) -> Result<Value, String> {
@@ -37,13 +38,6 @@ pub(crate) fn ensure(root: &Path) -> Result<(), String> {
     created
 }
 
-fn save(root: &Path, record: &Value) -> Result<(), String> {
-    let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
-    let saved = crate::results::save_run(record, folder.path().join("run"))?;
-    let operation = json!({"name": "import_experiment", "artifact": saved.path});
-    call(root, operation).map(drop)
-}
-
 thread_local! {
     /// The finished trials of the search of the present run.
     static TRIALS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
@@ -70,14 +64,35 @@ pub(crate) fn keep_trials(finished: &[HostHpoTerminalTrial], names: &TrialNames)
     });
 }
 
-/// The run whose copy is not written, with a warning: the training can have taken hours.
-fn unsaved(mut record: Value, reason: &str) -> Value {
-    if let Some(warnings) = record["results"]["manifest"]["run"]["warnings"].as_array_mut() {
-        warnings.push(json!(format!(
-            "{reason}. This result exists only in the program that made it: export it to keep it"
-        )));
+/// Keep the same files at both destinations before converting the result rows to JSON.
+fn save(run_id: &str, run: &mut ScoredRun) {
+    let root = crate::run_options::workspace();
+    let folder = crate::run_options::results_path().map(|p| p.join(run_id.replace(':', "-")));
+    if root.is_none() && folder.is_none() {
+        return;
     }
-    record
+    let (record, native, proofs) = run;
+    let files = native.encoded_results().map_err(|e| e.to_string());
+    let saved = files.and_then(|files| {
+        crate::results::write_run(
+            record,
+            native,
+            files,
+            proofs.take(),
+            folder.as_deref(),
+            root.as_deref(),
+        )
+    });
+    if let Err(error) = saved {
+        let reason = if folder.is_some() && !error.starts_with("the workspace ") {
+            "the results are not written"
+        } else {
+            "the run is not saved"
+        };
+        if let Some(warnings) = native.manifest["run"]["warnings"].as_array_mut() {
+            warnings.push(json!(format!("{reason}: {error}. This result exists only in the program that made it: export it to keep it")));
+        }
+    }
 }
 
 /// Call `run`, one recipe on the dataset `dataset_name`. A run that the caller stopped, or that this
@@ -86,17 +101,11 @@ pub(crate) fn kept(
     run_id: &str,
     name: &Value,
     dataset_name: &Value,
-    run: impl FnOnce() -> Result<Value, RunError>,
-) -> Result<Value, RunError> {
+    run: impl FnOnce() -> Result<ScoredRun, RunError>,
+) -> Result<ScoredRun, RunError> {
     let run = || {
-        let record = run()?;
-        if let Some(folder) = crate::run_options::results_path() {
-            let folder = folder.join(run_id.replace(':', "-"));
-            if let Err(error) = crate::results::save_run(&record, folder) {
-                let reason = format!("the results are not written: {error}");
-                return Ok(unsaved(record, &reason));
-            }
-        }
+        let mut record = run()?;
+        save(run_id, &mut record);
         Ok(record)
     };
     let Some(root) = crate::run_options::workspace() else {
@@ -108,12 +117,7 @@ pub(crate) fn kept(
     let ran = run();
     let trials = TRIALS.take();
     let mut error = match ran {
-        Ok(record) => {
-            return Ok(match save(&root, &record) {
-                Ok(()) => record,
-                Err(error) => unsaved(record, &format!("the run is not saved: {error}")),
-            });
-        }
+        Ok(record) => return Ok(record),
         Err(error) => error,
     };
     if !error.unsupported && !crate::run_watch::is_stopped() {

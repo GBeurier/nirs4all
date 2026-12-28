@@ -39,7 +39,7 @@ use crate::pipeline_workflow::{
 use crate::DatasetPackageMethodsProvider;
 
 #[path = "recipe_archive.rs"]
-mod recipe_archive;
+pub(crate) mod recipe_archive;
 pub use recipe_archive::{recipe_archive, recipe_record};
 #[path = "fitted_model.rs"]
 mod fitted_model;
@@ -374,13 +374,15 @@ pub fn produce_unscored_n4a_native(
         request.run_id,
     )
     .map_err(|e| NativeActionError::Producer(NativePipelineProducerError::Training(e)))?;
-    seal_model_facets(
-        request.record,
-        &value,
+    compose(
+        None,
         build_initial_refit_artifact_facets(&package)?,
         request.container_id,
-        request.embed_training_record,
         request.memory_budget,
+        request
+            .embed_training_record
+            .then_some((request.record, &value)),
+        vec![],
     )
 }
 
@@ -434,11 +436,12 @@ pub fn calibrate_n4a_native(
         },
     )?;
     let container = compose(
-        Some(container),
-        &before,
+        Some((container, &before)),
         fresh,
         container_id,
         request.memory_budget,
+        None,
+        vec![],
     )?;
     Ok(NativeCalibration {
         container,
@@ -701,13 +704,15 @@ fn retrain_rows(
     )
     .map_err(|e| NativeActionError::Producer(NativePipelineProducerError::Training(e)))?;
     Ok(NativeRetrained {
-        container: seal_model_facets(
-            request.record,
-            &value,
+        container: compose(
+            None,
             build_initial_refit_artifact_facets(&package)?,
             request.container_id,
-            request.embed_training_record,
             request.memory_budget,
+            request
+                .embed_training_record
+                .then_some((request.record, &value)),
+            vec![],
         )?,
         source_id: stored.source_id.clone(),
         outcome: None,

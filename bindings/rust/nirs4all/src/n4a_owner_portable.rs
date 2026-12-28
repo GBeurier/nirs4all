@@ -1462,18 +1462,18 @@ pub(crate) fn validate_carry(
 }
 
 pub(crate) fn compose(
-    source: Option<&OwnedN4a>,
-    before: &ArtifactFacetExport,
+    source: Option<(&OwnedN4a, &ArtifactFacetExport)>,
     mut fresh: ArtifactFacetExport,
     container_id: &str,
     budget: N4aMemoryBudget,
+    training: Option<(&[u8], &Value)>,
+    attachments: Vec<(N4aArtifact, &'static str, StateBytes)>,
 ) -> ActionResult<OwnedN4a> {
-    fresh.validate()?;
     let mut artifacts: Vec<N4aArtifact> =
         serde_json::from_value(json!(fresh.graph.artifacts)).map_err(FacetRefusal::from)?;
     let links: Vec<N4aLink> =
         serde_json::from_value(json!(fresh.graph.links)).map_err(FacetRefusal::from)?;
-    let (required_features, entrypoints) = if let Some(source) = source {
+    let (required_features, entrypoints) = if let Some((source, before)) = source {
         validate_carry(source, before)?;
         // Exact fitted-state hashes/paths, not a promise inferred from roots.
         for artifact in &before.graph.artifacts {
@@ -1541,7 +1541,7 @@ pub(crate) fn compose(
         });
         (vec![], entrypoints)
     };
-    let manifest = N4aManifest {
+    let mut manifest = N4aManifest {
         schema: N4A_SCHEMA.into(),
         schema_version: 1,
         minimum_reader_version: 1,
@@ -1554,48 +1554,46 @@ pub(crate) fn compose(
             .map(|(path, bytes)| N4aMember {
                 path: path.clone(),
                 byte_length: bytes.len() as u64,
-                sha256: sha256(bytes),
+                sha256: String::new(),
             })
             .collect(),
         artifacts,
         links,
         entrypoints,
     };
-    let owned = write_n4a_owned(
-        N4aWriteRequest {
-            manifest,
-            members: fresh
-                .members
-                .iter()
-                .map(|(path, bytes)| N4aMemberInput { path, bytes })
-                .collect(),
-        },
-        budget,
-    )?;
-    // The snapshot has its own outcome and package, read from the container.
-    drop(fresh);
-    let (mut snapshot, opaque) = complete_owner_snapshot(&owned, budget)?;
-    resolve_local_owner_references(&mut snapshot)?;
-    snapshot.validate()?;
-    if !opaque.is_empty() {
-        return Err(unsupported("fresh foreign links"));
+    if let Some((record, value)) = training {
+        embed_training(&mut manifest, record, value)?;
+        fresh
+            .members
+            .insert("io/training.json".into(), record.to_vec().into());
     }
-    // Every fresh entrypoint must resolve against the complete fresh graph.
-    for entry in &owned.manifest().entrypoints {
+    for (artifact, path, bytes) in attachments {
+        manifest.artifacts.push(artifact);
+        manifest.members.push(N4aMember {
+            path: path.into(),
+            byte_length: bytes.len() as u64,
+            sha256: String::new(),
+        });
+        fresh.members.insert(path.into(), bytes);
+    }
+    // Only the descriptors are needed to resolve entrypoints, including carried IO anchors.
+    fresh.graph.artifacts =
+        serde_json::from_value(json!(manifest.artifacts)).map_err(FacetRefusal::from)?;
+    for entry in &manifest.entrypoints {
         resolve_facet_entrypoint(
             &entry.owner,
             &entry.operation,
             &entry.root_artifact,
             &entry.input_artifacts,
             entry.requirements.as_ref().map(|r| r.artifact_id.as_str()),
-            &snapshot.graph,
+            &fresh.graph,
             &FacetDatasetContract {
                 owner: io::OWNER_ID,
                 content_types: io::PUBLIC_RECORD_CONTENT_TYPES,
             },
         )?;
     }
-    Ok(owned)
+    Ok(write_owner_members(manifest, &fresh.members, budget)?)
 }
 
 fn external_entrypoints() -> Vec<N4aEntrypoint> {
@@ -1842,36 +1840,20 @@ pub(crate) fn check_training_retention(
 /// the training anchor and stored prediction input.
 pub(crate) fn seal_training_facets(seal: TrainingSeal<'_>) -> ActionResult<NativeProduction> {
     Ok(NativeProduction {
-        container: seal_model_facets(
-            seal.record,
-            seal.value,
+        container: compose(
+            None,
             seal.facets,
             seal.container_id,
-            seal.embed_training_record,
             seal.memory_budget,
+            seal.embed_training_record
+                .then_some((seal.record, seal.value)),
+            vec![],
         )?,
         training: seal.training,
     })
 }
 
-pub(crate) fn seal_model_facets(
-    record: &[u8],
-    value: &Value,
-    facets: ArtifactFacetExport,
-    container_id: &str,
-    embed_training_record: bool,
-    memory_budget: N4aMemoryBudget,
-) -> ActionResult<OwnedN4a> {
-    let empty = ArtifactFacetExport {
-        graph: ArtifactFacetGraph::default(),
-        members: BTreeMap::new(),
-        context: FacetValidationContext::default(),
-    };
-    let owned = compose(None, &empty, facets, container_id, memory_budget)?;
-    if !embed_training_record {
-        return Ok(owned);
-    }
-    let mut manifest = owned.manifest().clone();
+fn embed_training(manifest: &mut N4aManifest, record: &[u8], value: &Value) -> ActionResult<()> {
     let path = "io/training.json";
     let schema = value["schema"]
         .as_str()
@@ -1910,14 +1892,16 @@ pub(crate) fn seal_model_facets(
         requirements: None,
     };
     validate_dataset_descriptor(&artifact, record, value)?;
-    if manifest.artifacts.iter().any(|a| a.id == artifact.id) || owned.member(path).is_some() {
+    if manifest.artifacts.iter().any(|a| a.id == artifact.id)
+        || manifest.members.iter().any(|m| m.path == path)
+    {
         return Err(mismatch("producer IO anchor collision"));
     }
     manifest.artifacts.push(artifact);
     manifest.members.push(N4aMember {
         path: path.into(),
         byte_length: record.len() as u64,
-        sha256: sha256(record),
+        sha256: String::new(),
     });
     manifest.entrypoints[0].requirements = Some(RequirementRef {
         artifact_id: "training-data".into(),
@@ -1931,23 +1915,7 @@ pub(crate) fn seal_model_facets(
         required_features: vec!["native-workflow@1".into()],
         requirements: None,
     });
-    let mut members: Vec<_> = owned
-        .manifest()
-        .members
-        .iter()
-        .map(|m| N4aMemberInput {
-            path: &m.path,
-            bytes: owned.member(&m.path).expect("validated owned member").bytes,
-        })
-        .collect();
-    members.push(N4aMemberInput {
-        path,
-        bytes: record,
-    });
-    Ok(write_n4a_owned(
-        N4aWriteRequest { manifest, members },
-        memory_budget,
-    )?)
+    Ok(())
 }
 
 /// IO audit order restricted to the training relations: declared-fold index domain.

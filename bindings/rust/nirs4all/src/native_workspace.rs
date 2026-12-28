@@ -1,6 +1,6 @@
 //! Append-only local project history. The catalog contains references, never
 //! executable paths. Only an explicit native prediction may load Methods.
-mod experiment;
+pub(crate) mod experiment;
 mod failed_runs;
 mod installation;
 pub use installation::bind_training;
