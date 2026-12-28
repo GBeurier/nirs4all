@@ -32,39 +32,28 @@
   if (is.list(value)) rapply(value, exact, classes = "integer64", how = "replace") else value
 }
 
+.nirs4all_id_cells <- function(ids, label = "sample_ids") {
+  if (inherits(ids, "integer64")) {
+    if (requireNamespace("bit64", quietly = TRUE)) return(bit64::as.character.integer64(ids))
+    ids <- .nirs4all_integer64_value(ids)
+  }
+  if (is.list(ids)) return(unname(lapply(ids, .nirs4all_id_cells, label)))
+  if (is.factor(ids)) return(as.character(ids))
+  if (is.double(ids)) {
+    if (any(abs(ids) >= 2^53, na.rm = TRUE))
+      stop(label, " at or above 2^53 need bit64 integers or text", call. = FALSE)
+    if (all(ids == trunc(ids), na.rm = TRUE)) return(ifelse(is.na(ids), NA_character_, sprintf("%.0f", ids)))
+  }
+  unname(ids)
+}
+
+# Calibration and prediction take a vector of strings.
 .nirs4all_id_strings <- function(ids, n, label = "sample_ids", unique = TRUE) {
   refuse <- function(why) stop(paste(label, why), call. = FALSE)
-  integer64 <- function(x) {
-    number <- .nirs4all_integer64_value(x)
-    if (anyNA(number)) refuse("must not be missing or empty")
-    if (all(abs(number) < 2^53)) return(sprintf("%.0f", number))
-    if (!requireNamespace("bit64", quietly = TRUE))
-      refuse("of 2^53 or more in class integer64 need the 'bit64' package, or strings")
-    bit64::as.character.integer64(x)
-  }
-  if (is.list(ids)) {
-    ids <- rapply(ids, integer64, classes = "integer64", how = "replace")
-    scalar <- vapply(ids, function(id) is.atomic(id) && length(id) == 1L, logical(1))
-    text <- vapply(ids, is.character, logical(1))
-    if (!all(scalar) || (any(text) && !all(text)))
-      refuse("must hold one string or one integer per row")
-    ids <- unlist(ids, use.names = FALSE)
-  }
-  if (inherits(ids, "integer64")) {
-    ids <- integer64(ids)
-  } else if (is.factor(ids) || is.integer(ids)) {
-    ids <- as.character(ids)
-  } else if (is.double(ids) && is.null(attr(ids, "class"))) {
-    if (anyNA(ids) || any(!is.finite(ids)) || any(ids != floor(ids)))
-      refuse("must be strings or integers without missing values")
-    # 2^53 itself may already be a rounded 2^53 + 1.
-    if (any(abs(ids) >= 2^53))
-      refuse("contain an integer of 2^53 or more, which R doubles round; use strings")
-    ids <- sprintf("%.0f", ids)
-  }
+  ids <- .nirs4all_id_cells(ids, label)
+  if (is.list(ids)) ids <- vapply(ids, function(id) .nirs4all_id_strings(id, 1L, label), "")
+  if (is.integer(ids)) ids <- as.character(ids)
   if (!is.character(ids)) refuse("must be strings or integers")
-  ids <- as.vector(ids)
-  names(ids) <- NULL
   if (length(ids) != n)
     refuse(sprintf("must have one entry per row (%d for %d rows)", length(ids), n))
   if (anyNA(ids) || any(!nzchar(trimws(ids)))) refuse("must not be missing or empty")
