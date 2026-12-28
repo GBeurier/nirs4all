@@ -822,6 +822,20 @@ impl Scenario<'_> {
 
     fn observe(&self) -> Result<Observed> {
         match self.plan["route"].as_str().unwrap_or_default() {
+            "importance" => {
+                let recipe = &self.plan["recipe"];
+                let mut request = arrays(recipe)?;
+                request["pipeline"] = recipe["pipeline"].clone();
+                let model = run(&request, "", self.library, RUN)?;
+                let mut query = json!({"model":model, "dataset":request["dataset"]});
+                let mut fit = json!({});
+                for method in recipe["methods"].as_array().unwrap() {
+                    query["options"] = json!({"method":method});
+                    let why = nirs4all::pipeline_workflow::explain(&query, self.library, RUN)?;
+                    fit[method.as_str().unwrap()] = why["values"].clone();
+                }
+                Ok([fit, Value::Null, Value::Null])
+            }
             "workspace-rows" => self.workspace_rows(),
             "workspace-record" => {
                 let mut flags = json!({"workspace": self.file("workspace")});

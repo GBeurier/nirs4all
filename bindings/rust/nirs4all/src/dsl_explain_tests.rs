@@ -296,6 +296,9 @@ fn a_classifier_explains_its_probabilities() {
     let record = hosted(&toy, json!(["lib.Nearest"]), &data, json!({})).unwrap();
     let options = json!({"method": "exact", "output": "wheat"});
     let answer = with_toys(&[&toy], || explain(&record, &data, options)).unwrap();
+    let refused =
+        with_toys(&[&toy], || explain(&record, &data, json!({"method":"vip"}))).unwrap_err();
+    assert!(refused.contains("classifier"), "{refused}");
     assert_eq!(answer["output_labels"], json!(["maize", "wheat"]));
     assert_eq!(
         answer["output"],
@@ -419,6 +422,18 @@ fn the_summary_follows_the_output() {
     assert_eq!(answer["std_error"], json!(none));
     let named = explain(&record, &data, options(json!("b"))).unwrap();
     assert_eq!(named["summary"], answer["summary"]);
+    for method in ["coefficients", "selectivity_ratio", "vip"] {
+        let profile = |output: Value| {
+            explain(&record, &data, json!({"method":method, "output":output})).unwrap()
+        };
+        let second = profile(json!("b"));
+        assert_eq!(second["output"]["index"], 1);
+        assert_eq!(second["values"], profile(json!(1))["values"]);
+        assert_eq!(
+            second["values"] == profile(json!("a"))["values"],
+            method == "vip"
+        );
+    }
 }
 
 /// The command reads the model of a `.n4a` file.
@@ -592,4 +607,121 @@ fn explanation_figures_share_layout_except_for_waterfall_bins() {
         serde_json::from_slice::<Value>(&description).unwrap(),
         figures["waterfall"]
     );
+}
+
+#[test]
+fn fitted_importance_has_one_value_per_band_and_no_row_effects() {
+    let data = data();
+    let model = run(
+        json!([{"class": SCALE}, {"model": {"class": PLS, "params": {"n_components": 2}}}]),
+        &data,
+    )
+    .unwrap();
+    let query = json!({"model":model, "x":&rows(&data)[..2], "options":{"method":"vip"}, "sample_ids":["a","a"]});
+    let error = crate::pipeline_workflow::explain(&query, &library(), "ids").unwrap_err();
+    assert!(error.contains("unique"), "{error}");
+    for method in ["vip", "selectivity_ratio", "coefficients"] {
+        let answer = explain(&model, &data, json!({"method": method})).unwrap();
+        assert_eq!(answer["kind"], method);
+        assert_eq!(answer["values"].as_array().unwrap().len(), 7);
+        assert!(answer.get("attributions").is_none());
+    }
+}
+
+#[test]
+fn fitted_importance_keeps_measured_and_model_columns_apart() {
+    let data = data();
+    let pca = json!({"class":"n4m:preprocessing.feature_selection.flexible_pca", "params":{"n_components":2}});
+    let model = run(json!([pca, step(RIDGE_STEP)]), &data).unwrap();
+    let sr = explain(
+        &model,
+        &data,
+        json!({"method":"selectivity_ratio","visualizations":["spectral"]}),
+    )
+    .unwrap();
+    assert_eq!(sr["axis"]["kind"], "model_feature");
+    assert_eq!(sr["feature_names"], json!(["x0", "x1"]));
+    assert_eq!(
+        sr["visualizations"]["spectral"]["panels"][0]["x"]["label"],
+        "Model feature"
+    );
+    let values = check_slopes(&model, &data);
+    let grouped = explain(
+        &model,
+        &data,
+        json!({"method":"coefficients","group_ranges":[[0,2]]}),
+    )
+    .unwrap();
+    assert!(
+        (grouped["values"][0].as_f64().unwrap() - (values[0].abs() + values[1].abs()) / 2.).abs()
+            < 1e-12
+    );
+    let model = run(json!([{"class":SNV}, step(RIDGE_STEP)]), &data).unwrap();
+    let coef = explain(
+        &model,
+        &data,
+        json!({"method":"coefficients","sample_indices":[2,1]}),
+    )
+    .unwrap();
+    assert_eq!(coef["settings"]["standardized"], true);
+    assert_eq!(coef["rows"]["sample_ids"], json!(["s01", "s08"]));
+    assert_eq!(coef["feature_names"][0], "f0");
+    assert!(explain(&model, &data, json!({"method":"vip"}))
+        .unwrap_err()
+        .contains("vip"));
+}
+
+#[test]
+fn fitted_importance_refuses_row_figures_and_stacks() {
+    for name in ["waterfall", "beeswarm", "summary", "force"] {
+        let options = json!({"method":"vip","visualizations":[name]});
+        assert!(explain(&Value::Null, &Value::Null, options)
+            .unwrap_err()
+            .contains("per sample"));
+    }
+    let data = data();
+    let ridge = step(RIDGE_STEP);
+    let steps =
+        json!([{"branch":{"a":[ridge],"b":[{"class":SCALE},ridge]}},{"merge":"predictions"},ridge]);
+    let model = run(steps, &data).unwrap();
+    assert!(explain(&model, &data, json!({"method":"coefficients"}))
+        .unwrap_err()
+        .contains("stack"));
+}
+
+#[test]
+fn fitted_importance_preserves_an_infinite_ratio() {
+    let model = run(json!([step(RIDGE_STEP)]), &data()).unwrap();
+    let x = json!([[1, 0, 0, 0, 0, 0, 0], [-1, 0, 0, 0, 0, 0, 0]]);
+    let request =
+        json!({"model":model, "x":x, "options":{"method":"selectivity_ratio","group_width":2}});
+    let answer = crate::pipeline_workflow::explain(&request, &library(), "explain").unwrap();
+    assert_eq!(answer["values"], json!(["Infinity", 0., 0., 0.]));
+    assert_eq!(answer["settings"]["non_finite_values"], 1);
+    assert_eq!(answer["summary"]["order"][0], 0);
+}
+
+#[test]
+fn fitted_importance_uses_the_original_target_unit() {
+    let data = data();
+    let model = run(
+        json!([{"y_processing":{"class":SCALE}},step(RIDGE_STEP)]),
+        &data,
+    )
+    .unwrap();
+    check_slopes(&model, &data);
+}
+
+fn check_slopes(model: &Value, data: &Value) -> Vec<f64> {
+    let coef = explain(model, data, json!({"method":"coefficients"})).unwrap();
+    assert_eq!(coef["attribution_space"], "raw_input");
+    let values: Vec<f64> = read(&coef["values"]);
+    assert_eq!(values.len(), 7);
+    let intercept = coef["settings"]["intercept"].as_f64().unwrap();
+    let line = explain(model, data, json!({"method":"linear"})).unwrap();
+    for (x, y) in rows(data).iter().zip(read::<Table>(&line["prediction"])) {
+        let predicted = intercept + x.iter().zip(&values).map(|(x, b)| x * b).sum::<f64>();
+        assert!((y[0] - predicted).abs() < 1e-8);
+    }
+    values
 }

@@ -159,6 +159,31 @@ pub(crate) struct MatrixRows<'a> {
     pub numbered_rows: bool,
 }
 
+/// Sample names shared by prediction and fitted model profiles.
+pub(crate) fn matrix_sample_ids(
+    names: Vec<String>,
+    count: usize,
+) -> Result<Vec<SampleId>, NativeMethodsReplayError> {
+    let sample_ids = names
+        .into_iter()
+        .map(SampleId::new)
+        .collect::<dag_ml_core::Result<Vec<_>>>()
+        .map_err(|error| replay_error(format!("DAG-ML rejected prediction sample ids: {error}")))?;
+    if sample_ids.len() != sample_ids.iter().collect::<BTreeSet<_>>().len() {
+        return Err(replay_error(
+            "Archive V2 matrix prediction sample ids must be unique",
+        ));
+    }
+    if count != sample_ids.len() {
+        return Err(replay_error(format!(
+            "Archive V2 matrix prediction has {} sample ids for {} X rows",
+            sample_ids.len(),
+            count
+        )));
+    }
+    Ok(sample_ids)
+}
+
 /// The rows of a matrix under each data requirement of a validated package.
 pub(crate) fn matrix_cohort(
     package: &PortablePredictorPackage,
@@ -178,25 +203,8 @@ pub(crate) fn matrix_cohort(
             "Archive V2 matrix prediction requires one final-refit regression-point binding",
         ));
     }
-    let sample_ids = rows
-        .sample_ids
-        .into_iter()
-        .map(SampleId::new)
-        .collect::<dag_ml_core::Result<Vec<_>>>()
-        .map_err(|error| replay_error(format!("DAG-ML rejected prediction sample ids: {error}")))?;
-    if sample_ids.len() != sample_ids.iter().collect::<BTreeSet<_>>().len() {
-        return Err(replay_error(
-            "Archive V2 matrix prediction sample ids must be unique",
-        ));
-    }
     let x = rows.x;
-    if x.rows != sample_ids.len() {
-        return Err(replay_error(format!(
-            "Archive V2 matrix prediction has {} sample ids for {} X rows",
-            sample_ids.len(),
-            x.rows
-        )));
-    }
+    let sample_ids = matrix_sample_ids(rows.sample_ids, x.rows)?;
 
     let columns = serde_json::json!({ "metadata": rows.metadata });
     let relations = SampleRelationSet {

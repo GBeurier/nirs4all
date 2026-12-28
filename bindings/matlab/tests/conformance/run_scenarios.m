@@ -243,6 +243,17 @@ replay = 'null'; retrain = 'null'; dataset = ''; recipe = member(plan_text, 'rec
 if strcmp(plan.route, 'archive'), fit = saved_file(plan, work); return; end
 if any(strcmp(plan.route, {'host', 'fold-cv'})), [fit, replay] = user_run(plan, recipe, work); return; end
 if strcmp(plan.route, 'dataset-calls'), [fit, replay] = dataset_calls(recipe); return; end
+if strcmp(plan.route, 'importance')
+    spec = plan.recipe; profiles = struct();
+    data = nirs4all.dataset(spec.x, spec.y, 'sample_ids', spec.sample_ids);
+    model = nirs4all.run(member(recipe, 'pipeline'), data, 'save_artifacts', false, 'save_charts', false);
+    for k = 1:numel(spec.methods)
+        name = spec.methods{k};
+        why = nirs4all.explain(model, data, 'method', name);
+        profiles.(name) = why.values;
+    end
+    fit = jsonencode(profiles); return
+end
 if strcmp(plan.route, 'workspace-rows')
     spec = plan.recipe; train = {}; scores = {};
     for name = fieldnames(spec.targets).'

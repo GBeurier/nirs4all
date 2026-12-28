@@ -98,7 +98,8 @@ export function model(object: ModelSource | Workspace | Experiment, row?: string
 type ExplanationChart = 'spectral' | 'waterfall' | 'beeswarm';
 type Layout<T> = T | Partial<Record<ExplanationChart, T>>;
 export interface ExplainOptions {
-  method?: string; n_background?: number; background_indices?: Numbers; sample_indices?: Numbers; output?: number | string;
+  method?: 'auto' | 'linear' | 'permutation' | 'kernel' | 'exact' | 'lime' | 'occlusion' | 'vip' | 'selectivity_ratio' | 'coefficients';
+  n_background?: number; background_indices?: Numbers; sample_indices?: Numbers; output?: number | string;
   feature_names?: readonly string[]; group_width?: number; group_ranges?: readonly (readonly [number, number])[];
   baseline?: string; n_permutations?: number; n_coalitions?: number; lime_kernel_width?: number; lime_ridge?: number;
   random_state?: number; engine?: string; include_rows?: boolean; sample_ids?: Names;
@@ -107,7 +108,15 @@ export interface ExplainOptions {
   bin_size?: Layout<number>; bin_stride?: Layout<number>;
   bin_aggregation?: Layout<'sum' | 'mean' | 'sum_abs' | 'mean_abs'>; max_display?: Layout<number>;
 }
-export function explain(model: ModelSource, data: Data, options?: ExplainOptions): Promise<Answer>;
+export interface Explanation extends Answer {
+  kind: string; model_name: string; feature_names: string[];
+  axis: { values: number[]; unit: string | null; kind: 'wavelength' | 'wavenumber' | 'feature_index' | 'model_feature' };
+  attribution_space: 'raw_input' | 'model_input';
+  /** Fitted profiles have one value per group. See settings.non_finite_meaning for infinite ratios. */
+  values?: (number | 'Infinity')[];
+  attributions?: number[][][];
+}
+export function explain(model: ModelSource, data: Data, options?: ExplainOptions): Promise<Explanation>;
 declare function export_model(object: ModelSource): Promise<Uint8Array>;
 declare function export_model(object: ModelSource, path: string): Promise<string>;
 export { export_model as export };
