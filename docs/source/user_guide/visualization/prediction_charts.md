@@ -151,8 +151,9 @@ For a run `scans` with a `sample_id` column, join the predictions of each sample
 chart("top_models", scans, by_repetition="sample_id")
 ```
 
+Use `by_repetition=True` to join the repetitions declared by the dataset. With either form,
 `repetition_method` is `"mean"`, `"median"` or `"vote"`, and `repetition_exclude_outliers=True` leaves out the
-scans that are far from the others.
+scans that are far from the others. In a heatmap, `aggregate` combines the scores in each cell.
 
 ## Charts of a dataset
 

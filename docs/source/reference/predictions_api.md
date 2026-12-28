@@ -54,9 +54,14 @@ Options of `top`:
 | --- | --- |
 | `score_scope` | `"cv"` for the cross-validation (default), `"refit"` for the final models |
 | `group_by` | A field, or several: `n` rows for each group |
-| `by_repetition` | Score each sample once: `True`, or the metadata column that names the sample |
-| `repetition_method` | `"mean"`, `"median"` or `"vote"` |
+| `aggregated` | Rank the sample scores already stored by a run with `aggregate` |
+| `by_repetition` | Join scans using the declared repetitions (`True`) or a metadata column name. Omit or set to `False` to keep scans separate |
+| `repetition_method` | With a join, use `"mean"`, `"median"` or `"vote"` |
+| `repetition_exclude_outliers` | With a join, leave out outliers within each sample if `True` |
 | `ascending` | The order, when the metric does not say it |
+
+The same three repetition options work in `nirs4all.results` for `"top"`, `"best"`, `"query"` and `"compare"`,
+and in `nirs4all.chart`. See {doc}`/user_guide/data/aggregation` for the defaults.
 
 {doc}`/user_guide/predictions/analyzing_results` lists the fields of a row.
 

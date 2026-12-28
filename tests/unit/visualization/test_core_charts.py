@@ -225,6 +225,13 @@ def test_a_chart_joins_the_scans_as_the_dataset_or_the_call_says(specimens, colu
     assert f"rmse {_specimen_rmse(join)[0]:.4f} [test]" in drawn["title"]
 
 
+@pytest.mark.parametrize("options,join", [({"by_repetition": True}, _median), ({"by_repetition": "leaf", "repetition_method": "mean"}, lambda scans: scans.mean(axis=1))])
+def test_a_comparison_joins_the_same_scans_as_a_chart(specimens, options, join):
+    pair, = specimens.compare({"model_name": "near"}, {"model_name": "far"}, partition="test", **options)
+    assert pair["first_score"] == pytest.approx(_specimen_rmse(join)[0])
+    assert pair["second_score"] == pytest.approx(_specimen_rmse(join, 60.)[0])
+
+
 @pytest.mark.parametrize("omitted", [{}, {"by_repetition": False}, {"by_repetition": ""}, {"by_repetition": None}])
 def test_a_chart_keeps_the_scans_unless_it_is_asked_to_join_them(specimens, omitted):
     drawn = chart("observed_predicted", specimens, scope="refit", model="near", **omitted).description

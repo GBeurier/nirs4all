@@ -87,19 +87,18 @@ for row in result.predictions.filter_predictions(partition="val"):
         print(row["fold_id"], row["n_samples"], row["val_score"])
 ```
 
-In an `_agg` row, only the score of its own partition is per sample: read
-`val_score` on the `val` rows and `test_score` on the `test` rows.
-
-`result.cv_best_score` and `result.best_score` are per spectrum, and the model is
-selected on the score per spectrum. To rank by the score per sample, pass
-`by_repetition` to `top`:
+To rank stored sample scores, use `result.top(5, aggregated=True)`. To join scans now,
+use `by_repetition=True` for the declared repetitions or give the metadata column that
+identifies each sample. If the run declared only `aggregate`, `True` uses that column.
 
 ```python
-result.top(5, rank_metric="rmse", by_repetition="sample_id")
+result.top(5, rank_metric="rmse", by_repetition=True)
+nirs4all.results(result, "best", by_repetition="sample_id", repetition_method="median")
 ```
 
-All scores of these rows are per sample. The final model has no `val_score` there: its
-validation score is the mean of the folds, per spectrum.
+This changes the scores you read. The run keeps its original fitted models and selection.
+`nirs4all.results(result, "query", by_repetition=True)` returns both the scans and the joined rows.
+With `"compare"`, Core joins the scans that both models predict.
 
 ## Visualization with Aggregation
 
@@ -170,17 +169,9 @@ dataset = DatasetConfigs(config, repetition="batch_id")  # Uses "batch_id"
 
 ## Aggregation Algorithm
 
-For **regression** tasks:
-- Predictions for samples in the same group are averaged
-- y_true values are also averaged (for consistent comparison)
-
-For **classification** tasks:
-- The predicted classes of the scans vote, and the most frequent class wins.
-- A scikit-learn classifier with folds, a declared `repetition` and
-  `aggregate_method="vote"` averages the class probabilities of the scans
-  instead, and takes the most probable class. If validation folds overlap
-  (`RepeatedKFold`), the validation rows `avg` and `w_avg` hold the votes of
-  the folds and have no probabilities. For these two rows the scans vote.
+For regression, Core takes the mean or median of each sample's predictions and of its observed values.
+For classification, `"mean"` selects the class with the highest mean probability. Without probabilities,
+the scans vote. With `"vote"`, the most frequent prediction wins even when probabilities are available.
 
 ## Complete Example
 
@@ -268,9 +259,9 @@ groups = spectra.repetition_groups  # sample identifier -> row numbers
 
 | `aggregate_method` | Prediction of a sample |
 |--------|----------|
-| `"mean"` (default) | Average of the predictions of its spectra. For a classifier, the most frequent class |
-| `"median"` | Median of the predictions, less sensitive to one bad scan. Class labels have no median: a warning is given and the most frequent label is used |
-| `"vote"` | For classification. The class with the highest average probability if the run averages the probabilities, see [Aggregation Algorithm](#aggregation-algorithm). Otherwise the most frequent class |
+| `"mean"` (default) | Mean prediction or class with the highest mean probability |
+| `"median"` | Median prediction for regression |
+| `"vote"` | Most frequent predicted class |
 
 `aggregate_exclude_outliers=True` leaves out the predictions that lie far from
 the others of the same sample. The rule is the modified z-score,
@@ -287,10 +278,10 @@ dataset = DatasetConfigs(
 )
 ```
 
-These options change the `_agg` rows, and `top(by_repetition="sample_id")`
-unless you pass `repetition_method`. For a classifier, `repetition_method` has no
-effect: the `aggregate_method` of the dataset decides. The folds, the models and the
-scores per spectrum stay the same.
+These settings determine the stored `_agg` rows. When joining scans in results or charts,
+`repetition_method` and `repetition_exclude_outliers` override them for that request.
+Both options require `by_repetition=True` or a column name. Without stored settings,
+Core uses the mean and keeps every scan.
 
 ## Properties and Methods Reference
 

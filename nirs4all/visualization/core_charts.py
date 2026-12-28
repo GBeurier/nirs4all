@@ -207,15 +207,14 @@ def chart(
     from nirs4all.api.core_run import in_text, item_of
     from nirs4all.data.dataset import SpectroDataset
 
-    if by_repetition:
-        options["by_sample"] = {"column": None if by_repetition is True else by_repetition, "method": repetition_method, "exclude_outliers": repetition_exclude_outliers}
     if isinstance(dataset, SpectroDataset):
         item = item_of(dataset)
         dataset = in_text(item["dataset"])
         result = {"training_outcome": {"effective_plan": {"fold_set": {"folds": item["folds"]}}}} if "folds" in item else result
-    description = core_chart(name, result, dataset, renderer=renderer, **options)
-    if by_repetition:
-        description["title"] += ", scans joined" + ("" if by_repetition is True else f" by {by_repetition}")
+    description = core_chart(
+        name, result, dataset, renderer=renderer, by_repetition=by_repetition,
+        repetition_method=repetition_method, repetition_exclude_outliers=repetition_exclude_outliers, **options,
+    )
     drawing = Chart(description)
     if file is not None:
         drawing.save(file)
