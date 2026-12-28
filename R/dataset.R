@@ -8,7 +8,7 @@
 #' @param X The spectra: a numeric matrix or data frame with one row for each sample, or a list of them for
 #'   several sources. Or files, which IO reads: the path of a table or of a file of an instrument, of a folder, or of a
 #'   configuration in YAML or JSON; several paths; or the configuration as a list, as `list(train_x = "X.csv", train_y = "y.csv")`.
-#'   Or the record of IO, as a list or as JSON text. `NA` is a missing value, which the `na_policy` of a recipe reads.
+#'   The configuration can also hold matrices or data frames in place of files. Or give the record of IO as a list or as JSON text. `NA` is a missing value, which the `na_policy` of a recipe reads.
 #'   Numeric column names normally give wavelengths in nm. IO treats V1 through Vn in order as column numbers
 #'   for both bands and targets. Other orders keep their names, such as V2, V1.
 #' @param y The target: numbers (`NA` when not measured), or the classes as a factor, text or
@@ -49,6 +49,7 @@ nirs4all_dataset <- function(X, y = NULL, sample_ids = NULL, metadata = NULL, gr
                              partition = NULL, wavelengths = NULL, unit = "nm", task_type = NULL, folds = NULL,
                              aggregate = NULL, operands = NULL, target = NULL, name = NULL, independent_unit_ids = NULL,
                              feature_names = NULL, target_names = NULL) {
+  if (nargs() == 1L && is.list(X) && !is.data.frame(X) && "X" %in% names(X)) return(.nirs4all_as_dataset(X))
   held <- inherits(X, "nirs4all_dataset")
   if (held && nargs() == 1L) return(X)
   record <- if (!held) .nirs4all_record_text(X)
@@ -72,6 +73,23 @@ nirs4all_dataset <- function(X, y = NULL, sample_ids = NULL, metadata = NULL, gr
     if (!missing(repetition)) data$repetition <- .nirs4all_maybe(repetition, .nirs4all_quote)
     return(data)
   }
+  tables <- list()
+  keys <- grep("^((train|val|test)_(x|y|groups?|m|(sample)?meta(data)?)|metadata)$", names(X), value = TRUE)
+  if (is.list(X) && !is.data.frame(X)) for (key in keys) {
+    value <- X[[key]]
+    if (is.character(value) && is.null(dim(value)) || is.null(value)) next
+    if (is.list(value) && !is.data.frame(value)) {
+      if (is.null(names(value)) || any(names(value) %in% c("input", "path", "file"))) next
+      value <- as.data.frame(value, check.names = FALSE)
+    }
+    value <- .nirs4all_numbers(value, key)
+    labels <- .nirs4all_column_names(value)
+    columns <- if (is.data.frame(value)) .nirs4all_columns(value) else if (is.matrix(value)) asplit(value, 2L) else list(.nirs4all_cells(value, key))
+    rows <- lapply(seq_along(columns[[1L]]), function(i) unname(lapply(columns, `[[`, i)))
+    X[[key]] <- paste0("<", key, ">")
+    tables[[length(tables) + 1L]] <- .nirs4all_object(name = .nirs4all_quote(X[[key]]), columns = labels$names,
+      counted = labels$counted, rows = .nirs4all_json(rows))
+  }
   files <- .nirs4all_files(X)
   sources <- if (is.null(files)) .nirs4all_sources(X)
   metadata <- .nirs4all_columns(metadata)
@@ -90,14 +108,14 @@ nirs4all_dataset <- function(X, y = NULL, sample_ids = NULL, metadata = NULL, gr
     groups = if (.nirs4all_is_path(groups)) quoted(groups) else .nirs4all_maybe(groups, function(groups) .nirs4all_values(.nirs4all_cells(groups, "groups"))),
     partitions = .nirs4all_maybe(partition, .nirs4all_partitions), repetition = quoted(repetition), independent_unit_ids = quoted(independent_unit_ids),
     folds = .nirs4all_maybe(folds, .nirs4all_folds), aggregate = .nirs4all_maybe(aggregate, .nirs4all_name_or))
-  .nirs4all_read_dataset(rows, sources$matrices, .nirs4all_maybe(operands), files, quoted(target), TRUE)
+  .nirs4all_read_dataset(rows, sources$matrices, .nirs4all_maybe(operands), files, quoted(target), TRUE, tables)
 }
 
-.nirs4all_read_dataset <- function(rows, matrices, operands, files = NULL, target = NULL, editable = FALSE) {
+.nirs4all_read_dataset <- function(rows, matrices, operands, files = NULL, target = NULL, editable = FALSE, tables = list()) {
   text <- tempfile(fileext = ".json")
   on.exit(unlink(text))
   read <- .nirs4all_warn(.nirs4all_call("dataset", list(record = text), .nirs4all_object(input = files, target = target, rows = rows,
-    matrices = if (length(matrices)) .nirs4all_list(vapply(matrices, .nirs4all_values, "")), operands = operands, editable = .nirs4all_json(editable))))
+    tables = if (length(tables)) .nirs4all_list(tables), matrices = if (length(matrices)) .nirs4all_list(vapply(matrices, .nirs4all_values, "")), operands = operands, editable = .nirs4all_json(editable))))
   if (length(read$order)) matrices <- lapply(matrices, function(X) X[unlist(read$order) + 1L, , drop = FALSE])
   beside <- lapply(read[intersect(c("folds", "operands", "aggregate", "repetition", "row_numbers"), names(read))],
                    function(part) if (is.character(part)) .nirs4all_quote(part) else .nirs4all_json(part))

@@ -1,5 +1,6 @@
 # nirs4all 0.12.0
 
+- Calibration and robustness match columns by target or class name. A dataset configuration can hold matrices or data frames in `train_x`, `train_y` and the other partitions.
 - A stack given as an R list keeps its base models.
 - `nirs4all_run()` reads a single recipe file through Core just like a list of files, including YAML saved with a `.json` extension.
 - `nirs4all_model()` selects a refitted pipeline by row from a workspace, an experiment or the path or raw bytes of a run’s `.n4a` file. A run ID alone still selects the winner.

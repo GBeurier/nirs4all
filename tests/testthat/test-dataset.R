@@ -240,3 +240,21 @@ test_that("R column numbers follow bands, measurements and masks", {
     expect_equal(unname(nirs4all_y(added)), expected)
   }
 })
+
+test_that("a configuration can hold the tables of each partition", {
+  skip_without_core()
+  spectra <- data.frame(a = 1:4, b = 5:8)
+  truth <- data.frame(oil = 11:14 + .25, ash = 111:114 + .25)
+  data <- nirs4all_dataset(list(train_x = spectra, train_y = truth, test_x = spectra, test_y = truth[2:1]))
+  expect_equal(unname(nirs4all_x(data)), unname(as.matrix(rbind(spectra, spectra))))
+  expect_equal(unname(nirs4all_y(data)), unname(as.matrix(rbind(truth, truth))))
+})
+
+test_that("a run reads the targets of a configuration of data frames", {
+  skip_without_core()
+  X <- as.data.frame(example$X)
+  y <- as.data.frame(example$two)
+  fitted <- quiet_run(list(list(model = ridge())), list(train_x = X, train_y = y))
+  prediction <- nirs4all_predict(fitted, X)
+  expect_equal(prediction$target_names, names(y))
+})
