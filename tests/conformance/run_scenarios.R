@@ -254,7 +254,7 @@ observe <- function(plan, work) {
   }
   if (!is.null(plan$recipe$datasets)) {
     items <- rep(list(nirs4all_dataset(data_text)), plan$recipe$datasets)
-    return(list(fit = owner(do.call(quietly, c(list(to_json(plan$recipe$pipeline), items), plan$recipe$run))), replay = none))
+    return(list(fit = owner(do.call(nirs4all_run, c(list(to_json(plan$recipe$pipeline), items, save_artifacts = FALSE), plan$recipe$run))), replay = none))
   }
   several <- identical(plan$route, "native-multimodal")
   shared <- "workspace" %in% plan$operations

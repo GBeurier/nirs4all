@@ -1,5 +1,7 @@
 # nirs4all 0.12.0
 
+- `nirs4all_run()` gives each recipe its own tuning budget on each dataset. Use `refit = list()` to skip the final fit.
+
 - `nirs4all_add_samples()` accepts `feature_names`. Added targets follow the names of the columns in the first table.
 - Calibration and robustness take a selector. Use `random_state` for draws. Datasets take feature and target names and accept metadata as a data frame or a named list.
 - Dataset calls take a selector list, declarations take a settings list and diagnostics takes one request, as in the other SDKs.

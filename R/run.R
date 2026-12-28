@@ -59,27 +59,22 @@ nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_arti
   apart <- lapply(tuning[intersect(c("score_data", "calibration_data"), names(tuning))], .nirs4all_dataset_text)
   if (length(apart)) tuning[names(apart)] <- NULL
   if (!is.null(tuning$storage)) tuning$storage <- .nirs4all_full_path(tuning$storage)
-  recipes <- if (is.null(tuning) && .nirs4all_are_recipes(pipeline)) as.list(pipeline) else list(pipeline)
+  recipe <- if (is.character(pipeline) && length(pipeline) > 1L) .nirs4all_quote(pipeline) else .nirs4all_recipe(pipeline)
   datasets <- if (.nirs4all_are_datasets(dataset)) as.list(dataset) else list(dataset)
-  recipes <- lapply(recipes, .nirs4all_recipe)
   write <- function(value) .nirs4all_json(.nirs4all_write(value))
   beside <- list(prediction_names = .nirs4all_maybe(prediction_names, function(names) .nirs4all_quote(as.list(names))),
                  name = .nirs4all_quote(name), random_state = .nirs4all_maybe(random_state, write), refit = if (!missing(refit)) if (is.null(refit)) "false" else write(refit),
                  selection = .nirs4all_maybe(selection, write), tuning = .nirs4all_maybe(tuning, write))
-  items <- lapply(datasets, .nirs4all_dataset_members)
+  items <- lapply(datasets, function(data) do.call(.nirs4all_object, .nirs4all_dataset_members(data)))
   if (!is.null(test_data)) apart$test_data <- .nirs4all_dataset_text(test_data)
   workspace <- if (save_artifacts) if (is.null(workspace_path)) nirs4all_get_active_workspace() else .nirs4all_full_path(workspace_path)
   path <- function(value) .nirs4all_maybe(.nirs4all_full_path(value), .nirs4all_quote)
-  charts <- if (save_charts && !is.null(workspace)) "true" else "false"
   computing <- list(n_jobs = .nirs4all_maybe(n_jobs), checkpoint = path(checkpoint), workspace = path(workspace),
                     results_path = path(results_path))
-  single <- length(recipes) == 1L && length(items) == 1L
-  members <- function(item) c(item, apart, list(charts = charts))
-  request <- c(if (single) c(members(items[[1L]]), list(pipeline = recipes[[1L]])) else
-    list(datasets = .nirs4all_list(lapply(items, function(item) do.call(.nirs4all_object, members(item)))), pipelines = .nirs4all_list(recipes)),
-    beside, computing)
+  request <- c(list(datasets = .nirs4all_list(items), pipeline = recipe, save_charts = write(save_charts)), apart, beside, computing)
   answer <- .nirs4all_call("run", list(source_id = source_id, methods_library = .nirs4all_library(), run_id = .nirs4all_run_id("pipeline")),
                            do.call(.nirs4all_object, request), follow = follow)
+  single <- is.null(answer$runs)
   result <- if (single) .nirs4all_run_of(answer) else .nirs4all_runs_of(answer)
   # The run is complete without its pictures.
   draw <- function(run) tryCatch(.nirs4all_draw(run, workspace), error = function(error) {
@@ -93,14 +88,6 @@ nirs4all_run <- function(pipeline, dataset, name = "", session = NULL, save_arti
 }
 
 .nirs4all_list <- function(texts) paste0("[", paste(texts, collapse = ","), "]")
-
-.nirs4all_are_recipes <- function(value) {
-  if (is.character(value)) return(length(value) > 1L)
-  if (!is.list(value) || !length(value) || !is.null(names(value))) return(FALSE)
-  all(vapply(value, function(item) !.nirs4all_is_step(item) &&
-    (.nirs4all_is_path(item) || is.list(item) && (is.null(names(item)) || any(c("pipeline", "steps", "schema", "dsl", "candidates", "bases") %in% names(item)))),
-    logical(1)))
-}
 
 .nirs4all_are_datasets <- function(value) is.character(value) && length(value) > 1L ||
   is.list(value) && !is.object(value) && is.null(names(value)) && length(value) > 0L
