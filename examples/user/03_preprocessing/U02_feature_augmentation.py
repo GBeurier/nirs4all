@@ -29,7 +29,8 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.visualization import chart, show_figures
+from nirs4all import chart
+from nirs4all.visualization import show_figures
 
 parser = argparse.ArgumentParser(description="U02 Feature Augmentation Example")
 parser.add_argument("--plots", action="store_true", help="Generate plots")

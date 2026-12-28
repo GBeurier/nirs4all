@@ -69,7 +69,7 @@ def name_of(model: NativePipeline) -> str:
     from nirs4all_core._native_pipeline import _invoke
 
     request = {"model": model._record, "request": {"name": "model_name"}}
-    return str(_invoke(model._cli, "results-read", request)["rows"][0]["model_name"])
+    return str(_invoke(model._cli, "results", request)["rows"][0]["model_name"])
 
 
 def retrain(model: NativePipeline | FittedModel, data: Any, options: Mapping[str, Any], *, mode: str, new_model: Any = None) -> RunResult | FittedModel:

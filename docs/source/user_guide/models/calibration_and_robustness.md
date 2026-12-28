@@ -54,7 +54,7 @@ report = nirs4all.robustness(
 An estimator can ask for `sample_ids`, `groups` and `metadata` in `predict` and `predict_proba`.
 Supply these keys alongside `X` and `y`. The estimator gets one metadata dictionary per selected
 row. For several targets return one column per target. To calibrate sets of classes, the
-classifier needs `classes_` and `predict_proba`. Use `nirs4all_core.apply_calibration` with
+classifier needs `classes_` and `predict_proba`. Use `nirs4all.apply_calibration` with
 the new probabilities in the same class order.
 
 Rows without names have numbers that identify them only within their dataset. A name such
@@ -113,7 +113,7 @@ print(nirs4all.robustness_rows(report)[["scenario", "site", "rmse"]])
 
 The report holds the errors on the unchanged spectra (`reference`), then those of each scenario, for
 all the rows and for each value of `slice_by`. `robustness_rows` gives a pandas table.
-The command `nirs4all robustness-report` writes the same table as a page: {doc}`/reference/cli`.
+The command `nirs4all robustness_rows` writes the same table as a page: {doc}`/reference/cli`.
 
 | Kind | Severity |
 | --- | --- |

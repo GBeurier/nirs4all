@@ -94,7 +94,7 @@ def test_a_classifier_of_numbers_without_probabilities_explains_its_number_with_
     y = np.array([10, 20, 40])[codes]
     file = nirs4all.run([KFold(3), {"model": RidgeClassifier()}], (x, y), workspace_path=tmp_path, **QUIET).export(tmp_path / "model.n4a")
     with pytest.warns(UserWarning, match="number of the predicted class"):
-        explained = nirs4all.explain(file, x[:6], explainer_type="permutation", verbose=0, plots_visible=False, visualizations=[])
+        explained = nirs4all.explain(file, x[:6], method="permutation", verbose=0, plots_visible=False, visualizations=[])
     predicted = RidgeClassifier().fit(x, y).predict(x[:6])
     np.testing.assert_allclose(np.sum(explained.values, axis=1) + np.ravel(explained.base_value), predicted, atol=1e-6)
 
@@ -102,7 +102,7 @@ def test_a_classifier_of_numbers_without_probabilities_explains_its_number_with_
 def test_threads_can_import_the_package_at_the_same_time():
     program = """
 import importlib, threading
-names = ["nirs4all", "nirs4all.data.config", "nirs4all.api", "nirs4all.workspace"]
+names = ["nirs4all", "nirs4all.data.config", "nirs4all.api", "nirs4all._workspace"]
 start, failed = threading.Barrier(len(names)), []
 def load(name):
     start.wait()

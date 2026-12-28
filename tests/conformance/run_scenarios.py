@@ -166,10 +166,10 @@ def open_saved(file: Path, kind: str, plan: dict):
     if kind == "roles":
         return json.loads(nirs4all_core.N4mRolePipeline.from_json(file).to_json())
     if kind == "experiment":
-        experiment = nirs4all_core.open_experiment(file)
+        experiment = nirs4all.open_experiment(file)
         return {"summary": experiment.summary(), "scores": experiment.compare(), "predictions": experiment.predictions()}
     if kind == "workspace":
-        with nirs4all_core.open_workspace(file) as workspace:
+        with nirs4all.open_workspace(file) as workspace:
             run = workspace.experiment(plan["run_id"])
             group = workspace.record("nirs4all.python.run-group.v1", plan["interrupted_run_id"])
             return {"runs": workspace.runs(), "scores": run.compare(), "predictions": run.predictions(), "interrupted": group}
@@ -225,7 +225,7 @@ def saved_host(file: Path, query: Path, data: Path | None, work: Path, plan: dic
 
     rows = json.loads(query.read_text())
     if plan["kind"] == "workspace":
-        with nirs4all_core.open_workspace(file) as workspace:
+        with nirs4all.open_workspace(file) as workspace:
             file = workspace.export_model(plan["run_id"], work / f"{HOST}.stored.n4a")
     if data is not None:
         new = json.loads(data.read_text())
@@ -252,7 +252,7 @@ def observe(plan: dict, work: Path) -> dict:
     if route == "dataset":
         return read_file(plan)
     if route == "columns":
-        fit = nirs4all_core.pipeline_columns(plan["recipe"]["columns"], plan["recipe"]["pipeline"])
+        fit = nirs4all.pipeline_columns(plan["recipe"]["pipeline"], plan["recipe"]["columns"])
         return {"status": "ok", "message": "", "fit": fit, "replay": None}
     if route == "archive":
         return saved_file(plan, work)
@@ -289,7 +289,7 @@ def observe(plan: dict, work: Path) -> dict:
         data = json.loads(data_text)
         calibration = nirs4all_core.calibrate_predictions(**conformal_columns(data["calibration"]), **plan["recipe"])
         observation["fit"] = calibration
-        observation["replay"] = nirs4all_core.apply_calibration(calibration, **conformal_columns(data["query"]))
+        observation["replay"] = nirs4all.apply_calibration(calibration, **conformal_columns(data["query"]))
         return observation
     if route == "native-conformal":
         options = plan["recipe"]
@@ -306,7 +306,7 @@ def observe(plan: dict, work: Path) -> dict:
             prediction = fit["prediction"]
 
             def measure(ids):
-                return nirs4all_core.apply_calibration(archive, prediction["predictions"], prediction["sample_ids"], y_true=query["y"], given_ids=ids)
+                return nirs4all.apply_calibration(archive, prediction["predictions"], prediction["sample_ids"], y_true=query["y"], given_ids=ids)
 
             fit["metrics"] = measure(query["sample_ids"])
             try:
@@ -341,14 +341,14 @@ def observe(plan: dict, work: Path) -> dict:
             from nirs4all_core._native_pipeline import _invoke, _library
 
             request = {"model": model.to_dict(), "dataset": json.loads(data_text), "extra": True}
-            _invoke(None, "pipeline-retrain", request, methods_library=_library(None), run_id="run:again")
+            _invoke(None, "retrain", request, methods_library=_library(None), run_id="run:again")
         if "changed_model" in plan["operations"]:
             directory = work / f"{HOST}.experiment"
             nirs4all_core.RunResult(model).save(directory)
             (directory / "model.n4a").write_bytes(b"changed")
             nirs4all_core.open_experiment(directory)
         if workspace is not None:
-            nirs4all_core.native_workspace(workspace, "save_recipe", recipe_id="shared", pipeline=plan["recipe"])
+            nirs4all.workspace(workspace, "save_recipe", recipe_id="shared", pipeline=plan["recipe"])
             return {**observation, "fit": model.outcome, "replay": {folder.stem: read_workspace(folder) for folder in work.glob("*.workspace")}}
     elif route == "native-stack":
         model = nirs4all_core.run_pipeline(data_text, stack=plan["recipe"])
@@ -376,7 +376,7 @@ def read_workspace(folder: Path) -> dict:
     """What a workspace holds, whichever language wrote it: its catalog, its run and its recipe."""
 
     def ask(operation: str, **fields):
-        return nirs4all_core.native_workspace(folder, operation, read_only=True, **fields)["result"]
+        return nirs4all.workspace(folder, operation, read_only=True, **fields)
 
     catalog = ask("list")
     results = ask("query", run_id=catalog["runs"][0]["run_id"])

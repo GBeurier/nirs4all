@@ -68,8 +68,8 @@ best = result.top(n=1, rank_metric='rmse')[0]
 
 # Run SHAP analysis
 shap_params = {
-    'n_samples': 100,
-    'explainer_type': 'auto',
+    'n_background': 100,
+    'method': 'auto',
     'visualizations': ['spectral', 'waterfall']
 }
 
@@ -132,7 +132,7 @@ For high-dimensional spectral data, binning groups features:
 
 ```python
 shap_params = {
-    'n_samples': 200,
+    'n_background': 200,
     'visualizations': ['spectral', 'waterfall', 'beeswarm'],
 
     # Different bin sizes per visualization
@@ -302,7 +302,7 @@ for region, importance in sorted_regions:
 ```python
 # More background samples = more reliable SHAP values
 shap_params = {
-    'n_samples': 200,  # At least 100-200 samples
+    'n_background': 200,  # At least 100-200 samples
 }
 ```
 
@@ -344,9 +344,9 @@ metadata = {
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `n_samples` | Background rows, the reference of the values | 100 |
+| `n_background` | Background rows, the reference of the values | 100 |
 | `sample_indices` | Rows of the data to explain | All |
-| `explainer_type` | `'auto'`, `'linear'`, `'permutation'`, `'kernel'`, `'exact'` | `'auto'` |
+| `method` | `'auto'`, `'linear'`, `'permutation'`, `'kernel'`, `'exact'` | `'auto'` |
 | `engine` | `'n4m'`, `'shap'`, `'lime'` | `'n4m'` |
 | `visualizations` | List of plots: `'spectral'`, `'summary'`, `'waterfall'`, `'force'`, `'beeswarm'` | None |
 | `bin_size` | Features per bin (int or dict per viz) | 20 |

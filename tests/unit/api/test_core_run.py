@@ -18,8 +18,8 @@ from nirs4all.api import core_run
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.hosts import PythonHost
 from nirs4all.operators.filters import MetadataFilter
-from nirs4all.visualization import chart
-from nirs4all.workspace import open_workspace
+from nirs4all import chart
+from nirs4all import open_workspace
 
 RNG = np.random.default_rng(0)
 X = RNG.normal(size=(30, 6))
@@ -70,9 +70,8 @@ def test_every_recipe_runs_on_every_dataset_and_the_workspace_keeps_the_runs(tmp
     assert list(result.per_dataset) == ["array_dataset", "array_dataset_2"]
     assert result.best["dataset"] == "array_dataset"
     assert result.artifacts_path == tmp_path / "workspace"
-    from nirs4all_core import native_workspace
 
-    listed = native_workspace(tmp_path / "workspace", "query", run_id=result.run_id, read_only=True)["result"]
+    listed = nirs4all.workspace(tmp_path / "workspace", "query", run_id=result.run_id, read_only=True)
     assert len(listed["predictions"]) == result.pipelines[0]._record["results"]["predictions"].__len__()
 
 

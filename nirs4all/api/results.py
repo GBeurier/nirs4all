@@ -170,7 +170,7 @@ class ExplainResult:
         feature_names: The names of these columns.
         base_value: The mean prediction of the background, from which the values start.
         visualizations: The files of the figures, by name.
-        explainer_type: The method.
+        kind: The method.
         model_name: The name of the final model.
         n_samples: The number of explained samples.
         explanation: The complete record `nirs4all.explanation.v1`: rows, axis, groups, output, engine and settings.
@@ -184,7 +184,7 @@ class ExplainResult:
     feature_names: list[str]
     base_value: float | np.ndarray
     explanation: dict[str, Any]
-    explainer_type: str = "auto"
+    kind: str = "auto"
     model_name: str = ""
     n_samples: int = 0
     visualizations: dict[str, Path] = field(default_factory=dict)
@@ -238,8 +238,8 @@ class ExplainResult:
         return pd.DataFrame(self.values, columns=self.feature_names)
 
     def __repr__(self) -> str:
-        return f"ExplainResult(shape={self.shape}, explainer={self.explainer_type!r})"
+        return f"ExplainResult(shape={self.shape}, explainer={self.kind!r})"
 
     def __str__(self) -> str:
         shown: Sequence[str] = self.top_features[:5]
-        return f"{self.model_name or 'Model'}: {self.n_samples} samples explained by {self.explainer_type}. Most important features: {', '.join(shown)}"
+        return f"{self.model_name or 'Model'}: {self.n_samples} samples explained by {self.kind}. Most important features: {', '.join(shown)}"

@@ -31,14 +31,14 @@ and the keys that nothing uses. `dataset-diff` lists the places where two files 
 ## Read a workspace
 
 ```bash
-nirs4all workspace-create --workspace trial
+nirs4all create_workspace --workspace trial
 nirs4all workspace-runs --workspace trial
 nirs4all workspace-best --workspace trial --metric rmse --count 5
 nirs4all workspace-predictions --workspace trial --dataset wheat --partition test --max-score 0.5
 nirs4all workspace-statistics --workspace trial
 nirs4all workspace-records --workspace trial
 nirs4all workspace-record --workspace trial --profile nirs4all.python.conformal-result.v1 --record-id moisture
-nirs4all robustness-report --workspace trial --record-id leaves --format html --output leaves.html
+nirs4all robustness_rows --workspace trial --record-id leaves --format html --output leaves.html
 ```
 
 `workspace-best` ranks on the cross-validation score, for each dataset. `--partition test --scope refit`
@@ -46,10 +46,10 @@ ranks on the test score. `--min-score` and `--max-score` keep the predictions by
 partition, with the metric that selected the model. `workspace-searches` lists the
 parameter searches of the runs, `workspace-records` the saved tuning, conformal and robustness results,
 and one record for each Python run. `workspace-record` shows one of them; for a run, it gives the name,
-the status and the dates. `robustness-report` writes a robustness report as a page in Markdown or HTML, or its rows
+the status and the dates. `robustness_rows` writes a robustness report as a page in Markdown or HTML, or its rows
 in JSON. It also reads a report from a file, with `--input`.
 
-These commands only read, except `workspace-create`. A run that failed is listed with its error.
+These commands only read, except `create_workspace`. A run that failed is listed with its error.
 
 ## Change a workspace
 

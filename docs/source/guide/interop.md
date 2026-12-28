@@ -14,7 +14,7 @@ To give **all the runs**, send the workspace. A workspace is a folder that keeps
 
 ```python
 import nirs4all
-from nirs4all_core import import_workspace, open_workspace
+from nirs4all import import_workspace, open_workspace
 
 nirs4all.run("ridge.recipe.json", "dataset.json", random_state=17, workspace_path="project")
 with open_workspace("project") as project:
@@ -52,10 +52,10 @@ nirs4all_predict(nirs4all_model(restored, run$run_id), "new.json")
 :sync: matlab
 
 ```matlab
-nirs4all.run('ridge.recipe.json', 'dataset.json', 'randomState', 17, 'workspacePath', 'project');
+nirs4all.run('ridge.recipe.json', 'dataset.json', 'random_state', 17, 'workspace_path', 'project');
 nirs4all.workspace('project', 'pack', 'destination', 'project.n4w');
 
-restored = nirs4all.importWorkspace('project.n4w', 'restored');
+restored = nirs4all.import_workspace('project.n4w', 'restored');
 runs = nirs4all.workspace(restored, 'find_runs');
 disp(runs(1).status)
 rows = nirs4all.results(restored, 'top', 'n', 1); disp(rows{1}.rank_score)
@@ -68,12 +68,12 @@ prediction = nirs4all.predict(nirs4all.model(restored, runs(1).run_id), 'new.jso
 :sync: javascript
 
 ```javascript
-import { run, workspace, importWorkspace, results, model, predict } from 'nirs4all';
+import { run, workspace, import_workspace, results, model, predict } from 'nirs4all';
 
-await run('ridge.recipe.json', 'dataset.json', { randomState: 17, workspacePath: 'project' });
+await run('ridge.recipe.json', 'dataset.json', { random_state: 17, workspace_path: 'project' });
 await workspace('project', 'pack', { destination: 'project.n4w' });
 
-const restored = await importWorkspace('project.n4w', 'restored');
+const restored = await import_workspace('project.n4w', 'restored');
 const [first] = await workspace(restored, 'find_runs');
 console.log(first.run_id, first.status);
 console.log((await results(restored, 'top', { n: 1 }))[0].rank_score);
@@ -86,6 +86,6 @@ console.log((await predict(await model(restored, first.run_id), 'new.json')).y_p
 
 **Expected result:** the RMSE of 0.589 and the six predictions of {doc}`start`, read from the new folder. Any language can open the file `project.n4w` of another one. The new folders must not exist before.
 
-A web page cannot open a workspace. It opens the files of one experiment with `openExperiment`: see [workspace and browser transport](https://github.com/GBeurier/nirs4all-core/blob/main/docs/WORKSPACE_BROWSER_TRANSPORT.md). The [workspace reference](https://github.com/GBeurier/nirs4all-core/blob/main/docs/native_workspace.md) lists all the operations.
+A web page cannot open a workspace. It opens the files of one experiment with `open_experiment`: see [workspace and browser transport](https://github.com/GBeurier/nirs4all-core/blob/main/docs/WORKSPACE_BROWSER_TRANSPORT.md). The [workspace reference](https://github.com/GBeurier/nirs4all-core/blob/main/docs/native_workspace.md) lists all the operations.
 
 **Checkpoint:** say whether your colleague needs one model or the whole record, and predict once in the new place.

@@ -12,7 +12,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 SPECIMENS, SCANS, TRAIN_ROWS = 14, 3, 30
 

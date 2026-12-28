@@ -45,7 +45,7 @@ from sklearn.preprocessing import StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.visualization import chart
+from nirs4all import chart
 
 
 def branch_names(result):

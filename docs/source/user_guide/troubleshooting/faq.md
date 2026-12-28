@@ -315,7 +315,7 @@ for pred in result.top(5):
 ### How do I visualize results?
 
 ```python
-from nirs4all.visualization import chart
+from nirs4all import chart
 
 chart("top_models", result, k=10).save("top_models.svg")
 chart("score_heatmap", result, x="model", y="steps").save("heatmap.svg")

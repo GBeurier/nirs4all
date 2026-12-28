@@ -26,7 +26,7 @@ Difficulty: **
 import argparse
 
 import nirs4all
-from nirs4all.visualization import chart
+from nirs4all import chart
 
 parser = argparse.ArgumentParser(description="R04 Prediction Analysis & Visualization Reference")
 parser.add_argument("--plots", action="store_true", help="Save the charts")

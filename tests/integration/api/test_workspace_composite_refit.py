@@ -11,7 +11,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 SPLIT = KFold(3, shuffle=True, random_state=42)
 SCALED = [SPLIT, StandardScaler(), {"y_processing": StandardScaler()}, Ridge(alpha=1.0)]

@@ -169,7 +169,7 @@ Bundles are designed to be portable:
 ### Reading a Workspace
 
 ```python
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 with open_workspace("workspace") as workspace:
     runs = workspace.find_runs()
@@ -298,7 +298,7 @@ logger.info(f"Prediction batch: n={len(preds.values)}, mean={preds.values.mean()
 - Making one file of the workspace for a colleague
 
 ```python
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 with open_workspace("workspace") as workspace:
     best = workspace.predictions().top(1)[0]

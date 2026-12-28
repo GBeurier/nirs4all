@@ -7,9 +7,8 @@ from nirs4all_core import (
     calibrate_predictions,
     open_experiment,
     run_multimodal,
-    save_experiment,
+    generate_variants,
 )
-from nirs4all_core import generate as generate_variants
 from nirs4all_core.generator import recipe_keywords as get_keyword_registry
 from nirs4all_core.methods import UnsupportedRecipe
 
@@ -65,7 +64,6 @@ __all__ = [
     "robustness_rows",
     "run",
     "run_multimodal",
-    "save_experiment",
     "save_workspace_calibrated_result",
     "save_workspace_robustness_report",
     "session",

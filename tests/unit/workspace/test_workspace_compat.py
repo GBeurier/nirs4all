@@ -11,7 +11,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 
 def test_a_run_in_the_folder_of_an_old_script_says_how_to_choose_another_one(tmp_path, monkeypatch):
@@ -52,7 +52,7 @@ def test_a_list_of_runs_does_not_load_the_training(tmp_path):
     nirs4all.run([KFold(2), Ridge()], (X, X[:, 0]), save_charts=False, verbose=0, workspace_path=tmp_path / "project").close()
     code = """
 import sys
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 with open_workspace(sys.argv[1]) as workspace:
     assert len(workspace.find_runs()) == 1

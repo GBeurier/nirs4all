@@ -26,7 +26,7 @@ Use this as the default pattern:
 ```python
 import nirs4all
 from n4m import roles
-from nirs4all.visualization import chart
+from nirs4all import chart
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import ElasticNet, Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
@@ -130,7 +130,7 @@ Recommended order:
 - A metric is in `row["scores"]["val"]["rmse"]`. `row["rmse"]` does not exist.
 - Give a `random_state` to `run` and to each splitter that draws.
 - Put the steps that correct each spectrum (SNV, MSC, a derivative) before those that scale the columns (`StandardScaler`).
-- To draw the results, use `nirs4all.visualization.chart` after the run.
+- To draw the results, use `nirs4all.chart` after the run.
 
 ### 3.3 Preferred style
 
@@ -444,7 +444,7 @@ predict_df.to_csv("new_predictions.csv", index=False)
 `chart(name, result, **options)` draws a run. Core computes the numbers.
 
 ```python
-from nirs4all.visualization import chart
+from nirs4all import chart
 
 chart("top_models", result, k=5).save("top_models.svg")   # .svg or .png
 chart("score_heatmap", result, x="model", y="steps").save("heatmap.svg")

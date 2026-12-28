@@ -73,7 +73,7 @@ print("-" * 60)
 # Get wavelengths from a reference dataset
 ref_config = DatasetConfigs("sample_data/regression_2")
 ref_dataset = list(ref_config.iter_datasets())[0]
-target_wavelengths = np.sort(ref_dataset.float_headers(0))
+target_wavelengths = np.sort(ref_dataset.bands(src=0))
 
 print("Reference dataset wavelengths:")
 print(f"   Count: {len(target_wavelengths)} points")
@@ -89,7 +89,7 @@ print("-" * 60)
 # Load source dataset to demonstrate resampling
 src_config = DatasetConfigs("sample_data/regression_3")
 src_dataset = list(src_config.iter_datasets())[0]
-src_wavelengths = src_dataset.float_headers(0)
+src_wavelengths = src_dataset.bands(src=0)
 
 src_X = src_dataset.x({"partition": "train"}, layout="2d")
 order = np.argsort(src_wavelengths)

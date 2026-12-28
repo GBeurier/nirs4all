@@ -73,7 +73,7 @@ The parameters that a search found are in `result.tuning_best_params` and `resul
 ## Charts
 
 ```python
-from nirs4all.visualization import chart
+from nirs4all import chart
 
 chart("top_models", result, k=10).save("top_models.svg")
 chart("score_heatmap", result, x="model", y="steps").save("heatmap.svg")
@@ -85,7 +85,7 @@ chart("score_distribution", result, scope="cv").save("scores.png")
 ## Compare the runs of a workspace
 
 ```python
-from nirs4all.workspace import get_active_workspace, open_workspace
+from nirs4all import get_active_workspace, open_workspace
 
 with open_workspace(get_active_workspace()) as workspace:
     for run in workspace.find_runs():

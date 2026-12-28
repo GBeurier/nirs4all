@@ -12,7 +12,7 @@ import pytest
 from nirs4all_core import RunResult, open_workspace_experiment
 
 import nirs4all
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 
 needs_read_at_revision = pytest.mark.skipif(
     "at_revision" not in signature(open_workspace_experiment).parameters,

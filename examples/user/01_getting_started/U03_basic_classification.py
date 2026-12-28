@@ -44,7 +44,7 @@ except ImportError:
 from n4m.roles import FirstDerivative, Haar
 
 import nirs4all
-from nirs4all.visualization import chart
+from nirs4all import chart
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U03 Basic Classification Example')

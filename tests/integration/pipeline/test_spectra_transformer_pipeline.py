@@ -187,7 +187,7 @@ class TestSpectraTransformerPipeline:
         transform_wavelengths = WavelengthRecordingTransformer.get_transform_wavelengths()
         assert transform_wavelengths is not None
         assert len(transform_wavelengths) == n_features
-        np.testing.assert_allclose(transform_wavelengths, dataset.float_headers(), atol=2e-12, rtol=0)
+        np.testing.assert_allclose(transform_wavelengths, dataset.bands(), atol=2e-12, rtol=0)
 
         # Verify wavelengths were passed to fit
         fit_wavelengths = WavelengthRecordingTransformer.get_fit_wavelengths()
@@ -222,7 +222,7 @@ class TestSpectraTransformerPipeline:
         transform_wavelengths = WavelengthRecordingTransformer.get_transform_wavelengths()
         assert transform_wavelengths is not None
         assert len(transform_wavelengths) == n_features
-        np.testing.assert_allclose(transform_wavelengths, dataset.float_headers(), atol=2e-12, rtol=0)
+        np.testing.assert_allclose(transform_wavelengths, dataset.bands(), atol=2e-12, rtol=0)
 
         # Verify pipeline ran successfully
         assert predictions.num_predictions > 0
@@ -299,7 +299,7 @@ class TestSpectraTransformerPipeline:
         transform_wavelengths = WavelengthRecordingTransformer.get_transform_wavelengths()
         assert transform_wavelengths is not None
         assert len(transform_wavelengths) == n_features
-        np.testing.assert_allclose(transform_wavelengths, dataset.float_headers(), atol=2e-12, rtol=0)
+        np.testing.assert_allclose(transform_wavelengths, dataset.bands(), atol=2e-12, rtol=0)
 
         # Verify pipeline ran successfully
         assert predictions.num_predictions > 0

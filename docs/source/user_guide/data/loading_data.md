@@ -393,7 +393,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pandas as pd
-from nirs4all_core import open_workspace
+from nirs4all import open_workspace
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold
 

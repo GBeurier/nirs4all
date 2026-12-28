@@ -59,7 +59,7 @@ nirs4all_predict("model.n4a", as.matrix(new[, -(1:2)]), sample_ids = new$sample_
 rows = strsplit(strtrim(fileread('new.csv')), "\n"); rows = cellfun(@(row) strsplit(row, ','), rows(2:end), 'UniformOutput', false);
 names = cellfun(@(row) row{1}, rows, 'UniformOutput', false);
 X = cell2mat(cellfun(@(row) str2double(row(3:end)), rows(:), 'UniformOutput', false));
-prediction = nirs4all.predict('model.n4a', X, 'sampleIds', names);
+prediction = nirs4all.predict('model.n4a', X, 'sample_ids', names);
 [prediction.sample_ids(:), num2cell(prediction.y_pred)]
 ```
 
@@ -73,7 +73,7 @@ import { readFile } from 'node:fs/promises';
 import { predict } from 'nirs4all';
 
 const rows = (await readFile('new.csv', 'utf8')).trim().split('\n').slice(1).map((line) => line.split(','));
-const prediction = await predict('model.n4a', rows.map((row) => row.slice(2).map(Number)), { sampleIds: rows.map((row) => row[0]) });
+const prediction = await predict('model.n4a', rows.map((row) => row.slice(2).map(Number)), { sample_ids: rows.map((row) => row[0]) });
 console.log(prediction.sample_ids, prediction.y_pred);
 ```
 

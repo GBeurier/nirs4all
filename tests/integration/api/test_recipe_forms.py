@@ -14,7 +14,7 @@ from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
 
 import nirs4all
 from nirs4all.operators.models import MetaModel
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 from tests._core_reads import predict_stored
 
 _RNG = np.random.default_rng(1)

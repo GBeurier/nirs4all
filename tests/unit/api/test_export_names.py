@@ -38,7 +38,7 @@ def test_calibration_without_samples_names_the_partitions():
     dataset = SpectroDataset("small")
     dataset.add_samples(X, {"partition": "train"})
     dataset.add_targets(Y)
-    with pytest.raises(ValueError, match="no row in the partition calibration. Its partitions are: train"):
+    with pytest.raises(ValueError, match="no row in the partition calibration.*partitions are: train"):
         nirs4all.calibrate(PLSRegression(2).fit(X, Y), dataset, selector={"partition": "calibration"})
 
 

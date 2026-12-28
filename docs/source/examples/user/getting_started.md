@@ -186,7 +186,7 @@ pipeline = [
 ### Visualization
 
 ```python
-from nirs4all.visualization import chart
+from nirs4all import chart
 
 # Compare top K models
 chart("top_models", result, k=3).save("top_models.svg")

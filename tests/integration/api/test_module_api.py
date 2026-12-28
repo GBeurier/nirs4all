@@ -166,7 +166,7 @@ class TestSessionContextManager:
         for result, seed, refitted, folder in ((of_session, 5, False, "session"), (own, 6, True, "own")):
             assert result.random_state["seed"] == seed
             assert bool(result.filter(fold_id="final")) == refitted
-            with nirs4all.workspace.open_workspace(tmp_path / folder) as workspace:
+            with nirs4all.open_workspace(tmp_path / folder) as workspace:
                 assert [run["run_id"] for run in workspace.find_runs()] == [result.run_id]
 
     def test_a_session_says_what_is_missing(self):

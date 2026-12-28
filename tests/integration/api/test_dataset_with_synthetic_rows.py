@@ -29,7 +29,7 @@ def _dataset(count: int = 2, *, selector: dict | None = None, processing: str = 
     selector = {"partition": "train"} if selector is None else selector
     rows = len(data.index_column("sample", selector))
     source = np.concatenate([NOISY, NOISY[:TOTAL - TRAIN]])[:rows, :count]
-    data.augment_samples(source.reshape(-1, 5), [processing], "noise", selector, count)
+    data.augment_samples(source.reshape(-1, 5), "noise", selector, count, processings=[processing])
     return data
 
 
@@ -50,7 +50,7 @@ def _final(result, model: str | None = None) -> np.ndarray:
 def test_augmented_data_is_stored_under_an_existing_processing(processings) -> None:
     data = SpectroDataset("stored")
     data.add_samples(X[:3])
-    data.augment_samples(NOISY[[0, 2], 0], processings, "noise", count=[1, 0, 1])
+    data.augment_samples(NOISY[[0, 2], 0], "noise", count=[1, 0, 1], processings=processings)
     np.testing.assert_array_equal(data.x_rows([0, 1, 2]), X[:3])
     np.testing.assert_array_equal(data.x_rows([3, 4]), NOISY[[0, 2], 0])
 
@@ -169,7 +169,7 @@ def test_the_groups_of_the_measured_rows_make_the_folds(tmp_path) -> None:
     data.add_targets(Y[:TRAIN])
     data.add_metadata(plots.reshape(-1, 1), headers=["plot"])
     copied = np.arange(TRAIN) % 3 == 0
-    data.augment_samples(NOISY[copied, 0], ["raw"], "noise", count=copied.astype(int).tolist())
+    data.augment_samples(NOISY[copied, 0], "noise", count=copied.astype(int).tolist())
     with nirs4all.run([{"split": GroupKFold(3), "group_by": "plot"}, Ridge()], data, workspace_path=tmp_path) as result:
         for fold, (fit, validation) in enumerate(GroupKFold(3).split(X[:TRAIN], groups=plots)):
             row, = result.filter(partition="val", fold_id=f"fold{fold}")

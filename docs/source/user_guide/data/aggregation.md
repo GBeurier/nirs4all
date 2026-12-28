@@ -22,7 +22,7 @@ Setting `repetition` automatically enables both behaviors. You only need a singl
 ```python
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.visualization import chart
+from nirs4all import chart
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
@@ -106,7 +106,7 @@ validation score is the mean of the folds, per spectrum.
 `by_repetition` of `chart` joins the predictions of the scans of a sample, as `result.top` does:
 
 ```python
-from nirs4all.visualization import chart
+from nirs4all import chart
 
 chart("top_models", result, k=5)                            # One point for each spectrum
 chart("top_models", result, k=5, by_repetition="sample_id")  # One point for each sample
@@ -192,7 +192,7 @@ Each soil sample has 4 spectral scans to reduce measurement noise.
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.visualization import chart
+from nirs4all import chart
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler

@@ -18,7 +18,7 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 
 import nirs4all
-from nirs4all.workspace import open_workspace
+from nirs4all import open_workspace
 from tests.fixtures.spectra import regression_dataset
 
 pytestmark = pytest.mark.methods
