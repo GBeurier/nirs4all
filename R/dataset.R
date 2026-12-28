@@ -9,7 +9,7 @@
 #'   several sources. Or files, which IO reads: the path of a table or of a file of an instrument, of a folder, or of a
 #'   configuration in YAML or JSON; several paths; or the configuration as a list, as `list(train_x = "X.csv", train_y = "y.csv")`.
 #'   Or the record of IO, as a list or as JSON text. `NA` is a missing value, which the `na_policy` of a recipe reads.
-#'   The column names become the names of the features.
+#'   Numeric column names give wavelengths in nm. Other column names name the features.
 #' @param y The target: numbers (`NA` when not measured), or the classes as a factor, text or
 #'   logical values. A matrix or a data frame has one column for each target.
 #' @param sample_ids The names of the rows: unique text or whole numbers. By default those of the metadata column
@@ -22,9 +22,9 @@
 #'   once in the scores.
 #' @param partition `"train"`, `"val"` or `"test"`, for all rows or for each of them, or a list with the numbers of the rows of
 #'   each partition. The rows of `"val"` choose the variant, in the place of folds. By default all the rows train.
-#' @param feature_names Names of the columns of one source, in place of wavelengths.
+#' @param feature_names Names in place of wavelengths. For several sources, give a list of vectors.
 #' @param target_names Names of the columns of the target.
-#' @param wavelengths The position of each column, for one source.
+#' @param wavelengths The position of each column, or one vector for each source.
 #' @param unit The unit of `wavelengths`: `"nm"` or `"cm-1"`.
 #' @param task_type `"regression"` or `"classification"`, for a target whose type does not say it.
 #' @param folds Your folds: a list of `list(fold_id =, train_sample_ids =, validation_sample_ids =)`.
@@ -52,7 +52,8 @@ nirs4all_dataset <- function(X, y = NULL, sample_ids = NULL, metadata = NULL, gr
   if (held && nargs() == 1L) return(X)
   record <- if (!held) .nirs4all_record_text(X)
   if (held || !is.null(record)) {
-    if (!is.null(y) || !is.null(sample_ids) || !is.null(metadata) || !is.null(groups) || !is.null(partition) || !is.null(independent_unit_ids))
+    if (!is.null(y) || !is.null(sample_ids) || !is.null(metadata) || !is.null(groups) || !is.null(partition) || !is.null(independent_unit_ids) ||
+        !is.null(target) || !is.null(feature_names) || !is.null(wavelengths) || !is.null(target_names))
       stop("this dataset already holds its target, its names, its partitions and its metadata", call. = FALSE)
     if (!is.null(attr(X, "view"))) {
       fields <- Filter(Negate(is.null), list(name = name, task_type = task_type, repetition = repetition, aggregate = aggregate))
@@ -71,19 +72,20 @@ nirs4all_dataset <- function(X, y = NULL, sample_ids = NULL, metadata = NULL, gr
     return(data)
   }
   files <- .nirs4all_files(X)
-  sources <- if (is.null(files)) .nirs4all_sources(X, wavelengths, unit, feature_names)
+  sources <- if (is.null(files)) .nirs4all_sources(X)
   metadata <- .nirs4all_columns(metadata)
-  n <- if (is.null(sources)) length(sample_ids) else nrow(sources$matrices[[1L]])
-  ids <- if (!is.null(sample_ids)) .nirs4all_id_strings(sample_ids, n)
+  ids <- if (!is.null(sample_ids)) .nirs4all_id_cells(sample_ids)
   for (part in sources$matrices) .nirs4all_check_row_names(part, ids, "X")
   .nirs4all_check_row_names(y, ids, "y")
-  known <- .nirs4all_targets(y, task_type)
+  known <- .nirs4all_targets(y)
   quoted <- function(value) .nirs4all_maybe(value, .nirs4all_quote)
   rows <- .nirs4all_object(
     name = quoted(if (is.null(name) && !is.null(sources)) "dataset" else name), sources = sources$described,
-    sample_ids = .nirs4all_maybe(ids, .nirs4all_values), targets = known$targets, target_names = if (is.null(target_names)) known$names else .nirs4all_values(as.character(target_names)), task_type = quoted(known$task),
+    wavelengths = .nirs4all_maybe(.nirs4all_numbers(wavelengths, "wavelengths"), .nirs4all_values), unit = if (!is.null(wavelengths)) quoted(unit),
+    feature_names = .nirs4all_maybe(feature_names, .nirs4all_values),
+    sample_ids = .nirs4all_maybe(ids, function(x) .nirs4all_quote(as.list(x))), targets = known$targets, target_names = if (is.null(target_names)) known$names else .nirs4all_values(as.character(target_names)), task_type = quoted(task_type),
     metadata = if (length(metadata)) do.call(.nirs4all_object, lapply(metadata, .nirs4all_values)),
-    groups = if (.nirs4all_is_path(groups) && n != 1L) quoted(groups) else .nirs4all_maybe(groups, function(groups) .nirs4all_values(.nirs4all_cells(groups, "groups"))),
+    groups = if (.nirs4all_is_path(groups)) quoted(groups) else .nirs4all_maybe(groups, function(groups) .nirs4all_values(.nirs4all_cells(groups, "groups"))),
     partitions = .nirs4all_maybe(partition, .nirs4all_partitions), repetition = quoted(repetition), independent_unit_ids = quoted(independent_unit_ids),
     folds = .nirs4all_maybe(folds, .nirs4all_folds), aggregate = .nirs4all_maybe(aggregate, .nirs4all_name_or))
   .nirs4all_read_dataset(rows, sources$matrices, .nirs4all_maybe(operands), files, quoted(target), TRUE)
@@ -157,17 +159,13 @@ print.nirs4all_dataset <- function(x, ...) {
 .nirs4all_values <- function(values) as.character(jsonlite::toJSON(unname(values), digits = I(17L), na = "null", auto_unbox = FALSE))
 
 # The matrices and what the user says of their columns.
-.nirs4all_sources <- function(X, wavelengths, unit, feature_names = NULL) {
-  if (!is.null(wavelengths) && !is.null(feature_names)) stop("give wavelengths or feature_names", call. = FALSE)
+.nirs4all_sources <- function(X) {
   several <- is.list(X) && !is.data.frame(X)
-  if (several && (!is.null(wavelengths) || !is.null(feature_names))) stop("wavelengths and feature_names describe one source", call. = FALSE)
   matrices <- lapply(if (several) X else list(X), .nirs4all_matrix)
   names <- if (is.null(names(matrices))) rep("", length(matrices)) else names(matrices)
   described <- Map(function(source, name) {
-    bands <- if (is.null(feature_names)) colnames(source) else as.character(feature_names)
-    .nirs4all_object(name = if (nzchar(name)) .nirs4all_quote(name), unit = if (!is.null(wavelengths)) .nirs4all_quote(unit),
-      headers = if (!is.null(wavelengths)) .nirs4all_values(as.numeric(.nirs4all_numbers(wavelengths, "wavelengths"))) else
-        if (!is.null(bands) && !anyNA(bands)) .nirs4all_values(bands))
+    .nirs4all_object(name = if (nzchar(name)) .nirs4all_quote(name),
+                     columns = .nirs4all_maybe(colnames(source), .nirs4all_values))
   }, matrices, names)
   list(matrices = unname(matrices), described = .nirs4all_list(described))
 }
@@ -203,18 +201,17 @@ print.nirs4all_dataset <- function(x, ...) {
   Map(.nirs4all_cells, metadata, paste("the metadata column", names(metadata)))
 }
 
-# Numbers are measured values, and factors, text and logical values are classes.
-.nirs4all_targets <- function(y, task_type) {
-  if (is.null(y)) return(list(task = task_type))
+# Keep the type of each column of a data frame, including factor labels.
+.nirs4all_targets <- function(y) {
+  if (is.null(y)) return(NULL)
   y <- .nirs4all_numbers(y, "y")
-  columns <- if (is.data.frame(y)) as.list(y) else if (is.matrix(y)) asplit(y, 2L) else list(as.vector(y))
-  if (is.factor(y)) columns <- list(y)
-  classes <- !all(vapply(columns, function(column) is.numeric(column) && !is.object(column), logical(1)))
-  if (!classes && any(is.infinite(unlist(columns)))) stop("y has an infinite value: write NA for one that is not measured", call. = FALSE)
-  if (classes) columns <- lapply(columns, as.character)
-  list(targets = .nirs4all_list(vapply(columns, function(column) .nirs4all_values(as.vector(column)), "")),
-       names = if (!is.null(names(columns)) && all(nzchar(names(columns)))) .nirs4all_values(names(columns)),
-       task = if (is.null(task_type) && classes) "classification" else task_type)
+  columns <- if (is.data.frame(y)) as.list(y) else if (is.matrix(y)) asplit(y, 2L) else list(y)
+  cells <- function(column) {
+    if (is.numeric(column) && any(is.infinite(column))) stop("y has an infinite value: write NA for one that is not measured", call. = FALSE)
+    .nirs4all_values(if (is.object(column)) as.character(column) else as.vector(column))
+  }
+  list(targets = .nirs4all_list(vapply(columns, cells, "")),
+       names = if (!is.null(names(columns)) && all(nzchar(names(columns)))) .nirs4all_values(names(columns)))
 }
 
 # The host keeps the matrices. IO selects row positions and edits the declarations.
@@ -232,8 +229,13 @@ print.nirs4all_dataset <- function(x, ...) {
 .nirs4all_edit <- function(data, change, options, X = NULL, wavelengths = NULL, unit = NULL, feature_names = NULL) {
   matrices <- .nirs4all_matrices(data)
   if (!is.null(X)) {
-    more <- .nirs4all_sources(X, wavelengths, unit, feature_names)
+    more <- .nirs4all_sources(X)
     options$sources <- .nirs4all_decode(more$described)
+    if (!is.null(feature_names)) options$feature_names <- as.list(feature_names)
+    if (!is.null(wavelengths)) {
+      options$wavelengths <- as.list(.nirs4all_numbers(wavelengths, "wavelengths"))
+      options$unit <- unit
+    }
     options$shapes <- lapply(more$matrices, dim)
   }
   made <- .nirs4all_call(change, record = list(view = attr(data, "view"), options = options))
@@ -264,7 +266,7 @@ print.nirs4all_dataset <- function(x, ...) {
 #' @param sample_ids Sample ids of the marked or added rows. For `nirs4all_x_rows`, the ids to read in the given order, including any copies.
 #' @param X Spectra to append, one matrix or a list of matrices.
 #' @param indexes Named list with partition and sample ids in `sample`.
-#' @param feature_names Names of the columns of one source, in place of wavelengths.
+#' @param feature_names Names in place of wavelengths. For several sources, give a list of vectors.
 #' @param wavelengths,unit Positions of the columns of `X` and their unit, as for [nirs4all_dataset()].
 #' @param augmentation Name of the copies.
 #' @param count Number of copies per selected row.
@@ -299,7 +301,7 @@ nirs4all_x <- function(data, selector = list(), include_augmented = TRUE) {
 #' @rdname nirs4all_rows
 #' @export
 nirs4all_x_rows <- function(data, sample_ids) {
-  rows <- .nirs4all_dataset_ask(data, "dataset_places", sample = as.list(sample_ids))
+  rows <- .nirs4all_dataset_ask(data, "dataset_places", sample = as.list(.nirs4all_id_cells(sample_ids)))
   .nirs4all_spectra(data, as.integer(unlist(rows)) + 1L)
 }
 
@@ -343,7 +345,7 @@ nirs4all_get_tag <- function(data, name, selector = list()) .nirs4all_cells(.nir
 #' @rdname nirs4all_rows
 #' @export
 nirs4all_set_tag <- function(data, name, sample_ids, values) {
-  .nirs4all_edit(data, "set_tag", list(name = name, sample = as.list(sample_ids), values = values))
+  .nirs4all_edit(data, "set_tag", list(name = name, sample = as.list(.nirs4all_id_cells(sample_ids)), values = values))
 }
 
 #' @rdname nirs4all_rows
@@ -377,7 +379,7 @@ nirs4all_update_metadata <- function(data, column, values, selector = list(), in
 #' @rdname nirs4all_rows
 #' @export
 nirs4all_add_targets <- function(data, values) {
-  known <- .nirs4all_targets(values, NULL)
+  known <- .nirs4all_targets(values)
   .nirs4all_edit(data, "add_targets", list(columns = .nirs4all_decode(known$targets),
                                           target_names = if (!is.null(known$names)) .nirs4all_decode(known$names)))
 }
@@ -385,10 +387,8 @@ nirs4all_add_targets <- function(data, values) {
 #' @rdname nirs4all_rows
 #' @export
 nirs4all_add_samples <- function(data, X, indexes = list(), wavelengths = NULL, unit = "nm", feature_names = NULL) {
-  sample_ids <- indexes$sample
-  partition <- if (is.null(indexes$partition)) "train" else indexes$partition
-  .nirs4all_edit(data, "add_samples", list(partition = partition, sample = if (!is.null(sample_ids)) as.list(as.character(sample_ids))), X,
-    wavelengths, unit, feature_names)
+  if (!is.null(indexes$sample)) indexes$sample <- as.list(.nirs4all_id_cells(indexes$sample))
+  .nirs4all_edit(data, "add_samples", indexes, X, wavelengths, unit, feature_names)
 }
 
 #' @rdname nirs4all_rows

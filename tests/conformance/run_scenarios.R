@@ -181,7 +181,13 @@ observe <- function(plan, work) {
     records <- lapply(recipe$cases, function(case) {
       options <- lapply(case$options, unlist)
       if (!is.null(case$options$metadata)) options$metadata <- lapply(case$options$metadata, unlist)
-      data <- do.call(nirs4all_dataset, c(list(matrix_of(recipe$x), matrix_of(recipe$y)), options))
+      if (!is.null(case$options$sample_ids)) options$sample_ids <- case$options$sample_ids
+      if (isTRUE(case$integer64)) options$sample_ids <- bit64::as.integer64(unlist(options$sample_ids))
+      x <- matrix_of(recipe$x)
+      if (!is.null(case$columns)) x <- setNames(as.data.frame(x), unlist(case$columns))
+      y <- if (is.null(case$targets)) matrix_of(recipe$y) else as.data.frame(lapply(case$targets, unlist), stringsAsFactors = TRUE)
+      data <- tryCatch(do.call(nirs4all_dataset, c(list(x, y), options)), error = identity)
+      if (inherits(data, "error")) return(list(refusal = conditionMessage(data)))
       if (!is.null(case$metadata)) data <- nirs4all_add_metadata(data, lapply(case$metadata, unlist))
       if (!is.null(case$declare)) data <- nirs4all_declare(data, case$declare)
       if (isTRUE(case$append)) {
