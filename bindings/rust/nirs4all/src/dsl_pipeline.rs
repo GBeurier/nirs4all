@@ -2028,6 +2028,11 @@ fn fit_dsl_fields(
         crate::run_options::workspace().is_some() || crate::run_options::results_path().is_some();
     #[cfg(target_arch = "wasm32")]
     let saving = false;
+    // A saved run gets its hash while encoding the score set.
+    if !saving {
+        results.manifest["score_set_hash"] =
+            json!(dag_ml_results::score_set_hash(&results.score_set));
+    }
     // Keep the typed model until its archive is written.
     let (mut run, proofs) = if saving && top_k > 0 {
         let proofs = training

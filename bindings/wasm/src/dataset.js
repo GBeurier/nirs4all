@@ -9,7 +9,7 @@ export function check_options(given, known) {
   return given ?? {};
 }
 
-const isList = (value) => Array.isArray(value) || ArrayBuffer.isView(value);
+export const isList = (value) => Array.isArray(value) || ArrayBuffer.isView(value);
 const isBlock = (value) => Boolean(value && isList(value.data ?? value.values) && value.rows !== undefined);
 const isTable = (value) => isList(value) || isBlock(value);
 const isMatrix = (value) => isBlock(value) || isList(value) && isList(value[0]);

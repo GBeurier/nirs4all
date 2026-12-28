@@ -345,15 +345,14 @@ fn rows_as_read<'a>(
         return Ok((Cow::Owned(read.into_owned()), warnings));
     }
     let Some(schemas) = config["sources"].as_array() else {
-        let source_id = config["source_id"].as_str().unwrap_or_default();
-        let same = |signed: &&Value| compare_schema(value, source_id, signed).is_ok();
-        let Some(signed) = signed.filter(|signed| !same(signed)) else {
+        let Some(signed) = signed else {
             return Ok((Cow::Borrowed(value), Vec::new()));
         };
-        let read = with_training_bands(config, signed, value).map_err(NativeActionError::Schema)?;
+        let read =
+            with_training_bands(config, signed, value, false).map_err(NativeActionError::Schema)?;
         return Ok((Cow::Owned(read.0), read.1));
     };
-    let read = as_read(config, &Value::Null, value).map_err(NativeActionError::Record)?;
+    let read = as_read(config, &Value::Null, value, false).map_err(NativeActionError::Record)?;
     for schema in schemas {
         let name = schema["name"].as_str().unwrap_or_default();
         compare_schema(&read.record, name, schema)?;
@@ -604,19 +603,17 @@ impl StoredTraining {
     /// `record` with the bands of the training in each source, and what the user has to know.
     pub(crate) fn with_training_bands(&self, record: &Value) -> ActionResult<(Value, Vec<String>)> {
         let signed = self.metadata("raw_source_schema");
-        with_training_bands(&self.config(), signed.unwrap_or(&Value::Null), record).map_err(|e| {
+        with_training_bands(
+            &self.config(),
+            signed.unwrap_or(&Value::Null),
+            record,
+            false,
+        )
+        .map_err(|e| {
             NativeActionError::Schema(format!(
                 "the new data does not match the fitted estimator: {e}"
             ))
         })
-    }
-
-    /// The fitted steps take the variables of their training, in the same order.
-    pub(crate) fn check_same_bands(&self, normalized: &Value) -> ActionResult<()> {
-        let schema = self.metadata("raw_source_schema").unwrap_or(&Value::Null);
-        as_read(&self.config(), schema, normalized)
-            .map(|_| ())
-            .map_err(NativeActionError::Schema)
     }
 
     /// Every fitted step before the model.

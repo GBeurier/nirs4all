@@ -542,7 +542,7 @@ pub fn robustness(
     for dataset in datasets {
         let given = tables(dataset, opened.config())?;
         contents.push(RowIdentity::dataset_of(&given));
-        let read = with_training_bands(opened.config(), &signed, &given)?;
+        let read = with_training_bands(opened.config(), &signed, &given, false)?;
         *dataset = read.0;
         warnings.extend(read.1);
     }

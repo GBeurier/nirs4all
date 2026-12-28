@@ -621,14 +621,12 @@ pub(crate) fn retrain_stored(
     // The kept steps read the bands of their training. The new archive keeps the rows as read.
     let given = normalized_record(&decode_record(request.record, request.memory_budget)?)?;
     let (read, warnings) = stored.with_training_bands(&given)?;
-    if read == given {
-        return retrain_rows(stored, request);
+    let record;
+    let mut request = request;
+    if read != given {
+        record = serde_json::to_vec(&read).map_err(|e| NativeActionError::Record(e.to_string()))?;
+        request.record = &record;
     }
-    let record = serde_json::to_vec(&read).map_err(|e| NativeActionError::Record(e.to_string()))?;
-    let request = NativeRetrainRequest {
-        record: &record,
-        ..request
-    };
     let mut made = retrain_rows(stored, request)?;
     made.warnings.extend(warnings);
     Ok(made)
@@ -664,7 +662,7 @@ fn retrain_rows(
         });
     }
     let value = decode_record(request.record, request.memory_budget)?;
-    let normalized = normalized_record(&value)?;
+    normalized_record(&value)?;
     let (mut retrain, mut changed) = (UnscoredRetrain::default(), None);
     if let RetrainMode::Transfer { new_model } = &request.mode {
         let model =
@@ -679,7 +677,6 @@ fn retrain_rows(
             ),
             None => None,
         };
-        stored.check_same_bands(&normalized)?;
         retrain = stored.transfer();
     }
     configure_attested_methods_runtime(request.runtime.library, request.runtime.expected_sha256)?;

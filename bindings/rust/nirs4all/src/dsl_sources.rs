@@ -525,6 +525,7 @@ pub(crate) fn with_training_bands(
     config: &Value,
     signed: &Value,
     dataset: &Value,
+    display: bool,
 ) -> Result<(Value, Vec<String>), String> {
     let mut record = io::normalize_dataset(dataset)?;
     let sources = record["dataset"]["sources"].as_array_mut();
@@ -534,7 +535,7 @@ pub(crate) fn with_training_bands(
     // A series has no bands.
     for source in sources.iter_mut().filter(|source| !is_series(source)) {
         if let Some(schema) = trained_schema(config, signed, source, only) {
-            warnings.extend(take_training_bands(source, schema)?);
+            warnings.extend(take_training_bands(source, schema, display)?);
         }
     }
     Ok((record, warnings))
@@ -542,9 +543,14 @@ pub(crate) fn with_training_bands(
 
 /// The sources of `dataset` that the model of `config` reads, with the bands of its training.
 /// `signed` is the schema of its only source.
-pub(crate) fn as_read(config: &Value, signed: &Value, dataset: &Value) -> Result<AsRead, String> {
+pub(crate) fn as_read(
+    config: &Value,
+    signed: &Value,
+    dataset: &Value,
+    display: bool,
+) -> Result<AsRead, String> {
     let dataset = tables(dataset, config)?;
-    let (mut record, mut warnings) = with_training_bands(config, signed, &dataset)?;
+    let (mut record, mut warnings) = with_training_bands(config, signed, &dataset, display)?;
     let count = config["repetitions"].as_u64().map(|count| count as usize);
     let source_id = config["source_id"].as_str().unwrap_or_default();
     if count.is_some() {
@@ -836,7 +842,7 @@ pub(crate) fn matrix_rows(
 
 /// The rows of `dataset` for the model of `config`. `signed` is the schema of its only source.
 pub(crate) fn new_rows(config: &Value, signed: &Value, dataset: &Value) -> Result<NewRows, String> {
-    let read = as_read(config, signed, dataset)?;
+    let read = as_read(config, signed, dataset, true)?;
     let joined = read.joined()?;
     let sources = read.record["dataset"]["sources"].as_array();
     let sources = sources.ok_or("the dataset has no source")?;
