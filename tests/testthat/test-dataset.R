@@ -205,3 +205,22 @@ test_that("a list of names keeps its R types until IO reads them", {
   skip_without_core()
   expect_identical(unlist(record(X[1:2, ], sample_ids = list("a", 2L))$sample_ids), c("a", "2"))
 })
+
+test_that("R column numbers follow bands, measurements and masks", {
+  skip_without_core()
+  values <- cbind(V1 = c(10, 12), V2 = c(190, 188))
+  mask <- cbind(V1 = c(TRUE, FALSE), V2 = c(FALSE, TRUE))
+  prediction <- structure(list(), native_json = '{"cut_points":[[11],[189]]}')
+  for (table in list(as.matrix, as.data.frame)) {
+    original <- table(values)
+    reversed <- original[, 2:1]
+    expect_null(record(original)$sources[[1L]]$feature_names)
+    read <- record(reversed, reversed)
+    expect_identical(unlist(read$sources[[1L]]$feature_names), c("1", "0"))
+    expect_identical(unlist(read$target_names), c("y1", "y0"))
+    cut <- nirs4all_scoring_targets(prediction, reversed, table(mask[, 2:1]))
+    expect_equal(cut$values, matrix(c(NA, 0, 0, NA), 2))
+    cut <- nirs4all_scoring_targets(prediction, original, table(mask[, 2:1]))
+    expect_equal(cut$values, matrix(c(0, NA, NA, 0), 2))
+  }
+})
