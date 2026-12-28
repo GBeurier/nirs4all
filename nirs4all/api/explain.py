@@ -26,12 +26,29 @@ def explain(
     model: RunResult | Mapping[str, Any] | str | Path,
     data: Data,
     *,
+    method: str = "auto",
+    n_background: int = 100,
+    background_indices: Sequence[int] | None = None,
+    sample_indices: Sequence[int] | None = None,
+    output: int | str | None = None,
+    feature_names: Sequence[str] | None = None,
+    group_width: int | None = None,
+    group_ranges: Sequence[Sequence[int]] | None = None,
+    baseline: str = "background",
+    n_permutations: int | None = None,
+    n_coalitions: int | None = None,
+    lime_kernel_width: float | None = None,
+    lime_ridge: float | None = None,
+    random_state: int | None = None,
+    engine: str = "n4m",
+    include_rows: bool = False,
+    sample_ids: Sequence[str] | None = None,
     name: str = "explain_dataset",
     verbose: int = 1,
     plots_visible: bool = True,
-    n_background: int | None = None,
-    method: str = "auto",
-    **shap_params: Any,
+    visualizations: Sequence[str] | None = None,
+    output_dir: str | Path | None = None,
+    **layout: Any,
 ) -> ExplainResult:
     """Explain the predictions of a model that ``nirs4all.run`` fitted.
 
@@ -66,25 +83,26 @@ def explain(
             - ``"occlusion"``: change of the prediction when one group is hidden. The values of these
               two do not add up to the prediction.
 
-        **shap_params: More options.
-
-            - ``engine``: ``"n4m"`` (default), ``"shap"`` or ``"lime"``. The last two need their package,
-              explain columns one by one and have no ``linear``.
-            - ``sample_indices``: rows of ``data`` to explain, all by default.
-            - ``background_indices``: rows of ``data`` that the background is drawn from, all by default. To
-              compare test rows with the training rows, give both in ``data`` and name them here.
-            - ``group_width`` or ``group_ranges`` (``[[start, end], ...]``, the end excluded): columns that are
-              explained together. With more than 20 columns, a sampled method takes groups of 20.
-            - ``baseline``: ``"background"``, ``"mean"`` or ``"interpolate"``.
-            - ``n_permutations``, ``n_coalitions`` and ``seed``; for ``"lime"`` also ``lime_kernel_width``
-              and ``lime_ridge``.
-            - ``output``: name or number of the target or the class of ``values``. The record has all of them.
-            - ``feature_names``: names of the columns.
-            - ``visualizations``: figures to draw, among ``"spectral"``, ``"summary"``, ``"waterfall"``,
-              ``"force"`` and ``"beeswarm"``. They need the packages of ``nirs4all[explain]``.
-            - ``output_dir``: folder of the figures, of the values in CSV and of the record in JSON.
-            - ``bin_size``, ``bin_stride``, ``bin_aggregation`` and ``max_display``: layout of the figures,
-              as one value or as a dictionary by figure. A bin counts columns of the data.
+        sample_ids: Names of the rows of a matrix.
+        include_rows: Keep the input rows in the explanation record.
+        engine: ``"n4m"`` (default), ``"shap"`` or ``"lime"``. The last two use their Python packages.
+        sample_indices: Rows to explain, counted from zero. The default is all rows.
+        background_indices: Rows to draw the background from, counted from zero.
+        group_width: Number of columns to explain together.
+        group_ranges: Groups of columns as ``[start, end]`` pairs, counting from zero and excluding the end.
+        baseline: ``"background"``, ``"mean"`` or ``"interpolate"``.
+        n_permutations: Number of permutations to draw.
+        n_coalitions: Number of combinations to draw for kernel or LIME.
+        lime_kernel_width: Width of the LIME kernel.
+        lime_ridge: Ridge penalty for LIME.
+        random_state: Seed of the draws.
+        output: Name or number of the target or class of ``values``. The record has all of them.
+        feature_names: Names of the columns.
+        visualizations: Figures to draw, among ``"spectral"``, ``"summary"``, ``"waterfall"``,
+            ``"force"`` and ``"beeswarm"``. They need the packages of ``nirs4all[explain]``.
+        output_dir: Folder of the figures, the values in CSV and the record in JSON.
+        **layout: ``bin_size``, ``bin_stride``, ``bin_aggregation`` and ``max_display`` for the figures,
+            as one value or as a dictionary by figure. A bin counts columns of the data.
 
     Returns:
         An ``ExplainResult``. ``to_explanation_v1()`` gives the complete record.
@@ -104,10 +122,17 @@ def explain(
         - :func:`nirs4all.predict`: Make predictions
         - :class:`nirs4all.ExplainResult`: Result class
     """
-    options = dict(shap_params)
-    engine = options.pop("engine", None) or "n4m"
-    layout: dict[str, Any] = {key: options.pop(key) for key in ("bin_size", "bin_stride", "bin_aggregation", "max_display") if key in options}
-    figures, folder = options.pop("visualizations", None) or (), options.pop("output_dir", None)
+    options = dict(n_background=n_background, background_indices=background_indices, sample_indices=sample_indices,
+                   output=output, feature_names=feature_names, group_width=group_width, group_ranges=group_ranges,
+                   n_permutations=n_permutations, n_coalitions=n_coalitions, lime_kernel_width=lime_kernel_width,
+                   lime_ridge=lime_ridge, random_state=random_state, include_rows=include_rows, sample_ids=sample_ids)
+    options = {key: value for key, value in options.items() if value is not None}
+    if baseline != "background":
+        options["baseline"] = baseline
+    for key in list(layout):
+        if key not in ("bin_size", "bin_stride", "bin_aggregation", "max_display"):
+            options[key] = layout.pop(key)
+    figures, folder = visualizations or (), output_dir
     if unknown := [figure for figure in figures if figure not in FIGURES]:
         raise ValueError(f"There is no figure `{unknown[0]}`; the figures are {', '.join(FIGURES)}.")
     if "waterfall" in figures:
@@ -122,8 +147,6 @@ def explain(
     fitted = core_model(model)
     if not isinstance(fitted, NativePipeline):
         raise ValueError("`explain` reads a model that `nirs4all.run` fitted: its result, `result.best`, or the `.n4a` file of `result.export` of nirs4all 1.11 or later.")
-    if n_background is not None:
-        options["n_background"] = n_background
     for key in ("sample_indices", "background_indices"):
         if options.get(key) is not None:
             options[key] = np.asarray(options[key]).tolist()
@@ -141,7 +164,7 @@ def explain(
         x = given.pop("x", None)
         record = explain_with(engine, fitted, x, method=method, names=None, **(given | options))
 
-    inputs = record.pop("input_rows", None)
+    inputs = record.get("input_rows") if include_rows else record.pop("input_rows", None)
     index = record["output"]["index"]
     base = record["summary"]["base_value"]
     result = ExplainResult(

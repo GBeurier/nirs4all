@@ -79,7 +79,7 @@ report = nirs4all.robustness(
     {"X": X[new], "y": y[new], "sample_ids": names[new]},
     calibration={"data": (X[calibration], y[calibration], names[calibration]), "coverages": [0.95]},
     scenarios=[
-        {"kind": "spectral_noise", "severity": 0.1, "seed": 1},
+        {"kind": "spectral_noise", "severity": 0.1, "random_state": 1},
         {"kind": "spectral_offset", "severity": 0.02},
         {"kind": "spectral_shift", "severity": 1},
     ],

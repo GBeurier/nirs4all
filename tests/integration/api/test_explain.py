@@ -234,7 +234,7 @@ def test_packages_use_the_same_background_and_bands_as_methods(line, engine):
     model, x = line
     data = SpectroDataset("new")
     data.add_samples(x, {"partition": "test"}, headers=[str(1100 + i) for i in range(5)], header_unit="nm")
-    options = dict(sample_indices=[7, 2], background_indices=[1, 4, 10, 6, 8, 16], n_samples=4)
+    options = dict(sample_indices=[7, 2], background_indices=[1, 4, 10, 6, 8, 16], n_background=4)
     native = explained(model, data, **options).to_explanation_v1()
     result = explained(model, data, engine=engine, **options)
     record = result.to_explanation_v1()

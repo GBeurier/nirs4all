@@ -103,7 +103,7 @@ report = nirs4all.robustness(
     result,
     {"X": X[150:], "y": y[150:], "sample_ids": names[150:], "metadata": {"site": ["north", "south"] * 25}},
     scenarios=[
-        {"kind": "spectral_noise", "severity": 0.05, "seed": 1},
+        {"kind": "spectral_noise", "severity": 0.05, "random_state": 1},
         {"kind": "spectral_offset", "severity": 0.1},
     ],
     slice_by="site",

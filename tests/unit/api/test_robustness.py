@@ -69,6 +69,17 @@ def test_an_estimator_scores_only_the_selected_arrays(data):
     assert score(report["reference"]) == pytest.approx(rmse(y[31::2], model.predict(X[31::2])))
 
 
+def test_scenarios_share_the_seed_unless_they_set_their_own(data):
+    X, y = data
+    model = Ridge().fit(X[:30], y[:30])
+    noise = {"kind": "spectral_noise", "severity": 0.1}
+    rows = (X[30:], y[30:])
+    drawn = nirs4all.robustness(model, rows, [noise], random_state=7)
+    same = nirs4all.robustness(model, rows, [dict(noise, random_state=7)], random_state=8)
+    assert drawn["scenarios"] == same["scenarios"]
+    assert drawn["scenarios"][0]["scenario"]["random_state"] == 7
+
+
 def test_a_model_with_two_targets(data):
     X, y = data
     targets = np.column_stack([y, 2 * y + X[:, 0]])
@@ -111,7 +122,7 @@ def test_a_run_result_and_its_file_on_a_dataset(data, tmp_path):
             assert nirs4all.calibrate(result, rows, selector={"partition": "test"}, coverages=0.8)["guarantee"] == "active"
             with pytest.raises(ValueError, match="no row in the partition val. Its partitions are: test, train"):
                 nirs4all.robustness(result, rows, selector={"partition": "val"})
-        with pytest.raises(ValueError, match="unknown field `site`"):
+        with pytest.raises(ValueError, match="Unknown selector .*site"):
             nirs4all.robustness(result, record_of(dataset), selector={"site": "north"})
 
 
