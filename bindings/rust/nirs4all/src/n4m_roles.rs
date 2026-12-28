@@ -317,6 +317,12 @@ fn param_value(kind: ParamType, value: &Value) -> Option<ParamValue> {
     })
 }
 
+/// A context on the library of the runs: a direct call may be the first one of the process.
+fn context() -> Result<Context, String> {
+    crate::native_methods_replay::select_methods_library()?;
+    Context::new().map_err(native)
+}
+
 fn native(error: n4m::Error) -> String {
     error.to_string()
 }
@@ -661,7 +667,7 @@ impl N4mRolePipeline {
         feature_names: Option<&[&str]>,
         class_names: Option<Vec<ClassLabel>>,
     ) -> Result<Self, String> {
-        let ctx = Context::new().map_err(native)?;
+        let ctx = context()?;
         let mut pipeline = role_pipeline(&ctx, recipe)?;
         if let Some(names) = feature_names {
             pipeline.set_feature_names(&ctx, names).map_err(native)?;
@@ -672,7 +678,7 @@ impl N4mRolePipeline {
 
     /// Serialize already authorized N4ME states without fitting on replay data.
     pub(crate) fn from_refit_states(recipe: &Value, states: &[&[u8]]) -> Result<Value, String> {
-        let ctx = Context::new().map_err(native)?;
+        let ctx = context()?;
         let mut pipeline = role_pipeline(&ctx, recipe)?;
         pipeline.import_states(&ctx, states).map_err(native)?;
         // Each state already crossed the controller's retention check.
@@ -685,7 +691,7 @@ impl N4mRolePipeline {
     pub fn from_json(text: &str) -> Result<Self, String> {
         let envelope = RoleEnvelope::read(text)?;
         let recipe = &envelope.recipe;
-        let ctx = Context::new().map_err(native)?;
+        let ctx = context()?;
         let mut pipeline = role_pipeline(&ctx, recipe)?;
         if let Some(names) = &envelope.feature_names {
             let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -722,7 +728,7 @@ impl N4mRolePipeline {
         if self.is_retention_recipe()? {
             return Err(RETENTION_ONLY.into());
         }
-        let ctx = Context::new().map_err(native)?;
+        let ctx = context()?;
         let payloads = self
             .pipeline
             .export_states(&ctx, allow_training_rows)
@@ -757,7 +763,7 @@ impl N4mRolePipeline {
     ) -> Result<RolePredictions, String> {
         let cols = x.len().checked_div(rows).unwrap_or(0);
         let x_view = matrix(x, rows, cols)?;
-        let ctx = Context::new().map_err(native)?;
+        let ctx = context()?;
         if !self.classifier {
             let out = self
                 .pipeline

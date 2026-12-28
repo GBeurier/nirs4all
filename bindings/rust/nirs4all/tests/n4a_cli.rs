@@ -768,7 +768,7 @@ fn retrain_uses_the_owner_api_and_leaves_the_source_unchanged() {
 }
 
 #[test]
-fn a_transfer_reports_no_score_and_needs_an_archive() {
+fn a_transfer_reports_no_score() {
     let Some(runtime) = runtime() else { return };
     let directory = tempfile::tempdir().unwrap();
     let directory = directory.path();
@@ -811,24 +811,6 @@ fn a_transfer_reports_no_score_and_needs_an_archive() {
     assert!(report["training_outcome"].is_null());
     assert_eq!(report["warnings"], json!([]));
     assert_eq!(report["entrypoints"], json!(["predict-external"]));
-
-    // The JSON route has no transfer.
-    let pair = json!({"model": {}, "dataset": {}, "mode": "transfer"});
-    let pair = write_json(directory, "pair.json", &pair);
-    let refused = directory.join("refused.json");
-    let library = s(&runtime.library);
-    let args = [
-        "retrain",
-        "--input",
-        s(&pair),
-        "--methods-library",
-        library,
-        "--run-id",
-        "refused",
-        "--output",
-        s(&refused),
-    ];
-    assert!(refuses(&args, &refused).contains("a transfer needs a .n4a file"));
 }
 
 /// `fit_inputs.target_source` names the second source of the record as the

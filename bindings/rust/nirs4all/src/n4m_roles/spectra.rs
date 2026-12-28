@@ -60,7 +60,7 @@
 //! measured d of EPO). Its sample IDs must be the spectra sample IDs in the
 //! same order; any other alignment is refused, never reordered.
 
-use super::{matrix, native, recipe_step, roles, Context, N4mRolePipeline, RoleTarget, Value};
+use super::{context, matrix, native, recipe_step, roles, Context, N4mRolePipeline, RoleTarget, Value};
 use n4m::roles::{Estimator, FitInput, FitInputs, InputRequirement, MethodResult, RoleStepInfo};
 
 /// `N4M_CAP_COLUMN_ALIGNED` (Methods ABI 2.24): output column j of the
@@ -374,7 +374,7 @@ impl N4mRolePipeline {
         operands: &SpectraFitInputs<'_>,
     ) -> Result<Self, String> {
         spectra.check()?;
-        let ctx = Context::new().map_err(native)?;
+        let ctx = context()?;
         let mut uses_axis = false;
         for token in recipe
             .get("pipeline")
@@ -478,7 +478,7 @@ impl N4mRolePipeline {
              fit_spectra; this pipeline was fitted untyped or restored from an envelope, so it \
              has no fit sample IDs",
         )?;
-        let ctx = Context::new().map_err(native)?;
+        let ctx = context()?;
         let values = self
             .pipeline
             .fit_keep_mask(&ctx, sample_ids.len())
@@ -557,7 +557,7 @@ impl N4mRolePipeline {
                 return Err("held-out spectra must be on the fitted axis and unit".into());
             }
         }
-        let ctx = Context::new().map_err(native)?;
+        let ctx = context()?;
         let steps = self.pipeline.steps().map_err(native)?;
         let (mut axis, mut unit) = (spectra.axis.clone(), spectra.axis_unit.clone());
         let mut axis_steps = Vec::new();
@@ -751,7 +751,7 @@ impl N4mRolePipeline {
                 last.method_id
             ));
         }
-        let ctx = Context::new().map_err(native)?;
+        let ctx = context()?;
         let out = self.transform_rows(&ctx, spectra, feature_names, external_parameter)?;
         if out.rows != spectra.rows() || out.cols != last.n_features_out {
             return Err(format!(
