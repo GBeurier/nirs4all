@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from .config import DatasetConfigs
-from .dataset import Rows, SpectroDataset, matrices_of, sources_of, target_names_of, target_table, view
+from .dataset import Rows, SpectroDataset, matrices_of, sources_of, target_table, view
 
 
 @runtime_checkable
@@ -76,7 +76,7 @@ def array_rows(
         "sources": sources_of(x if isinstance(x, (list, tuple)) else [x]),
         "partitions": {part: _positions(part, rows, count) for part, rows in (partitions or {}).items()}, "targets": [] if targets is None else nio.target_columns(targets),
         "target_dtype": None if targets is None else targets.dtype.name,
-        "target_names": (target_names_of(y) or []) if target_names is None else list(map(str, target_names)),
+        "target_names": (nio.column_names(y) or []) if target_names is None else list(map(str, target_names)),
         "metadata": columns, "groups": groups, "sample_ids": None if sample_ids is None else nio.metadata_cells(list(sample_ids)),
     })
     return declared

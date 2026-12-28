@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any, Literal
 
 import nirs4all_io as nio
-import pandas as pd
 
 from nirs4all.data.dataset import Rows, SpectroDataset, view
 from nirs4all.data.signal_type import SignalType, SignalTypeInput, normalize_signal_type
@@ -33,15 +32,6 @@ def _declared(
 
 def _describe(config: Any, given: dict[str, Any]) -> dict[str, Any]:
     """Describe one item of the configurations of a run, with its settings."""
-    if isinstance(config, Mapping) and isinstance(config.get("X"), pd.DataFrame) and config.keys() <= {"X", "y", "sample_ids", "metadata", "groups", "target_names", "name"}:
-        from .inputs import array_rows
-
-        fields = dict(config)
-        frame = fields.pop("X")
-        if fields.get("sample_ids") is not None:
-            metadata = fields.get("metadata")
-            fields["metadata"] = {**({} if metadata is None else metadata), "sample_ids": fields["sample_ids"]}
-        config = view(*array_rows(frame, **fields))
     if isinstance(config, SpectroDataset):
         return {"input": {"_preloaded_dataset": config}, "rows": {"name": config.name}}
     if not isinstance(config, (str, Path, Mapping)):
