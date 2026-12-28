@@ -63,6 +63,17 @@ def test_the_declared_column_needs_no_name(scans: tuple[Any, np.ndarray, np.ndar
             assert top["test_score"] == pytest.approx(_rmse(truth.mean(axis=1), prediction.mean(axis=1)), abs=1e-6)
 
 
+def test_results_and_charts_join_the_same_scans(scans: tuple[Any, np.ndarray, np.ndarray]) -> None:
+    result, truth, prediction = scans
+    for by in (True, "sid"):
+        options = dict(by_repetition=by, repetition_method="median")
+        row, = nirs4all.results(result, "top", scope="refit", partition="test", **options)
+        expected = _rmse(truth[:, 0], np.median(prediction, axis=1))
+        assert row["rank_score"] == pytest.approx(expected)
+        chart = nirs4all.chart("observed_predicted", result, scope="refit", **options)
+        assert chart.description["title"].endswith(", scans joined" if by is True else ", scans joined by sid")
+
+
 def test_top_without_aggregation_scores_scans(scans: tuple[Any, np.ndarray, np.ndarray]) -> None:
     result, truth, prediction = scans
     for options in ({}, {"by_repetition": False}):
