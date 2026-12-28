@@ -43,6 +43,24 @@
   known <- .nirs4all_host_library(operator)
   rows <- is.null(known) && .nirs4all_takes_rows(found)
   parameters <- as.list(formals(args(found)))
+  if (!is.null(made$engine) && startsWith(operator, "parsnip::")) {
+    fits <- parsnip::get_fit(sub(".*::", "", operator))
+    fit <- fits$value[fits$engine == made$engine & fits$mode == made$task]
+    if (length(fit)) {
+      target <- paste(fit[[1L]]$func, collapse = "::")
+      engine <- .nirs4all_libraries()[[target]]
+      if (!is.null(engine)) {
+        known$forwards <- c(target, engine$forwards)
+        known$extra <- engine$extra
+        known$open <- FALSE
+      }
+    }
+  }
+  for (target in known$forwards) {
+    extra <- as.list(formals(.nirs4all_host_function(target)))
+    parameters <- c(parameters, extra[setdiff(names(extra), names(parameters))])
+  }
+  parameters[c(known$extra, made$learner_params)] <- list(NULL)
   parameters[names(known$defaults)] <- known$defaults
   if (rows) parameters <- parameters[-1L]
   params <- lapply(setdiff(names(parameters), c("...", known$reserved)), function(name) {
@@ -52,7 +70,8 @@
   })
   roles <- if (rows) changes else if (is.null(known)) c(both, unlist(kinds, use.names = FALSE)) else
     if (is.null(known$task)) both else roles_of(known$task)
-  describe(roles, params, open = isTRUE(known$open) || "..." %in% names(parameters), stateless = rows, labels = is.null(known) && !rows)
+  open <- if (is.null(known)) "..." %in% names(parameters) else isTRUE(known$open) && is.null(made$learner_params)
+  describe(roles, params, open = open, stateless = rows, labels = is.null(known) && !rows)
 }
 
 # What the functions of an operator read beside the rows. Before its parameters are known, it may read all of it.
