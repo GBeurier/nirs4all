@@ -223,7 +223,7 @@ def workspace(path: Any, operation: str, *, read_only: bool = False, **fields: A
     """Run one operation on a workspace and return its result."""
     import nirs4all_core
 
-    return nirs4all_core.native_workspace(getattr(path, "path", path), operation, read_only=read_only, **fields)["result"]
+    return nirs4all_core.native_workspace(path, operation, read_only=read_only, **fields)["result"]
 
 
 def pipeline_columns(recipe: Any, data: Any, source_id: str | None = None) -> dict[str, Any]:
