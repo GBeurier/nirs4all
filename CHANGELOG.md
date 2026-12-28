@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+- A run reads a single recipe file in the same way as a list of files, including in Octave.
+- Python workspace predictions accept NumPy sample IDs. After a failed archive read, even an empty read reports the failure.
 - Saving a run writes its model once and shares the same experiment files between the workspace and the results folder.
 - Removed unused Rust helpers for staged selection, PLS, tuning, file conversion and archive updates, along with unused Python and WebAssembly calls. The recipe and archive formats are unchanged.
 

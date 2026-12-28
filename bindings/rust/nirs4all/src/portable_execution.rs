@@ -1382,6 +1382,9 @@ mod tests {
         assert!(normalized["dataset"]["groups"].is_null());
         assert_eq!(annotations["metadata"], input["metadata"]);
         assert_eq!(annotations["provenance"], input["provenance"]);
+        let mut column = input;
+        column["y"] = json!([[1.0], [2.0]]);
+        assert_eq!(record(&column, "spectra", false).unwrap().0, normalized);
         let (_, _, _, absent) = record(&json!({"X":[[1.0]],"y":[1.0]}), "spectra", false).unwrap();
         assert!(absent.is_empty());
     }

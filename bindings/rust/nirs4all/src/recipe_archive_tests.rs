@@ -704,7 +704,15 @@ fn without_the_host_the_archive_can_be_read_and_names_what_it_needs() {
         let error = with_toys(&hosts, || again(&archive, &data, RetrainMode::Full));
         assert!(error.err().unwrap().contains("toy:lib.Line"));
     }
-    let view = read_n4a_training_view(&archive).unwrap();
+    // A feature required for execution does not prevent inspection.
+    let budget = N4aMemoryBudget::default();
+    let mut manifest = archive.manifest().clone();
+    manifest
+        .required_features
+        .push("nirs4all-web-host@1".into());
+    let (_, bytes) = crate::n4a::write_n4a_update(&archive, manifest, vec![], budget).unwrap();
+    let web = crate::n4a::open_n4a_bytes(&bytes, budget).unwrap();
+    let view = read_n4a_training_view(&web).unwrap();
     assert_eq!(
         serde_json::to_value(&view.outcome.score_set).unwrap(),
         record["results"]["score_set"]
@@ -837,6 +845,11 @@ fn a_saved_run_predicts_from_the_workspace() {
     let values = &data["dataset"]["sources"][0]["array"]["values"];
     let ask = json!({"name": "predict_matrix", "run_id": "dsl-test", "x": values,
         "sample_ids": data["dataset"]["sample_ids"]});
+    let conflict = json!({"name": "predict_matrix", "run_id": "dsl-test", "dataset": data,
+        "sample_ids": data["dataset"]["sample_ids"]});
+    assert!(call(conflict)
+        .unwrap_err()
+        .contains("give `dataset`, or `x`"));
     // The scores need no host.
     let view = call(json!({"name": "query", "run_id": "dsl-test", "arrays": false})).unwrap();
     assert_eq!(view["score_set"], record["results"]["score_set"]);

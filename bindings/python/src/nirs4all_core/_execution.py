@@ -35,21 +35,21 @@ def _owner_call(operation: str, request: dict[str, Any], **flags: Any) -> dict[s
         raise ValueError(str(exc)) from exc
 
 
-def _definition(source: str | Path | dict[str, Any] | list[Any] | PipelineDefinition) -> PipelineDefinition:
-    return source if isinstance(source, PipelineDefinition) else load_pipeline_definition(source)
-
-
 def parse_execution_plan(
     source: str | Path | dict[str, Any] | list[Any] | PipelineDefinition,
 ) -> dict[str, Any]:
     """Return the owner's no-fit admission, retaining complete recipe parameters."""
-    return _admit(_definition(source))
-
-
-def _admit(definition: PipelineDefinition) -> dict[str, Any]:
-    plan = _owner_call("portable-pipeline-plan", {"schema_version": 1, "definition": definition.as_dict()})
-    _warn_edited(definition)
+    _, plan = _admit(source)
     return plan
+
+
+def _admit(source: str | Path | dict[str, Any] | list[Any] | PipelineDefinition) -> tuple[Any, dict[str, Any]]:
+    definition = source if isinstance(source, PipelineDefinition) else load_pipeline_definition(source)
+    document = definition.as_dict()
+    plan = _owner_call("portable-pipeline-plan", {"schema_version": 1, "definition": document})
+    if isinstance(source, PipelineDefinition):
+        _warn_edited(source)
+    return document, plan
 
 
 def _warn_edited(definition: PipelineDefinition) -> None:
@@ -88,14 +88,7 @@ def _dataset_value(dataset: PortableDataset | Mapping[str, Any]) -> dict[str, An
         raw = dict(dataset)
     else:
         raise TypeError("Portable execution requires a PortableDataset or mapping.")
-    value = _json_value(raw)
-    # A dense column target is the same single target on the JSON boundary.
-    # IO records and all their declared facts are forwarded intact.
-    if "X" in value and "y" in value:
-        target = value["y"]
-        if isinstance(target, list) and target and all(isinstance(row, list) and len(row) == 1 for row in target):
-            value["y"] = [row[0] for row in target]
-    return value
+    return _json_value(raw)
 
 
 def run_portable_pipeline(
@@ -107,9 +100,8 @@ def run_portable_pipeline(
     A missing native runtime is an error. No host execution or deployment refit
     substitutes for the declared training or single-holdout evaluation profile.
     """
-    definition = _definition(source)
     # Keep recipe refusals ahead of dataset conversion and library discovery.
-    _admit(definition)
+    document, _ = _admit(source)
     try:
         library = _library(
             os.environ.get("N4M_LIBRARY_PATH") or os.environ.get("N4M_LIB_PATH") or os.environ.get("PLS4ALL_LIB_PATH")
@@ -118,6 +110,6 @@ def run_portable_pipeline(
         raise ImportError("Portable execution requires a Methods library; set N4M_LIBRARY_PATH.") from exc
     return _owner_call(
         "portable-pipeline-run",
-        {"schema_version": 1, "definition": definition.as_dict(), "dataset": _dataset_value(dataset)},
+        {"schema_version": 1, "definition": document, "dataset": _dataset_value(dataset)},
         methods_library=library,
     )

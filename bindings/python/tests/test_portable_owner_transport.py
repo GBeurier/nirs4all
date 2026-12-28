@@ -3,7 +3,6 @@
 import ast
 import json
 import unittest
-from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
@@ -35,8 +34,6 @@ class PortableOwnerTransportTests(unittest.TestCase):
             "group_ids": ["group:1", "group:2"],
             "target": {"name": "response", "grain": "sample"},
         }
-        expected = deepcopy(dataset)
-        expected["y"] = [5, 6]
         # This mock deliberately supplies a winner inconsistent with host min.
         # It witnesses transport only; the real owner decides eligibility.
         response = {"variants": [{"rmse": 0}, {"rmse": 7}], "selected": {"rmse": 7}}
@@ -46,7 +43,7 @@ class PortableOwnerTransportTests(unittest.TestCase):
         self.assertIs(actual, response)
         self.assertEqual(dataset["y"], [[5], [6]])
         self.assertEqual(invoke.call_args.args, (None, "portable-pipeline-run", {
-            "schema_version": 1, "definition": recipe, "dataset": expected,
+            "schema_version": 1, "definition": recipe, "dataset": dataset,
         }))
         self.assertEqual(invoke.call_args.kwargs, {"methods_library": "/shared/libn4m.so"})
 
@@ -69,7 +66,7 @@ class PortableOwnerTransportTests(unittest.TestCase):
         with patch.object(_execution, "_invoke", side_effect=[{}, {}]) as invoke:
             with patch.object(_execution, "_library", return_value="/shared/libn4m.so"):
                 n4core.run_portable_pipeline([{"model": {"class": "n4m.PLS"}}], data)
-        self.assertEqual(invoke.call_args.args[2]["dataset"], {"X": [[1, 2]], "y": [3]})
+        self.assertEqual(invoke.call_args.args[2]["dataset"], {"X": [[1, 2]], "y": [[3]]})
 
     def test_native_refusal_preserves_the_path_and_never_triggers_another_route(self):
         message = "$.pipeline[0].params.unsupported_control: unsupported portable field"

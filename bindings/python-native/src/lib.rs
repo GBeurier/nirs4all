@@ -93,12 +93,6 @@ fn not_addressable(_: std::num::TryFromIntError) -> PyErr {
     ))
 }
 
-fn ended_early() -> PyErr {
-    core_error(N4aError::Integrity(
-        "member ended before its recorded length".into(),
-    ))
-}
-
 /// Build a `bytes` object after admitting the known resident source and the
 /// new copy, then allocate fallibly through CPython and fill once.
 fn materialize<'py>(
@@ -173,27 +167,17 @@ fn member_reader(file: &N4aFile, path: &str) -> PyResult<N4aMemberReader> {
     file.member_reader(path).map_err(core_error)
 }
 
-/// One blocking read without the GIL; the buffer is Rust memory.
-fn read_detached(
-    py: Python<'_>,
-    reader: &mut N4aMemberReader,
-    buffer: &mut [u8],
-) -> PyResult<usize> {
-    py.detach(|| reader.read(buffer)).map_err(io_error)
-}
-
-/// A fully delivered stream must have been verified; this also covers a
-/// zero-length member, which verifies on its first read.
-fn settle(py: Python<'_>, reader: &mut N4aMemberReader) -> PyResult<()> {
-    if reader.remaining() == 0 && !reader.is_verified() {
-        let mut probe = [0u8; 1];
-        if read_detached(py, reader, &mut probe)? != 0 || !reader.is_verified() {
-            return Err(core_error(N4aError::Integrity(
-                "member was not verified at its end".into(),
-            )));
+/// Fill a private buffer without the GIL. Even an empty read goes to Core
+/// so it can verify a zero-length member or report a previous failure.
+fn read_detached(py: Python<'_>, reader: &mut N4aMemberReader, buffer: &mut [u8]) -> PyResult<()> {
+    py.detach(|| {
+        if buffer.is_empty() {
+            reader.read(buffer).map(|_| ())
+        } else {
+            reader.read_exact(buffer)
         }
-    }
-    Ok(())
+    })
+    .map_err(io_error)
 }
 
 /// Deliver the next `length` bytes as one `bytes` object: admitted first, read
@@ -213,19 +197,7 @@ fn read_into_bytes<'py>(
 ) -> PyResult<Bound<'py, PyBytes>> {
     budget.admit(length).map_err(core_error)?;
     let size = usize::try_from(length).map_err(not_addressable)?;
-    let bytes = PyBytes::new_with(py, size, |buffer| {
-        let mut filled = 0;
-        while filled < size {
-            let count = read_detached(py, reader, &mut buffer[filled..])?;
-            if count == 0 {
-                return Err(ended_early());
-            }
-            filled += count;
-        }
-        Ok(())
-    })?;
-    settle(py, reader)?;
-    Ok(bytes)
+    PyBytes::new_with(py, size, |buffer| read_detached(py, reader, buffer))
 }
 
 /// `std::io::Write` over a Python binary file-like object. The GIL is taken
@@ -1277,7 +1249,7 @@ impl N4aMemberStream {
             .min(reader.remaining())
             .min(budget.chunk_bytes());
         if wanted == 0 {
-            settle(py, reader)?;
+            read_detached(py, reader, &mut [])?;
             return Ok(0);
         }
         let size = usize::try_from(wanted).map_err(not_addressable)?;
@@ -1288,14 +1260,7 @@ impl N4aMemberStream {
             )))
         })?;
         scratch.resize(size, 0);
-        let mut filled = 0;
-        while filled < size {
-            let count = read_detached(py, reader, &mut scratch[filled..])?;
-            if count == 0 {
-                return Err(ended_early());
-            }
-            filled += count;
-        }
+        read_detached(py, reader, &mut scratch)?;
         // `buffer` is already visible to the caller, so no read happens while the
         // GIL is released against it: the reader fills a bounded Rust scratch
         // (detached), and only that verified scratch is copied under the GIL.
@@ -1310,7 +1275,6 @@ impl N4aMemberStream {
             .call1((buffer,))?
             .get_item(PySlice::new(py, 0, size as isize, 1))?;
         PyBuffer::<u8>::get(&view)?.copy_from_slice(py, &scratch)?;
-        settle(py, reader)?;
         Ok(size)
     }
 

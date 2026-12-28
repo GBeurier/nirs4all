@@ -305,18 +305,10 @@ fn generated_sample_ids_json(node_id: &str, parents: &str, mixing: &str) -> PyRe
     let parents: Vec<SampleId> = parse_strict_json(parents, "parents")?;
     let mixing: Option<Vec<dag_ml_core::runtime::AugmentationMix>> =
         parse_strict_json(mixing, "mixing")?;
-    if mixing
-        .as_ref()
-        .is_some_and(|rows| rows.len() != parents.len())
-    {
-        return Err(pyo3::exceptions::PyValueError::new_err(
-            "mixing count differs from parent count",
-        ));
-    }
     let node = dag_ml_core::NodeId::new(node_id).map_err(py_core_error)?;
     serialize_json(
         &dag_ml_core::runtime::generated_sample_ids(&node, &parents, mixing.as_deref())
-            .map_err(py_core_error)?,
+            .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?,
     )
 }
 

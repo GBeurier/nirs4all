@@ -139,8 +139,8 @@ pub(crate) fn run_pairs(
         _ => Err(format!("`{name}` must be a list that is not empty")),
     };
     let datasets = list("datasets")?;
-    let automatic = record.get("pipeline");
-    let pipelines = match automatic {
+    let automatic = record.get("pipeline").map(recipe_item).transpose()?;
+    let pipelines = match automatic.as_deref() {
         Some(Value::Array(items)) if is_recipe_list(items) => items
             .iter()
             .map(recipe_item)
