@@ -4,16 +4,19 @@ use std::collections::BTreeMap;
 
 use dag_ml_core::*;
 use nirs4all::methods::{
-    configure_facet_methods_runtime, inspect_facet_model_states_with_methods,
-    inspect_methods_native_predictor_bytes_v1, register_methods, MethodsRuntime,
+    configure_facet_methods_runtime, inspect_methods_native_predictor_bytes_v1, MethodsRuntime,
 };
 use serde_json::json;
 use sha2::Digest;
 
 fn proof(id: &str, version: u32, bytes: &[u8]) -> ValidatedOwnerArtifact {
-    nirs4all::methods::validate_methods_facet_bytes(&FacetContentType::new(id, version), bytes)
-        .unwrap()
-        .unwrap()
+    nirs4all::methods::validate_methods_facet_beside(
+        &FacetContentType::new(id, version),
+        bytes,
+        &StatesBeside::new(),
+    )
+    .unwrap()
+    .unwrap()
 }
 
 #[test]
@@ -23,7 +26,7 @@ fn actual_methods_inspector_reports_n4mm3_without_generic_dag_decoding() {
     }
     let library = std::env::var("NIRS4ALL_METHODS_LIB")
         .expect("optional native test requires an explicit actual Methods library");
-    let _runtime = MethodsRuntime::configure(&library).unwrap();
+    let runtime = MethodsRuntime::configure(&library).unwrap();
     let context = n4m::Context::new().unwrap();
     let mut config = n4m::Config::new().unwrap();
     config.set_n_components(1).unwrap();
@@ -48,15 +51,28 @@ fn actual_methods_inspector_reports_n4mm3_without_generic_dag_decoding() {
     assert_eq!(descriptor.dimensions.n_targets, 1);
     assert!(descriptor.pipeline.is_some());
     // These remain owner-runtime facts. Generic DAG never parses Methods bytes.
-    assert!(nirs4all::methods::validate_methods_facet_bytes(
+    assert!(nirs4all::methods::validate_methods_facet_beside(
         &FacetContentType::new("nirs4all-methods.n4mm", 3),
-        &state
+        &state,
+        &StatesBeside::new()
     )
     .unwrap()
     .is_none());
     let mut corrupt = state;
     corrupt[0] ^= 0xff;
     assert!(inspect_methods_native_predictor_bytes_v1(&owner, &corrupt).is_err());
+
+    // A configured process cannot switch libraries while the context exists.
+    configure_facet_methods_runtime(runtime.library_path()).unwrap();
+    for other in [
+        std::env::current_exe().unwrap(),
+        "/tmp/absent-facet-methods-runtime.so".into(),
+    ] {
+        assert!(matches!(
+            configure_facet_methods_runtime(other),
+            Err(FacetRefusal::RuntimeUnavailable { .. })
+        ));
+    }
 }
 
 const ROLE_OUTCOME: &str =
@@ -102,6 +118,9 @@ fn actual_role_pipeline_closure_resolves_exact_members_and_refuses_mutations() {
         .find(|a| a.id == "model")
         .unwrap();
     let proof = &export.context.owner_proofs["model"];
+    let opaque = inspect_facet_model_states(proof).unwrap();
+    assert!(!opaque.is_empty());
+    assert!(opaque.iter().all(|item| item.native_descriptor.is_none()));
     let inventory = validate_facet_state_members(artifact, proof, &export.members).unwrap();
     assert!(!inventory.is_empty());
     for state in &inventory {
@@ -169,9 +188,10 @@ fn actual_role_pipeline_closure_resolves_exact_members_and_refuses_mutations() {
         .insert(id, as_numbers(&bytes));
     update_package_fingerprints(&mut changed);
     assert!(matches!(
-        nirs4all::methods::validate_methods_facet_bytes(
+        nirs4all::methods::validate_methods_facet_beside(
             &FacetContentType::new(FACET_PREDICTOR_PACKAGE, 2),
-            &serde_json::to_vec(&changed).unwrap()
+            &serde_json::to_vec(&changed).unwrap(),
+            &StatesBeside::new()
         ),
         Err(FacetRefusal::OwnerValidation { .. })
     ));
@@ -277,226 +297,6 @@ fn proof_for_package(package: &PortablePredictorPackage) -> ValidatedOwnerArtifa
     let proof =
         nirs4all::methods::validate_methods_facet_beside(&content, &bytes, &states.collect());
     proof.unwrap().unwrap()
-}
-
-struct FacetNativeProvider {
-    identity: TrainingDataIdentity,
-    relations: SampleRelationSet,
-    rows: BTreeMap<SampleId, ([f64; 4], f64)>,
-    next: std::sync::atomic::AtomicU64,
-}
-
-impl RuntimeDataProvider for FacetNativeProvider {
-    fn materialize(&self, _: &DataMaterializationRequest) -> Result<HandleRef> {
-        Ok(HandleRef {
-            handle: self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            kind: HandleKind::Data,
-            owner_controller: ControllerId::new("provider:facet-native")?,
-        })
-    }
-    fn make_view(&self, _: &DataViewRequest) -> Result<HandleRef> {
-        Ok(HandleRef {
-            handle: self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            kind: HandleKind::DataView,
-            owner_controller: ControllerId::new("provider:facet-native")?,
-        })
-    }
-    fn training_data_identity(&self, _: &DataBinding) -> Result<Option<TrainingDataIdentity>> {
-        Ok(Some(self.identity.clone()))
-    }
-    fn coordinator_relations(&self, _: &DataBinding) -> Result<Option<SampleRelationSet>> {
-        Ok(Some(self.relations.clone()))
-    }
-    fn numeric_view_capability(&self) -> Result<()> {
-        Ok(())
-    }
-    fn numeric_view(&self, request: &NumericViewRequest) -> Result<NumericViewData> {
-        let dataset = |view: &DataProviderViewSpec, targets: bool| -> Result<NumericView> {
-            let ids = view
-                .sample_ids
-                .clone()
-                .unwrap_or_else(|| self.rows.keys().cloned().collect());
-            let mut x = Vec::new();
-            let mut y = Vec::new();
-            for id in &ids {
-                let (row, target) = self.rows.get(id).ok_or_else(|| {
-                    DagMlError::RuntimeValidation(
-                        "native facet test view references an absent provider row".into(),
-                    )
-                })?;
-                x.extend_from_slice(row);
-                y.push(*target);
-            }
-            let count = ids.len();
-            Ok(NumericView {
-                sample_ids: ids,
-                x: NumericMatrix {
-                    values: x,
-                    rows: count,
-                    cols: 4,
-                },
-                y: targets.then_some(NumericMatrix {
-                    values: y,
-                    rows: count,
-                    cols: 1,
-                }),
-                target_names: vec!["protein".into()],
-                y_validity_masks: None,
-            })
-        };
-        Ok(NumericViewData {
-            fit: dataset(&request.fit_view, request.phase != Phase::Predict)?,
-            prediction: request
-                .prediction_view
-                .as_ref()
-                .map(|view| dataset(view, true))
-                .transpose()?,
-        })
-    }
-}
-
-fn current_facet_runtime() -> MethodsRuntime {
-    let path = std::env::var("NIRS4ALL_METHODS_LIB")
-        .expect("native facet tests require an actual Methods owner library");
-    configure_facet_methods_runtime(path).unwrap()
-}
-
-fn actual_n4mm3_package(runtime: &MethodsRuntime) -> PortablePredictorPackage {
-    let mut request = TrainingRequest::from_json(include_str!(
-        "fixtures/methods/artifact_facets/native_role/source_training_request.json"
-    ))
-    .unwrap();
-    let model = request.graph.nodes.first_mut().unwrap();
-    model.operator = Some(json!("pls"));
-    model.seed_label = None;
-    model.params = BTreeMap::from([
-        ("n_components".into(), json!(1)),
-        (
-            "pipeline".into(),
-            json!({"schema_version":1,"pipeline_type":"n4m.snv_savgol_smooth.v1","savgol_window":3,"savgol_poly_degree":2}),
-        ),
-    ]);
-    let manifest = request.controller_manifests.first_mut().unwrap();
-    manifest.controller_id =
-        ControllerId::new(nirs4all::methods::METHODS_PLS_CONTROLLER_ID).unwrap();
-    manifest.controller_version = "libn4m-2.5".into();
-    manifest.operator_selectors =
-        serde_json::from_value(json!([{"refs":["pls"],"types":["pls"]}])).unwrap();
-    let original_rows: BTreeMap<String, [f64; 4]> = serde_json::from_str(include_str!(
-        "fixtures/methods/artifact_facets/native_role/source_provider_rows.json"
-    ))
-    .unwrap();
-    // Provider-owned synthetic test rows. These are never an IO identity or
-    // IO-to-DAG projection claim; the native inspector reports the real shape.
-    let rows: BTreeMap<SampleId, ([f64; 4], f64)> = original_rows
-        .iter()
-        .map(|(id, row)| (SampleId::new(id).unwrap(), (*row, row[3])))
-        .collect();
-    let features: Vec<_> = rows.iter().map(|(id, (x, _))| (id, x)).collect();
-    let targets: Vec<_> = rows.iter().map(|(id, (_, y))| (id, y)).collect();
-    request.data_identities[0].data_content_fingerprint = format!(
-        "{:x}",
-        sha2::Sha256::digest(serde_json::to_vec(&features).unwrap())
-    );
-    request.data_identities[0].target_content_fingerprint = format!(
-        "{:x}",
-        sha2::Sha256::digest(serde_json::to_vec(&targets).unwrap())
-    );
-    request.data_identities[0].identity_fingerprint =
-        request.data_identities[0].compute_fingerprint().unwrap();
-    request.request_fingerprint = request.compute_fingerprint().unwrap();
-    request.validate().unwrap();
-    let relations: SampleRelationSet = serde_json::from_str(include_str!(
-        "fixtures/methods/artifact_facets/native_role/source_relations.json"
-    ))
-    .unwrap();
-    let projection = request.project().unwrap();
-    let influence =
-        TrainingInfluenceManifest::derive_for_projection(&projection, &request, &relations)
-            .unwrap();
-    let provider = FacetNativeProvider {
-        identity: request.data_identities[0].clone(),
-        relations: relations.clone(),
-        rows,
-        next: std::sync::atomic::AtomicU64::new(1),
-    };
-    let mut controllers = RuntimeControllerRegistry::new();
-    register_methods(&mut controllers, runtime.clone()).unwrap();
-    let mut store = InMemoryArtifactStore::new();
-    let outcome = execute_training(TrainingExecutionInput {
-        request: &request,
-        outcome_id: "outcome:facet-n4mm3".into(),
-        run_id: RunId::new("run:facet-n4mm3").unwrap(),
-        bundle_id: BundleId::new("bundle:facet-n4mm3").unwrap(),
-        controllers: &controllers,
-        data_provider: &provider,
-        relations: &relations,
-        training_influence: &influence,
-        artifact_store: &mut store,
-        warnings: Vec::new(),
-        diagnostics: BTreeMap::new(),
-    })
-    .unwrap();
-    outcome
-        .to_portable_predictor_package(
-            "package:facet-n4mm3",
-            FittedArtifactMode::PortableRequired,
-            ArtifactLoadMode::NativePortable,
-        )
-        .unwrap()
-}
-
-#[test]
-fn facet_inspector_reports_actual_n4mm3_and_refuses_structurally_valid_descriptor_mismatch() {
-    if !crate::test_runtime::available() {
-        return;
-    }
-    let runtime = current_facet_runtime();
-    let package = actual_n4mm3_package(&runtime);
-    let validated = proof_for_package(&package);
-    let report = inspect_facet_model_states_with_methods(&validated, &runtime).unwrap();
-    assert!(!report.is_empty());
-    assert!(report
-        .iter()
-        .all(|item| item.verdict.status == FacetSemanticStatus::Validated
-            && item
-                .native_descriptor
-                .as_ref()
-                .is_some_and(|descriptor| descriptor.format_version == 3)));
-    let mut changed = package.clone();
-    let descriptor = changed.execution_bundle.refit_artifacts[0]
-        .artifact
-        .native_predictor_descriptor
-        .as_mut()
-        .unwrap();
-    descriptor.writer_abi.patch += 1;
-    descriptor.descriptor_fingerprint = descriptor.compute_fingerprint().unwrap();
-    update_package_fingerprints(&mut changed);
-    let structurally_valid = proof_for_package(&changed);
-    assert!(matches!(
-        inspect_facet_model_states_with_methods(&structurally_valid, &runtime),
-        Err(FacetRefusal::Mismatch { .. })
-    ));
-    let (_, role, _) = role_source();
-    let role = proof_for_package(&role);
-    let opaque = inspect_facet_model_states_with_methods(&role, &runtime).unwrap();
-    assert!(!opaque.is_empty());
-    assert!(opaque.iter().all(
-        |item| item.verdict.status == FacetSemanticStatus::Unverified
-            && item.native_descriptor.is_none()
-    ));
-    // The OnceLock path cannot switch, even while a Context exists. This is
-    // a real refusal check, not a successful model-execution qualification.
-    let _context = n4m::Context::new().unwrap();
-    configure_facet_methods_runtime(runtime.library_path()).unwrap();
-    assert!(matches!(
-        configure_facet_methods_runtime(std::env::current_exe().unwrap()),
-        Err(FacetRefusal::RuntimeUnavailable { .. })
-    ));
-    assert!(matches!(
-        configure_facet_methods_runtime("/tmp/absent-facet-methods-runtime.so"),
-        Err(FacetRefusal::RuntimeUnavailable { .. })
-    ));
 }
 
 #[test]
@@ -864,9 +664,10 @@ fn js_v2_role_facets_refuse_profile_and_recipe_mismatches() {
         }
         reseal_js_role_v2_candidate(&mut package, &mut wrapper, rebuild_plan);
         let bytes = serde_json::to_vec(&package).unwrap();
-        let refusal = nirs4all::methods::validate_methods_facet_bytes(
+        let refusal = nirs4all::methods::validate_methods_facet_beside(
             &FacetContentType::new(FACET_INITIAL_REFIT, 1),
             &bytes,
+            &StatesBeside::new(),
         )
         .unwrap_err()
         .to_string();
@@ -909,9 +710,10 @@ fn js_v2_role_facets_keep_state_inventory_opaque_and_bounded() {
             _ => unreachable!(),
         }
         reseal_js_role_v2_candidate(&mut package, &mut wrapper, false);
-        let refusal = nirs4all::methods::validate_methods_facet_bytes(
+        let refusal = nirs4all::methods::validate_methods_facet_beside(
             &FacetContentType::new(FACET_INITIAL_REFIT, 1),
             &serde_json::to_vec(&package).unwrap(),
+            &StatesBeside::new(),
         )
         .unwrap_err()
         .to_string();

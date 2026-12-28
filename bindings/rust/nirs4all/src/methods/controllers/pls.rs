@@ -30,16 +30,6 @@ struct MethodsPlsParams {
     pipeline: Option<MethodsPlsPipelineParamsV1>,
 }
 
-/// Validate the closed parameter contract of the dual-format native PLS lane.
-///
-/// The optional block selects the sole pipeline constructor exposed by `n4m`;
-/// DAG-ML neither maps native operator numbers nor implements preprocessing.
-pub fn validate_methods_pls_node_params(
-    params: &BTreeMap<String, serde_json::Value>,
-) -> dag_ml_core::Result<()> {
-    methods_pls_params(params).map(|_| ())
-}
-
 fn methods_pls_params(
     params: &BTreeMap<String, serde_json::Value>,
 ) -> dag_ml_core::Result<MethodsPlsParams> {
@@ -1291,3 +1281,22 @@ mod pls_controller {
 }
 
 pub use pls_controller::{MethodsPlsController, MethodsRidgeController};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn methods_pls_refuses_noncanonical_historical_sklearn_defaults() {
+        let mut params: BTreeMap<String, serde_json::Value> = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/methods/package/studio_pls_regression_v1_params.json"
+        ))
+        .unwrap();
+        params.insert("scale".to_string(), serde_json::json!(false));
+
+        assert!(methods_pls_params(&params)
+            .unwrap_err()
+            .to_string()
+            .contains("historical sklearn parameters must keep canonical defaults"));
+    }
+}

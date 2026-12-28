@@ -306,11 +306,6 @@ pub enum PortableTerminal {
 }
 
 /// Validate every candidate through the live Methods manifest before the first fit.
-pub fn preflight_pipeline_steps(steps: &[Value]) -> Result<()> {
-    preflight_pipeline_steps_for(steps, PortableTerminal::Regressor)
-}
-
-/// Role-aware preflight; the regression entry point above is unchanged.
 pub fn preflight_pipeline_steps_for(steps: &[Value], terminal: PortableTerminal) -> Result<()> {
     if steps.is_empty() {
         return Err(failure("empty recipe"));
@@ -419,13 +414,6 @@ fn build_pipeline(
 
 /// Inspect states after official import; PLS flags are validated by Methods
 /// against the actual imported sub-model, not inferred from scale arrays.
-pub fn inspect_methods_role_pipeline_params(
-    bytes: &[u8],
-    runtime: &MethodsRuntime,
-) -> Result<Value> {
-    inspect_role_pipeline_for(bytes, runtime, PortableTerminal::Regressor)
-}
-
 fn inspect_role_pipeline_for(
     bytes: &[u8],
     _runtime: &MethodsRuntime,
@@ -1212,7 +1200,12 @@ mod tests {
             feature_names: names,
             states: model.export_states(&ctx, false).unwrap(),
         };
-        inspect_methods_role_pipeline_params(&serde_json::to_vec(&saved).unwrap(), &rt).unwrap();
+        inspect_role_pipeline_for(
+            &serde_json::to_vec(&saved).unwrap(),
+            &rt,
+            PortableTerminal::Regressor,
+        )
+        .unwrap();
         (saved, predicted)
     }
     #[test]
@@ -1224,9 +1217,10 @@ mod tests {
         let (unscaled, b) = witness(false, false);
         assert!(a.iter().zip(&b).any(|(x, y)| (x - y).abs() > 1e-6));
         for (saved, expected) in [(scaled, true), (unscaled, false)] {
-            let report = inspect_methods_role_pipeline_params(
+            let report = inspect_role_pipeline_for(
                 &serde_json::to_vec(&saved).unwrap(),
                 &runtime(),
+                PortableTerminal::Regressor,
             )
             .unwrap();
             assert_eq!(report["model_params"]["scale"], json!(expected));
@@ -1250,13 +1244,18 @@ mod tests {
         let (mut saved, _) = witness(true, true);
         assert_eq!(saved.states.len(), 3);
         assert_eq!(saved.steps[1]["params"]["mode"], json!("interp"));
-        inspect_methods_role_pipeline_params(&serde_json::to_vec(&saved).unwrap(), &runtime())
-            .unwrap();
+        inspect_role_pipeline_for(
+            &serde_json::to_vec(&saved).unwrap(),
+            &runtime(),
+            PortableTerminal::Regressor,
+        )
+        .unwrap();
         saved.steps[2]["params"]["scale_x"] = json!(false);
         saved.steps[2]["params"]["scale_y"] = json!(false);
-        assert!(inspect_methods_role_pipeline_params(
+        assert!(inspect_role_pipeline_for(
             &serde_json::to_vec(&saved).unwrap(),
-            &runtime()
+            &runtime(),
+            PortableTerminal::Regressor
         )
         .is_err());
     }
@@ -1271,7 +1270,7 @@ mod tests {
             json!({"methodId":"preprocessing.scatter.msc","params":{}}),
             json!({"methodId":"models.regularized.ridge","params":{"alpha":0.5}}),
         ];
-        preflight_pipeline_steps(&steps).unwrap();
+        preflight_pipeline_steps_for(&steps, PortableTerminal::Regressor).unwrap();
         let names = (0..4).map(|i| format!("feature:{i}")).collect::<Vec<_>>();
         let x = (0..20)
             .flat_map(|r| {
@@ -1304,7 +1303,12 @@ mod tests {
             feature_names: names,
             states: fitted.export_states(&context, false).unwrap(),
         };
-        inspect_methods_role_pipeline_params(&serde_json::to_vec(&saved).unwrap(), &rt).unwrap();
+        inspect_role_pipeline_for(
+            &serde_json::to_vec(&saved).unwrap(),
+            &rt,
+            PortableTerminal::Regressor,
+        )
+        .unwrap();
         let mut restored = pipeline(&context, &saved.steps, &saved.feature_names).unwrap();
         restored
             .import_states(
@@ -1322,10 +1326,12 @@ mod tests {
         features.swap(0, 1);
         assert!(restored.predict(&context, rows, Some(&features)).is_err());
         saved.steps[1]["params"]["alpha"] = json!(0.75);
-        assert!(
-            inspect_methods_role_pipeline_params(&serde_json::to_vec(&saved).unwrap(), &rt)
-                .is_err()
-        );
+        assert!(inspect_role_pipeline_for(
+            &serde_json::to_vec(&saved).unwrap(),
+            &rt,
+            PortableTerminal::Regressor
+        )
+        .is_err());
     }
     #[test]
     fn classifier_terminal_fits_labels_and_replays_only_through_the_classifier_reader() {
@@ -1339,7 +1345,7 @@ mod tests {
             json!({"methodId":"models.sparse.sparse_pls_da","params":{"n_components":2,"sparsity_lambda":0.05}}),
         ];
         preflight_pipeline_steps_for(&steps, PortableTerminal::Classifier).unwrap();
-        assert!(preflight_pipeline_steps(&steps).is_err());
+        assert!(preflight_pipeline_steps_for(&steps, PortableTerminal::Regressor).is_err());
         let names = (0..6).map(|i| format!("feature:{i}")).collect::<Vec<_>>();
         // Unsorted host ids cross unchanged; Methods ranks the observed ids.
         let order = [9_i64, 2, 5];
@@ -1377,7 +1383,7 @@ mod tests {
         };
         let bytes = serde_json::to_vec(&saved).unwrap();
         inspect_role_pipeline_for(&bytes, &rt, PortableTerminal::Classifier).unwrap();
-        assert!(inspect_methods_role_pipeline_params(&bytes, &rt).is_err());
+        assert!(inspect_role_pipeline_for(&bytes, &rt, PortableTerminal::Regressor).is_err());
         let mut restored = pipeline(&context, &saved.steps, &saved.feature_names).unwrap();
         restored
             .import_states(

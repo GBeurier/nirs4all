@@ -1,8 +1,7 @@
 //! PLS with two components on `test_fixture::dense_training_record`, Methods 1.11 (ABI 2.32).
 use dag_ml_core::{ArtifactLoadMode, EstimatorRole, FittedArtifactMode, TrainingOutcome};
 use nirs4all::{
-    native_pipeline_contract::validate_pipeline,
-    result_projection::project_training_predictions_json,
+    native_pipeline_contract::validate_pipeline, result_projection::project_training_predictions,
 };
 use serde_json::json;
 
@@ -77,7 +76,7 @@ fn signed_estimator_contradictions_are_refused_by_projection_and_pipeline() {
             serde_json::from_str::<serde_json::Value>(&edited).unwrap(),
             record
         );
-        let projection = project_training_predictions_json(&text, "fixture", "regression");
+        let projection = project_training_predictions(&outcome, "fixture", "regression");
         let pipeline = validate_pipeline(&record);
         if mutation == "valid" {
             projection.unwrap();

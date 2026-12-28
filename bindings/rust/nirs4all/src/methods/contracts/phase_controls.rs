@@ -194,28 +194,6 @@ impl NativePlsRoleParams {
     }
 }
 
-/// Pure public helper used by SDK compilation: no native library/data access.
-pub fn methods_pls_role_pipeline_contract(params: &BTreeMap<String, Value>) -> Result<Value> {
-    let parsed = NativePlsRoleParams::from_params(params)?;
-    if params.contains_key("phase_controls") {
-        return Err(refuse(
-            "phase_controls is internal; supply signed fit patches",
-        ));
-    }
-    let manifest = json!({
-        "controller_id":METHODS_NATIVE_REGRESSION_CONTROLLER,"controller_version":METHODS_NATIVE_REGRESSION_VERSION,
-        "operator_kind":"model","priority":100,"supported_phases":["FIT_CV","REFIT","PREDICT"],
-        "input_ports":[{"name":"x","kind":"data","representation":"tabular_numeric","cardinality":"one"}],
-        "output_ports":[{"name":"oof","kind":"prediction","representation":null,"cardinality":"one"},{"name":"model","kind":"artifact","representation":null,"cardinality":"one"}],
-        "data_requirements":{"schema_version":1,"ports":[{"name":"x","accepted_representations":["tabular_numeric"],"accepted_types":["table"],"rank":2,"multi_source":false,"optional":false}],"metadata":{}},
-        "capabilities":["deterministic","thread_safe","process_safe","emits_predictions","emits_artifacts","stateful","supports_portable_full_refit"],
-        "operator_selectors":[{"refs":["N4mRolePipeline"],"types":["N4mRolePipeline"]}],"fit_scope":"fold_train","rng_policy":"uses_core_seed","artifact_policy":"serializable"
-    });
-    Ok(
-        json!({"operator":{"type":"N4mRolePipeline","steps":parsed.recipe(Phase::FitCv)},"manifest":manifest}),
-    )
-}
-
 /// Materialize only the signed fit namespace owned by this closed profile.
 /// Keep phase controls in node params and campaign provenance, so CV caches,
 /// REFIT bytes and resumed optimizers are all bound to the same scientific recipe.
@@ -455,7 +433,7 @@ mod tests {
         ] {
             let mut p = params(true);
             p.insert(key.into(), value.clone());
-            assert!(methods_pls_role_pipeline_contract(&p).is_err(), "{key}");
+            assert!(NativePlsRoleParams::from_params(&p).is_err(), "{key}");
             assert!(
                 validate_native_pls_model_controls(&BTreeMap::from([(key.into(), value)])).is_err()
             );
@@ -469,32 +447,25 @@ mod tests {
         ] {
             let mut p = params(true);
             p.insert("n_components".into(), value);
-            assert!(methods_pls_role_pipeline_contract(&p).is_err());
+            assert!(NativePlsRoleParams::from_params(&p).is_err());
         }
         let mut p = params(true);
-        p.insert("phase_controls".into(), json!(null));
-        assert!(methods_pls_role_pipeline_contract(&p).is_err());
-        let mut p = params(true);
         p.insert("scale".into(), json!(1));
-        assert!(methods_pls_role_pipeline_contract(&p).is_err());
+        assert!(NativePlsRoleParams::from_params(&p).is_err());
     }
     #[test]
     fn snv_sg_recipe_keeps_interp_and_closed_constructor_bounds() {
         let mut p = params(false);
         p.insert("pipeline".into(),json!({"schema_version":1,"pipeline_type":"n4m.snv_savgol_smooth.v1","savgol_window":7,"savgol_poly_degree":2}));
-        let result = methods_pls_role_pipeline_contract(&p).unwrap();
-        assert_eq!(
-            result["operator"]["steps"][1]["params"]["mode"],
-            json!("interp")
-        );
-        assert_eq!(
-            result["operator"]["steps"][2]["params"]["scale_y"],
-            json!(false)
-        );
+        let steps = NativePlsRoleParams::from_params(&p)
+            .unwrap()
+            .recipe(Phase::FitCv);
+        assert_eq!(steps[1]["params"]["mode"], json!("interp"));
+        assert_eq!(steps[2]["params"]["scale_y"], json!(false));
         p.get_mut("pipeline").unwrap()["savgol_window"] = json!(4);
-        assert!(methods_pls_role_pipeline_contract(&p).is_err());
+        assert!(NativePlsRoleParams::from_params(&p).is_err());
         p.get_mut("pipeline").unwrap()["savgol_window"] = json!(503);
-        assert!(methods_pls_role_pipeline_contract(&p).is_err());
+        assert!(NativePlsRoleParams::from_params(&p).is_err());
     }
     #[test]
     fn hpo_v2_is_closed_and_boolean_categories_cannot_be_numeric_aliases() {
@@ -533,13 +504,18 @@ mod tests {
         .is_err());
     }
     #[test]
-    fn public_contract_resolves_dsl_reference_and_canonical_object_only() {
-        let contract = methods_pls_role_pipeline_contract(&params(true)).unwrap();
+    fn native_manifest_selects_only_the_role_pipeline() {
+        let request = TrainingRequest::from_json(include_str!(
+            "../../../tests/fixtures/methods/artifact_facets/native_role/source_training_request.json"
+        )).unwrap();
         let mut registry = dag_ml_core::ControllerRegistry::new();
         registry
-            .register(serde_json::from_value(contract["manifest"].clone()).unwrap())
+            .register(request.controller_manifests[0].clone())
             .unwrap();
-        for operator in [json!("N4mRolePipeline"), contract["operator"].clone()] {
+        for operator in [
+            json!("N4mRolePipeline"),
+            request.graph.nodes[0].operator.clone().unwrap(),
+        ] {
             assert_eq!(
                 registry.infer_operator_kind(&operator).unwrap(),
                 Some(dag_ml_core::NodeKind::Model)
@@ -561,7 +537,9 @@ mod tests {
         let mut plan = request.project().unwrap().plan;
         let id = NodeId::new("model:base").unwrap();
         let base = params(true);
-        let contract = methods_pls_role_pipeline_contract(&base).unwrap();
+        let steps = NativePlsRoleParams::from_params(&base)
+            .unwrap()
+            .recipe(Phase::FitCv);
         let node = plan.node_plans.get_mut(&id).unwrap();
         node.controller_id =
             dag_ml_core::ControllerId::new(METHODS_NATIVE_REGRESSION_CONTROLLER).unwrap();
@@ -575,7 +553,7 @@ mod tests {
             .find(|n| n.id == id)
             .unwrap();
         graph.params = base;
-        graph.operator = Some(contract["operator"].clone());
+        graph.operator = Some(json!({"type":"N4mRolePipeline","steps":steps}));
         plan.node_plans.retain(|key, _| key == &id);
         plan.graph_plan.graph.nodes.retain(|n| n.id == id);
         plan.graph_plan.graph.edges.clear();

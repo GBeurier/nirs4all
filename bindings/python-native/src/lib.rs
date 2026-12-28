@@ -923,20 +923,6 @@ fn predict_n4a_native_json(
     .map_err(|detail| n4a_error("prediction", detail))
 }
 
-#[pyfunction]
-fn project_training_predictions_json(
-    outcome_json: &str,
-    dataset_label: &str,
-    task_type_label: &str,
-) -> PyResult<String> {
-    nirs4all::result_projection::project_training_predictions_json(
-        outcome_json,
-        dataset_label,
-        task_type_label,
-    )
-    .map_err(PyValueError::new_err)
-}
-
 mod experiment;
 
 /// The format and bytes of a chart description or picture.
@@ -1551,7 +1537,6 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(chart_json, module)?)?;
     module.add_function(wrap_pyfunction!(compare_preprocessings_json, module)?)?;
     module.add_function(wrap_pyfunction!(execute_archive_command, module)?)?;
-    module.add_function(wrap_pyfunction!(project_training_predictions_json, module)?)?;
     generation::register(module)?;
     fitted::register(module)?;
     module.add_class::<experiment::Experiment>()?;

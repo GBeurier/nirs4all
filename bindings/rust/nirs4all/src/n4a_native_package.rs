@@ -5,19 +5,18 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::methods_contracts::{
-    build_native_predictor_facets, build_native_refit_facets, validate_selected_native_closure,
-    FacetMemberSource, NativePackageClosure, NativeRuntimeRequirement,
+    validate_selected_native_closure, FacetMemberSource, NativePackageClosure,
+    NativeRuntimeRequirement,
 };
 use dag_ml_core::{
-    ArtifactFacetExport, ArtifactFacetGraph, FacetRefusal, FacetResult, PortablePredictorPackage,
+    ArtifactFacetGraph, FacetRefusal, FacetResult, PortablePredictorPackage,
     PortableRefitPackageV3, StateBytes,
 };
 use serde_json::{json, Value};
 
-use crate::archive_codec::sha256;
 use crate::n4a::*;
 use crate::n4a_physical::{try_copy, Ledger};
 
@@ -369,6 +368,7 @@ pub fn load_native_package_bytes(
     read_native_package_for_operation(&container, entrypoint, "predict-external", budget)
 }
 
+#[cfg(any(test, not(target_arch = "wasm32")))]
 fn external_entrypoints(root: &str, calibrate: bool) -> Vec<N4aEntrypoint> {
     let mut entrypoints = vec![N4aEntrypoint {
         id: "predict-external".into(),
@@ -395,8 +395,9 @@ fn external_entrypoints(root: &str, calibrate: bool) -> Vec<N4aEntrypoint> {
     entrypoints
 }
 
+#[cfg(any(test, not(target_arch = "wasm32")))]
 fn manifest_from_export(
-    export: &ArtifactFacetExport,
+    export: &dag_ml_core::ArtifactFacetExport,
     container_id: &str,
     root: &str,
 ) -> Result<N4aManifest, N4aError> {
@@ -422,7 +423,7 @@ fn manifest_from_export(
             .map(|(path, bytes)| N4aMember {
                 path: path.clone(),
                 byte_length: bytes.len() as u64,
-                sha256: sha256(bytes),
+                sha256: crate::archive_codec::sha256(bytes),
             })
             .collect(),
         artifacts: serde_json::from_value(json!(export.graph.artifacts)).map_err(owner_error)?,
@@ -431,23 +432,26 @@ fn manifest_from_export(
     })
 }
 
+#[cfg(any(test, not(target_arch = "wasm32")))]
 fn export_package(
     outcome: Option<&[u8]>,
     package: &[u8],
-) -> Result<(ArtifactFacetExport, &'static str), N4aError> {
+) -> Result<(dag_ml_core::ArtifactFacetExport, &'static str), N4aError> {
     match outcome {
         Some(outcome) => Ok((
-            build_native_predictor_facets(outcome, package).map_err(owner_error)?,
+            crate::methods_contracts::build_native_predictor_facets(outcome, package)
+                .map_err(owner_error)?,
             "model",
         )),
         None => Ok((
-            build_native_refit_facets(package).map_err(owner_error)?,
+            crate::methods_contracts::build_native_refit_facets(package).map_err(owner_error)?,
             "full_refit",
         )),
     }
 }
 
-/// Seal raw owner documents, never an old ZIP or a persisted transport descriptor.
+/// Build the in-memory inputs of the wasm reader tests.
+#[cfg(test)]
 pub fn native_package_container(
     outcome: Option<&[u8]>,
     package: &[u8],
@@ -487,13 +491,6 @@ pub fn load_native_predictor_package(
     Ok(loaded)
 }
 #[cfg(not(target_arch = "wasm32"))]
-pub fn load_native_refit_package(path: &std::path::Path) -> Result<LoadedNativePackage, N4aError> {
-    let loaded = open_native_package(path, None, N4aMemoryBudget::host_allocator())?;
-    loaded.refit_package()?;
-    Ok(loaded)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 pub fn write_native_package_file(
     path: &std::path::Path,
     outcome: Option<&[u8]>,
@@ -524,177 +521,6 @@ pub fn write_native_package_file(
         archive_sha256: receipt.container_sha256,
         package_version: if outcome.is_some() { 2 } else { 3 },
     })
-}
-
-/// Construct a calibration update against the admitted immutable base. Fixed
-/// IDs cannot be rebound through retained links/entrypoints, including foreign ones.
-pub fn calibration_update<C: N4aMemberBytes>(
-    base: &C,
-    before: &LoadedNativePackage,
-    outcome: &[u8],
-    package: &[u8],
-    container_id: &str,
-) -> Result<(N4aManifest, BTreeMap<String, StateBytes>), N4aError> {
-    before.require_operation("calibrate-external")?;
-    if before.receipt != *base.metadata().receipt()
-        || before.manifest != *base.metadata().manifest()
-    {
-        return Err(refusal(
-            "calibration base differs from its admitted receipt",
-        ));
-    }
-    let fresh = build_native_predictor_facets(outcome, package).map_err(owner_error)?;
-    let old_package = before.predictor_package()?;
-    let new_package = fresh
-        .context
-        .owner_proofs
-        .get("model")
-        .and_then(|proof| proof.predictor_package())
-        .ok_or_else(|| refusal("calibration package absent"))?;
-    // DAG has already validated this replay/calibration context against the
-    // new package. Bind its exact source reference to the known immutable base.
-    if new_package.conformal_calibration.is_none()
-        || new_package
-            .conformal_calibration_replay
-            .as_ref()
-            .is_none_or(|replay| replay.source_training_outcome != old_package.training_outcome)
-    {
-        return Err(refusal(
-            "calibration does not derive from the admitted frozen base",
-        ));
-    }
-    if old_package.execution_bundle.raw_artifact_payloads
-        != new_package.execution_bundle.raw_artifact_payloads
-    {
-        return Err(refusal("calibration changed fitted-state bytes"));
-    }
-    for state in before.closure.state_members() {
-        if fresh.members.get(&state.member_path).map(|bytes| &**bytes)
-            != Some(before.member(&state.member_path)?)
-        {
-            return Err(refusal(
-                "calibration changed fitted-state member bytes/path",
-            ));
-        }
-    }
-    // Reuse the already admitted source projection. Fresh owner facets and
-    // the physically read source members identify replaced fixed-ID facets;
-    // no old package/outcome is rebuilt or scientifically validated again.
-    let mut manifest = manifest_from_export(&fresh, container_id, "model")?;
-    let mut replaced: BTreeSet<String> = before
-        .manifest
-        .artifacts
-        .iter()
-        .filter(|artifact| {
-            artifact.owner == "dag-ml"
-                && match &artifact.storage {
-                    N4aStorage::Embedded { member_paths, .. } => member_paths
-                        .iter()
-                        .any(|path| before.members.contains_key(path)),
-                    _ => false,
-                }
-        })
-        .map(|artifact| artifact.id.clone())
-        .collect();
-    // DAG already proved every link touching this closure. Project those
-    // validated links to include reference facets without rebuilding the source.
-    loop {
-        let count = replaced.len();
-        for link in &before.manifest.links {
-            if link.owner == "dag-ml"
-                && (replaced.contains(&link.source_artifact)
-                    || replaced.contains(&link.target_artifact))
-            {
-                replaced.insert(link.source_artifact.clone());
-                replaced.insert(link.target_artifact.clone());
-            }
-        }
-        if replaced.len() == count {
-            break;
-        }
-    }
-    let changed: BTreeSet<_> = before
-        .manifest
-        .artifacts
-        .iter()
-        .filter(|old| {
-            replaced.contains(old.id.as_str())
-                && manifest.artifacts.iter().find(|new| new.id == old.id) != Some(*old)
-        })
-        .map(|a| a.id.as_str())
-        .collect();
-    let old_native_entries = external_entrypoints("model", true);
-    for artifact in &before.manifest.artifacts {
-        if replaced.contains(artifact.id.as_str()) {
-            continue;
-        }
-        if manifest.artifacts.iter().any(|a| a.id == artifact.id)
-            || artifact
-                .requirements
-                .as_ref()
-                .is_some_and(|r| changed.contains(r.artifact_id.as_str()))
-        {
-            return Err(refusal(
-                "calibration fixed-ID collision or retained artifact reference rebinding",
-            ));
-        }
-        manifest.artifacts.push(artifact.clone());
-    }
-    let old_link_ids: BTreeSet<_> = before
-        .manifest
-        .links
-        .iter()
-        .filter(|link| {
-            link.owner == "dag-ml"
-                && (replaced.contains(link.source_artifact.as_str())
-                    || replaced.contains(link.target_artifact.as_str()))
-        })
-        .map(|link| link.id.as_str())
-        .collect();
-    for link in &before.manifest.links {
-        if link.owner == "dag-ml" && old_link_ids.contains(link.id.as_str()) {
-            continue;
-        }
-        if changed.contains(link.source_artifact.as_str())
-            || changed.contains(link.target_artifact.as_str())
-            || manifest.links.iter().any(|l| l.id == link.id)
-        {
-            return Err(refusal("calibration would rebind a retained link"));
-        }
-        manifest.links.push(link.clone());
-    }
-    for entry in &before.manifest.entrypoints {
-        let native = old_native_entries.contains(entry) || entry == &before.entrypoint;
-        if native {
-            continue;
-        }
-        if changed.contains(entry.root_artifact.as_str())
-            || entry
-                .input_artifacts
-                .iter()
-                .any(|id| changed.contains(id.as_str()))
-            || entry
-                .requirements
-                .as_ref()
-                .is_some_and(|r| changed.contains(r.artifact_id.as_str()))
-            || manifest.entrypoints.iter().any(|e| e.id == entry.id)
-        {
-            return Err(refusal("calibration would rebind a retained entrypoint"));
-        }
-        manifest.entrypoints.push(entry.clone());
-    }
-    manifest.required_features = before.manifest.required_features.clone();
-    let old_paths: BTreeSet<_> = before.members.keys().collect();
-    for member in &before.manifest.members {
-        if old_paths.contains(&member.path) {
-            continue;
-        }
-        if fresh.members.contains_key(&member.path) {
-            return Err(refusal("calibration fresh/retained member collision"));
-        }
-        manifest.members.push(member.clone());
-    }
-    Ok((manifest, fresh.members))
 }
 
 /// Apply an explicit operation budget without reparsing or reopening a file.
@@ -730,46 +556,13 @@ pub fn read_native_package_from_file(
     )
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub fn write_calibrated_native_package_file(
-    path: &std::path::Path,
-    base: &crate::n4a_file::N4aFile,
-    before: &LoadedNativePackage,
-    outcome: &[u8],
-    package: &[u8],
-    container_id: &str,
-    budget: N4aMemoryBudget,
-) -> Result<NativePackageReference, N4aError> {
-    use crate::n4a_file::{write_n4a_file, N4aStreamBase, N4aStreamInput, N4aStreamRequest};
-    let (manifest, members) = calibration_update(base, before, outcome, package, container_id)?;
-    let receipt = write_n4a_file(
-        path,
-        N4aStreamRequest {
-            manifest,
-            members: members
-                .iter()
-                .map(|(path, bytes)| N4aStreamInput {
-                    path,
-                    source: bytes,
-                })
-                .collect(),
-            base: Some(N4aStreamBase::File(base)),
-        },
-        budget,
-    )?;
-    Ok(NativePackageReference {
-        archive_id: container_id.into(),
-        archive_sha256: receipt.container_sha256,
-        package_version: 2,
-    })
-}
-
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
 fn missing_packages_are_refused_before_replay() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("missing.n4a");
-    for load in [load_native_predictor_package, load_native_refit_package] {
-        assert!(matches!(load(&path), Err(N4aError::Physical(_))));
-    }
+    assert!(matches!(
+        load_native_predictor_package(&path),
+        Err(N4aError::Physical(_))
+    ));
 }

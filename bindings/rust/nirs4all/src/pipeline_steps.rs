@@ -199,25 +199,6 @@ pub(crate) fn pipeline_steps(model: &Value) -> Result<Vec<Value>, String> {
 /// of a step, which can be in several branches, or its `node`. The answer has one table for each
 /// model or step, with the rows in the order of the request.
 pub fn transform(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
-    transform_rows_at_step(record, None, library, run_id)
-}
-
-/// [`transform`] for a host that has the rows as a matrix, whatever `x` holds.
-pub fn transform_pipeline_matrix(
-    record: &Value,
-    x: dag_ml_core::NumericMatrix,
-    library: &Path,
-    run_id: &str,
-) -> Result<Value, String> {
-    transform_rows_at_step(record, Some(x), library, run_id)
-}
-
-fn transform_rows_at_step(
-    record: &Value,
-    x: Option<dag_ml_core::NumericMatrix>,
-    library: &Path,
-    run_id: &str,
-) -> Result<Value, String> {
     let (graph, metadata) = stored(&record["model"])?;
     let steps = StoredSteps {
         graph: &graph,
@@ -225,7 +206,7 @@ fn transform_rows_at_step(
     };
     let step = asked_step(record.get("step"))?;
     runtime_for_series(record, library)?;
-    let rows = read_rows(record, "transform", &["step"], x)?;
+    let rows = read_rows(record, "transform", &["step"], None)?;
     let order = rows.sample_ids.clone();
     steps.rows(step, &order, || {
         FittedPipeline::open(&record["model"], library, run_id)?.answer(rows, run_id)

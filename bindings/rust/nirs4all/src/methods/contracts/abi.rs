@@ -265,28 +265,6 @@ pub const METHODS_PLS_CONTROLLER_ID: &str = NATIVE_PREDICTOR_METHODS_PLS_OWNER;
 /// than an arbitrary raw feature matrix.
 pub const METHODS_RIDGE_CONTROLLER_ID: &str = NATIVE_PREDICTOR_METHODS_RIDGE_OWNER;
 
-/// Read a Methods optimizer reference after checking its portable envelope.
-pub fn validate_methods_checkpoint_reference(
-    reference: &dag_ml_core::HpoCheckpointReference,
-) -> dag_ml_core::HpoResult<()> {
-    reference.validate()?;
-    if reference.abi_major != METHODS_ABI_MAJOR
-        || reference.abi_min_minor != METHODS_N4MOPT_MIN_ABI_MINOR
-    {
-        return Err(HpoError::InvalidCheckpoint {
-                reason: format!(
-                    "checkpoint reference must declare Methods ABI {METHODS_ABI_MAJOR}.{METHODS_N4MOPT_MIN_ABI_MINOR}+ on both envelope and artifact"
-                ),
-            });
-    }
-    if reference.artifact.kind != N4MOPT_ARTIFACT_KIND {
-        return Err(HpoError::InvalidCheckpoint {
-            reason: "checkpoint reference must be a raw Methods-owned N4MOPT artifact".to_string(),
-        });
-    }
-    Ok(())
-}
-
 /// Owner checks applied to a structurally validated archive on read and export.
 pub(crate) fn validate_methods_bundle_controls(
     bundle: &dag_ml_core::ExecutionBundle,

@@ -178,7 +178,8 @@ pub(crate) fn validate_parts(
 }
 
 /// Native parse/validation preserves uint64 values before any host presentation.
-pub fn parse_native_pipeline_record(input: &str) -> Result<Value, String> {
+#[cfg(test)]
+pub(crate) fn parse_native_pipeline_record(input: &str) -> Result<Value, String> {
     let record: Value = serde_json::from_str(input).map_err(|e| e.to_string())?;
     validate_pipeline(&record)?;
     Ok(record)

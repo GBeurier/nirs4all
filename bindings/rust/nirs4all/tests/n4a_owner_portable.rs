@@ -3,7 +3,7 @@
 use nirs4all::n4a::*;
 use nirs4all::n4a_owner_native::*;
 use nirs4all::n4a_owner_portable::*;
-use nirs4all::pipeline_workflow::native_pipeline_export_training_request;
+use nirs4all::pipeline_workflow::train_native_pipeline_for_export;
 use serde_json::{json, Value};
 
 #[path = "fixtures/n4a_native_actions_v1/support.rs"]
@@ -35,8 +35,10 @@ fn retrain(source: &OwnedN4a, record: &Value, label: &str) -> NativeRetrained {
 /// The catalog a host would trust, taken from the native request it must match.
 fn native_manifests(record: &Value, selected: bool) -> String {
     let recipe = serde_json::from_value(recipe_value(selected)).unwrap();
-    let (_, request) =
-        native_pipeline_export_training_request(record, "spectra", &recipe, &library()).unwrap();
+    let request =
+        train_native_pipeline_for_export(record, "spectra", &recipe, &library(), "run:manifests")
+            .unwrap()
+            .request;
     serde_json::to_string(&request.controller_manifests).unwrap()
 }
 
@@ -254,8 +256,10 @@ fn mixed_training_plan_exports_only_train_rows_and_relations() {
     let record = interleaved_record();
     let train = training_cohort(&record);
     let recipe = serde_json::from_value(recipe_value(false)).unwrap();
-    let (_, native) =
-        native_pipeline_export_training_request(&record, "nir", &recipe, &library()).unwrap();
+    let native =
+        train_native_pipeline_for_export(&record, "nir", &recipe, &library(), "run:manifests")
+            .unwrap()
+            .request;
     let manifests = serde_json::to_string(&native.controller_manifests).unwrap();
     let prepare = |record: &Value| {
         prepare_train_portable(

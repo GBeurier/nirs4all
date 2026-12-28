@@ -15,10 +15,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use dag_ml_core::{
-    data_binding_requirement_key, BundleDataRequirement, ConformalCalibrationTruth, ControllerId,
-    DataBinding, DataMaterializationRequest, DataProviderViewSpec, DataViewRequest,
-    EntityUnitLevel, ExternalDataPlanEnvelope, FoldAssignment, FoldId, FoldPartitionMode, FoldSet,
-    HandleKind, HandleRef, NumericMatrix, NumericView, NumericViewData, NumericViewRequest, Phase,
+    data_binding_requirement_key, ConformalCalibrationTruth, ControllerId, DataBinding,
+    DataMaterializationRequest, DataProviderViewSpec, DataViewRequest, EntityUnitLevel,
+    ExternalDataPlanEnvelope, FoldAssignment, FoldId, FoldPartitionMode, FoldSet, HandleKind,
+    HandleRef, NumericMatrix, NumericView, NumericViewData, NumericViewRequest, Phase,
     RuntimeDataProvider, SampleId, SampleRelation, SampleRelationSet, TrainingDataIdentity,
     TrainingReplayOutcome,
 };
@@ -1011,31 +1011,6 @@ impl DatasetPackageMethodsProvider {
             .ok_or_else(|| format!("`{name}` is not a class of the dataset"))
     }
 
-    pub(crate) fn bind_replay_requirement(
-        &mut self,
-        requirement: &BundleDataRequirement,
-    ) -> Result<(), String> {
-        requirement.validate().map_err(|error| error.to_string())?;
-        if requirement.feature_set_id.as_deref() != Some(self.provider.feature_set_id())
-            || requirement.output_representation
-                != self.provider.envelope().plan.output_representation.as_str()
-        {
-            return Err(format!(
-                "Core calibration source `{}` is incompatible with signed data requirement `{}`",
-                self.source_id,
-                requirement.key()
-            ));
-        }
-        // The bundle owns the training-time structural contract. A held-out
-        // package naturally has different concrete relation/fold metadata,
-        // while IO remains authoritative for its buffers and content proofs.
-        self.external_envelope.schema_fingerprint = requirement.schema_fingerprint.clone();
-        self.external_envelope.plan_fingerprint = requirement.plan_fingerprint.clone();
-        self.external_envelope
-            .validate()
-            .map_err(|error| error.to_string())
-    }
-
     /// Explicitly release all IO provider handles. `Drop` invokes the same
     /// operation, so early-return and error paths are deterministic too.
     pub fn release_all(&self) {
@@ -1601,70 +1576,6 @@ impl DatasetPackageMethodsProvider {
         }
         result
     }
-
-    pub(crate) fn conformal_truth(
-        &self,
-        replay: &TrainingReplayOutcome,
-        binding_id: &str,
-    ) -> Result<ConformalCalibrationTruth, String> {
-        let output = replay
-            .outputs
-            .iter()
-            .find(|output| output.binding.binding_id == binding_id)
-            .ok_or("Core calibration replay has no requested output binding")?;
-        refuse_text_classes(&output.binding)?;
-        if output.binding.target_names != self.provider.target_names() {
-            return Err(
-                "Core calibration target order differs from the replay output binding".to_string(),
-            );
-        }
-        let [point] = output.predictions.as_slice() else {
-            return Err(
-                "Core calibration replay requires one terminal point-prediction block".to_string(),
-            );
-        };
-        let handles = self
-            .handles
-            .lock()
-            .map_err(|_| "Core IO provider handle registry is poisoned".to_string())?;
-        let predict_views = handles
-            .views
-            .iter()
-            .filter(|slot| slot.phase == Phase::Predict)
-            .collect::<Vec<_>>();
-        let [slot] = predict_views.as_slice() else {
-            return Err(format!(
-                "Core calibration replay requires exactly one IO PREDICT view, got {}",
-                predict_views.len()
-            ));
-        };
-        let feature = self
-            .provider
-            .feature_block_f64(slot.handle.handle)
-            .map_err(|error| error.to_string())?;
-        let sample_ids = feature
-            .sample_ids
-            .iter()
-            .map(|id| dag_ml_core::SampleId::new(id.as_str()).map_err(|error| error.to_string()))
-            .collect::<Result<Vec<_>, _>>()?;
-        if sample_ids != point.sample_ids {
-            return Err(
-                "Core calibration truth rows differ from replay point-prediction identities"
-                    .to_string(),
-            );
-        }
-        let targets = self.project_targets(
-            slot.handle.handle,
-            &feature.sample_ids,
-            self.provider.target_names(),
-        )?;
-        let values = targets
-            .values
-            .chunks_exact(targets.cols)
-            .map(|row| row.to_vec())
-            .collect();
-        Ok(ConformalCalibrationTruth { sample_ids, values })
-    }
 }
 
 impl Drop for DatasetPackageMethodsProvider {
@@ -1990,14 +1901,6 @@ fn validate_target_samples(expected: &[IoSampleId], actual: &[IoSampleId]) -> Re
         return Err(
             "Core IO provider target rows differ from feature sample identities".to_string(),
         );
-    }
-    Ok(())
-}
-
-/// A conformal interval is a distance between numbers, not between class numbers.
-pub(crate) fn refuse_text_classes(binding: &dag_ml_core::OutputBinding) -> Result<(), String> {
-    if binding.class_labels.iter().any(|names| !names.is_empty()) {
-        return Err("Conformal intervals need a regression model".into());
     }
     Ok(())
 }

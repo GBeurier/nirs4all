@@ -345,7 +345,7 @@ fn a_model_without_the_mark_never_says_that_it_has_not_seen_the_rows() {
 /// sample everywhere when the user wrote it.
 #[test]
 fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
-    use crate::conformal_rows::{calibrate_container, conformal_request, PredictionCalibration};
+    use crate::conformal_rows::{calibrate_container, ConformalRequest, PredictionCalibration};
     use crate::n4a_owner_native::predict_rows;
     use crate::pipeline_robustness::robustness;
     use crate::pipeline_uncertainty::calibrate;
@@ -446,7 +446,10 @@ fn the_numbers_of_rows_without_names_are_compared_in_one_dataset() {
                 let rows = json!({"sample_ids": block["sample_ids"], "predictions": block["values"],
                     "row_identity": answer["row_identity"]});
                 let request = json!({"rows": rows, "calibration": made}).to_string();
-                let reused = conformal_request(&request).is_err();
+                let reused = ConformalRequest::read("apply_calibration", &request)
+                    .unwrap()
+                    .answer()
+                    .is_err();
                 assert_eq!(reused, apply(&asked["dataset"]).is_err());
             }
         }
@@ -656,42 +659,64 @@ fn the_rows_left_out_of_a_record_keep_their_numbers_and_empty_groups_make_a_bloc
 
 #[test]
 fn names_given_after_a_matrix_prediction_are_names() {
-    use crate::conformal_rows::{conformal_request, RowIdentity};
+    use crate::conformal_rows::{ConformalRequest, RowIdentity};
     let names = json!(["predict:1", "predict:2", "predict:3"]);
     let mut rows = json!({"sample_ids": names, "predictions": [[1.], [2.], [3.]], "truth": [[1.], [2.], [3.]]});
     let request = json!({"rows": rows, "options": {"coverages": [0.5]}});
-    let calibration = conformal_request(&request.to_string()).unwrap();
+    let calibration = ConformalRequest::read("calibrate_predictions", &request.to_string())
+        .unwrap()
+        .answer()
+        .unwrap();
     rows["row_identity"] = json!(RowIdentity::of_new_rows(&json!({}), 3));
     let mut request = json!({"rows": rows, "calibration": calibration});
-    conformal_request(&request.to_string()).unwrap();
+    ConformalRequest::read("apply_calibration", &request.to_string())
+        .unwrap()
+        .answer()
+        .unwrap();
     request["given_ids"] = names;
-    let error = conformal_request(&request.to_string()).unwrap_err();
+    let error = ConformalRequest::read("apply_calibration", &request.to_string())
+        .unwrap()
+        .answer()
+        .unwrap_err();
     assert!(
         error.contains("3 samples or units were used to calibrate"),
         "{error}"
     );
     request["given_ids"] = json!(["a", "b", "c"]);
-    let answer = conformal_request(&request.to_string()).unwrap();
+    let answer = ConformalRequest::read("apply_calibration", &request.to_string())
+        .unwrap()
+        .answer()
+        .unwrap();
     assert_eq!(answer["sample_ids"], request["given_ids"]);
     assert_eq!(answer["row_identity"]["numbered_rows"], json!([]));
     request["rows"]["row_identity"] = answer["row_identity"].clone();
-    assert!(conformal_request(&request.to_string())
-        .unwrap_err()
-        .contains("sample_ids must match"));
+    assert!(
+        ConformalRequest::read("apply_calibration", &request.to_string())
+            .unwrap()
+            .answer()
+            .unwrap_err()
+            .contains("sample_ids must match")
+    );
 }
 
 #[test]
 fn calibrated_intervals_keep_the_prediction_columns() {
-    use crate::conformal_rows::conformal_request;
+    use crate::conformal_rows::ConformalRequest;
     let request = json!({
         "rows": {"sample_ids": ["c", "d"], "predictions": [[1.], [2.]], "truth": [[2.], [3.]],
             "groups": {"site": ["north", "south"]}},
         "options": {"coverages": [0.5, 0.9], "small_sample_policy": "unbounded"}
     });
-    let calibration = conformal_request(&request.to_string()).unwrap();
+    let calibration = ConformalRequest::read("calibrate_predictions", &request.to_string())
+        .unwrap()
+        .answer()
+        .unwrap();
     let mut request = json!({"view": "intervals", "calibration": calibration, "given_ids": ["a", "b"],
         "rows": {"predictions": [[2.], [4.]], "groups": {"site": ["south", "north"]}}});
-    let found = conformal_request(&request.to_string()).unwrap();
+    let found = ConformalRequest::read("apply_calibration", &request.to_string())
+        .unwrap()
+        .answer()
+        .unwrap();
     assert_eq!(found["sample_ids"], json!(["a", "b"]));
     assert_eq!(found["intervals"][0]["lower"], json!([1., 3.]));
     assert_eq!(found["intervals"][1]["lower"][0], "-Infinity");
@@ -701,7 +726,10 @@ fn calibrated_intervals_keep_the_prediction_columns() {
     request["rows"]["truth"] = json!([[2.], [10.]]);
     request["rows"].as_object_mut().unwrap().remove("groups");
     request["calibration_columns"] = found["calibration_columns"].clone();
-    let metrics = conformal_request(&request.to_string()).unwrap();
+    let metrics = ConformalRequest::read("apply_calibration", &request.to_string())
+        .unwrap()
+        .answer()
+        .unwrap();
     assert_eq!(metrics["results"][0]["unit_coverage"], 0.5);
     assert_eq!(metrics["results"][1]["unit_coverage"], 1.0);
     assert!(metrics["results"][0].get("cells").is_none());
