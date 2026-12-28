@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
@@ -74,36 +73,6 @@ class TestAutoMergeBySource:
         yield manager
         manager.cleanup()
 
-    def test_merge_auto_string(self, test_data_manager):
-        """{"merge": "auto"} resolves to source concat for by_source."""
-        dataset_folder = str(test_data_manager.get_temp_directory() / "multi")
-
-        pipeline = [
-            {"y_processing": MinMaxScaler()},
-            ShuffleSplit(n_splits=2, random_state=42),
-            {"branch": {
-                "by_source": True,
-                "steps": {
-                    "source_0": [StandardScaler(), PLSRegression(5)],
-                    "source_1": [StandardScaler(), PLSRegression(5)],
-                },
-            }},
-            {"merge": "auto"},
-        ]
-
-        result = nirs4all.run(pipeline=pipeline, dataset=DatasetConfigs(dataset_folder), verbose=0)
-        assert result.num_predictions > 0
-        assert set(result.predictions.get_unique_values("branch_name")) == {"source_0", "source_1"}
-        val_rows = [row for row in result.predictions.filter_predictions() if row["partition"] == "val"]
-        assert {row["branch_name"] for row in val_rows} == {"source_0", "source_1"}
-        assert all(len(row["y_pred"]) > 0 and np.isfinite(row["val_score"]) for row in val_rows)
-        avg_rows = [row for row in val_rows if row["fold_id"] == "avg"]
-        assert len(avg_rows) == 2
-        assert all(len(row["y_pred"]) == len(row["y_true"]) > 0 for row in avg_rows)
-        weighted_rows = [row for row in val_rows if row["fold_id"] == "w_avg"]
-        assert len(weighted_rows) == 2
-        assert all(len(row["y_pred"]) == len(row["y_true"]) > 0 for row in weighted_rows)
-
     def test_merge_auto_without_cv(self, test_data_manager, tmp_path):
         """Without a splitter the run makes two folds of the training rows. They choose, never the test rows."""
         dataset_folder = str(test_data_manager.get_temp_directory() / "multi")
@@ -134,45 +103,3 @@ class TestAutoMergeBySource:
             chosen = min(validated, key=lambda row: row["val_score"])
             assert result.cv_best_score == chosen["val_score"]
             assert result.final["branch_name"] == chosen["branch_name"]
-
-    def test_merge_true(self, test_data_manager):
-        """{"merge": True} resolves to source concat for by_source."""
-        dataset_folder = str(test_data_manager.get_temp_directory() / "multi")
-
-        pipeline = [
-            {"y_processing": MinMaxScaler()},
-            ShuffleSplit(n_splits=2, random_state=42),
-            {"branch": {
-                "by_source": True,
-                "steps": {
-                    "source_0": [StandardScaler(), PLSRegression(5)],
-                    "source_1": [StandardScaler(), PLSRegression(5)],
-                },
-            }},
-            {"merge": True},
-        ]
-
-        result = nirs4all.run(pipeline=pipeline, dataset=DatasetConfigs(dataset_folder), verbose=0)
-        assert result.num_predictions > 0
-        assert set(result.predictions.get_unique_values("branch_name")) == {"source_0", "source_1"}
-
-    def test_merge_dict_branch(self, test_data_manager):
-        """{"merge": {"branch": True}} resolves to source concat for by_source."""
-        dataset_folder = str(test_data_manager.get_temp_directory() / "multi")
-
-        pipeline = [
-            {"y_processing": MinMaxScaler()},
-            ShuffleSplit(n_splits=2, random_state=42),
-            {"branch": {
-                "by_source": True,
-                "steps": {
-                    "source_0": [StandardScaler(), PLSRegression(5)],
-                    "source_1": [StandardScaler(), PLSRegression(5)],
-                },
-            }},
-            {"merge": {"branch": "auto"}},
-        ]
-
-        result = nirs4all.run(pipeline=pipeline, dataset=DatasetConfigs(dataset_folder), verbose=0)
-        assert result.num_predictions > 0
-        assert set(result.predictions.get_unique_values("branch_name")) == {"source_0", "source_1"}

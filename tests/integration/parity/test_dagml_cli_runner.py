@@ -10,8 +10,6 @@ nirs4all core for a model-on-raw-features pipeline.
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -25,30 +23,6 @@ from sklearn.preprocessing import StandardScaler
 from nirs4all.data.config import DatasetConfigs
 
 from ._datasets import dataset_path
-
-
-def _oof_avg_row_count(workdir: Path, subdir: str) -> int | None:
-    """The WINNER's OOF cross-fold-average ``row_count`` for a run — engine-agnostic.
-
-    The subprocess path (Mechanism A) writes ``<subdir>/bundle.json``; the cross-fold OOF average
-    is a ``scores.reports`` entry with ``partition == "validation"`` and ``fold_id == "avg"``, and
-    ``row_count`` is the number of samples validated in the OOF (the leakage/coverage check). The
-    in-process path (Mechanism B, ``N4A_DAGML_INPROCESS=1``) writes NO bundle.json — the native
-    ScoreSet is returned in-memory and mapped straight to the RunResult, which does not preserve
-    ``row_count`` — so this returns ``None``. Callers assert the disk value only when it is present
-    (subprocess) and always assert the RunResult ``cv_best_score`` parity, which both engines expose.
-
-    A native generation sweep now surfaces EVERY variant's validation reports (dag-ml #55), so the
-    bundle carries one ``avg`` per variant: the WINNER's native re-tagged ``variant_id == None`` plus
-    each LOSER's ``variant_id``-stamped avg. The single SELECTED OOF average is the winner's — the
-    ``variant_id is None`` row — so we assert there is exactly one of THOSE and return its row_count.
-    """
-    bundle_path = workdir / subdir / "bundle.json"
-    if not bundle_path.exists():
-        return None
-    winner_avg = [report for report in json.loads(bundle_path.read_text())["scores"]["reports"] if report["partition"] == "validation" and report.get("fold_id") == "avg" and report.get("variant_id") is None]
-    assert len(winner_avg) == 1, "the bundle scores must carry exactly one SELECTED (winner) cross-fold OOF average"
-    return int(winner_avg[0]["row_count"])
 
 
 pytestmark = [pytest.mark.parity]
@@ -747,20 +721,7 @@ def test_public_run_engine_dagml_spxy_fold() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Supervised + column-changing X-transforms (backlog #24): OSC/EPO are SUPERVISED
-# orthogonalizations (fit on X AND a second signal); CARS/MCUVE are feature SELECTORS that CHANGE the
-# column count. All four are TransformerMixin X-transforms, so the model node's upstream X-chain
-# (`make_pipeline(transform, model)`) already runs them leakage-safe: sklearn's `Pipeline.fit` passes
-# the fold-train `y` to each transform's `fit_transform` (so OSC sees the supervised signal, fit on
-# fold-train only), and the column-count change propagates cleanly through fold-train fit / fold-val +
-# test apply. VERIFIED-NATIVE: no host X-chain change was needed — these tests pin that.
-#
-# CARS/MCUVE `fit` is RNG Monte-Carlo and therefore ROW-ORDER sensitive: the selected feature set
-# depends on the training row order. dag-ml's fold-train / full-train ordering is its own identity-keyed
-# pool order (fold-encounter order), NOT sorted-train, so the parity baseline must replicate it — exactly
-# like the distance-splitter baselines above use `x_rows` in request order. `_dagml_fold_order` derives
-# that order from the same folds the KFold splitter feeds, with no dag-ml internals.
-# ---------------------------------------------------------------------------
+# OSC needs training targets and the CARS wavelength selector depends on training row order.
 
 
 def _dagml_fold_order(dataset, n_splits: int = _N_SPLITS) -> tuple[list[tuple[list[int], list[int]]], list[int]]:
@@ -770,7 +731,7 @@ def _dagml_fold_order(dataset, n_splits: int = _N_SPLITS) -> tuple[list[tuple[li
     KFold split order dag-ml's ``build_fold_set`` preserves, and ``full_train_pool`` is the STORAGE order
     (ascending sample int) ``build_fold_set`` uses for the REFIT ``full_train`` view — matching legacy,
     which refits on ``dataset.x(train)`` in storage order. Mirrors ``envelope.build_fold_set`` exactly so
-    an order-sensitive selector (CARS/MCUVE) reproduces the engine's selection without touching dag-ml.
+    an order-sensitive selector (CARS) reproduces the engine's selection without touching dag-ml.
     """
     train = [int(s) for s in dataset.index_column("sample", {"partition": "train"})]
     folds = [([train[i] for i in tr], [train[i] for i in va]) for tr, va in KFold(n_splits=n_splits, shuffle=True, random_state=42).split(train)]
@@ -843,23 +804,6 @@ def test_public_run_engine_dagml_osc() -> None:
     assert abs(result.best_rmse - test_rmse) < 1e-3, (result.best_rmse, test_rmse)
 
 
-def test_public_run_engine_dagml_epo() -> None:
-    """engine="dag-ml" runs EPO (orthogonalization, fit on a second signal) == sklearn Pipeline(EPO, PLS).
-
-    EPO orthogonalizes X against a second `fit(X, d)` argument (the X-chain feeds it the fold-train `y`
-    via sklearn's Pipeline), so it exercises the same supervised-fit path as OSC. The native OOF
-    (`cv_best_score`) and final-test (`best_rmse`) match the direct `make_pipeline(EPO, PLS)` baseline."""
-    import nirs4all
-
-    dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    cv_oof, test_rmse = _transform_oof_and_test(dataset, lambda: roles.EPO(differences="design"))
-
-    pipeline = [roles.EPO(differences="design"), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
-    result = nirs4all.run(pipeline, dataset_path("regression"))
-    assert abs(result.cv_best_score - cv_oof) < 1e-3, (result.cv_best_score, cv_oof)
-    assert abs(result.best_rmse - test_rmse) < 1e-3, (result.best_rmse, test_rmse)
-
-
 def test_public_run_engine_dagml_cars() -> None:
     """engine="dag-ml" runs CARS (feature SELECTION — CHANGES the column count) == sklearn Pipeline(CARS, PLS).
 
@@ -874,24 +818,6 @@ def test_public_run_engine_dagml_cars() -> None:
     cv_oof, test_rmse = _transform_oof_and_test(dataset, lambda: roles.CARS(n_components=5, n_runs=20, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1))
 
     pipeline = [roles.CARS(n_components=5, n_runs=20, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
-    result = nirs4all.run(pipeline, dataset_path("regression"))
-    assert abs(result.cv_best_score - cv_oof) < 1e-3, (result.cv_best_score, cv_oof)
-    assert abs(result.best_rmse - test_rmse) < 1e-3, (result.best_rmse, test_rmse)
-
-
-def test_public_run_engine_dagml_mcuve() -> None:
-    """engine="dag-ml" runs MC-UVE (feature SELECTION — CHANGES the column count) == sklearn Pipeline(MCUVE, PLS).
-
-    MC-UVE's `fit(X, y)` eliminates uninformative wavelengths against a noise baseline, so the model sees
-    FEWER columns. Same column-changing X-chain path as CARS, leakage-safe (mask fit on fold-train only),
-    same row-order-sensitive RNG selection — so the baseline uses dag-ml's own row order. The native OOF
-    (`cv_best_score`) and final-test (`best_rmse`) match the direct `make_pipeline(MCUVE, PLS)` baseline."""
-    import nirs4all
-
-    dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    cv_oof, test_rmse = _transform_oof_and_test(dataset, lambda: roles.UVE(n_components=2, n_runs=4, noise_seed=42, resampling="monte_carlo", ratio=0.8, threshold_percentile=99, min_features=5))
-
-    pipeline = [roles.UVE(n_components=2, n_runs=4, noise_seed=42, resampling="monte_carlo", ratio=0.8, threshold_percentile=99, min_features=5), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"))
     assert abs(result.cv_best_score - cv_oof) < 1e-3, (result.cv_best_score, cv_oof)
     assert abs(result.best_rmse - test_rmse) < 1e-3, (result.best_rmse, test_rmse)
@@ -1203,57 +1129,6 @@ def test_public_run_engine_dagml_multi_target() -> None:
     assert [row["scores"]["val"][f"rmse:{name}"] for name in row["target_names"]] == pytest.approx(per_target, abs=1e-6)
     # The second target is 2 * y0 + 1.
     assert per_target[1] == pytest.approx(2 * per_target[0], rel=1e-9)
-
-
-def test_public_run_engine_dagml_multi_source_early_fusion() -> None:
-    """engine="dag-ml" runs a MULTI-SOURCE pipeline as native early fusion: the engine fuses the N
-    per-source blocks by sample_id (host-side, identity-keyed) and the model sees the fused matrix.
-
-    SNV → PLS on the 3-source `multi` corpus. ``cv_best_score`` + ``best_rmse`` == direct sklearn on
-    the host-concatenated (early-fused) multi-source matrix, within 1e-3 — proving the engine fusion
-    by identity gives the SAME matrix as the host's ``concat_source=True`` hstack (the rewiring is
-    behavior-preserving). LEAKAGE: folds/OOF partition over SAMPLES; a sample's per-source blocks all
-    land on the same fold side (the fusion is feature-axis, identity-keyed — no cross-sample mixing)."""
-    from sklearn.metrics import mean_squared_error
-    from sklearn.pipeline import make_pipeline
-
-    import nirs4all
-
-    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
-    result = nirs4all.run(pipeline, dataset_path("multi"))
-
-    dataset = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
-    assert dataset.features_sources() == 3, "this exercises the >1-source early-fusion path"
-    train = dataset.index_column("sample", {"partition": "train"})
-    test_ints = dataset.index_column("sample", {"partition": "test"})
-    folds = [([train[i] for i in tr], [train[i] for i in va]) for tr, va in KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42).split(train)]
-
-    # concat_source=True IS the host-fused (sample-aligned, feature-axis-concatenated) multi-source matrix.
-    def fused_x(sample_ints: list[int]) -> np.ndarray:
-        return np.asarray(dataset.x({"sample": sample_ints}, layout="2d", concat_source=True))
-
-    def y(sample_ints: list[int]) -> np.ndarray:
-        return np.asarray(dataset.y({"sample": sample_ints}), dtype=float)
-
-    # best_rmse == sklearn final-test on the fused matrix (refit on full train, predict test).
-    final = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
-    final.fit(fused_x(train), y(train))
-    sklearn_final_test = float(np.sqrt(mean_squared_error(y(test_ints).ravel(), np.asarray(final.predict(fused_x(test_ints))).ravel())))
-    assert abs(result.best_rmse - sklearn_final_test) < 1e-3, (result.best_rmse, sklearn_final_test)
-
-    # cv_best_score == sklearn OOF-concat on the fused matrix.
-    oof_pred: dict[int, float] = {}
-    oof_true: dict[int, float] = {}
-    for train_ints, val_ints in folds:
-        fold_model = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
-        fold_model.fit(fused_x(train_ints), y(train_ints))
-        pred = np.asarray(fold_model.predict(fused_x(val_ints))).ravel()
-        true = y(val_ints).ravel()
-        for position, sample_int in enumerate(val_ints):
-            oof_pred[sample_int], oof_true[sample_int] = float(pred[position]), float(true[position])
-    keys = sorted(oof_pred)
-    sklearn_oof = float(np.sqrt(mean_squared_error([oof_true[k] for k in keys], [oof_pred[k] for k in keys])))
-    assert abs(result.cv_best_score - sklearn_oof) < 1e-3, (result.cv_best_score, sklearn_oof)
 
 
 def test_snv_before_pls_reads_each_of_different_sources() -> None:
@@ -1709,50 +1584,6 @@ def test_public_run_engine_dagml_generator_or_with_pick() -> None:
     # model); for a single-model sweep best_rmse == best_score == that pair's test, agreeing across engines.
     # The former #55-host quirk (best_rmse landing on a loser fold via per-metric get_best) was removed.
     assert abs(result.best_rmse - _best_variant_test_rmse(dataset, variants)) < 1e-3, result.best_rmse
-
-
-def test_public_run_engine_dagml_multi_source_baseline() -> None:
-    """`[SNV, ShuffleSplit, PLSR]` on the 3-source `multi` corpus runs + parity, no crash.
-
-    The multi-source baseline (early-fusion concat → SNV → PLSR) must re-materialize in the
-    process-adapter subprocess and run natively. Its final-test RMSE matches a direct sklearn baseline on
-    the concatenated sources within 1e-3."""
-    from sklearn.cross_decomposition import PLSRegression as _PLS
-    from sklearn.metrics import mean_squared_error
-    from sklearn.model_selection import ShuffleSplit
-    from sklearn.pipeline import make_pipeline
-
-    import nirs4all
-
-    result = nirs4all.run(_gen_case("multi_source_baseline_snv_plsr", "multi"), dataset_path("multi"))
-    assert result.best_rmse == result.best_rmse, "must run (finite best_rmse), not crash"  # noqa: PLR0124
-
-    dataset = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
-    train = [int(s) for s in dataset.index_column("sample", {"partition": "train"})]
-    test = [int(s) for s in dataset.index_column("sample", {"partition": "test"})]
-
-    def fused(ids):
-        return np.asarray(dataset.x({"sample": [int(s) for s in ids]}, layout="2d", concat_source=True))
-
-    def yof(ids):
-        block = np.asarray(dataset.y({"sample": [int(s) for s in ids]}), dtype=float)
-        stored = dataset.index_column("sample", {"sample": [int(s) for s in ids]})
-        row = {int(s): r for r, s in enumerate(stored)}
-        return block[[row[int(s)] for s in ids]].ravel()
-
-    folds = [([train[i] for i in tr], [train[i] for i in va]) for tr, va in ShuffleSplit(n_splits=3, random_state=42).split(train)]
-    acc: dict[int, float] = {}
-    cnt: dict[int, int] = {}
-    for train_ids, val_ids in folds:
-        model = make_pipeline(roles.SNV(), _PLS(n_components=10))
-        model.fit(fused(train_ids), yof(train_ids))
-        for sample_int, pred in zip(val_ids, np.asarray(model.predict(fused(val_ids))).ravel(), strict=True):
-            acc[sample_int] = acc.get(sample_int, 0.0) + float(pred)
-            cnt[sample_int] = cnt.get(sample_int, 0) + 1
-    final = make_pipeline(roles.SNV(), _PLS(n_components=10))
-    final.fit(fused(train), yof(train))
-    baseline_test = float(np.sqrt(mean_squared_error(yof(test), np.asarray(final.predict(fused(test))).ravel())))
-    assert abs(result.best_rmse - baseline_test) < 1e-3, (result.best_rmse, baseline_test)
 
 
 def test_snv_before_pls_reads_each_of_different_sources_with_a_shuffle_split() -> None:

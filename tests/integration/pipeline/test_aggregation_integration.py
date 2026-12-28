@@ -396,7 +396,7 @@ class TestAggregationEndToEnd:
         The scope "refit" gives the rows of the final model on the test samples,
         so aggregation updates test_score from the aggregated test arrays.
         """
-        data_path, _, _, _ = repetition_data
+        data_path, _, _, n_reps = repetition_data
 
         dataset_config = self._make_dataset_config(data_path)
         pipeline_config = self._make_pipeline_config()
@@ -428,7 +428,11 @@ class TestAggregationEndToEnd:
         assert len(set(raw["sample_ids"])) == len(positions) == 20
         expected = _expected_pls_refit(data_path)[positions - 60]
         np.testing.assert_allclose(np.ravel(raw["y_pred"]), expected, rtol=0, atol=1e-6)
-        _, truth, points = _group_means(raw, _specimens(data_path, "Mcal.csv", "Mval.csv"))
+        assert raw["y_pred"] is not None and grouped["y_pred"] is not None
+        assert len(grouped["y_pred"]) < len(raw["y_pred"])
+        assert len(grouped["y_pred"]) == len(raw["y_pred"]) // n_reps == 5
+        keys, truth, points = _group_means(raw, _specimens(data_path, "Mcal.csv", "Mval.csv"))
+        assert keys.tolist() == ["T000", "T001", "T002", "T003", "T004"]
         np.testing.assert_allclose(np.ravel(grouped["y_pred"]), points, rtol=0, atol=1e-12)
         np.testing.assert_allclose(np.ravel(grouped["y_true"]), truth, rtol=0, atol=1e-12)
         assert raw_test == pytest.approx(np.sqrt(np.mean((np.ravel(raw["y_true"]) - expected) ** 2)), abs=1e-6)
@@ -443,38 +447,6 @@ class TestAggregationEndToEnd:
         expected_score = np.sqrt(np.mean((fold_truth - fold_points) ** 2))
         assert not np.isclose(expected_score, fold["val_score"], atol=1e-8, rtol=0)
         assert grouped_fold["val_score"] == pytest.approx(expected_score, abs=1e-12)
-
-    def test_aggregated_result_has_fewer_samples(self, repetition_data):
-        """Aggregated y_pred must have fewer elements than raw y_pred."""
-        data_path, _, _, n_reps = repetition_data
-
-        dataset_config = self._make_dataset_config(data_path)
-        pipeline_config = self._make_pipeline_config()
-
-        result = nirs4all.run(
-            pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0,
-        )
-        predictions = result.predictions
-
-        top_raw = predictions.top(1, rank_metric='rmse', score_scope='refit', by_repetition=False)
-        top_agg = predictions.top(1, rank_metric='rmse', score_scope='refit', by_repetition='sample_id')
-
-        raw_y_pred = top_raw[0].get('y_pred')
-        agg_y_pred = top_agg[0].get('y_pred')
-
-        assert raw_y_pred is not None, "Raw y_pred is None"
-        assert agg_y_pred is not None, "Aggregated y_pred is None"
-        assert len(agg_y_pred) < len(raw_y_pred), (
-            f"Aggregated y_pred ({len(agg_y_pred)}) should have fewer samples "
-            f"than raw ({len(raw_y_pred)})"
-        )
-        # With n_reps repetitions, aggregated count should be raw / n_reps
-        assert len(agg_y_pred) == len(raw_y_pred) // n_reps == 5
-        keys, truth, points = _group_means(top_raw[0], _specimens(data_path, "Mcal.csv", "Mval.csv"))
-        assert keys.tolist() == ["T000", "T001", "T002", "T003", "T004"]
-        np.testing.assert_allclose(np.ravel(agg_y_pred), points, rtol=0, atol=1e-12)
-        np.testing.assert_allclose(np.ravel(top_agg[0]["y_true"]), truth, rtol=0, atol=1e-12)
-
 
     def test_repetition_no_leakage_across_folds(self, repetition_data):
         """All repetitions of the same sample must stay in the same CV fold.

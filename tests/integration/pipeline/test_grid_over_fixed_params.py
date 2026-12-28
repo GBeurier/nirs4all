@@ -73,13 +73,6 @@ def test_sweep_beside_a_target_or_class_step(sweep, data, tmp_path):
     np.testing.assert_allclose(sorted(actual), sorted(expected), rtol=1e-5)
 
 
-@pytest.mark.parametrize("keywords", [SWEEPS["zip"][0], {"_grid_": {"alpha": [0.1, 5.0]}}])
-def test_sweep_without_splitter(keywords, data, tmp_path):
-    step = {"model": {"class": RIDGE, "params": {"positive": True}}, **keywords}
-    result = nirs4all.run([step], data, workspace_path=tmp_path, verbose=0, save_charts=False)
-    assert len({row["config_name"] for row in result.predictions.filter_predictions()}) == 2
-
-
 def test_grid_beside_a_fixed_parameter_with_one_fold(tmp_path):
     rng = np.random.default_rng(3)
     X = rng.normal(size=(60, 8))

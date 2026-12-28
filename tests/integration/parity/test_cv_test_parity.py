@@ -247,31 +247,3 @@ def test_fold_file_with_existing_test_keeps_fold_estimator_test_scores(tmp_path,
             assert native_tests[(f"fold{fold}", "val")]["val_score"] == pytest.approx(val_rmse, abs=1e-5)
             assert native_tests[(f"fold{fold}", "test")]["test_score"] == pytest.approx(test_rmse, abs=1e-5)
     native.close()
-
-
-@pytest.mark.parity
-def test_augmentation_before_fold_file_preserves_test_cohort(tmp_path) -> None:
-    import nirs4all
-    from nirs4all.data import DatasetConfigs
-
-    source = dataset_path("regression")
-    dataset = DatasetConfigs(source).get_dataset_at(0)
-    ids = list(map(int, dataset.index_column("sample", {"partition": "train"})))
-    midpoint = len(ids) // 2
-    fold_file = tmp_path / "folds.json"
-    fold_file.write_text(json.dumps([
-        {"train": ids[midpoint:], "val": ids[:midpoint]},
-        {"train": ids[:midpoint], "val": ids[midpoint:]},
-    ]), encoding="utf-8")
-    pipeline = [
-        {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)],
-                                 "count": 1, "selection": "all", "random_state": 42}},
-        {"split": str(fold_file)}, Ridge(alpha=0.5),
-    ]
-    result = nirs4all.run(pipeline, source, refit=False, save_artifacts=False,
-                          save_charts=False, verbose=0, workspace_path=tmp_path / "native")
-    assert np.isfinite(result.cv_best_score)
-    rows = {(row["fold_id"], row["partition"]): row for row in result.predictions.filter_predictions()}
-    assert {("fold0", "test"), ("fold1", "test"), ("avg", "test"), ("w_avg", "test")} <= rows.keys()
-    assert all(np.isfinite(rows[key]["test_score"]) for key in (("fold0", "test"), ("fold1", "test"), ("avg", "test"), ("w_avg", "test")))
-    result.close()

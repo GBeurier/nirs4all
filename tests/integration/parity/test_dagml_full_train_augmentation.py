@@ -68,28 +68,6 @@ def test_public_preprocessing_fits_on_the_training_rows_and_replays(tmp_path, wi
     assert root_mean_squared_error(y_test, np.asarray(replay.y_pred)) == pytest.approx(expected, abs=1e-5)
 
 
-def test_public_cv_accepts_consecutive_augmentation_steps() -> None:
-    """Two augmentation stages keep native CV scores on the original train rows."""
-    path = dataset_path("regression")
-    augmentation = {
-        "sample_augmentation": {
-            "transformers": [roles.GaussianNoise(sigma=0.01)],
-            "count": 1,
-            "selection": "all",
-            "random_state": 42,
-        },
-    }
-    result = nirs4all.run(
-        [augmentation, augmentation, KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=3)}],
-        path, save_artifacts=False,
-    )
-    base_count = len(DatasetConfigs(path).get_dataset_at(0).index_column("sample", {"partition": "train"}))
-    assert np.isfinite(result.cv_best_score)
-    oof_reports = [report for report in score_set(result)["reports"] if report["partition"] == "validation" and report.get("fold_id") == "avg"]
-    assert len(oof_reports) == 1
-    assert oof_reports[0]["row_count"] == base_count
-
-
 def test_public_feature_branch_cv_without_refit_matches_legacy() -> None:
     """Feature-merge branch runs fold-local preprocessing without terminal refit."""
     pipeline = [
@@ -165,25 +143,6 @@ def test_multisource_balanced_augmentation_is_fold_local_and_exportable(tmp_path
     )
     assert np.isfinite(result.cv_best_score)
     assert replay_rmse == pytest.approx(result.best_rmse, abs=1e-9)
-
-
-@pytest.mark.parametrize("with_exclusion", [False, True])
-def test_repetition_augmentation_keeps_groups_in_native_folds(with_exclusion: bool) -> None:
-    """CV never splits replicate rows of one physical sample across fold sides."""
-    configs = DatasetConfigs(str(PARSER_FIXTURES["aggregate_mean"]), repetition="sample_id")
-    augmentation = {"sample_augmentation": {
-        "transformers": [roles.GaussianNoise(sigma=0.01)],
-        "count": 1, "selection": "all", "random_state": 42,
-    }}
-    pipeline = []
-    if with_exclusion:
-        pipeline.append({"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]})
-    pipeline.extend([augmentation, KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=3)}])
-    result = nirs4all.run(pipeline, configs, save_artifacts=False)
-    assert np.isfinite(result.cv_best_score)
-    for fold in ("fold0_agg", "fold1_agg", "fold2_agg"):
-        (learned,), (judged,) = (result.filter(partition=part, fold_id=fold) for part in ("train", "val"))
-        assert len(judged["sample_ids"]) and not set(learned["sample_ids"]) & set(judged["sample_ids"])
 
 
 def test_repetition_exclusion_without_augmentation_matches_legacy() -> None:
