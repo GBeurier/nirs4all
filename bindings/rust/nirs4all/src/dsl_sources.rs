@@ -495,20 +495,9 @@ fn trained_schema<'a>(
 /// need no values: `name`, `axes`, `shape`, `feature_names`, `axis_units`, `axis_coordinates`.
 /// Both can also be the record of a dataset.
 pub fn training_columns(request: &Value) -> Result<Value, String> {
-    let described = |data: &Value| {
-        let sources = data["dataset"]["sources"].as_array();
-        let sources = sources.map(|sources| {
-            Value::from_iter(sources.iter().map(|source| {
-                json!({
-                    "name": source["name"], "axes": source["axes"],
-                    "shape": source["array"]["shape"], "feature_names": source["feature_names"],
-                    "axis_units": source["axis_units"],
-                    "axis_coordinates": source["axis_coordinates"],
-                })
-            }))
-        });
-        sources.unwrap_or_else(|| data.clone())
-    };
+    fn described(data: &Value) -> &Value {
+        data.pointer("/dataset/sources").unwrap_or(data)
+    }
     let given = described(&request["given"]);
     let given = given.as_array();
     let given = given.ok_or("`given` is a dataset or the list of its sources")?;
@@ -582,8 +571,7 @@ pub(crate) fn as_read(config: &Value, signed: &Value, dataset: &Value) -> Result
             }
             let source = find(name).ok_or_else(|| no_source(name, given, config))?;
             io::source_width(source)?;
-            let mut source = source.clone();
-            warnings.extend(take_training_bands(&mut source, schema)?);
+            let source = source.clone();
             let shape = |of: &Value| {
                 let lengths = of.as_array().into_iter().flatten().skip(1);
                 lengths.cloned().collect::<Vec<_>>()

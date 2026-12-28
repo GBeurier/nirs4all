@@ -48,7 +48,7 @@ use crate::conformal_rows::RowIdentity;
 #[cfg(not(target_arch = "wasm32"))]
 pub use dsl_transfer::transfer_choice;
 pub(crate) use fitted_pipeline::FittedPipeline;
-use nirs4all_io_core::public_dataset::{unnamed_rows, NUMBERED};
+use nirs4all_io_core::public_dataset::{unnamed_rows, NUMBERED, UNNAMED_TARGETS};
 pub use pipeline_explain::explain;
 pub(crate) use pipeline_explain::explanation_summary;
 pub use pipeline_result::*;
@@ -426,6 +426,9 @@ pub(crate) fn fit_unscored_pipeline(
     metadata.insert("raw_source_schema".into(), schema);
     let unnamed = unnamed_rows(record);
     metadata.insert(NUMBERED.into(), serde_json::json!(unnamed));
+    if record["dataset"][UNNAMED_TARGETS] == true {
+        metadata.insert(UNNAMED_TARGETS.into(), serde_json::json!(true));
+    }
     let package = fit_without_folds(
         request,
         &provider,
@@ -823,6 +826,12 @@ fn execute_native(
         .map_err(|e: serde_json::Error| e.to_string())?;
     if let Some(names) = &names {
         check_prediction_names(names, &recipe, &facts.target_names)?;
+    }
+    if record["dataset"]["dataset"][UNNAMED_TARGETS] == true {
+        request
+            .campaign
+            .metadata
+            .insert(UNNAMED_TARGETS.into(), true.into());
     }
     let standalone = !recipe.has_model() || names.is_some();
     if recipe.splitter().is_some() || standalone {

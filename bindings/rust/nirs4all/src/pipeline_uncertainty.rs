@@ -366,6 +366,8 @@ pub(crate) struct Points {
     /// Every target of the dataset without them.
     #[serde(default)]
     pub target_names: Option<Vec<String>>,
+    #[serde(skip)]
+    pub unnamed_targets: bool,
     /// What the user has to know about the rows.
     #[serde(skip)]
     pub warnings: Vec<String>,
@@ -442,6 +444,7 @@ impl Points {
         let block = &output["predictions"][0];
         let mut points = Self {
             target_names: Some(names(&block["target_names"])),
+            unnamed_targets: metadata.contains_key(io::UNNAMED_TARGETS),
             warnings,
             row_identity: RowIdentity {
                 dataset: None,
@@ -571,7 +574,7 @@ impl Points {
             return Err("the dataset has none of these rows".into());
         }
         rows.origin_ids = Some(at.iter().map(|at| labelled.origins[*at].clone()).collect());
-        rows.truth = labelled.truth(&at, &self.targets(record))?;
+        rows.truth = labelled.truth(&at, self)?;
         rows.unit_ids = match &options.unit {
             Some(unit) => Some(labelled.units(&at, unit)?),
             None if labelled.raw["independent_unit_ids"].is_array() => {
@@ -702,13 +705,17 @@ impl<'a> Labelled<'a> {
     }
 
     /// The measured values of the targets that the model predicts, or none without `y`.
-    fn truth(&self, at: &[usize], targets: &[String]) -> Result<Option<Vec<Vec<Value>>>, String> {
+    fn truth(&self, at: &[usize], points: &Points) -> Result<Option<Vec<Vec<Value>>>, String> {
         let values = &self.raw["y"]["values"];
         if values.is_null() {
             return Ok(None);
         }
-        let known = names(&self.raw["target_names"]);
-        let columns = nirs4all_io_core::training_record::target_columns(targets, &known)?;
+        let (known, width) = nirs4all_io_core::training_record::target_labels(self.raw);
+        let targets = points.target_names.as_deref().unwrap_or(&known);
+        let count = points.target_names.as_ref().map_or(width, Vec::len);
+        let names = if points.unnamed_targets { &[] } else { targets };
+        let columns =
+            nirs4all_io_core::training_record::target_columns(names, count, &known, width)?;
         let mask = &self.raw["target_mask"]["values"];
         let cell = |values: &Value, row: usize, column: usize| match &values[row] {
             Value::Array(cells) => cells[column].clone(),

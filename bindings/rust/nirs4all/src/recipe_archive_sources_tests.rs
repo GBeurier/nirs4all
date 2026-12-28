@@ -175,7 +175,7 @@ fn an_archive_refuses_other_sources_by_their_name() {
                 row.as_array_mut().unwrap().pop();
             }
         },
-        r#"the source "swir" has 2 columns; the model was trained on 3"#,
+        "the source `swir` has 2 columns and the training data has 3, without a name",
     );
     let mut one = data.clone();
     one["dataset"]["sources"].as_array_mut().unwrap().pop();
