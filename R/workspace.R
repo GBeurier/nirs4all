@@ -22,7 +22,7 @@ nirs4all_set_active_workspace <- function(path = NULL) {
 #'
 #' A workspace is a folder that keeps runs, models, recipes, calibrations and reports. Python, R, Octave and
 #' JavaScript read the same one.
-#' @param path The folder, or what a function of this page returned.
+#' @param path The folder for its latest state, or an opened workspace for its revision. Reopen after a write.
 #' @param project_id The name of a new workspace.
 #' @param archive A file that the operation `pack` wrote.
 #' @param operation The operation of Core: `find_runs` (`dataset`), `import_experiment` (`artifact`), `export_model` (`run_id`,
@@ -40,6 +40,7 @@ nirs4all_set_active_workspace <- function(path = NULL) {
 #' X <- matrix(rnorm(300), 30)
 #' y <- X[, 1] - X[, 2]
 #' result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y), workspace_path = workspace$path)
+#' workspace <- nirs4all_open_workspace(workspace$path)
 #' nirs4all_workspace(workspace, "find_runs")
 #' nirs4all_results(workspace, "top", n = 5)
 #' }
@@ -47,10 +48,11 @@ nirs4all_set_active_workspace <- function(path = NULL) {
 nirs4all_workspace <- function(path, operation, ..., read_only = FALSE) {
   fields <- list(...)
   if (inherits(path, "nirs4all_workspace")) {
-    if (operation %in% c("remove_run", "import_host_experiment") && is.null(fields$workspace_id)) fields$workspace_id <- path$workspace_id
+    pins <- .nirs4all_pins(path)
+    fields <- c(fields, pins[setdiff(names(pins), names(fields))])
     path <- path$path
   }
-  pins <- intersect(names(fields), c("expected_revision", "expected_workspace_id", "at_revision"))
+  pins <- intersect(names(fields), c("opened_revision", "expected_revision", "expected_workspace_id", "at_revision"))
   for (name in intersect(names(fields), c("destination", "source", "artifact", "archive"))) fields[[name]] <- .nirs4all_full_path(fields[[name]])
   if (!is.null(fields$pipeline)) fields$pipeline <- .nirs4all_write(fields$pipeline)
   request <- c(list(schema = "nirs4all.native-workspace.v1", read_only = read_only,
@@ -69,7 +71,7 @@ nirs4all_open_workspace <- function(path) {
   unread <- view$unsupported
   if (length(unread)) warning("the workspace holds entries of another version of nirs4all that cannot be read: ",
     paste(vapply(unread, function(entry) paste(unlist(entry), collapse = " "), ""), collapse = "; "), call. = FALSE)
-  structure(list(path = path, workspace_id = attr(view, "workspace_id")), class = "nirs4all_workspace")
+  structure(list(path = path, workspace_id = attr(view, "workspace_id"), revision = attr(view, "revision")), class = "nirs4all_workspace")
 }
 
 #' @rdname nirs4all_workspace
@@ -92,23 +94,29 @@ print.nirs4all_workspace <- function(x, ...) {
   invisible(x)
 }
 
+.nirs4all_pins <- function(path) {
+  if (inherits(path, "nirs4all_workspace")) list(expected_workspace_id = path$workspace_id, opened_revision = path$revision)
+}
+
 # The results of every finished run of a workspace.
 .nirs4all_stored_results <- function(workspace) {
-  attr(.nirs4all_call("workspace-results", list(workspace = workspace$path)), "native_json")
+  attr(.nirs4all_call("workspace-results", list(workspace = workspace$path), .nirs4all_pins(workspace)), "native_json")
 }
 
 .nirs4all_save_record <- function(path, profile, result, name, metadata, record_id) {
-  if (inherits(path, "nirs4all_workspace")) path <- path$path
+  pins <- .nirs4all_pins(path)
+  if (!is.null(pins)) path <- path$path
   options <- list(workspace = .nirs4all_full_path(path))
-  input <- .nirs4all_object(record_id = .nirs4all_maybe(record_id, .nirs4all_quote), name = .nirs4all_quote(name),
+  input <- .nirs4all_object(workspace = .nirs4all_maybe(pins), record_id = .nirs4all_maybe(record_id, .nirs4all_quote), name = .nirs4all_quote(name),
                             metadata = if (length(metadata)) .nirs4all_json(metadata),
                             result = .nirs4all_untouched(result))
   .nirs4all_call(if (profile == "conformal") "save_workspace_calibrated_result" else "save_workspace_robustness_report", options, input)$record_id
 }
 
 .nirs4all_load_record <- function(path, profile, record_id) {
-  if (inherits(path, "nirs4all_workspace")) path <- path$path
-  .nirs4all_call(if (profile == "conformal") "load_workspace_calibrated_result" else "load_workspace_robustness_report", list(workspace = .nirs4all_full_path(path), record_id = record_id))
+  pins <- .nirs4all_pins(path)
+  if (!is.null(pins)) path <- path$path
+  .nirs4all_call(if (profile == "conformal") "load_workspace_calibrated_result" else "load_workspace_robustness_report", list(workspace = .nirs4all_full_path(path), record_id = record_id), pins)
 }
 
 #' Keep calibrations and robustness reports in a workspace
@@ -188,13 +196,11 @@ nirs4all_chart <- function(name, result = NULL, dataset = NULL, file = NULL, ...
   } else {
     options <- list(...)
     options$renderer <- renderer
-    if (.nirs4all_is_path(dataset) && !file.exists(dataset) && !startsWith(trimws(dataset), "{")) {
-      options$dataset <- dataset
-      dataset <- NULL
-    }
+    data <- if (.nirs4all_is_path(dataset) && !startsWith(trimws(dataset), "{")) .nirs4all_quote(dataset) else
+      .nirs4all_maybe(dataset, .nirs4all_dataset_text)
     if (!is.null(result) && !inherits(result, "nirs4all_experiment")) result <- .nirs4all_as_model(result)
     request <- .nirs4all_object(chart = .nirs4all_quote(name), options = if (length(options)) .nirs4all_json(options) else "{}",
-      result = .nirs4all_maybe(result, nirs4all_native_json), dataset = .nirs4all_maybe(dataset, .nirs4all_dataset_text))
+      result = .nirs4all_maybe(result, nirs4all_native_json), dataset = data)
   }
   .nirs4all_picture(request, file)
 }

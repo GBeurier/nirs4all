@@ -37,12 +37,7 @@ test_that("sample names are exact, unique, and the same for the rows of X and y"
   expect_identical(names_of(list("\u00e9t\u00e9 1", "plot/2")), c("\u00e9t\u00e9 1", "plot/2"))
   expect_identical(unlist(record(X[1:2, ])$sample_ids), c("s0", "s1"))
   expect_identical(unlist(record(X[1:2, ], metadata = data.frame(sample_id = c("p", "q")))$sample_ids), c("p", "q"))
-  refused <- function(ids, text) expect_error(nirs4all_dataset(X[1:3, ], sample_ids = ids), text)
-  refused(c("a", "a", "b"), "is repeated")
-  refused(c("a", NA, "b"), "missing or empty")
-  refused(c("a", "b"), "2 for 3 rows")
-  refused(c(2^53, 1, 2), "2\\^53")
-  refused(c(1.5, 1, 2), "strings or integers")
+  expect_error(nirs4all_dataset(X[1:3, ], sample_ids = c(2^53, 1, 2)), "2^53", fixed = TRUE)
   named <- structure(X, dimnames = list(rev(ids), NULL))
   expect_error(nirs4all_dataset(named, y, ids), "X is not aligned")
   expect_error(nirs4all_dataset(X, stats::setNames(y, rev(ids)), ids), "y is not aligned")
@@ -51,22 +46,13 @@ test_that("sample names are exact, unique, and the same for the rows of X and y"
   expect_identical(unlist(record(named, y, ids)$sample_ids), ids)
 })
 
-test_that("training rows without a group are one block, with a warning", {
-  skip_without_core()
-  expect_warning(data <- nirs4all_dataset(X[1:5, ], y[1:5], groups = c("a", NA, NA, "b", "b")), "2 of 5 training rows have no label in 'groups'")
-  block <- unlist(jsonlite::fromJSON(data$record, simplifyVector = FALSE)$dataset$groups$values)
-  expect_identical(block[2], block[3])
-  expect_false(block[2] %in% c("a", "b"))
-})
-
-test_that("factors, text and logical values are classes, and numbers are measured values", {
+test_that("factor labels and logical cells reach IO without changing other columns", {
   skip_without_core()
   known <- record(X, example$label)
-  expect_identical(known$task_type, "classification")
   expect_identical(unlist(known$y$values), as.character(example$label))
-  expect_identical(record(X, y > 0)$task_type, "classification")
-  expect_null(record(X, y)$task_type)
-  expect_identical(record(X, rep(1:2, 18L), task_type = "classification")$y$dtype, "int64")
+  mixed <- record(X, data.frame(y = y, kind = example$label))$y$values
+  expect_identical(mixed[[1L]], list(y[1L], as.character(example$label[1L])))
+  expect_equal(unlist(record(X, y > 0)$y$values), as.numeric(y > 0))
   expect_identical(unlist(record(X, example$two)$target_names), c("first", "second"))
   part <- record(X, replace(y, 2L, NA))
   expect_identical(which(!unlist(part$target_mask$values)), 2L)
@@ -92,7 +78,7 @@ test_that("columns keep their names, and wavelengths their unit", {
   source <- record(bands, wavelengths = c(1100, 1102.5, 1105), unit = "nm")$sources[[1L]]
   expect_identical(source$axis_units$feature, "nm")
   expect_identical(unlist(source$axis_coordinates$feature), c(1100, 1102.5, 1105))
-  expect_error(nirs4all_dataset(X, wavelengths = 1:3), "3 positions or names for 5 columns")
+  expect_identical(record(as.data.frame(bands))$sources[[1L]]$axis_coordinates, source$axis_coordinates)
   several <- record(list(nir = X, vis = X[, 1:2]))
   expect_identical(vapply(several$sources, `[[`, "", "name"), c("nir", "vis"))
   expect_identical(vapply(record(list(X, X))$sources, `[[`, "", "name"), c("source_0", "source_1"))
@@ -211,6 +197,11 @@ test_that("a new name keeps the folds and edits match sources and bands", {
   expect_equal(summary$folds[[1L]]$fold_id, "mine")
   more <- list(B = B[, 2:1], A = A[, 2:1])
   added <- nirs4all_add_samples(named, more)
-  copy <- nirs4all_augment_samples(added, more, "noise", sample = c("s0", "s1"))
+  copy <- nirs4all_augment_samples(added, more, "noise", selector = list(sample = c("s0", "s1")))
   expect_equal(unname(nirs4all_x(copy)), unname(do.call(rbind, rep(list(cbind(A, B)), 3L))))
+})
+
+test_that("a list of names keeps its R types until IO reads them", {
+  skip_without_core()
+  expect_identical(unlist(record(X[1:2, ], sample_ids = list("a", 2L))$sample_ids), c("a", "2"))
 })

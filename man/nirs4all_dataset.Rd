@@ -30,7 +30,7 @@ nirs4all_dataset(
 several sources. Or files, which IO reads: the path of a table or of a file of an instrument, of a folder, or of a
 configuration in YAML or JSON; several paths; or the configuration as a list, as \code{list(train_x = "X.csv", train_y = "y.csv")}.
 Or the record of IO, as a list or as JSON text. \code{NA} is a missing value, which the \code{na_policy} of a recipe reads.
-The column names become the names of the features.}
+Numeric column names give wavelengths in nm. Other column names name the features.}
 
 \item{y}{The target: numbers (\code{NA} when not measured), or the classes as a factor, text or
 logical values. A matrix or a data frame has one column for each target.}
@@ -48,7 +48,7 @@ metadata column.}
 \item{partition}{\code{"train"}, \code{"val"} or \code{"test"}, for all rows or for each of them, or a list with the numbers of the rows of
 each partition. The rows of \code{"val"} choose the variant, in the place of folds. By default all the rows train.}
 
-\item{wavelengths}{The position of each column, for one source.}
+\item{wavelengths}{The position of each column, or one vector for each source.}
 
 \item{unit}{The unit of \code{wavelengths}: \code{"nm"} or \code{"cm-1"}.}
 
@@ -68,7 +68,7 @@ predictions of the rows with the same value in this column. Without \code{repeti
 \item{independent_unit_ids}{The metadata column of a unit larger than the sample, as the plot. The rows of one unit count
 once in the scores.}
 
-\item{feature_names}{Names of the columns of one source, in place of wavelengths.}
+\item{feature_names}{Names in place of wavelengths. For several sources, give a list of vectors.}
 
 \item{target_names}{Names of the columns of the target.}
 }

@@ -71,7 +71,8 @@ nirs4all_add_samples(
   X,
   indexes = list(),
   wavelengths = NULL,
-  unit = "nm"
+  unit = "nm",
+  feature_names = NULL
 )
 
 nirs4all_augment_samples(data, X, augmentation, selector = list(), count = 1L)
@@ -108,6 +109,8 @@ nirs4all_signal_type(data, src = 1L, redetect = FALSE)
 \item{X}{Spectra to append, one matrix or a list of matrices.}
 
 \item{indexes}{Named list with partition and sample ids in \code{sample}.}
+
+\item{feature_names}{Names of the columns of one source, in place of wavelengths.}
 
 \item{wavelengths, unit}{Positions of the columns of \code{X} and their unit, as for \code{\link[=nirs4all_dataset]{nirs4all_dataset()}}.}
 

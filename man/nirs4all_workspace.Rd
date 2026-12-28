@@ -16,7 +16,7 @@ nirs4all_create_workspace(path, project_id = "workspace")
 nirs4all_import_workspace(archive, path)
 }
 \arguments{
-\item{path}{The folder, or what a function of this page returned.}
+\item{path}{The folder for its latest state, or an opened workspace for its revision. Reopen after a write.}
 
 \item{operation}{The operation of Core: \code{find_runs} (\code{dataset}), \code{import_experiment} (\code{artifact}), \code{export_model} (\code{run_id},
 \code{destination}), \code{remove_run} (\code{run_id}, \code{expected_revision}), \code{merge} (\code{source}), \code{backup} and \code{pack} (\code{destination}), \code{save_recipe}, \code{read_recipe} and
@@ -46,6 +46,7 @@ workspace <- nirs4all_create_workspace(tempfile("workspace-"))
 X <- matrix(rnorm(300), 30)
 y <- X[, 1] - X[, 2]
 result <- nirs4all_run(list(list(model = nirs4all_operator("stats::lm"))), list(X = X, y = y), workspace_path = workspace$path)
+workspace <- nirs4all_open_workspace(workspace$path)
 nirs4all_workspace(workspace, "find_runs")
 nirs4all_results(workspace, "top", n = 5)
 }

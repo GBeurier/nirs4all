@@ -1,5 +1,13 @@
 # nirs4all 0.12.0
 
+- An opened workspace keeps its revision. Reopen it after a write or pass its path for the latest state. Results keep models with the same name from different runs.
+- `nirs4all_load_model()` reads models by content and opens saved experiment folders. Prediction and transformation refuse a second set of sample names.
+- Robustness calls a function on calibration rows before evaluation rows. A function that returns sample IDs must keep the requested order.
+- Calibration refuses two class columns. `nirs4all_conformal_metrics()` uses the units and groups of the prediction when omitted.
+- `nirs4all_run()` gives each recipe its own tuning budget on each dataset. Use `refit = list()` to skip the final fit.
+
+- A factor keeps its labels beside numeric targets. Logical targets give 0 and 1. Sample IDs can mix text and integers. A single group name selects a metadata column even for one row.
+- `nirs4all_add_samples()` accepts `feature_names`. Added targets follow the names of the columns in the first table.
 - Calibration and robustness take a selector. Use `random_state` for draws. Datasets take feature and target names and accept metadata as a data frame or a named list.
 - Dataset calls take a selector list, declarations take a settings list and diagnostics takes one request, as in the other SDKs.
 

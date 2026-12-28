@@ -17,7 +17,7 @@ scores take no part.
 \code{"refit"}), \code{ascending}, \code{group_by}, \code{aggregated}, \code{aggregate}, \code{filters} and \code{arrays}.
 \item \code{"query"}: the rows that have each value of \code{filters}, as \code{list(partition = "test")}.
 \item \code{"report"}: one row for each model. With \code{naming = "ml"}, the scores have the names of machine learning.
-\item \code{"models"}: for each model name, its row in cross-validation and the one of its final model.
+\item \code{"models"}: for each model name in a run, its row in cross-validation and the one of its final model.
 \item \code{"compare"}: for each pair of \code{rows}, their scores on the samples that both predict, their \code{difference} and which one is \code{better}.
 \code{rows} is a list of filters that each name one row, as \code{list(list(branch_name = "snv"), list(branch_name = "msc"))}. The other
 options are \code{metric}, \code{partition} and \code{aggregate}.

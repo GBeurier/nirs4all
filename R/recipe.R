@@ -2,8 +2,7 @@
 
 .nirs4all_recipe <- function(recipe) {
   if (.nirs4all_is_path(recipe)) return(.nirs4all_recipe_text(recipe))
-  written <- .nirs4all_write(if (.nirs4all_is_step(recipe)) list(recipe) else recipe)
-  .nirs4all_json(if (is.null(written$candidates) && is.null(written$bases)) written else .nirs4all_role_steps(written))
+  .nirs4all_json(.nirs4all_write(if (.nirs4all_is_step(recipe)) list(recipe) else recipe))
 }
 
 .nirs4all_recipe_text <- function(recipe) {
@@ -42,6 +41,7 @@
   if (!is.null(names)) {
     names(written) <- names
     if ("params" %in% names) written$params <- .nirs4all_params(written$params)
+    if ("candidates" %in% names || "bases" %in% names) written <- .nirs4all_role_steps(written)
   }
   written
 }
