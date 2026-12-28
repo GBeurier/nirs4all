@@ -907,6 +907,7 @@
         "y_proba",
         "class_names",
         "cut_points",
+        "cut_targets",
         "row_identity",
         "unnamed_matrix"
       ]

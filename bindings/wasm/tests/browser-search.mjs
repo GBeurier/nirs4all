@@ -24,7 +24,7 @@ export async function tuned(n4a) {
 export async function explained(n4a) {
   const straight = await n4a.run([split, ridge], { X, y }, { random_state: 3, save_artifacts: false });
   const curved = await n4a.run([n4a.operator('n4m:preprocessing.scatter.snv'), split, ridge], { X, y }, { random_state: 3, save_artifacts: false });
-  const options = { sample_indices: [0, 5, 7], n_background: 9, seed: 11, group_width: 2 }, found = {};
+  const options = { sample_indices: [0, 5, 7], n_background: 9, random_state: 11, group_width: 2 }, found = {};
   for (const method of ['auto', 'permutation', 'kernel', 'exact', 'lime', 'occlusion']) found[method] = await n4a.explain(curved, X, { ...options, method });
   found.interpolate = await n4a.explain(curved, X, { ...options, baseline: 'interpolate' });
   found.linear = await n4a.explain(await n4a.export(straight), X, { ...options, group_width: undefined });
