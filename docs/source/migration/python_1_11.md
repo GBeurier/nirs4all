@@ -140,6 +140,12 @@ to change. No other engine tries it.
 | A PyTorch network that reads several named arrays in `MultimodalRegressor(fusion="intermediate")` | A class with `fit(X, y)` and `predict(X)` around the network. `X` is the list of the arrays, with their dimensions, in the order of `transformers` |
 | `on_incompatible` in a merge of sources | Sources of several widths have no stack: `{"merge": {"sources": "concat"}}` |
 | `source_0` in a recipe, for a source with an `id` in `DatasetConfigs.from_io` | The `id` |
+| `cohort.source_values([1, 0, 1])`, `cohort.source_presence([2, 0])` of a `MultimodalDataset` | Index the arrays: `cohort.source_values()[0][[1, 0, 1]]`, `cohort.sources["nir"].presence_mask[[2, 0]]`. A series has `values.take_rows([1, 0, 1])` |
+| `source.descriptor("nir")`, `source.schema_descriptor("nir")` | `cohort.descriptors()`, `cohort.schema_descriptors()`: one entry for each source |
+| `dataset.to_dense_regression("nir")` of `nirs4all_io.Dataset` | `dataset.to_matrix_regression("nir")`. Its `y` has one column for each target: `np.ravel(record["y"])` for a single one |
+| `nirs4all_io.to_matrix_regression(cohort, source_id="nir")`, `to_masked_matrix_regression` | `nirs4all_io.Dataset(cohort).to_matrix_regression("nir")`, `.to_masked_matrix_regression("nir")` |
+| `nirs4all_io.repr_ids()` | `[entry.representation_id for entry in package.manifest().entries]` |
+| `nirs4all_io.materialize.DatasetPackage` | `nirs4all_io.DatasetPackage` |
 | `DatasetConfigs.from_io_infer(path)` | `plan = nirs4all_io.infer(path)`, then `DatasetConfigs.from_io(plan)` |
 | `DatasetConfigs.from_spectrodataset(dataset)`, `.from_spectrodatasets(datasets)` | `DatasetConfigs(dataset)`, `DatasetConfigs(datasets)` |
 | `dataset.metadata()` as a Polars table, and a Polars table in `add_metadata` | A pandas table. Write `table.to_pandas()` for your own Polars tables |

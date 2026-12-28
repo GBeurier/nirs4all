@@ -52,3 +52,23 @@ class TestStackingWithBranchTypes:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_a_choice_between_a_stack_and_the_mean_of_a_shared_branch():
+    import numpy as np
+
+    import nirs4all
+
+    x = np.random.default_rng(0).normal(size=(30, 4))
+    data = (x, x[:, 0] + .1 * x[:, 1] ** 2)
+    branch = {"branch": [[{"model": Ridge(.1)}], [{"model": Ridge(20)}]]}
+    stack = MetaModel(Ridge(.4), name="stack", stacking_config=StackingConfig(branch_scope=BranchScope.ALL_BRANCHES))
+    ends = [stack, {"merge": "mean"}]
+
+    def best(*steps):
+        return nirs4all.run([{"split": "kfold", "n_splits": 3}, branch, *steps], data, verbose=0, save_artifacts=False)
+
+    alone = {end: best(step).cv_best_score for end, step in zip(("stack", "mean"), ends, strict=True)}
+    both = best({"_or_": ends})
+    assert both.cv_best_score == min(alone.values())
+    assert {row["val_score"] for row in both.filter(fold_id="avg", partition="val")} >= set(alone.values())

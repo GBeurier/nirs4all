@@ -387,3 +387,12 @@ def test_robustness_takes_a_calibration_on_rows_without_names():
     assert "dataset" in calibration
     report = n.robustness(run, (X + .2, Y[:, 0]), [], calibration=calibration)
     assert report["reference"]["conformal"]
+
+
+def test_measurements_without_names_follow_predictions_with_numbers():
+    truth = pd.DataFrame(Y)
+    ids = list(map(str, range(len(Y))))
+    calibration = n.calibrate_predictions(truth[[1, 0]] + [.1, .2], truth[[1, 0]], [f"c{i}" for i in ids], coverages=.75, training_ids=[])
+    for predicted, measured in ((truth, Y), (truth, truth[[1, 0]]), (truth[[1, 0]], truth[[1, 0]])):
+        scores = n.apply_calibration(calibration, predicted, ids, y_true=measured)
+        assert [row["unit_coverage"] for row in scores["results"]] == [1, 1]

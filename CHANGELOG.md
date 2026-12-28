@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+- A choice after a branch can compare a `MetaModel` with `{"merge": "mean"}`.
 - `robustness` takes a calibration on rows without names. SHAP and LIME accept seeds above 32 bits.
 - `chart` draws explanations made with `include_rows=True`. The spectral, beeswarm and waterfall figures use Core and no longer require `shap`. Signal detection uses Core and IO.
 - `get_active_workspace()` follows changes to `NIRS4ALL_WORKSPACE` even after `set_active_workspace()`.
