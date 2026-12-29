@@ -121,7 +121,7 @@ use dag_ml_core::runtime::{
 use dag_ml_core::{
     ArtifactId, AugmenterRun, CombinedFilters, ControllerId, DagMlError, FilterMode, GroupValue,
     GroupValues, LineageId, OtherOperator, Phase, PredictionBlock, PredictionLevel,
-    PredictionPartition, PredictionUnitId, RegressionTargetBlock, Result, RunId,
+    PredictionPartition, PredictionUnitId, RegressionTargetBlock, Result, RngPolicy, RunId,
     SampleAugmentation, SampleId, StateBytes, VariantId, VariationScope, COMBINED_FILTERS_PARAM,
     ESTIMATOR_METHOD_PARAM, SAMPLE_AUGMENTATION_PARAM, SPLIT_STEPS_PARAM,
 };
@@ -870,6 +870,41 @@ struct SharedState {
     shown: OnceLock<Arc<ShownSteps>>,
     /// Spectra to transform with a standalone operation. They have no score or model.
     held_out: OnceLock<NumericView>,
+}
+
+impl SharedState {
+    /// Bind only the outputs that the scheduler carries to the next trial. Its lease
+    /// keeps the rows and target steps alive when the previous trial releases its own.
+    fn share_trial_output(
+        &self,
+        from: (&RunId, &VariantId),
+        to: (&RunId, &VariantId),
+        outputs: &BTreeMap<String, HandleRef>,
+    ) -> Result<()> {
+        let scope = |(run, variant): (&RunId, &VariantId)| FeatureScope {
+            run_id: run.clone(),
+            variant_id: Some(variant.clone()),
+        };
+        let mut store = self
+            .features
+            .lock()
+            .map_err(|_| lock_poisoned("feature store"))?;
+        let (from, to) = (scope(from), scope(to));
+        for output in outputs.values() {
+            let id = output.handle;
+            let source = &store[&from];
+            let features = source.handles.get(&id).cloned();
+            let targets = source.targets.get(&id).cloned();
+            let dest = store.get_mut(&to).expect("leased trial");
+            if let Some(features) = features {
+                dest.handles.insert(id, features);
+            }
+            if let Some(targets) = targets {
+                dest.targets.insert(id, targets);
+            }
+        }
+        Ok(())
+    }
 }
 
 type StartKey = (dag_ml_core::NodeId, Option<dag_ml_core::VariantId>);
@@ -3048,6 +3083,36 @@ fn unsupported_phase(task: &NodeTask, phase: Phase) -> DagMlError {
 }
 
 impl RuntimeController for MethodsEstimatorController {
+    fn trial_rng_policy(&self, node: &dag_ml_core::NodePlan) -> RngPolicy {
+        // The live catalog contains only native methods. A host operator receives
+        // the task seed even when it declares no seed parameter.
+        let method = node
+            .params
+            .get(ESTIMATOR_METHOD_PARAM)
+            .and_then(serde_json::Value::as_str)
+            .and_then(|id| self.shared.catalog.0.get(id));
+        if matches!(self.role, N4mRole::Transformer | N4mRole::Selector)
+            && method.is_some_and(|m| {
+                m.params
+                    .iter()
+                    .all(|p| !p.name.ends_with("seed") && p.name != "random_state")
+            })
+        {
+            RngPolicy::IgnoresSeed
+        } else {
+            node.rng_policy
+        }
+    }
+
+    fn share_trial_output(
+        &self,
+        from: (&RunId, &VariantId),
+        to: (&RunId, &VariantId),
+        outputs: &BTreeMap<String, HandleRef>,
+    ) -> Result<()> {
+        self.shared.share_trial_output(from, to, outputs)
+    }
+
     fn take_notes(&self) -> Result<Option<serde_json::Value>> {
         RunNote::take()
     }
@@ -3645,10 +3710,21 @@ mod tests {
             assert_eq!(store.len(), 3);
         }
 
+        let trial = VariantId::new("variant:trial").unwrap();
+        let next = retain_feature_store(&shared, &second_run, Some(&trial)).unwrap();
+        shared
+            .share_trial_output(
+                (&first_run, &retained),
+                (&second_run, &trial),
+                &BTreeMap::from([("x".into(), handle)]),
+            )
+            .unwrap();
         drop(lease);
         drop(clone);
         assert!(shared.features.lock().unwrap().contains_key(&scope));
         drop(same_scope);
+        assert!(retained_buffer.upgrade().is_some());
+        drop(next);
         assert!(retained_buffer.upgrade().is_none());
         {
             let store = shared.features.lock().unwrap();
@@ -8213,6 +8289,19 @@ fn join_columns(branches: &[Arc<FeatureSet>]) -> Result<FeatureSet> {
 }
 
 impl RuntimeController for MethodsFeatureJoinController {
+    fn trial_rng_policy(&self, _: &dag_ml_core::NodePlan) -> RngPolicy {
+        RngPolicy::IgnoresSeed
+    }
+
+    fn share_trial_output(
+        &self,
+        from: (&RunId, &VariantId),
+        to: (&RunId, &VariantId),
+        outputs: &BTreeMap<String, HandleRef>,
+    ) -> Result<()> {
+        self.shared.share_trial_output(from, to, outputs)
+    }
+
     fn take_notes(&self) -> Result<Option<serde_json::Value>> {
         RunNote::take()
     }
