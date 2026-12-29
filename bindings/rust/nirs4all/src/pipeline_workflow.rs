@@ -48,7 +48,7 @@ use crate::conformal_rows::RowIdentity;
 #[cfg(not(target_arch = "wasm32"))]
 pub use dsl_transfer::transfer_choice;
 pub(crate) use fitted_pipeline::FittedPipeline;
-use nirs4all_io_core::public_dataset::{unnamed_rows, NUMBERED, UNNAMED_TARGETS};
+use nirs4all_io_core::public_dataset::{unnamed_rows, unnamed_targets, NUMBERED, UNNAMED_TARGETS};
 pub use pipeline_explain::explain;
 pub(crate) use pipeline_explain::explanation_summary;
 pub use pipeline_result::*;
@@ -426,7 +426,7 @@ pub(crate) fn fit_unscored_pipeline(
     metadata.insert("raw_source_schema".into(), schema);
     let unnamed = unnamed_rows(record);
     metadata.insert(NUMBERED.into(), serde_json::json!(unnamed));
-    if record["dataset"][UNNAMED_TARGETS] == true {
+    if unnamed_targets(&record["dataset"]) {
         metadata.insert(UNNAMED_TARGETS.into(), serde_json::json!(true));
     }
     let package = fit_without_folds(
@@ -883,7 +883,7 @@ fn execute_native(
         .map_err(|e: serde_json::Error| e.to_string())?;
     let (recipe, provider, mut request) =
         prepare_native(record, source_id, library, names.as_deref())?;
-    if record["dataset"]["dataset"][UNNAMED_TARGETS] == true {
+    if unnamed_targets(&record["dataset"]["dataset"]) {
         request
             .campaign
             .metadata

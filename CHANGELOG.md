@@ -16,6 +16,7 @@ Core 0.11 refuses earlier `.n4a` training archives and workspaces, including tho
 
 ### Datasets
 
+- A target without a name is matched by position in every language, including when a run reads a raw dataset record.
 - `dataset` accepts named tables alongside files in a configuration. Use `feature_names`, `unit` and `target_names` to label measurements.
 - `rows` selects samples by partition, name or metadata and shows the origin of each copy. `x`, `y`, `metadata` and `metadata_numeric` take the same selector.
 - `x_rows` reads spectra in the order of the requested sample IDs. `bands` gives the axis in the requested unit.

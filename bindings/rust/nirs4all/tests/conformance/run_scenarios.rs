@@ -1,6 +1,6 @@
 //! Run the shared nirs4all scenarios through the public functions of the crate.
 //!
-//!   cargo test -p nirs4all --test conformance -- <output-dir>
+//!   cargo test -p nirs4all --test conformance -- <output-dir> <id>...
 //!
 //! Reads each `<output-dir>/<id>/plan.json` and writes the observation next to it.
 //! The owner JSON goes into the observation unchanged. Nothing is judged here: the
@@ -1045,11 +1045,8 @@ fn main() -> Result<()> {
     };
     let library = std::env::var_os("N4M_LIBRARY_PATH").ok_or("N4M_LIBRARY_PATH is required")?;
     let library = &std::fs::canonicalize(library)?;
-    for entry in std::fs::read_dir(output)? {
-        let work = &entry?.path();
-        if !work.join("plan.json").is_file() {
-            continue;
-        }
+    for id in std::env::args_os().skip(2) {
+        let work = &output.join(id);
         let plan = &read(&work.join("plan.json"))?;
         let scenario = Scenario {
             plan,

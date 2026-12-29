@@ -1,6 +1,6 @@
 % Run the shared nirs4all scenarios through the public Octave package +nirs4all.
 %
-%   octave-cli -qf run_scenarios.m <output-dir>
+%   octave-cli -qf run_scenarios.m <output-dir> <id>...
 %
 % Reads each <output-dir>/<id>/plan.json and writes the observation next to it. The owner JSON goes into the
 % observation unchanged, and a complete recipe is the exact JSON text of the plan. Nothing is judged here:
@@ -503,8 +503,8 @@ package = getenv('NIRS4ALL_MATLAB');
 if isempty(package), package = fullfile(fileparts(mfilename('fullpath')), '..', '..'); end
 addpath(package);
 
-for path = sort(glob(fullfile(output, '*', 'plan.json'))).'
-    work = fileparts(path{1}); plan_text = fileread(path{1}); plan = jsondecode(plan_text);
+for id = argv()(2:end).'
+    work = fullfile(output, id{1}); plan_text = fileread(fullfile(work, 'plan.json')); plan = jsondecode(plan_text);
     status = 'ok'; message = '';
     try
         [fit, replay, retrain, dataset] = observe(plan, plan_text, work);

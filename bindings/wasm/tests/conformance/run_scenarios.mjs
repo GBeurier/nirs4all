@@ -1,6 +1,6 @@
 // Run the shared nirs4all scenarios through the public functions of the npm package.
 //
-//   node run_scenarios.mjs <output-dir>
+//   node run_scenarios.mjs <output-dir> <id>...
 //
 // Reads each <output-dir>/<id>/plan.json and writes the observation next to it. The JSON of Core goes into the
 // observation unchanged, and a complete recipe is the exact JSON text of the plan. Nothing is judged here:
@@ -355,8 +355,8 @@ async function stored(folder) {
 }
 
 const output = resolve(process.argv[2]);
-for (const work of readdirSync(output).sort().map((id) => join(output, id))) {
-  if (!existsSync(join(work, 'plan.json'))) continue;
+for (const id of process.argv.slice(3)) {
+  const work = join(output, id);
   const text = read(join(work, 'plan.json')), plan = JSON.parse(text);
   let status = 'ok', message = '', seen = {};
   try {

@@ -2113,7 +2113,7 @@ pub(crate) fn canonical_export_training_request(
     let unnamed = io::unnamed_rows(dataset_record);
     let metadata = &mut request.campaign.metadata;
     metadata.insert(io::NUMBERED.into(), serde_json::json!(unnamed));
-    if dataset_record["dataset"][io::UNNAMED_TARGETS] == true {
+    if io::unnamed_targets(&dataset_record["dataset"]) {
         metadata.insert(io::UNNAMED_TARGETS.into(), true.into());
     }
     request.campaign.metadata.insert(

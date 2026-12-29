@@ -141,6 +141,29 @@ fn check(record: &Value, data: &Value, maximize: bool, fixed: &dyn Fn(&Value) ->
 }
 
 #[test]
+fn whole_numbers_in_a_search_have_one_fingerprint() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let run = |alpha: Value| {
+        let tuning = json!({"sampler": "grid",
+            "space": space(json!([0.125, alpha]), json!({"type": "int", "low": 1, "high": 2}))});
+        tuned(&models(), &tuning, &data(), &json!({})).unwrap()
+    };
+    let (a, b) = (run(json!(8)), run(json!(8.0)));
+    for field in [
+        "training_request_fingerprint",
+        "effective_plan_fingerprint",
+        "selected_variant_fingerprint",
+    ] {
+        assert_eq!(
+            a["training_outcome"][field], b["training_outcome"][field],
+            "{field}"
+        );
+    }
+}
+
+#[test]
 fn a_search_over_structures_equals_each_pipeline_alone() {
     if !crate::methods::test_runtime::available() {
         return;

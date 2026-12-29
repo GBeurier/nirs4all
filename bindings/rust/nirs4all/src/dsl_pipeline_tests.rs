@@ -569,6 +569,32 @@ fn the_number_tokens_of_the_host_do_not_change_the_request() {
 }
 
 #[test]
+fn raw_and_normalized_records_agree_on_unnamed_targets() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut raw = data();
+    raw["dataset"]
+        .as_object_mut()
+        .unwrap()
+        .remove("target_names");
+    let fit = |rows: &Value| {
+        let record = run(json!([{"model": {"class": RIDGE}}]), rows).unwrap();
+        record["training_outcome"]["effective_plan"].clone()
+    };
+    let plan = fit(&raw);
+    assert_eq!(plan["campaign"]["metadata"]["unnamed_targets"], true);
+    assert_eq!(
+        plan,
+        fit(&nirs4all_io_core::public_dataset::normalize_dataset(&raw).unwrap())
+    );
+    raw["dataset"]["target_names"] = json!(["y"]);
+    assert!(fit(&raw)["campaign"]["metadata"]
+        .get("unnamed_targets")
+        .is_none());
+}
+
+#[test]
 fn a_named_target_is_the_predicted_one() {
     if !crate::methods::test_runtime::available() {
         return;
