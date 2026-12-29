@@ -83,7 +83,7 @@ use run_notes::{FewerFits, RunNote};
 pub(crate) use shown_rows::{ModelWidth, ShownSteps, StepCopy, StepRows};
 use source_columns::NodeSources;
 pub(crate) use step_columns::ReadColumns;
-pub(crate) use target::{admit_target_steps, target_state_index};
+pub(crate) use target::{admit_target_steps, target_state_index, target_unit};
 use target::{FittedTarget, TargetSteps};
 
 use std::borrow::Cow;

@@ -475,6 +475,25 @@ fn an_explanation_reads_each_source() {
     assert_eq!(ends, [3, 6, 7]);
 }
 
+#[test]
+fn fitted_importance_and_shap_keep_ranges_in_one_source() {
+    let data = two();
+    let model = fit(
+        json!([{"model":{"class":PLS,"params":{"n_components":2}}}]),
+        &data,
+    )
+    .unwrap();
+    for method in ["vip", "linear"] {
+        let explain = |ranges: Value| {
+            let request = json!({"model":model,"dataset":data,"options":{"method":method,"group_ranges":ranges}});
+            crate::pipeline_workflow::explain(&request, &library(), "explain")
+        };
+        explain(json!([[1, 3], [3, 5]])).unwrap();
+        let error = explain(json!([[2, 4]])).unwrap_err();
+        assert!(error.contains("swir") && error.contains("nir"), "{error}");
+    }
+}
+
 /// `two`, without the rows `gone` of `nir`.
 pub(super) fn incomplete(gone: &[usize]) -> Value {
     lacking(two(), gone)

@@ -1214,7 +1214,12 @@ spectra. `sample_indices` selects the rows for the statistics. No target or back
 | --- | --- |
 | `vip` | Variable importance in projection for a latent model such as PLS. Methods combines all targets even when `output` selects one. |
 | `selectivity_ratio` | Ratio of explained to residual variation on the component for `output`, for example with PLS or Ridge. A perfectly reconstructed nonzero column gives positive infinity. |
-| `coefficients` | Signed slope on each measured band for an affine chain, with the intercept in `settings.intercept`. For non-affine preprocessing, Methods gives standardized coefficients on model inputs using at least two rows. See `settings.standardized`. |
+| `coefficients` | Signed slope on each measured band for affine input steps, with the intercept in `settings.intercept`. For non-affine input steps, Methods gives the slope per sample standard deviation of each model input using at least two rows. See `settings.standardized`. |
+
+Both kinds of coefficients use the original target unit after native affine `y_processing`.
+When the target has no known native affine inverse, for example after a logarithm,
+`output.space` is `transformed_target` and a warning says that the coefficients describe
+the transformed target. This also applies to the intercept when present.
 
 The record has `scope: "global"` and one entry of `values` per group. `group_width` and
 `group_ranges` take the mean absolute value within each group. Without grouping, coefficients

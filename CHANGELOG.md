@@ -3,6 +3,7 @@
 ## [0.11.0] - Unreleased
 
 - `explain` gives VIP, selectivity ratios and coefficients of a fitted native regressor in every binding. The spectral chart labels model columns separately when preprocessing changes the bands.
+- `explain` restores the target unit for coefficients after scaling, labels coefficients of a transformed target when the unit cannot be restored, and refuses a `group_ranges` entry that crosses sources.
 - `chart("folds")` with a dataset and a pipeline shows the run’s fold assignments before fitting a model. Runs of transformations alone return held-out spectra and their band coordinates when known.
 
 - JavaScript reads selected files and configurations on a page. Saved dataset records support row queries and edits on Node.js and in a browser.
