@@ -1,6 +1,6 @@
 # Run the shared nirs4all scenarios through the public R API.
 #
-#   Rscript run_scenarios.R <output-dir>
+#   Rscript run_scenarios.R <output-dir> <id>...
 #
 # Reads each <output-dir>/<id>/plan.json and writes the observation next to it.
 # The owner JSON goes into the observation unchanged. Nothing is judged here:
@@ -434,9 +434,9 @@ observe <- function(plan, work) {
   list(fit = fit, replay = replay, retrain = retrain)
 }
 
-for (path in sort(Sys.glob(file.path(output, "*", "plan.json")))) {
-  plan <- jsonlite::fromJSON(read_text(path), simplifyVector = FALSE)
-  work <- dirname(path)
+for (id in commandArgs(trailingOnly = TRUE)[-1L]) {
+  work <- file.path(output, id)
+  plan <- json_of(file.path(work, "plan.json"))
   result <- tryCatch(
     c(list(status = "ok", message = ""), observe(plan, work), dataset = if (!is.null(plan$dataset_files)) dataset_text(plan)),
     error = function(error) list(status = "refused", message = conditionMessage(error), fit = raw("null"),
