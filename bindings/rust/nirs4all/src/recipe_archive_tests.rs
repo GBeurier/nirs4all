@@ -1172,6 +1172,32 @@ fn a_result_row_selects_the_same_refit_in_every_copy_of_the_run() {
 }
 
 #[test]
+fn final_choices_of_vsn() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let record = run(json!(["n4m:preprocessing.scatter.vsn", ridge()]), &data()).unwrap();
+    let rows = crate::read_run::read_run(&record, &json!({"name":"choices"})).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["method_id"], "preprocessing.scatter.vsn");
+    let entries = rows[0]["entries"].as_object().unwrap();
+    assert_eq!(entries.len(), 3);
+    for key in ["n_parameters", "tolerance", "correction"] {
+        assert!(entries.contains_key(key));
+    }
+}
+
+#[test]
+fn no_final_choices_for_aom_preprocessing() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let record = run(json!(["n4m:aom_pop.aom_preprocessing", ridge()]), &data()).unwrap();
+    let rows = crate::read_run::read_run(&record, &json!({"name":"choices"})).unwrap();
+    assert!(rows.is_empty());
+}
+
+#[test]
 fn final_choices_survive_the_file_experiment_and_workspace() {
     if !crate::methods::test_runtime::available() {
         return;
@@ -1203,6 +1229,12 @@ fn final_choices_survive_the_file_experiment_and_workspace() {
     );
     assert!(row["entries"].get("coefficients").is_none());
     assert!(row["entries"].get("predictions").is_none());
+    let step = json!({"method_id":"aom_pop.aom_pls","role":"regressor","params":model["params"]});
+    let pipeline = json!({"steps":[step],"candidates":[{}]});
+    let native = run_with(Value::Null, &data(), json!({"pipeline":pipeline})).unwrap();
+    let native_rows = read_run(&native, &request).unwrap();
+    assert_eq!(native_rows.len(), 1);
+    assert_eq!(native_rows[0]["entries"], row["entries"]);
     let folder = tempfile::tempdir().unwrap();
     let call = saved(&record, folder.path());
     let place = folder.path().join("experiment");

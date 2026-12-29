@@ -59,9 +59,8 @@ pub(crate) fn execute_ranked_training(
     if top_k == 1 {
         store.fit_once(training_request, &projection);
     }
-    if let Some(shown) = &provider.shown {
-        store.show(shown);
-    }
+    let shown = provider.shown.clone().unwrap_or_default();
+    store.show(&shown);
     #[cfg(not(target_arch = "wasm32"))]
     controllers
         .register(Box::new(MethodsPlsController::new(runtime.clone())))
@@ -113,19 +112,30 @@ pub(crate) fn execute_ranked_training(
     let trained = crate::run_options::supported(training_request, &runtime, |support| {
         dag_ml_core::execute_ranked_training(input, search, top_k, support)
     });
-    let (mut outcome, ranked) = trained?;
+    let (mut outcome, mut ranked) = trained?;
     // The controllers know only after the run which fits had no row of their own.
     let warnings = store.warnings().map_err(|error| error.to_string())?;
     let of_fold = store.fold_models().map_err(|error| error.to_string())?;
-    if !warnings.is_empty() || of_fold.is_some() {
+    let changed = !warnings.is_empty() || of_fold.is_some();
+    if changed {
         let of_fold = of_fold.map(|found| (crate::methods::FINAL_MODEL_OF_FOLD.into(), found));
         outcome.diagnostics.extend(of_fold);
         outcome.warnings.extend(warnings);
         outcome.warnings.sort();
-        outcome.outcome_fingerprint = outcome
+    }
+    // Each final model keeps its own choices in the signed outcome.
+    let others = ranked.iter_mut().map(|rank| &mut rank.outcome);
+    for (index, member) in std::iter::once(&mut outcome).chain(others).enumerate() {
+        let choices = shown.choices(member);
+        if !choices.is_empty() {
+            member.diagnostics.insert("choices".into(), choices.into());
+        } else if index != 0 || !changed {
+            continue;
+        }
+        member.outcome_fingerprint = member
             .compute_fingerprint()
             .map_err(|error| error.to_string())?;
-        outcome.validate().map_err(|error| error.to_string())?;
+        member.validate().map_err(|error| error.to_string())?;
     }
     Ok((outcome, ranked))
 }

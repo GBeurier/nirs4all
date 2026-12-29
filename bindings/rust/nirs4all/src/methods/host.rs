@@ -647,6 +647,7 @@ pub(crate) fn host_method(
             node_kinds,
             capabilities: described.capabilities,
             state_format: "any".into(),
+            selection_outputs: Vec::new(),
             required_when: Vec::new(),
             params: described.params,
             kind: Some(HOST_METHOD_KIND.into()),

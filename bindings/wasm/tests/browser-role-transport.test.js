@@ -67,6 +67,15 @@ for (const task of ['regression', 'classification']) {
   });
 }
 
+test('browser choices read only the requested fit entries', () => {
+  const call = bindOperations({ manifest: () => ({ methods: [] }), getModule: () => ({}) }, {}, {});
+  const model = { fitResult: () => ({
+    scores: matrix([[1], [2]]),
+    get coefficients() { assert.fail('unrequested entry'); },
+  }) };
+  assert.deepEqual(JSON.parse(call('fitEntries', model, ['scores'])), { scores: [[1], [2]] });
+});
+
 test('browser transport gives the middle of each learned interval', async (t) => {
   const artifact = requireMethodsArtifact(t);
   if (!artifact) return;

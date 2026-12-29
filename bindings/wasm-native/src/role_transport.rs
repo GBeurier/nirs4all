@@ -211,6 +211,13 @@ impl Estimator {
         let entries = call("fitResult", std::slice::from_ref(&self.0))?;
         Ok((!entries.is_null()).then_some(MethodResult(entries)))
     }
+    pub fn fit_entries(&self, names: &[String]) -> Transport<serde_json::Map<String, Value>> {
+        let names = names
+            .iter()
+            .map(|name| JsValue::from_str(name))
+            .collect::<Array>();
+        decode(call("fitEntries", &[self.0.clone(), names.into()])?)
+    }
     pub fn apply_mask(
         &self,
         _: &Context,
@@ -373,20 +380,6 @@ pub struct Fold {
 }
 pub struct MethodResult(pub JsValue);
 impl MethodResult {
-    pub fn fit_entries(
-        &self,
-        keep: impl Fn(&str) -> bool,
-    ) -> Transport<serde_json::Map<String, Value>> {
-        let entries = Array::new();
-        for entry in Array::from(&self.0) {
-            let name = Reflect::get(&entry, &"name".into()).map_err(super::exception)?;
-            if name.as_string().is_some_and(|s| keep(&s)) {
-                entries.push(&entry);
-            }
-        }
-        decode(call("fitEntries", &[entries.into()])?)
-    }
-
     pub fn double_matrix(&self, key: &str) -> Transport<Matrix> {
         matrix(call("entry", &[self.0.clone(), key.into()])?)
     }

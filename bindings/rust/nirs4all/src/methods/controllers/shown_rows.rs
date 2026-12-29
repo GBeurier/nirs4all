@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 type OfVariant<T> = BTreeMap<(Option<VariantId>, dag_ml_core::NodeId), T>;
 
 /// The steps to show, and what the final fits gave for them.
+#[derive(Default)]
 pub(crate) struct ShownSteps {
     nodes: BTreeSet<dag_ml_core::NodeId>,
     /// The targets of the rows of the dataset, for a chart after a step on them. No fit reads them.
@@ -101,8 +102,7 @@ impl ShownSteps {
         Self {
             nodes,
             targets,
-            columns: None,
-            notes: Mutex::default(),
+            ..Self::default()
         }
     }
 
@@ -272,20 +272,11 @@ impl SharedState {
         let (Some(shown), Fitted::Native(estimator)) = (self.shown.get(), fitted) else {
             return Ok(());
         };
-        let selector = method.roles.contains(&N4mRole::Selector);
-        // In the 2.32 manifest a fit can choose bands, blocks, an operator
-        // or a parameter by cross-validation. Leave other fit results untouched.
-        if !selector
-            && !method.uses("blocks")
-            && !method
-                .params
-                .iter()
-                .any(|p| matches!(p.name.as_str(), "cv" | "op_kinds"))
-        {
+        if method.selection_outputs.is_empty() {
             return Ok(());
         }
-        if let Some(entries) =
-            choices(estimator, selector).map_err(|e| native_error("fit_result", e))?
+        if let Some(entries) = choices(estimator, &method.selection_outputs)
+            .map_err(|e| native_error("fit_result", e))?
         {
             let key = (task.variant_id.clone(), task.node_plan.node_id.clone());
             shown.notes().choices.insert(key, entries);
@@ -391,92 +382,25 @@ impl SharedState {
     }
 }
 
-/// ABI 2.32 has no output tags. For methods that select, keep the decision,
-/// descriptions of the candidates and their criteria. A bare "scores" is a
-/// band ranking only on a selector. A chromosome is a mask per run and band.
-fn choice_entry(name: &str, selector: bool) -> bool {
-    if selector {
-        let rank = name.ends_with("_rank") || name.ends_with("_frequencies");
-        let criterion = name.ends_with("threshold")
-            || name.contains("rmse")
-            || name.starts_with("press")
-            || name.starts_with("components_by_");
-        if rank
-            || criterion
-            || matches!(
-                name,
-                "scores"
-                    | "method"
-                    | "intervals"
-                    | "candidate_interval_indices"
-                    | "components_path"
-                    | "metrics_matrix"
-                    | "cv_press"
-                    | "variable_importance"
-                    | "variable_order"
-                    | "probability"
-                    | "importance"
-                    | "p_values"
-                    | "selection_frequency"
-                    | "mean_error_increase"
-                    | "test_error_by_iteration"
-                    | "n_components_selected"
-                    | "relevance"
-                    | "threshold_mode"
-                    | "frequency_cut"
-                    | "reliability_index"
-            )
-        {
-            return true;
-        }
-    }
-    name.starts_with("selected_")
-        || (name.starts_with("best_") && name != "best_chromosome_by_run")
-        || name.ends_with("_scores")
-        || name.ends_with("_names")
-        || matches!(
-            name,
-            "operator_kinds"
-                | "operator_param_offsets"
-                | "operator_params"
-                | "chain_offsets"
-                | "chain_params"
-                | "op_kinds"
-                | "param_offsets"
-                | "branches"
-                | "candidate_routes"
-                | "screened_chain_ids"
-                | "rmse_curves"
-                | "mean_fold_rmse"
-                | "blend_oof_rmse"
-                | "candidate_rmse"
-                | "fold_standard_error"
-                | "aom_pls_score_mode"
-                | "criterion"
-                | "gap_penalty"
-                | "std_penalty"
-        )
-}
-
 fn choices(
     estimator: &Estimator,
-    selector: bool,
+    names: &[String],
 ) -> std::result::Result<Option<Value>, n4m::Error> {
-    let Some(result) = estimator.fit_result()? else {
-        return Ok(None);
-    };
     #[cfg(target_arch = "wasm32")]
-    let entries = result.fit_entries(|name| choice_entry(name, selector))?;
+    let entries = estimator.fit_entries(names)?;
     #[cfg(not(target_arch = "wasm32"))]
     let entries = {
         use dag_ml_core::ProcedureF64;
         use roles::ResultEntryKind::*;
+        let Some(result) = estimator.fit_result()? else {
+            return Ok(None);
+        };
         let mut entries = serde_json::Map::new();
         for entry in result.entries()? {
-            let name = entry.name.as_str();
-            if !choice_entry(name, selector) {
+            if !names.contains(&entry.name) {
                 continue;
             }
+            let name = entry.name.as_str();
             let value = match entry.kind {
                 Scalar => json!(ProcedureF64(result.scalar(name)?)),
                 StringVector => json!(result.string_vector(name)?),

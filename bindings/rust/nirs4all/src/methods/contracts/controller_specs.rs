@@ -114,6 +114,9 @@ pub struct N4mManifestMethod {
     /// What a fit leaves in the state. Empty or `width`: nothing of the rows.
     #[serde(default)]
     pub state_format: String,
+    /// Entries of the fit result that describe what this method chose.
+    #[serde(default)]
+    pub selection_outputs: Vec<String>,
     #[serde(default)]
     pub required_when: Vec<InputCondition>,
     #[serde(default)]
