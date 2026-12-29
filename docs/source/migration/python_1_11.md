@@ -201,7 +201,7 @@ to change. No other engine tries it.
 | `nicon_set()`, `decon_set()`, `small_set()` and the other functions of `nirs4all.operators.transforms.presets` | Write the list in the recipe: `{"_or_": [roles.SNV(), roles.MSC(), [roles.SNV(), roles.Detrend()]]}`. The lists stay in the tag `1.10.0` of the repository |
 | `copy` in `PyBaselineCorrection` | Remove it: `transform` never changes its input |
 | `reason` in `MetadataFilter`, `CompositeFilter` and `SampleFilter`, and `exclusion_reason` | Remove it. `tag_name` names the flag of a `tag` step, and the warning of a run counts the rows that `exclude` removes |
-| `get_excluded_indices`, `get_kept_indices`, `get_filter_stats` and `transform` of a filter | `mask = rule.fit(X_train, y_train).get_mask(X, y)`: `np.flatnonzero(~mask)`, `np.flatnonzero(mask)`, `mask.mean()` |
+| `get_excluded_indices`, `get_kept_indices`, `get_filter_stats` and `transform` of a filter | `mask = rule.fit(X_train, y_train).get_mask(X, y)`: `np.flatnonzero(~mask)`, `np.flatnonzero(mask)`, `mask.mean()`. A `MetadataFilter` needs the columns: `get_mask(X, y, metadata={"site": sites})` |
 | `FilteringReportGenerator(dataset).create_report(filters=[...], ...)` | The same mask for each filter, `mask = rule.fit(X_train, y_train).get_mask(X, y)`: `names[~mask]` are the names of the excluded samples, and `(~mask).sum()` is their number |
 
 Each model that you write has a final model: models one after the other, and the model of each source of a `by_source`
@@ -948,7 +948,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | `MinMaxScaler()` before `MSC`, when the lowest spectrum becomes flat | 48.3 | the run stops and names the row | A flat spectrum has no slope to correct: the scaler left rounding noise, which MSC enlarged. Put the scaler after MSC. In a run on several datasets, the others go on, with a warning for the one left out |
 | `sources` or `variations` with `train_x` in one entry and `test_x` in another one | paired by position | the run stops | The model was tested on another sensor. Give each entry its files in both partitions |
 | A folder whose metadata has a column `sample_id` with a name for several scans, and a plain `KFold` | 100 % | 93.1 % (balanced accuracy) | The scans of a sample stay in one part of each fold. 1.10 did so only with a declared repetition. Rename the column when it does not name samples |
-| `DataProvider(generate_source=..., seed=17)` | 0.300 | 0.332 | The function gets the seed 17 as written. 1.10 gave it another number made from it, so the rows differ |
+| `DataProvider(generate=fn, provider_id="cohort", seed=17)` | 0.300 | 0.332 | The function gets the seed 17 as written. 1.10 gave it another number made from it, so the rows differ |
 | `header_unit: none`, for a file without a row of names | 39 rows | 40 rows | The first sample was read as names |
 | `roles.Resampler` with a grid in cm⁻¹, on two sources or more of which one is in nm | 0.979 | the run stops | The grid is in the unit of each source, as it was for one source. Write `axis_unit="cm-1"` for the old result |
 | `sample_augmentation` with `balance`, then a step and a second augmentation | 5.67 | 3.72 | Most copies had the target of another row |
