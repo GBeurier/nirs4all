@@ -35,8 +35,8 @@ python -m pytest tests/unit tests/integration
 ```
 
 For a change of an `n4m` operator in a recipe, run the
-[Core comparison](https://github.com/GBeurier/nirs4all-core/blob/main/tests/parity/catalog/README.md)
-with [the Python runner](tests/parity/catalog_runner.py) and the matching library.
+[catalogue comparison of nirs4all-methods](https://github.com/GBeurier/nirs4all-methods/blob/main/benchmarks/campaign/README.md)
+in Python with the matching library.
 
 ## Prepare and open the PR
 
