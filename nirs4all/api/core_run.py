@@ -23,7 +23,7 @@ from nirs4all_core._dataset import dataset as io_dataset
 from nirs4all_core._native import UnsupportedRecipe
 from nirs4all_core._native_pipeline import NativePipeline, run_pipelines
 from nirs4all_core._run_result import RunResult
-from nirs4all_io import DataProvider, MultimodalDataset, class_labels, dataset_item
+from nirs4all_io import DataProvider, Dataset, MultimodalDataset, class_labels, dataset_item
 from nirs4all_io.multimodal import RaggedSeriesSource
 from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
@@ -94,8 +94,9 @@ def run_on_core(
         search = Tuning(tuning)
         beside["tuning"] = search.options
         pipelines = [_with_steps(pipeline, searched_steps) for pipeline in pipelines]
-    if any(isinstance(data, MultimodalDataset) for data in datasets):
-        pipelines = [_with_steps(pipeline, lambda steps: _named_columns(steps, datasets)) for pipeline in pipelines]
+    tables = [data.multimodal if isinstance(data, Dataset) else data for data in datasets]
+    if any(isinstance(data, MultimodalDataset) for data in tables):
+        pipelines = [_with_steps(pipeline, lambda steps: _named_columns(steps, tables)) for pipeline in pipelines]
     records = [item for data in datasets for item in items_of(data)]
     beside.update(save_charts=charts, plots_visible=visible)
     if test is not None:
@@ -105,7 +106,7 @@ def run_on_core(
     try:
         runs = run_pipelines(records, pipelines, options=beside, host=PythonHost(), methods_library_path=methods_library(), workspace=workspace, results_path=results_path, trials=None if search is None else search.follow, **computing)
     except ValueError as error:
-        if "could not convert string to float" in str(error) and (words := _words(datasets)):
+        if "could not convert string to float" in str(error) and (words := _words(tables)):
             raise ValueError(f"{error}\n{words}") from error
         raise
     if all("blocks" in run._record for run in runs):
@@ -233,7 +234,7 @@ def items_of(data: Any) -> list[dict[str, Any]]:
 
 def item_of(data: Any) -> dict[str, Any]:
     """Write a dataset for a run: its record, and the folds and the aggregation that it declares."""
-    if isinstance(data, MultimodalDataset):
+    if isinstance(data, (Dataset, MultimodalDataset)):
         return {"dataset": _multimodal(data)}
     if not isinstance(data, (DatasetConfigs, SpectroDataset, str, Path, Mapping, tuple, list, np.ndarray, pd.DataFrame, CatalogDataset)):
         raise UnsupportedRecipe(f"Core does not read a `{type(data).__name__}` as a dataset.")
@@ -300,7 +301,7 @@ def _words(datasets: Sequence[Any]) -> str:
     return f"Sources with words: {'; '.join(found)}. Turn them into numbers before this step, for example with a `ColumnTransformer` that holds a `OneHotEncoder`." if found else ""
 
 
-def _multimodal(data: MultimodalDataset) -> dict[str, Any]:
+def _multimodal(data: Dataset | MultimodalDataset) -> dict[str, Any]:
     """The record of a dataset of IO, which already has names, sources and identities."""
     record = dict(io_dataset(data).to_dict())
     inner = record["dataset"]

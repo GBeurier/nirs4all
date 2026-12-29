@@ -33,6 +33,7 @@ what to change.
 | Arrays with a test set | `{"train_x": X, "train_y": y, "test_x": X_test, "test_y": y_test}` |
 | Arrays with metadata | `{"X": X, "y": y, "metadata": {"site": sites}}` |
 | A `SpectroDataset` or a `DatasetConfigs` | `DatasetConfigs("data/", repetition="sample_id")` |
+| A `Dataset` of `nirs4all_io` | `nirs4all_io.dataset(record)` keeps the declared folds and origins |
 | A `MultimodalDataset` of `nirs4all_io` | Several sources joined by sample |
 | A list of them | `["wheat/", "corn/"]` |
 

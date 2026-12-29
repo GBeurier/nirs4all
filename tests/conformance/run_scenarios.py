@@ -1,6 +1,6 @@
 """Run the shared nirs4all scenarios through the public Python API.
 
-    python run_scenarios.py <output-dir>
+    python run_scenarios.py <output-dir> <id>...
 
 Reads each ``<output-dir>/<id>/plan.json`` and writes the observation next to
 it. The owner documents go into the observation unchanged. Nothing is judged
@@ -478,7 +478,7 @@ def observe(plan: dict, work: Path) -> dict:
             nirs4all.workspace(opened, "remove_recipe", recipe_id="a")
         if plan.get("recipe_file"):
             result = nirs4all.run(
-                Path(plan["recipe_file"]), nirs4all_io.dataset(json.loads(data_text)).multimodal,
+                Path(plan["recipe_file"]), nirs4all_io.dataset(data_text),
                 workspace_path=workspace, save_artifacts=workspace is not None, save_charts=False, verbose=0,
             )
             model = result.pipeline
@@ -556,8 +556,9 @@ def read_workspace(folder: Path) -> dict:
 
 def main() -> int:
     output = Path(sys.argv[1]).resolve()
-    for path in sorted(output.glob("*/plan.json")):
-        plan, work = json.loads(path.read_text()), path.parent
+    for scenario in sys.argv[2:]:
+        work = output / scenario
+        plan = json.loads((work / "plan.json").read_text())
         try:
             observation = observe(plan, work)
         except Exception as error:  # A public API refusal is an observation.

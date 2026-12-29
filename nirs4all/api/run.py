@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 from nirs4all_core._native_pipeline import NativePipeline
 from nirs4all_core._run_result import RunResult
-from nirs4all_io import DataProvider, MultimodalDataset
+from nirs4all_io import DataProvider, Dataset, MultimodalDataset
 
 from nirs4all import get_active_workspace
 from nirs4all.core.logging import configure_run_logging
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from .session import Session
 
 Recipe: TypeAlias = list[Any] | Mapping[str, Any] | str | Path
-Data: TypeAlias = str | Path | np.ndarray | pd.DataFrame | tuple[Any, ...] | Mapping[str, Any] | SpectroDataset | DatasetConfigs | MultimodalDataset | DataProvider | CatalogDataset
+Data: TypeAlias = str | Path | np.ndarray | pd.DataFrame | tuple[Any, ...] | Mapping[str, Any] | SpectroDataset | DatasetConfigs | Dataset | MultimodalDataset | DataProvider | CatalogDataset
 
 
 class RunOptions(TypedDict, total=False):
@@ -148,4 +148,4 @@ def _are_recipes(pipeline: Any) -> TypeGuard[list[Any]]:
 
 
 def _are_datasets(dataset: Any) -> TypeGuard[list[Any]]:
-    return isinstance(dataset, list) and bool(dataset) and all(isinstance(item, (str, Path, np.ndarray, pd.DataFrame, tuple, Mapping, SpectroDataset, DatasetConfigs, MultimodalDataset, DataProvider, CatalogDataset)) for item in dataset)
+    return isinstance(dataset, list) and bool(dataset) and all(isinstance(item, (str, Path, np.ndarray, pd.DataFrame, tuple, Mapping, SpectroDataset, DatasetConfigs, Dataset, MultimodalDataset, DataProvider, CatalogDataset)) for item in dataset)
