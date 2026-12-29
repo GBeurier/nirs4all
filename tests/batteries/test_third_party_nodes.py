@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import json
+import os
 import tempfile
 import warnings
 from pathlib import Path
@@ -210,6 +211,8 @@ class _ClassCodes(BaseEstimator):
 def test_library(name: str, tmp_path: Path, replay: battery.ReplayProcess) -> None:
     """XGBoost, LightGBM, CatBoost and TabPFN, when installed."""
     declared = DECLARED["libraries"][name]
+    if declared["module"] == "tabpfn" and os.environ.get("GITHUB_ACTIONS") == "true":
+        pytest.skip("GitHub Actions runners do not have the TabPFN model weights")
     module = pytest.importorskip(declared["module"])
     node: BaseEstimator = getattr(module, declared["class"])(**declared["parameters"])
     reference = _ClassCodes(node) if "class_codes" in declared else node

@@ -7,6 +7,8 @@ suite keeps running on environments without the optional dependency.
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 import pytest
 
@@ -27,6 +29,8 @@ def _fit_or_skip(est: TabPFNNIRSRegressor, X: np.ndarray, y: np.ndarray) -> TabP
     its environment/licensing errors (a genuine fit bug raises builtins) — so the
     module keeps working across tabpfn versions and failure paths.
     """
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        pytest.skip("GitHub Actions runners do not have the TabPFN model weights")
     try:
         return est.fit(X, y)
     except Exception as exc:
