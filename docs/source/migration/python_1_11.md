@@ -495,6 +495,11 @@ Write `from n4m import roles` at the top of your script, then copy the middle co
 | `SingleChainPLSRidge`, `HardAOMChainPLSRidge`, `SoftAOMChainPLSRidge` | `roles.AOMChainRidgePLS(policy="single")`, `"hard"` or `"soft"` | no |
 | `AOMRidgeBlender()`, `AOMRidgeAutoSelector()`, `FastAOMPLSRidge()` | `roles.AOMRidgeBlender()`, or a [recipe to copy](../user_guide/models/aom_models.md#recipes-for-removed-models) | no |
 
+In 1.10.0, a fitted `AOMPLSRegressor` gave `model.result_["selected_operator_index"]` and
+`model.result_["operator_scores"]`. In 1.11, after `result = nirs4all.run([roles.AOMPLS()], (X, y))`, read
+`entries = nirs4all.results(result, "choices")[0]["entries"]`. It has both keys and `operator_names`.
+The index starts at zero. Read the score of operator `i` as `entries["operator_scores"][i][0]`.
+
 The other AOM classes, the operators and their banks have no replacement. Where the last column says "no", train again
 and compare the scores. Six points need care:
 
