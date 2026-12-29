@@ -103,6 +103,8 @@ const libraries = new Map([
   ['ml-pca', () => import('ml-pca')],
 ]);
 
+const from_library = (operator) => libraries.has(operator.split('#')[0]);
+
 async function exported(operator, resolve) {
   const [name, member = 'default'] = operator.split('#');
   const found = (await (libraries.get(name)?.() ?? resolve(name)))[member];
@@ -113,10 +115,11 @@ async function exported(operator, resolve) {
 // A page needs the result immediately. Node also accepts a promise.
 const after = (value, use) => isFunction(value?.then) ? value.then(use) : use(value);
 
-async function controllerOf(operator, found) {
+// Each call has its own controller: what a factory keeps in its closure never passes from one fit to another.
+function controllerOf(operator, found) {
   if (!isFunction(found)) return controller(found);
   const [name, member] = operator.split('#');
-  if (libraries.has(name)) return mlController(name === 'ml-knn' ? 'KNN' : member, found);
+  if (from_library(operator)) return mlController(name === 'ml-knn' ? 'KNN' : member, found);
   if (found.prototype?.fit) {
     // Each fit has its own instance. A saved instance keeps its fields, and gets its methods here.
     const apply = (method) => found.prototype[method] && ((state, x, info) =>
@@ -130,7 +133,7 @@ async function controllerOf(operator, found) {
       task: found.task ?? 'regression', params: found.params, retains_training_rows: found.retains_training_rows,
     });
   }
-  return controller(found.length ? { transform: (params, x, info) => found(x, params, info) } : await found());
+  return found.length ? controller({ transform: (params, x, info) => found(x, params, info) }) : after(found(), controller);
 }
 
 const json = {
@@ -142,8 +145,8 @@ const kept = {
   ...json,
   serialize: (model) => json.serialize(model, function (key, value) {
     const held = this[key], kind = held && typeof held === 'object' && Object.getPrototypeOf(held);
-    if (typeof held === 'number' ? !Number.isFinite(held) : kind && kind !== Object.prototype && kind !== Array.prototype)
-      throw new TypeError(`The fitted state has ${kind ? `a ${held.constructor.name}` : held} in ${key}. A page saves finite numbers, text, lists and plain objects`);
+    if (typeof held === 'number' ? !Number.isFinite(held) : kind ? kind !== Object.prototype && kind !== Array.prototype : isFunction(held) || held === undefined && Array.isArray(this))
+      throw new TypeError(`The fitted state has ${kind ? `a ${held.constructor.name}` : isFunction(held) ? 'a function' : held} in ${key}. A page saves finite numbers, text, lists and plain objects`);
     return value;
   }),
 };
@@ -166,7 +169,7 @@ function controllers(serializer = kept) {
     if (action === 'describe') {
       return [{ operator: described(made, code, completed(made, call)) }];
     }
-    const codec = libraries.has(operator.split('#')[0]) ? json : serializer;
+    const codec = from_library(operator) ? json : serializer;
     if (action === 'load') return keep(codec.deserialize(state));
     const model = fitted.get(handle);
     if (action === 'export') return [{}, codec.serialize(model)];
@@ -197,6 +200,8 @@ function controllers(serializer = kept) {
   };
 }
 
+const without_controller = ({ action }) => ['load', 'export', 'release'].includes(action);
+
 /** Resolve the operators before Core starts the synchronous command. */
 export async function page_controllers(names, operators = {}) {
   const loaded = new Map(), act = controllers();
@@ -207,11 +212,12 @@ export async function page_controllers(names, operators = {}) {
       if (!/^[./]/.test(name) || url.origin !== new URL(base).origin) throw new Error(`Give ${operator} in use_wasm({ operators })`);
       return import(/* @vite-ignore */ url.href);
     });
-    loaded.set(operator, await controllerOf(operator, found));
+    loaded.set(operator, from_library(operator) ? await controllerOf(operator, found) : found);
   }
   return (fields, x, y, state) => {
     const call = JSON.parse(fields);
-    const answer = act(call, loaded.get(call.operator), x, y, state);
+    const made = without_controller(call) ? undefined : controllerOf(call.operator, loaded.get(call.operator));
+    const answer = isFunction(made?.then) ? made : act(call, made, x, y, state);
     if (answer.then) {
       answer.catch(() => {});
       throw new TypeError(`${call.operator} must answer ${call.action} synchronously in a page`);
@@ -262,7 +268,7 @@ export async function serve() {
         return [{ result: /^\s*(?:<\?xml[^>]*>\s*)?<svg\b/i.test(picture) ? 'svg' : 'html' }, Buffer.from(picture)];
       return [{ result: picture.format }, Buffer.from(picture.content)];
     }
-    const made = ['load', 'export', 'release'].includes(action) ? undefined : await controllerOf(operator, await exported(operator, resolve));
+    const made = without_controller(call) ? undefined : await controllerOf(operator, await exported(operator, resolve));
     return act(call, made, values(x), values(y), state, action === 'describe' ? codeOf(operator) : null);
   };
   answer({ protocol: 1, language: 'javascript', version: `Node.js ${process.versions.node}` });

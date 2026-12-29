@@ -97,6 +97,11 @@ both('a module can export a transformation or a controller factory', async () =>
   close((await n4a.predict(run, X)).y_pred, direct(X, y, 4));
 });
 
+both('each fit has a new controller of a factory', async () => {
+  const run = await n4a.run([folds, { model: named('makeCount') }], { X, y }, quiet);
+  close((await n4a.predict(run, X)).y_pred, X.map(() => [X.length]));
+});
+
 both('ml-random-forest predicts as it does alone', async () => {
   const { RandomForestRegression } = await import('ml-random-forest');
   const params = { nEstimators: 5, seed: 8, noOOB: true };

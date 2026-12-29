@@ -59,6 +59,10 @@ export const firstColumns = {
 };
 
 export const makeLine = () => line;
+export function makeCount() {
+  let count = 0;
+  return { fit(x) { count += x.rows; return { count }; }, predict: (state, x) => Array(x.rows).fill(state.count) };
+}
 export const halve = (x) => half.transform(null, x);
 
 export const halves = {

@@ -235,7 +235,7 @@ test('a page fits its own classes per fold and restores the fitted fields', { sk
     const pipeline = [n4a.operator('Center'), recipe[1], { model: n4a.operator('Mean') }];
     const preview = await n4a.chart('folds', { dataset: { X, y }, pipeline, random_state: 3 });
     const run = await n4a.run(pipeline, { X, y }, { random_state: 3 });
-    assert.deepEqual(preview.folds, run.outcome.effective_plan.fold_set.folds);
+    assert.deepEqual(preview.folds, run.outcome.effective_plan.fold_set.folds.map((fold, i) => ({ ...fold, fold_id: `fold${i}` })));
     const expected = queries.map(([a]) => y.reduce((a, b) => a + b) / y.length + a - X[0][0]);
     near((await n4a.predict(run, queries)).y_pred, expected);
     near((await n4a.predict(await n4a.export(run), queries)).y_pred, expected);
@@ -243,11 +243,11 @@ test('a page fits its own classes per fold and restores the fitted fields', { sk
 });
 
 test('a page refuses a fitted state that JSON would change', { skip }, async () => {
-  const mean = (state, x) => Array(x.rows).fill(0), fits = { Lookup: () => new Map([[1, 2]]), Slopes: () => ({ slopes: new Float64Array(2) }), Empty: () => [0 / 0] };
+  const mean = (state, x) => Array(x.rows).fill(0), fits = { Lookup: () => new Map([[1, 2]]), Slopes: () => ({ slopes: new Float64Array(2) }), Empty: () => [0 / 0], Holes: () => [, 1], Link: () => ({ link: Math.exp }) };
   const operators = Object.fromEntries(Object.entries(fits).map(([name, fit]) => [name, n4a.controller({ fit, predict: mean })]));
   n4a.use_wasm({ methods, operators });
   try {
-    for (const [name, found] of [['Lookup', /a Map in state/], ['Slopes', /a Float64Array in slopes/], ['Empty', /NaN in 0/]])
+    for (const [name, found] of [['Lookup', /a Map in state/], ['Slopes', /a Float64Array in slopes/], ['Empty', /NaN in 0/], ['Holes', /undefined in 0/], ['Link', /a function in link/]])
       await assert.rejects(n4a.run([{ model: n4a.operator(name) }], { X, y }, { random_state: 3 }), found);
   } finally { n4a.use_wasm({ methods }); }
 });

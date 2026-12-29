@@ -271,11 +271,12 @@ You can also give the page a controller or a class by name with
 `use_wasm({ operators: { MyModel } })` and use `operator('MyModel', params)` in a recipe.
 Each fit constructs `new MyModel(params)` and calls `fit(x, y, params, info)`. Write the fitted
 values in the public fields of the instance. Its `predict(x, info)` or `transform(x, info)`
-receives the same form of rows as a controller. These methods must be synchronous on a page.
+receives the same form of rows as a controller. These methods must be synchronous on a page, and so must a function that
+makes a controller: Core calls it again for each fit, so its variables start new each time.
 
 Give the same operators to the page that predicts with `await load_model(bytes)`.
-The fitted state holds finite numbers, text, lists and plain objects: a page refuses a `Map` or a typed array, which
-JSON would change. A Node.js controller can save them with the serializer of Node.js, which only Node.js reads.
+The fitted state holds finite numbers, text, full lists and plain objects: a page refuses a `Map`, a typed array or a
+function, which JSON would change. A Node.js controller can save them with the serializer of Node.js, which only Node.js reads.
 
 Workspaces, paths of data files and `run_multimodal` need Node.js. `chart(name, { result, format: 'svg' })` gives the
 text of a picture. A page refuses custom renderers. Pass the description from `await chart(name, { result })` to a function in the page.
