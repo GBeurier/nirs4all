@@ -136,11 +136,11 @@ expect:
           y: {label: Number of Samples, unit: null, categories: null, limits: null, reversed: false}
           color_scale: {label: y, palette: viridis, low: 1, high: 9}
           series:
-            - {kind: bars, x: [0, 0], width: 0.9, base: [0, 1], height: [1, 1], color: {values: [1, 2]}, names: []}
-            - {kind: bars, x: [1, 1, 1], width: 0.9, base: [0, 1, 2], height: [1, 1, 1], color: {values: [4, 5, 7]}, names: []}
-            - {kind: bars, x: [2, 2, 2], width: 0.9, base: [0, 1, 2], height: [1, 1, 1], color: {values: [4, 5, 7]}, names: []}
-            - {kind: bars, x: [3, 3, 3], width: 0.9, base: [0, 1, 2], height: [1, 1, 1], color: {values: [1, 2, 4]}, names: []}
-            - {kind: bars, x: [4, 4], width: 0.9, base: [0, 1], height: [1, 1], color: {values: [7, 9]}, names: []}
+            - {kind: bars, x: [0, 0], width: 0.9, base: [0, 1], height: [1, 1], color: {values: [1, 2]}, names: [zed, ash]}
+            - {kind: bars, x: [1, 1, 1], width: 0.9, base: [0, 1, 2], height: [1, 1, 1], color: {values: [4, 5, 7]}, names: [oak, fir, birch]}
+            - {kind: bars, x: [2, 2, 2], width: 0.9, base: [0, 1, 2], height: [1, 1, 1], color: {values: [4, 5, 7]}, names: [oak, fir, birch]}
+            - {kind: bars, x: [3, 3, 3], width: 0.9, base: [0, 1, 2], height: [1, 1, 1], color: {values: [1, 2, 4]}, names: [zed, ash, elm]}
+            - {kind: bars, x: [4, 4], width: 0.9, base: [0, 1], height: [1, 1], color: {values: [7, 9]}, names: [pine, beech]}
     comparison:
       summary:
         - {preprocessing: aligned, centroid_improv_mean: 1, centroid_improv_std: null, spread_improv_mean: 1, spread_improv_std: null, centroid_dist_pp: 0, spread_dist_pp: 0}

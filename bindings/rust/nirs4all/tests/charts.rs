@@ -458,6 +458,23 @@ fn folds_and_targets_count_each_sample_once() {
     let missing: Vec<_> = missing.map(|series| series.names.clone()).collect();
     assert_eq!(missing, [["s2"], ["s2"]]);
 
+    data["dataset"]["target_mask"]["values"] = json!(vec![[false, true]; 24]);
+    let folds = chart(json!({"chart": "folds", "dataset": data}));
+    let panel = &folds.panels[0];
+    assert_eq!(panel.x.categories.as_ref().unwrap(), &expected);
+    assert!(panel.color_scale.is_none());
+    assert_eq!(panel.series.len(), expected.len());
+    assert!(
+        refusal(json!({"chart":"targets","dataset":data})).contains("needs a dataset with targets")
+    );
+    let missing = panel.series.iter().filter(
+        |series| matches!(&series.color, Color::Category(name) if name == "Missing target"),
+    );
+    assert_eq!(
+        missing.map(|series| series.names.len()).collect::<Vec<_>>(),
+        [12, 6, 6, 12, 6]
+    );
+
     // The folds of a run replace those of the dataset. One fold, then train against test, 12 bins.
     let run = json!({"training_outcome": {"effective_plan": {"fold_set": {"folds": [
         {"fold_id": "f", "train_sample_ids": ["s1", "s2"], "validation_sample_ids": ["s3"]}]}}}});

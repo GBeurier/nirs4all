@@ -116,7 +116,7 @@ impl StepCharts<'_> {
             0 => &self.rows.given,
             _ => self.rows.read.as_ref().unwrap_or(&self.rows.given),
         };
-        let mut table = data::read(record, step.column.as_deref())?;
+        let mut table = data::read(record, step.column.as_deref(), step.chart)?;
         // A step on the metadata removes its rows before the folds.
         let steps = &self.steps[..step.before.min(self.steps.len())];
         let excluded = self.rows.excluded.iter();
@@ -405,6 +405,6 @@ pub(super) fn exclusion(dataset: &Value, result: &Value) -> Result<Chart> {
     if removed.is_empty() {
         return Err("no `exclude` step of this run removed a row".into());
     }
-    let table = data::read(dataset, None)?;
+    let table = data::read(dataset, None, "exclusion_chart")?;
     data::exclusion(&[without(table, &removed, true)])
 }

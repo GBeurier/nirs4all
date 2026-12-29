@@ -139,7 +139,7 @@ fn blocks(tables: &[Table]) -> Result<Vec<(&Table, &Block)>> {
 }
 
 /// A run has already read the dataset. Its fold chart only needs the rows and their colours.
-pub(super) fn samples(record: &Value, by: Option<&str>) -> Result<Samples> {
+pub(super) fn samples(record: &Value, by: Option<&str>, chart: &str) -> Result<Samples> {
     let data = &record["dataset"];
     let cells: Vec<Value> = match by {
         Some(column) => {
@@ -167,7 +167,7 @@ pub(super) fn samples(record: &Value, by: Option<&str>) -> Result<Samples> {
             cells.map(cell).collect()
         }
     };
-    if cells.iter().all(Value::is_null) {
+    if cells.is_empty() || (chart != "folds" && cells.iter().all(Value::is_null)) {
         return Err("this chart needs a dataset with targets".into());
     }
     let mut levels: Vec<Value> = Vec::new();
@@ -208,10 +208,10 @@ pub(super) fn samples(record: &Value, by: Option<&str>) -> Result<Samples> {
 
 /// Read a public dataset record. The colours come from the first target, or from the metadata
 /// column `by`.
-pub(super) fn read(record: &Value, by: Option<&str>) -> Result<Table> {
+pub(super) fn read(record: &Value, by: Option<&str>, chart: &str) -> Result<Table> {
     let record = normalize_dataset(record)
         .map_err(|error| format!("this chart needs a public `dataset` record: {error}"))?;
-    let samples = samples(&record, by)?;
+    let samples = samples(&record, by, chart)?;
     let data = &record["dataset"];
     let sources = items(&data["sources"]).iter().filter_map(|source| {
         let [_, width] = items(&source["array"]["shape"]) else {
@@ -348,7 +348,7 @@ impl Samples {
 
     /// Sets of rows in one colour: the classes, or all rows coloured by their number.
     fn colored(&self, rows: &[usize]) -> Vec<(Vec<usize>, Color)> {
-        if self.classes.is_empty() {
+        if self.classes.is_empty() && !rows.is_empty() {
             let values = self.of(rows).into_iter().map(Some).collect();
             return vec![(rows.to_vec(), Color::Values(values))];
         }
