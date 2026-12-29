@@ -78,10 +78,14 @@ def test_a_language_without_a_program_is_refused_before_any_fit(monkeypatch, tmp
     with pytest.raises((RuntimeError, ValueError), match="no host of its language, only `python`: set `NIRS4ALL_HOST_R` to the path of the `Rscript`"):
         run_pipeline(RECORD, recipe, host=SklearnHost(), progress=fits.append)
     # A program that is not one of nirs4all says why it stops.
-    program = tmp_path / "Rscript"
-    program.write_text("#!/bin/sh\necho 'there is no package called nirs4all' >&2\nexit 1\n")
-    program.chmod(0o755)
-    with pytest.raises((RuntimeError, ValueError), match="stopped while it started .*exit status: 1.*: there is no package called nirs4all"):
+    if os.name == "nt":
+        program = tmp_path / "Rscript.cmd"
+        program.write_text("@echo off\necho there is no package called nirs4all 1>&2\nexit /b 1\n")
+    else:
+        program = tmp_path / "Rscript"
+        program.write_text("#!/bin/sh\necho 'there is no package called nirs4all' >&2\nexit 1\n")
+        program.chmod(0o755)
+    with pytest.raises((RuntimeError, ValueError), match="stopped while it started .*exit (?:status|code): 1.*: there is no package called nirs4all"):
         run_pipeline(RECORD, recipe, host=[SklearnHost(), _HostProgram("r", program)], progress=fits.append)
     assert not fits
 
