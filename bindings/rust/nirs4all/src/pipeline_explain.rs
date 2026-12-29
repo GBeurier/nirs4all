@@ -364,7 +364,12 @@ fn fixed(
     Ok((0..count as i64).map(group).collect())
 }
 
-fn ranges(ranges: &[(usize, usize)], columns: usize) -> Result<Vec<Group>, String> {
+fn ranges(
+    ranges: &[(usize, usize)],
+    columns: usize,
+    starts: &[usize],
+    sources: &[Value],
+) -> Result<Vec<Group>, String> {
     if ranges.is_empty() {
         return Err("`group_ranges` is empty: give at least one range, or leave it out".into());
     }
@@ -374,6 +379,12 @@ fn ranges(ranges: &[(usize, usize)], columns: usize) -> Result<Vec<Group>, Strin
         if start >= end || end > columns {
             return Err(format!(
                 "`group_ranges`: [{start}, {end}] is not a range of the {columns} columns; the end is not in the group"
+            ));
+        }
+        if let Some(i) = starts.iter().position(|&at| start < at && at < end) {
+            return Err(format!(
+                "`group_ranges`: [{start}, {end}] crosses from source {} to {}. Give a separate range for each source.",
+                sources[i - 1]["name"], sources[i]["name"]
             ));
         }
         if taken[start..end].contains(&true) {
@@ -495,8 +506,10 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
             _ => return Err("engine='shap' takes permutation, kernel or exact. The default engine has `linear`.".into()),
         };
     }
-    let sources = record["model"]["config"]["sources"].as_array();
-    if let Some(table) = sources.and_then(|all| all.iter().find(|one| io::is_table(one))) {
+    let sources = record["model"]["config"]["sources"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    if let Some(table) = sources.iter().find(|one| io::is_table(one)) {
         return Err(format!(
             "an explanation changes numbers, and the source {} has words or empty cells; give the model a table of numbers to explain it",
             table["name"]
@@ -564,7 +577,14 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
         options.method,
         Method::Vip | Method::SelectivityRatio | Method::Coefficients
     ) {
-        let mut profile = importance(&context, &mut model, &options, rows, &explained)?;
+        let mut profile = importance(
+            &context,
+            model.pipeline.package(),
+            &options,
+            rows,
+            &explained,
+            sources,
+        )?;
         profile["model_name"] = json!(crate::read_run::model_name(&record["model"]));
         draw(&mut profile, figures)?;
         return Ok(profile);
@@ -658,6 +678,7 @@ pub fn explain(record: &Value, library: &Path, run_id: &str) -> Result<Value, St
         &options,
         method,
         &rows.columns,
+        sources,
         columns,
         &mut warnings,
     )?;
@@ -911,6 +932,7 @@ fn grouping(
     options: &Options,
     method: Method,
     labels: &Columns,
+    sources: &[Value],
     columns: usize,
     warnings: &mut Vec<String>,
 ) -> Result<(Vec<Group>, Vec<i64>), String> {
@@ -920,7 +942,7 @@ fn grouping(
         (Some(_), Some(_)) => return Err("give `group_width` or `group_ranges`, not both".into()),
         (Some(0), None) => return Err("`group_width` starts at 1".into()),
         (Some(width), None) => fixed(context, *width, starts, columns)?,
-        (None, Some(given)) => ranges(given, columns)?,
+        (None, Some(given)) => ranges(given, columns, starts, sources)?,
         (None, None) => {
             let width = default_group_width(context, method.sampled(), columns).map_err(native)?;
             if width > 1 {
@@ -1199,10 +1221,11 @@ fn sampled(
 /// or an augmentation changes training rows only.
 fn importance(
     context: &Context,
-    fitted: &mut Model,
+    package: &dag_ml_core::PortablePredictorPackage,
     options: &Options,
     rows: NewRows,
     explained: &[usize],
+    sources: &[Value],
 ) -> Result<Value, String> {
     use crate::methods::{n4m_role_from_controller_id, target_state_index, N4mManifest};
     use dag_ml_core::NodeKind;
@@ -1210,7 +1233,6 @@ fn importance(
 
     let ids = crate::native_methods_replay::matrix_sample_ids(rows.sample_ids, rows.x.rows)
         .map_err(|error| error.to_string())?;
-    let package = fitted.pipeline.package();
     let plan = &package.effective_plan.graph_plan;
     let nodes = &plan.graph.nodes;
     if nodes.iter().filter(|n| n.kind == NodeKind::Model).count() != 1
@@ -1244,7 +1266,8 @@ fn importance(
     let mut params = Vec::new();
     let mut aligned = true;
     let mut affine = true;
-    let mut target = false;
+    let mut target = BTreeMap::new();
+    let mut target_affine = true;
     let mut model = None;
     for id in &plan.topological_order {
         for record in bundle.refit_artifacts.iter().filter(|r| &r.node_id == id) {
@@ -1253,32 +1276,33 @@ fn importance(
             if matches!(role, Some(N4mRole::SampleFilter | N4mRole::Augmenter)) {
                 continue;
             }
-            let descriptor = artifact.native_estimator_descriptor.as_ref().ok_or("Fitted importance needs a native Methods model and native preprocessing. Use `permutation` for a host model.")?;
-            let method = &descriptor.method_id;
-            let info = manifest
-                .methods
-                .iter()
-                .find(|m| &m.method_id == method)
-                .ok_or_else(|| format!("Methods has no method `{method}`"))?;
+            let method = crate::methods::fitted_method_id(artifact).unwrap_or_default();
+            let info = manifest.methods.iter().find(|m| m.method_id == method);
             let bytes: &[u8] = &bundle.raw_artifact_payloads[&artifact.id];
-            let on_target = target_state_index(artifact).is_some();
-            let estimator = Estimator::from_n4me(context, bytes).map_err(native)?;
-            let settings = estimator.params(context).map_err(native)?;
-            if role == Some(N4mRole::Regressor) && !on_target {
-                model = Some((method, estimator, info.capabilities.contains("affine")));
-            } else {
-                affine &= info.capabilities.contains("affine_transform");
-                if on_target {
-                    target = true;
+            if let Some(index) = target_state_index(artifact) {
+                if options.method != Method::Coefficients {
                     continue;
                 }
+                target_affine &= info.is_some_and(|m| m.capabilities.contains("affine_transform"));
+                if target_affine {
+                    target.insert(index, Estimator::from_n4me(context, bytes).map_err(native)?);
+                }
+                continue;
+            }
+            let info = info.ok_or("Fitted importance needs a native Methods model and native preprocessing. Use `permutation` for a host model.")?;
+            let estimator = Estimator::from_n4me(context, bytes).map_err(native)?;
+            let settings = estimator.params(context).map_err(native)?;
+            if role == Some(N4mRole::Regressor) {
+                model = Some((method, estimator));
+            } else {
+                affine &= info.capabilities.contains("affine_transform");
                 aligned &= info.capabilities.contains("column_aligned");
             }
-            params.push((method.as_str(), settings));
+            params.push((method, settings));
             states.push(bytes);
         }
     }
-    let (method, estimator, model_affine) = model.ok_or(
+    let (method, estimator) = model.ok_or(
         "Fitted importance needs a native Methods regressor. Use `permutation` for this model.",
     )?;
     let steps = params
@@ -1302,25 +1326,24 @@ fn importance(
     };
     let raw = options.method == Method::Coefficients && affine;
     let mut settings = json!({});
+    let (origin, scale) = if !target_affine {
+        warnings.push("These coefficients describe the transformed target. The target steps have no known native affine inverse.".into());
+        (0., 1.)
+    } else {
+        crate::methods::target_unit(context, target, labels.len(), output)
+            .map_err(|e| e.to_string())?
+    };
     let mut values = if raw {
-        let (coef, intercept) = if target && model_affine {
-            // RolePipeline ends at the model. The replay also inverts the target steps.
-            let x = selected();
-            let form = fitted_form(context, fitted, &x, &x, Mask::default())?
-                .ok_or("The target transformation has no affine map on these rows.")?;
-            (form.coefficients, form.intercept)
-        } else {
-            pipeline
-                .input_affine_coefficients(context)
-                .map_err(|error| format!("`{method}` has no raw coefficients: {}", native(error)))?
-        };
+        let (coef, offsets) = pipeline
+            .input_affine_coefficients(context)
+            .map_err(|error| format!("`{method}` has no raw coefficients: {}", native(error)))?;
         if coef.rows != rows.x.cols {
             return Err(format!(
                 "The model needs {} columns, and the data has {}.",
                 coef.rows, rows.x.cols
             ));
         }
-        settings["intercept"] = json!(intercept[output]);
+        settings["intercept"] = json!(origin + scale * offsets[output]);
         coef.data
             .into_iter()
             .skip(output)
@@ -1353,6 +1376,11 @@ fn importance(
                 )
             })?
     };
+    if scale != 1. {
+        for value in &mut values {
+            *value *= scale;
+        }
+    }
     let columns = values.len();
     let measured = raw || aligned && columns == rows.x.cols;
     let labels_x = if measured {
@@ -1365,6 +1393,7 @@ fn importance(
         options,
         options.method,
         labels_x,
+        sources,
         columns,
         &mut warnings,
     )?;
@@ -1402,7 +1431,7 @@ fn importance(
         "exactness":"exact", "additive":false, "scope":"global",
         "attribution_space":if raw {"raw_input"} else {"model_input"},
         "group_aggregation": if grouped {"mean_abs"} else {"none"},
-        "output":{"index":output,"label":labels[output],"space":"target"}, "output_labels":labels,
+        "output":{"index":output,"label":labels[output],"space":if target_affine {"target"} else {"transformed_target"}}, "output_labels":labels,
         "axis":axis, "feature_names":names, "groups":described,
         "rows":{"count":explained.len(),"sample_indices":explained,"sample_ids":sample_ids},
         "values":written,"summary":summary,"warnings":warnings,"settings":settings

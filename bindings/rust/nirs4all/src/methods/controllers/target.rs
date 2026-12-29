@@ -77,6 +77,32 @@ impl NodeMethod {
 /// The fitted operators, first one first.
 pub(super) struct FittedTarget(pub(super) Vec<Fitted>);
 
+/// The offset and scale of one output under the fitted affine target steps.
+/// The intercept changes with the origin, but slopes are differences.
+pub(crate) fn target_unit(
+    context: &Context,
+    steps: BTreeMap<usize, Estimator>,
+    cols: usize,
+    output: usize,
+) -> Result<(f64, f64)> {
+    if steps.is_empty() {
+        return Ok((0., 1.));
+    }
+    let target = FittedTarget(steps.into_values().map(Fitted::Native).collect());
+    let mut values = vec![0.; 2 * cols];
+    values[cols + output] = 1.;
+    let y = target.original_unit(
+        context,
+        NumericMatrix {
+            rows: 2,
+            cols,
+            values,
+        },
+    )?;
+    let origin = y.values[output];
+    Ok((origin, y.values[cols + output] - origin))
+}
+
 impl FittedTarget {
     /// Fit the operators on the observed targets, or load those of a transfer. The rows
     /// hold the targets that the model learns.

@@ -701,17 +701,6 @@ fn fitted_importance_preserves_an_infinite_ratio() {
     assert_eq!(answer["summary"]["order"][0], 0);
 }
 
-#[test]
-fn fitted_importance_uses_the_original_target_unit() {
-    let data = data();
-    let model = run(
-        json!([{"y_processing":{"class":SCALE}},step(RIDGE_STEP)]),
-        &data,
-    )
-    .unwrap();
-    check_slopes(&model, &data);
-}
-
 fn check_slopes(model: &Value, data: &Value) -> Vec<f64> {
     let coef = explain(model, data, json!({"method":"coefficients"})).unwrap();
     assert_eq!(coef["attribution_space"], "raw_input");
@@ -724,4 +713,97 @@ fn check_slopes(model: &Value, data: &Value) -> Vec<f64> {
         assert!((y[0] - predicted).abs() < 1e-8);
     }
     values
+}
+
+/// For independent signs a and b, X = (a, -a, b, -b) and y = 100 + 40a - 20b.
+/// One PLS component splits each slope equally between a band and its opposite.
+/// SNV leaves every row alone.
+fn paired_bands() -> (Value, Value) {
+    let mut data = data();
+    let x = [
+        [1, -1, 1, -1],
+        [1, -1, -1, 1],
+        [-1, 1, 1, -1],
+        [-1, 1, -1, 1],
+    ]
+    .repeat(3);
+    let source = &mut data["dataset"]["sources"][0];
+    source["array"]["values"] = json!(x);
+    source["array"]["shape"] = json!([12, 4]);
+    source["feature_names"] = Value::Null;
+    data["dataset"]["y"]["values"] = json!([120, 160, 40, 80].repeat(3));
+    let pls =
+        json!({"model":{"class":PLS,"params":{"n_components":1,"scale_x":false,"scale_y":false}}});
+    (data, pls)
+}
+
+fn check_profile(answer: &Value, expected: [f64; 4]) {
+    let values: [f64; 4] = read(&answer["values"]);
+    for (a, b) in values.into_iter().zip(expected) {
+        assert!((a - b).abs() < 1e-9, "{a} {b}");
+    }
+}
+
+#[test]
+fn fitted_importance_uses_the_original_target_unit() {
+    let (mut data, pls) = paired_bands();
+    let y: Vec<f64> = read(&data["dataset"]["y"]["values"]);
+    let y = y.iter().map(|&v| [v / 10., v]).collect::<Vec<_>>();
+    data["dataset"]["y"] = json!({"dtype":"float64","shape":[12,2],"values":y});
+    data["dataset"]["target_names"] = json!(["small", "large"]);
+    // The second step moves the intercept away from zero.
+    let unit = json!({"class":"n4m:preprocessing.scaling.normalize","params":{"feature_min":0.0}});
+    let model = run(json!([{"y_processing":[{"class":SCALE},unit]},pls]), &data).unwrap();
+    let options = json!({"method":"coefficients","output":"large"});
+    let answer = explain(&model, &data, options).unwrap();
+    assert_eq!(answer["attribution_space"], "raw_input");
+    assert!((answer["settings"]["intercept"].as_f64().unwrap() - 100.).abs() < 1e-9);
+    check_profile(&answer, [20., -20., -10., 10.]);
+}
+
+#[test]
+fn fitted_importance_keeps_the_scale_after_snv() {
+    let (data, pls) = paired_bands();
+    let scale = json!({"y_processing":{"class":SCALE}});
+    let snv = json!({"class":SNV});
+    for steps in [json!([snv, pls]), json!([snv, scale, pls])] {
+        let model = run(steps, &data).unwrap();
+        let profile = |method: &str| {
+            let answer = explain(&model, &data, json!({"method":method})).unwrap();
+            assert_eq!(answer["output"]["space"], "target");
+            answer
+        };
+        // The sample variance of each sign is 12/11.
+        let sd = (12.0_f64 / 11.).sqrt();
+        // VIP is twice the absolute unit weight (2,-2,-1,1)/sqrt(10).
+        // The score 2a - b explains 4/5 of a and 1/5 of b.
+        let low = 2.0 / 10f64.sqrt();
+        check_profile(&profile("vip"), [2. * low, 2. * low, low, low]);
+        check_profile(&profile("selectivity_ratio"), [4., 4., 0.25, 0.25]);
+        check_profile(
+            &profile("coefficients"),
+            [20., -20., -10., 10.].map(|v| v * sd),
+        );
+    }
+}
+
+#[test]
+fn fitted_importance_names_a_log_target() {
+    let (mut data, pls) = paired_bands();
+    let toy = toy("toy");
+    // log(y) = 2 + 2a - b.
+    let y = [3., 5., -1., 1.].map(f64::exp);
+    data["dataset"]["y"]["values"] = json!(y.repeat(3));
+    let answer = with_toys(&[&toy], || {
+        let model = run(json!([{"y_processing":"lib.Log"},pls]), &data).unwrap();
+        explain(&model, &data, json!({"method":"coefficients"})).unwrap()
+    });
+    assert_eq!(answer["output"]["space"], "transformed_target");
+    assert!((answer["settings"]["intercept"].as_f64().unwrap() - 2.).abs() < 1e-9);
+    assert!(answer["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|w| w.as_str().unwrap().contains("transformed target")));
+    check_profile(&answer, [1., -1., -0.5, 0.5]);
 }
