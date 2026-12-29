@@ -3,7 +3,7 @@
 #
 #   run_host.sh <host> <output-dir> <launcher command...>
 #
-# The launcher command receives <output-dir> as its last argument. It reads each
+# The launcher command receives <output-dir> followed by the selected ids. It reads each
 # <output-dir>/<id>/plan.json and writes <output-dir>/<id>/<host>.observation.json.
 # SCENARIOS selects scenarios by file name patterns separated by spaces (default: every scenario).
 # The files of earlier releases in archives/ run with them, as archive.<version>.<case>;
@@ -13,6 +13,7 @@ pack="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 host="$1"; mkdir -p "$2"; out="$(cd -- "$2" && pwd)"; shift 2
 
 ids=()
+skipped=0
 read -ra patterns <<< "${SCENARIOS:-*}"
 for pattern in "${patterns[@]}"; do
     for scenario in "$pack"/scenarios/$pattern.yaml; do
@@ -22,14 +23,18 @@ for pattern in "${patterns[@]}"; do
         for language in python r; do
             program="NIRS4ALL_HOST_${language^^}"
             if [ "$host" != "$language" ] && [ -z "${!program:-}" ] && grep -q "\"$language:" "$scenario"; then
-                echo "$host $id: SKIP, set $program"; continue 2
+                echo "$host $id: SKIP, set $program"; skipped=1; continue 2
             fi
         done
         ids+=("$id")
     done
 done
 saved="$("${PYTHON3:-python3}" "$pack/archives/check.py" plan "$out")"
-[ -n "${ids[*]}$saved" ] || { echo "no scenario matches ${SCENARIOS:-*}" >&2; exit 2; }
+if [ -z "${ids[*]}$saved" ]; then
+    [ "$skipped" = 0 ] || exit 0
+    echo "no scenario matches ${SCENARIOS:-*}" >&2
+    exit 2
+fi
 for id in "${ids[@]}" $saved; do
     mkdir -p "$out/$id"
     rm -rf "${out:?}/$id/$host".*
@@ -42,7 +47,8 @@ for id in "${ids[@]}"; do
     "$verify" plan "$pack/scenarios/$id.yaml" > "$out/$id/plan.json"
 done
 
-"$@" "$out"
+# Other hosts may already have written plans here, including ones we skipped.
+"$@" "$out" "${ids[@]}" $saved
 
 failed=0
 for id in "${ids[@]}"; do

@@ -63,8 +63,10 @@ conformance/run_all.sh <out>
 - `HOSTS="python r"` selects hosts in `run_all.sh`. With `HOSTS=""` it only
   compares the observations that are already in `<out>`.
 
-For each scenario, `<out>/<id>/` holds the plan, one observation and one verdict
-per host, and `compare.json`.
+For each scenario, `<out>/<id>/` holds the plan and one observation and verdict
+per host that ran it. With at least two observations, `run_all.sh` writes
+`compare.json` and fails if the hosts disagree. The comparison ignores a
+`skipped` status. An unexpected refusal fails the run.
 
 | Verdict | Meaning |
 | --- | --- |
@@ -179,7 +181,8 @@ does not compute, compare, sort or correct anything.
 
 `run_host.sh <host> <out> <command...>` does the rest: it builds the verifier,
 writes `<out>/<id>/plan.json` for each scenario, starts the command with `<out>`
-as its last argument, then judges the observations. The `run.sh` of an SDK only
+followed by the selected scenario IDs, then judges the observations. Read only
+those plans. The folder can also hold plans that another host ran. The `run.sh` of an SDK only
 finds this folder and calls it.
 
 For each `<out>/<id>/plan.json` the launcher writes `<out>/<id>/<host>.observation.json`:

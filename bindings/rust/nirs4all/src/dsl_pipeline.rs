@@ -1793,7 +1793,7 @@ fn fit_dsl_fields(
     metadata.extend(identity);
     metadata.extend(own_rows);
     metadata.insert(NUMBERED.into(), json!(unnamed));
-    if features.dataset["dataset"][UNNAMED_TARGETS] == true {
+    if unnamed_targets(&features.dataset["dataset"]) {
         metadata.insert(UNNAMED_TARGETS.into(), json!(true));
     }
     if undeclared {

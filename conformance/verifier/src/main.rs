@@ -1745,7 +1745,7 @@ fn short(value: &Value) -> String {
 fn compare(scenario_path: &Path, observations: &[PathBuf]) -> (Value, bool) {
     let scenario = read_scenario(scenario_path);
     let atol = scenario["expect"]["cross_host"]["numeric_atol"].as_f64().unwrap_or(0.0);
-    let all: Vec<Value> = observations.iter().map(|p| read_json(p)).collect();
+    let all: Vec<Value> = observations.iter().map(|p| read_json(p)).filter(|o| o["status"] != "skipped").collect();
     if scenario["expect"]["outcome"] != "run" {
         // Refusals carry no result to compare; every host must refuse.
         let refused = all.iter().filter(|o| o["status"] == "refused").count();
@@ -1753,14 +1753,13 @@ fn compare(scenario_path: &Path, observations: &[PathBuf]) -> (Value, bool) {
         return (json!({"scenario": scenario["id"], "hosts": all.len(), "equivalent": ok, "refused": refused, "pairs": []}), ok);
     }
     // A host with a declared gap or difference is judged by `check`, not compared. Every other host must have run.
-    let count = all.len();
     let compared = |o: &Value| {
         let host = &scenario["hosts"][o["host"].as_str().unwrap_or("")];
         host["pending"].is_null() && host["difference"].is_null()
     };
     let loaded: Vec<Value> = all.into_iter().filter(compared).collect();
     let mut rows = Vec::new();
-    let mut ok = count >= 2 && loaded.iter().all(|o| o["status"] == "ok");
+    let mut ok = observations.len() >= 2 && !loaded.is_empty() && loaded.iter().all(|o| o["status"] == "ok");
     if let Some(first) = loaded.first() {
         let reference = Value::Object(projection(&scenario, first));
         for other in &loaded[1..] {
