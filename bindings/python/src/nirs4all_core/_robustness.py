@@ -29,7 +29,7 @@ def _audit(calibration: Any, slice_by: Any, training_ids: Any) -> dict[str, Any]
 def pipeline_robustness(model: NativePipeline | RunResult | str | Path | Callable[[dict[str, Any]], dict[str, Any]], data: Any, scenarios: Any, *,
                         mode: str = "clean_frozen", selector: dict[str, Any] | None = None, slice_by: Any = (),
                         calibration: dict[str, Any] | None = None, training: Any = None, sources: Any = None,
-                        training_ids: Any = None, operands: dict[str, Any] | None = None, random_state: int = 0,
+                        training_ids: Any = None, operands: Mapping[str, Any] | None = None, random_state: int = 0,
                         host: Any = None, methods_library_path: str | Path | None = None,
                         cli: str | Path | None = None) -> dict[str, Any]:
     """Errors of the model of a recipe run on a labelled dataset, as it is and after each scenario.
