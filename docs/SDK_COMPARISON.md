@@ -15,16 +15,16 @@ lists the public functions.
 <tbody>
 <tr><td>Passes the shared scenario</td><td><strong>319</strong> of 319</td><td><strong>319</strong> of 319</td><td><strong>319</strong> of 319</td><td><strong>319</strong> of 319</td><td><strong>319</strong> of 319</td></tr>
 <tr><td>Pending scenario</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
-<tr><td>Method cases without a refusal or defect of the SDK</td><td><strong>360</strong> of 361</td><td><strong>360</strong> of 361</td><td><strong>361</strong> of 361</td><td><strong>349</strong> of 361</td><td><strong>361</strong> of 361</td></tr>
-<tr><td>Pipeline equals the direct call</td><td>354</td><td>354</td><td>355</td><td>355</td><td>355</td></tr>
-<tr><td>Archive equals the direct call</td><td>354</td><td>354</td><td>355</td><td>343</td><td>355</td></tr>
+<tr><td>Method cases without a refusal or defect of the SDK</td><td><strong>364</strong> of 365</td><td><strong>364</strong> of 365</td><td><strong>365</strong> of 365</td><td><strong>353</strong> of 365</td><td><strong>365</strong> of 365</td></tr>
+<tr><td>Pipeline equals the direct call</td><td>355</td><td>355</td><td>356</td><td>356</td><td>356</td></tr>
+<tr><td>Archive equals the direct call</td><td>355</td><td>355</td><td>356</td><td>344</td><td>356</td></tr>
 </tbody>
 </table>
 </div>
 
 - A **scenario** is one analysis with an expected result or an expected refusal. One program judges every host.
 - A **method case** runs one Methods node three times: called directly, in a pipeline, and from its
-  saved `.n4a` archive. The three results must be equal. Methods itself refuses 6 cases on every host.
+  saved `.n4a` archive. The three results must be equal. Methods itself refuses 9 cases on every host.
   They are not counted as equal, nor as a refusal of the SDK.
 - The method cases are the same for every host, but each SDK has its own test program. A note below says where a
   test program, and not the SDK, can explain a difference in these counts.
@@ -1179,7 +1179,7 @@ The number of scenarios that each host passes. A family is the first part of the
 
 ## Methods by family
 
-The number of cases without a refusal or defect of the SDK, for 226 methods. Select a family to open its list.
+The number of cases without a refusal or defect of the SDK, for 228 methods. Select a family to open its list.
 "Equal" means that the direct call, the pipeline and the archive agree in every bit. "Within tolerance" means
 that the host file declares a tolerance and its cause.
 
@@ -1190,7 +1190,7 @@ that the host file declares a tolerance and its cause.
 <tr><td><a href="#methods-aom-pop">aom_pop</a><br><small>21 methods</small></td><td><span class="sd-badge sd-outline-success sd-text-success">41/41</span></td><td><span class="sd-badge sd-outline-success sd-text-success">41/41</span></td><td><span class="sd-badge sd-outline-success sd-text-success">41/41</span></td><td><span class="sd-badge sd-outline-success sd-text-success">41/41</span></td><td><span class="sd-badge sd-outline-success sd-text-success">41/41</span></td></tr>
 <tr><td><a href="#methods-augmentation">augmentation</a><br><small>40 methods</small></td><td><span class="sd-badge sd-outline-success sd-text-success">52/52</span></td><td><span class="sd-badge sd-outline-success sd-text-success">52/52</span></td><td><span class="sd-badge sd-outline-success sd-text-success">52/52</span></td><td><span class="sd-badge sd-outline-success sd-text-success">52/52</span></td><td><span class="sd-badge sd-outline-success sd-text-success">52/52</span></td></tr>
 <tr><td><a href="#methods-filters">filters</a><br><small>7 methods</small></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td><td><span class="sd-badge sd-outline-success sd-text-success">9/9</span></td></tr>
-<tr><td><a href="#methods-models">models</a><br><small>47 methods</small></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">100/101</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">100/101</span></td><td><span class="sd-badge sd-outline-success sd-text-success">101/101</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">94/101</span></td><td><span class="sd-badge sd-outline-success sd-text-success">101/101</span></td></tr>
+<tr><td><a href="#methods-models">models</a><br><small>49 methods</small></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">104/105</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">104/105</span></td><td><span class="sd-badge sd-outline-success sd-text-success">105/105</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">98/105</span></td><td><span class="sd-badge sd-outline-success sd-text-success">105/105</span></td></tr>
 <tr><td><a href="#methods-preprocessing">preprocessing</a><br><small>73 methods</small></td><td><span class="sd-badge sd-outline-success sd-text-success">84/84</span></td><td><span class="sd-badge sd-outline-success sd-text-success">84/84</span></td><td><span class="sd-badge sd-outline-success sd-text-success">84/84</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">79/84</span></td><td><span class="sd-badge sd-outline-success sd-text-success">84/84</span></td></tr>
 <tr><td><a href="#methods-selection">selection</a><br><small>29 methods</small></td><td><span class="sd-badge sd-outline-success sd-text-success">55/55</span></td><td><span class="sd-badge sd-outline-success sd-text-success">55/55</span></td><td><span class="sd-badge sd-outline-success sd-text-success">55/55</span></td><td><span class="sd-badge sd-outline-success sd-text-success">55/55</span></td><td><span class="sd-badge sd-outline-success sd-text-success">55/55</span></td></tr>
 <tr><td><a href="#methods-splitters">splitters</a><br><small>9 methods</small></td><td><span class="sd-badge sd-outline-success sd-text-success">19/19</span></td><td><span class="sd-badge sd-outline-success sd-text-success">19/19</span></td><td><span class="sd-badge sd-outline-success sd-text-success">19/19</span></td><td><span class="sd-badge sd-outline-success sd-text-success">19/19</span></td><td><span class="sd-badge sd-outline-success sd-text-success">19/19</span></td></tr>
@@ -1309,7 +1309,7 @@ that the host file declares a tolerance and its cause.
 </details>
 
 <details>
-<summary>models: 47 methods</summary>
+<summary>models: 49 methods</summary>
 <div id="methods-models">
 <div class="table-wrapper docutils container">
 <table class="docutils align-default">
@@ -1342,8 +1342,12 @@ that the host file declares a tolerance and its cause.
 <tr><td><code>pls.kopls</code><br><small>2 cases</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
 <tr><td><code>pls.opls</code><br><small>3 cases</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
 <tr><td><code>pls.pcr</code><br><small>3 cases</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
+<tr><td><code>pls.pls_canonical</code><br><small>regressor</small></td><td>refused by Methods</td><td>refused by Methods</td><td>refused by Methods</td><td>refused by Methods</td><td>refused by Methods</td></tr>
+<tr><td><code>pls.pls_canonical</code><br><small>regressor.multitarget</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
+<tr><td><code>pls.pls_canonical</code><br><small>transform</small></td><td>refused by Methods</td><td>refused by Methods</td><td>refused by Methods</td><td>refused by Methods</td><td>refused by Methods</td></tr>
 <tr><td><code>pls.pls_fit_simple</code><br><small>3 cases</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
 <tr><td><code>pls.pls_regression</code><br><small>3 cases</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
+<tr><td><code>pls.pls_svd</code><br><small>1 case</small></td><td>refused by Methods</td><td>refused by Methods</td><td>refused by Methods</td><td>refused by Methods</td><td>refused by Methods</td></tr>
 <tr><td><code>regularized.continuum_regression</code><br><small>2 cases</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
 <tr><td><code>regularized.ridge</code><br><small>3 cases</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
 <tr><td><code>regularized.ridge_pls</code><br><small>2 cases</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
