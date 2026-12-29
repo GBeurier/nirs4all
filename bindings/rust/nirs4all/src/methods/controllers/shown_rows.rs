@@ -3,6 +3,7 @@
 //! only notes them. Nothing reads them before the run is complete. The steps of a stored model
 //! note the new rows of a prediction in the same way, and a model the rows that it reads.
 use super::*;
+use serde_json::{json, Value};
 
 type OfVariant<T> = BTreeMap<(Option<VariantId>, dag_ml_core::NodeId), T>;
 
@@ -31,6 +32,7 @@ pub(super) struct Notes {
     /// The first target of the rows of the dataset after each step on the target.
     targets: BTreeMap<Option<VariantId>, Vec<Vec<f64>>>,
     pub(super) widths: Vec<ModelWidth>,
+    choices: OfVariant<Value>,
 }
 
 /// The columns of the matrix that a model read in one fit.
@@ -212,6 +214,31 @@ impl ShownSteps {
         self.notes().widths.clone()
     }
 
+    /// Associate a step with the refit that actually kept it.
+    pub(crate) fn choices(&self, outcome: &dag_ml_core::TrainingOutcome) -> Vec<Value> {
+        let notes = self.notes();
+        if notes.choices.is_empty() {
+            return Vec::new();
+        }
+        let variant = &outcome.selected_variant_id;
+        let states = outcome.execution_bundle.refit_artifacts.iter();
+        let steps = states.filter(|state| {
+            state.fold_id.is_none() && target_state_index(&state.artifact).is_none()
+        });
+        let rows = steps.filter_map(|state| {
+            let node = &state.node_id;
+            let entries = [Some(variant.clone()), None]
+                .into_iter()
+                .find_map(|id| notes.choices.get(&(id, node.clone())))?;
+            let method = fitted_method_id(&state.artifact);
+            Some(json!({
+                "run_id": outcome.run_id, "variant_id": variant, "node_id": node,
+                "method_id": method, "entries": entries
+            }))
+        });
+        rows.collect()
+    }
+
     /// The training rows and the columns that each node gave.
     pub(crate) fn shapes(
         &self,
@@ -234,6 +261,36 @@ impl SharedState {
             None => task.phase == Phase::Refit,
         });
         shown.map(Arc::as_ref)
+    }
+
+    pub(super) fn note_choices(
+        &self,
+        task: &NodeTask,
+        method: &NativeMethod,
+        fitted: &Fitted,
+    ) -> Result<()> {
+        let (Some(shown), Fitted::Native(estimator)) = (self.shown.get(), fitted) else {
+            return Ok(());
+        };
+        let selector = method.roles.contains(&N4mRole::Selector);
+        // In the 2.32 manifest a fit can choose bands, blocks, an operator
+        // or a parameter by cross-validation. Leave other fit results untouched.
+        if !selector
+            && !method.uses("blocks")
+            && !method
+                .params
+                .iter()
+                .any(|p| matches!(p.name.as_str(), "cv" | "op_kinds"))
+        {
+            return Ok(());
+        }
+        if let Some(entries) =
+            choices(estimator, selector).map_err(|e| native_error("fit_result", e))?
+        {
+            let key = (task.variant_id.clone(), task.node_plan.node_id.clone());
+            shown.notes().choices.insert(key, entries);
+        }
+        Ok(())
     }
 
     /// Note the rows that a model reads in a prediction.
@@ -332,4 +389,114 @@ impl SharedState {
             shown.notes().copies.extend(copies);
         }
     }
+}
+
+/// ABI 2.32 has no output tags. For methods that select, keep the decision,
+/// descriptions of the candidates and their criteria. A bare "scores" is a
+/// band ranking only on a selector. A chromosome is a mask per run and band.
+fn choice_entry(name: &str, selector: bool) -> bool {
+    if selector {
+        let rank = name.ends_with("_rank") || name.ends_with("_frequencies");
+        let criterion = name.ends_with("threshold")
+            || name.contains("rmse")
+            || name.starts_with("press")
+            || name.starts_with("components_by_");
+        if rank
+            || criterion
+            || matches!(
+                name,
+                "scores"
+                    | "method"
+                    | "intervals"
+                    | "candidate_interval_indices"
+                    | "components_path"
+                    | "metrics_matrix"
+                    | "cv_press"
+                    | "variable_importance"
+                    | "variable_order"
+                    | "probability"
+                    | "importance"
+                    | "p_values"
+                    | "selection_frequency"
+                    | "mean_error_increase"
+                    | "test_error_by_iteration"
+                    | "n_components_selected"
+                    | "relevance"
+                    | "threshold_mode"
+                    | "frequency_cut"
+                    | "reliability_index"
+            )
+        {
+            return true;
+        }
+    }
+    name.starts_with("selected_")
+        || (name.starts_with("best_") && name != "best_chromosome_by_run")
+        || name.ends_with("_scores")
+        || name.ends_with("_names")
+        || matches!(
+            name,
+            "operator_kinds"
+                | "operator_param_offsets"
+                | "operator_params"
+                | "chain_offsets"
+                | "chain_params"
+                | "op_kinds"
+                | "param_offsets"
+                | "branches"
+                | "candidate_routes"
+                | "screened_chain_ids"
+                | "rmse_curves"
+                | "mean_fold_rmse"
+                | "blend_oof_rmse"
+                | "candidate_rmse"
+                | "fold_standard_error"
+                | "aom_pls_score_mode"
+                | "criterion"
+                | "gap_penalty"
+                | "std_penalty"
+        )
+}
+
+fn choices(
+    estimator: &Estimator,
+    selector: bool,
+) -> std::result::Result<Option<Value>, n4m::Error> {
+    let Some(result) = estimator.fit_result()? else {
+        return Ok(None);
+    };
+    #[cfg(target_arch = "wasm32")]
+    let entries = result.fit_entries(|name| choice_entry(name, selector))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let entries = {
+        use dag_ml_core::ProcedureF64;
+        use roles::ResultEntryKind::*;
+        let mut entries = serde_json::Map::new();
+        for entry in result.entries()? {
+            let name = entry.name.as_str();
+            if !choice_entry(name, selector) {
+                continue;
+            }
+            let value = match entry.kind {
+                Scalar => json!(ProcedureF64(result.scalar(name)?)),
+                StringVector => json!(result.string_vector(name)?),
+                IntVector => json!(result.int_vector(name)?),
+                Int64Vector => json!(result.int64_vector(name)?),
+                DoubleMatrix => {
+                    let m = result.double_matrix(name)?;
+                    (0..m.rows)
+                        .map(|i| {
+                            let row = &m.data[i * m.cols..(i + 1) * m.cols];
+                            row.iter()
+                                .map(|&x| json!(ProcedureF64(x)))
+                                .collect::<Value>()
+                        })
+                        .collect()
+                }
+            };
+            entries.insert(entry.name, value);
+        }
+        entries
+    };
+    Ok((!entries.is_empty()).then_some(Value::Object(entries)))
 }

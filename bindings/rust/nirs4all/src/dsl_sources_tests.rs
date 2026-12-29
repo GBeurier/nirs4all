@@ -1075,3 +1075,27 @@ fn each_preprocessing_branch_of_several_sources_has_its_own_name_and_scores() {
         }
     }
 }
+
+#[test]
+fn final_choices_of_blocks_per_component() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let ask = |class: &str| {
+        let model = json!({"class":class,"params":{"n_components":2}});
+        let run = fit(json!([{"model":model}]), &two()).unwrap();
+        crate::results(&run["results"], &json!({"name":"choices"})).unwrap()
+    };
+    assert!(ask("n4m:models.multiblock.mb_pls").is_empty());
+    let rows = ask("n4m:models.multiblock.rosa");
+    assert_eq!(rows.len(), 1);
+    let entries = rows[0]["entries"].as_object().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        entries["selected_block_per_component"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}

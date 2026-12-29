@@ -164,6 +164,7 @@ enum Request {
         field: String,
     },
     ByDataset,
+    Choices,
     Searches {
         final_of: Option<String>,
     },
@@ -359,7 +360,7 @@ pub(crate) fn results_view(results: &Value) -> Result<NativeResultsView, String>
 }
 
 /// Answer one request on a result, or on a list of results: `query`, `top`, `best`,
-/// `report`, `models`, `compare`, `summary`, `notes` or `validate`.
+/// `report`, `models`, `choices`, `compare`, `summary`, `notes` or `validate`.
 pub fn read_results(results: &Value, request: &Value) -> Result<Vec<Value>, String> {
     ResultsReader::new(results)?.read(request)
 }
@@ -483,6 +484,12 @@ impl ResultsReader {
                 }
                 Ok(vec![Value::Object(groups)])
             }
+            Request::Choices => Ok(views
+                .iter()
+                .filter_map(|view| view.manifest["run"]["choices"].as_array())
+                .flatten()
+                .cloned()
+                .collect()),
             Request::Searches { final_of } => {
                 let mut found = Vec::new();
                 for view in views {

@@ -8,6 +8,7 @@ function rows = results(object, what, varargin)
 %     'query'     the rows that have each value of filters, as struct('partition', 'test')
 %     'report'    one row for each model. With the option naming, 'ml', the scores have the names of machine learning
 %     'models'    for each model name in a run, its row in cross-validation and the one of its final model
+%     'choices'   the named selections and scores of each native step in a final fit
 %     'classes'   the classes of the final model, in the order of its probabilities
 %     'notes'     the warnings, and in notices what Core set for you
 %     'validate'  the scores that are no numbers

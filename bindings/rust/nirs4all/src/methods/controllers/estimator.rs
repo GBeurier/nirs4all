@@ -1905,6 +1905,9 @@ impl MethodsEstimatorController {
         method: &NodeMethod,
         part: &str,
     ) -> Result<(ArtifactRef, HandleRef)> {
+        if task.phase == Phase::Refit && part.is_empty() {
+            self.shared.note_choices(task, &method.info, estimator)?;
+        }
         // One REFIT state per node and variant: a multi-variant REFIT (top-k)
         // must never overwrite another variant's exported payload.
         let scope = format!(
@@ -2710,6 +2713,8 @@ impl MethodsEstimatorController {
                     self.shared.starts()?.insert(start_of(task), weights);
                 }
                 self.shared.keep_fold_model(task, method, fit, || {
+                    // A reused holdout model loses its fit result on export to N4ME.
+                    self.shared.note_choices(task, &method.info, &estimator)?;
                     Ok(estimator
                         .export(&context, method, &self.shared.catalog, &self.id, "", None)?
                         .1)
