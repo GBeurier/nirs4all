@@ -183,6 +183,11 @@ test('SHAP values add up to the predictions of a linear model and of a fitted pi
   const { attributions: a, expected, predictions } = (await explain({ kind: 'pipeline', fitted, background })).outputs;
   near([a[0] + a[1] + expected.data[0], a[2] + a[3] + expected.data[1]], predictions.data);
   near(model.predict({ data: Float64Array.of(0, 4, 3, -1), rows: 2, cols: 2 }).data, predictions.data);
+  // On an additive model, permutations with the same background give the exact values.
+  const { outputs: sampled } = await n4a.command('numerical-procedure-run', {}, { source, sample_ids: ['a', 'c'], operation: {
+    method_id: 'diagnostics.explain.model_agnostic', fitted, background, groups: null, method: 'permutation', baseline: 'background',
+    n_permutations: 5, n_coalitions: 0, max_batch_rows: 7, seed: 93 } });
+  near(sampled.attributions, a);
   fitted.states[0].sha256 = '0'.repeat(64);
   await assert.rejects(explain({ kind: 'pipeline', fitted, background }), /checksum/);
   model.dispose();
