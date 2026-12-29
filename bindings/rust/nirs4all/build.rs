@@ -3,6 +3,12 @@ fn main() {
     println!("cargo:rerun-if-env-changed=DEP_N4M_LINKAGE");
     println!("cargo:rerun-if-env-changed=DEP_N4M_RUNTIME_RPATH");
 
+    // The dataset dispatcher can exhaust the default 1 MiB MSVC main stack
+    // even in release mode. Reserve 8 MiB for the standalone CLI and its worker.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bin=nirs4all-core-archive=/STACK:8388608");
+    }
+
     // n4m (`links = "n4m"`) publishes its linkage and, when N4M_RUNTIME_RPATH is
     // set for the build, the directory the executables must search for libn4m.
     // Its own link argument reaches only n4m's targets, so this package repeats
