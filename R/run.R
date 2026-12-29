@@ -184,6 +184,7 @@ print.nirs4all_session <- function(x, ...) {
 #'     `"refit"`), `ascending`, `group_by`, `aggregated`, `filters` and `arrays`.
 #'   * `"query"`: the rows that have each value of `filters`, as `list(partition = "test")`.
 #'   * `"report"`: one row for each model. With `naming = "ml"`, the scores have the names of machine learning.
+#'   * `"choices"` gives the named selections and scores of each native step in a final fit.
 #'   * `"models"`: for each model name in a run, its row in cross-validation and the one of its final model.
 #'   * `"compare"`: for each pair of `rows`, their scores on the samples that both predict, their `difference` and which one is `better`.
 #'     `rows` is a list of filters that each name one row, as `list(list(branch_name = "snv"), list(branch_name = "msc"))`. The other
