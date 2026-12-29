@@ -8,6 +8,8 @@ nirs4all_chart(
   name,
   result = NULL,
   dataset = NULL,
+  pipeline = NULL,
+  random_state = NULL,
   file = NULL,
   ...,
   renderer = NULL
@@ -20,6 +22,10 @@ nirs4all_chart(
 \item{result}{The result of \code{\link[=nirs4all_run]{nirs4all_run()}}, an experiment or \code{\link[=nirs4all_compare_preprocessings]{nirs4all_compare_preprocessings()}}.}
 
 \item{dataset}{A dataset, for a chart of the data; or the name of the one to show.}
+
+\item{pipeline}{For \code{folds}: the recipe, to see the folds of its run on \code{dataset} before training.}
+
+\item{random_state}{The random state of that run.}
 
 \item{file}{The picture to write: \code{.png}, \code{.svg} or another format of Core.}
 

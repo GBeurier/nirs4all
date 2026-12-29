@@ -203,11 +203,12 @@ nirs4all_compare_preprocessings <- function(raw, preprocessed, components = 10L,
 #'   `branch_summary`, `pipeline_diagram`, `spectra`, `spectral_distribution`, `folds`, `targets` or `exclusion_chart`; or the description of a chart.
 #' @param result The result of [nirs4all_run()], an experiment or [nirs4all_compare_preprocessings()].
 #' @param dataset A dataset, for a chart of the data; or the name of the one to show.
+#' @param pipeline For `folds`: the recipe, to see the folds of its run on `dataset` before training.
+#' @param random_state The random state of that run.
 #' @param file The picture to write: `.png`, `.svg` or another format of Core.
 #' @param renderer A host operator name or a function of one description returning a ggplot or a list with `format` and `content`.
 #' @param ... Join scans with `by_repetition`, `repetition_method` and `repetition_exclude_outliers` as in
 #'   [nirs4all_results()]. In a heatmap, `aggregate` combines scores in each cell.
-#'   For `folds`, give a `dataset`, `pipeline` and optional `random_state` to see the fold assignments before training.
 #' @return The path of the picture, or without `file` the description of the chart: its numbers, for your own drawing.
 #' @examples
 #' \dontrun{
@@ -217,7 +218,7 @@ nirs4all_compare_preprocessings <- function(raw, preprocessed, components = 10L,
 #' nirs4all_chart("observed_predicted", result, file = tempfile(fileext = ".png"))
 #' }
 #' @export
-nirs4all_chart <- function(name, result = NULL, dataset = NULL, file = NULL, ..., renderer = NULL) {
+nirs4all_chart <- function(name, result = NULL, dataset = NULL, pipeline = NULL, random_state = NULL, file = NULL, ..., renderer = NULL) {
   renderer <- .nirs4all_write(renderer, "renderer")
   if (is.list(name)) {
     if (!is.null(renderer)) name$renderer <- renderer
@@ -225,7 +226,8 @@ nirs4all_chart <- function(name, result = NULL, dataset = NULL, file = NULL, ...
   } else {
     options <- list(...)
     options$renderer <- renderer
-    if (!is.null(options[["pipeline"]])) options$pipeline <- .nirs4all_recipe(options$pipeline)
+    if (!is.null(pipeline)) options$pipeline <- .nirs4all_recipe(pipeline)
+    options$random_state <- random_state
     data <- if (.nirs4all_is_path(dataset) && !startsWith(trimws(dataset), "{")) .nirs4all_quote(dataset) else
       .nirs4all_maybe(dataset, function(data) do.call(.nirs4all_object, .nirs4all_dataset_members(data)))
     if (!is.null(result) && is.null(attr(result, "native_json"))) result <- .nirs4all_as_model(result)
