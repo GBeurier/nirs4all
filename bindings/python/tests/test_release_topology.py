@@ -308,6 +308,9 @@ class ReleaseMetadataTests(unittest.TestCase):
             "dag-ml-wasm",
         }
         classic_ml_peers = {
+            "ml-cart": "^2.1.1",
+            "ml-knn": "^3.0.0",
+            "ml-pca": "^4.1.1",
             "ml-random-forest": "^2.1.0",
             "ml": "^8.0.0",
             "scikitjs": "^1.24.0",
