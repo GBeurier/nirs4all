@@ -171,18 +171,25 @@ if SHAP_AVAILABLE:
         background_summary
     )
 
-    # Compute SHAP values
+    # With only 100 masks, some of the 2,151 bands have identical mask columns.
+    # Use a larger, reproducible sample and check additivity before ranking bands.
     print("Computing SHAP values...")
-    shap_values = explainer.shap_values(
-        test_samples,
-        nsamples=100  # Number of samples for estimation
+    np.random.seed(0)
+    shap_values = explainer.shap_values(test_samples, nsamples=512)
+    np.testing.assert_allclose(
+        explainer.expected_value + shap_values.sum(axis=1),
+        pipe.predict(test_samples).reshape(-1),
+        rtol=1e-8,
+        atol=1e-8,
+        equal_nan=False,
+        err_msg="Kernel SHAP values do not reconstruct the predictions. Increase nsamples or group the bands.",
     )
 
     print(f"SHAP values shape: {shap_values.shape}")
 
     # Feature importance
     feature_importance = np.mean(np.abs(shap_values), axis=0)
-    print("\nTop 10 most important features:")
+    print("\nTop 10 features by estimated mean absolute SHAP value:")
     top_indices = np.argsort(feature_importance)[-10:][::-1]
     for i, idx in enumerate(top_indices, 1):
         print(f"  {i}. Feature {idx}: {feature_importance[idx]:.4f}")
@@ -201,30 +208,20 @@ if SHAP_AVAILABLE:
     Extract overall feature importance from SHAP values.
     """)
 
-    # Calculate global importance
-    global_importance = np.mean(np.abs(shap_values), axis=0)
-
-    # Group into spectral regions (bins)
-    n_features = len(global_importance)
+    # Average the band importances in each region, including the last partial bin.
+    n_features = len(feature_importance)
     bin_size = 20
-    n_bins = n_features // bin_size
+    region_importances = []
+    for start in range(0, n_features, bin_size):
+        end = min(start + bin_size, n_features)
+        region_importances.append((start, end, np.mean(feature_importance[start:end])))
 
-    print(f"\nSpectral region importance (bin_size={bin_size}):")
-    for i in range(min(5, n_bins)):  # Show first 5 bins
-        start = i * bin_size
-        end = start + bin_size
-        region_importance = np.mean(global_importance[start:end])
+    print(f"\nSpectral region importance (bin_size={bin_size}, end excluded):")
+    for start, end, region_importance in region_importances[:5]:
         print(f"  Region {start}-{end}: {region_importance:.4f}")
 
-    # Find most important region
-    region_importances = []
-    for i in range(n_bins):
-        start = i * bin_size
-        end = start + bin_size
-        region_importances.append((start, end, np.mean(global_importance[start:end])))
-
     best_region = max(region_importances, key=lambda x: x[2])
-    print(f"\nMost important region: {best_region[0]}-{best_region[1]}")
+    print(f"\nHighest estimated importance by region: {best_region[0]}-{best_region[1]}")
 else:
     print("SHAP not available - skipping example")
 
@@ -244,7 +241,8 @@ SHAP with sklearn Wrapper:
   2. KERNEL EXPLAINER (any model):
      background = shap.kmeans(X, 10)
      explainer = shap.KernelExplainer(pipe.predict, background)
-     shap_values = explainer.shap_values(X_test)
+     np.random.seed(0)
+     shap_values = explainer.shap_values(X_test, nsamples=512)
 
   3. FEATURE IMPORTANCE:
      importance = np.mean(np.abs(shap_values), axis=0)
@@ -252,6 +250,7 @@ SHAP with sklearn Wrapper:
 
 Tips:
   - Use shap.kmeans() for efficient background
+  - Rankings depend on the sampled masks. Check several seeds and larger budgets before interpreting individual bands.
   - nirs4all.explain(result, X) is faster and needs no wrapper, see U01_shap_basics.py
 
 Next: U03_feature_selection.py - Wavelength selection methods
