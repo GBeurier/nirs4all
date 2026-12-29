@@ -314,11 +314,11 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
             explanation::chart(name, run, options)
         }
         "spectra" => {
-            let table = data::read(record, None)?;
+            let table = data::read(record, None, &request.chart)?;
             data::spectra(&[table], options.partition.as_deref(), false)
         }
         "spectral_distribution" => {
-            let mut table = data::read(record, None)?;
+            let mut table = data::read(record, None, &request.chart)?;
             table.samples.place_validation(folds);
             data::spectral_distribution(&[table], folds)
         }
@@ -338,7 +338,7 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
                     &library,
                 )
             } else {
-                let mut samples = data::read(record, None)?.samples;
+                let mut samples = data::read(record, None, &request.chart)?.samples;
                 samples.place_validation(folds);
                 match name {
                     "folds" => data::folds(samples, folds),
@@ -381,7 +381,7 @@ pub(crate) fn preview(
     folds: dag_ml_core::FoldSet,
     unused: &BTreeMap<String, String>,
 ) -> Result<Chart> {
-    let mut samples = data::samples(dataset, None)?;
+    let mut samples = data::samples(dataset, None, "folds")?;
     for (id, part) in samples.ids.iter().zip(&mut samples.partitions) {
         if unused.contains_key(id) {
             part.clear();
