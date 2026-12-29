@@ -46,14 +46,15 @@ impl FacetMemberSource for Source {
 }
 
 #[test]
-fn genuine_role_predictor_and_standalone_child_preserve_exact_roots_and_requirements() {
+fn genuine_role_predictor_and_standalone_child_restore_exact_packages_and_requirements() {
     let predictor = build_native_predictor_facets(OUTCOME, PACKAGE).unwrap();
     let closure =
         validate_selected_native_closure(&predictor.graph, "model", &Source::new(&predictor))
             .unwrap();
-    assert_eq!(closure.root().original_bytes(), PACKAGE);
-    assert_eq!(closure.evidence().unwrap().original_bytes(), OUTCOME);
+    let evidence = closure.evidence().unwrap().training_outcome().unwrap();
+    assert_eq!(stable_json_bytes(evidence).unwrap(), OUTCOME);
     let package = closure.root().predictor_package().unwrap();
+    assert_eq!(stable_json_bytes(package).unwrap(), PACKAGE);
     assert_eq!(
         closure.state_members().len(),
         package.execution_bundle.refit_artifacts.len()
@@ -92,10 +93,10 @@ fn genuine_role_predictor_and_standalone_child_preserve_exact_roots_and_requirem
     )));
     let closure =
         validate_selected_native_closure(&child.graph, "full_refit", &Source::new(&child)).unwrap();
-    assert_eq!(closure.root().original_bytes(), CHILD);
     assert!(closure.evidence().is_none());
     assert!(!closure.state_members().is_empty());
     let package = closure.root().refit_package().unwrap();
+    assert_eq!(stable_json_bytes(package).unwrap(), CHILD);
     for state in closure.state_members() {
         let record = package
             .outcome
@@ -169,19 +170,23 @@ fn resigned_stale_bundle_and_plan_companions_refuse() {
         let ArtifactFacetStorage::Embedded { root_member, .. } = &artifact.storage else {
             panic!("embedded companion")
         };
+        let package = export.context.owner_proofs["model"]
+            .predictor_package()
+            .unwrap();
+        let states = package.execution_bundle.states();
         let bytes = if id == "bundle" {
-            let mut bundle = closure_package().execution_bundle;
+            let mut bundle = package.execution_bundle.clone();
             bundle.bundle_id = BundleId::new("bundle:stale-but-valid").unwrap();
             bundle.validate().unwrap();
-            serde_json::to_vec(&bundle).unwrap()
+            without_states(|| serde_json::to_vec(&bundle)).unwrap()
         } else {
-            let mut plan = closure_package().effective_plan;
+            let mut plan = package.effective_plan.clone();
             plan.id = "plan:stale-but-valid".into();
             plan.validate().unwrap();
             serde_json::to_vec(&plan).unwrap()
         };
         // Re-sign the descriptor as well: raw inventory/hash checks alone pass.
-        let stale = validate_owner_facet_bytes(&artifact.content_type, &bytes)
+        let stale = validate_owner_facet_beside(&artifact.content_type, &bytes, &states)
             .unwrap()
             .unwrap();
         artifact.identity = stale.identity().clone();
@@ -191,10 +196,6 @@ fn resigned_stale_bundle_and_plan_companions_refuse() {
             Err(FacetRefusal::Mismatch { .. })
         ));
     }
-}
-
-fn closure_package() -> PortablePredictorPackage {
-    PortablePredictorPackage::from_json(std::str::from_utf8(PACKAGE).unwrap()).unwrap()
 }
 
 #[test]
@@ -237,7 +238,7 @@ fn injected_scientific_link_and_raw_state_tamper_refuse() {
     *member = bytes.into();
     assert!(matches!(
         validate_selected_native_closure(&export.graph, "model", &source),
-        Err(FacetRefusal::Mismatch { .. })
+        Err(FacetRefusal::OwnerValidation { source, .. }) if source.to_string().contains("raw artifact payload keys")
     ));
 }
 
