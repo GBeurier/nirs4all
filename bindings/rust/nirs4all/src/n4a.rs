@@ -1185,9 +1185,15 @@ impl AdmittedOperation {
 
 #[test]
 fn refuses_earlier_native_models() {
-    // A standalone DAG package can still carry the same bundle as the old SDK.
     let bytes = include_bytes!("../tests/parity/fixtures/n4a_v1/combined/manifest.json");
     let mut manifest = decode_manifest(bytes).unwrap();
+    let bundle = manifest
+        .artifacts
+        .iter_mut()
+        .find(|a| a.id == "bundle")
+        .unwrap();
+    bundle.content_type.version = 2;
+    bundle.identity.schema_version = 2;
     let run = manifest
         .artifacts
         .iter()

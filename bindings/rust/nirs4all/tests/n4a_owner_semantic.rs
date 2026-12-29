@@ -1,4 +1,4 @@
-//! Semantic boundary regressions over the unchanged genuine canonical corpus.
+//! Semantic checks on the canonical owner fixtures.
 //! Rewrites below are synthetic negative/lexical controls, never new fixtures.
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -188,9 +188,30 @@ fn genuine_six_shapes_use_exact_bytes_for_owned_and_borrowed_inspection() {
             open_owned_n4a_bytes(bytes.clone().into_boxed_slice(), N4aMemoryBudget::default())
                 .unwrap();
         let index = owned.index() as *const ValidatedIndex;
-        let report = inspect_n4a_semantics(&borrowed).unwrap();
-        let owned_report = inspect_n4a_semantics(&owned).unwrap();
+        let report = inspect_n4a_semantics(&borrowed);
+        let owned_report = inspect_n4a_semantics(&owned);
         assert_eq!(format!("{report:?}"), format!("{owned_report:?}"));
+        for (path, original) in &fixture.members {
+            let view = borrowed.member(path).unwrap();
+            assert_eq!(view.bytes, original);
+            assert_eq!(view.bytes.as_ptr(), bytes[view.range.clone()].as_ptr());
+            assert_eq!(owned.member(path).unwrap().bytes, original);
+        }
+        assert_eq!(owned.index() as *const ValidatedIndex, index);
+        assert_eq!(copy_n4a_bytes(&owned), bytes);
+        assert_eq!(owned.inspect().semantics, SemanticStatus::Unverified);
+        for entry in &fixture.manifest.entrypoints {
+            assert_eq!(
+                owned.require_operation(&entry.id, None).unwrap_err(),
+                OperationRefusal::AbsentAdmission
+            );
+        }
+        // A result alone has the signed state reference but no model to supply its bytes.
+        if shape == "result" {
+            assert_missing_state(report.unwrap_err());
+            continue;
+        }
+        let report = report.unwrap();
         assert_eq!(report.artifacts.len(), fixture.manifest.artifacts.len());
         assert_eq!(report.links.len(), fixture.manifest.links.len());
         assert!(report.opaque_link_ids.is_empty());
@@ -209,21 +230,6 @@ fn genuine_six_shapes_use_exact_bytes_for_owned_and_borrowed_inspection() {
                     OwnerContentInspection::Opaque
                 )),
             }
-        }
-        for (path, original) in &fixture.members {
-            let view = borrowed.member(path).unwrap();
-            assert_eq!(view.bytes, original);
-            assert_eq!(view.bytes.as_ptr(), bytes[view.range.clone()].as_ptr());
-            assert_eq!(owned.member(path).unwrap().bytes, original);
-        }
-        assert_eq!(owned.index() as *const ValidatedIndex, index);
-        assert_eq!(copy_n4a_bytes(&owned), bytes);
-        assert_eq!(owned.inspect().semantics, SemanticStatus::Unverified);
-        for entry in &fixture.manifest.entrypoints {
-            assert_eq!(
-                owned.require_operation(&entry.id, None).unwrap_err(),
-                OperationRefusal::AbsentAdmission
-            );
         }
         if shape == "combined" || shape == "model" {
             let OwnerContentInspection::Validated {
@@ -387,6 +393,11 @@ fn individually_valid_owner_content_with_incompatible_scientific_link_refuses() 
     ));
 }
 
+fn assert_missing_state(error: FacetRefusal) {
+    assert!(matches!(error, FacetRefusal::OwnerValidation { source, .. }
+        if source.to_string().contains("raw artifact payload keys")));
+}
+
 #[test]
 fn physically_valid_state_rewrites_and_missing_closure_refuse() {
     for mutation in 0..3 {
@@ -420,10 +431,12 @@ fn physically_valid_state_rewrites_and_missing_closure_refuse() {
                 member_paths.push("dagml/extra.bin".into());
             }
         }
-        assert!(
-            matches!(fixture.inspect(), Err(FacetRefusal::Mismatch { .. })),
-            "mutation {mutation}"
-        );
+        let error = fixture.inspect().unwrap_err();
+        if mutation == 2 {
+            assert!(matches!(error, FacetRefusal::Mismatch { .. }));
+        } else {
+            assert_missing_state(error);
+        }
     }
 }
 
@@ -614,7 +627,12 @@ fn semantic_only_child() {
     };
     assert_no_native();
     for shape in SHAPES {
-        Fixture::load(shape).inspect().unwrap();
+        let result = Fixture::load(shape).inspect();
+        if shape == "result" {
+            assert_missing_state(result.unwrap_err());
+        } else {
+            result.unwrap();
+        }
     }
     assert_no_native();
     println!("semantic process: no libn4m mapping before or after");

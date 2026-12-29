@@ -1,6 +1,6 @@
 {
   "schema": "nirs4all.n4a.owner-fixture-provenance.v1",
-  "description": "Actual IO-normalized float32 toy data, current direct DAG native training/facet export and canonical storage with separate-process state replay",
+  "description": "Original IO-normalized float32 training and state replay. Files and containers re-exported by DAG-ML 0.13 and Core 0.11 with the original fitted state, predictions and scores.",
   "source_heads": {
     "nirs4all-core": "1dffd9f4472551cc09ad9d99ed9d40814bd003cc",
     "dag-ml": "963abc4531789d6483e9d60d8d2e30549fc5ca9e",
@@ -181,7 +181,7 @@
   "files": {
     "recipe/manifest.json": {
       "bytes": 6247,
-      "sha256": "9ffddaf02571d391f4a77dace56b7c7fa9005d323607db59497413228f080bb3"
+      "sha256": "74d05b01b3faa62a0f3a83da02dbff6407443cc2a3f7b6576d8ea1e4a9b32c58"
     },
     "recipe/dagml/recipe.json": {
       "bytes": 712,
@@ -189,7 +189,7 @@
     },
     "dataset/manifest.json": {
       "bytes": 6243,
-      "sha256": "2918a1cfd855c7891efd2c748255fc06ee36ba4d39a5965b6a1d9358de2cb2f4"
+      "sha256": "10fcab3bd2d17cdb1b2f10b2c71057b6951df32b7dc0fb3d5a59a5497cbca95b"
     },
     "dataset/io/dataset.json": {
       "bytes": 1345,
@@ -197,27 +197,27 @@
     },
     "model/manifest.json": {
       "bytes": 6660,
-      "sha256": "6b20fceef6183dbfec5bcdf4afdc1fe8e60c831b421adca116610b5c04894470"
+      "sha256": "d17b28a3ff3856118544b44efca8d4d40b80315098b3c42512884604a1ecdf1a"
     },
     "model/dagml/facets/9372c470eeadd5ecd9c3c74c2b3cb633f8e2f2fad799250a0f70d652b6b825e4/states/2c61f3f1424edc1a73f627c9da90973613a8241ead432513090a2a253a4b8cb9.bin": {
       "bytes": 396,
       "sha256": "2c61f3f1424edc1a73f627c9da90973613a8241ead432513090a2a253a4b8cb9"
     },
     "model/dagml/model.json": {
-      "bytes": 21147,
-      "sha256": "174a71adbee3ba0e7394753d688953632400cb95447a9efe0c4acd23b2bedf66"
+      "bytes": 20043,
+      "sha256": "00dc759efa51d682bbfcab30837d6b88146c284d0e79d41f5d9cc80cbe3d5f44"
     },
     "result/manifest.json": {
       "bytes": 6249,
-      "sha256": "35a87ddeb6f6e07d3e183fc0a08cb88192ced5093b2ca3c11c58518b6b663ba6"
+      "sha256": "7854abc66d9d3bdd314a3228b50a988120161167b7f4622241822fc29fab8db8"
     },
     "result/dagml/result.json": {
-      "bytes": 24171,
-      "sha256": "2432c306fed49f79e81d97f9d04c06a3e78fc47c5a1b022984c612808f042869"
+      "bytes": 23067,
+      "sha256": "1b34f228d4d0228da64a4f5c84bbff4da973713881b232743a9ed54b219b6953"
     },
     "score/manifest.json": {
       "bytes": 6244,
-      "sha256": "dda91337112f5bd16fb7ebe33c2a38545dcec5873ee14604b61b81ca41b3b275"
+      "sha256": "120248ddf732bf75269a8c9cc76f08dc847425cab79420339016a71b98a01a78"
     },
     "score/dagml/score.json": {
       "bytes": 2542,
@@ -225,15 +225,15 @@
     },
     "combined/manifest.json": {
       "bytes": 7599,
-      "sha256": "4b2cd88270436433955fc9ba8f4851934c4079f534452cdc0c195d6aa5bafa4d"
+      "sha256": "f61ea03f7a48a6452fb5f72a2cdc1ed95635684fbcc665a850c8de64dc9519c1"
     },
     "combined/dagml/facets/9372c470eeadd5ecd9c3c74c2b3cb633f8e2f2fad799250a0f70d652b6b825e4/states/2c61f3f1424edc1a73f627c9da90973613a8241ead432513090a2a253a4b8cb9.bin": {
       "bytes": 396,
       "sha256": "2c61f3f1424edc1a73f627c9da90973613a8241ead432513090a2a253a4b8cb9"
     },
     "combined/dagml/model.json": {
-      "bytes": 21147,
-      "sha256": "174a71adbee3ba0e7394753d688953632400cb95447a9efe0c4acd23b2bedf66"
+      "bytes": 20043,
+      "sha256": "00dc759efa51d682bbfcab30837d6b88146c284d0e79d41f5d9cc80cbe3d5f44"
     },
     "combined/dagml/plan.json": {
       "bytes": 7206,
@@ -248,12 +248,12 @@
       "sha256": "2045a1fc66fc32309fa279164ec588704592c70e04f5cfaf78ecef120ce2b016"
     },
     "combined/dagml/result.json": {
-      "bytes": 24171,
-      "sha256": "2432c306fed49f79e81d97f9d04c06a3e78fc47c5a1b022984c612808f042869"
+      "bytes": 23067,
+      "sha256": "1b34f228d4d0228da64a4f5c84bbff4da973713881b232743a9ed54b219b6953"
     },
     "combined/dagml/run.json": {
-      "bytes": 5944,
-      "sha256": "aaa61001e69ad36e2d563659e24d6354048519498f895ca879ef2f2379c18aa9"
+      "bytes": 4840,
+      "sha256": "e9ed710f7eb355a8785e77020fb1709241a23df2eb61a4881b5e1864f3cbd88a"
     },
     "combined/dagml/score.json": {
       "bytes": 2542,
@@ -267,27 +267,27 @@
   "containers": {
     "recipe": {
       "bytes": 7193,
-      "sha256": "da75b3ed1ff0bf0bc5ea41d185dcb6e98d6eeb2e9e51b9fbf1e85bb48fbabe4d"
+      "sha256": "03fa13948763ccc4ec3a974ef0dc90d9fc2c2e1eb199e45c1affde808fda7c8e"
     },
     "dataset": {
       "bytes": 7818,
-      "sha256": "1a4ae562fbfc74323a4914ac8df58f150b9500a078d7f112bfa90d3021068002"
+      "sha256": "bcae3b82756f9eda7a441ed813b0e74ef716a6275f1bca316378986ed6fb875e"
     },
     "model": {
-      "bytes": 28817,
-      "sha256": "5f7d348b387a5257815dfb4fcb62197434cf729c1a7a445f9c748e912ac21d17"
+      "bytes": 27713,
+      "sha256": "4133906b0a0c56f3f847389edce50456b56fd6f98efd917349e4997297cda3ef"
     },
     "result": {
-      "bytes": 30654,
-      "sha256": "88d328946759cb736a0f665b7e07443e59c8894d53b093262d777579b2b1bc14"
+      "bytes": 29550,
+      "sha256": "7b0653fc65701dd06a8099dba9afa016f216a4ae16fde4673ffb2775615b0b02"
     },
     "score": {
       "bytes": 9018,
-      "sha256": "bd349e1538d0b0696a4ab6536b8b7e2c5e2a1ef78391918360eb561199523403"
+      "sha256": "fbfa6db2586f4873883c6932f156380a699990fff03e42878777c72ab55a81f4"
     },
     "combined": {
-      "bytes": 72511,
-      "sha256": "d59c1cae7515f846f282010af6819fe3c70ee379b6e692cf3c46d151ec098cb0"
+      "bytes": 69199,
+      "sha256": "7349fb88180952b99ee7b9ac3203d0af696c2cf304a77e8fdc3a8f569d4abfbc"
     }
   },
   "publication_input_sha256": {
