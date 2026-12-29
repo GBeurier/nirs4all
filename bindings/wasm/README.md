@@ -249,6 +249,8 @@ A page can pass a `File` or `{ name, bytes }` with a `Uint8Array` to `dataset`. 
 such as `await dataset([xFile, yFile])`. A configuration names the supplied files, as in
 `await dataset({ train_x: 'Xcal.csv', train_y: 'Ycal.csv' }, null, { files: [xFile, yFile] })`.
 Use `rows` and the same edits as for arrays.
+Set the same `name` on a page and in Node.js because the inferred name can include the folder in Node.js
+and is part of the training identity.
 
 In Node.js, `use_wasm()` uses this form, without the program of Core:
 
