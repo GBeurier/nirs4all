@@ -207,3 +207,35 @@ def test_target_tables() -> None:
                                  "test_x": case["X"], "test_y": pd.DataFrame(config["test_y"]), "test_m": group})
     np.testing.assert_equal(data.y()[-4:], position["values"])
     assert list(data.metadata()["site"]) == config["site"] * 2
+
+
+def test_final_choices(tmp_path: Path) -> None:
+    from n4m import roles
+
+    case = json.loads((ROOT / "functions/choices.json").read_text())
+    x, y = np.array(case["X"]), np.array(case["y"])
+    model = roles.AOMPLS(**case["model"]["params"])
+    result = nirs4all.run([model], (x, y), save_artifacts=False, verbose=0)
+    row, = nirs4all.results(result, "choices")
+    entries = row["entries"]
+    direct = model.fit(x, y).fit_result_
+    for name in ("operator_names", "selected_operator_index"):
+        assert entries[name] == direct[name] == case[name]
+    np.testing.assert_allclose(entries["operator_scores"], case["operator_scores"], rtol=1e-10)
+    for name in ("operator_scores", "rmse_curves", "best_score", "selected_n_components"):
+        np.testing.assert_allclose(entries[name], direct[name], rtol=1e-10)
+    path = nirs4all.export(result, tmp_path / "model.n4a")
+    assert nirs4all.results(nirs4all.load_model(path), "choices") == [row]
+
+
+def test_final_choices_keep_infinite_scores() -> None:
+    from n4m import roles
+
+    case = json.loads((ROOT / "functions/choices.json").read_text())
+    x, y = np.array(case["X"]), np.array(case["y"])
+    model = roles.POPPLS(max_components=2)
+    result = nirs4all.run([model], (x, y), save_artifacts=False, verbose=0)
+    row, = nirs4all.results(result, "choices")
+    direct = model.fit(x, y).fit_result_["component_scores"]
+    assert np.isinf(direct).any()
+    np.testing.assert_allclose(np.array(row["entries"]["component_scores"], dtype=float), direct, atol=1e-12)

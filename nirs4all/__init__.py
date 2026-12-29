@@ -277,7 +277,7 @@ def scoring_targets(prediction: Any, values: Any, validity_mask: Any = None) -> 
 
 def results(object: Any, what: str = "top", **options: Any) -> Any:
     """Read or rank the results of a run, session, experiment or workspace."""
-    from nirs4all_core._native_pipeline import command
+    from nirs4all_core._native_pipeline import NativePipeline, command
     from nirs4all_core._results import Experiment
     from nirs4all_core._run_result import Predictions, RunResult
     from nirs4all_core._workspace import Workspace
@@ -286,6 +286,8 @@ def results(object: Any, what: str = "top", **options: Any) -> Any:
 
     if isinstance(object, Session):
         object = object._trained()
+    if isinstance(object, NativePipeline):
+        return command("results", record={"model": object._record, "request": {"name": what, **options}})["rows"]
     if what in ("classes", "steps", "notes") and isinstance(object, RunResult):
         model = {"runs": [run._record for run in object.pipelines], "warnings": object._failures, "failed": object.failed_recipes}
         return command("results", record={"model": model, "request": {"name": what, **options}})["rows"]

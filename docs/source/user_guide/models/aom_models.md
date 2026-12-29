@@ -23,6 +23,15 @@ The runnable example `examples/user/04_models/U07_aom_panoply.py` compares them.
 | `roles.AOMRidgeBlender` | Convex blend of AOM-Ridge variants |
 | `roles.AOMChainRidgePLS` | PLS-Ridge with one chain of operators, or with several chains and their weights |
 
+## What the model chose
+
+`nirs4all.results(result, "choices")` gives one row for each native step that made a choice in a final fit.
+Use `run_id`, `variant_id` and `node_id` to find the step. For a single AOM-PLS model, take
+`e = nirs4all.results(result, "choices")[0]["entries"]`. The chosen operator is
+`e["operator_names"][int(e["selected_operator_index"])]`. The scores in `e["operator_scores"]` follow the same order.
+Non-finite scores appear as `"Infinity"`, `"-Infinity"` or `"NaN"` in JSON. Use `np.asarray(scores, dtype=float)` for a numeric array.
+These rows also come from a loaded `.n4a` model, an experiment or a workspace. Individual folds are omitted.
+
 ## Inner folds
 
 An AOM model makes its own `cv` folds inside the training rows of each outer fold. These folds do not know the
