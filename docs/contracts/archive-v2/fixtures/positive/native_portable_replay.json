@@ -44,8 +44,8 @@
       "schema_version": 2,
       "producer_port_required": true,
       "member_path": "dagml/portable_predictor_package.json",
-      "raw_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
-      "semantic_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "raw_sha256": "d8dd1962a1a72efcd4163b11eed5f9059372b0ffc3000d708aa152d89cc163d2",
+      "semantic_fingerprint": "8ac685aead3385331101980116ed2844a3200d90f293bf3feac76d4205a02449",
       "semantic_profile": "dagml_tcv1"
     },
     "training_artifacts": {
@@ -54,18 +54,18 @@
         "schema_id": "https://github.com/GBeurier/dag-ml/schemas/graph_spec.v1.schema.json",
         "schema_version": 1,
         "member_path": "dagml/graph.json",
-        "raw_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
-        "semantic_fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "raw_sha256": "5ff380e69dad7b2f67725483afd8b917b3d2bcde7190c4cfa952b6c227d773d5",
+        "semantic_fingerprint": "5ff380e69dad7b2f67725483afd8b917b3d2bcde7190c4cfa952b6c227d773d5",
         "semantic_profile": "dagml_historical_serde_json_v1"
       },
       "execution_bundle": {
         "owner": "dag-ml",
-        "schema_id": "https://github.com/GBeurier/dag-ml/schemas/execution_bundle.v2.schema.json",
-        "schema_version": 2,
+        "schema_id": "https://github.com/GBeurier/dag-ml/schemas/execution_bundle.v3.schema.json",
+        "schema_version": 3,
         "producer_port_required": true,
         "member_path": "dagml/execution_bundle.json",
-        "raw_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
-        "semantic_fingerprint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "raw_sha256": "e8c9152ac9061c83594510f796af3f8c9cec68b9e7de944ce344d2191d1cc63c",
+        "semantic_fingerprint": "dcfe68efd2a61ae3de02df06f6e91153c396e040cc2f9de299a93052d42d553b",
         "semantic_profile": "dagml_tcv1"
       },
       "training_outcome": {
@@ -74,8 +74,8 @@
         "schema_version": 2,
         "producer_port_required": true,
         "member_path": "dagml/training_outcome.json",
-        "raw_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
-        "semantic_fingerprint": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "raw_sha256": "cd956c813cfe203ac38fdaf557bacc5f1669aa7d10517da4ec0d2b36544cd88b",
+        "semantic_fingerprint": "a2319b7cd554388120821c715c38ec2ae3fdbce9c1fe5c326d9f571958ced67b",
         "semantic_profile": "dagml_tcv1"
       },
       "prediction_cache_payload_set": {
@@ -84,8 +84,8 @@
         "schema_version": 2,
         "producer_port_required": true,
         "member_path": "dagml/prediction_cache_payload_set.json",
-        "raw_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
-        "semantic_fingerprint": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "raw_sha256": "b18d41854236cbde69c533073a89c95729d9954b1dd3d2974c16af1b69fe5268",
+        "semantic_fingerprint": "b18d41854236cbde69c533073a89c95729d9954b1dd3d2974c16af1b69fe5268",
         "semantic_profile": "dagml_historical_serde_json_v1"
       },
       "score_set": {
@@ -94,8 +94,8 @@
         "schema_version": 2,
         "producer_port_required": true,
         "member_path": "dagml/score_set.json",
-        "raw_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
-        "semantic_fingerprint": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "raw_sha256": "4117050f783e3af816d7befd2032e2de93b2a8e91e4a1f1a443e88a2bb89968b",
+        "semantic_fingerprint": "4117050f783e3af816d7befd2032e2de93b2a8e91e4a1f1a443e88a2bb89968b",
         "semantic_profile": "dagml_historical_serde_json_v1"
       }
     },
@@ -111,8 +111,8 @@
           "format_version": 1,
           "abi_major": 2,
           "member_path": "methods/branch-b0-ridge.n4mm",
-          "raw_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
-          "semantic_fingerprint": "1010101010101010101010101010101010101010101010101010101010101010",
+          "raw_sha256": "0c87f616570431efe913059ada19cf3ab47e68322bc0650ad810e52c5d19347b",
+          "semantic_fingerprint": "0c87f616570431efe913059ada19cf3ab47e68322bc0650ad810e52c5d19347b",
           "semantic_profile": "n4mm_raw_sha256"
         },
         {
@@ -122,8 +122,8 @@
           "format_version": 1,
           "abi_major": 2,
           "member_path": "methods/branch-b1-rf.n4mm",
-          "raw_sha256": "8888888888888888888888888888888888888888888888888888888888888888",
-          "semantic_fingerprint": "2020202020202020202020202020202020202020202020202020202020202020",
+          "raw_sha256": "212c188f63423b4154085e969f30b7f0c9c33c0212c3e3fa2a2beba0f8e8e234",
+          "semantic_fingerprint": "212c188f63423b4154085e969f30b7f0c9c33c0212c3e3fa2a2beba0f8e8e234",
           "semantic_profile": "n4mm_raw_sha256"
         },
         {
@@ -133,8 +133,8 @@
           "format_version": 1,
           "abi_major": 2,
           "member_path": "methods/meta-ridge.n4mm",
-          "raw_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
-          "semantic_fingerprint": "3030303030303030303030303030303030303030303030303030303030303030",
+          "raw_sha256": "9fbdde95db234835af4e35a45dd17526e808bc86154a336cf9ec70ad9b55fa08",
+          "semantic_fingerprint": "9fbdde95db234835af4e35a45dd17526e808bc86154a336cf9ec70ad9b55fa08",
           "semantic_profile": "n4mm_raw_sha256"
         }
       ],
@@ -149,73 +149,73 @@
     {
       "path": "dagml/portable_predictor_package.json",
       "regular_file": true,
-      "raw_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
-      "uncompressed_size_bytes": 1000,
-      "semantic_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "raw_sha256": "d8dd1962a1a72efcd4163b11eed5f9059372b0ffc3000d708aa152d89cc163d2",
+      "uncompressed_size_bytes": 40427,
+      "semantic_fingerprint": "8ac685aead3385331101980116ed2844a3200d90f293bf3feac76d4205a02449",
       "semantic_profile": "dagml_tcv1"
     },
     {
       "path": "dagml/graph.json",
       "regular_file": true,
-      "raw_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
-      "uncompressed_size_bytes": 1000,
-      "semantic_fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "raw_sha256": "5ff380e69dad7b2f67725483afd8b917b3d2bcde7190c4cfa952b6c227d773d5",
+      "uncompressed_size_bytes": 3261,
+      "semantic_fingerprint": "5ff380e69dad7b2f67725483afd8b917b3d2bcde7190c4cfa952b6c227d773d5",
       "semantic_profile": "dagml_historical_serde_json_v1"
     },
     {
       "path": "dagml/execution_bundle.json",
       "regular_file": true,
-      "raw_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
-      "uncompressed_size_bytes": 1000,
-      "semantic_fingerprint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "raw_sha256": "e8c9152ac9061c83594510f796af3f8c9cec68b9e7de944ce344d2191d1cc63c",
+      "uncompressed_size_bytes": 8255,
+      "semantic_fingerprint": "dcfe68efd2a61ae3de02df06f6e91153c396e040cc2f9de299a93052d42d553b",
       "semantic_profile": "dagml_tcv1"
     },
     {
       "path": "dagml/training_outcome.json",
       "regular_file": true,
-      "raw_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
-      "uncompressed_size_bytes": 1000,
-      "semantic_fingerprint": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "raw_sha256": "cd956c813cfe203ac38fdaf557bacc5f1669aa7d10517da4ec0d2b36544cd88b",
+      "uncompressed_size_bytes": 43544,
+      "semantic_fingerprint": "a2319b7cd554388120821c715c38ec2ae3fdbce9c1fe5c326d9f571958ced67b",
       "semantic_profile": "dagml_tcv1"
     },
     {
       "path": "dagml/prediction_cache_payload_set.json",
       "regular_file": true,
-      "raw_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
-      "uncompressed_size_bytes": 1000,
-      "semantic_fingerprint": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "raw_sha256": "b18d41854236cbde69c533073a89c95729d9954b1dd3d2974c16af1b69fe5268",
+      "uncompressed_size_bytes": 2249,
+      "semantic_fingerprint": "b18d41854236cbde69c533073a89c95729d9954b1dd3d2974c16af1b69fe5268",
       "semantic_profile": "dagml_historical_serde_json_v1"
     },
     {
       "path": "dagml/score_set.json",
       "regular_file": true,
-      "raw_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
-      "uncompressed_size_bytes": 1000,
-      "semantic_fingerprint": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "raw_sha256": "4117050f783e3af816d7befd2032e2de93b2a8e91e4a1f1a443e88a2bb89968b",
+      "uncompressed_size_bytes": 738,
+      "semantic_fingerprint": "4117050f783e3af816d7befd2032e2de93b2a8e91e4a1f1a443e88a2bb89968b",
       "semantic_profile": "dagml_historical_serde_json_v1"
     },
     {
       "path": "methods/branch-b0-ridge.n4mm",
       "regular_file": true,
-      "raw_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
-      "uncompressed_size_bytes": 1000,
-      "semantic_fingerprint": "1010101010101010101010101010101010101010101010101010101010101010",
+      "raw_sha256": "0c87f616570431efe913059ada19cf3ab47e68322bc0650ad810e52c5d19347b",
+      "uncompressed_size_bytes": 67,
+      "semantic_fingerprint": "0c87f616570431efe913059ada19cf3ab47e68322bc0650ad810e52c5d19347b",
       "semantic_profile": "n4mm_raw_sha256"
     },
     {
       "path": "methods/branch-b1-rf.n4mm",
       "regular_file": true,
-      "raw_sha256": "8888888888888888888888888888888888888888888888888888888888888888",
-      "uncompressed_size_bytes": 1000,
-      "semantic_fingerprint": "2020202020202020202020202020202020202020202020202020202020202020",
+      "raw_sha256": "212c188f63423b4154085e969f30b7f0c9c33c0212c3e3fa2a2beba0f8e8e234",
+      "uncompressed_size_bytes": 64,
+      "semantic_fingerprint": "212c188f63423b4154085e969f30b7f0c9c33c0212c3e3fa2a2beba0f8e8e234",
       "semantic_profile": "n4mm_raw_sha256"
     },
     {
       "path": "methods/meta-ridge.n4mm",
       "regular_file": true,
-      "raw_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
-      "uncompressed_size_bytes": 1000,
-      "semantic_fingerprint": "3030303030303030303030303030303030303030303030303030303030303030",
+      "raw_sha256": "9fbdde95db234835af4e35a45dd17526e808bc86154a336cf9ec70ad9b55fa08",
+      "uncompressed_size_bytes": 87,
+      "semantic_fingerprint": "9fbdde95db234835af4e35a45dd17526e808bc86154a336cf9ec70ad9b55fa08",
       "semantic_profile": "n4mm_raw_sha256"
     }
   ],

@@ -2,22 +2,13 @@
   "profile": "nirs4all.archive_workspace.refusals.v2",
   "cases": [
     {
-      "id": "archive_v2_package_v1_mixing_is_refused",
+      "id": "package_version_mismatch_is_refused",
       "base": "archive_v2",
       "mutations": [
         {
           "op": "replace",
-          "path": ["replay", "portable_predictor_package", "schema_id"],
-          "value": "https://github.com/GBeurier/dag-ml/schemas/portable_predictor_package.v1.schema.json"
-        },
-        {
-          "op": "replace",
           "path": ["replay", "portable_predictor_package", "schema_version"],
           "value": 1
-        },
-        {
-          "op": "delete",
-          "path": ["replay", "portable_predictor_package", "producer_port_required"]
         }
       ],
       "expected_error": "schema_refusal"
@@ -162,8 +153,8 @@
       "package_mutations": [
         {
           "op": "replace",
-          "path": ["execution_bundle", "raw_artifact_payloads", "artifact:branch:b0.model:ridge:refit", 0],
-          "value": 79
+          "path": ["execution_bundle", "raw_artifact_payloads", "artifact:branch:b0.model:ridge:refit"],
+          "value": "TzRNTQ=="
         }
       ],
       "rebind_package_integrity": true,

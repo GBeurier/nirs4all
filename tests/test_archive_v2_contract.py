@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
 import json
@@ -14,23 +15,22 @@ from scripts.validate_archive_v2_contract import (
     DAG_ROOT,
     ARCHIVE_ROOT,
     PACKAGE_MEMBER,
-    PACKAGE_V1_SCHEMA_ID,
     PACKAGE_V2_SCHEMA_ID,
     ROLE_PIPELINE_PROFILE,
     ArchiveV2ContractError,
     canonical_portable_package_v2,
     contract_schema_registry,
-    fingerprint_without,
+    package_fingerprint,
     load_json,
     materialize_fixture,
     n4mm_reference_abi_requirement,
+    rebind_member_integrity,
     rebind_package_integrity,
     schema_validate,
     validate_archive_v2_contract,
     validate_archive_v2_payloads,
     validate_archive_zip,
     validate_package_portability,
-    validate_package_schema_boundary,
     validate_schema,
     write_fixture_zip,
 )
@@ -82,47 +82,24 @@ class ArchiveV2ContractTests(unittest.TestCase):
         self.assertEqual(package["schema_version"], 2)
         self.assertTrue(package["producer_port_required"])
 
-        package_v1 = copy.deepcopy(self.manifest)
-        package_v1["replay"]["portable_predictor_package"]["schema_id"] = (
-            PACKAGE_V1_SCHEMA_ID
-        )
-        package_v1["replay"]["portable_predictor_package"]["schema_version"] = 1
-        del package_v1["replay"]["portable_predictor_package"][
-            "producer_port_required"
-        ]
-        with self.assertRaisesRegex(ArchiveV2ContractError, r"^schema_refusal:"):
-            schema_validate(package_v1, self.validator)
-
-    def test_package_v1_rejects_v2_null_keys_and_embeds_bundle_v1(self) -> None:
-        validate_package_schema_boundary(ROOT)
-        package_v1_schema = self.schemas[PACKAGE_V1_SCHEMA_ID]
-        self.assertTrue(
-            package_v1_schema["properties"]["execution_bundle"]["$ref"].endswith(
-                "/execution_bundle.v1.schema.json"
-            )
-        )
-        package_v1 = load_json(
-            DAG_ROOT / "examples/fixtures/training/portable_predictor_package.v1.json"
-        )
-        validator = Draft202012Validator(package_v1_schema, registry=self.registry)
-        self.assertEqual(list(validator.iter_errors(package_v1)), [])
-        for field in ("conformal_calibration", "conformal_calibration_replay"):
-            with self.subTest(field=field):
-                mutated = copy.deepcopy(package_v1)
-                mutated[field] = None
-                self.assertTrue(list(validator.iter_errors(mutated)))
-        bundle_v2 = copy.deepcopy(package_v1)
-        bundle_v2["execution_bundle"]["schema_version"] = 2
-        self.assertTrue(list(validator.iter_errors(bundle_v2)))
+    def test_rehashed_companions_must_match_their_declared_versions(self) -> None:
+        for name, version in (("execution_bundle", 2), ("training_outcome", 1)):
+            with self.subTest(member=name):
+                document, payloads = materialize_fixture(self.manifest, ROOT)
+                path = document["replay"]["training_artifacts"][name]["member_path"]
+                record = json.loads(payloads[path])
+                record["schema_version"] = version
+                payloads[path] = json.dumps(record).encode()
+                rebind_member_integrity(document, payloads, path)
+                with self.assertRaisesRegex(ArchiveV2ContractError, "^schema_refusal:"):
+                    validate_archive_v2_payloads(document, payloads, self.validator)
 
     def test_package_v2_schema_id_bundle_and_native_policy_are_exact(self) -> None:
         package_v2_schema = self.schemas[PACKAGE_V2_SCHEMA_ID]
         self.assertEqual(package_v2_schema["$id"], PACKAGE_V2_SCHEMA_ID)
-        bundles = package_v2_schema["properties"]["execution_bundle"]["oneOf"]
-        self.assertEqual(
-            [bundle["$ref"].rsplit("/", 1)[-1] for bundle in bundles],
-            ["execution_bundle.v2.schema.json", "execution_bundle.v3.schema.json"],
-        )
+        self.assertTrue(package_v2_schema["properties"]["execution_bundle"]["$ref"].endswith(
+            "/execution_bundle.v3.schema.json"
+        ))
         package = canonical_portable_package_v2(ROOT)
         errors = list(
             Draft202012Validator(
@@ -164,15 +141,13 @@ class ArchiveV2ContractTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("valid portable predictor package", result.stdout)
 
-    def test_dagml_semantic_owner_rejects_resigned_raw_payload_drift(self) -> None:
-        from parity.conformal.oracle import fingerprint_without
-
+    def test_dagml_semantic_owner_rejects_raw_payload_drift(self) -> None:
         package = canonical_portable_package_v2(ROOT)
+        states = package["execution_bundle"]["raw_artifact_payloads"]
         artifact_id = "artifact:branch:b0.model:ridge:refit"
-        package["execution_bundle"]["raw_artifact_payloads"][artifact_id][0] = 79
-        package["package_fingerprint"] = fingerprint_without(
-            package, "package_fingerprint"
-        )
+        payload = base64.b64decode(states[artifact_id])
+        states[artifact_id] = base64.b64encode(b"O" + payload[1:]).decode()
+        self.assertEqual(package_fingerprint(package), package["package_fingerprint"])
         with tempfile.TemporaryDirectory() as directory:
             fixture = Path(directory) / "resigned-raw-payload-drift.v2.json"
             fixture.write_text(
@@ -204,15 +179,7 @@ class ArchiveV2ContractTests(unittest.TestCase):
         package["fitted_artifact_mode"] = "allow_host_sidecar"
         for binding in package["artifact_bindings"]:
             binding["load_mode"] = "host_sidecar"
-        from parity.conformal.oracle import fingerprint_without
-
-        package["package_fingerprint"] = fingerprint_without(
-            package, "package_fingerprint"
-        )
-        payloads[PACKAGE_MEMBER] = json.dumps(
-            package, sort_keys=True, separators=(",", ":")
-        ).encode("utf-8")
-        rebind_package_integrity(document, payloads)
+        self._resign_package(document, payloads, package)
         with self.assertRaisesRegex(
             ArchiveV2ContractError, r"^host_artifact_refusal:"
         ):
@@ -226,7 +193,7 @@ class ArchiveV2ContractTests(unittest.TestCase):
         for reference in document["payloads"]["methods"]["n4mm"]:
             self.assertEqual(
                 payloads[reference["member_path"]],
-                bytes(
+                base64.b64decode(
                     package["execution_bundle"]["raw_artifact_payloads"]
                     [reference["artifact_id"]]
                 ),
@@ -247,9 +214,7 @@ class ArchiveV2ContractTests(unittest.TestCase):
 
     @staticmethod
     def _resign_package(document, payloads, package) -> None:
-        package["package_fingerprint"] = fingerprint_without(
-            package, "package_fingerprint"
-        )
+        package["package_fingerprint"] = package_fingerprint(package)
         payloads[PACKAGE_MEMBER] = json.dumps(
             package, sort_keys=True, separators=(",", ":")
         ).encode("utf-8")
@@ -291,7 +256,7 @@ class ArchiveV2ContractTests(unittest.TestCase):
             graph_node = next(node for node in package["effective_plan"]["graph_plan"]["graph"]["nodes"]
                               if node["id"] == record["node_id"])
             graph_node["operator"] = {"type": "n4m:PLSRegression"}
-            bundle["raw_artifact_payloads"][artifact["id"]] = list(raw)
+            bundle["raw_artifact_payloads"][artifact["id"]] = base64.b64encode(raw).decode()
             del payloads[old_path]
             payloads[member_path] = raw
             methods["n4mm"] = [
@@ -335,13 +300,13 @@ class ArchiveV2ContractTests(unittest.TestCase):
                 self.assertEqual(len(methods["n4mm"]), 3 - count)
                 package = json.loads(payloads[PACKAGE_MEMBER])
                 for ref in methods["n4mm"]:
-                    self.assertEqual(payloads[ref["member_path"]], bytes(
+                    self.assertEqual(payloads[ref["member_path"]], base64.b64decode(
                         original_package["execution_bundle"]["raw_artifact_payloads"]
                         [ref["artifact_id"]]
                     ))
                 for ref in methods["role_pipelines"]:
                     raw = payloads[ref["member_path"]]
-                    self.assertEqual(raw, bytes(
+                    self.assertEqual(raw, base64.b64decode(
                         package["execution_bundle"]["raw_artifact_payloads"]
                         [ref["artifact_id"]]
                     ))

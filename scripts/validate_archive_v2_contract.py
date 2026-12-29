@@ -9,6 +9,7 @@ executable.
 
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
 import json
@@ -54,10 +55,6 @@ METHODS_ABI_MAJOR = 2
 METHODS_HISTORICAL_UNKNOWN_MIN_MINOR = 2
 METHODS_PLS_CONTROLLER_ID = "controller:methods.pls"
 METHODS_RIDGE_CONTROLLER_ID = "controller:methods.ridge"
-PACKAGE_V1_SCHEMA_ID = (
-    "https://github.com/GBeurier/dag-ml/schemas/"
-    "portable_predictor_package.v1.schema.json"
-)
 PACKAGE_V2_SCHEMA_ID = (
     "https://github.com/GBeurier/dag-ml/schemas/"
     "portable_predictor_package.v2.schema.json"
@@ -69,7 +66,7 @@ ARCHIVE_V2_SCHEMA_ID = (
 
 REQUIRED_REFUSAL_CASE_IDS = frozenset(
     {
-        "archive_v2_package_v1_mixing_is_refused",
+        "package_version_mismatch_is_refused",
         "manifest_host_reference_is_refused",
         "package_host_sidecar_is_refused_pre_write",
         "package_reference_hash_mismatch_is_refused",
@@ -89,25 +86,6 @@ REQUIRED_REFUSAL_CASE_IDS = frozenset(
         "missing_native_n4mm_is_refused",
     }
 )
-
-RUNTIME_V2_ARTIFACTS = {
-    "execution_bundle": (
-        "https://github.com/GBeurier/dag-ml/schemas/"
-        "execution_bundle.v2.schema.json"
-    ),
-    "training_outcome": (
-        "https://github.com/GBeurier/dag-ml/schemas/"
-        "training_outcome.v2.schema.json"
-    ),
-    "prediction_cache_payload_set": (
-        "https://github.com/GBeurier/dag-ml/schemas/"
-        "prediction_cache_payload_set.v2.schema.json"
-    ),
-    "score_set": (
-        "https://github.com/GBeurier/dag-ml/schemas/score_set.v2.schema.json"
-    ),
-}
-
 
 class ArchiveV2ContractError(RuntimeError):
     """Stable Archive V2 contract refusal."""
@@ -515,19 +493,6 @@ def validate_semantics(document: Any) -> None:
         "replay_refusal",
         "Archive V2 retains exact GraphSpec V1",
     )
-    for name, expected_schema_id in RUNTIME_V2_ARTIFACTS.items():
-        reference = replay["training_artifacts"][name]
-        require(
-            reference["schema_version"] == 2
-            and reference["schema_id"] == expected_schema_id,
-            "version_mixing_refusal",
-            f"Archive V2 requires exact {name} V2",
-        )
-        require(
-            reference["producer_port_required"] is True,
-            "producer_port_refusal",
-            f"Archive V2 {name} must require producer_port",
-        )
     require(
         document["payloads"]["conformal"] is None,
         "conformal_ownership_refusal",
@@ -548,113 +513,6 @@ def canonical_portable_package_v2(root: Path = ROOT) -> dict[str, Any]:
         / "docs/contracts/archive-v2/fixtures/positive/"
         "portable_predictor_package.native_methods.v2.json"
     )
-
-
-def canonical_portable_package_v2_bytes(root: Path = ROOT) -> bytes:
-    package = canonical_portable_package_v2(root)
-    return json.dumps(
-        package,
-        ensure_ascii=False,
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-
-
-def validate_package_schema_boundary(root: Path = ROOT) -> None:
-    """Prove exact package IDs and the closed Package V1/V2 boundary."""
-
-    schemas, registry = contract_schema_registry(root)
-    require(
-        PACKAGE_V1_SCHEMA_ID in schemas,
-        "schema_refusal",
-        "missing PortablePredictorPackage V1 schema id",
-    )
-    require(
-        PACKAGE_V2_SCHEMA_ID in schemas,
-        "schema_refusal",
-        "missing PortablePredictorPackage V2 schema id",
-    )
-    package_v1_schema = schemas[PACKAGE_V1_SCHEMA_ID]
-    package_v2_schema = schemas[PACKAGE_V2_SCHEMA_ID]
-    require(
-        package_v2_schema.get("$id") == PACKAGE_V2_SCHEMA_ID,
-        "schema_refusal",
-        "PortablePredictorPackage V2 schema id must identify V2",
-    )
-    require(
-        package_v1_schema["properties"]["execution_bundle"]["$ref"].endswith(
-            "/execution_bundle.v1.schema.json"
-        ),
-        "schema_refusal",
-        "PortablePredictorPackage V1 must require ExecutionBundle V1",
-    )
-    require(
-        [
-            bundle["$ref"].rsplit("/", 1)[-1]
-            for bundle in package_v2_schema["properties"]["execution_bundle"]["oneOf"]
-        ]
-        == ["execution_bundle.v2.schema.json", "execution_bundle.v3.schema.json"],
-        "schema_refusal",
-        "PortablePredictorPackage V2 must require ExecutionBundle V2 or V3",
-    )
-
-    package_v1 = load_json(
-        DAG_ROOT / "examples/fixtures/training/portable_predictor_package.v1.json"
-    )
-    validate_instance(
-        package_v1, package_v1_schema, registry, "PortablePredictorPackage V1"
-    )
-    for v2_only_key in (
-        "conformal_calibration",
-        "conformal_calibration_replay",
-    ):
-        mutated = copy.deepcopy(package_v1)
-        mutated[v2_only_key] = None
-        try:
-            validate_instance(
-                mutated,
-                package_v1_schema,
-                registry,
-                f"PortablePredictorPackage V1 with {v2_only_key}",
-            )
-        except ArchiveV2ContractError as exc:
-            require(
-                str(exc).startswith("schema_refusal:"),
-                "schema_refusal",
-                f"unexpected Package V1 refusal for {v2_only_key}: {exc}",
-            )
-        else:
-            raise ArchiveV2ContractError(
-                "schema_refusal: PortablePredictorPackage V1 accepted "
-                f"V2-only null key `{v2_only_key}`"
-            )
-
-    bundle_v2_in_v1 = copy.deepcopy(package_v1)
-    bundle_v2_in_v1["execution_bundle"]["schema_version"] = 2
-    try:
-        validate_instance(
-            bundle_v2_in_v1,
-            package_v1_schema,
-            registry,
-            "PortablePredictorPackage V1 with ExecutionBundle V2",
-        )
-    except ArchiveV2ContractError as exc:
-        require(
-            str(exc).startswith("schema_refusal:"),
-            "schema_refusal",
-            f"unexpected Package V1/Bundle V2 refusal: {exc}",
-        )
-    else:
-        raise ArchiveV2ContractError(
-            "schema_refusal: PortablePredictorPackage V1 accepted ExecutionBundle V2"
-        )
-
-    package_v2 = canonical_portable_package_v2(root)
-    validate_instance(
-        package_v2, package_v2_schema, registry, "PortablePredictorPackage V2"
-    )
-    validate_package_portability(package_v2)
 
 
 ROLE_PIPELINE_PROFILE = "dagml_methods_role_pipeline_raw_sha256"
@@ -930,21 +788,18 @@ def validate_role_pipeline_recipe(record: dict[str, Any], payload: bytes, plan: 
             "native_model_refusal", "RolePipeline saved recipe differs from its effective operator and parameters")
 
 
-def validate_package_portability(package: Any) -> None:
+def package_fingerprint(package: dict[str, Any]) -> str:
+    # The bundle signs each state's size and digest. Its base64 text travels separately.
+    bundle = package["execution_bundle"].copy()
+    del bundle["raw_artifact_payloads"]
+    return fingerprint_without({**package, "execution_bundle": bundle}, "package_fingerprint")
+
+
+def validate_package_portability(package: Any) -> dict[str, bytes]:
     require(
         isinstance(package, dict),
         "package_refusal",
         "PortablePredictorPackage V2 must be an object",
-    )
-    require(
-        package.get("schema_version") == 2,
-        "version_mixing_refusal",
-        "Archive V2 package payload must be exact V2",
-    )
-    require(
-        package.get("execution_bundle", {}).get("schema_version") == 2,
-        "version_mixing_refusal",
-        "PortablePredictorPackage V2 must embed ExecutionBundle V2",
     )
     require(
         package.get("fitted_artifact_mode") == "portable_required",
@@ -1028,19 +883,15 @@ def validate_package_portability(package: Any) -> None:
         "native_model_refusal",
         "native bindings, refit artifacts and raw payloads must exactly cover the same artifact ids",
     )
+    states = {}
     for artifact_id, raw_payload in raw_payloads.items():
-        require(
-            isinstance(raw_payload, list)
-            and all(
-                isinstance(byte, int)
-                and not isinstance(byte, bool)
-                and 0 <= byte <= 255
-                for byte in raw_payload
-            ),
-            "native_model_refusal",
-            f"raw artifact payload `{artifact_id}` is not an exact byte array",
-        )
-        payload = bytes(raw_payload)
+        try:
+            payload = base64.b64decode(raw_payload, validate=True)
+        except ValueError as exc:
+            raise ArchiveV2ContractError(
+                f"native_model_refusal: invalid base64 for artifact `{artifact_id}`"
+            ) from exc
+        states[artifact_id] = payload
         artifact = records_by_id[artifact_id]["artifact"]
         require(
             artifact.get("size_bytes") == len(payload)
@@ -1056,53 +907,42 @@ def validate_package_portability(package: Any) -> None:
             validate_multimodal_pipeline_payload(records_by_id[artifact_id], payload, package["effective_plan"])
     require(
         package.get("package_fingerprint")
-        == fingerprint_without(package, "package_fingerprint"),
+        == package_fingerprint(package),
         "package_fingerprint_refusal",
         "PortablePredictorPackage V2 TCV1 fingerprint mismatch",
     )
+    return states
 
 
 def materialize_fixture(
     manifest: dict[str, Any], root: Path = ROOT
 ) -> tuple[dict[str, Any], dict[str, bytes]]:
-    """Bind the illustrative manifest to deterministic exact payload bytes."""
+    """Build the archive members from the matching DAG-ML records."""
 
     document = copy.deepcopy(manifest)
-    payloads = {
-        member["path"]: f"archive-v2-fixture:{member['path']}".encode("utf-8")
-        for member in document["member_inventory"]
-    }
-    payloads[PACKAGE_MEMBER] = canonical_portable_package_v2_bytes(root)
     package = canonical_portable_package_v2(root)
+    outcome = load_json(
+        root / "docs/contracts/archive-v2/fixtures/positive/training_outcome.native_methods.v2.json"
+    )
+    records = {
+        PACKAGE_MEMBER: package,
+        "dagml/graph.json": package["template"]["graph"],
+        "dagml/execution_bundle.json": outcome["execution_bundle"],
+        "dagml/training_outcome.json": outcome,
+        "dagml/prediction_cache_payload_set.json": outcome["portable_prediction_caches"],
+        "dagml/score_set.json": outcome["score_set"],
+    }
+    payloads = {
+        path: json.dumps(record, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+        for path, record in records.items()
+    }
     raw_artifact_payloads = package["execution_bundle"]["raw_artifact_payloads"]
     methods = document["payloads"]["methods"]
     for n4mm in methods["n4mm"] + methods.get("role_pipelines", []) + methods.get("multimodal_pipelines", []):
-        payloads[n4mm["member_path"]] = bytes(
+        payloads[n4mm["member_path"]] = base64.b64decode(
             raw_artifact_payloads[n4mm["artifact_id"]]
         )
 
-    hashes = {
-        path: hashlib.sha256(payload).hexdigest()
-        for path, payload in payloads.items()
-    }
-    package_semantic_fingerprint = package["package_fingerprint"]
-    for member in document["member_inventory"]:
-        path = member["path"]
-        member["raw_sha256"] = hashes[path]
-        member["uncompressed_size_bytes"] = len(payloads[path])
-        if path == PACKAGE_MEMBER:
-            member["semantic_fingerprint"] = package_semantic_fingerprint
-    for reference in _refs(
-        {"replay": document["replay"], "payloads": document["payloads"]}
-    ):
-        reference["raw_sha256"] = hashes[reference["member_path"]]
-        if reference["member_path"] == PACKAGE_MEMBER:
-            reference["semantic_fingerprint"] = package_semantic_fingerprint
-        elif reference.get("semantic_profile") in {"n4mm_raw_sha256", ROLE_PIPELINE_PROFILE, MULTIMODAL_PIPELINE_PROFILE}:
-            reference["semantic_fingerprint"] = hashes[reference["member_path"]]
-    for member in document["member_inventory"]:
-        if member.get("semantic_profile") in {"n4mm_raw_sha256", ROLE_PIPELINE_PROFILE, MULTIMODAL_PIPELINE_PROFILE}:
-            member["semantic_fingerprint"] = hashes[member["path"]]
     return document, payloads
 
 
@@ -1247,27 +1087,19 @@ def validate_archive_v2_payloads(
         registry,
         "PortablePredictorPackage V2 member",
     )
-    validate_package_portability(package)
-    outcome_reference = document["replay"]["training_artifacts"]["training_outcome"]
-    outcome_path = outcome_reference["member_path"]
-    outcome_bytes = payloads[outcome_path]
-    # The historical illustrative fixture deliberately uses this exact opaque
-    # literal for non-package members. Every real outcome must remain strict JSON.
-    if outcome_bytes != f"archive-v2-fixture:{outcome_path}".encode("utf-8"):
-        outcome = load_json_bytes(outcome_bytes, outcome_path)
-        require(isinstance(outcome, dict), "json_refusal", "training outcome must be a JSON object")
-        if any(output.get("artifact_only", False) or output.get("refit_test_cohort") is not None
-               for output in outcome.get("outputs", [])):
-            validate_instance(outcome, schemas[RUNTIME_V2_ARTIFACTS["training_outcome"]], registry,
-                              "TrainingOutcome V2 REFIT scope member")
-            validate_refit_output_scope(outcome)
+    states = validate_package_portability(package)
+    for name, reference in document["replay"]["training_artifacts"].items():
+        path = reference["member_path"]
+        record = load_json_bytes(payloads[path], path)
+        validate_instance(record, schemas[reference["schema_id"]], registry, name)
+        if name == "training_outcome":
+            validate_refit_output_scope(record)
     require(
         document["replay"]["portable_predictor_package"]["semantic_fingerprint"]
         == package["package_fingerprint"],
         "member_semantic_refusal",
         "package reference does not bind the package TCV1 fingerprint",
     )
-    raw_artifact_payloads = package["execution_bundle"]["raw_artifact_payloads"]
     refit_by_id = {
         record["artifact"]["id"]: record["artifact"]
         for record in package["execution_bundle"]["refit_artifacts"]
@@ -1278,11 +1110,11 @@ def validate_archive_v2_payloads(
         for reference in methods["n4mm"] + methods.get("role_pipelines", []) + methods.get("multimodal_pipelines", [])
     }
     require(
-        set(n4mm_by_id) == set(raw_artifact_payloads),
+        set(n4mm_by_id) == set(states),
         "native_model_refusal",
         "Archive V2 N4MM and RolePipeline members must exactly cover package raw artifacts",
     )
-    for artifact_id, raw_payload in raw_artifact_payloads.items():
+    for artifact_id, raw_payload in states.items():
         reference = n4mm_by_id[artifact_id]
         artifact = refit_by_id[artifact_id]
         is_role = artifact["kind"] == "methods_role_pipeline"
@@ -1317,7 +1149,7 @@ def validate_archive_v2_payloads(
             f"Methods member path for `{artifact_id}` does not match package URI",
         )
         require(
-            payloads[reference["member_path"]] == bytes(raw_payload),
+            payloads[reference["member_path"]] == raw_payload,
             "native_model_refusal",
             f"Methods member `{artifact_id}` differs from package raw bytes",
         )
@@ -1528,9 +1360,7 @@ def validate_refusal_cases(
             document, payloads = materialize_fixture(manifest, root)
             package = load_json_bytes(payloads[PACKAGE_MEMBER], PACKAGE_MEMBER)
             package = apply_mutations(package, case["package_mutations"])
-            package["package_fingerprint"] = fingerprint_without(
-                package, "package_fingerprint"
-            )
+            package["package_fingerprint"] = package_fingerprint(package)
             payloads[PACKAGE_MEMBER] = json.dumps(
                 package,
                 ensure_ascii=False,
@@ -1583,7 +1413,6 @@ def validate_archive_v2_contract(root: Path = ROOT) -> None:
     refusals = load_json(archive_root / "fixtures/negative" / REFUSALS_NAME)
     schema_validate(manifest, validator)
     validate_semantics(manifest)
-    validate_package_schema_boundary(root)
     document, payloads = materialize_fixture(manifest, root)
     validate_archive_v2_payloads(document, payloads, validator, root=root)
     with tempfile.TemporaryDirectory() as directory:

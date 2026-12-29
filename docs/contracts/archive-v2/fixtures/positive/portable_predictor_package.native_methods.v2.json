@@ -595,11 +595,11 @@
   "training_request_fingerprint": "2e3fb0f9419ec83630fbe969bf5fa70e6f2951adf6cec86a34223fdadadafdc6",
   "training_outcome": {
     "outcome_id": "training:estimator.refit.port-explicit-v2",
-    "outcome_fingerprint": "36b571b3ba37e766eda78fd550b1c88b17dc867dcba2f1763e20382c4be6bfbe",
+    "outcome_fingerprint": "a2319b7cd554388120821c715c38ec2ae3fdbce9c1fe5c326d9f571958ced67b",
     "training_request_fingerprint": "2e3fb0f9419ec83630fbe969bf5fa70e6f2951adf6cec86a34223fdadadafdc6",
     "effective_plan_fingerprint": "6c0b08080a09d69c196866412a5b292a98b5591fdd51684c1e4a05d82f92db73",
     "execution_bundle_id": "bundle:estimator.contract",
-    "execution_bundle_fingerprint": "593314a01d71a1fbefbc66d9b171ce4305dd7ded89adc6b5a8b433153909710d",
+    "execution_bundle_fingerprint": "dcfe68efd2a61ae3de02df06f6e91153c396e040cc2f9de299a93052d42d553b",
     "output_binding_fingerprints": [
       "c8d90368ab9e3a2a6ed03f729fdbda2521a42e429bd88d2334d86f6b55214c4f"
     ],
@@ -1589,7 +1589,7 @@
   },
   "execution_bundle": {
     "bundle_id": "bundle:estimator.contract",
-    "schema_version": 2,
+    "schema_version": 3,
     "plan_id": "plan:fixture.execution.branch_merge",
     "graph_fingerprint": "5ff380e69dad7b2f67725483afd8b917b3d2bcde7190c4cfa952b6c227d773d5",
     "campaign_fingerprint": "0778413bc8e3069ef4c2148cb17a5e15ec8ffbc38ca588d2146c6d2aee713c05",
@@ -1682,6 +1682,7 @@
         "consumer_node": "merge:stack.pred_plus_original.meta:ridge",
         "target_port": "b0_oof",
         "partition": "validation",
+        "prediction_level": "sample",
         "fold_ids": [
           "fold:0",
           "fold:1"
@@ -1695,8 +1696,7 @@
         "prediction_width": 1,
         "target_names": [
           "y"
-        ],
-        "prediction_level": "sample"
+        ]
       },
       {
         "producer_node": "branch:b1.model:rf",
@@ -1704,6 +1704,7 @@
         "consumer_node": "merge:stack.pred_plus_original.meta:ridge",
         "target_port": "b1_oof",
         "partition": "validation",
+        "prediction_level": "sample",
         "fold_ids": [
           "fold:0",
           "fold:1"
@@ -1717,16 +1718,20 @@
         "prediction_width": 1,
         "target_names": [
           "y"
-        ],
-        "prediction_level": "sample"
+        ]
       }
     ],
     "prediction_caches": [
       {
         "requirement_key": "branch:b0.model:ridge.oof->merge:stack.pred_plus_original.meta:ridge.b0_oof",
         "cache_id": "prediction-cache:branch:b0.model:ridge.oof->merge:stack.pred_plus_original.meta:ridge.b0_oof",
+        "cache_namespace_fingerprints": [
+          "282e7748d40cb759a4cb4eb54b6b05afba7c5934de8a3e884a50702af3a5f14d",
+          "e06a0df3121e3853738f1f883291ba0351a6bb51a5a820e22a8449ad9f804d5b"
+        ],
         "format": "dag-ml-json-prediction-blocks-v2",
         "partition": "validation",
+        "prediction_level": "sample",
         "fold_ids": [
           "fold:0",
           "fold:1"
@@ -1748,37 +1753,37 @@
           {
             "prediction_id": "pred:branch:b0.model:ridge:FIT_CV",
             "fold_id": "fold:0",
+            "prediction_level": "sample",
             "row_count": 2,
             "sample_ids": [
               "sample:1",
               "sample:2"
             ],
-            "content_fingerprint": "126ac771c4a264112ad27bf74ee7b847e81ec9b8314267eeac4f981b4e659d69",
-            "prediction_level": "sample"
+            "content_fingerprint": "126ac771c4a264112ad27bf74ee7b847e81ec9b8314267eeac4f981b4e659d69"
           },
           {
             "prediction_id": "pred:branch:b0.model:ridge:FIT_CV",
             "fold_id": "fold:1",
+            "prediction_level": "sample",
             "row_count": 2,
             "sample_ids": [
               "sample:3",
               "sample:4"
             ],
-            "content_fingerprint": "5cc57c95b377ec1298f5fd99aa94ef04b0b6cc585178e7eefca9355f33ad713f",
-            "prediction_level": "sample"
+            "content_fingerprint": "5cc57c95b377ec1298f5fd99aa94ef04b0b6cc585178e7eefca9355f33ad713f"
           }
-        ],
-        "prediction_level": "sample",
-        "cache_namespace_fingerprints": [
-          "8e0d2bca968c227cff2b5b1a952f71e90a100be07507129f88d19dbc748690fa",
-          "e984ebac52ebef3258c10dd81021a6c0d17feef95061968ce8ccbc760afa934d"
         ]
       },
       {
         "requirement_key": "branch:b1.model:rf.oof->merge:stack.pred_plus_original.meta:ridge.b1_oof",
         "cache_id": "prediction-cache:branch:b1.model:rf.oof->merge:stack.pred_plus_original.meta:ridge.b1_oof",
+        "cache_namespace_fingerprints": [
+          "3434e3dd8b90e3c7c5642bfb9d81e613d18f71df60ea42680305e339f850cceb",
+          "46315c03b96a32fb9972b3eedeb5bf60198df7ee31047c35b2e3009ddb19169c"
+        ],
         "format": "dag-ml-json-prediction-blocks-v2",
         "partition": "validation",
+        "prediction_level": "sample",
         "fold_ids": [
           "fold:0",
           "fold:1"
@@ -1800,33 +1805,33 @@
           {
             "prediction_id": "pred:branch:b1.model:rf:FIT_CV",
             "fold_id": "fold:0",
+            "prediction_level": "sample",
             "row_count": 2,
             "sample_ids": [
               "sample:1",
               "sample:2"
             ],
-            "content_fingerprint": "e47012c3c95f07a95d64b03890af8a2a92c7a69ac4ef1ce49a0a7d6b4c3d770a",
-            "prediction_level": "sample"
+            "content_fingerprint": "e47012c3c95f07a95d64b03890af8a2a92c7a69ac4ef1ce49a0a7d6b4c3d770a"
           },
           {
             "prediction_id": "pred:branch:b1.model:rf:FIT_CV",
             "fold_id": "fold:1",
+            "prediction_level": "sample",
             "row_count": 2,
             "sample_ids": [
               "sample:3",
               "sample:4"
             ],
-            "content_fingerprint": "d5cc8055ca12b75f8ebcb324f3e743958fb99b88ab5b44e0889a077751b3f51c",
-            "prediction_level": "sample"
+            "content_fingerprint": "d5cc8055ca12b75f8ebcb324f3e743958fb99b88ab5b44e0889a077751b3f51c"
           }
-        ],
-        "prediction_level": "sample",
-        "cache_namespace_fingerprints": [
-          "3a4a62cbb09f87b125280481b75ff8774e51c6f39acb2f3042afb8b6418f9fef",
-          "bf086d3bd048b899f4ad98936e890d2579cfbb1b98507b6313fb8a7f5ed5230e"
         ]
       }
     ],
+    "raw_artifact_payloads": {
+      "artifact:branch:b0.model:ridge:refit": "TjRNTQBhcmNoaXZlLXYyLW5hdGl2ZS1maXh0dXJlAGFydGlmYWN0OmJyYW5jaDpiMC5tb2RlbDpyaWRnZTpyZWZpdA==",
+      "artifact:branch:b1.model:rf:refit": "TjRNTQBhcmNoaXZlLXYyLW5hdGl2ZS1maXh0dXJlAGFydGlmYWN0OmJyYW5jaDpiMS5tb2RlbDpyZjpyZWZpdA==",
+      "artifact:merge:stack.pred_plus_original.meta:ridge:refit": "TjRNTQBhcmNoaXZlLXYyLW5hdGl2ZS1maXh0dXJlAGFydGlmYWN0Om1lcmdlOnN0YWNrLnByZWRfcGx1c19vcmlnaW5hbC5tZXRhOnJpZGdlOnJlZml0"
+    },
     "scores": {
       "schema_version": 2,
       "plan_id": "plan:fixture.execution.branch_merge",
@@ -1899,233 +1904,8 @@
     ],
     "unsafe_flags": [],
     "metadata": {
-      "contract_fixture": "training_outcome.v1"
-    },
-    "raw_artifact_payloads": {
-      "artifact:branch:b0.model:ridge:refit": [
-        78,
-        52,
-        77,
-        77,
-        0,
-        97,
-        114,
-        99,
-        104,
-        105,
-        118,
-        101,
-        45,
-        118,
-        50,
-        45,
-        110,
-        97,
-        116,
-        105,
-        118,
-        101,
-        45,
-        102,
-        105,
-        120,
-        116,
-        117,
-        114,
-        101,
-        0,
-        97,
-        114,
-        116,
-        105,
-        102,
-        97,
-        99,
-        116,
-        58,
-        98,
-        114,
-        97,
-        110,
-        99,
-        104,
-        58,
-        98,
-        48,
-        46,
-        109,
-        111,
-        100,
-        101,
-        108,
-        58,
-        114,
-        105,
-        100,
-        103,
-        101,
-        58,
-        114,
-        101,
-        102,
-        105,
-        116
-      ],
-      "artifact:branch:b1.model:rf:refit": [
-        78,
-        52,
-        77,
-        77,
-        0,
-        97,
-        114,
-        99,
-        104,
-        105,
-        118,
-        101,
-        45,
-        118,
-        50,
-        45,
-        110,
-        97,
-        116,
-        105,
-        118,
-        101,
-        45,
-        102,
-        105,
-        120,
-        116,
-        117,
-        114,
-        101,
-        0,
-        97,
-        114,
-        116,
-        105,
-        102,
-        97,
-        99,
-        116,
-        58,
-        98,
-        114,
-        97,
-        110,
-        99,
-        104,
-        58,
-        98,
-        49,
-        46,
-        109,
-        111,
-        100,
-        101,
-        108,
-        58,
-        114,
-        102,
-        58,
-        114,
-        101,
-        102,
-        105,
-        116
-      ],
-      "artifact:merge:stack.pred_plus_original.meta:ridge:refit": [
-        78,
-        52,
-        77,
-        77,
-        0,
-        97,
-        114,
-        99,
-        104,
-        105,
-        118,
-        101,
-        45,
-        118,
-        50,
-        45,
-        110,
-        97,
-        116,
-        105,
-        118,
-        101,
-        45,
-        102,
-        105,
-        120,
-        116,
-        117,
-        114,
-        101,
-        0,
-        97,
-        114,
-        116,
-        105,
-        102,
-        97,
-        99,
-        116,
-        58,
-        109,
-        101,
-        114,
-        103,
-        101,
-        58,
-        115,
-        116,
-        97,
-        99,
-        107,
-        46,
-        112,
-        114,
-        101,
-        100,
-        95,
-        112,
-        108,
-        117,
-        115,
-        95,
-        111,
-        114,
-        105,
-        103,
-        105,
-        110,
-        97,
-        108,
-        46,
-        109,
-        101,
-        116,
-        97,
-        58,
-        114,
-        105,
-        100,
-        103,
-        101,
-        58,
-        114,
-        101,
-        102,
-        105,
-        116
-      ]
+      "contract_fixture": "training_outcome.v2",
+      "oof_cache_namespace_seed": 12345
     }
   },
   "output_bindings": [
@@ -2276,5 +2056,5 @@
       "load_mode": "native_portable"
     }
   ],
-  "package_fingerprint": "907cf86c7e00435133a147c3943db2174fab03aa61e3f4ec0364cee054e6c60d"
+  "package_fingerprint": "8ac685aead3385331101980116ed2844a3200d90f293bf3feac76d4205a02449"
 }

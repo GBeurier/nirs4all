@@ -106,7 +106,7 @@
           "required": ["graph", "execution_bundle", "training_outcome", "prediction_cache_payload_set", "score_set"],
           "properties": {
             "graph": { "$ref": "#/$defs/graph_v1_ref" },
-            "execution_bundle": { "$ref": "#/$defs/execution_bundle_v2_ref" },
+            "execution_bundle": { "$ref": "#/$defs/execution_bundle_v3_ref" },
             "training_outcome": { "$ref": "#/$defs/training_outcome_v2_ref" },
             "prediction_cache_payload_set": { "$ref": "#/$defs/prediction_cache_payload_set_v2_ref" },
             "score_set": { "$ref": "#/$defs/score_set_v2_ref" }
@@ -318,9 +318,6 @@
       ],
       "unevaluatedProperties": false
     },
-    "execution_bundle_v2_ref": {
-      "$ref": "#/$defs/dagml_runtime_v2_execution_bundle"
-    },
     "training_outcome_v2_ref": {
       "$ref": "#/$defs/dagml_runtime_v2_training_outcome"
     },
@@ -330,7 +327,7 @@
     "score_set_v2_ref": {
       "$ref": "#/$defs/dagml_runtime_v2_score_set"
     },
-    "dagml_runtime_v2_execution_bundle": {
+    "execution_bundle_v3_ref": {
       "allOf": [
         { "$ref": "#/$defs/member_ref" },
         {
@@ -338,8 +335,8 @@
           "required": ["owner", "schema_id", "schema_version", "producer_port_required"],
           "properties": {
             "owner": { "const": "dag-ml" },
-            "schema_id": { "const": "https://github.com/GBeurier/dag-ml/schemas/execution_bundle.v2.schema.json" },
-            "schema_version": { "const": 2 },
+            "schema_id": { "const": "https://github.com/GBeurier/dag-ml/schemas/execution_bundle.v3.schema.json" },
+            "schema_version": { "const": 3 },
             "producer_port_required": { "const": true },
             "semantic_fingerprint": { "$ref": "#/$defs/sha256" },
             "semantic_profile": { "const": "dagml_tcv1" }

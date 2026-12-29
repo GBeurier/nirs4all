@@ -1597,8 +1597,8 @@
         ],
         "prediction_level": "sample",
         "cache_namespace_fingerprints": [
-          "8e0d2bca968c227cff2b5b1a952f71e90a100be07507129f88d19dbc748690fa",
-          "e984ebac52ebef3258c10dd81021a6c0d17feef95061968ce8ccbc760afa934d"
+          "282e7748d40cb759a4cb4eb54b6b05afba7c5934de8a3e884a50702af3a5f14d",
+          "e06a0df3121e3853738f1f883291ba0351a6bb51a5a820e22a8449ad9f804d5b"
         ]
       },
       {
@@ -1657,8 +1657,8 @@
         ],
         "prediction_level": "sample",
         "cache_namespace_fingerprints": [
-          "3a4a62cbb09f87b125280481b75ff8774e51c6f39acb2f3042afb8b6418f9fef",
-          "bf086d3bd048b899f4ad98936e890d2579cfbb1b98507b6313fb8a7f5ed5230e"
+          "3434e3dd8b90e3c7c5642bfb9d81e613d18f71df60ea42680305e339f850cceb",
+          "46315c03b96a32fb9972b3eedeb5bf60198df7ee31047c35b2e3009ddb19169c"
         ]
       }
     ]
@@ -1737,7 +1737,7 @@
   },
   "execution_bundle": {
     "bundle_id": "bundle:estimator.contract",
-    "schema_version": 2,
+    "schema_version": 3,
     "plan_id": "plan:fixture.execution.branch_merge",
     "graph_fingerprint": "5ff380e69dad7b2f67725483afd8b917b3d2bcde7190c4cfa952b6c227d773d5",
     "campaign_fingerprint": "0778413bc8e3069ef4c2148cb17a5e15ec8ffbc38ca588d2146c6d2aee713c05",
@@ -1924,8 +1924,8 @@
         ],
         "prediction_level": "sample",
         "cache_namespace_fingerprints": [
-          "8e0d2bca968c227cff2b5b1a952f71e90a100be07507129f88d19dbc748690fa",
-          "e984ebac52ebef3258c10dd81021a6c0d17feef95061968ce8ccbc760afa934d"
+          "282e7748d40cb759a4cb4eb54b6b05afba7c5934de8a3e884a50702af3a5f14d",
+          "e06a0df3121e3853738f1f883291ba0351a6bb51a5a820e22a8449ad9f804d5b"
         ]
       },
       {
@@ -1976,8 +1976,8 @@
         ],
         "prediction_level": "sample",
         "cache_namespace_fingerprints": [
-          "3a4a62cbb09f87b125280481b75ff8774e51c6f39acb2f3042afb8b6418f9fef",
-          "bf086d3bd048b899f4ad98936e890d2579cfbb1b98507b6313fb8a7f5ed5230e"
+          "3434e3dd8b90e3c7c5642bfb9d81e613d18f71df60ea42680305e339f850cceb",
+          "46315c03b96a32fb9972b3eedeb5bf60198df7ee31047c35b2e3009ddb19169c"
         ]
       }
     ],
@@ -2053,7 +2053,8 @@
     ],
     "unsafe_flags": [],
     "metadata": {
-      "contract_fixture": "training_outcome.v1"
+      "contract_fixture": "training_outcome.v2",
+      "oof_cache_namespace_seed": 12345
     }
   },
   "replayable_phases": [
@@ -2064,5 +2065,5 @@
     "contract_fixture": true,
     "refit_disabled_for_hpo": false
   },
-  "outcome_fingerprint": "36b571b3ba37e766eda78fd550b1c88b17dc867dcba2f1763e20382c4be6bfbe"
+  "outcome_fingerprint": "4acf0770339f1b356b689e36924bef84dd9d8a502fb074e2ed447f2b0937a6bf"
 }

@@ -419,8 +419,7 @@ fn project_native_archive(
         .predictor_package()
         .map_err(|error| error.to_string())?;
 
-    if package.schema_version != 2
-        || package.fitted_artifact_mode != FittedArtifactMode::PortableRequired
+    if package.fitted_artifact_mode != FittedArtifactMode::PortableRequired
         || package.predictor_node_ids.len() != 1
         || package.artifact_bindings.len() != 1
         || package.output_bindings.len() != 1

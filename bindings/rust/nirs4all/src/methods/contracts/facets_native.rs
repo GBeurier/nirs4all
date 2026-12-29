@@ -209,13 +209,6 @@ pub(crate) fn native_predictor(
     outcome: &TrainingOutcome,
     package: &PortablePredictorPackage,
 ) -> FacetResult<()> {
-    // Both values come from current owner proofs. build_training_proofs below
-    // additionally enforces their exact cross-links before publishing facets.
-    if package.schema_version != 2 || outcome.schema_version != 2 {
-        return Err(invalid_payload(
-            "native predictor requires Package2 and TrainingOutcome2",
-        ));
-    }
     if package.fitted_artifact_mode != FittedArtifactMode::PortableRequired
         || package
             .artifact_bindings
@@ -228,9 +221,6 @@ pub(crate) fn native_predictor(
     }
     if let Some(caches) = &outcome.portable_prediction_caches {
         caches.validate_against_bundle(&outcome.execution_bundle)?;
-        if caches.schema_version != 2 {
-            return Err(invalid_payload("native predictor requires cache schema2"));
-        }
     } else {
         let bundle = &outcome.execution_bundle;
         if !bundle.prediction_requirements.is_empty()
@@ -247,9 +237,6 @@ pub(crate) fn native_predictor(
                 "absent prediction caches require proof of no OOF cache dependency",
             ));
         }
-    }
-    if outcome.score_set.schema_version != 2 {
-        return Err(invalid_payload("native predictor requires score schema2"));
     }
     native_records(
         &package.effective_plan,
@@ -307,11 +294,6 @@ fn native_predictor_facets(
     states: &StatesBeside,
 ) -> FacetResult<ArtifactFacetExport> {
     let (outcome, package) = trained_owner_proofs(outcome_bytes, package_bytes, states)?;
-    for proof in [&outcome, &package] {
-        if proof.content_type().version != 2 {
-            return Err(unsupported_payload(proof.content_type().id.clone()));
-        }
-    }
     let training = outcome
         .training_outcome()
         .ok_or_else(|| error("expected training outcome"))?;
@@ -492,7 +474,7 @@ pub fn validate_selected_native_closure(
 }
 
 #[cfg(test)]
-mod legacy_semantics_tests {
+mod tests {
     use super::*;
     use dag_ml_core::bundle::{BundlePredictionCacheRecord, BundlePredictionRequirement};
     use dag_ml_core::bundle::{ExecutionBundle, PREDICTION_CACHE_PAYLOAD_SCHEMA_VERSION};
@@ -502,7 +484,7 @@ mod legacy_semantics_tests {
 
     fn empty_bundle() -> ExecutionBundle {
         serde_json::from_value(json!({
-            "bundle_id": "bundle:native.empty-cache", "schema_version": 2,
+            "bundle_id": "bundle:native.empty-cache", "schema_version": dag_ml_core::EXECUTION_BUNDLE_SCHEMA_VERSION,
             "plan_id": "plan:native.empty-cache", "graph_fingerprint": "a".repeat(64),
             "campaign_fingerprint": "b".repeat(64), "controller_fingerprint": "c".repeat(64),
         }))
@@ -524,11 +506,6 @@ mod legacy_semantics_tests {
             &dag_ml_core::stable_json_bytes(outcome).unwrap(),
             &dag_ml_core::stable_json_bytes(package).unwrap(),
         )
-    }
-
-    /// A state of a bundle of version 2.
-    fn as_numbers(state: &[u8]) -> StateBytes {
-        serde_json::from_value(json!(state)).unwrap()
     }
 
     struct Members(BTreeMap<String, StateBytes>);
@@ -607,7 +584,7 @@ mod legacy_semantics_tests {
             outcome
                 .execution_bundle
                 .raw_artifact_payloads
-                .insert(record.artifact.id.clone(), as_numbers(&payload));
+                .insert(record.artifact.id.clone(), payload.into());
         }
         let role_nodes = outcome
             .execution_bundle
@@ -737,11 +714,11 @@ mod legacy_semantics_tests {
             let export = predictor_facets(&outcome, &package).unwrap();
             let closure = selected(&export).unwrap();
             assert_eq!(
-                closure.root().original_bytes(),
+                closure.root().complete_json().unwrap(),
                 dag_ml_core::stable_json_bytes(&package).unwrap()
             );
             assert_eq!(
-                closure.evidence().unwrap().original_bytes(),
+                closure.evidence().unwrap().complete_json().unwrap(),
                 dag_ml_core::stable_json_bytes(&outcome).unwrap()
             );
             assert_eq!(
@@ -876,7 +853,7 @@ mod legacy_semantics_tests {
             outcome
                 .execution_bundle
                 .raw_artifact_payloads
-                .insert(changed.id.clone(), as_numbers(&bytes));
+                .insert(changed.id.clone(), bytes.into());
             for lineage in &mut outcome.lineage {
                 for artifact in &mut lineage.artifact_refs {
                     if artifact.id == changed.id {
@@ -1130,7 +1107,7 @@ mod legacy_semantics_tests {
             outcome
                 .execution_bundle
                 .raw_artifact_payloads
-                .insert(record.artifact.id.clone(), as_numbers(&payload));
+                .insert(record.artifact.id.clone(), payload.into());
         }
         let portable_artifacts = outcome
             .execution_bundle

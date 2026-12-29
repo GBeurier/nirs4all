@@ -231,7 +231,7 @@
       "expected_error": "schema_refusal"
     },
     {
-      "id": "execution_bundle_v2_mixing_is_refused",
+      "id": "execution_bundle_v3_mixing_is_refused",
       "base": "archive_v3",
       "mutations": [
         {
@@ -242,7 +242,7 @@
             "execution_bundle",
             "schema_id"
           ],
-          "value": "https://github.com/GBeurier/dag-ml/schemas/execution_bundle.v2.schema.json"
+          "value": "https://github.com/GBeurier/dag-ml/schemas/execution_bundle.v3.schema.json"
         },
         {
           "op": "replace",
@@ -252,7 +252,7 @@
             "execution_bundle",
             "schema_version"
           ],
-          "value": 2
+          "value": 3
         }
       ],
       "expected_error": "schema_refusal"

@@ -9,14 +9,23 @@ use nirs4all::methods::{
 use serde_json::json;
 use sha2::Digest;
 
-fn proof(id: &str, version: u32, bytes: &[u8]) -> ValidatedOwnerArtifact {
+fn owner_proof<T: serde::Serialize>(
+    id: &str,
+    version: u32,
+    value: &T,
+    states: &FittedStates,
+) -> FacetResult<ValidatedOwnerArtifact> {
+    let states = states
+        .values()
+        .map(|state| (state.sha256().into(), state.clone()))
+        .collect();
+    let bytes = without_states(|| serde_json::to_vec(value)).unwrap();
     nirs4all::methods::validate_methods_facet_beside(
         &FacetContentType::new(id, version),
-        bytes,
-        &StatesBeside::new(),
+        &bytes,
+        &states,
     )
-    .unwrap()
-    .unwrap()
+    .map(Option::unwrap)
 }
 
 #[test]
@@ -110,7 +119,12 @@ fn actual_role_pipeline_closure_resolves_exact_members_and_refuses_mutations() {
         build_training_artifact_facets_from_bytes(ROLE_OUTCOME.as_bytes(), ROLE_PACKAGE.as_bytes())
             .unwrap();
     export.validate().unwrap();
-    assert_eq!(export.members["dagml/model.json"], ROLE_PACKAGE.as_bytes());
+    assert_eq!(
+        export.context.owner_proofs["model"]
+            .complete_json()
+            .unwrap(),
+        ROLE_PACKAGE.as_bytes()
+    );
     let artifact = export
         .graph
         .artifacts
@@ -185,13 +199,14 @@ fn actual_role_pipeline_closure_resolves_exact_members_and_refuses_mutations() {
     changed
         .execution_bundle
         .raw_artifact_payloads
-        .insert(id, as_numbers(&bytes));
+        .insert(id, bytes.into());
     update_package_fingerprints(&mut changed);
     assert!(matches!(
-        nirs4all::methods::validate_methods_facet_beside(
-            &FacetContentType::new(FACET_PREDICTOR_PACKAGE, 2),
-            &serde_json::to_vec(&changed).unwrap(),
-            &StatesBeside::new()
+        owner_proof(
+            FACET_PREDICTOR_PACKAGE,
+            2,
+            &changed,
+            &changed.execution_bundle.raw_artifact_payloads
         ),
         Err(FacetRefusal::OwnerValidation { .. })
     ));
@@ -221,11 +236,7 @@ fn same_sha_states_deduplicate_within_facet_and_resolve_by_artifact_id() {
         .artifact_bindings
         .sort_by(|a, b| a.artifact_id.cmp(&b.artifact_id));
     update_package_fingerprints(&mut package);
-    let proof = proof(
-        FACET_PREDICTOR_PACKAGE,
-        2,
-        &serde_json::to_vec(&package).unwrap(),
-    );
+    let proof = proof_for_package(&package);
     let expected = expected_facet_state_members("model", &proof).unwrap();
     assert_eq!(expected.len(), 2);
     assert_eq!(expected[0].member_path, expected[1].member_path);
@@ -290,13 +301,13 @@ fn same_sha_states_deduplicate_within_facet_and_resolve_by_artifact_id() {
 }
 
 fn proof_for_package(package: &PortablePredictorPackage) -> ValidatedOwnerArtifact {
-    let content = FacetContentType::new(FACET_PREDICTOR_PACKAGE, package.schema_version);
-    let bytes = without_states(|| serde_json::to_vec(package)).unwrap();
-    let states = package.execution_bundle.raw_artifact_payloads.values();
-    let states = states.map(|state| (state.sha256().into(), state.clone()));
-    let proof =
-        nirs4all::methods::validate_methods_facet_beside(&content, &bytes, &states.collect());
-    proof.unwrap().unwrap()
+    owner_proof(
+        FACET_PREDICTOR_PACKAGE,
+        package.schema_version,
+        package,
+        &package.execution_bundle.raw_artifact_payloads,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -439,7 +450,7 @@ fn reseal_js_role_v2_candidate(
     artifact.uri = Some(format!("artifacts/{raw}.json"));
     package
         .raw_artifact_payloads
-        .insert(artifact.id.clone(), as_numbers(&bytes));
+        .insert(artifact.id.clone(), bytes.into());
     package.package_fingerprint = package.compute_fingerprint().unwrap();
     package.validate().unwrap();
 }
@@ -448,14 +459,23 @@ fn reseal_js_role_v2_candidate(
 fn genuine_js_v2_initial_refit_facets_preserve_bytes_and_bind_recipe() {
     assert_eq!(
         format!("{:x}", sha2::Sha256::digest(JS_ROLE_V2_INITIAL)),
-        "20552dc6779a742f8cddc02a13cf7c3c14056144054fc516a461a4c1def3a918"
+        "e99dfe823b9836d2b81443beb0721ea977c935a587014047dd946ecd03538d24"
     );
     let (package, wrapper) = js_role_v2_source();
-    let validated = proof(FACET_INITIAL_REFIT, 1, JS_ROLE_V2_INITIAL);
-    assert_eq!(validated.original_bytes(), JS_ROLE_V2_INITIAL);
+    let validated = owner_proof(
+        FACET_INITIAL_REFIT,
+        package.schema_version,
+        &package,
+        &package.raw_artifact_payloads,
+    )
+    .unwrap();
+    assert_eq!(
+        validated.complete_json().unwrap().as_ref(),
+        JS_ROLE_V2_INITIAL
+    );
     assert_eq!(
         validated.identity().fingerprint,
-        "27bf09eb9aa7bf96e6c72cea45690d75a96b13d6967f3500cdeeaa67668b42ab"
+        "f5fb20d47d7d6bc0596d4ae695e05e5066627b1fb951d9922c82d2bb0c8c7d4c"
     );
     assert_eq!(package.package_id, "package:web-holdout");
     assert_eq!(package.run_id.as_str(), "run:web-holdout-refit");
@@ -509,8 +529,12 @@ fn genuine_js_v2_initial_refit_facets_preserve_bytes_and_bind_recipe() {
     );
     let export = build_initial_refit_artifact_facets(&package).unwrap();
     export.validate().unwrap();
-    let exported: InitialFullRefitPackage =
-        serde_json::from_slice(&export.members["dagml/full_refit.json"]).unwrap();
+    let exported: InitialFullRefitPackage = serde_json::from_slice(
+        &export.context.owner_proofs["full_refit"]
+            .complete_json()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(exported, package);
     let full_refit = export
         .graph
@@ -663,11 +687,11 @@ fn js_v2_role_facets_refuse_profile_and_recipe_mismatches() {
             _ => unreachable!(),
         }
         reseal_js_role_v2_candidate(&mut package, &mut wrapper, rebuild_plan);
-        let bytes = serde_json::to_vec(&package).unwrap();
-        let refusal = nirs4all::methods::validate_methods_facet_beside(
-            &FacetContentType::new(FACET_INITIAL_REFIT, 1),
-            &bytes,
-            &StatesBeside::new(),
+        let refusal = owner_proof(
+            FACET_INITIAL_REFIT,
+            package.schema_version,
+            &package,
+            &package.raw_artifact_payloads,
         )
         .unwrap_err()
         .to_string();
@@ -677,7 +701,7 @@ fn js_v2_role_facets_refuse_profile_and_recipe_mismatches() {
 
 #[test]
 fn js_v2_role_facets_keep_state_inventory_opaque_and_bounded() {
-    let (_, wrapper) = js_role_v2_source();
+    let (package, wrapper) = js_role_v2_source();
     let states: Vec<Vec<u8>> = serde_json::from_value(wrapper["states"].clone()).unwrap();
     assert_eq!(
         states.iter().map(Vec::len).collect::<Vec<_>>(),
@@ -691,7 +715,13 @@ fn js_v2_role_facets_keep_state_inventory_opaque_and_bounded() {
         assert!(state.starts_with(b"N4ME"));
         assert_eq!(format!("{:x}", sha2::Sha256::digest(state)), sha);
     }
-    let validated = proof(FACET_INITIAL_REFIT, 1, JS_ROLE_V2_INITIAL);
+    let validated = owner_proof(
+        FACET_INITIAL_REFIT,
+        package.schema_version,
+        &package,
+        &package.raw_artifact_payloads,
+    )
+    .unwrap();
     let inspection = inspect_facet_model_states(&validated).unwrap();
     assert_eq!(inspection.len(), 1);
     assert!(inspection.iter().all(|state| {
@@ -710,10 +740,11 @@ fn js_v2_role_facets_keep_state_inventory_opaque_and_bounded() {
             _ => unreachable!(),
         }
         reseal_js_role_v2_candidate(&mut package, &mut wrapper, false);
-        let refusal = nirs4all::methods::validate_methods_facet_beside(
-            &FacetContentType::new(FACET_INITIAL_REFIT, 1),
-            &serde_json::to_vec(&package).unwrap(),
-            &StatesBeside::new(),
+        let refusal = owner_proof(
+            FACET_INITIAL_REFIT,
+            package.schema_version,
+            &package,
+            &package.raw_artifact_payloads,
         )
         .unwrap_err()
         .to_string();
@@ -729,11 +760,7 @@ fn add_model_reference(
     id: &str,
     package: &PortablePredictorPackage,
 ) {
-    let proof = proof(
-        FACET_PREDICTOR_PACKAGE,
-        package.schema_version,
-        &serde_json::to_vec(package).unwrap(),
-    );
+    let proof = proof_for_package(package);
     let mut artifact = export
         .graph
         .artifacts
@@ -771,8 +798,14 @@ fn actual_owner_child_refit_preserves_distinct_target_and_source_scope() {
     let (parent, package, child) = role_source();
     let export = build_refit_artifact_facets(&child, &parent, &package).unwrap();
     export.validate().unwrap();
-    let child_proof = proof(FACET_REFIT_V3, 3, ROLE_CHILD.as_bytes());
-    assert_eq!(child_proof.original_bytes(), ROLE_CHILD.as_bytes());
+    let child_proof = owner_proof(
+        FACET_REFIT_V3,
+        3,
+        &child,
+        &child.outcome.execution_bundle.raw_artifact_payloads,
+    )
+    .unwrap();
+    assert_eq!(child_proof.complete_json().unwrap(), ROLE_CHILD.as_bytes());
     assert_eq!(refit_verdict(&export), FacetSemanticStatus::Validated);
     assert_ne!(
         parent.training_request_fingerprint,
@@ -802,11 +835,13 @@ fn actual_owner_child_refit_preserves_distinct_target_and_source_scope() {
     replace_proof(
         &mut wrong,
         "evidence",
-        proof(
+        owner_proof(
             FACET_TRAINING_OUTCOME,
             2,
-            &serde_json::to_vec(&wrong_parent).unwrap(),
-        ),
+            &wrong_parent,
+            &wrong_parent.execution_bundle.raw_artifact_payloads,
+        )
+        .unwrap(),
     );
     assert_eq!(refit_verdict(&wrong), FacetSemanticStatus::Mismatch);
     assert!(matches!(
@@ -878,11 +913,13 @@ fn initial_full_refit_cannot_claim_an_actual_cv_parent() {
         InitialFullRefitPackage::from_json(std::str::from_utf8(INITIAL).unwrap()).unwrap();
     let mut export = build_initial_refit_artifact_facets(&initial).unwrap();
     let parent = TrainingOutcome::from_json(ROLE_OUTCOME).unwrap();
-    let parent = proof(
+    let parent = owner_proof(
         FACET_TRAINING_OUTCOME,
         2,
-        &serde_json::to_vec(&parent).unwrap(),
-    );
+        &parent,
+        &parent.execution_bundle.raw_artifact_payloads,
+    )
+    .unwrap();
     export.graph.artifacts.push(ArtifactFacet {
         id: "evidence".into(),
         kind: ArtifactFacetKind::TrainingEvidence,
@@ -915,11 +952,6 @@ fn initial_full_refit_cannot_claim_an_actual_cv_parent() {
 fn genuine_role_export() -> ArtifactFacetExport {
     build_training_artifact_facets_from_bytes(ROLE_OUTCOME.as_bytes(), ROLE_PACKAGE.as_bytes())
         .unwrap()
-}
-
-/// A state of a bundle of version 2.
-fn as_numbers(state: &[u8]) -> StateBytes {
-    serde_json::from_value(json!(state)).unwrap()
 }
 
 fn append_physical_member(export: &mut ArtifactFacetExport, id: &str, path: &str, bytes: Vec<u8>) {
@@ -1245,9 +1277,11 @@ fn declared_content_version_disagreement_is_structural() {
     let (_, package, _) = role_source();
     assert_eq!(package.schema_version, 2);
     assert!(matches!(
-        validate_owner_facet_bytes(
-            &FacetContentType::new(FACET_PREDICTOR_PACKAGE, 1),
-            ROLE_PACKAGE.as_bytes()
+        owner_proof(
+            FACET_PREDICTOR_PACKAGE,
+            1,
+            &package,
+            &package.execution_bundle.raw_artifact_payloads
         ),
         Err(FacetRefusal::InvalidStructure { .. })
     ));

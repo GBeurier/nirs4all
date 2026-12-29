@@ -4,8 +4,8 @@
     "sha256": "6b30609253276c3da627257ada78ad1ee1eaa8ffff70515fc491c30e9d666905"
   },
   "dagml/model.json": {
-    "byte_length": 31287,
-    "sha256": "66169d521d94d5f74361f144934828ded0851b0f63ccadec43d05d0568b8c4e9"
+    "byte_length": 24931,
+    "sha256": "fa6c8b5f15cf7ac334e59cca8d5047609d5e8655f3a45ad4018ffbe317f7b2fc"
   },
   "dagml/plan.json": {
     "byte_length": 7819,
@@ -20,12 +20,12 @@
     "sha256": "29e551bf063cc719d05d314f41e3bd31665b3ebff2ad859c7ab73a385df6107f"
   },
   "dagml/result.json": {
-    "byte_length": 39799,
-    "sha256": "41b7de234d2a760e75c9fe43a03a0ed147eca679dc2cc830f072659a9b3ee1f1"
+    "byte_length": 33443,
+    "sha256": "dc85799925713b0b554b5b7c0a6d5d12d8e1ca4728f30a12a89c5f00119c1f19"
   },
   "dagml/run.json": {
-    "byte_length": 15079,
-    "sha256": "91d35414486b717ccb9488c4b2ac92437647262657f8cb025163f54c24f7825f"
+    "byte_length": 8723,
+    "sha256": "94fba7839a18c8af2909cf4e645cab81425d9a53b1ee35f73ed4485b6b8c93d9"
   },
   "dagml/score.json": {
     "byte_length": 6807,

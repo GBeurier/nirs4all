@@ -10,11 +10,11 @@
     {"name": "no catalog", "accept": false, "change": {"set": {"/catalog": null}}},
     {"name": "missing catalog file", "accept": false, "change": {"remove": ["catalog.sqlite"]}},
     {"name": "changed catalog file", "accept": false, "change": {"append": "catalog.sqlite"}},
-    {"name": "changed object", "accept": false, "change": {"append": "objects/b8ccac0e8d18be98090abb5a25ad33003464a04216998a5a47f01bddb1ebb864"}},
-    {"name": "missing object", "accept": false, "change": {"remove": ["objects/4b7289767db0cd195a6b55eeedaf390181c57a52b14a831b3a7438e9c22ffdc5"]}},
-    {"name": "missing object, also absent from the index", "accept": false, "change": {"remove": ["objects/4b7289767db0cd195a6b55eeedaf390181c57a52b14a831b3a7438e9c22ffdc5"], "unset": ["/files/objects~14b7289767db0cd195a6b55eeedaf390181c57a52b14a831b3a7438e9c22ffdc5"]}},
+    {"name": "changed object", "accept": false, "change": {"append": "objects/bdca723437da76dec1bf8937b9897e882a5dfb84a00c91803629537ad3f18be5"}},
+    {"name": "missing object", "accept": false, "change": {"remove": ["objects/72aea90f91661336a422d1673d37b08166b70e2e5a4e55f4bb6df85957c755f5"]}},
+    {"name": "missing object, also absent from the index", "accept": false, "change": {"remove": ["objects/72aea90f91661336a422d1673d37b08166b70e2e5a4e55f4bb6df85957c755f5"], "unset": ["/files/objects~172aea90f91661336a422d1673d37b08166b70e2e5a4e55f4bb6df85957c755f5"]}},
     {"name": "object that the index does not list", "accept": false, "change": {"add": {"objects/c8dee78f8c7b466c881847accc196998bad00e2b96c5ef913dfbe454d3807c96": "extra"}}},
-    {"name": "object under another digest", "accept": false, "change": {"rename": {"objects/b8ccac0e8d18be98090abb5a25ad33003464a04216998a5a47f01bddb1ebb864": "objects/0000000000000000000000000000000000000000000000000000000000000000"}}},
+    {"name": "object under another digest", "accept": false, "change": {"rename": {"objects/bdca723437da76dec1bf8937b9897e882a5dfb84a00c91803629537ad3f18be5": "objects/0000000000000000000000000000000000000000000000000000000000000000"}}},
     {"name": "path outside the project", "accept": false, "change": {"add": {"../escaped": "extra"}, "set": {"/files/..~1escaped": "c8dee78f8c7b466c881847accc196998bad00e2b96c5ef913dfbe454d3807c96"}}},
     {"name": "two runs with one ID", "accept": false, "change": {"repeat": "/catalog/runs"}},
     {"name": "two records with one ID", "accept": false, "change": {"repeat": "/catalog/records"}},
@@ -28,14 +28,14 @@
     {"name": "record that refers to an unknown run", "accept": false, "change": {"set": {"/catalog/records/0/references/0/run_id": "run:other"}}},
     {"name": "changed score with a consistent digest", "accept": false, "change": {"rewrite": ["objects/743166d8ec09ec3f5959594842ea8247f77da5b343b260bb4a26999d45024f59", "0.49663340521480914", "0.39663340521480914"]}},
     {"name": "changed prediction with a consistent digest", "accept": false, "change": {"rewrite": ["objects/3a4ce0ce0ff52699dc55212ff501516d3e179c279e7ab5d74e55465b7c8923e8", "\u0088e\u00bb\u00b9\u0086\u00e5\u0003@", "U2\u0088\u0086S\u00b2\u0004@"]}},
-    {"name": "changed experiment run with a consistent digest", "accept": false, "change": {"rewrite": ["objects/aa28e755657e55b9840ee22efbb0b9b501a05517c3de4c7641c2de4df0c9797d", "run:snapshot", "run:snapshut"]}},
-    {"name": "changed record ID with a consistent digest", "accept": false, "change": {"rewrite": ["objects/b8ccac0e8d18be98090abb5a25ad33003464a04216998a5a47f01bddb1ebb864", "\"one\"", "\"two\""]}},
+    {"name": "changed experiment run with a consistent digest", "accept": false, "change": {"rewrite": ["objects/ea7b23c711a9ae82a07025b2a0209c2ea8d5653bab376966029ed699c55856cb", "run:snapshot", "run:snapshut"]}},
+    {"name": "changed record ID with a consistent digest", "accept": false, "change": {"rewrite": ["objects/bdca723437da76dec1bf8937b9897e882a5dfb84a00c91803629537ad3f18be5", "\"one\"", "\"two\""]}},
     {"name": "another workspace ID", "accept": false, "change": {"set": {"/workspace_id": "other"}}, "needs": "catalog"},
     {"name": "another project ID", "accept": false, "change": {"set": {"/project_id": "other"}}, "needs": "catalog"},
     {"name": "another revision", "accept": false, "change": {"set": {"/revision": 3}}, "needs": "catalog"},
     {"name": "unknown index field", "accept": true, "change": {"set": {"/extra": true}}},
     {"name": "records dropped from the index", "accept": false, "change": {"set": {"/catalog/records": []}}, "needs": "catalog"},
     {"name": "extra object listed in the index", "accept": false, "change": {"add": {"objects/c8dee78f8c7b466c881847accc196998bad00e2b96c5ef913dfbe454d3807c96": "extra"}, "set": {"/files/objects~1c8dee78f8c7b466c881847accc196998bad00e2b96c5ef913dfbe454d3807c96": "c8dee78f8c7b466c881847accc196998bad00e2b96c5ef913dfbe454d3807c96"}}, "needs": "catalog"},
-    {"name": "changed record payload with a consistent digest", "accept": false, "change": {"rewrite": ["objects/b8ccac0e8d18be98090abb5a25ad33003464a04216998a5a47f01bddb1ebb864", "0.1", "0.2"]}, "needs": "catalog"}
+    {"name": "changed record payload with a consistent digest", "accept": false, "change": {"rewrite": ["objects/bdca723437da76dec1bf8937b9897e882a5dfb84a00c91803629537ad3f18be5", "0.1", "0.2"]}, "needs": "catalog"}
   ]
 }
