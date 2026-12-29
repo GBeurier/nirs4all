@@ -107,8 +107,9 @@ fn the_folds_choose_between_the_best_chains_or_the_model_reads_them_together() {
     let data = two_instruments();
     let several = run(listed(json!({"top_k": 2})), &data).unwrap();
     assert_eq!(oof(&several).len(), 2);
+    // The third chain is no step at all: the folds, on the first instrument, cannot judge it.
     let default = run(listed(json!({})), &data).unwrap();
-    assert_eq!(oof(&default).len(), 3);
+    assert_eq!(oof(&default), oof(&several));
     let merged = run(listed(json!({"top_k": 2, "merge": true})), &data).unwrap();
     let chosen = choice(&merged)["chosen"].clone();
     let ridge = json!({"model": {"class": RIDGE, "params": {"alpha": 0.5}}});
@@ -118,6 +119,27 @@ fn the_folds_choose_between_the_best_chains_or_the_model_reads_them_together() {
     )
     .unwrap();
     assert_eq!(oof(&merged), oof(&written));
+}
+
+/// A chain that takes the instruments further apart never runs, and the raw spectra run when they
+/// are the closest.
+#[test]
+fn the_folds_never_choose_raw_spectra_that_the_instruments_do_not_share() {
+    let one = |spec: Value| {
+        let options = json!({"preprocessing_spec": [spec], "n_components": 3});
+        choice(&run(search(options), &two_instruments()).unwrap())
+    };
+    let snv = one(json!({"class": SNV}));
+    assert_eq!(snv["ranking"].as_array().unwrap().len(), 2);
+    assert_eq!(snv["chosen"], json!([[{"class": SNV}]]));
+    let mut same = two_instruments();
+    let values = &mut same["dataset"]["sources"][0]["array"]["values"];
+    for row in 6..12 {
+        values[row] = values[row - 6].clone();
+    }
+    let options = json!({"preprocessing_spec": [{"class": FIRST}], "n_components": 3});
+    let raw = choice(&run(search(options), &same).unwrap());
+    assert_eq!(raw["chosen"], json!([[]]), "{raw}");
 }
 
 /// The steps before the search come before its candidates.

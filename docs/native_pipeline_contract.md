@@ -399,7 +399,7 @@ pipeline:
 | --- | --- | --- |
 | `preprocessing_spec` | a list of usual corrections | The candidates: steps, lists of steps, or a generator |
 | `depth`, `keep` | 1, 5 | `depth: 2` also compares chains of two of the `keep` best candidates |
-| `top_k` | 3 | The number of chains that go to the recipe, whose folds compare them. The folds see the errors of the model, and the measures of the spectra do not. With 1, the best chain runs alone |
+| `top_k` | 3 | The largest number of chains that go to the recipe, whose folds compare them. The folds see the errors of the model, and the measures of the spectra do not. With 1, the best chain runs alone. A chain that ranks after no step at all does not go to the recipe |
 | `merge` | `false` | Give these `top_k` chains side by side to one model, in place of comparing them |
 | `n_components` | 10 | The principal components of the measures |
 | `weights` | `centroid` 0.4, `covariance` 0.3, `spread` 0.2, `evr` 0.1 | The part of each measure in the rank |

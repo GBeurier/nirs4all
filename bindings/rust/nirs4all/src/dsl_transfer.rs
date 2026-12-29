@@ -44,8 +44,8 @@ struct Options {
     depth: Option<i64>,
     /// Number of the best candidates that make these chains.
     keep: Option<i64>,
-    /// Number of chains given to the recipe. The measures of the spectra can prefer steps that
-    /// remove the signal of the target; the folds see it, so they compare three by default.
+    /// Largest number of chains given to the recipe. The measures of the spectra can prefer steps
+    /// that remove the signal of the target; the folds see it, so they compare three by default.
     top_k: usize,
     /// Give the `top_k` chains together, side by side, in place of comparing them.
     merge: bool,
@@ -351,10 +351,17 @@ pub(super) fn choose(
         ));
     }
 
-    let chosen = found.chains.iter().take(options.top_k);
-    let chosen = chosen
-        .map(|ranked| written(&ranked.steps))
+    // The folds have rows of the first instrument alone and would prefer the raw spectra, which fit
+    // it best. So they compare the chains that rank before no step at all, or no step runs alone.
+    let closer = found.chains.iter().map(|ranked| &ranked.steps);
+    let closer = closer.take_while(|steps| !steps.is_empty());
+    let mut chosen = closer
+        .take(options.top_k)
+        .map(|steps| written(steps))
         .collect::<Vec<_>>();
+    if chosen.is_empty() {
+        chosen.push(Vec::new());
+    }
     let texts = chosen.iter().map(|chain| chain_text(chain));
     let texts = texts.collect::<Vec<_>>().join(", ");
     let new = match chosen.as_slice() {
