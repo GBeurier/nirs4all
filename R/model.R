@@ -160,6 +160,7 @@ print.nirs4all_prediction <- function(x, ...) {
 #' @param data The new rows, as in [nirs4all_predict()].
 #' @param step The name of a step, as `"snv"`, or its `node`: `nirs4all_results(model, "steps")` lists them. By default the
 #'   rows as the model reads them.
+#' @inheritParams nirs4all_predict
 #' @return A list with one table for each place that the rows come from: one for a plain recipe, one for each model of a
 #'   stack, and one for each branch that has the step. `values` is a matrix with the names of the rows and those of the columns. `node`,
 #'   `name` and `branch` say where the rows come from, and `sources` has the names and the positions of the columns of each source.

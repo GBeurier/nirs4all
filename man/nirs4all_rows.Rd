@@ -92,7 +92,8 @@ nirs4all_signal_type(data, src = 1L, redetect = FALSE)
 
 \item{method}{Encoding of the column, \code{"label"} or \code{"onehot"}.}
 
-\item{unit}{Band unit, \code{"nm"}, \code{"cm-1"} or NULL for the given numbers.}
+\item{unit}{Band unit (\code{"nm"} or \code{"cm-1"}). For \code{nirs4all_bands()}, \code{NULL} keeps the original values.
+For \code{nirs4all_add_samples()}, this specifies the unit of \code{wavelengths}.}
 
 \item{src}{Source number, starting at one.}
 
@@ -110,9 +111,9 @@ nirs4all_signal_type(data, src = 1L, redetect = FALSE)
 
 \item{indexes}{Named list with partition and sample ids in \code{sample}.}
 
-\item{feature_names}{Names of the columns of one source, in place of wavelengths.}
+\item{wavelengths}{Positions of the columns of \code{X}, as for \code{\link[=nirs4all_dataset]{nirs4all_dataset()}}.}
 
-\item{wavelengths, unit}{Positions of the columns of \code{X} and their unit, as for \code{\link[=nirs4all_dataset]{nirs4all_dataset()}}.}
+\item{feature_names}{Names in place of wavelengths. For several sources, give a list of vectors.}
 
 \item{augmentation}{Name of the copies.}
 

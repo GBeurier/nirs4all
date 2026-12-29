@@ -292,13 +292,14 @@ print.nirs4all_dataset <- function(x, ...) {
 #' @param X Spectra to append, one matrix or a list of matrices.
 #' @param indexes Named list with partition and sample ids in `sample`.
 #' @param feature_names Names in place of wavelengths. For several sources, give a list of vectors.
-#' @param wavelengths,unit Positions of the columns of `X` and their unit, as for [nirs4all_dataset()].
+#' @param wavelengths Positions of the columns of `X`, as for [nirs4all_dataset()].
 #' @param augmentation Name of the copies.
 #' @param count Number of copies per selected row.
 #' @param metadata A data frame or a named list of columns, as for [nirs4all_dataset()].
 #' @param method Encoding of the column, `"label"` or `"onehot"`.
 #' @param folds Folds as for [nirs4all_dataset()].
-#' @param unit Band unit, `"nm"`, `"cm-1"` or NULL for the given numbers.
+#' @param unit Band unit (`"nm"` or `"cm-1"`). For `nirs4all_bands()`, `NULL` keeps the original values.
+#'   For `nirs4all_add_samples()`, this specifies the unit of `wavelengths`.
 #' @param src Source number, starting at one.
 #' @return A data frame of rows or metadata, a matrix of spectra or targets, a
 #'   vector of bands or tags, or a list for a summary or encoding. Changes return

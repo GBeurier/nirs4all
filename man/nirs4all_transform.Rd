@@ -13,6 +13,9 @@ nirs4all_transform(model, data, step = NULL, sample_ids = NULL)
 
 \item{step}{The name of a step, as \code{"snv"}, or its \code{node}: \code{nirs4all_results(model, "steps")} lists them. By default the
 rows as the model reads them.}
+
+\item{sample_ids}{The names of the rows of a matrix. By default those of the metadata column \code{sample_id}, or else
+\code{predict:1}, \code{predict:2}..., and \code{s0}, \code{s1}... for a matrix with names of columns.}
 }
 \value{
 A list with one table for each place that the rows come from: one for a plain recipe, one for each model of a
