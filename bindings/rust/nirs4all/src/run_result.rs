@@ -738,6 +738,13 @@ pub(crate) fn run_results(
         manifest["run"][UNCOMPARED_ROWS] = json!(true);
     }
     let members = std::iter::once(outcome).chain(facts.others);
+    let choices = members
+        .clone()
+        .filter_map(|member| member.diagnostics.get("choices")?.as_array());
+    let choices = Vec::from_iter(choices.flatten().cloned());
+    if !choices.is_empty() {
+        manifest["run"]["choices"] = Value::Array(choices);
+    }
     let failed = members.flat_map(|member| &member.test_rows_without_prediction);
     let failed = failed.collect::<BTreeMap<_, _>>();
     if !failed.is_empty() {

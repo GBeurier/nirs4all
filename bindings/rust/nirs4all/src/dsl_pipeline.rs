@@ -1942,31 +1942,14 @@ fn fit_dsl_fields(
         let folds = training.effective_plan.fold_set.as_ref();
         warnings.extend(units.notices(folds, tested.map(|row| &row.sample_id)));
     }
-    let changed = !warnings.is_empty() || !unplaced.test.is_empty();
-    if changed {
+    if !warnings.is_empty() || !unplaced.test.is_empty() {
         for (id, reason) in unplaced.test {
             let id = SampleId::new(id).map_err(|e| e.to_string())?;
             training.test_rows_without_prediction.insert(id, reason);
         }
         training.warnings.extend(warnings);
         training.warnings.sort();
-    }
-    // A standalone model keeps its choices in the signed outcome. The results
-    // of an experiment or workspace list the choices of all the final models.
-    let mut choices = Vec::new();
-    let members = std::iter::once(&mut training).chain(&mut others);
-    for (index, member) in members.enumerate() {
-        let own = shown.choices(member);
-        let chose = !own.is_empty();
-        if chose {
-            choices.extend_from_slice(&own);
-            member
-                .diagnostics
-                .insert("choices".into(), Value::Array(own));
-        }
-        if chose || (index == 0 && changed) {
-            member.outcome_fingerprint = member.compute_fingerprint().map_err(|e| e.to_string())?;
-        }
+        training.outcome_fingerprint = training.compute_fingerprint().map_err(|e| e.to_string())?;
     }
     let class_names = training
         .outputs
@@ -2011,9 +1994,6 @@ fn fit_dsl_fields(
             notices,
         },
     )?;
-    if !choices.is_empty() {
-        results.manifest["run"]["choices"] = Value::Array(choices);
-    }
     // The results have these rows now.
     for member in std::iter::once(&mut training).chain(&mut others) {
         member.fold_predictions = Default::default();
