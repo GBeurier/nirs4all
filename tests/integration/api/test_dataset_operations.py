@@ -124,7 +124,8 @@ def test_operations(tmp_path, dtype):
                 continue
             close(np.asarray(record["y"]["values"], float).ravel(), y, name)
             if name in ("groups", "mapping"):
-                assert record["groups"]["values"] == cells[2].astype(str).tolist(), name
+                # The names of whole numbers have no decimals, in every language.
+                assert record["groups"]["values"] == [str(v).lower() if isinstance(v, np.bool_) else f"{float(v):g}" for v in cells[2]], name
             if name in ("mapping", "frame", "dataset", "edits", "csv", "yaml", "json", "parquet"):
                 close(np.asarray(record["metadata"]["leaf"], float), groups, name)
                 close(record["metadata"]["weight"], ROWS % 3 + 1, name)
