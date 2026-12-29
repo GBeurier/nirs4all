@@ -72,7 +72,7 @@ REQUIRED_REFUSAL_CASE_IDS = frozenset(
         "writer_v2_identity_is_refused",
         "predictor_package_v2_mixing_is_refused",
         "training_outcome_v2_mixing_is_refused",
-        "execution_bundle_v2_mixing_is_refused",
+        "execution_bundle_v3_mixing_is_refused",
         "reader_dispatch_v3_future_versions_must_refuse",
         "reader_dispatch_v2_must_be_never_in_place",
         "n4mm_abi_major_3_is_refused",

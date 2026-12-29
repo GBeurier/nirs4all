@@ -77,6 +77,8 @@ Core 0.11 refuses earlier `.n4a` training archives and workspaces, including tho
 
 ### Workspaces and files
 
+- Browser archives keep profile V2 and use DAG-ML execution bundle V3. Archive V3 uses refit execution bundle V4.
+
 - Use `get_active_workspace` and `set_active_workspace` to check or change where runs go. Set `save_artifacts: false` to keep a run in memory.
 - A workspace keeps search trials and all retained refits. It records a failed run with its error message.
 - `workspace` can merge projects, remove runs and back up a project with its recipes, calibrations and robustness reports. `import_workspace` restores a snapshot to a new folder.

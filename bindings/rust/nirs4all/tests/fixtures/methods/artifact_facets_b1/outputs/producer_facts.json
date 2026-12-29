@@ -1,5 +1,5 @@
 {
-  "scope": "controlled synthetic calibration fixture; inner schema2 ConformalCalibration only; no real-measurement or coverage-generalization claim",
+  "scope": "controlled synthetic calibration fixture; inner schema2 ConformalCalibration only; no real-measurement or coverage-generalization claim Records re-encoded with DAG-ML 0.13 and calibration recomputed from the retained predictions and truth.",
   "source_input_sha256": {
     "source_dataset.json": "9d0010a8297401a0a36fb0bbabe946ad37e7dedd14b0a8433286db663879be5a",
     "calibration_dataset.json": "db9ab5fc65cad7bc7747e29e0c29f9744589ec32851ef60af77db22beeed5508"
@@ -12,15 +12,15 @@
     "before": "05ae1a2e82491439f0e71ada0ea500ed79d03af227a11c4a2dbb317a99558529",
     "after": "05ae1a2e82491439f0e71ada0ea500ed79d03af227a11c4a2dbb317a99558529"
   },
-  "source_outcome_fingerprint_before_calibration": "a5b9c71bb79b655c871378951464122ba8eff1056ab84a9c3b994afc09f352b6",
-  "source_outcome_fingerprint_after_calibration": "3f9e5f456a066f0552ea152ca25d860aca14bc2a61264633a9cba2ba0a4a6212",
+  "source_outcome_fingerprint_before_calibration": "d7b97489379c425fc9a8840324e27d574a3a23abc23289e623b0610ea7dc0583",
+  "source_outcome_fingerprint_after_calibration": "6a8c2a5214a4017ed29cc6f6bc4aab0dd1cc2ccd183f8719f7ac94716f3329c9",
   "ppc_before_anchor": {
     "outcome_id": "outcome:b1.calibration.fixture",
-    "outcome_fingerprint": "a5b9c71bb79b655c871378951464122ba8eff1056ab84a9c3b994afc09f352b6",
+    "outcome_fingerprint": "d7b97489379c425fc9a8840324e27d574a3a23abc23289e623b0610ea7dc0583",
     "training_request_fingerprint": "d39163714d9e24ac87aa13362f766ec5ea232fdb1c08cce6cef83358b0f89142",
     "effective_plan_fingerprint": "db3329a7b1ed03c15aa3ca602c46e5c211602c2a6014f9054751296d5dc50bca",
     "execution_bundle_id": "bundle:b1.calibration.fixture",
-    "execution_bundle_fingerprint": "a8f08b9a486e5e96233550c964062ca8c46a6f9a1c0f300653c020bab04b4a97",
+    "execution_bundle_fingerprint": "28862977ed1d8c79b6960f73e29e4efeaef0f3596021f7960ffe9291ccb69bab",
     "output_binding_fingerprints": [
       "4f78ab58582afa1b1e04399f1ea9ae0bf25b17025616ae537af37eb9c2f68854"
     ],
@@ -29,20 +29,20 @@
   },
   "ppc_after_anchor": {
     "outcome_id": "outcome:b1.calibration.fixture",
-    "outcome_fingerprint": "3f9e5f456a066f0552ea152ca25d860aca14bc2a61264633a9cba2ba0a4a6212",
-    "pre_conformal_outcome_fingerprint": "a5b9c71bb79b655c871378951464122ba8eff1056ab84a9c3b994afc09f352b6",
+    "outcome_fingerprint": "6a8c2a5214a4017ed29cc6f6bc4aab0dd1cc2ccd183f8719f7ac94716f3329c9",
+    "pre_conformal_outcome_fingerprint": "d7b97489379c425fc9a8840324e27d574a3a23abc23289e623b0610ea7dc0583",
     "training_request_fingerprint": "d39163714d9e24ac87aa13362f766ec5ea232fdb1c08cce6cef83358b0f89142",
     "effective_plan_fingerprint": "db3329a7b1ed03c15aa3ca602c46e5c211602c2a6014f9054751296d5dc50bca",
     "execution_bundle_id": "bundle:b1.calibration.fixture",
-    "execution_bundle_fingerprint": "64733da72c6301945e64e5ff3b7257639a360e1a10837d7575e7410985e2bd76",
+    "execution_bundle_fingerprint": "8071fcee4318085841284da407bdf4a2a8229724e272b97458d5cbdd671c2997",
     "output_binding_fingerprints": [
       "4f78ab58582afa1b1e04399f1ea9ae0bf25b17025616ae537af37eb9c2f68854"
     ],
     "training_influence_fingerprint": "64208d22b7fc2b74621465d8d6f6c7570d680f090775f1439eadbaaeb77320a7",
     "data_identities_fingerprint": "3310cbf3f308c8f6081c4aa670842d51cdca5893910eecef03559c0aea4369be"
   },
-  "ppc_before_package_fingerprint": "06240fa868fa4435463171c4a54ca7ee8f28351f6091aeb4be58007e5c88345e",
-  "ppc_after_package_fingerprint": "662fb4356dc7415588488f0707ae7a1899b4af7ae451597d0b35b1be52e342d3",
+  "ppc_before_package_fingerprint": "d8aee29f5b2de26360e02a36cd5dd2ec17d11cf1b774bed47689d03ef9486271",
+  "ppc_after_package_fingerprint": "ac78639c400e61a77fc473fb2295d196d6ba7dbe4b041ed3a3053a1b41e187dd",
   "native_model_info_before": [
     {
       "artifact_id": "artifact:methods-pls:model:pls:refit",
@@ -181,8 +181,8 @@
     ],
     "context": {
       "predictor_binding_fingerprint": "4f78ab58582afa1b1e04399f1ea9ae0bf25b17025616ae537af37eb9c2f68854",
-      "source_training_outcome_fingerprint": "a5b9c71bb79b655c871378951464122ba8eff1056ab84a9c3b994afc09f352b6",
-      "calibration_replay_outcome_fingerprint": "d473166a43628e8297b98e154ca297b2823d2f35264e18c6c75d23ef0ff5bf9c",
+      "source_training_outcome_fingerprint": "d7b97489379c425fc9a8840324e27d574a3a23abc23289e623b0610ea7dc0583",
+      "calibration_replay_outcome_fingerprint": "5ac3064ec070c074005e581150ed393a2a12b3317b7c6fbace2e95f051a05bf7",
       "data_identities_fingerprint": "3310cbf3f308c8f6081c4aa670842d51cdca5893910eecef03559c0aea4369be",
       "fold_set_fingerprint": "95fc4e9bc2902c98d38c6053222ad685da5a2ddbed94d1ae67be3752ab954786",
       "training_influence_fingerprint": "64208d22b7fc2b74621465d8d6f6c7570d680f090775f1439eadbaaeb77320a7",
@@ -245,11 +245,11 @@
         ],
         "manifest_fingerprint": "4eb01a7cc0d195c05d0b70aacc121180a3e4a5f4057bfc6faacb6c4475d3515b"
       },
-      "context_fingerprint": "9be550e732b45eb4a32d98b30c30f51dc98f9ad99cdf5d658919d76175f9055c"
+      "context_fingerprint": "c0afcb40669e7758cb5b7d80355741bb60295d0935c7692004a7f9d5a1aead24"
     },
-    "calibration_fingerprint": "3781088cd7656ad11cdac81a4d6bfbcb70c64a7d5da513bb5a343152898baad8"
+    "calibration_fingerprint": "d9912216cd9e1d9881099b0b545d395052119ca402ff5551ec1413155101e833"
   },
-  "calibration_replay_outcome_fingerprint": "d473166a43628e8297b98e154ca297b2823d2f35264e18c6c75d23ef0ff5bf9c",
+  "calibration_replay_outcome_fingerprint": "5ac3064ec070c074005e581150ed393a2a12b3317b7c6fbace2e95f051a05bf7",
   "calibration_replay_input_identities": [
     {
       "requirement_key": "model:pls.x",
@@ -294,18 +294,18 @@
   "file_sha256": {
     "source_dataset.normalized.json": "b56650c8973e4987de60988ecd98a7f91c86a0de74c01d4ed92ea453b7eb29cd",
     "calibration_dataset.normalized.json": "0c65f0a7b796d7fa8b62d81cc729aa045ffc7bf7c0c8d23ece4dd572f38b97c3",
-    "training_outcome.after.json": "23bae90d3953ad7bc46f99a62ef2c02a7eb96af63b0b3a778ba40ec8d22c38ba",
-    "training_outcome.before.json": "3b13e1412788edcfe2f0874bf093c6d1e8f8d62882718a0b556050385ae7265e",
+    "training_outcome.after.json": "efdde225dac9f9bc586a24ee46a644e6e670e62a177aebabe2763944b237adac",
+    "training_outcome.before.json": "4723c31f2cafd10e9aaa7512aaaf49b25e8e02c84fbcb3cc23153efb47a448ad",
     "native_predictions_vs_truth.json": "a29291eafa23826dcc70b913bb34771bbbb5ae4b6bd4fcd3e49994edfc02ef2c",
-    "ppc.after.json": "ca4a2e76c79f3f7a534d687a0e779fd6a092486bf22accc968720f095fa93fe9",
-    "calibrated_package_replay.json": "d2c78b67f82300c8ebd4ae6ea76a042608f108199ec394bd2d1482b3ed3472c9",
+    "ppc.after.json": "1dc6c8af36f6cf69e03bcc0b1914417a435cee965472229e34e381e85618ee4f",
+    "calibrated_package_replay.json": "0749258304bd40caf514799db7a6feb601d76a2f1c8a66ed440b8ce5b1a82e4e",
     "replay_envelope.json": "42bdbd9307b933d82fecbeffc007587243fbcaf5d035516cfd243407f84293ef",
     "disjointness.json": "ebaa502c49954dd2bf3bc0bc0303a3f07e0496c1c85d69e446ec295f3f0a1f68",
     "calibration_truth.json": "13b88cdd7486ef56c899e0418b1f71329407788f3f4786f4abb52713ab236b3f",
     "conformal_calibration.json": "66ccd516c3c59fa8483ca1273428fda4e5485de84f74529256d0877be3684544",
-    "calibration_replay.json": "b8d24568d82a55c85ba3e128c1e864b44fc314fb93334b4e67e2325d5683a7c5",
-    "replay_request.json": "52bbe42104d92ca66a220ee34124bbf3176513bb7547c197cc183a16f16f631e",
+    "calibration_replay.json": "1872159814d5d126de9e22fd29470b9dd781531986cd6002f260a46bbc6c9547",
+    "replay_request.json": "22ef700a33a42ecce6cd0974e59b59b0c9340d93f70bd32b033ed4db40490d42",
     "calibration_relations.json": "ad7d860489908779c5605e58526a882b45c14afa41c2a4717c654b6aa84a9c8a",
-    "ppc.before.json": "b4575e23003bcb9f9c29bd4e95c3f7adefe8d2a96507a484d944390a31911b84"
+    "ppc.before.json": "5b372ef8a25bb171d520fff2c3af1e6957110886711fcffb85c4ffd8ceba33f7"
   }
 }

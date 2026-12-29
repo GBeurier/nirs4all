@@ -21,15 +21,14 @@ The six mandatory DAG-ML members are distinct and inventory-closed:
 1. `PortablePredictorPackage` V2 at the fixed member path
    `dagml/portable_predictor_package.json`;
 2. exact `GraphSpec` V1;
-3. `ExecutionBundle` V2;
+3. `ExecutionBundle` V3;
 4. `TrainingOutcome` V2;
 5. prediction-cache payload set V2; and
 6. `ScoreSet` V2.
 
-The package and every runtime V2 reference declare
-`producer_port_required: true`. Package V2 embeds Bundle V2; Package V1 remains
-closed, rejects V2-only keys even when their value is null, and embeds Bundle
-V1. Archive V2 pairs only with Package V2.
+The package and each runtime reference declare `producer_port_required: true`.
+The package embeds a V3 execution bundle. Its fingerprint covers the size and
+SHA-256 of each fitted state and excludes the base64 text in `raw_artifact_payloads`.
 
 Portable package V2 owns `conformal_calibration` and
 `conformal_calibration_replay`. Archive V2 requires the older archive-level
@@ -53,8 +52,8 @@ for historical/raw PLS or version 2 for the native SNV -> SG smooth -> PLS pipel
 Methods ABI major 2 and an additive `abi_min_minor`, carries its package
 `artifact_id`, and points to exact raw
 bytes at a safe `methods/*.n4mm` path. The archive N4MM IDs exactly cover the
-package's raw refit artifacts and each ZIP member byte-equals the corresponding
-`ExecutionBundle.raw_artifact_payloads` entry. The native binary semantic
+package's raw refit artifacts. Each ZIP member contains the bytes decoded from
+the corresponding `ExecutionBundle.raw_artifact_payloads` entry. The native binary semantic
 profile is `n4mm_raw_sha256`: its semantic fingerprint is exactly the raw
 N4MM SHA-256, rather than a fabricated JSON-canonicalization digest. Raw
 SHA-256, size and semantic identity match the closed inventory; this matching
@@ -93,11 +92,9 @@ is `dagml.methods.wasm.regression`, `dagml.methods.r.regression`,
 `dagml.methods.octave.regression` or `dagml.methods.native.regression`, version
 `1.0.0`; controller identities and explicit trust remain host-specific. The original package
 retains its controller trust and exact recipe/state identities. DAG-ML validates
-the bounded wrapper; Methods hydrates opaque N4ME states. The historical Archive V2 transport carried six exact companions and required
-its physical manifest validator before callbacks. Those physical builders and
-validators have been removed from the active API. Current native packages use
-Core V1 containers and DAG-ML native facet closure validation before execution;
-Package V2/V3 semantics and explicit controller trust remain owner contracts.
+the bounded wrapper; Methods hydrates opaque N4ME states. The browser writes Archive V2.
+Current native packages use Core V1 containers and DAG-ML native facet
+validation before execution.
 
 The process-separated Node/web qualification is:
 
@@ -121,10 +118,12 @@ model are five genuine fitted models, not a canonical N-D qualification.
 - `fixtures/positive/portable_predictor_package.native_methods.v2.json` is the
   canonical Package V2 member with raw, plugin-free Methods artifacts and must
   pass DAG-ML's semantic `PortablePredictorPackage::from_json` owner validator.
+- `fixtures/positive/training_outcome.native_methods.v2.json` supplies the
+  matching execution bundle, prediction caches and scores.
 - `fixtures/negative/refusals.v2.json` freezes version-mixing, host-state,
   hash/tamper, future/unknown-field and producer-port refusals.
 - `scripts/validate_archive_v2_contract.py` validates schema shape, semantic
-  closure, the Package V1/V2 boundary and materialized bounded ZIPs.
+  closure, the signed package and materialized bounded ZIPs.
 
 Run:
 
@@ -132,5 +131,3 @@ Run:
 python3 scripts/validate_archive_v2_contract.py
 python3 -m unittest tests.test_archive_v2_contract
 ```
-
-The validator is also called additively by `scripts/validate_contracts.py`.

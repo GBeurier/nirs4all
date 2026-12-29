@@ -1578,10 +1578,18 @@ mod calibration {
                 .unwrap()
                 .calibration_fingerprint = calibration.calibration_fingerprint.clone();
             package.package_fingerprint = package.compute_fingerprint().unwrap();
+            let states = package
+                .execution_bundle
+                .raw_artifact_payloads
+                .values()
+                .map(|state| (state.sha256().into(), state.clone()))
+                .collect();
+            let bytes = without_states(|| serde_json::to_vec(&package)).unwrap();
             assert!(matches!(
-                validate_owner_facet_bytes(
+                validate_owner_facet_beside(
                     &FacetContentType::new(FACET_PREDICTOR_PACKAGE, 2),
-                    &serde_json::to_vec(&package).unwrap()
+                    &bytes,
+                    &states,
                 ),
                 Err(FacetRefusal::OwnerValidation { .. })
             ));

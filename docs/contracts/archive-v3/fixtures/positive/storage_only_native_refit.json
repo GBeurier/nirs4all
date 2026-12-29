@@ -65,7 +65,7 @@
       "execution_bundle": {
         "owner": "dag-ml",
         "schema_id": "https://github.com/GBeurier/dag-ml/schemas/portable_refit_execution_bundle.v3.schema.json",
-        "schema_version": 3,
+        "schema_version": 4,
         "member_path": "dagml/portable_refit_execution_bundle.json",
         "raw_sha256": "1ee5434be5661e72c0f651480581fb76ded76fcf63b5b4141b6532eb9a82195f",
         "semantic_fingerprint": "d69b9a4f6d764840cea9a37b2000179959a7795abf03aed1f41d5c40a7884d77",

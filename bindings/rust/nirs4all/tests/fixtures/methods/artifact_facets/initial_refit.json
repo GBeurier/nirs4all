@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "package_id": "package:cli.process.dsl.initial.refit",
   "run_id": "run:cli.process.dsl.refit.phase",
   "effective_plan": {
@@ -440,5 +440,5 @@
     }
   ],
   "raw_artifact_payloads": {},
-  "package_fingerprint": "0dde64ad1405a4b18d2cb76891b604e4db17b24e19ae11202980940cecb1801b"
+  "package_fingerprint": "ef1e2acb3b1618cbe70b153a866decdeec719df62e2344bfcafee4144109a8ac"
 }
