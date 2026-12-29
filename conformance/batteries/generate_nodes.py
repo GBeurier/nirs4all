@@ -147,10 +147,12 @@ OPTION_VALUES = {
     "splitters.spxy_g_fold": {"n_splits": 3},
     "splitters.systematic_circular": {"seed": 42},
 }
-# The manifest declares ``y`` but not its meaning for these two.
+# The manifest declares ``y`` but not its meaning. The last two have no more components than targets.
 TARGET_FIXTURE = {
     "models.heads.pls_cox": "survival",
     "models.multiblock.o2pls": "regression_multitarget",
+    "models.pls.pls_canonical": "regression_multitarget",
+    "models.pls.pls_svd": "regression_multitarget",
 }
 FIXTURE_FOR_INPUT = {
     "blocks": "regression_sources",

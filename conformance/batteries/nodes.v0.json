@@ -16,13 +16,13 @@
  },
  "counts": {
   "nodes": 228,
-  "cases": 365,
+  "cases": 364,
   "cases_by_role": {
    "transform": 157,
    "filter": 5,
    "augmenter": 52,
    "splitter": 19,
-   "regressor": 110,
+   "regressor": 109,
    "classifier": 16,
    "multi_source": 6
   },
@@ -10814,7 +10814,7 @@
     {
      "id": "models.pls.pls_canonical#transform",
      "role": "transform",
-     "fixture": "regression",
+     "fixture": "regression_multitarget",
      "parameters": {},
      "inputs": {
       "y": "y"
@@ -10823,30 +10823,11 @@
       "transform"
      ],
      "direct": {
-      "outcome": "refused",
-      "status": "INVALID_ARGUMENT",
-      "detail": "n_components upper bound is 1; got 2"
+      "outcome": "run"
      }
     },
     {
      "id": "models.pls.pls_canonical#regressor",
-     "role": "regressor",
-     "fixture": "regression",
-     "parameters": {},
-     "inputs": {
-      "y": "y"
-     },
-     "compare": [
-      "predict"
-     ],
-     "direct": {
-      "outcome": "refused",
-      "status": "INVALID_ARGUMENT",
-      "detail": "n_components upper bound is 1; got 2"
-     }
-    },
-    {
-     "id": "models.pls.pls_canonical#regressor.multitarget",
      "role": "regressor",
      "fixture": "regression_multitarget",
      "parameters": {},
@@ -11204,7 +11185,7 @@
     {
      "id": "models.pls.pls_svd#transform",
      "role": "transform",
-     "fixture": "regression",
+     "fixture": "regression_multitarget",
      "parameters": {},
      "inputs": {
       "y": "y"
@@ -11213,9 +11194,7 @@
       "transform"
      ],
      "direct": {
-      "outcome": "refused",
-      "status": "INVALID_ARGUMENT",
-      "detail": "n_components upper bound is 1; got 2"
+      "outcome": "run"
      }
     }
    ]
