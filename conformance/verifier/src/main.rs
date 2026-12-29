@@ -161,6 +161,16 @@ fn expected_partition(data: &Value, spec: &Value, anchor: &Value) -> Partition {
         }
         _ => {}
     }
+    // A training row without a target takes no part in the run.
+    if spec["unlabelled"] == "left_out" {
+        let mask = data["dataset"]["target_mask"]["values"].as_array().or(data["dataset"]["target_mask"].as_array());
+        for (id, observed) in strings(&data["dataset"]["sample_ids"]).iter().zip(mask.into_iter().flatten()) {
+            if observed == &json!(false) && part.train.remove(id) {
+                part.excluded.insert(id.clone());
+                part.folds.values_mut().for_each(|rows| { rows.remove(id); });
+            }
+        }
+    }
     part
 }
 

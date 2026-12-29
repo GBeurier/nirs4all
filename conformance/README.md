@@ -295,6 +295,10 @@ In `native.validation_rows.holdout`, the dataset has rows of the partition `val`
 rows win: they are the only fold (`fit_scope: {folds: validation}`), and the final model does
 not learn them.
 
+A training row without a target takes no part in a run. With
+`fit_scope: {folds: declared, unlabelled: left_out}`, as in
+`native.classification.text_classes.test_only`, the verifier expects it in no fold and no fit.
+
 `repeated_cv.*` gives the same Methods PLS model and the list of folds to each SDK.
 The launcher reads each fold, the average and its score from the results of the run,
 then predicts with the exported model.

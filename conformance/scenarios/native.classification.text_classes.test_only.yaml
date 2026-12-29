@@ -21,7 +21,7 @@ expect:
   selection: {metric: balanced_accuracy, objective: maximize, scope: oof, atol: 1.0e-12}
   oof: {atol: 1.0e-12}
   scores: {kind: classification, atol: 1.0e-12}
-  fit_scope: {folds: declared}
+  fit_scope: {folds: declared, unlabelled: left_out}
   fit_rows: {appended: 0}
   replay: {atol: 1.0e-12}
   cross_host:
