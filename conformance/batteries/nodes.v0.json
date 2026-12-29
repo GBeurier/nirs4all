@@ -4,7 +4,7 @@
  "methods": {
   "package": "1.11.0",
   "abi": "2.32.0",
-  "library_sha256": "9fa69d12520aa474a3ecdc69e7e9ee3d3f0ebe0cd66b8c13d409e6eaac18811a"
+  "library_sha256": "ee7611bc5024a3d43ff8bb3665ff6a855abc0f0d571caf5ffb23616726c324dc"
  },
  "downstream": {
   "regression": {
@@ -15,14 +15,14 @@
   }
  },
  "counts": {
-  "nodes": 226,
-  "cases": 361,
+  "nodes": 228,
+  "cases": 365,
   "cases_by_role": {
-   "transform": 155,
+   "transform": 157,
    "filter": 5,
    "augmenter": 52,
    "splitter": 19,
-   "regressor": 108,
+   "regressor": 110,
    "classifier": 16,
    "multi_source": 6
   },
@@ -10707,6 +10707,162 @@
    ]
   },
   {
+   "id": "models.pls.pls_canonical",
+   "roles": [
+    "transformer",
+    "regressor"
+   ],
+   "node_kinds": [
+    "model",
+    "transform"
+   ],
+   "capabilities": [
+    "transform",
+    "predict",
+    "serializable",
+    "affine",
+    "affine_transform"
+   ],
+   "state_format": "n4mm",
+   "inputs": {
+    "y": "required"
+   },
+   "required_when": [],
+   "parameters": [
+    {
+     "name": "n_components",
+     "type": "int",
+     "required": false,
+     "default": 2,
+     "min": 1,
+     "recorded": true
+    },
+    {
+     "name": "solver",
+     "type": "enum",
+     "required": false,
+     "default": "nipals",
+     "choices": [
+      "nipals",
+      "svd"
+     ],
+     "recorded": true
+    },
+    {
+     "name": "center_x",
+     "type": "bool",
+     "required": false,
+     "default": true,
+     "recorded": true
+    },
+    {
+     "name": "scale_x",
+     "type": "bool",
+     "required": false,
+     "default": true,
+     "recorded": true
+    },
+    {
+     "name": "center_y",
+     "type": "bool",
+     "required": false,
+     "default": true,
+     "recorded": true
+    },
+    {
+     "name": "scale_y",
+     "type": "bool",
+     "required": false,
+     "default": true,
+     "recorded": true
+    },
+    {
+     "name": "max_iter",
+     "type": "int",
+     "required": false,
+     "default": 500,
+     "min": 1,
+     "active_when": {
+      "parameter": "solver",
+      "values": [
+       "nipals"
+      ]
+     }
+    },
+    {
+     "name": "tol",
+     "type": "double",
+     "required": false,
+     "default": 1e-06,
+     "min": 0,
+     "active_when": {
+      "parameter": "solver",
+      "values": [
+       "nipals"
+      ]
+     }
+    }
+   ],
+   "refusals": [
+    {
+     "without_input": "y",
+     "status": "INVALID_ARGUMENT",
+     "detail": "missing required fit input 'y'"
+    }
+   ],
+   "cases": [
+    {
+     "id": "models.pls.pls_canonical#transform",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform"
+     ],
+     "direct": {
+      "outcome": "refused",
+      "status": "INVALID_ARGUMENT",
+      "detail": "n_components upper bound is 1; got 2"
+     }
+    },
+    {
+     "id": "models.pls.pls_canonical#regressor",
+     "role": "regressor",
+     "fixture": "regression",
+     "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "predict"
+     ],
+     "direct": {
+      "outcome": "refused",
+      "status": "INVALID_ARGUMENT",
+      "detail": "n_components upper bound is 1; got 2"
+     }
+    },
+    {
+     "id": "models.pls.pls_canonical#regressor.multitarget",
+     "role": "regressor",
+     "fixture": "regression_multitarget",
+     "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "predict"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    }
+   ]
+  },
+  {
    "id": "models.pls.pls_fit_simple",
    "roles": [
     "transformer",
@@ -10977,6 +11133,89 @@
      ],
      "direct": {
       "outcome": "run"
+     }
+    }
+   ]
+  },
+  {
+   "id": "models.pls.pls_svd",
+   "roles": [
+    "transformer"
+   ],
+   "node_kinds": [
+    "transform"
+   ],
+   "capabilities": [
+    "transform",
+    "serializable",
+    "affine_transform"
+   ],
+   "state_format": "n4mm",
+   "inputs": {
+    "y": "required"
+   },
+   "required_when": [],
+   "parameters": [
+    {
+     "name": "n_components",
+     "type": "int",
+     "required": false,
+     "default": 2,
+     "min": 1,
+     "recorded": true
+    },
+    {
+     "name": "center_x",
+     "type": "bool",
+     "required": false,
+     "default": true,
+     "recorded": true
+    },
+    {
+     "name": "scale_x",
+     "type": "bool",
+     "required": false,
+     "default": true,
+     "recorded": true
+    },
+    {
+     "name": "center_y",
+     "type": "bool",
+     "required": false,
+     "default": true,
+     "recorded": true
+    },
+    {
+     "name": "scale_y",
+     "type": "bool",
+     "required": false,
+     "default": true,
+     "recorded": true
+    }
+   ],
+   "refusals": [
+    {
+     "without_input": "y",
+     "status": "INVALID_ARGUMENT",
+     "detail": "missing required fit input 'y'"
+    }
+   ],
+   "cases": [
+    {
+     "id": "models.pls.pls_svd#transform",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform"
+     ],
+     "direct": {
+      "outcome": "refused",
+      "status": "INVALID_ARGUMENT",
+      "detail": "n_components upper bound is 1; got 2"
      }
     }
    ]
