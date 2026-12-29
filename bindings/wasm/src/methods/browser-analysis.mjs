@@ -46,7 +46,7 @@ function explain(m, model, op, X) {
     options: {
       method: op.method + '_shap',
       baseline: op.baseline,
-      n_permutations: op.n_permutations,
+      nPermutations: op.n_permutations,
       nCoalitions: op.n_coalitions,
       maxBatchRows: op.max_batch_rows,
       seed: op.seed,
