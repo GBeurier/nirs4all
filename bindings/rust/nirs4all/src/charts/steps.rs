@@ -375,10 +375,14 @@ fn without(mut table: Table, excluded: &BTreeSet<String>, marks: bool) -> Table 
     let removed = removed.collect::<BTreeSet<_>>();
     match marks {
         true => table.samples.removed = removed,
-        // A row without a value is in no chart.
-        false => removed
-            .iter()
-            .for_each(|row| table.samples.values[*row] = f64::NAN),
+        false => {
+            let samples = &mut table.samples;
+            samples.partitions.resize(samples.ids.len(), "train".into());
+            for row in removed {
+                samples.values[row] = f64::NAN;
+                samples.partitions[row].clear();
+            }
+        }
     }
     table
 }

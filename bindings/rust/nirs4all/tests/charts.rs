@@ -441,6 +441,23 @@ fn folds_and_targets_count_each_sample_once() {
     let total: usize = bars(&folds, 0).iter().map(|bar| bar.1.len()).sum();
     assert_eq!(total, 12 + 6 + 6 + 12 + 6);
 
+    // A row without the first target has another one: it stays in its bars, after the others.
+    let mut data = regression();
+    let y = data["dataset"]["y"]["values"].as_array().unwrap().clone();
+    let y: Vec<_> = y.iter().map(|value| json!([value, value])).collect();
+    data["dataset"]["y"] = json!({"dtype": "float64", "shape": [24, 2], "values": y});
+    let mut known = vec![[true, true]; 24];
+    known[2][0] = false;
+    data["dataset"]["target_mask"] = json!({"dtype": "bool", "shape": [24, 2], "values": known});
+    data["dataset"]["target_names"] = json!(["first", "second"]);
+    let folds = chart(json!({"chart": "folds", "dataset": data}));
+    assert_eq!(folds.panels[0].x.categories.as_ref().unwrap(), &expected);
+    let missing = folds.panels[0].series.iter().filter(
+        |series| matches!(&series.color, Color::Category(name) if name == "Missing target"),
+    );
+    let missing: Vec<_> = missing.map(|series| series.names.clone()).collect();
+    assert_eq!(missing, [["s2"], ["s2"]]);
+
     // The folds of a run replace those of the dataset. One fold, then train against test, 12 bins.
     let run = json!({"training_outcome": {"effective_plan": {"fold_set": {"folds": [
         {"fold_id": "f", "train_sample_ids": ["s1", "s2"], "validation_sample_ids": ["s3"]}]}}}});

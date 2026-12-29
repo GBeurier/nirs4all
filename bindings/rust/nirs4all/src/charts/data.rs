@@ -256,10 +256,16 @@ pub(super) fn natural(name: &str) -> Vec<(String, u64)> {
 }
 
 impl Samples {
-    /// Keep the rows with a target, from the smallest one.
+    /// From the smallest target to the largest one, then the rows without a target. A row of no
+    /// partition is in no chart.
     fn sort(&self, mut rows: Vec<usize>) -> Vec<usize> {
-        rows.retain(|row| self.values[*row].is_finite());
-        rows.sort_by(|a, b| self.values[*a].total_cmp(&self.values[*b]));
+        rows.retain(|row| !self.partition(*row).is_empty());
+        rows.sort_by(|a, b| {
+            let [a, b] = [a, b].map(|row| self.values[*row]);
+            b.is_finite()
+                .cmp(&a.is_finite())
+                .then_with(|| a.total_cmp(&b))
+        });
         rows
     }
 
@@ -267,10 +273,17 @@ impl Samples {
         self.partitions.get(row).map_or("train", String::as_str)
     }
 
-    fn rows(&self, partition: Option<&str>) -> Vec<usize> {
+    fn every(&self, partition: Option<&str>) -> Vec<usize> {
         let rows = 0..self.ids.len();
         let rows = rows.filter(|row| partition.is_none_or(|name| self.partition(*row) == name));
         self.sort(rows.collect())
+    }
+
+    /// The rows of a partition that have a target.
+    fn rows(&self, partition: Option<&str>) -> Vec<usize> {
+        let mut rows = self.every(partition);
+        rows.retain(|row| self.values[*row].is_finite());
+        rows
     }
 
     /// Put the changes of each fold in its training rows. A copy becomes a row of its own.
@@ -317,8 +330,10 @@ impl Samples {
         }
     }
 
+    /// The targets of these rows, without the missing ones.
     fn of(&self, rows: &[usize]) -> Vec<f64> {
-        rows.iter().map(|row| self.values[*row]).collect()
+        let values = rows.iter().map(|row| self.values[*row]);
+        values.filter(|value| value.is_finite()).collect()
     }
 
     fn color_scale(&self) -> Option<ColorScale> {
@@ -569,14 +584,10 @@ pub(super) fn exclusion(tables: &[Table]) -> Result<Chart> {
 
 pub(super) fn folds(mut samples: Samples, folds: &Value) -> Result<Chart> {
     let mut folds = samples.folds(folds);
-    let mut test = samples.rows(Some("test"));
-    // A hidden target takes no part in a score, but its sample is still tested.
-    test.extend(
-        (0..samples.ids.len())
-            .filter(|&row| samples.partition(row) == "test" && !samples.values[row].is_finite()),
-    );
+    // A row without the first target can have another one, and a hidden test target is still tested.
+    let mut test = samples.every(Some("test"));
     if folds.is_empty() {
-        let train = samples.rows(Some("train"));
+        let train = samples.every(Some("train"));
         let mut only = [(String::new(), [train, std::mem::take(&mut test)])];
         samples.change(&mut only);
         let [(_, [train, tested])] = only;
@@ -673,11 +684,12 @@ pub(super) fn targets(mut samples: Samples, folds: &Value, highlight: bool) -> R
     let mut parts: Vec<(String, &str)> = Vec::new();
     let mut sets: Vec<Vec<f64>> = Vec::new();
     for (fold, (_, sides)) in folds.iter().enumerate() {
+        let [train, validation] = sides.each_ref().map(|rows| samples.of(rows));
         parts.push((
-            format!("Fold {} - Val (n={})", fold + 1, sides[1].len()),
+            format!("Fold {} - Val (n={})", fold + 1, validation.len()),
             "validation",
         ));
-        sets.extend(sides.iter().map(|rows| samples.of(rows)));
+        sets.extend([train, validation]);
     }
     if parts.is_empty() || !test.is_empty() {
         parts.push((format!("Test Partition (n={})", test.len()), "test"));
