@@ -314,6 +314,8 @@ another order.
 | `result.export(path)` after `result.close()` | Export before, or keep `run_id = result.run_id`, then `open_workspace(path).export_model(run_id, "model.n4a")` |
 | `model_name="PLSRegression"` for `roles.PLSRegression` without a name | `"pls_regression"`, the name of the method. For your own filters, name the model: `{"model": roles.PLSRegression(n_components=5), "name": "PLSRegression"}` |
 | `Predictions.merge_predictions(...)` | `open_workspace(path).predictions(run_1, run_2)`: one list for several runs, or for all runs without a name |
+| `predictions.get_oof_predictions()`, `filter_by_branch(branch_name="a")` | `predictions.filter_predictions(partition="val")`, which has the rows of the folds (`fold0`, …) and their means (`avg`, `w_avg`), and `filter_predictions(branch_name="a")` |
+| `predictions.iter_entries()`, `Predictions.from_parquet(path)` | `predictions.to_dicts()`, `pandas.read_parquet(path)` |
 | `Predictions.remove_bottom(...)` | `result.top(n)` gives the best rows. `open_workspace(path).remove_run(run_id)` removes a run from the workspace |
 | `Predictions.pred_short_string(row)`, `pred_long_string(row)` | `f"{row['model_name']} {row['metric']} {row['val_score']:.4f}"` |
 | `Predictions.aggregate(y_pred, group_ids, y_true=y_true)` on your own arrays | `pandas.DataFrame({"y_pred": y_pred, "y_true": y_true}).groupby(group_ids).mean()`. For the rows of a run, `result.top(1, by_repetition="lot")` |
@@ -428,8 +430,16 @@ another order.
 | `CacheConfig` | Remove it |
 | `nirs4all.utils.hashing.compute_data_hash(X)` | `hashlib.sha256(X.tobytes(order="C")).hexdigest()`: the same text for one array of numbers |
 | `dataset.get_dataset_metadata()` | The attributes `name`, `num_samples`, `num_features`, `n_sources` and `task_type`, and `dataset.y({})` for the statistics of the targets |
+| `dataset.header_unit_recorded()` | `dataset.header_unit() is not None` |
+| `dataset.update_features(...)` | Make the new dataset with `nirs4all.dataset` |
+| `dataset.get_merged_features(...)` | `nirs4all.transform(result, data, step=...)`: the data after a fitted step |
+| `dataset.set_source_path(...)`, `set_content_hash(...)` | Removed. Keep the reference to your files beside the dataset |
 | `nirs4all.api.catalog.procedure_outputs` | `nirs4all.core.procedures.procedure_outputs`, with the same arguments |
 | `TransferPreprocessingSelector` | The step `{"auto_transfer_preproc": {"preprocessing_spec": [roles.SNV(), roles.MSC()]}}`: see {doc}`/reference/nodes/auto_transfer_preproc` |
+| `as_predict_result` in `calibrate` and `predict_calibrated` | Remove it. `calibrate` gives a dictionary and `predict_calibrated` a prediction with its intervals |
+| `workspace_result_metadata` in `predict` | Remove it, and keep these notes yourself |
+| `result.relation_replay_manifest`, `relation_replay_manifests`, `relation_materialization_manifest` | Removed. Keep the configuration of the sources with the recipe |
+| `is_torch_available()`, `is_jax_available()`, `is_keras_available()` of `nirs4all.utils` | `is_available("torch")`, with the name of the library |
 | `EnsembleUtils.compute_weighted_average(arrays, scores)`, `combine_fitted_folds(...)` | `numpy.average(arrays, axis=0, weights=weights)` |
 | `EnsembleUtils.compute_hard_voting(votes, weights)` | `labels = np.unique(votes)`, then `labels[np.argmax([np.average(np.equal(votes, label), axis=0, weights=weights) for label in labels], axis=0)]` |
 | `NAError` of `nirs4all.core.exceptions` | `ValueError`, with the column and the row of the missing value |
@@ -676,17 +686,20 @@ The commands are those of Core. They have named options and print JSON. {doc}`/r
 | `workspace filter` with several limits, as `--val-score 0.7 --test-score 0.8` | `[row for row in open_workspace(path).predictions().to_dicts() if (row["val_score"] or 0) >= 0.7 and (row["test_score"] or 0) >= 0.8]` |
 | `workspace stats --metric val_score`, over all the rows | `workspace-statistics` has one score for each model. For all the rows: `pandas.DataFrame(open_workspace(path).predictions().to_dicts())["val_score"].describe()` |
 | `Predictions.merge_stores`, `remove_run`, `PipelineLibrary` in Python | `open_workspace(path)` with `merge`, `remove_run`, `save_recipe`: see {doc}`/reference/storage` |
-| `workspace tuning list`, `show` | `workspace-searches`, for the searches of all runs, or with `--run-id` for the trials of one run. `workspace-records` has those of `tuning-run` |
+| `workspace tuning list`, `show` and `export` | `workspace-searches`, for the searches of all runs, or with `--run-id` for the trials of one run |
 | `workspace conformal` or `robustness` with `list` or `show` | `workspace-records`, `workspace-record` |
+| `workspace robustness export`, `robustness-report report.json` | `robustness_rows --workspace trial --record-id ID`, `robustness_rows --input report.json` |
+| `workspace list-library` | `workspace-recipes --workspace trial` |
+| `workspace convert`, `workspace copy-v5`, `upgrade_workspace_copy` | Removed: see [Old workspaces](#old-workspaces) |
 | `--limit` and `--offset` of these lists | `open_workspace(path).records("nirs4all.python.conformal-result.v1", offset=20, limit=10)`: the last one saved comes first. The list of `workspace-records` has the names of the profiles |
 | `WorkspaceStore(path).list_runs(status=..., dataset=..., limit=20)`, the last run first | `open_workspace(path).find_runs(dataset="corn")` gives a list, the first run first. For the last 20 that ended: `[run for run in runs if run["status"] == "finished"][::-1][:20]` |
 | `workspace conformal predict`, `workspace robustness from-prediction` | `nirs4all.predict_calibrated`, `nirs4all.robustness` |
 | `robustness_rows report.json --format html` | `robustness_rows --input report.json --format html`. The page is one table, with a row for each scenario and slice |
 | `robustness-summary-schema`, `tuning-summary-schema`, `tuning-space` | Removed |
-| `workflow run`, `predict` and `load` | `workflow-run`, `workflow-predict` and `workflow-load`. `workflow-run` writes the results only with `--results-directory`, and does not hold the name of `--output` during the training: give each run its own |
+| `workflow run`, `predict` and `load` | `run`, `predict` and `load_model` |
 | `workflow retrain`, `workflow export` | `nirs4all.retrain` and `nirs4all.export` |
 | `results inspect`, `compare`, `predictions` and `export` | `open_experiment`, `results` |
-| `tuning run`, `resume` and `generate` | `tuning-run`, with `--checkpoint-archive` to continue, and `generate` |
+| `tuning run`, `resume` and `generate` | `run` with `tuning` in the recipe. To continue, put `"search_checkpoint": {"storage": "study.json", "resume": true}` in the request. `generate` stays |
 | `artifacts` | Removed. The artifacts of a workspace belong to its runs |
 | `--test-integration` with TensorFlow and Optuna | It fits one pipeline of n4m and scikit-learn. `--test-install` lists the installed packages |
 
