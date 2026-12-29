@@ -275,9 +275,19 @@ def _named_columns(steps: list[Any], datasets: Sequence[Any]) -> list[Any]:
 def _columns_by_position(steps: list[Any], headers: Sequence[str]) -> list[Any]:
     """These steps, with the columns of a first `ColumnTransformer` by their positions."""
     first = 1 if steps and _has_splitter(steps[0]) else 0
-    if len(steps) <= first or type(steps[first]) is not ColumnTransformer or not headers:
+    if len(steps) <= first or not headers:
         return steps
-    selector, names = steps[first], list(headers)
+    selector = steps[first]
+    if type(selector) is ColumnTransformer:
+        original = selector.transformers
+    elif isinstance(selector, Mapping) and selector.get("class") == "sklearn.compose.ColumnTransformer":
+        params = selector.get("params")
+        if not isinstance(params, Mapping) or not isinstance(params.get("transformers"), (list, tuple)):
+            return steps
+        original = params["transformers"]
+    else:
+        return steps
+    names = list(headers)
 
     def positions(columns: Any) -> Any:
         listed = [columns] if isinstance(columns, str) else list(columns) if isinstance(columns, (list, tuple)) else []
@@ -287,8 +297,12 @@ def _columns_by_position(steps: list[Any], headers: Sequence[str]) -> list[Any]:
             raise ValueError(f"The ColumnTransformer names the columns {unknown}, which are not in the data once. Its columns are: {', '.join(names)}")
         return names.index(columns) if isinstance(columns, str) else [names.index(name) for name in listed]
 
-    transformers = [(name, step, positions(columns)) for name, step, columns in selector.transformers]
-    return [*steps[:first], clone(selector).set_params(transformers=transformers), *steps[first + 1 :]]
+    transformers = [(name, step, positions(columns)) for name, step, columns in original]
+    if isinstance(selector, Mapping):
+        resolved = {**selector, "params": {**selector["params"], "transformers": transformers}}
+    else:
+        resolved = clone(selector).set_params(transformers=transformers)
+    return [*steps[:first], resolved, *steps[first + 1 :]]
 
 
 def _words(datasets: Sequence[Any]) -> str:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import pickle
 import subprocess
 import sys
@@ -301,6 +302,23 @@ def test_a_column_transformer_names_its_columns(tmp_path: Path) -> None:
         np.testing.assert_array_equal(predicted, expected[1])
     with pytest.raises(ValueError, match=r"names the columns \['colour'\].*Its columns are: dose, breed"):
         nirs4all.run([KFold(3), named(["dose"], ["colour"]), Ridge()], _words(), verbose=0, workspace_path=tmp_path)
+
+
+@pytest.mark.parametrize("lane", [False, True])
+def test_named_columns_in_an_editor_recipe(tmp_path: Path, lane: bool) -> None:
+    """JSON selectors and the corresponding sklearn object use the same source columns."""
+    encoder = {"class": "sklearn.compose.ColumnTransformer", "params": {"transformers": [
+        ["dose", {"class": "sklearn.preprocessing.StandardScaler"}, ["dose"]],
+        ["breed", {"class": "sklearn.preprocessing.OneHotEncoder", "params": {"handle_unknown": "ignore"}}, ["breed"]],
+    ]}}
+    split = {"split": {"class": "sklearn.model_selection.KFold", "params": {"n_splits": 3}}}
+    recipe = [split, *([_lane(encoder), CONCAT] if lane else [encoder]), {"model": {"class": "sklearn.linear_model.Ridge"}}]
+    original = json.dumps(recipe)
+    expected = _run([KFold(3), _encoder(), Ridge()], _words(), tmp_path / "positions")
+    score, predicted = _run(recipe, _words(), tmp_path / "names")
+    assert json.dumps(recipe) == original
+    assert score == expected[0]
+    np.testing.assert_array_equal(predicted, expected[1])
 
 
 def test_a_methods_step_reads_the_numbers_beside_encoded_words(tmp_path: Path) -> None:
