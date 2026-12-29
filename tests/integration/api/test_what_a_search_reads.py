@@ -182,7 +182,7 @@ def test_the_rows_of_a_dataset_score_as_the_same_arrays():
     fitted = []
     refused = [
         ({**chosen, "X": X[rows]}, "`X`"), ({**chosen, "y": Y[rows]}, "`y`"), ((X[rows],), "`X` and `y`"), ((*arrays, None), "`X` and `y`"),
-        ({**chosen, "sample_id_column": ""}, "Column '' not found"), ({**chosen, "group_column": ""}, "Column '' not found"),
+        ({**chosen, "sample_id_column": ""}, "no metadata column ``"), ({**chosen, "group_column": ""}, "no metadata column ``"),
     ]
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(Ridge, "fit", lambda *args, **options: fitted.append(args))
