@@ -24,7 +24,12 @@ export interface DatasetOptions {
   /** On a page, the files named in a dataset configuration. */
   files?: readonly DatasetFile[];
 }
-export interface Dataset { readonly record: string; toJSON(): Answer }
+export interface Dataset {
+  readonly record: string;
+  /** What IO said about the last reading or edit. The console shows it too. */
+  readonly warnings: readonly string[];
+  toJSON(): Answer;
+}
 /** A file selected on a page or the same bytes with their file name. */
 export type DatasetFile = File | { name: string; bytes: Uint8Array };
 /** A file or list of files on a page, paths on Node.js, or a configuration on either. */

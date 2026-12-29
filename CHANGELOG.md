@@ -21,6 +21,7 @@ Core 0.11 refuses earlier `.n4a` training archives and workspaces, including tho
 - `dataset` accepts named tables alongside files in a configuration. Use `feature_names`, `unit` and `target_names` to label measurements.
 - `rows` selects samples by partition, name or metadata and shows the origin of each copy. `x`, `y`, `metadata` and `metadata_numeric` take the same selector.
 - `x_rows` reads spectra in the order of the requested sample IDs. `bands` gives the axis in the requested unit.
+- In JavaScript, `dataset(...).warnings` holds what IO said about the last reading or edit.
 - `dataset_summary` lists counts and declarations. `signal_type` reads or detects the kind of signal for one source.
 - `add_samples`, `add_targets` and `augment_samples` append observations, measurements and copies. Added spectra follow the existing source and band order.
 - Edit columns with `add_metadata`, `add_metadata_column` and `update_metadata`. Use `set_tag` and `get_tag` to mark and find selected rows.

@@ -98,8 +98,8 @@ function sourcesOf(X, { wavelengths, unit, feature_names }) {
 
 /** What `dataset` gives. `toJSON` is its record, and `beside` has the other members of a run. */
 export class Dataset {
-  constructor(text, beside, view, matrices, operands, edit) {
-    for (const [name, value] of Object.entries({ beside, view, matrices, operands, edit })) Object.defineProperty(this, name, { value });
+  constructor(text, beside, view, matrices, operands, edit, warnings = []) {
+    for (const [name, value] of Object.entries({ beside, view, matrices, operands, edit, warnings })) Object.defineProperty(this, name, { value });
     // A run can use the record as written. For questions and edits, IO aligns its matrices once.
     let opened;
     Object.defineProperty(this, 'editable', { get: () => view ? this : (opened ??= readDataset({ input: text, editable: 'true' })) });
@@ -182,7 +182,7 @@ export async function dataset(X, y, options) {
   return readDataset({ input, tables: tables.length ? optional(tables) : undefined, target: optional(o.target), rows: exactJson(rows, true), editable: 'true' }, matrices, optional(operands), { supplied });
 }
 
-async function readDataset(request, matrices, operands, { view, supplied } = {}) {
+async function readDataset(request, matrices, operands, { view, supplied, said = [] } = {}) {
   const fields = { ...request, matrices: optional(matrices), operands };
   let text;
   if (supplied) {
@@ -198,14 +198,14 @@ async function readDataset(request, matrices, operands, { view, supplied } = {})
   warned(answer);
   const order = answer.order?.map((row) => Number(row.rawJSON));
   const sources = order && matrices ? matrices.map((block) => order.map((i) => block[i])) : matrices;
-  return new Dataset(exactJson(answer.dataset), Object.fromEntries(beside), answer.view ?? view, sources, operands);
+  return new Dataset(exactJson(answer.dataset), Object.fromEntries(beside), answer.view ?? view, sources, operands, undefined, said.concat(answer.warnings ?? []));
 }
 
 /** What a user gives as one dataset: a result of `dataset`, its arguments in an object, or its first argument. */
 export async function asDataset(value) {
   if (value instanceof Dataset) {
     if (!value.edit) return value;
-    return readDataset({ rows: await query(value, 'dataset_declared') }, value.matrices, value.operands, { view: value.view });
+    return readDataset({ rows: await query(value, 'dataset_declared') }, value.matrices, value.operands, { view: value.view, said: value.warnings });
   }
   if (inOneObject(value)) {
     const { X, y, ...rest } = value;
@@ -264,13 +264,13 @@ async function change(data, name, options, more, operands = data.operands) {
   }
   data = await data.editable;
   const result = await call(name, { view: optional(data.view), options: optional(options), record: 'true' });
-  for (const warning of [result.warning, result.earlier]) if (warning) console.warn(warning);
+  const { warnings } = warned({ warnings: [result.warning, result.earlier].filter(Boolean) });
   const old = blocks(data);
   const matrices = more ? result.order.map(({ source, columns }, i) => {
     const rows = more.matrices[source];
     return old[i].concat(columns ? rows.map((row) => columns.map((j) => row[j])) : rows);
   }) : old;
-  return new Dataset(undefined, {}, result.view, matrices, operands, result);
+  return new Dataset(undefined, {}, result.view, matrices, operands, result, warnings);
 }
 
 const selection = (selector, include_augmented) => ({ selector, include_augmented });

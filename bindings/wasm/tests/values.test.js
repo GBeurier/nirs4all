@@ -75,8 +75,10 @@ test('IO reads files, and has the rules on groups and partitions', { skip }, asy
   const X = [[1, 2], [3, 4], [5, 6]], y = [1, 2, 3], said = [], { warn } = console;
   console.warn = (message) => said.push(message);
   try {
-    const { groups } = (await recordOf(X, y, { groups: ['a', null, null] })).dataset;
+    const data = await n4a.dataset(X, y, { groups: ['a', null, null] });
+    const { groups } = data.toJSON().dataset;
     assert.equal(groups.values[1], groups.values[2]);
+    assert.deepEqual(data.warnings, said);
   } finally { console.warn = warn; }
   assert.match(said.join(), /2 of 3 training rows have no label/);
   const parts = (await recordOf(X, y, { partition: { test: [0], train: [1, 2] } })).dataset;
