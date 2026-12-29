@@ -183,6 +183,8 @@ def chart(
     result: Any = None,
     dataset: Any = None,
     *,
+    pipeline: Any = None,
+    random_state: int | None = None,
     file: str | Path | None = None,
     renderer: Any = None,
     by_repetition: bool | str | None = None,
@@ -200,7 +202,6 @@ def chart(
 
     Charts of a ``dataset``: ``spectra``, ``spectral_distribution``, ``folds``, ``targets`` and ``exclusion_chart``. With the ``result``
     of a run too, ``spectral_distribution`` shows each fold and ``exclusion_chart`` the rows that the run removed.
-    Give ``folds`` a ``pipeline`` and optionally ``random_state`` to see the run’s folds before fitting a model.
     ``augment_chart`` and ``augment_details_chart`` are steps of a recipe only. ``preprocessing_planes``,
     ``preprocessing_measures`` and ``dataset_distances`` show the answer of ``nirs4all.compare_preprocessings``.
 
@@ -209,6 +210,8 @@ def chart(
         result: A result of ``nirs4all.run``, or an experiment of a workspace. Of a run on several datasets, give one of
             ``result.per_dataset``.
         dataset: A ``SpectroDataset`` or a dataset of Core. With a ``result``, the name of the dataset to show.
+        pipeline: For ``folds``: the recipe, to see the folds of its run on ``dataset`` before a model is fitted.
+        random_state: The random state of that run.
         file: Save the chart to this path. Core draws SVG and PNG.
         renderer: A host operator name or a function of one description returning a matplotlib Figure or file content.
         by_repetition: Join the predictions of the scans of a specimen, as ``Predictions.top`` does.
@@ -234,13 +237,15 @@ def chart(
     if isinstance(result, ExplainResult):
         result = result.explanation
 
-    preview = options.get("pipeline") is not None
+    if random_state is not None:
+        options["random_state"] = random_state
+    preview = pipeline is not None
     if preview:
         from nirs4all.hosts import PythonHost
 
         if isinstance(dataset, DataProvider):
             dataset = dataset.materialize()
-        pipeline = _as_written(options["pipeline"], named=False)
+        pipeline = _as_written(pipeline, named=False)
         if isinstance(dataset, MultimodalDataset):
             pipeline = _with_steps(pipeline, lambda steps: _named_columns(steps, [dataset]))
         options["pipeline"] = pipeline
