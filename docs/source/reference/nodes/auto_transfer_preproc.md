@@ -83,12 +83,13 @@ with tempfile.TemporaryDirectory() as workspace:
 | --- | --- | --- |
 | `preprocessing_spec` | a list of usual corrections | The candidates: steps, lists of steps, or a generator such as `{"_or_": [...], "pick": 2}` |
 | `depth`, `keep` | 1, 5 | `depth: 2` also compares chains of two of the `keep` best candidates |
-| `top_k` | 3 | How many chains go to the recipe. The cross-validation compares them. With 1, the best chain runs alone |
+| `top_k` | 3 | The largest number of chains that go to the recipe. The cross-validation compares them. With 1, the best chain runs alone |
 | `merge` | `false` | Give the `top_k` chains side by side to one model, in place of comparing them |
 | `n_components` | 10 | The principal components of the measures |
 | `weights` | `centroid` 0.4, `covariance` 0.3, `spread` 0.2, `evr` 0.1 | The part of each measure in the rank |
 
-No step at all is always one of the candidates.
+No step at all is always one of the candidates. A chain that ranks after it takes the instruments
+further apart and is not used. When no step ranks first, the model reads the raw spectra.
 
 ## How the choice is made
 
@@ -102,9 +103,10 @@ With several sources, the candidates change each source alone. The comparison re
 reach a model: one that a later `merge` leaves out has no part in it.
 
 This ranking is made once, before the folds. It sees the spectra of every training row, so the
-cross-validation score does not include its uncertainty. The folds then compare the three best
+cross-validation score does not include its uncertainty. The folds then compare up to three
 chains (`top_k`) with their prediction errors: the measures never see the target, and can prefer
-steps that remove what it needs.
+steps that remove what it needs. The raw spectra do not go to this comparison unless they rank
+first: the folds hold rows of the first instrument alone, which raw spectra often fit best.
 
 The model keeps the chosen steps. A prediction or a retraining on new rows does not choose again.
 The measures and the rank of each chain are in the results of the run, under `transfer_choice`.

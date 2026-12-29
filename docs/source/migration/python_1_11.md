@@ -951,6 +951,8 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | `DataProvider(generate=fn, provider_id="cohort", seed=17)` | 0.300 | 0.332 | The function gets the seed 17 as written. 1.10 gave it another number made from it, so the rows differ |
 | `header_unit: none`, for a file without a row of names | 39 rows | 40 rows | The first sample was read as names |
 | `roles.Resampler` with a grid in cm⁻¹, on two sources or more of which one is in nm | 0.979 | the run stops | The grid is in the unit of each source, as it was for one source. Write `axis_unit="cm-1"` for the old result |
+| `auto_transfer_preproc` with `{"_or_": [roles.SNV(), roles.MSC()]}`, spectra of the second instrument 1.2 times larger and 0.4 higher | 0.189 (SNV) | 0.176 (MSC) | The candidates learn from the training rows, as in the final model. 1.10 fitted MSC again on the second instrument before it compared them |
+| `auto_transfer_preproc` with a list, `[roles.SNV(), StandardScaler()]`, on the same data | 0.176 | 0.189 | 1.10 did not read a list and compared its usual candidates |
 | `sample_augmentation` with `balance`, then a step and a second augmentation | 5.67 | 3.72 | Most copies had the target of another row |
 | `sample_augmentation` with two augmenters that have a seed | | other copies | The seed of a copy now depends on the sample and on the place of its augmenter in the step |
 | `TopKByMetricSelector(k=2)`, `DiversitySelector` | the two best folds, which one model can have alone | the two best models, by the mean of their folds | One lucky fold made a model win |

@@ -133,7 +133,7 @@ Each example compares the same analysis in 1.10 and 1.11. See the [migration exa
 - A PyTorch classifier without `loss` uses a classification loss because class numbers are labels. Balanced accuracy changed from 0.52 to 0.86.
 - Calibration on training rows can underestimate errors on new samples, so the former `active` guarantee becomes `invalidated` when Core detects overlap. In one example a nominal 90% interval covered only 36% of new samples.
 - `retrain(..., mode="full")` can select a new winner because it repeats the search on the new dataset. Use `mode="transfer"` to keep fitted preprocessing and fit only the last model.
-- `auto_transfer_preproc` compares up to three chains by default because the best spectral match can lose the target signal. Use `top_k: 1` to keep the former choice.
+- `auto_transfer_preproc` compares up to three chains by default because the best spectral match can lose the target signal. Each of them must bring the instruments closer than the raw spectra do. Use `top_k: 1` to keep the former choice.
 - `explain` attributes class probabilities because the numerical codes of classes have no quantitative meaning.
 - `roles.AOMPLS` tries up to 15 components instead of three to follow the published settings. Error fell from 0.149 to 0.133 standard deviations of the target.
 - `roles.SparsePLSDA` uses linear discriminant analysis to assign classes in place of the largest indicator. The misclassification rate changed from 27% to 14%.
