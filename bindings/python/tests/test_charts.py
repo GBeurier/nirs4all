@@ -1,4 +1,7 @@
 """The Python entry of Core's charts."""
+import subprocess
+import sys
+from importlib.util import find_spec
 from xml.etree import ElementTree
 
 import pytest
@@ -46,6 +49,24 @@ def test_chart_gives_the_description_and_the_drawing_of_core():
 def test_a_refusal_keeps_the_reason_of_core():
     with pytest.raises(ValueError, match="unknown chart `pie`"):
         chart("pie")
+
+
+@pytest.mark.skipif(find_spec("n4m") is None, reason="requires the installed Methods Python binding")
+def test_comparison_finds_methods_before_any_run(monkeypatch):
+    # A previous fit in the test process can already have configured the native runtime.
+    for key in ("N4M_LIBRARY_PATH", "N4M_LIB_PATH", "NIRS4ALL_METHODS_LIB", "NIRS4ALL_CORE_CLI"):
+        monkeypatch.delenv(key, raising=False)
+    program = """
+import sys
+from nirs4all_core._charts import compare_preprocessings
+
+assert "n4m" not in sys.modules
+a = [[i, i % 3] for i in range(10)]
+b = [[x + 1, y] for x, y in a]
+result = compare_preprocessings({"A": a, "B": b}, {"aligned": {"A": a, "B": a}}, components=2, neighbors=2)
+assert abs(result["distances"][0]["centroid"] - 1) < 1e-10
+"""
+    subprocess.run([sys.executable, "-c", program], check=True)
 
 
 def test_datasets_are_compared_before_and_after_a_preprocessing():
