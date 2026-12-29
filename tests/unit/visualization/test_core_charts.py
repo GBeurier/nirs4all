@@ -345,12 +345,19 @@ def test_dataset_folds_do_not_replace_the_result_of_a_run():
     assert chart("top_models", run, dataset).description == chart("top_models", run).description
 
 
+def _same_folds(preview, run):
+    planned = run.pipeline.outcome["effective_plan"]["fold_set"]["folds"]
+    assert [{**fold, "fold_id": None} for fold in preview["folds"]] == [{**fold, "fold_id": None} for fold in planned]
+    named = {row["fold_id"]: sorted(row["sample_ids"]) for row in run.predictions.filter_predictions(partition="val") if row["fold_id"].startswith("fold")}
+    assert {fold["fold_id"]: sorted(fold["validation_sample_ids"]) for fold in preview["folds"]} == named
+
+
 def test_fold_chart_previews_a_python_recipe():
     data, _ = _repeated("lots", lambda x, lot: x[:, 0] + lot)
     recipe = [KFold(3, shuffle=True, random_state=9), Ridge()]
     preview = chart("folds", dataset=data, pipeline=recipe).description
     run = nirs4all.run(recipe, data, save_artifacts=False, verbose=0)
-    assert preview["folds"] == run.pipeline.outcome["effective_plan"]["fold_set"]["folds"]
+    _same_folds(preview, run)
     assert preview["panels"][0]["x"]["categories"][-1] == "Test (9)"
 
 
@@ -359,7 +366,7 @@ def test_fold_chart_uses_the_run_seed_for_a_stratified_split():
     recipe = [StratifiedKFold(3, shuffle=True), LogisticRegression()]
     preview = chart("folds", dataset=data, pipeline=recipe, random_state=8).description
     run = nirs4all.run(recipe, data, random_state=8, save_artifacts=False, verbose=0)
-    assert preview["folds"] == run.pipeline.outcome["effective_plan"]["fold_set"]["folds"]
+    _same_folds(preview, run)
 
 
 def test_a_fold_preview_needs_a_dataset_and_no_run():
