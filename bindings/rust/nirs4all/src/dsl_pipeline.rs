@@ -1753,6 +1753,13 @@ fn fit_dsl_fields(
         let what = ["copies of training rows", "copy of a training row"][usize::from(copies == 1)];
         notices.push(format!("the dataset has {copies} {what}. {COPIES_TRAIN}"));
     }
+    // IO takes this column for the names of the samples, also when nobody declared it.
+    if input.repetition.as_deref() == Some("sample_id") {
+        let of_rows = rows_of(&given, &[]).samples;
+        let rows = of_rows.len() - copies;
+        let samples = of_rows.into_iter().collect::<BTreeSet<_>>().len();
+        notices.push(format!("the metadata column `sample_id` names {samples} samples for {rows} rows: the rows of one sample stay in one part of each fold"));
+    }
     check_probabilities(&request, &catalog)?;
     notices.extend(super::dsl_sources::positions_without_unit(
         &request.graph,

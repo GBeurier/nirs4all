@@ -1385,3 +1385,18 @@ fn a_run_records_the_default_seed_and_the_constraints_without_effect() {
     let notices = drawn["results"]["manifest"]["run"]["notices"].to_string();
     assert_eq!(notices.matches("Core set it to 91").count(), 1, "{notices}");
 }
+
+/// IO takes this column for the names of the samples, also when nobody declared it.
+#[test]
+fn a_repeated_sample_id_is_told() {
+    let steps = json!([{"class": SNV}, {"model": {"class": RIDGE, "params": {"alpha": 0.5}}}]);
+    let mut data = data();
+    data["fold_ids"] = json!(vec![Value::Null; 12]);
+    let samples = (0..12).map(|i| format!("L{}", i / 2)).collect::<Vec<_>>();
+    data["origin_ids"] = json!(samples);
+    data["dataset"]["metadata"] = json!({"sample_id": samples});
+    let record = run_with(steps, &data, json!({"repetition": "sample_id"})).unwrap();
+    let notices = record["results"]["manifest"]["run"]["notices"].to_string();
+    let told = "the metadata column `sample_id` names 6 samples for 12 rows";
+    assert!(notices.contains(told), "{notices}");
+}
