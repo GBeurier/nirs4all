@@ -22,6 +22,7 @@ Version 1.11 is a new base for the Python package. Core runs every recipe. The f
 
 ### Data and recipes
 
+- `run` accepts a complete `nirs4all_io.Dataset` and keeps its folds and origins.
 - `nirs4all.dataset(X, y)` makes a `SpectroDataset` from arrays or tables. DataFrame columns name the bands and `sample_ids` supplies row names in place of the index.
 - `data.rows(selector)` shows the samples, partitions and copy origins used by `data.x`, `data.y` and `data.metadata`.
 - `data.bands("nm")` and `data.bands("cm-1")` convert a declared axis. Use `unit` when the column names omit the unit.

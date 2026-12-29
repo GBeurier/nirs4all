@@ -42,6 +42,19 @@ def rmsep(model, train, rows) -> float:
     return float(np.sqrt(np.mean((Y[rows] - np.ravel(model.fit(X[train], Y[train]).predict(X[rows]))) ** 2)))
 
 
+def test_recipe_file_uses_the_folds_of_the_io_dataset(tmp_path):
+    import nirs4all_io
+
+    ids = [f"r{i}" for i in range(12)]
+    folds = ["b"] * 3 + ["a"] * 3
+    data = nirs4all_io.dataset({"spectra": X[:12]}, sample_ids=ids, y=Y[:12], fold_ids=folds * 2)
+    recipe = tmp_path / "recipe.yaml"
+    recipe.write_text("steps:\n  - model: {class: 'n4m:models.regularized.ridge'}\n")
+    outcome = nirs4all.run(recipe, data, **QUIET).pipeline.outcome
+    rows = outcome["oof_averages"][0]["predictions"]["unit_ids"]
+    assert [row["id"] for row in rows] == ids[3:6] + ids[9:] + ids[:3] + ids[6:9]
+
+
 def test_attached_folds_give_the_error_of_a_direct_fit():
     result = nirs4all.run([StandardScaler(), {"model": PLSRegression(3)}], dataset(FOLDS), **QUIET)
     model = make_pipeline(StandardScaler(), PLSRegression(3))
