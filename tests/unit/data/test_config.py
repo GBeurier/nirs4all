@@ -78,7 +78,7 @@ def test_partitions_of_a_folder_and_of_arrays(tmp_path):
 
 @pytest.mark.parametrize("name, rows, first", [("regression", (131, 60), (15.56, 27.53)), ("multi", (131, 60), (15.56, 27.53)), ("binary", (138, 91), (0, 0))])
 def test_the_examples_without_a_header_keep_their_first_sample(name, rows, first):
-    folder = Path(nirs4all.__file__).parents[1] / "examples" / "sample_data"
+    folder = Path(__file__).resolve().parents[3] / "examples" / "sample_data"
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         dataset = DatasetConfigs(str(folder / f"{name}.yaml")).get_dataset_at(0)
