@@ -1411,6 +1411,22 @@ fn a_written_default_continues_the_same_study() {
     }
 }
 
+/// Python's Path.as_uri() puts a slash before the drive letter on Windows.
+#[test]
+fn a_study_uses_the_local_folder_named_by_a_file_uri() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("my trials");
+    let path = folder.display().to_string().replace(' ', "%20");
+    let storage = if cfg!(windows) {
+        format!("file:///{}", path.replace('\\', "/"))
+    } else {
+        format!("file://{path}")
+    };
+    let (study, _) = dsl_search::KeptStudy::open(&json!({"storage": storage})).unwrap();
+    assert_eq!(study.trials_file().unwrap(), folder.join("study.json"));
+    assert!(folder.is_dir());
+}
+
 /// The names of the recipe are those of the results, and a study is a file of a folder.
 #[test]
 fn a_study_keeps_the_names_of_the_user_and_its_file() {

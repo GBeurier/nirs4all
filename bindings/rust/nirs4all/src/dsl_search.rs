@@ -222,6 +222,12 @@ fn decoded(path: &str) -> Result<String, String> {
         bytes.push(code.unwrap_or(*first));
         rest = &others[if code.is_some() { 2 } else { 0 }..];
     }
+    // In file:///D:/trials the first slash belongs to the URI, not the Windows drive.
+    if cfg!(windows)
+        && matches!(bytes.as_slice(), [b'/', drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
+    {
+        bytes.remove(0);
+    }
     String::from_utf8(bytes).map_err(|_| format!("`{path}` is not the path of a folder"))
 }
 
