@@ -34,6 +34,16 @@ test('controller modules use the same spelling', async () => {
   }
 });
 
+test('bundlers can identify optional model libraries even when none are installed', () => {
+  const host = readFileSync(new URL('../src/host.js', import.meta.url), 'utf8');
+  const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)));
+  for (const [, name] of host.matchAll(/import\(['"](ml(?:-[\w-]+)?)['"]\)/g)) {
+    assert.ok(manifest.peerDependencies[name], name);
+    assert.equal(manifest.peerDependenciesMeta[name]?.optional, true, name);
+    assert.equal(manifest.devDependencies[name], manifest.peerDependencies[name], name);
+  }
+});
+
 test('packed arguments and their defaults follow the Core table', () => {
   const audit = readFileSync(new URL('../src/audit.js', import.meta.url), 'utf8');
   const auditKeys = [...audit.match(/const AUDIT = \[([^\]]+)\]/)[1].matchAll(/'(\w+)'/g)].map(match => match[1]);

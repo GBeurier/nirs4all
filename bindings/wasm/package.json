@@ -65,6 +65,9 @@
     "@tensorflow/tfjs": "^3.21.0",
     "dag-ml-wasm": "^0.13.0",
     "ml": "^8.0.0",
+    "ml-cart": "^2.1.1",
+    "ml-knn": "^3.0.0",
+    "ml-pca": "^4.1.1",
     "ml-random-forest": "^2.1.0",
     "scikitjs": "^1.24.0",
     "typescript": "5.9.3"
@@ -78,6 +81,9 @@
     "dag-ml-data-wasm": "^0.4.0",
     "dag-ml-wasm": "^0.13.0",
     "ml": "^8.0.0",
+    "ml-cart": "^2.1.1",
+    "ml-knn": "^3.0.0",
+    "ml-pca": "^4.1.1",
     "ml-random-forest": "^2.1.0",
     "scikitjs": "^1.24.0"
   },
@@ -104,6 +110,15 @@
       "optional": true
     },
     "ml": {
+      "optional": true
+    },
+    "ml-cart": {
+      "optional": true
+    },
+    "ml-knn": {
+      "optional": true
+    },
+    "ml-pca": {
       "optional": true
     },
     "scikitjs": {
