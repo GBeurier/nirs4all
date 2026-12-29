@@ -565,10 +565,7 @@ fn the_first_of_two_splitters_chooses_the_test_rows() {
         let preview = json!({"chart":"folds", "dataset":dataset(&every), "options":{"pipeline":with_first(place)}});
         let chart = crate::charts::describe(&serde_json::from_value(preview).unwrap()).unwrap();
         let found = run(with_first(place), &dataset(&every)).unwrap();
-        assert_eq!(
-            chart.folds,
-            found["training_outcome"]["effective_plan"]["fold_set"]["folds"]
-        );
+        assert_eq!(chart.folds, shown_folds(&found));
         let test = chart.panels[0].series.last().unwrap();
         assert_eq!(test.names.iter().cloned().collect::<BTreeSet<_>>(), held);
         same(&found, &run(split_ridge(), &expected).unwrap());
@@ -743,6 +740,15 @@ fn calibrated_intervals_keep_the_prediction_columns() {
     assert!(metrics["results"][0].get("cells").is_none());
 }
 
+/// The folds of a run under the names of its results.
+pub(super) fn shown_folds(run: &Value) -> Value {
+    let mut folds = run["training_outcome"]["effective_plan"]["fold_set"]["folds"].clone();
+    for (at, fold) in folds.as_array_mut().unwrap().iter_mut().enumerate() {
+        fold["fold_id"] = json!(format!("fold{at}"));
+    }
+    folds
+}
+
 #[test]
 fn fold_chart_previews_the_split_on_scaled_spectra() {
     if !crate::methods::test_runtime::available() {
@@ -758,10 +764,7 @@ fn fold_chart_previews_the_split_on_scaled_spectra() {
     let chart = crate::charts::chart_json(&request.to_string(), "description").unwrap();
     let chart: Value = serde_json::from_slice(&chart).unwrap();
     let trained = run(split_ridge(), &data).unwrap();
-    assert_eq!(
-        chart["folds"],
-        trained["training_outcome"]["effective_plan"]["fold_set"]["folds"]
-    );
+    assert_eq!(chart["folds"], shown_folds(&trained));
     assert_eq!(chart["panels"][0]["x"]["categories"][6], "Test (2)");
 }
 
@@ -814,10 +817,7 @@ fn fold_chart_previews_repeated_and_grouped_rows() {
     request["pipeline"] = pipeline;
     request["random_state"] = json!(7);
     let trained = crate::pipeline_workflow::run(&request, "", &library(), "compare").unwrap();
-    assert_eq!(
-        chart.folds,
-        trained["training_outcome"]["effective_plan"]["fold_set"]["folds"]
-    );
+    assert_eq!(chart.folds, shown_folds(&trained));
     assert_eq!(chart.folds.as_array().unwrap().len(), 6);
 }
 
@@ -833,8 +833,5 @@ fn fold_chart_previews_fixed_native_steps() {
     let preview = json!({"chart":"folds", "dataset":data, "options":{"pipeline":pipeline}});
     let chart = crate::charts::describe(&serde_json::from_value(preview).unwrap()).unwrap();
     let trained = run_steps(steps, json!([{}]), &data);
-    assert_eq!(
-        chart.folds,
-        trained["training_outcome"]["effective_plan"]["fold_set"]["folds"]
-    );
+    assert_eq!(chart.folds, shown_folds(&trained));
 }

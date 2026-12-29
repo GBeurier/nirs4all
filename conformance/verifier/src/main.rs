@@ -1594,9 +1594,13 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
             let anchor = native_anchor(anchor, &input(&scenario["query"]));
             let outcome = training_outcome(&observation["fit"]);
             if expect["preview"] == true {
-                let folds = &outcome["effective_plan"]["fold_set"]["folds"];
+                // The preview has the names of the results: `fold0`, `fold1`…
+                let mut folds = outcome["effective_plan"]["fold_set"]["folds"].clone();
+                for (at, fold) in folds.as_array_mut().into_iter().flatten().enumerate() {
+                    fold["fold_id"] = json!(format!("fold{at}"));
+                }
                 let preview = &observation["replay"]["folds"];
-                push(checks, "preview.folds", folds.is_array() && preview == folds, short(preview));
+                push(checks, "preview.folds", folds.is_array() && *preview == folds, short(preview));
             }
             check_outcome(outcome, &anchor, &data, &labels(&data, None), expect, checks);
             if expect.get("dataset").is_some() {

@@ -387,7 +387,12 @@ pub(crate) fn preview(
             part.clear();
         }
     }
-    let folds = serde_json::json!(folds.folds);
+    let mut folds = serde_json::json!(folds.folds);
+    for fold in folds.as_array_mut().into_iter().flatten() {
+        // The names of the results of a run.
+        let name = fold["fold_id"].as_str().unwrap_or_default();
+        fold["fold_id"] = crate::run_result::shown_name(name).into();
+    }
     let mut chart = data::folds(samples, &folds)?;
     chart.folds = folds;
     Ok(chart)

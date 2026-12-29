@@ -811,10 +811,7 @@ fn fold_chart_previews_a_metadata_filter_without_fitting_the_model() {
         .iter()
         .any(|call| call["operator"] == "lib.Line"));
     let record = hosted(&toy, steps, &data, json!({})).unwrap();
-    assert_eq!(
-        chart.folds,
-        record["training_outcome"]["effective_plan"]["fold_set"]["folds"]
-    );
+    assert_eq!(chart.folds, super::validation_rows::shown_folds(&record));
     assert!(!chart.folds.to_string().contains("s03"));
 }
 
