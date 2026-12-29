@@ -309,9 +309,9 @@
         "name:Text",
         "result:Value=null",
         "dataset:Data=null",
+        "file:Path=null",
         "pipeline:Recipe=null",
         "random_state:Integer=null",
-        "file:Path=null",
         "renderer:Text=null"
       ],
       "result": "Chart",
@@ -319,7 +319,7 @@
       "help": "Describe or draw a chart of results or data. Give folds a dataset and a pipeline to get the fold IDs and training and validation sample IDs before model fitting. Use the same random_state as run. Join scans with by_repetition, repetition_method and repetition_exclude_outliers. In a heatmap, aggregate combines scores in each cell.",
       "refuses": "Unknown chart, incompatible data, unsupported format or unavailable renderer. A pipeline requires folds with a dataset and no result. A random_state requires a pipeline.",
       "python": "name result=None dataset=None * pipeline=None random_state=None file=None renderer=None by_repetition=None repetition_method=None repetition_exclude_outliers=None **options",
-      "r": "name result=NULL dataset=NULL pipeline=NULL random_state=NULL file=NULL ... renderer=NULL",
+      "r": "name result=NULL dataset=NULL file=NULL pipeline=NULL random_state=NULL ... renderer=NULL",
       "octave": "name varargin",
       "javascript": "name, { result, dataset, file, format, ...rest } = {}",
       "command": "chart"
