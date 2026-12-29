@@ -1924,8 +1924,7 @@ fn fit_dsl_fields(
         .transpose()?;
     let request = search
         .as_ref()
-        .map_or(&request, |search| &search.request)
-        .clone();
+        .map_or(request, |search| search.request.clone());
     let survivors = request.campaign.metadata.get(DSL_SURVIVORS_METADATA_KEY);
     let unmatched = survivors.and_then(|record| record["warnings"].as_array());
     let unmatched = unmatched.into_iter().flatten();

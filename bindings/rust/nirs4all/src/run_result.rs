@@ -441,29 +441,72 @@ pub(crate) fn models<'a>(
     nodes: impl IntoIterator<Item = &'a NodeId>,
     seeds: &Value,
 ) -> Map<String, Value> {
-    let operator = |node: &NodeId| {
-        let node = graph.nodes.iter().find(|other| other.id == *node)?;
-        described(node, &seeds[node.id.as_str()])
-    };
+    let positions = graph
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, node)| (&node.id, i));
+    let positions = positions.collect::<BTreeMap<_, _>>();
+    let get = |id: &NodeId| positions.get(id).map(|&i| &graph.nodes[i]);
+    let operator = |id: &NodeId| described(get(id)?, &seeds[id.as_str()]);
+    let mut inputs = BTreeMap::<_, Vec<_>>::new();
+    let mut outputs = BTreeMap::<_, Vec<_>>::new();
+    for edge in &graph.edges {
+        inputs.entry(&edge.target.node_id).or_default().push(edge);
+        outputs
+            .entry(&edge.source.node_id)
+            .or_default()
+            .push(&edge.target.node_id);
+    }
+    let mut residuals = BTreeMap::new();
+    for join in &graph.nodes {
+        if let Some(id) = join
+            .metadata
+            .get("residual_learner")
+            .and_then(Value::as_str)
+        {
+            residuals.entry(id).or_insert(join);
+        }
+    }
     let mut found = Map::new();
     for node in nodes {
         let mut before = BTreeSet::from([node]);
         let mut open = vec![node];
         while let Some(target) = open.pop() {
-            for edge in graph.edges.iter().filter(|e| e.target.node_id == *target) {
+            for edge in inputs.get(target).into_iter().flatten() {
                 if before.insert(&edge.source.node_id) {
                     open.push(&edge.source.node_id);
                 }
             }
         }
-        let steps = graph.nodes.iter().map(|step| &step.id);
-        let steps = steps.filter(|id| *id != node && before.contains(id));
-        let own = graph.nodes.iter().find(|other| other.id == *node);
-        let name = |node: &NodeSpec| Some(operator(&node.id)?["name"].as_str()?.to_owned());
-        let text = own.map(|own| step_text(graph, own, &before, &name));
+        let mut steps = before
+            .iter()
+            .filter_map(|id| positions.get(id))
+            .copied()
+            .collect::<Vec<_>>();
+        steps.sort_unstable();
+        let own = get(node);
+        // Describe just this model's ancestors, in the order of the recipe.
+        let text = own.map(|own| {
+            let edges = before.iter().filter_map(|id| inputs.get(id)).flatten();
+            let chain = GraphSpec {
+                id: graph.id.clone(),
+                interface: Default::default(),
+                nodes: steps.iter().map(|&i| graph.nodes[i].clone()).collect(),
+                edges: edges.copied().cloned().collect(),
+                search_space_fingerprint: None,
+                metadata: BTreeMap::new(),
+            };
+            let name = |node: &NodeSpec| Some(operator(&node.id)?["name"].as_str()?.to_owned());
+            step_text(&chain, own, &before, &name)
+        });
+        let steps = steps
+            .into_iter()
+            .map(|i| &graph.nodes[i].id)
+            .filter(|id| *id != node);
         let mut model = operator(node).unwrap_or_else(|| json!({"name": node}));
         if let Some(join) = own.filter(|own| joins_models(own)) {
-            let joined = graph.edges.iter().filter(|e| e.target.node_id == *node);
+            let joined = inputs.get(node).into_iter().flatten();
             let joined = joined.filter_map(|edge| operator(&edge.source.node_id));
             let joined = joined.filter_map(|model| model["name"].as_str().map(str::to_owned));
             model = json!({"name": join_name(join, &Vec::from_iter(joined))});
@@ -472,8 +515,7 @@ pub(crate) fn models<'a>(
             model = json!({"name": name});
         }
         // The learner predicts what the base leaves, not the target: it does not take the name.
-        let mut joins = graph.nodes.iter();
-        let join = joins.find(|join| join.metadata.get("residual_learner") == Some(&json!(node)));
+        let join = residuals.get(node.as_str());
         if let Some(name) = join.and_then(|join| residual_name(graph, join)) {
             model["name"] = json!(format!("{name} (learner)"));
         }
@@ -484,17 +526,14 @@ pub(crate) fn models<'a>(
         model["preprocessings"] = json!(text);
         model["branch"] = json!(own.and_then(|own| branch_name(&own.metadata)));
         // The model of a group trains and is exported with those of the other groups.
-        let joins = |node: &&NodeSpec| node.metadata.contains_key(GROUP_MODELS_METADATA_KEY);
-        let after = graph.edges.iter().filter(|e| e.source.node_id == *node);
-        let mut after = after.filter_map(|edge| {
-            let mut nodes = graph.nodes.iter().filter(joins);
-            nodes.find(|other| other.id == edge.target.node_id)
-        });
-        if let Some(join) = after.next() {
+        let after = outputs.get(node).into_iter().flatten();
+        let mut after = after.filter_map(|id| get(id));
+        if let Some(join) = after.find(|node| node.metadata.contains_key(GROUP_MODELS_METADATA_KEY))
+        {
             model["group_of"] = json!(join.id);
         }
         // A base model of a stack is not a pipeline to compare with the others.
-        model["feeds_model"] = json!(graph.edges.iter().any(|e| e.source.node_id == *node));
+        model["feeds_model"] = json!(outputs.contains_key(node));
         found.insert(node.to_string(), model);
     }
     found
@@ -852,9 +891,16 @@ fn link_scores(row: &mut NativePredictionRow, key: &ScoreReportKey, reports: &Re
     let only = |partition: PredictionPartition| {
         let of_fold =
             |key: &ScoreReportKey| fold(key).is_some_and(|name| !AVERAGES.contains(&name));
-        let mut folds = reports.iter().filter(|(other, _)| {
-            scope(other) == scope(key) && other.partition == partition && of_fold(other)
-        });
+        // The key orders reports by model, port, variant and partition before fold.
+        let first = ScoreReportKey {
+            partition: partition.clone(),
+            fold_id: None,
+            ..key.clone()
+        };
+        let matching = reports
+            .range(first..)
+            .take_while(|(other, _)| scope(other) == scope(key) && other.partition == partition);
+        let mut folds = matching.filter(|(other, _)| of_fold(other));
         let (_, report) = folds.next()?;
         folds.next().is_none().then_some(*report)
     };

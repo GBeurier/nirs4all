@@ -6,6 +6,7 @@ Core 0.11 refuses earlier `.n4a` training archives and workspaces, including tho
 
 ### One recipe in each language
 
+- Runs with many variants build model descriptions and link fold scores faster.
 - `run(pipeline, dataset)` trains the same JSON or YAML recipe from Python, R, Octave and JavaScript. Use `nirs4all_run` in R and `nirs4all.run` in Octave.
 - Rust and the command line accept the same recipe in `pipeline` and the data in `dataset`. See the [function table](conformance/api.yaml) for each language’s arguments and results.
 - Use `operator` to name a step and set its parameters. `get_keyword_registry` lists the recipe vocabulary.
