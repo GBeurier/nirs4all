@@ -8,9 +8,9 @@ nirs4all_chart(
   name,
   result = NULL,
   dataset = NULL,
+  file = NULL,
   pipeline = NULL,
   random_state = NULL,
-  file = NULL,
   ...,
   renderer = NULL
 )
@@ -23,11 +23,11 @@ nirs4all_chart(
 
 \item{dataset}{A dataset, for a chart of the data; or the name of the one to show.}
 
+\item{file}{The picture to write: \code{.png}, \code{.svg} or another format of Core.}
+
 \item{pipeline}{For \code{folds}: the recipe, to see the folds of its run on \code{dataset} before training.}
 
 \item{random_state}{The random state of that run.}
-
-\item{file}{The picture to write: \code{.png}, \code{.svg} or another format of Core.}
 
 \item{...}{Join scans with \code{by_repetition}, \code{repetition_method} and \code{repetition_exclude_outliers} as in
 \code{\link[=nirs4all_results]{nirs4all_results()}}. In a heatmap, \code{aggregate} combines scores in each cell.}
