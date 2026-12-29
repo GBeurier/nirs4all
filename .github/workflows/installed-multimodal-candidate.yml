@@ -6,7 +6,6 @@ name: Installed multimodal package build
       io_ref:
         description: nirs4all-io commit to qualify
         required: true
-        default: 03e1c70477ddc6dbceea7c6d4867e8a3051575e1
       dag_ref:
         description: DAG-ML 0.13 commit to qualify
         required: true
@@ -24,7 +23,7 @@ jobs:
     - uses: actions/checkout@v7
       with:
         repository: GBeurier/nirs4all-io
-        ref: ${{ inputs.io_ref || '03e1c70477ddc6dbceea7c6d4867e8a3051575e1' }}
+        ref: ${{ inputs.io_ref }}
         path: candidate-io
     - uses: actions/checkout@v7
       with:

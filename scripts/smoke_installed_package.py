@@ -56,17 +56,27 @@ def main() -> None:
         if isinstance(node, ast.Assign)
         and any(isinstance(target, ast.Name) and target.id == "__version__" for target in node.targets)
     )
-    owners = ("dag-ml", "dag-ml-data", "nirs4all-core", "nirs4all-io", "nirs4all-formats", "nirs4all-methods", "pls4all")
+    owners = ("nirs4all-core", "nirs4all-io", "nirs4all-methods")
     project = tomllib.loads((source / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     declared = {req.name: req for req in map(Requirement, project["dependencies"])}
     installed = {req.name: req for req in map(Requirement, requires("nirs4all") or ()) if req.marker is None}
-    distributions = {name: version(name) for name in ("nirs4all", *owners)}
+    distributions = {name: version(name) for name in ("nirs4all", *owners, "dag-ml", "dag-ml-data")}
     assert distributions["nirs4all"] == expected, distributions
     for package in owners:
         assert installed[package] == declared[package], (installed[package], declared[package])
         assert distributions[package] in declared[package].specifier, distributions
+    # These are supplied by Core[dag-ml] and IO[dagml], respectively.
+    for owner, extra, name in (("nirs4all-core", "dag-ml", "dag-ml"), ("nirs4all-io", "dagml", "dag-ml-data")):
+        assert extra in installed[owner].extras, f"SDK wheel does not select {owner}[{extra}]"
+        dependencies = [
+            req
+            for req in map(Requirement, requires(owner) or ())
+            if req.name == name and req.marker and req.marker.evaluate({"extra": extra})
+        ]
+        assert dependencies, f"{owner}[{extra}] has no active dependency on {name}"
+        assert all(distributions[name] in req.specifier for req in dependencies), distributions
     origins = {}
-    for name in ("nirs4all", "dag_ml", "dag_ml_data", "nirs4all_core", "nirs4all_io", "nirs4all_formats", "n4m", "pls4all"):
+    for name in ("nirs4all", "dag_ml", "dag_ml_data", "nirs4all_core", "nirs4all_io", "n4m"):
         module = importlib.import_module(name)
         assert module.__file__ is not None, f"Missing installed module origin for {name}"
         origin = Path(module.__file__).resolve()

@@ -17,7 +17,7 @@ META_YAML = ROOT / "conda-forge" / "meta.yaml"
 VERSION_LINE = re.compile(r'^{% set version = "[^"]+" %}$', re.MULTILINE)
 # Conda has no extras: the packages that an extra adds are requirements of the recipe itself.
 EXTRAS = {
-    "nirs4all-core[multimodal]": {"dag-ml": ">=0.13,<0.14"},
+    "nirs4all-core[dag-ml]": {"dag-ml": ">=0.13,<0.14"},
     "nirs4all-io[dagml]": {"dag-ml-data": ">=0.4,<0.5"},
 }
 DIGEST_LINE = re.compile(r"^  sha256: [a-f0-9]{64}$", re.MULTILINE)
@@ -37,7 +37,7 @@ def run_dependencies() -> dict[str, str]:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     requirements = {}
     for spec in project["dependencies"]:
-        match = re.fullmatch(r"([\w.-]+)(\[\w+\])?\s*([<>=!~\d.,]*)", spec)
+        match = re.fullmatch(r"([\w.-]+)(\[[\w-]+\])?\s*([<>=!~\d.,]*)", spec)
         if not match or (match[2] and match[1] + match[2] not in EXTRAS):
             raise ValueError(f"Review the Conda translation for {spec}")
         requirements.update(EXTRAS[match[1] + match[2]] if match[2] else {})
