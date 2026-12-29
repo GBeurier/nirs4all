@@ -202,14 +202,24 @@ function controllers(serializer = kept) {
 
 const without_controller = ({ action }) => ['load', 'export', 'release'].includes(action);
 
+// Node accepts local paths on both hosts, including absolute Windows drive paths.
+const isModuleFile = (name, path) => name.startsWith('.') || path.isAbsolute(name);
+
 /** Resolve the operators before Core starts the synchronous command. */
 export async function page_controllers(names, operators = {}) {
   const loaded = new Map(), act = controllers();
   for (const operator of names) {
     const found = Object.hasOwn(operators, operator) ? operators[operator] : await exported(operator, async (name) => {
-      const base = globalThis.document?.baseURI ?? globalThis.location?.href ?? (await import('node:url')).pathToFileURL(process.cwd() + '/');
-      const url = new URL(name, base);
-      if (!/^[./]/.test(name) || url.origin !== new URL(base).origin) throw new Error(`Give ${operator} in use_wasm({ operators })`);
+      const base = globalThis.document?.baseURI ?? globalThis.location?.href;
+      let url;
+      if (base === undefined) {
+        const [path, { pathToFileURL }] = await Promise.all([import('node:path'), import('node:url')]);
+        if (isModuleFile(name, path)) url = pathToFileURL(name);
+      } else if (/^[./]/.test(name)) {
+        const source = new URL(name, base);
+        if (source.origin === new URL(base).origin) url = source;
+      }
+      if (!url) throw new Error(`Give ${operator} in use_wasm({ operators })`);
       return import(/* @vite-ignore */ url.href);
     });
     loaded.set(operator, from_library(operator) ? await controllerOf(operator, found) : found);
@@ -247,9 +257,8 @@ export async function serve() {
     const frame = Buffer.concat([Buffer.from(MARK), sizes, text, block ?? Buffer.alloc(0)]);
     for (let done = 0; done < frame.length;) done += writeSync(1, frame, done);
   };
-  const isFile = (operator) => /^[./]/.test(operator);
   // A digest of a module of the user. Core warns when it changed since the training.
-  const codeOf = (operator) => (isFile(operator)
+  const codeOf = (operator) => (isModuleFile(operator, path)
     ? createHash('sha256').update(readFileSync(path.resolve(operator.split('#')[0]))).digest('hex').slice(0, 12) : null);
   // Share JSON state with a page. Node also accepts values such as Maps, typed arrays and cycles.
   const act = controllers({
@@ -257,7 +266,7 @@ export async function serve() {
     // The JSON object starts with '{'. V8 writes a binary header.
     deserialize: (bytes) => bytes[0] === '{'.charCodeAt(0) ? json.deserialize(bytes) : v8.deserialize(bytes),
   });
-  const resolve = (name) => import(isFile(name) ? pathToFileURL(path.resolve(name)).href : name);
+  const resolve = (name) => import(isModuleFile(name, path) ? pathToFileURL(name).href : name);
   const values = (block) => block && Float64Array.from({ length: block.length / 8 }, (_, i) => block.readDoubleLE(i * 8));
   const respond = async (call, x, y, state) => {
     const { action, operator } = call;

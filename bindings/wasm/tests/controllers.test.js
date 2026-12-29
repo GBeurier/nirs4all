@@ -1,6 +1,6 @@
 // Models of JavaScript in a recipe: several targets, weights, classes, seeds, a search and a file.
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -52,6 +52,17 @@ both('weights go to the fit', async () => {
   const weighted = await n4a.run([folds, { model, fit_inputs: { sample_weight: { values } } }], { X, y }, { ...quiet, random_state: 1 });
   const state = line.fit(table(X), table(y.map((v) => [v])), model.params, { weights: Object.values(values) });
   close((await n4a.predict(weighted, X)).y_pred, line.predict(state, table(X)));
+});
+
+both('absolute module paths keep spaces and literal percent escapes', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'n4a-model-'));
+  try {
+    const module = join(folder, 'my%20model copy.mjs');
+    await copyFile(file, module);
+    const model = n4a.operator(`${module}#line`);
+    const run = await n4a.run([folds, { model }], { X, y }, quiet);
+    close((await n4a.predict(run, X)).y_pred, direct(X, y));
+  } finally { await rm(folder, { recursive: true, force: true }); }
 });
 
 both('a classifier has probabilities, and a seed for each fit', async () => {
