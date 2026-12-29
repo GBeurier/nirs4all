@@ -205,7 +205,7 @@ jobs:
           set -euo pipefail
           wheels=(dist/python/*.whl)
           test "${#wheels[@]}" -eq 1
-          python -m pip install "${wheels[0]}[dag-ml,formats,io]" numpy scikit-learn pyarrow pytest
+          python -m pip install "${wheels[0]}[dag-ml,formats,io,methods]" numpy scikit-learn pyarrow pytest
           python -m pip check
           chmod +x dist/native/nirs4all-core-archive
       - name: Check native publication, recovery and replay
@@ -221,7 +221,7 @@ jobs:
           python -I -m pytest -q -rs --junitxml=workspace.xml \
             bindings/python/tests/test_native_workspace*.py \
             bindings/python/tests/test_native_multimodal.py \
-            bindings/python/tests/test_workflow_native.py
+            bindings/python/tests/test_native_pipeline.py
           python - <<'PY'
           import xml.etree.ElementTree as ET
           report = ET.parse("workspace.xml")

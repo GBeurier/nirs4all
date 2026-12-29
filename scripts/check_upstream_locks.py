@@ -34,7 +34,7 @@ def check(published, resolve_npm=False, published_cargo=False):
     lock = json.loads(lock_path.read_text())
     npm = lock["packages"]
     for field in ("dependencies", "devDependencies", "peerDependencies", "peerDependenciesMeta"):
-        if npm[""][field] != package[field]:
+        if npm[""].get(field, {}) != package.get(field, {}):
             raise ValueError(f"npm root {field} differs from package.json")
 
     owners = (
