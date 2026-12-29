@@ -7,7 +7,6 @@ from sklearn.linear_model import Ridge
 
 import nirs4all as n4a
 
-
 pytestmark = pytest.mark.sklearn
 
 

@@ -16,8 +16,8 @@ from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
-from nirs4all.data.dataset import SpectroDataset
 from nirs4all import open_workspace
+from nirs4all.data.dataset import SpectroDataset
 
 RNG = np.random.default_rng(11)
 

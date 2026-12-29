@@ -8,9 +8,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+import numpy as np
 from nirs4all_core import _fitted_model, _native_pipeline, _sklearn_host
 from nirs4all_core._conformal import _labels
-import numpy as np
 from nirs4all_io.rows import prediction_names
 
 from nirs4all.data.inputs import read_dataset
@@ -21,7 +21,7 @@ from .results import PredictResult
 
 
 @contextmanager
-def model_source(model: Any, *, load: bool = False) -> Iterator[_native_pipeline.NativePipeline | str | Path | None]:
+def model_source(model: Any, *, load: bool = False) -> Iterator[Any]:
     """A run or file of Core. A model of one fit holds the bytes of its file."""
     if not load and isinstance(model, (str, Path)):
         yield model

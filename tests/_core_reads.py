@@ -7,10 +7,9 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 import numpy as np
-from nirs4all import RunResult
 
 import nirs4all
-from nirs4all import open_workspace
+from nirs4all import RunResult, open_workspace
 
 
 def predict_stored(workspace: str | Path, run_id: str, data: Any) -> nirs4all.PredictResult:

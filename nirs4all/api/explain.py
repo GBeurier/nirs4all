@@ -132,15 +132,15 @@ def explain(
     """
     from nirs4all_core._native import explanation_figures
 
-    options = dict(n_background=n_background, background_indices=background_indices, sample_indices=sample_indices,
-                   output=output, feature_names=feature_names, group_width=group_width, group_ranges=group_ranges,
-                   n_permutations=n_permutations, n_coalitions=n_coalitions, lime_kernel_width=lime_kernel_width,
-                   lime_ridge=lime_ridge, random_state=random_state, include_rows=include_rows)
+    options = {"n_background": n_background, "background_indices": background_indices, "sample_indices": sample_indices,
+                   "output": output, "feature_names": feature_names, "group_width": group_width, "group_ranges": group_ranges,
+                   "n_permutations": n_permutations, "n_coalitions": n_coalitions, "lime_kernel_width": lime_kernel_width,
+                   "lime_ridge": lime_ridge, "random_state": random_state, "include_rows": include_rows}
     options = {key: value for key, value in options.items() if value is not None}
     if baseline != "background":
         options["baseline"] = baseline
     figures, folder = visualizations or (), output_dir
-    layout = dict(bin_size=bin_size, bin_stride=bin_stride, bin_aggregation=bin_aggregation, max_display=max_display)
+    layout = {"bin_size": bin_size, "bin_stride": bin_stride, "bin_aggregation": bin_aggregation, "max_display": max_display}
     layouts = explanation_figures(engine, method, list(figures), {key: value for key, value in layout.items() if value is not None})
     fitted = core_model(model)
     if not isinstance(fitted, NativePipeline):
@@ -227,7 +227,7 @@ def _draw(result: ExplainResult, record: dict[str, Any], folder: Path, figures: 
                 raise ImportError('The summary and force figures need the package `shap`: pip install "nirs4all[explain]".') from error
             data = np.asarray(record.get("group_values", record["input_rows"]), dtype=float)
             if figure == "force":
-                base = float(np.ravel(result.base_value)[0])
+                base = float(np.asarray(result.base_value).flat[0])
                 shap.save_html(str(path), shap.force_plot(base, result.values[0], data[0], feature_names=result.feature_names, show=False))
                 result.visualizations[figure] = path
                 continue

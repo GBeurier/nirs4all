@@ -12,11 +12,11 @@ from nirs4all_core._native_pipeline import NativePipeline
 from nirs4all_core._run_result import RunResult
 from nirs4all_io import DataProvider, MultimodalDataset
 
+from nirs4all import get_active_workspace
 from nirs4all.core.logging import configure_run_logging
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.inputs import CatalogDataset
-from nirs4all import get_active_workspace
 
 from .core_run import run_on_core
 

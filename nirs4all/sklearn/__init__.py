@@ -88,7 +88,7 @@ class _TrainedModel(BaseEstimator):
     def get_transformers(self) -> list[dict[str, Any]]:
         """The steps before the model: `name`, `operator`, `params`, `kind`, `branch`, `node`, and in `fitted` the fitted object of a step
         that a library of Python runs. A step of Methods has None there: `transform` runs it."""
-        model = core_model(self.model)
+        model: Any = core_model(self.model)
         return [] if model is None else [{**step, "fitted": model.fitted_step(step["node"])} for step in model.steps]
 
 

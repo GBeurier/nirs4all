@@ -24,7 +24,6 @@ from nirs4all.data.config import DatasetConfigs
 
 from ._datasets import dataset_path
 
-
 pytestmark = [pytest.mark.parity]
 
 pytest.importorskip("dag_ml", reason="dag-ml not importable (core dependency; broken install?)")

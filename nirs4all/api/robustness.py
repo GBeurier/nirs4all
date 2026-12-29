@@ -8,8 +8,8 @@ from typing import Any, cast
 
 from nirs4all_core import _robustness
 
-from nirs4all.hosts import PythonHost
 from nirs4all._workspace.records import read_record, save_record
+from nirs4all.hosts import PythonHost
 
 from ._model_rows import model_source, points, rows_of_a_run
 

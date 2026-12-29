@@ -3,7 +3,6 @@
 import numpy as np
 import pandas as pd
 import pytest
-
 from nirs4all_io import column_names, counted_columns
 
 

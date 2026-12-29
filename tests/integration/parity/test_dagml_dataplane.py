@@ -8,7 +8,6 @@ identity-keyed invariant), entirely in-process with no CLI / execution / FFI.
 
 from __future__ import annotations
 
-
 import numpy as np
 import pytest
 

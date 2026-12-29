@@ -392,10 +392,8 @@ not inferred from held-out observations. Empty series and nonfinite observed
 values are refused. A missing modality must be handled by its presence policy
 before reaching the encoder; do not pad it with fake measurements.
 
-Fit records the channel contract, not training values or lengths. Run
-`U12_multimodal_ragged_series.py`, `U13_multimodal_late_missing_sources.py`
-and {doc}`/guide/datasets` for workflow, missingness and domain
-examples. Availability of this Python encoder does not imply an identical
+Fit records the channel contract, not training values or lengths. See
+{doc}`/guide/datasets` for datasets with several sources and missing ones. Availability of this Python encoder does not imply an identical
 ragged runtime profile in every binding.
 
 ## Fixed convolution features: FCKStaticTransformer

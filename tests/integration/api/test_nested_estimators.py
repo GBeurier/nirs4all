@@ -10,7 +10,6 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 
-
 @pytest.mark.parametrize("model", [
     StackingRegressor([("first", Ridge(1)), ("second", Ridge(2))], final_estimator=Ridge(0.2), cv=3),
     StackingRegressor([("first", Ridge()), ("second", LinearRegression())]),

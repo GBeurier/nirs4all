@@ -11,20 +11,20 @@ from sklearn.neighbors import KNeighborsRegressor
 import nirs4all
 from nirs4all.api.core_tuning import Tuning
 
-I = np.arange(12)
-X = np.c_[I, I**2] + .25
-Y = np.c_[I, I + 100] + .25
+ROWS = np.arange(12)
+X = np.c_[ROWS, ROWS**2] + .25
+Y = np.c_[ROWS, ROWS + 100] + .25
 
 
 def test_repeated_scans_stay_together(tmp_path):
-    leaf = I % 6
+    leaf = ROWS % 6
     data = nirs4all.dataset(X[leaf], leaf + .25, metadata={"leaf": leaf}, independent_unit_ids="leaf")
     result = nirs4all.run([KFold(2), KNeighborsRegressor(1)], data, random_state=1, verbose=0, save_charts=False, workspace_path=tmp_path)
     assert result.cv_best_score == pytest.approx(np.sqrt(14 / 3))
 
 
 def test_score_selection_keeps_the_record():
-    data = nirs4all.dataset(X, Y, target_names=["a", "b"], metadata={"sample_id": I[::-1], "leaf": I % 6}, independent_unit_ids="leaf")
+    data = nirs4all.dataset(X, Y, target_names=["a", "b"], metadata={"sample_id": ROWS[::-1], "leaf": ROWS % 6}, independent_unit_ids="leaf")
     selected = Tuning({"score_data": {"dataset": data, "selector": {"sample": [2]}}})
     record = selected.rows_beside()["score_data"]["dataset"]
     assert record["sample_ids"] == ["2"]
@@ -35,7 +35,7 @@ def test_score_selection_keeps_the_record():
 
 def test_a_numeric_metadata_id_selects_the_same_scan_for_each_operation():
     model = DummyRegressor(strategy="constant", constant=0.).fit(X, Y[:, 0])
-    data = nirs4all.dataset(X, Y[:, 0], metadata={"sample_id": I[::-1], "y": ["A"] * 6 + ["B"] * 6})
+    data = nirs4all.dataset(X, Y[:, 0], metadata={"sample_id": ROWS[::-1], "y": ["A"] * 6 + ["B"] * 6})
     for sample in (2, "2"):
         selector = {"sample": [sample]}
         np.testing.assert_array_equal(data.x_rows([sample]), X[[9]])
@@ -62,7 +62,7 @@ def test_named_targets_follow_training_order(how, tmp_path):
     data = nirs4all.dataset(X, Y, target_names=["a", "b"])
     x = X + [.5, 0]
     table = pd.DataFrame(Y[:, ::-1] + .5, columns=["b", "a"])
-    opts = dict(verbose=0, random_state=1, save_charts=False, workspace_path=tmp_path)
+    opts = {"verbose": 0, "random_state": 1, "save_charts": False, "workspace_path": tmp_path}
     if how == "edit":
         data.add_samples(x, {"partition": "test"})
         data.add_targets(table)

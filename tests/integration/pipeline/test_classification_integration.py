@@ -14,8 +14,8 @@ from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all.data import DatasetConfigs
 from nirs4all import chart
+from nirs4all.data import DatasetConfigs
 from tests.fixtures.data_generators import TestDataManager
 
 

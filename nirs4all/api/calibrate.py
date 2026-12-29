@@ -11,8 +11,8 @@ from typing import Any, cast
 import numpy as np
 from nirs4all_core._conformal import _apply, _labels, calibrate_pipeline
 
-from nirs4all.hosts import PythonHost
 from nirs4all._workspace.records import read_record, save_record
+from nirs4all.hosts import PythonHost
 
 from ._model_rows import model_source, points, prediction_columns, rows_of_a_run
 from .results import PredictionInterval, PredictResult, row_names
@@ -68,7 +68,7 @@ def calibrate(
         its samples trained or chose the model, and ``training_overlap`` says how this was checked.
     """
     dataset, chosen, repetition = rows_of_a_run(data, selector)
-    options = {
+    options: dict[str, Any] = {
         "coverages": coverages, "unit": unit, "group_by": group_by, "multi_target_policy": multi_target_policy, "small_sample_policy": small_sample_policy,
         "training_ids": training_ids, "training_unit_ids": training_unit_ids, "repetition": repetition,
     }

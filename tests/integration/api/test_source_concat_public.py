@@ -7,8 +7,8 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from nirs4all.data import SpectroDataset
 from nirs4all import open_workspace
+from nirs4all.data import SpectroDataset
 
 DOCUMENTED = {"sources": {"strategy": "concat", "sources": ["source_0", "source_1"], "output_name": "spectra_and_markers", "preserve_source_info": True}}
 

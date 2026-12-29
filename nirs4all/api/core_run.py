@@ -19,10 +19,10 @@ from typing import Any
 import n4m
 import numpy as np
 import pandas as pd
-from nirs4all_core._native_pipeline import NativePipeline, run_pipelines
-from nirs4all_core._run_result import RunResult
 from nirs4all_core._dataset import dataset as io_dataset
 from nirs4all_core._native import UnsupportedRecipe
+from nirs4all_core._native_pipeline import NativePipeline, run_pipelines
+from nirs4all_core._run_result import RunResult
 from nirs4all_io import DataProvider, MultimodalDataset, class_labels, dataset_item
 from nirs4all_io.multimodal import RaggedSeriesSource
 from sklearn.base import clone

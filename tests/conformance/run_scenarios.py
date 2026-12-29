@@ -18,9 +18,9 @@ import warnings
 from pathlib import Path
 
 import nirs4all_core
-from nirs4all_core import _charts, _conformal, _dataset, _n4m_roles, _native_pipeline, _sklearn_host
 import nirs4all_io
 import numpy as np
+from nirs4all_core import _charts, _conformal, _dataset, _n4m_roles, _native_pipeline, _sklearn_host
 
 import nirs4all
 from nirs4all.api.core_run import record_of
@@ -344,7 +344,7 @@ def observe(plan: dict, work: Path) -> dict:
             records[name] = record_of(data)
             if "run" in plan["operations"]:
                 train = nirs4all.dataset(plan["data"]) if case.get("train_file") else nirs4all.dataset(np.array(recipe["train"]["x"]), recipe["train"]["y"])
-                quiet = dict(save_artifacts=False, save_charts=False, verbose=0)
+                quiet = {"save_artifacts": False, "save_charts": False, "verbose": 0}
                 run = nirs4all.run(recipe["pipeline"], train, test_data=data, **quiet)
                 tuning = dict(recipe["tuning"], score_data={"dataset": data, "selector": {}})
                 search = nirs4all.run(recipe["pipeline"][1:], train, tuning=tuning, **quiet)

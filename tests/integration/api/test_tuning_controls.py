@@ -6,13 +6,13 @@ from typing import Any
 
 import numpy as np
 import pytest
-from nirs4all import open_workspace
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from nirs4all import open_workspace
 from nirs4all.operators.models.multimodal import MultimodalRegressor
 
 RNG = np.random.default_rng(5)

@@ -16,9 +16,9 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeRegressor
 
 import nirs4all
+from nirs4all import open_workspace
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.residual import ResidualModel
-from nirs4all import open_workspace
 
 RNG = np.random.default_rng(21)
 X, NEW = RNG.normal(size=(60, 7)), RNG.normal(size=(9, 7))

@@ -48,12 +48,6 @@ if TYPE_CHECKING:
         get_active_workspace,
         set_active_workspace,
     )
-    from .visualization.core_charts import (
-        chart,
-    )
-    from .data.dataset import (
-        dataset,
-    )
     from .api import (
         ExplainResult,
         PredictionInterval,
@@ -79,7 +73,13 @@ if TYPE_CHECKING:
     from .api.run import run as run
     from .api.session import session as session
     from .api.transform import transform as transform
+    from .data.dataset import (
+        dataset,
+    )
     from .utils import framework, is_gpu_available, is_tensorflow_available
+    from .visualization.core_charts import (
+        chart,
+    )
 
 __all__ = [
     "ExplainResult",

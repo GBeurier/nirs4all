@@ -29,6 +29,7 @@ import argparse
 import json
 
 from n4m import roles
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit

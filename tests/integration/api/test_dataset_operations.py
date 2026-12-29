@@ -19,34 +19,34 @@ from nirs4all.data import DatasetConfigs, SpectroDataset
 from nirs4all.data.inputs import read_dataset
 
 pytestmark = pytest.mark.filterwarnings("error:.*(no effect|not used)")
-I = np.arange(12)
-X = np.c_[I, I**2 % 17]
-Y = I * 2 + I % 3
-G = I // 2
-OPTIONS = dict(random_state=7, save_artifacts=False, save_charts=False, verbose=0)
+ROWS = np.arange(12)
+X = np.c_[ROWS, ROWS**2 % 17]
+Y = ROWS * 2 + ROWS % 3
+G = ROWS // 2
+OPTIONS = {"random_state": 7, "save_artifacts": False, "save_charts": False, "verbose": 0}
 
 
 def forms(folder, x, y, groups):
-    frame = pd.DataFrame(x, columns=["a", "b"], index=I + 40)
+    frame = pd.DataFrame(x, columns=["a", "b"], index=ROWS + 40)
     target = pd.Series(y, name="amount")
-    target.index = I[::-1]
-    meta = {"leaf": groups, "weight": I % 3 + 1, "ripe": I % 2 == 0}
+    target.index = ROWS[::-1]
+    meta = {"leaf": groups, "weight": ROWS % 3 + 1, "ripe": ROWS % 2 == 0}
     yield "tuple", (x, y)
     yield "groups", (x, y, {"groups": groups})
-    yield "mapping", dict(X=x, y=y, metadata=meta, groups=groups)
-    yield "arrays", dict(train_x=x, train_y=y)
-    yield "frame", dict(train_x=frame, train_y=target, train_group=pd.DataFrame(meta))
+    yield "mapping", {"X": x, "y": y, "metadata": meta, "groups": groups}
+    yield "arrays", {"train_x": x, "train_y": y}
+    yield "frame", {"train_x": frame, "train_y": target, "train_group": pd.DataFrame(meta)}
     yield "series", (frame, target)
-    yield "dataset", n.dataset(x, y, metadata=meta, sample_ids=12 - I)
+    yield "dataset", n.dataset(x, y, metadata=meta, sample_ids=12 - ROWS)
     edited = SpectroDataset("edited")
     edited.add_samples(x)
     edited.add_targets(y)
     edited.add_metadata(meta)
     yield "edits", edited
-    yield "configs", DatasetConfigs(dict(train_x=x, train_y=y))
+    yield "configs", DatasetConfigs({"train_x": x, "train_y": y})
     yield "sources", ([x[:, :1], x[:, 1:]], y)
     paths = {}
-    for key, table in dict(train_x=frame, train_y=target.to_frame(), train_group=pd.DataFrame(meta)).items():
+    for key, table in {"train_x": frame, "train_y": target.to_frame(), "train_group": pd.DataFrame(meta)}.items():
         paths[key] = str(folder / f"{key}.csv")
         table.to_csv(paths[key], index=False, sep=";")
     yield "csv", paths
@@ -73,7 +73,7 @@ MISSING = ["mask", "nan", "none", "pd.NA", "nullable", "categorical"]
 
 def missing(a, kind):
     if kind == "mask":
-        return np.ma.array(a, mask=I == 11)
+        return np.ma.array(a, mask=ROWS == 11)
     values = [*a[:-1], {"nan": np.nan, "pd.NA": pd.NA}.get(kind)]
     if kind in ("nullable", "categorical"):
         return pd.Series(values, dtype="Int64" if kind == "nullable" else "category")
@@ -127,7 +127,7 @@ def test_operations(tmp_path, dtype):
                 assert record["groups"]["values"] == cells[2].astype(str).tolist(), name
             if name in ("mapping", "frame", "dataset", "edits", "csv", "yaml", "json", "parquet"):
                 close(np.asarray(record["metadata"]["leaf"], float), groups, name)
-                close(record["metadata"]["weight"], I % 3 + 1, name)
+                close(record["metadata"]["weight"], ROWS % 3 + 1, name)
         if dtype != "mixed":
             continue
         train = ([X[:, :1], X[:, 1:]] if name == "sources" else X, Y, {"groups": G + 10})
@@ -135,7 +135,7 @@ def test_operations(tmp_path, dtype):
         close(run.cv_best_score, cv, name)
         close(run.best["scores"]["test"]["rmse"], error, name)
         score = score_data(name, data)
-        tuning = dict(metric="rmse", sampler="grid", space={"model.alpha": [1.]}, score_data=score)
+        tuning = {"metric": "rmse", "sampler": "grid", "space": {"model.alpha": [1.]}, "score_data": score}
         close(n.run([Ridge()], train, tuning=tuning, **OPTIONS).tuning_best_value, error, name)
         view = read_dataset(data)
         names = view.rows()["sample"].tolist()
@@ -168,18 +168,18 @@ def test_operations(tmp_path, dtype):
 @pytest.mark.parametrize("kind", MISSING)
 def test_missing_cells(kind):
     x = missing(X[:, 0], kind)
-    meta = {"weight": missing(I + 1, kind), "leaf": missing(G, kind)}
+    meta = {"weight": missing(ROWS + 1, kind), "leaf": missing(G, kind)}
     assert record_of(n.dataset(X, Y, metadata=meta))["dataset"]["metadata"]["weight"][-1] is None
-    assert record_of(dict(X=X, y=Y, sample_ids=missing(I + 50, kind)))["dataset"]["sample_ids"][-1] == "s11"
-    for data in [dict(X=X, y=Y, groups=meta["leaf"]), n.dataset(X, Y, groups=meta["leaf"])]:
+    assert record_of({"X": X, "y": Y, "sample_ids": missing(ROWS + 50, kind)})["dataset"]["sample_ids"][-1] == "s11"
+    for data in [{"X": X, "y": Y, "groups": meta["leaf"]}, n.dataset(X, Y, groups=meta["leaf"])]:
         assert record_of(data)["dataset"]["groups"]["values"][-1] == "train rows without groups"
-    for data in [dict(X=X, y=Y, metadata=meta, independent_unit_ids="leaf"), n.dataset(X, Y, metadata=meta, independent_unit_ids="leaf")]:
+    for data in [{"X": X, "y": Y, "metadata": meta, "independent_unit_ids": "leaf"}, n.dataset(X, Y, metadata=meta, independent_unit_ids="leaf")]:
         assert record_of(data)["dataset"]["independent_unit_ids"][-1].endswith(" without leaf")
     if isinstance(x, pd.Series):
         x = x.to_frame()
     else:
         x = x[:, None]
-    for data in [(x, Y), dict(X=x, y=Y)]:
+    for data in [(x, Y), {"X": x, "y": Y}]:
         if kind == "categorical":
             with pytest.raises(ValueError, match="X needs numbers in column"):
                 record_of(data)
@@ -189,14 +189,14 @@ def test_missing_cells(kind):
 
 def test_named_tables():
     train = n.dataset(X, np.c_[Y, Y + 100], feature_names=["a", "b"], target_names=["first", "second"])
-    x = pd.DataFrame(X + [1, 0], columns=["a", "b"], index=I + 30).iloc[:, ::-1]
+    x = pd.DataFrame(X + [1, 0], columns=["a", "b"], index=ROWS + 30).iloc[:, ::-1]
     y = pd.DataFrame({"second": Y + 102, "first": Y + 2})
     error = root_mean_squared_error(Y + 2, Ridge().fit(X, Y).predict(X + [1, 0]))
-    for data in [(x, y), dict(X=x, y=y), dict(train_x=x, train_y=y), n.dataset(x, y)]:
+    for data in [(x, y), {"X": x, "y": y}, {"train_x": x, "train_y": y}, n.dataset(x, y)]:
         run = n.run([KFold(2), Ridge()], train, test_data=data, **OPTIONS)
         close(run.best["scores"]["test"]["rmse"], error, "test_data")
         score = data if isinstance(data, tuple) or isinstance(data, dict) and "X" in data else {"dataset": data, "selector": {}}
-        tuning = dict(metric="rmse", sampler="grid", space={"model.alpha": [1.]}, score_data=score)
+        tuning = {"metric": "rmse", "sampler": "grid", "space": {"model.alpha": [1.]}, "score_data": score}
         close(n.run([Ridge()], train, tuning=tuning, **OPTIONS).tuning_best_value, error, "score_data")
 
 
@@ -216,9 +216,9 @@ def test_digit_headers(tmp_path, kind, reverse):
         if kind == "tuple":
             return bands, targets
         if kind == "mapping":
-            return dict(X=bands, y=targets)
+            return {"X": bands, "y": targets}
         if kind == "frame":
-            return dict(train_x=bands, train_y=targets)
+            return {"train_x": bands, "train_y": targets}
         config = {}
         for key, frame in [("train_x", bands), ("train_y", targets)]:
             config[key] = str(tmp_path / f"{tag}_{key}.csv")
@@ -244,7 +244,7 @@ def test_digit_headers(tmp_path, kind, reverse):
 @pytest.mark.parametrize("operation", ["calibrate", "robustness", "tuning"])
 def test_mapping_with_independent_units(operation):
     run = n.run([KFold(2), Ridge()], (X, Y), **OPTIONS)
-    rows = dict(X=X + [1, 0], y=Y + I, metadata={"leaf": G}, independent_unit_ids="leaf")
+    rows = {"X": X + [1, 0], "y": Y + ROWS, "metadata": {"leaf": G}, "independent_unit_ids": "leaf"}
 
     def read(data):
         if operation == "calibrate":
@@ -288,7 +288,7 @@ def test_scoring_targets_by_name(tmp_path):
     i = np.arange(36)
     low = 10 + 2 * (i % 2) + i * .001
     x = np.c_[low, i * .001]
-    y = pd.DataFrame(dict(low=low, high=200 - low))
+    y = pd.DataFrame({"low": low, "high": 200 - low})
     cut = {"y_processing": {"class": "n4m:preprocessing.resampling.kbins_discretizer", "params": {"n_bins": 2, "strategy": "uniform"}}}
     model = {"model": {"class": "n4m:models.classification.pls_logistic", "params": {"n_components": 1, "fit_inputs": {"labels": {"target": "low"}}}}}
     run = n.run([cut, KFold(3), model], n.dataset(x[:24], y.iloc[:24], task_type="regression"), **OPTIONS)
@@ -300,18 +300,18 @@ def test_scoring_targets_by_name(tmp_path):
 
 
 def test_masks_in_a_run():
-    g = np.ma.array(G, mask=(I == 1) | (I == 11))
+    g = np.ma.array(G, mask=(ROWS == 1) | (ROWS == 11))
     known = np.where(g.mask, "train rows without groups", G.astype(str))
     cv = root_mean_squared_error(Y, cross_val_predict(Ridge(), X, Y, groups=known, cv=GroupKFold(2)))
-    for data in [dict(X=X, y=Y, groups=g), (X, Y, {"groups": g}), dict(X=X, y=Y, metadata={"leaf": g}, groups="leaf")]:
+    for data in [{"X": X, "y": Y, "groups": g}, (X, Y, {"groups": g}), {"X": X, "y": Y, "metadata": {"leaf": g}, "groups": "leaf"}]:
         close(n.run([GroupKFold(2), Ridge()], data, **OPTIONS).cv_best_score, cv, "groups")
-    y = np.ma.array(np.where(I == 11, 100.25, .25), mask=I == 11)
+    y = np.ma.array(np.where(ROWS == 11, 100.25, .25), mask=ROWS == 11)
     model = DummyRegressor(strategy="constant", constant=0.)
     close(n.run([KFold(2), model], (X, y), **OPTIONS).cv_best_score, .25, "y")
     with pytest.raises(ValueError, match="Input X contains NaN"):
         n.run([KFold(2), Ridge()], (np.ma.masked_equal(X, 11), Y), **OPTIONS)
     with pytest.raises(ValueError, match="weight.*not a number"):
-        n.run([KFold(2), {"model": Ridge(), "fit_inputs": {"sample_weight": "weight"}}], dict(X=X, y=Y, metadata={"weight": y}), **OPTIONS)
+        n.run([KFold(2), {"model": Ridge(), "fit_inputs": {"sample_weight": "weight"}}], {"X": X, "y": Y, "metadata": {"weight": y}}, **OPTIONS)
 
 
 def test_masks_in_io():
@@ -319,8 +319,8 @@ def test_masks_in_io():
     record = record_of(config)["dataset"]
     assert record["sources"][0]["array"]["values"][-1] == [None, 2]
     assert record["target_mask"]["values"][-1] is False
-    ids = np.ma.array(I + 2**53, mask=I == 11)
-    record = record_of(dict(X=X, y=Y, metadata={"leaf": ids}, groups=ids, sample_ids=ids))["dataset"]
+    ids = np.ma.array(ROWS + 2**53, mask=ROWS == 11)
+    record = record_of({"X": X, "y": Y, "metadata": {"leaf": ids}, "groups": ids, "sample_ids": ids})["dataset"]
     assert record["metadata"]["leaf"] == ids.tolist()
     assert record["groups"]["values"][:11] == ids.data[:11].astype(str).tolist()
     assert record["metadata"]["sample_ids"] == ids.tolist()

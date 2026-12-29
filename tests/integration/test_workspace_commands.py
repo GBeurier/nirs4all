@@ -4,13 +4,13 @@ import json
 
 import numpy as np
 import pytest
-from nirs4all import Predictions, RunResult, open_workspace
 from sklearn.datasets import make_classification
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import root_mean_squared_error
 from sklearn.model_selection import KFold, cross_val_predict
 
 import nirs4all
+from nirs4all import Predictions, RunResult, open_workspace
 from nirs4all.cli.main import main
 from nirs4all.data import SpectroDataset
 

@@ -39,9 +39,8 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
+from nirs4all import chart, open_workspace
 from nirs4all.data import DatasetConfigs
-from nirs4all import chart
-from nirs4all import open_workspace
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U04 Aggregation Example')

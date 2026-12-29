@@ -14,10 +14,10 @@ import nirs4all as n
 from nirs4all.api.core_run import record_of
 from nirs4all.api.core_tuning import Tuning
 
-I = np.arange(12, dtype=float)
-X = np.c_[I, 30 * (I % 3)]
-Y = np.c_[I + .25, I + 100.25]
-QUIET = dict(verbose=0, random_state=4, save_artifacts=False, save_charts=False)
+ROWS = np.arange(12, dtype=float)
+X = np.c_[ROWS, 30 * (ROWS % 3)]
+Y = np.c_[ROWS + .25, ROWS + 100.25]
+QUIET = {"verbose": 0, "random_state": 4, "save_artifacts": False, "save_charts": False}
 
 
 def table(form, x, y, bands, targets, folder):
@@ -87,7 +87,7 @@ def test_matching(tmp_path, old, new, bands, targets, more, labels, order):
     archive = run.export(tmp_path / "model.n4a")
     record = record_of(held)
     np.testing.assert_allclose(n.predict(archive, record).y_pred, expected)
-    settings = dict(metric="rmse", sampler="grid", space={"model.alpha": [1.]}, score_data={"dataset": held, "selector": {}})
+    settings = {"metric": "rmse", "sampler": "grid", "space": {"model.alpha": [1.]}, "score_data": {"dataset": held, "selector": {}}}
     assert n.run([Ridge()], train, tuning=settings, **QUIET).tuning_best_value == pytest.approx(error)
     for model, data in [(run, held), (archive, record)]:
         radius = n.calibrate(model, data, coverages=.5)["calibrators"][0]["[]"]["radii"][0]["value"]
@@ -124,7 +124,7 @@ def test_columns_counted_in_another_order(tmp_path, new):
 
 def test_counted_tables_in_config():
     x, y = X + [1, 3], Y + 2
-    data = dict(train_x=X, train_y=pd.DataFrame(Y)[[1, 0]], test_x=x, test_y=pd.DataFrame(y))
+    data = {"train_x": X, "train_y": pd.DataFrame(Y)[[1, 0]], "test_x": x, "test_y": pd.DataFrame(y)}
     run = n.run([KFold(2), Ridge()], data, **QUIET)
     expected = Ridge().fit(X, Y).predict(x)
     assert run.best["scores"]["test"]["rmse"] == pytest.approx(root_mean_squared_error(y, expected))
@@ -172,7 +172,7 @@ def test_one_target_in_records_and_archives(tmp_path):
 
 
 def test_training_declares_classes():
-    classes = I % 2
+    classes = ROWS % 2
     train = n.dataset(X, classes, task_type="classification")
     run = n.run([KFold(2), KNeighborsClassifier(1)], train, test_data=(X + .01, classes), **QUIET)
     assert run.best["scores"]["test"]["accuracy"] == 1
@@ -180,7 +180,7 @@ def test_training_declares_classes():
 
 def test_tuning_requires_numbers():
     x = pd.DataFrame(X.astype(str))
-    for given in [(x, I), (x, I, I), dict(X=x, y=I)]:
+    for given in [(x, ROWS), (x, ROWS, ROWS), {"X": x, "y": ROWS}]:
         with pytest.raises(ValueError, match="X needs numbers"):
             Tuning({"score_data": given}).rows_beside()
 
@@ -191,11 +191,11 @@ def test_tuning_requires_numbers():
     (["b", "a"], None, [0, 1]),
 ])
 def test_explain_and_predict_with_ids(names, labels, order):
-    run = n.run([KFold(2), Ridge()], (pd.DataFrame(X, columns=names), I), **QUIET)
+    run = n.run([KFold(2), Ridge()], (pd.DataFrame(X, columns=names), ROWS), **QUIET)
     x = X + [1, 3]
-    new = pd.DataFrame(x[:, order], columns=labels), I
+    new = pd.DataFrame(x[:, order], columns=labels), ROWS
     ids = [f"leaf{i}" for i in range(len(x))]
-    expected = Ridge().fit(X, I).predict(x)
+    expected = Ridge().fit(X, ROWS).predict(x)
     pred = n.predict(run, new, sample_ids=ids)
     assert list(pred.sample_ids) == ids
     np.testing.assert_allclose(pred.y_pred, expected)
@@ -239,7 +239,7 @@ def test_concat_samples(tmp_path, dtype, first):
 def test_extra_named_columns():
     train = n.dataset(X, Y, feature_names=["a", "b"], target_names=["a", "b"])
     for add, values in [(train.add_samples, X), (train.add_targets, Y)]:
-        add(pd.DataFrame(np.c_[values[:, 1], I + 500, values[:, 0]], columns=["b", "other", "a"]))
+        add(pd.DataFrame(np.c_[values[:, 1], ROWS + 500, values[:, 0]], columns=["b", "other", "a"]))
     np.testing.assert_array_equal(train.x(), np.vstack([X, X]))
     np.testing.assert_array_equal(train.y(), np.vstack([Y, Y]))
 
@@ -281,7 +281,7 @@ def test_reader_pairs(tmp_path, old_names, new_names, both, new_only):
             yield record, names, form
 
     width = len(new_names)
-    incoming = readers(np.c_[X, I + 500][:, :width], np.c_[Y, I + 300][:, :width], new_names)
+    incoming = readers(np.c_[X, ROWS + 500][:, :width], np.c_[Y, ROWS + 300][:, :width], new_names)
     for (old, wanted, _), (new, given, form) in product(readers(X, Y, old_names), incoming):
         order = both if wanted else new_only
         if not given:
@@ -314,8 +314,8 @@ def test_reader_pairs(tmp_path, old_names, new_names, both, new_only):
 def test_transfer_with_counted_bands(tmp_path):
     from sklearn.preprocessing import StandardScaler
 
-    x = np.c_[I, I**2] + .3
-    y = I + .25
+    x = np.c_[ROWS, ROWS**2] + .3
+    y = ROWS + .25
     new = x + [.5, 0]
     run = n.run([KFold(2), StandardScaler(), Ridge()], (x, y), **QUIET)
     archive = run.export(tmp_path / "trained.n4a")

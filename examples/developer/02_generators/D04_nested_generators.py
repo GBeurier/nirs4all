@@ -33,6 +33,7 @@ from typing import Any
 
 from n4m import roles
 from n4m.roles import FirstDerivative
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit

@@ -14,12 +14,11 @@ from sklearn.model_selection import KFold, ShuffleSplit, cross_val_score
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from nirs4all import chart, open_workspace
 from nirs4all.api import core_run
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.hosts import PythonHost
 from nirs4all.operators.filters import MetadataFilter
-from nirs4all import chart
-from nirs4all import open_workspace
 
 RNG = np.random.default_rng(0)
 X = RNG.normal(size=(30, 6))

@@ -2,13 +2,13 @@
 
 import numpy as np
 import pytest
-from nirs4all import open_workspace
 from nirs4all_io import MultimodalDataset, TensorSource
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import GroupKFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from nirs4all import open_workspace
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor
 from tests.integration.api.test_multimodal_experimental_units import _cohort, _pipeline, _weight_oracle
 

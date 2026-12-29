@@ -9,7 +9,6 @@ import textwrap
 from collections.abc import Iterator
 from pathlib import Path
 
-
 import nirs4all
 
 ROOT = Path(__file__).resolve().parents[3]

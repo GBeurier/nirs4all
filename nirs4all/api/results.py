@@ -8,9 +8,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from nirs4all_core import _scoring_targets
 import numpy as np
 import pandas as pd
+from nirs4all_core import _scoring_targets
 from nirs4all_io.rows import prediction_names
 
 

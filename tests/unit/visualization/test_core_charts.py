@@ -9,9 +9,8 @@ from sklearn.metrics import confusion_matrix
 from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold, cross_val_predict
 
 import nirs4all
+from nirs4all import chart, open_workspace
 from nirs4all.data import SpectroDataset
-from nirs4all import chart
-from nirs4all import open_workspace
 
 
 @pytest.fixture(autouse=True)

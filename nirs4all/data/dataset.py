@@ -36,7 +36,7 @@ def real_array(values: Any) -> np.ndarray:
     if np.iscomplexobj(values):
         raise ValueError("The samples have real numbers, and not complex ones: give np.abs(X), X.real, or both parts as columns.")
     if np.ma.isMaskedArray(values):
-        return values.astype(float).filled(np.nan)
+        return np.ma.filled(values.astype(float), np.nan)
     if isinstance(values, np.ndarray) and values.dtype == object:
         values = np.where(pd.isna(values), np.nan, values)
     return np.asarray(values, dtype=float)

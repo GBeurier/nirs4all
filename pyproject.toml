@@ -219,7 +219,8 @@ exclude_lines = [
 # MyPy configuration
 [tool.mypy]
 python_version = "3.11"
-warn_return_any = true
+# The answers of Core, IO and Methods come from Rust without types.
+warn_return_any = false
 warn_unused_ignores = true
 ignore_missing_imports = true
 # Scripts of different folders have the same name.

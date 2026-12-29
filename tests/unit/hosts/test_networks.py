@@ -12,9 +12,9 @@ import sys
 
 import numpy as np
 import pytest
+from nirs4all_core._dataset import dataset as io_dataset
 from nirs4all_core._native_pipeline import NativePipeline, run_pipeline
 from nirs4all_core._sklearn_host import SklearnHost
-from nirs4all_core._dataset import dataset as io_dataset
 
 import nirs4all
 from nirs4all.hosts import PythonHost

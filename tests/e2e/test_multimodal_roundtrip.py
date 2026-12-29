@@ -12,8 +12,8 @@ from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 
 import nirs4all
-from nirs4all.data import SpectroDataset
 from nirs4all import open_workspace
+from nirs4all.data import SpectroDataset
 
 SCENARIO_ID = "e2e-multimodal-python-r-wasm-roundtrip"
 PIPELINE_NAME = "multimodal_portable_roundtrip"

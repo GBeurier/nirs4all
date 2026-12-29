@@ -13,9 +13,9 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
 import nirs4all
+from nirs4all import open_workspace
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.inputs import read_dataset
-from nirs4all import open_workspace
 
 
 def _dataset(sources=1):

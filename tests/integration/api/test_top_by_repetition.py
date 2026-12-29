@@ -11,8 +11,8 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.data.dataset import SpectroDataset
 from nirs4all import open_workspace
+from nirs4all.data.dataset import SpectroDataset
 
 SPECIMENS, SCANS, TRAIN_ROWS = 14, 3, 30
 
@@ -66,7 +66,7 @@ def test_the_declared_column_needs_no_name(scans: tuple[Any, np.ndarray, np.ndar
 def test_results_and_charts_join_the_same_scans(scans: tuple[Any, np.ndarray, np.ndarray]) -> None:
     result, truth, prediction = scans
     for by in (True, "sid"):
-        options = dict(by_repetition=by, repetition_method="median")
+        options = {"by_repetition": by, "repetition_method": "median"}
         row, = nirs4all.results(result, "top", scope="refit", partition="test", **options)
         expected = _rmse(truth[:, 0], np.median(prediction, axis=1))
         assert row["rank_score"] == pytest.approx(expected)
