@@ -112,6 +112,16 @@ pub fn answer(
 /// those of the final model, and `steps` its steps before the models.
 pub fn read_run(answer: &Value, request: &Value) -> Result<Vec<Value>, String> {
     let records = records(answer);
+    if request["name"] == "choices" {
+        let models = records.into_iter().flat_map(|run| {
+            std::iter::once(run).chain(run["other_refits"].as_array().into_iter().flatten())
+        });
+        return Ok(models
+            .filter_map(|model| model["training_outcome"]["diagnostics"]["choices"].as_array())
+            .flatten()
+            .cloned()
+            .collect());
+    }
     if ["classes", "steps", "model_name"]
         .iter()
         .any(|name| request["name"] == *name)

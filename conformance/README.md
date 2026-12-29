@@ -5,6 +5,8 @@ This folder holds the tests that prove it, once for all five SDKs.
 
 - **`scenarios/`**: 318 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
+- **`functions/choices.json`** checks the operator and scores of the final AOM-PLS
+  fit against a direct Methods fit in Python, R, Octave and JavaScript.
 - **`functions/target_tables.json`** holds three shared cases for Python, R, Octave
   and JavaScript. They cover calibration, a warning for unnamed columns and
   partition tables in memory.

@@ -3,6 +3,7 @@ function functions()
 % conformance/functions, whose derive.py writes them.
 here = fileparts(mfilename('fullpath')); addpath(fileparts(here));
 target_tables();
+fitted_choices();
 scores = nirs4all.diagnostics(struct('task','classification','truth',{{'a','b'}}, ...
     'predicted',[.5,.5],'prediction_kind','probabilities'));
 assert(isscalar(scores.roc_auc) && isnumeric(scores.roc_auc));

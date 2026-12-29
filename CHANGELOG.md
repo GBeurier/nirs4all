@@ -2,6 +2,7 @@
 
 ## [0.11.0] - Unreleased
 
+- `results(run, "choices")` shows what each fitted native step selected and the candidate scores, including AOM operator and chain names when Methods supplies them.
 - Fold charts show every row under “Missing target” when the first target is missing throughout a dataset with several targets.
 - In a web page, `diagnostics.explain.model_agnostic` takes `n_permutations` again.
 - `explain` gives VIP, selectivity ratios and coefficients of a fitted native regressor in every binding. The spectral chart labels model columns separately when preprocessing changes the bands.

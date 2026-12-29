@@ -241,6 +241,12 @@ export function bindOperations(methods, native, options, inspectState) {
       const found = model.fitResult();
       return found && Object.entries(found).map(([name, value]) => ({ name, value }));
     },
+    fitEntries: (entries) => JSON.stringify(Object.fromEntries(entries.map(({ name, value }) =>
+      [name, value?.data ? rows(value) : ArrayBuffer.isView(value) ? Array.from(value) : value])),
+      (_, v) => {
+        if (typeof v === 'bigint') return JSON.rawJSON(v.toString());
+        return typeof v === 'number' && !Number.isFinite(v) ? String(v) : v;
+      }),
     indices: (model) => JSON.stringify(model.selectedIndices()),
     outputColumns: (id, params, columns) => JSON.stringify(create(id, params).outputColumns(columns)),
     id: (model) => model.methodId,

@@ -1050,7 +1050,7 @@
       ],
       "result": "Value",
       "fields": [],
-      "help": "best, notes and validate give one record. classes gives the class labels. Other requests give lists of rows. models keeps each model name in each run. model_key uses the name when unique, the run ID for a shared name and run_id/model_name if both repeat. Without test rows the test score is missing. top and query include arrays by default. top, best, query and compare accept by_repetition, repetition_method and repetition_exclude_outliers. group_by, by and metrics accept one name or a list.",
+      "help": "best, notes and validate give one record. classes gives the class labels. Other requests give lists of rows. choices gives one row per native step that made a choice in a final fit, with run_id, variant_id, node_id, method_id and entries by name. Non-finite scores in entries are the strings Infinity, -Infinity or NaN. models keeps each model name in each run. model_key uses the name when unique, the run ID for a shared name and run_id/model_name if both repeat. Without test rows the test score is missing. top and query include arrays by default. top, best, query and compare accept by_repetition, repetition_method and repetition_exclude_outliers. group_by, by and metrics accept one name or a list.",
       "refuses": "Unknown question, unavailable score or inconsistent selection.",
       "python": "object what='top' **options",
       "r": "object what=\"top\" ...",

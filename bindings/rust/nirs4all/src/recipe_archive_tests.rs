@@ -1170,3 +1170,107 @@ fn a_result_row_selects_the_same_refit_in_every_copy_of_the_run() {
         assert_eq!(workspace(row, "refused.n4a").unwrap_err(), refusal);
     }
 }
+
+#[test]
+fn final_choices_survive_the_file_experiment_and_workspace() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    use crate::archive_command::models::load;
+    use crate::read_run::read_run;
+
+    let model = json!({"class":"n4m:aom_pop.aom_pls", "params":{
+        "max_components":1,"cv":3,"op_kinds":[0,9],"param_offsets":[0,0,3],"op_params":[5.,2.,1.]
+    }});
+    let record = run(json!([{"model":model}]), &data()).unwrap();
+    let request = json!({"name":"choices"});
+    let rows = read_run(&record, &request).unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row["run_id"], "dsl-test");
+    assert_eq!(row["method_id"], "aom_pop.aom_pls");
+    assert_eq!(
+        row["node_id"],
+        record["package"]["output_bindings"][0]["node_id"]
+    );
+    assert_eq!(
+        row["variant_id"],
+        record["training_outcome"]["selected_variant_id"]
+    );
+    assert_eq!(
+        row["entries"]["operator_names"],
+        json!(["identity", "SG d1 w5 p2"])
+    );
+    assert!(row["entries"].get("coefficients").is_none());
+    assert!(row["entries"].get("predictions").is_none());
+    let folder = tempfile::tempdir().unwrap();
+    let call = saved(&record, folder.path());
+    let place = folder.path().join("experiment");
+    for path in [place.join("model.n4a"), place] {
+        let opened = load(&path, false).unwrap().unwrap();
+        assert_eq!(read_run(&opened, &request).unwrap(), rows);
+    }
+    let view = call(json!({"name": "query", "run_id": "dsl-test", "arrays": false})).unwrap();
+    assert_eq!(crate::results(&view, &request).unwrap(), rows);
+}
+
+#[test]
+fn final_choices_of_each_rank_and_the_only_holdout() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    use crate::read_run::read_run;
+
+    let mut data = data();
+    let request = json!({"name":"choices"});
+    let ordinary = run(json!([SNV, {"model":ridge()}]), &data).unwrap();
+    assert!(read_run(&ordinary, &request).unwrap().is_empty());
+    assert!(ordinary["training_outcome"]["diagnostics"]
+        .get("choices")
+        .is_none());
+    assert!(ordinary["results"]["manifest"]["run"]
+        .get("choices")
+        .is_none());
+
+    let selector = json!({"class":"n4m:selection.variable_select","params":{"top_k":4}});
+    let mut model = json!({"class":"n4m:aom_pop.ridge_global", "params":{
+        "cv":3, "op_kinds":[0,7], "param_offsets":[0,0,1], "op_params":[1.]
+    }});
+    let steps = json!([selector, {"model":model}]);
+    model["params"]["cv"] = json!({"_or_":[2,3]});
+    let pipeline = json!({"schema":"dag-ml.pipeline-dsl.v1", "refit":{"top_k":2},
+        "dsl":[selector, {"model":model}]});
+    let ranked = run_with(Value::Null, &data, json!({"pipeline":pipeline})).unwrap();
+    let rows = read_run(&ranked, &request).unwrap();
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert_eq!(rows, crate::results(&ranked["results"], &request).unwrap());
+    for model in [&ranked, &ranked["other_refits"][0]] {
+        let variant = &model["training_outcome"]["selected_variant_id"];
+        let own = rows.iter().filter(|row| row["variant_id"] == *variant);
+        assert!(own.clone().any(|r| r["entries"]["selected_indices"]
+            .as_array()
+            .is_some_and(|indices| indices.len() == 4)));
+        assert!(own.clone().any(|r| r["entries"]["chain_names"].is_array()
+            && r["entries"]["candidate_scores"].is_array()));
+        assert!(own.clone().all(|r| r["entries"].get("fold_ids").is_none()));
+    }
+
+    data["fold_ids"] = json!(vec![Value::Null; 12]);
+    let ids = data["dataset"]["sample_ids"].as_array().unwrap();
+    let fold = json!({"fold_id": "fold0", "train_sample_ids": &ids[4..], "validation_sample_ids": &ids[..4]});
+    let held = run_with(
+        steps,
+        &data,
+        json!({"folds":[fold], "refit_scope":"holdout_train"}),
+    )
+    .unwrap();
+    assert_eq!(
+        held["training_outcome"]["diagnostics"]["final_model_of_fold"]["fold_id"],
+        "fold0"
+    );
+    let rows = read_run(&held, &request).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows
+        .iter()
+        .any(|r| r["entries"]["selected_chain_id"].is_number()));
+}

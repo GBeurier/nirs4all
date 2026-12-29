@@ -88,7 +88,7 @@ export function predict(model: ModelSource, data: Data, options?: { sample_ids?:
 export interface RowTable extends Answer { sample_ids: string[]; values: number[][] }
 export function transform(model: ModelSource, data: Data, step?: string, options?: { sample_ids?: Names }): Promise<RowTable[]>;
 export function retrain(source: ModelSource, data: Data, options?: { mode?: 'full' | 'transfer'; new_model?: Recipe; random_state?: number | bigint }): Promise<Model>;
-export type ResultKind = 'top' | 'best' | 'query' | 'report' | 'models' | 'classes' | 'notes' | 'validate' | 'compare' | 'summary' | 'steps';
+export type ResultKind = 'top' | 'best' | 'query' | 'report' | 'models' | 'choices' | 'classes' | 'notes' | 'validate' | 'compare' | 'summary' | 'steps';
 /** Join scans for top, best, query, compare and charts. True uses the declared repetitions. */
 export interface RepetitionOptions {
   by_repetition?: boolean | string; repetition_method?: 'mean' | 'median' | 'vote'; repetition_exclude_outliers?: boolean;
