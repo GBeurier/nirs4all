@@ -4,6 +4,7 @@ import base64
 import copy
 import hashlib
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -37,6 +38,19 @@ from scripts.validate_archive_v2_contract import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def validate_with_dagml(fixture: Path) -> subprocess.CompletedProcess[str]:
+    """Use the installed owner CLI when the qualification harness supplies it."""
+    cli = os.environ.get("NIRS4ALL_DAGML_CLI")
+    command = [cli] if cli else ["cargo", "run", "-q", "-p", "dag-ml-cli", "--"]
+    return subprocess.run(
+        [*command, "validate-portable-predictor-package", str(fixture)],
+        cwd=DAG_ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
 
 
 class ArchiveV2ContractTests(unittest.TestCase):
@@ -122,22 +136,7 @@ class ArchiveV2ContractTests(unittest.TestCase):
             / "docs/contracts/archive-v2/fixtures/positive/"
             "portable_predictor_package.native_methods.v2.json"
         )
-        result = subprocess.run(
-            [
-                "cargo",
-                "run",
-                "-q",
-                "-p",
-                "dag-ml-cli",
-                "--",
-                "validate-portable-predictor-package",
-                str(fixture),
-            ],
-            cwd=DAG_ROOT,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
+        result = validate_with_dagml(fixture)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("valid portable predictor package", result.stdout)
 
@@ -154,22 +153,7 @@ class ArchiveV2ContractTests(unittest.TestCase):
                 json.dumps(package, sort_keys=True, separators=(",", ":")),
                 encoding="utf-8",
             )
-            result = subprocess.run(
-                [
-                    "cargo",
-                    "run",
-                    "-q",
-                    "-p",
-                    "dag-ml-cli",
-                    "--",
-                    "validate-portable-predictor-package",
-                    str(fixture),
-                ],
-                cwd=DAG_ROOT,
-                text=True,
-                capture_output=True,
-                check=False,
-            )
+            result = validate_with_dagml(fixture)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("raw artifact payload", result.stderr)
 
