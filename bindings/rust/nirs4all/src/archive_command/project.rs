@@ -391,10 +391,17 @@ fn help() -> String {
     let mut text = "Usage: <command> --option value ...\n\nThe result is JSON on the standard \
                     output, or in the new file that --output names.\n\n"
         .to_owned();
-    for (name, purpose, options) in own.chain(others) {
-        text += &format!("  {name:<22}{purpose}\n");
+    let entries: Vec<_> = own.chain(others).collect();
+    let width = entries
+        .iter()
+        .map(|(name, ..)| name.len())
+        .max()
+        .unwrap_or(0)
+        + 2;
+    for (name, purpose, options) in entries {
+        text += &format!("  {name:<width$}{purpose}\n");
         if !options.is_empty() {
-            text += &format!("  {:<22}{}\n", "", options.trim_start());
+            text += &format!("  {:<width$}{}\n", "", options.trim_start());
         }
     }
     text
