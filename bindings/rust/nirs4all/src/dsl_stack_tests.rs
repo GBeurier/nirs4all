@@ -1331,16 +1331,14 @@ fn a_stack_of_classifiers_keeps_groups_whole_and_every_class_in_each_fit() {
     let error = run(dsl.clone(), &few).unwrap_err();
     let text = "has only one training row of class `low`";
     assert!(error.contains(text), "{error}");
-    // A row without a class.
+    // A training row without a class takes no part in the run.
     let mut unknown = graded(three);
     let row = (0..40).find(|row| !unknown["fold_ids"][*row].is_null());
     let known = (0..40).map(|one| Some(one) != row).collect::<Vec<_>>();
     unknown["dataset"]["target_mask"] = json!({"dtype": "bool", "shape": [40], "values": known});
-    let error = run(dsl, &unknown).unwrap_err();
-    assert!(
-        error.contains("has no class; a stack of classifiers and `stratified_kfold` need it"),
-        "{error}"
-    );
+    let model = run(dsl, &unknown).unwrap();
+    let told = &model["training_outcome"]["warnings"];
+    assert!(told.to_string().contains("1 without a target"), "{told}");
 }
 
 /// Two models in one choice, in a branch and at the end, each with the rows of its own run.

@@ -358,17 +358,10 @@ fn numbers(case: &str, model: &Value) -> Result<Numbers, String> {
             budget,
         )
     };
-    let search = |held: &Value| recipe(&train, Some(("score_data", held)));
-    // Only these operations refuse a missing measurement. Also compare them on complete scans.
-    for (op, result, reason) in [
-        ("score_data", search(&test), "is not a training row"),
-        ("calibrate", calibrate(&test), "is not a number: null"),
-    ] {
-        let error = result
-            .err()
-            .unwrap_or_else(|| panic!("{case}/{op} accepted the missing target"));
-        assert!(error.contains(reason), "{case}/{op}: {error}");
-    }
+    // A calibration needs the missing measurement. A search scores the others of this scan.
+    let error = calibrate(&test).err();
+    let error = error.unwrap_or_else(|| panic!("{case}: calibrated on a missing target"));
+    assert!(error.contains("is not a number: null"), "{case}: {error}");
     let mut complete = test.clone();
     let mask = test["dataset"]["target_mask"]["values"].as_array().unwrap();
     let keep = mask
@@ -377,7 +370,8 @@ fn numbers(case: &str, model: &Value) -> Result<Numbers, String> {
         .collect::<Vec<_>>();
     assert_eq!(keep.iter().filter(|&&b| !b).count(), 1);
     keep_rows(&mut complete, &keep);
-    let search = search(&complete).map_err(|e| format!("score_data: {e}"))?;
+    let search = recipe(&train, Some(("score_data", &test)));
+    let search = search.map_err(|e| format!("score_data: {e}"))?;
     let trials = search["training_outcome"]["variant_records"]
         .as_array()
         .unwrap();

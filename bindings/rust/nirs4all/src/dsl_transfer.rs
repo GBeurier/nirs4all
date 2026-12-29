@@ -352,12 +352,14 @@ pub(super) fn choose(
     }
 
     // The folds have rows of the first instrument alone and would prefer the raw spectra, which fit
-    // it best. So they compare the chains that rank before no step at all, or no step runs alone.
-    let closer = found.chains.iter().map(|ranked| &ranked.steps);
-    let closer = closer.take_while(|steps| !steps.is_empty());
+    // it best. So they compare the chains with a better score than no step at all, or no step runs
+    // alone.
+    let raw = found.chains.iter().find(|ranked| ranked.steps.is_empty());
+    let closer = found.chains.iter();
+    let closer = closer.take_while(|ranked| raw.is_none_or(|raw| ranked.score > raw.score));
     let mut chosen = closer
         .take(options.top_k)
-        .map(|steps| written(steps))
+        .map(|ranked| written(&ranked.steps))
         .collect::<Vec<_>>();
     if chosen.is_empty() {
         chosen.push(Vec::new());

@@ -137,9 +137,12 @@ fn the_folds_never_choose_raw_spectra_that_the_instruments_do_not_share() {
     for row in 6..12 {
         values[row] = values[row - 6].clone();
     }
-    let options = json!({"preprocessing_spec": [{"class": FIRST}], "n_components": 3});
-    let raw = choice(&run(search(options), &same).unwrap());
-    assert_eq!(raw["chosen"], json!([[]]), "{raw}");
+    // SNV has the same score as no step: it brings nothing.
+    for class in [FIRST, SNV] {
+        let options = json!({"preprocessing_spec": [{"class": class}], "n_components": 3});
+        let raw = choice(&run(search(options), &same).unwrap());
+        assert_eq!(raw["chosen"], json!([[]]), "{raw}");
+    }
 }
 
 /// The steps before the search come before its candidates.

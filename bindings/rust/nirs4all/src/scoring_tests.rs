@@ -633,19 +633,12 @@ fn check_operations(case: &Value, library: &Path) {
         search["pipeline"]["tuning"] =
             json!({"engine":"n4m","sampler":"grid","metric":metric,"space":space});
         let searched = workflow::run(&search, "spectra", library, "search");
-        if case["kind"] == "missing" && case["columns"].as_array().unwrap().len() == 2 {
-            assert!(searched
-                .unwrap_err()
-                .to_string()
-                .contains("is not a training row"));
-        } else {
-            let trial = &searched.unwrap()["training_outcome"]["variant_records"][0];
-            check(
-                trial,
-                &json!({"score":case["expected"]["final"][metric]}),
-                name,
-            );
-        }
+        let trial = &searched.unwrap()["training_outcome"]["variant_records"][0];
+        check(
+            trial,
+            &json!({"score":case["expected"]["final"][metric]}),
+            name,
+        );
     }
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("model.n4a");

@@ -202,26 +202,21 @@ fn the_model_keeps_its_number_of_scans() {
     assert!(error.contains("must be the first step"), "{error}");
 }
 
-/// The second half of the rows joins the three scans of each leaf by their median. The target value
-/// of `unknown` scans is missing.
-fn check_scores_by_leaf(rows: &[Value], unknown: usize) {
+/// The second half of the rows joins the three scans of each leaf by their median. The leaves of
+/// `short` have two.
+fn check_scores_by_leaf(rows: &[Value], short: &[&str]) {
     let numbers = |cells: &Value| serde_json::from_value::<Vec<f64>>(cells.clone()).unwrap();
     let (own, joined) = rows.split_at(rows.len() / 2);
-    let mut without = BTreeSet::new();
     for (row, by_sample) in own.iter().zip(joined) {
         let fold = format!("{}_agg", row["fold_id"].as_str().unwrap());
         assert_eq!(by_sample["fold_id"], json!(fold));
         let (y, predicted) = (numbers(&row["y_true"]), numbers(&row["y_pred"]));
         let mut leaves = BTreeMap::<&str, Vec<f64>>::new();
-        // The scans of a leaf have one target value, where it is known.
         let mut known = BTreeMap::new();
         for (i, id) in row["sample_ids"].as_array().unwrap().iter().enumerate() {
             let leaf = id.as_str().unwrap().split('#').next().unwrap();
             leaves.entry(leaf).or_default().push(predicted[i]);
-            match row["y_true_mask"][i] == false {
-                true => drop(without.insert(id.to_string())),
-                false => drop(known.insert(leaf, y[i])),
-            }
+            known.insert(leaf, y[i]);
         }
         let mut squares = 0.0;
         let ids = by_sample["sample_ids"].as_array().unwrap();
@@ -229,8 +224,11 @@ fn check_scores_by_leaf(rows: &[Value], unknown: usize) {
             let id = id.as_str().unwrap();
             let scans = leaves.get_mut(id).unwrap();
             scans.sort_by(f64::total_cmp);
-            assert_eq!(scans.len(), 3);
-            let median = scans[1];
+            let median = match short.contains(&id) {
+                true => (scans[0] + scans[1]) / 2.0,
+                false => scans[1],
+            };
+            assert_eq!(scans.len(), 3 - usize::from(short.contains(&id)));
             assert!((numbers(&by_sample["y_pred"])[i] - median).abs() < 1e-12);
             squares += (median - known[id]).powi(2);
         }
@@ -240,7 +238,6 @@ fn check_scores_by_leaf(rows: &[Value], unknown: usize) {
         let score = by_sample["scores"][partition]["rmse"].as_f64().unwrap();
         assert!((score - rmse).abs() < 1e-12, "{score} {rmse}");
     }
-    assert_eq!(without.len(), unknown);
 }
 
 /// `aggregate` joins the pairs of leaves, and a question about the repetitions joins the leaves.
@@ -301,13 +298,17 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
     let rows = results["predictions"].as_array().unwrap();
     let own = plain["results"]["predictions"].as_array().unwrap();
     assert_eq!(&rows[..own.len()], &own[..]);
-    check_scores_by_leaf(rows, 0);
-    // One scan has no target value: the score of its leaf reads the two others.
+    check_scores_by_leaf(rows, &[]);
+    // A scan without a target value takes no part in the run: its leaf has the two others.
     let mut partial = data.clone();
     partial["dataset"]["y"]["values"][0] = Value::Null;
     partial["dataset"]["target_mask"] = json!({"dtype": "bool", "shape": [36], "values": (0..36).map(|row| row != 0).collect::<Vec<_>>()});
     let partial = run(json!({"column": "leaf", "method": "median"}), &partial).unwrap();
-    check_scores_by_leaf(partial["results"]["predictions"].as_array().unwrap(), 1);
+    let told = &partial["training_outcome"]["warnings"];
+    assert!(told.to_string().contains("1 without a target"), "{told}");
+    let rows = partial["results"]["predictions"].as_array().unwrap();
+    let first = data["dataset"]["metadata"]["leaf"][0].as_str().unwrap();
+    check_scores_by_leaf(rows, &[first]);
     // The scans of a leaf on both sides of a split make its score too good.
     let told = |data: &Value| {
         let record = run(json!({"column": "leaf"}), data).unwrap();
@@ -571,7 +572,7 @@ fn retraining_keeps_the_scores_by_sample() {
     request["model"] = run.clone();
     let again = crate::pipeline_workflow::retrain(request, &library(), "by-leaf").unwrap();
     let rows = &again["results"]["predictions"];
-    check_scores_by_leaf(rows.as_array().unwrap(), 0);
+    check_scores_by_leaf(rows.as_array().unwrap(), &[]);
     assert_eq!(rows, &run["results"]["predictions"]);
 }
 
