@@ -51,7 +51,7 @@ test('Node and the native host read the archives of each other', { skip }, async
   };
   const nativePredict = async (path, query) => {
     const { sample_ids: ids, values } = await command('n4a-predict', { ...native, archive: path,
-      expectedArchiveSha256: sha256(await readFile(path)), entrypoint: 'predict-external', partition: 'predict',
+      expected_archive_sha256: sha256(await readFile(path)), entrypoint: 'predict-external', partition: 'predict',
       request_id: 'req:exchange', run_id: 'run:exchange' }, query);
     return byId(ids, values);
   };
