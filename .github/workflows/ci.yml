@@ -115,6 +115,8 @@ jobs:
           echo "LD_LIBRARY_PATH=$(dirname "${library}")" >> "${GITHUB_ENV}"
       - run: cargo fmt --all --check
       - run: cargo build --locked --workspace
+      - name: Verify the browser archive bridge on the native host
+        run: cargo test --locked -p nirs4all-core-wasm-native
       - name: Stage native dependencies for Octave
         run: |
           mkdir -p dist/octave-native

@@ -5,9 +5,21 @@
 //! bounded Methods/DAG-ML projection and wasm-bindgen ownership glue; it is not
 //! a second archive parser and contains no numerical code.
 
+// Host builds use the aggregate directly. Only wasm32 needs the source
+// projection wired to the browser's Methods bridge below.
+#[cfg(not(target_arch = "wasm32"))]
+use nirs4all::methods::contracts as methods_contracts;
+#[cfg(not(target_arch = "wasm32"))]
+pub use nirs4all::{
+    n4a, n4a_file, n4a_native_package, n4a_onnx_linear, n4a_owner, n4a_owner_portable,
+    n4a_physical, ArchiveStoreError,
+};
+
+#[cfg(target_arch = "wasm32")]
 #[allow(dead_code, unused_imports)]
 #[path = "../../rust/nirs4all/src/clock.rs"]
 mod clock;
+#[cfg(target_arch = "wasm32")]
 #[allow(dead_code, unused_imports)] // The browser needs only part of it.
 #[path = "../../rust/nirs4all/src/methods/contracts/mod.rs"]
 mod methods_contracts;
@@ -32,6 +44,7 @@ mod capabilities;
 
 // The shared contract also re-exports recipe types for the native crate's
 // public API; this projection consumes only its validators.
+#[cfg(target_arch = "wasm32")]
 #[allow(dead_code, unused_imports)]
 #[path = "../../rust/nirs4all/src/native_pipeline_contract.rs"]
 mod native_pipeline_contract;
@@ -42,6 +55,7 @@ pub fn capability_manifest_json() -> String {
     capabilities::capability_manifest().to_string()
 }
 
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/run_states.rs"]
 mod run_states;
 #[cfg(target_arch = "wasm32")]
@@ -101,38 +115,40 @@ pub fn sha256_bytes(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/archive_storage.rs"]
 mod archive_storage;
+#[cfg(target_arch = "wasm32")]
 pub use archive_storage::ArchiveStoreError;
 
+#[cfg(target_arch = "wasm32")]
 #[allow(dead_code)]
 #[path = "../../rust/nirs4all/src/archive_codec.rs"]
 mod archive_codec;
 
 // Sans-IO budget, scanner, hasher and writer plan shared by every host. It must be
 // mounted before `n4a`, which re-exports its public items.
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/n4a.rs"]
 pub mod n4a;
-#[cfg(not(target_arch = "wasm32"))]
-#[path = "../../rust/nirs4all/src/n4a_file.rs"]
-pub mod n4a_file;
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/n4a_native_package.rs"]
 pub mod n4a_native_package;
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/n4a_onnx_linear.rs"]
 pub mod n4a_onnx_linear;
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/n4a_physical.rs"]
 pub mod n4a_physical;
 mod onnx_linear;
 // Compile the shared report-only inspector; no host/JS exports or native loader.
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/n4a_owner.rs"]
 pub mod n4a_owner;
 // Record, admission and seal checks of the `.n4a` actions. `bridge` executes them.
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/n4a_owner_portable.rs"]
 pub mod n4a_owner_portable;
-
-#[cfg(not(target_arch = "wasm32"))]
-#[path = "../../rust/nirs4all/src/durability.rs"]
-mod durability;
 
 /// Core-validated storage inventory, not a controller authorization.
 /// DAG-ML must validate the opaque package/member links before replay.
@@ -656,7 +672,14 @@ mod native_transport_tests {
         let loaded = reader
             .finish(Some("predict-external".into()), "predict-external")
             .unwrap();
-        assert_eq!(loaded.archive.closure().root().original_bytes(), package);
+        // The archive stores fitted payloads separately from the root JSON.
+        // Verify both the physical member and the complete exported package.
+        let view = loaded.archive.view();
+        let root = container
+            .member(view["package_member"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(loaded.archive.closure().root().original_bytes(), root.bytes);
+        assert_eq!(loaded.package_bytes().unwrap(), package.as_slice());
         assert_eq!(
             loaded.archive_sha256(),
             container.receipt().container_sha256

@@ -450,8 +450,8 @@ fn export_package(
     }
 }
 
-/// Build the in-memory inputs of the wasm reader tests.
-#[cfg(test)]
+/// Build an in-memory native package archive for the portable reader.
+#[cfg(any(test, not(target_arch = "wasm32")))]
 pub fn native_package_container(
     outcome: Option<&[u8]>,
     package: &[u8],

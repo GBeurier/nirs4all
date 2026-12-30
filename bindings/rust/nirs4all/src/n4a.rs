@@ -768,7 +768,7 @@ impl N4aMetadata {
         self.budget
     }
     /// Working bytes this metadata keeps allocated, by the opening ledger.
-    pub(crate) fn retained_bytes(&self) -> u64 {
+    pub fn retained_bytes(&self) -> u64 {
         self.retained_bytes
     }
     fn indexed(&self, path: &str) -> Option<(&N4aMember, u64, u32)> {
