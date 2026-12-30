@@ -1,5 +1,5 @@
 {% set name = "nirs4all" %}
-{% set version = "1.10.0" %}
+{% set version = "1.11.0" %}
 {% set python_min = "3.11" %}
 
 package:
@@ -8,7 +8,7 @@ package:
 
 source:
   url: https://pypi.org/packages/source/{{ name[0] }}/{{ name }}/{{ name }}-{{ version }}.tar.gz
-  sha256: 19eeecf23f4ff7642c9e2ef88fcf639e7eb1fd9afc6c3b76e8dfb1852872aeca
+  sha256: 271e55946ed87686131dc585720c0655d8f18a83be044979e6bb04d8d6586060
 
 build:
   noarch: python
