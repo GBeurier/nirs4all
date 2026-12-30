@@ -32,3 +32,16 @@ def test_compare_ignores_skips_but_fails_unexpected_refusals(tmp_path):
         result = subprocess.run([VERIFY, "compare", scenario, first, other], capture_output=True)
         assert (result.returncode == 0) == (status == "skipped")
         assert json.loads(result.stdout)["hosts"] == (1 if status == "skipped" else 2)
+
+
+def test_optuna_refusal_runs_without_the_external_python_host(tmp_path):
+    refusal = "native.option.optuna_refused"
+    env = dict(os.environ, NIRS4ALL_HOST_PYTHON="external", SCENARIOS=f"{SKLEARN} {refusal}", N4T_VERIFY="true")
+    launcher = """
+        set -eu
+        test "$#" = 2
+        echo "${NIRS4ALL_HOST_PYTHON-unset}" > "$1/$2/r.observation.json"
+    """
+    subprocess.run(["bash", PACK / "run_host.sh", "r", tmp_path, "bash", "-c", launcher, "launcher"], check=True, env=env)
+    assert (tmp_path / refusal / "r.observation.json").read_text().strip() == "unset"
+    assert (tmp_path / SKLEARN / "r.observation.json").read_text().strip() == "external"

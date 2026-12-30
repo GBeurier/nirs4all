@@ -47,8 +47,19 @@ for id in "${ids[@]}"; do
     "$verify" plan "$pack/scenarios/$id.yaml" > "$out/$id/plan.json"
 done
 
-# Other hosts may already have written plans here, including ones we skipped.
-"$@" "$out" "${ids[@]}" $saved
+# This refusal is defined for a native run with no external Python host.
+# Keep the configured interpreter for all other cases, including mixed pipelines.
+batch=()
+for id in "${ids[@]}"; do
+    if [[ "$id" == native.option.optuna_refused && -n "${NIRS4ALL_HOST_PYTHON:-}" ]]; then
+        (unset NIRS4ALL_HOST_PYTHON; "$@" "$out" "$id")
+    else
+        batch+=("$id")
+    fi
+done
+if [[ -n "${batch[*]}$saved" ]]; then
+    "$@" "$out" "${batch[@]}" $saved
+fi
 
 failed=0
 for id in "${ids[@]}"; do

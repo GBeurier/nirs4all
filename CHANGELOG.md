@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.11.2] - 2026-12-30
+
+- The MATLAB and Octave binding can call Core on Octave 8.4. The command launcher used a reserved name on that version.
+- The five-host check installs the R package for 64-bit identity fixtures and isolates the native Optuna refusal from the external Python interpreter.
+
 ## [0.11.1] - 2026-12-30
 
 - Scoring reads the cells of pandas 2 validity masks and prediction tables while preserving column names and missing values.

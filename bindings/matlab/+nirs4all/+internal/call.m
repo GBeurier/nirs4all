@@ -10,21 +10,21 @@ if nargin < 5, follow = struct(); end
 directory = tempname(); mkdir(directory);
 cleanup = onCleanup(@() rmdir(directory, 's')); %#ok<NASGU>
 output = file; if isempty(file), output = fullfile(directory, 'output'); end
-arguments = {program(), command, '--output', output};
+commandArgs = {program(), command, '--output', output};
 if ~isempty(record)
     input = fullfile(directory, 'input.json'); write(input, unicode2native(record, 'UTF-8'));
-    arguments = [arguments {'--input', input}];
+    commandArgs = [commandArgs {'--input', input}];
 end
 for name = fieldnames(options).'
     value = options.(name{1});
     if isempty(value), continue; end
     if ~ischar(value), value = nirs4all.internal.toJSON(value); end
-    arguments = [arguments {['--' strrep(name{1}, '_', '-')], value}]; %#ok<AGROW>
+    commandArgs = [commandArgs {['--' strrep(name{1}, '_', '-')], value}]; %#ok<AGROW>
 end
-if ~isempty(fieldnames(follow)), stop = fullfile(directory, 'stop'); arguments = [arguments {'--stop', stop}]; end
-if isfield(follow, 'task'), arguments = [arguments {'--progress', 'stderr'}]; end
-if isfield(follow, 'trials'), arguments = [arguments {'--trials', 'stderr'}]; end
-quoted = cellfun(@quote, arguments, 'UniformOutput', false); line = [environment() strjoin(quoted, ' ') ' 2>&1'];
+if ~isempty(fieldnames(follow)), stop = fullfile(directory, 'stop'); commandArgs = [commandArgs {'--stop', stop}]; end
+if isfield(follow, 'task'), commandArgs = [commandArgs {'--progress', 'stderr'}]; end
+if isfield(follow, 'trials'), commandArgs = [commandArgs {'--trials', 'stderr'}]; end
+quoted = cellfun(@quote, commandArgs, 'UniformOutput', false); line = [environment() strjoin(quoted, ' ') ' 2>&1'];
 if isempty(fieldnames(follow)), [status, said] = system(line); else, said = followed(line, follow, stop); status = exist(output, 'file') ~= 2; end
 said = strtrim(said);
 if status ~= 0, error('nirs4all:Core', '%s', regexprep(said, '(^|\n)Core archive refusal: ', '$1')); end

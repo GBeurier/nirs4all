@@ -114,7 +114,7 @@ jobs:
       - name: Install Linux tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends octave r-base-dev r-cran-digest r-cran-jsonlite r-cran-pls r-cran-yaml golang-go
+          sudo apt-get install -y --no-install-recommends octave r-base-dev r-cran-bit64 r-cran-digest r-cran-jsonlite r-cran-pls r-cran-yaml golang-go
           python -m venv "$RUNNER_TEMP/venv"
           {
             echo "PYTHON=$RUNNER_TEMP/venv/bin/python"
