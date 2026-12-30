@@ -1,7 +1,7 @@
 # Exact local native candidate cohort for this SDK; publication and platform qualification are separate gates.
 dag-ml==0.13.0
 dag-ml-data==0.4.0
-nirs4all-core==0.11.0
+nirs4all-core==0.11.1
 nirs4all-io==0.8.0
 nirs4all-formats==0.6.0
 nirs4all-methods==1.11.0

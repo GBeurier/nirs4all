@@ -26,7 +26,7 @@ requirements:
   run:
     - python >={{ python_min }}
     # Core runs the pipelines, IO reads the datasets, and Methods has the numerical methods
-    - nirs4all-core >=0.11,<0.12
+    - nirs4all-core >=0.11.1,<0.12
     - nirs4all-io >=0.8,<0.9
     - nirs4all-methods >=1.11,<1.12
     - dag-ml >=0.13,<0.14

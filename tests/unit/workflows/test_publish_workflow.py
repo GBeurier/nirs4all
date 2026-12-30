@@ -111,7 +111,7 @@ def test_release_metadata_names_the_owner_packages_and_the_legal_files() -> None
 
     dependencies = set(pyproject["project"]["dependencies"])
     assert {
-        "nirs4all-core[dag-ml]>=0.11,<0.12",
+        "nirs4all-core[dag-ml]>=0.11.1,<0.12",
         "nirs4all-io[dagml]>=0.8,<0.9",
         "nirs4all-methods>=1.11,<1.12",
     } <= dependencies

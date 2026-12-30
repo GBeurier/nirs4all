@@ -44,7 +44,7 @@ jobs:
     - name: Install the SDK from this checkout
       run: |
         python -m pip install --upgrade pip setuptools wheel
-        python -m pip install . pytest pytest-timeout
+        python -m pip install ".[viz]" pytest pytest-timeout
     - name: Install the native commands of the installed Core and DAG-ML
       run: |
         core="$(python -c 'from importlib.metadata import version; print(version("nirs4all-core"))')"
