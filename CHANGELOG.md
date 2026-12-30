@@ -2,6 +2,7 @@
 
 ## [0.11.1] - 2026-12-30
 
+- Scoring reads the cells of pandas 2 validity masks and prediction tables while preserving column names and missing values.
 - Python pipeline operations, diagnostics and column inspection now locate the installed Methods library when no path is supplied. An explicit path takes precedence over `N4M_LIBRARY_PATH`, then `N4M_LIB_PATH`.
 - The Python Methods extra requires scikit-learn 1.6 or newer for estimator tags.
 

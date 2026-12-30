@@ -10,8 +10,9 @@ from ._native_pipeline import _invoke, _warned
 
 def _cells(values: Any) -> Any:
     """The values as nested lists, with None for a masked or a missing one."""
-    cells = np.asarray(np.ma.getdata(values), dtype=object)
-    missing = np.ma.getmaskarray(np.ma.asarray(values)) | np.not_equal(cells, cells).astype(bool)
+    array = np.ma.asarray(values)
+    cells = np.asarray(array.data, dtype=object)
+    missing = np.ma.getmaskarray(array) | np.not_equal(cells, cells).astype(bool)
     return np.where(missing, None, cells).tolist()
 
 
