@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [1.11.0] - Unreleased
+## [1.11.0] - 2026-12-30
 
 Version 1.11 is a new base for the Python package. Core runs every recipe. The former Python engine and synthetic spectra are gone.
 
