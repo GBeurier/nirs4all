@@ -16,6 +16,7 @@ Version 1.11 is a new base for the Python package. Core runs every recipe. The f
 ### Installation
 
 - `nirs4all` installs Core 0.11, IO 0.8 and Methods 1.11. Import the Python functions from `nirs4all`.
+- The Python host requires scikit-learn 1.6 or newer for estimator tags.
 - Install `nirs4all[optuna]` to search with `engine="optuna"`. The default search uses `n4m`.
 - `nirs4all[onnx]` provides `export_onnx_linear` for fitted `Ridge` and `LinearRegression` models, optionally preceded by `StandardScaler`. It writes coefficients in `float32`.
 - The optional libraries require PyTorch 2.4.1, TensorFlow 2.18, Keras 3.5, JAX 0.4.26 or AutoGluon 1.3 at minimum, depending on the extra.

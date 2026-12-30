@@ -152,5 +152,5 @@ shows both on synthetic spectra.
 
 The half width is the error of rank `ceil((n + 1) * coverage)` among the `n` sorted absolute errors of the
 calibration units (Vovk, Gammerman and Shafer, *Algorithmic Learning in a Random World*, 2005; Lei and others, 2018,
-[doi:10.1080/01621459.2017.1307116](https://doi.org/10.1080/01621459.2017.1307116)). The [migration
+[Distribution-Free Predictive Inference for Regression](https://www.stat.berkeley.edu/~ryantibs/papers/conformal-jasa.pdf), DOI `10.1080/01621459.2017.1307116`). The [migration
 page](../../migration/python_1_11.md#prediction-intervals) gives the calls of release 1.10 and the new ones.

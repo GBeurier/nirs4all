@@ -15,6 +15,7 @@ from nirs4all._workspace.records import read_record, save_record
 from nirs4all.hosts import PythonHost
 
 from ._model_rows import model_source, points, prediction_columns, rows_of_a_run
+from .core_run import methods_library
 from .results import PredictionInterval, PredictResult, row_names
 
 #: The profile of the calibrations in a workspace.
@@ -77,7 +78,7 @@ def calibrate(
             raise ValueError("archive needs a .n4a file as model")
         predictor = source if source is not None else lambda rows: points(model, rows)
         warnings.simplefilter("always")
-        calibration = calibrate_pipeline(predictor, dataset, selector=chosen, host=PythonHost(), archive=archive, **options)
+        calibration = calibrate_pipeline(predictor, dataset, selector=chosen, host=PythonHost(), methods_library_path=methods_library(), archive=archive, **options)
     for entry in caught:
         warnings.warn(entry.message, UserWarning, stacklevel=2)
     return cast(dict[str, Any], calibration)

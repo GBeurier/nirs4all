@@ -56,8 +56,8 @@ def test_every_form_gives_the_same_dataset(tmp_path, files, form):
     (tmp_path / "wheat.yaml").write_text(yaml.safe_dump(names))
     given = {"mapping": files, "json": str(tmp_path / "wheat.json"), "yaml": tmp_path / "wheat.yaml", "specification": specification(files), "from_io": files}[form]
     dataset = (DatasetConfigs.from_io if form == "from_io" else DatasetConfigs)(given).get_dataset_at(0)
-    np.testing.assert_array_equal(dataset.x(), pd.read_csv(files["train_x"], sep=";"))
-    np.testing.assert_array_equal(dataset.y(), pd.read_csv(files["train_y"], sep=";"))
+    np.testing.assert_array_equal(dataset.x(), np.loadtxt(files["train_x"], delimiter=";", skiprows=1, ndmin=2))
+    np.testing.assert_array_equal(dataset.y(), np.loadtxt(files["train_y"], delimiter=";", skiprows=1, ndmin=2))
     assert dataset.metadata_column("batch").tolist() == np.repeat(np.arange(6), 4).tolist()
     assert dataset.headers(0) == BANDS and dataset.header_unit() is None and dataset.is_regression
     assert dataset.name == {"json": "wheat", "yaml": "wheat", "specification": "scans"}.get(form, dataset.name)

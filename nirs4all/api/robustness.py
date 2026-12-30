@@ -12,6 +12,7 @@ from nirs4all._workspace.records import read_record, save_record
 from nirs4all.hosts import PythonHost
 
 from ._model_rows import model_source, points, rows_of_a_run
+from .core_run import methods_library
 
 #: The profile of the reports in a workspace.
 PROFILE = "nirs4all.python.robustness-result.v1"
@@ -71,7 +72,7 @@ def robustness(
         predictor = source if source is not None else lambda batch: points(model, batch)
         again = None if training is None else rows_of_a_run(training)[0]
         return cast(dict[str, Any], _robustness.pipeline_robustness(
-            predictor, rows, scenarios, selector=chosen, host=PythonHost(), sources=sources, operands=operands,
+            predictor, rows, scenarios, selector=chosen, host=PythonHost(), methods_library_path=methods_library(), sources=sources, operands=operands,
             random_state=random_state, mode=mode, slice_by=slice_by, training=again, training_ids=training_ids, calibration=options))
 
 
@@ -101,7 +102,7 @@ def robustness_report(
     rows, chosen, _ = rows_of_a_run(data, selector)
     return _robustness.robustness_report(
         rows, reference, scenarios, mode=mode, selector=chosen, slice_by=slice_by,
-        calibration=_calibration(calibration), training_ids=training_ids, methods_library_path=methods_library_path, cli=cli,
+        calibration=_calibration(calibration), training_ids=training_ids, methods_library_path=methods_library_path or methods_library(), cli=cli,
     )
 
 
