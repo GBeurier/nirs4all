@@ -4,7 +4,7 @@
  "methods": {
   "package": "1.11.0",
   "abi": "2.32.0",
-  "library_sha256": "e6685c672e25077875b427030bb989309bdbeae676b115181a2c8bab856edc99"
+  "library_sha256": "a1580f40e78da1cce7180041c2be81fe57e2cceaeb398b03283d5ea991f72e5f"
  },
  "downstream": {
   "regression": {
