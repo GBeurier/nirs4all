@@ -237,7 +237,7 @@ def test_source_concat_applies_a_non_idempotent_prefix_once(tmp_path):
 @pytest.mark.parametrize("learned_before", [False, True])
 def test_augmentation_after_learning_is_fold_local(tmp_path, learned_before):
     dataset, sources, y = _dataset()
-    X = sources[0].astype(np.float32)
+    X = sources[0]
     selector = SelectKBest(f_regression, k=3)
     augmentation = {"sample_augmentation": {"transformers": [FunctionTransformer()], "count": 1}}
     prefix = [selector, augmentation] if learned_before else [StandardScaler(), augmentation, selector]
@@ -359,7 +359,7 @@ def test_cv_fits_scaler_only_on_training_rows(tmp_path, monkeypatch):
 def test_cv_exclusion_fits_and_removes_only_training_rows(tmp_path):
 
     data, sources, y = _dataset()
-    X = sources[0].astype(np.float32)
+    X = sources[0]
     expected = np.empty(24)
     for train, val in KFold(3).split(X[:24]):
         filt = roles.YOutlierFilter(method="iqr", threshold=0.5).fit(X[train], y[train])
@@ -381,7 +381,7 @@ def test_cv_branch_feature_merge_matches_fold_fits_and_replay(tmp_path, selectio
     from sklearn.preprocessing import MinMaxScaler
 
     data, sources, y = _dataset()
-    X = sources[0].astype(np.float32)
+    X = sources[0]
     expected = np.empty(24)
     test = []
     first = SelectKBest(f_regression, k=3) if selection else MinMaxScaler()

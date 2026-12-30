@@ -690,7 +690,7 @@ def _names(prefix: str, count: int) -> list[str]:
 def test_conformal_intervals_of_an_archived_model_use_held_out_residuals(tmp_path: Path) -> None:
     """Training, calibration and new samples are disjoint; ranks, radii and bounds are recomputed."""
     rng = np.random.default_rng(8)
-    x = rng.normal(size=(120, 6)).astype(np.float32)  # the precision that a dataset stores
+    x = rng.normal(size=(120, 6)).astype(np.float32)
     y = x @ rng.normal(size=6) + rng.normal(size=120)
     training, calibration, new = np.arange(40), np.arange(40, 79), np.arange(79, 120)
     data = SpectroDataset("cohort")
@@ -699,8 +699,9 @@ def test_conformal_intervals_of_an_archived_model_use_held_out_residuals(tmp_pat
         data.add_targets(y[rows])
     with nirs4all.run([StandardScaler(), KFold(3), {"model": Ridge(2.0)}], data, **_options(tmp_path / "ws")) as result:
         archive = result.export(tmp_path / "ridge.n4a")
-    scaler = StandardScaler().fit(x[training])
-    direct = Ridge(2.0).fit(scaler.transform(x[training]), y[training]).predict(scaler.transform(x))
+    reference = x.astype(np.float64)
+    scaler = StandardScaler().fit(reference[training])
+    direct = Ridge(2.0).fit(scaler.transform(reference[training]), y[training]).predict(scaler.transform(reference))
     calibration_record = nirs4all.calibrate(archive, data, selector={"partition": "test"}, coverages=[0.5, 0.8, 0.9, 0.99], small_sample_policy="unbounded")
     calibrated = nirs4all.predict_calibrated(calibration_record, np.ravel(nirs4all.predict(archive, x[new]).y_pred), _names("n", len(new)))
     residuals = np.abs(y[calibration] - direct[calibration])

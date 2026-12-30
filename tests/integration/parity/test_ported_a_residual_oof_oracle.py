@@ -35,7 +35,7 @@ def _cohort() -> tuple[SpectroDataset, np.ndarray, np.ndarray]:
     dataset.add_samples(x[:_N_TRAIN], {"partition": "train"})
     dataset.add_samples(x[_N_TRAIN:], {"partition": "test"})
     dataset.add_targets(y)
-    return dataset, x.astype(np.float32), y
+    return dataset, x, y
 
 
 class _Residual:

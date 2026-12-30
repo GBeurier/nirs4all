@@ -155,8 +155,8 @@ def test_a_test_partition_without_targets_is_predicted_and_not_scored(tmp_path: 
     with pytest.warns(UserWarning) as caught:
         result = _run([KFold(3), StandardScaler(), Ridge()], _new_samples(form, tmp_path), workspace_path=tmp_path / "workspace")
     assert sum("test rows have a target without a value: they are predicted" in str(item.message) for item in caught) == 1
-    train = _features().astype(np.float32)
-    new = np.random.default_rng(8).normal(size=(10, 24)).astype(np.float32)
+    train = _features()
+    new = np.random.default_rng(8).normal(size=(10, 24))
     model = make_pipeline(StandardScaler(), Ridge())
     targets = _features()[:, :3].sum(axis=1)
     (row,) = result.predictions.filter_predictions(partition="test", fold_id="final")

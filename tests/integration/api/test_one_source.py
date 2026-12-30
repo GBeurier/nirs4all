@@ -33,6 +33,8 @@ SPECTRA = (np.cumsum(RNG.normal(size=(N, 20)), axis=1) * np.linspace(0.5, 2, 20)
 WAVELENGTHS = np.linspace(1000, 1380, 20)
 WORDS = np.empty((N, 2), dtype=object)
 WORDS[:, 0], WORDS[:, 1] = RNG.normal(size=N), np.where(RNG.random(N) > 0.5, "red", "black")
+# The sklearn host fits in double precision even for a float32 source.
+REFERENCE_SPECTRA = SPECTRA.astype(np.float64)
 IMAGES = (RNG.random((N, 5, 4, 3)) * 255).astype("uint8")
 Y = SPECTRA[:, 3] + WORDS[:, 0].astype(float) + (WORDS[:, 1] == "red") + RNG.normal(size=N) * 0.1
 GROUPS = np.repeat([f"field {index:02d}" for index in range(12)], 4)
@@ -82,6 +84,8 @@ def _run(steps: list[Any], dataset: Any, tmp_path: Path) -> tuple[float, np.ndar
 def test_scores_and_predictions_are_those_of_scikit_learn(kind: str, values: Any, encoder: Any, form: str, tmp_path: Path) -> None:
     steps = {"steps": [encoder()], "merge": [encoder(), CONCAT], "lane": [_lane(encoder()), CONCAT]}[form]
     score, predicted = _run([KFold(3), *steps, {"model": Ridge()}], _cohort(kind, values), tmp_path)
+    if kind in {"tabular_numeric", "signal_1d"}:
+        values = values.astype(np.float64)
     model = make_pipeline(encoder(), Ridge())
     expected = _rmse(cross_val_predict(model, values, Y, cv=KFold(3)))
     np.testing.assert_allclose(score, expected, rtol=1e-6)
@@ -167,10 +171,10 @@ def test_groups_stay_whole_and_samples_keep_their_rows(tmp_path: Path) -> None:
     dataset = _spectra(groups=GROUPS)
     result = nirs4all.run([GroupKFold(3), StandardScaler(), {"model": Ridge()}], dataset, verbose=0, workspace_path=tmp_path)
     model = make_pipeline(StandardScaler(), Ridge())
-    np.testing.assert_allclose(result.cv_best_score, _rmse(cross_val_predict(model, SPECTRA, Y, groups=GROUPS, cv=GroupKFold(3))), rtol=1e-6)
+    np.testing.assert_allclose(result.cv_best_score, _rmse(cross_val_predict(model, REFERENCE_SPECTRA, Y, groups=GROUPS, cv=GroupKFold(3))), rtol=1e-6)
     order = RNG.permutation(N)
     predicted = nirs4all.predict(result, dataset.take([IDS[index] for index in order])).y_pred
-    np.testing.assert_allclose(np.ravel(predicted), model.fit(SPECTRA, Y).predict(SPECTRA)[order], rtol=1e-6)
+    np.testing.assert_allclose(np.ravel(predicted), model.fit(REFERENCE_SPECTRA, Y).predict(REFERENCE_SPECTRA)[order], rtol=1e-6)
 
 
 def _units() -> tuple[np.ndarray, np.ndarray, MultimodalDataset]:
@@ -257,7 +261,7 @@ def test_the_search_of_each_fold_counts_each_unit_once(tmp_path: Path) -> None:
 def test_a_file_can_be_trained_again(tmp_path: Path) -> None:
     result = nirs4all.run([KFold(3), StandardScaler(), CONCAT, {"model": Ridge()}], _spectra(), verbose=0, workspace_path=tmp_path)
     again = nirs4all.retrain(result.export(tmp_path / "model.n4a"), _spectra(y=2 * Y), mode="full", verbose=0)
-    expected = make_pipeline(StandardScaler(), Ridge()).fit(SPECTRA, 2 * Y).predict(SPECTRA)
+    expected = make_pipeline(StandardScaler(), Ridge()).fit(REFERENCE_SPECTRA, 2 * Y).predict(REFERENCE_SPECTRA)
     np.testing.assert_allclose(np.ravel(nirs4all.predict(again, _spectra()).y_pred), expected, rtol=1e-6)
 
 
