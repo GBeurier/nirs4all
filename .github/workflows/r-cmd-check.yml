@@ -35,7 +35,10 @@ jobs:
           dependencies: '"all"'
           # No vignettes or rmarkdown.
           install-pandoc: false
-          extra-packages: any::rcmdcheck
+          # BiocParallel 1.46 patches Boost 1.87 headers that conflict with BH 1.93.
+          extra-packages: |
+            any::rcmdcheck
+            BH=url::https://cloud.r-project.org/src/contrib/Archive/BH/BH_1.87.0-1.tar.gz
       - name: Install the CPU runtime of torch
         run: |
           Rscript -e 'if (!torch::torch_is_installed()) torch::install_torch()'
