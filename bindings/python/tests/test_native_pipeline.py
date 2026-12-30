@@ -64,6 +64,28 @@ def saved_run(path, run_id, data=None):
     return directory, archive
 
 
+class MethodsLookupTest(unittest.TestCase):
+    def test_installed_library_and_explicit_overrides(self):
+        from unittest.mock import patch
+
+        from nirs4all_core._native_pipeline import _library
+
+        with patch.dict(os.environ, {}):
+            os.environ.pop("N4M_LIBRARY_PATH", None)
+            os.environ.pop("N4M_LIB_PATH", None)
+            with patch("nirs4all_core._native_pipeline.find_spec", return_value=None):
+                with self.assertRaisesRegex(ValueError, "methods_library_path"):
+                    _library(None)
+            import n4m
+
+            self.assertEqual(_library(None), str(Path(n4m.library_path()).resolve()))
+            os.environ["N4M_LIB_PATH"] = "secondary"
+            self.assertEqual(_library(None), str(Path("secondary").resolve()))
+            os.environ["N4M_LIBRARY_PATH"] = "primary"
+            self.assertEqual(_library(None), str(Path("primary").resolve()))
+            self.assertEqual(_library("explicit"), str(Path("explicit").resolve()))
+
+
 @unittest.skipUnless(
     os.environ.get("NIRS4ALL_CORE_CLI") and os.environ.get("N4M_LIBRARY_PATH"),
     "real native runtime required",

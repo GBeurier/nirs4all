@@ -2,27 +2,13 @@
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Mapping
-from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, overload
 
-from ._native_pipeline import NativePipeline, _hosts
+from ._native_pipeline import NativePipeline, _hosts, _methods_library
 from ._run_result import RunResult
 from ._sklearn_host import SklearnHost
-
-
-def _methods_library(path: str | Path | None) -> str | None:
-    """Use the installed Methods library when the caller supplied no path."""
-    path = path or os.environ.get("N4M_LIBRARY_PATH") or os.environ.get("N4M_LIB_PATH")
-    if path:
-        return str(path)
-    if find_spec("n4m") is None:
-        return None  # Core can draw charts without the optional Python binding.
-    from n4m import library_path
-
-    return library_path()
 
 
 def _record(value: Any) -> Any:

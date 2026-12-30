@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.11.1] - 2026-12-30
+
+- Python pipeline operations, diagnostics and column inspection now locate the installed Methods library when no path is supplied. An explicit path takes precedence over `N4M_LIBRARY_PATH`, then `N4M_LIB_PATH`.
+- The Python Methods extra requires scikit-learn 1.6 or newer for estimator tags.
+
 ## [0.11.0] - 2026-12-30
 
 Core 0.11 refuses earlier `.n4a` training archives and workspaces, including those from Python 1.10. Keep the old installation for prediction or train again in a new folder.

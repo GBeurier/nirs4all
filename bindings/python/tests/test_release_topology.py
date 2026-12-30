@@ -386,7 +386,7 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertEqual(extras["dag-ml"], ["dag-ml>=0.13,<0.14"])
         self.assertIn("nirs4all-methods>=1.11,<1.12", extras["methods"])
         self.assertIn("pls4all>=1.11,<1.12", extras["methods"])
-        self.assertIn("scikit-learn>=1.3", extras["methods"])
+        self.assertIn("scikit-learn>=1.6.0", extras["methods"])
         self.assertIn("nirs4all-formats>=0.6,<0.7", all_extra)
         self.assertIn("nirs4all-io>=0.8,<0.9", all_extra)
         self.assertIn("dag-ml>=0.13,<0.14", all_extra)
