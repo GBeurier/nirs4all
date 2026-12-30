@@ -246,7 +246,8 @@ def main(output: str, launcher: str = str(LAUNCHER)) -> None:
             work = Path(folder, case["name"])
             work.mkdir()
             check.plan(out.folder, case | {"id": case["name"]}, work)
-        subprocess.run([sys.executable, launcher, folder], check=True)
+        ids = [case["name"] for case, _ in out.cases]
+        subprocess.run([sys.executable, launcher, folder, *ids], check=True)
         for case, fitted in out.cases:
             observation = json.loads(Path(folder, case["name"], "python.observation.json").read_text())
             for name in check.OPERATIONS:

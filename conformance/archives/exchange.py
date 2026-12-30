@@ -46,7 +46,7 @@ def write(root, host):
         if kind == "pipeline":
             plan["operations"] = ["write", "predict"]
         (work / "plan.json").write_text(json.dumps(plan))
-    subprocess.run([*CLIENTS[host], root], check=True)
+    subprocess.run([*CLIENTS[host], root, *SCENARIOS], check=True)
 
 
 def exchanges(root, reads):
@@ -115,8 +115,9 @@ def main():
         root = Path(folder)
         reads = root / "read"
         cases = list(exchanges(root, reads))
+        ids = [key for key, _, _ in cases]
         for host, command in CLIENTS.items():
-            subprocess.run([*command, reads], check=True)
+            subprocess.run([*command, reads, *ids], check=True)
             for key, kind, expected in cases:
                 seen = observation(reads / key, host)
                 errors = compare(host, kind, expected, seen["fit"])
