@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.11.0] - Unreleased
+## [0.11.0] - 2026-12-30
 
 Core 0.11 refuses earlier `.n4a` training archives and workspaces, including those from Python 1.10. Keep the old installation for prediction or train again in a new folder.
 

@@ -6,8 +6,8 @@
 [[upstream]]
 key = "dag_ml"
 repo = "GBeurier/dag-ml"
-ref = "bc0d47011afd84d0e192b327548d5fa1e4e75c44"
-version = "0.12.1"
+ref = "707138fbca1a99f82ba74a10af4c21f22b3d2a3f"
+version = "0.13.0"
 role = "Leakage-safe DAG/ML execution coordinator"
 bindings = ["rust", "c", "python", "r", "matlab", "octave", "wasm"]
 python_imports = ["dag_ml"]
@@ -18,8 +18,8 @@ wasm_packages = ["dag-ml-wasm"]
 [[upstream]]
 key = "dag_ml_data"
 repo = "GBeurier/dag-ml-data"
-ref = "704c9bf9c145c4e00be14a24d9bb0bbc9383fd30"
-version = "0.3.1"
+ref = "105127a8ba26187f06ad18c34ce9daa5bf0c3843"
+version = "0.4.0"
 role = "Sample-aligned data contracts for DAG/ML runtimes"
 bindings = ["rust", "c", "python", "r", "wasm"]
 python_imports = ["dag_ml_data"]
@@ -29,8 +29,8 @@ wasm_packages = ["dag-ml-data-wasm"]
 [[upstream]]
 key = "formats"
 repo = "GBeurier/nirs4all-formats"
-ref = "c281586ec152840831282fd445cebbaf4540d373"
-version = "0.5.0"
+ref = "58341c932117d5ed1738ffb1483fa0c11b3d857a"
+version = "0.6.0"
 role = "Spectroscopy/NIRS vendor file readers"
 bindings = ["rust", "python", "r", "wasm", "c"]
 python_imports = ["nirs4all_formats", "nirs4all.formats"]
@@ -40,8 +40,8 @@ wasm_packages = ["@nirs4all/formats-wasm"]
 [[upstream]]
 key = "io"
 repo = "GBeurier/nirs4all-io"
-ref = "5e65d9886caa5703506d5b7238c415c9ed58b8b5"
-version = "0.6.1"
+ref = "52b8e3471e75ba197cfaa2257210d21953c3bfe8"
+version = "0.8.0"
 role = "Dataset assembly bridge"
 bindings = ["rust", "python", "r", "wasm", "c"]
 python_imports = ["nirs4all_io", "nirs4all.io"]
@@ -51,7 +51,8 @@ wasm_packages = ["@nirs4all/io-wasm"]
 [[upstream]]
 key = "datasets"
 repo = "GBeurier/nirs4all-datasets"
-ref = "74bd2c6a21d344771efa0c23695216e667daba6b"
+ref = "486b7b19d4069cd7fc6fe3eb107ceee89ff45464"
+version = "0.5.0"
 role = "DOI-pinned NIRS dataset catalog"
 bindings = ["rust", "python", "r", "wasm", "c"]
 python_imports = ["nirs4all_datasets", "nirs4all.datasets"]
@@ -61,8 +62,8 @@ wasm_packages = ["@nirs4all/datasets-wasm"]
 [[upstream]]
 key = "methods"
 repo = "GBeurier/nirs4all-methods"
-ref = "ab943c96f157cbc86898c147db8295d008375e61"
-version = "1.10.0"
+ref = "936ffbbdb51cd3a0396040f57b9b39855d1947c2"
+version = "1.11.0"
 role = "Portable C ABI PLS/NIRS numerical engine"
 bindings = ["python", "r", "matlab", "octave", "wasm", "rust"]
 python_imports = ["nirs4all_methods", "pls4all", "n4m", "nirs4all.methods"]
