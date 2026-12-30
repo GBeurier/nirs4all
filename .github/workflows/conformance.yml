@@ -68,6 +68,7 @@ jobs:
           install-pandoc: false
           extra-packages: |
             any::testthat
+            any::bit64
             any::processx
       - name: Install Methods for R on that library, then this package
         run: |
