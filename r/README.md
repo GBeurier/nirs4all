@@ -1,6 +1,6 @@
 # nirs4all for R
 
-[Guide](docs/README.md) · [What changed in 0.12](NEWS.md) · [Contributing](CONTRIBUTING.md) · [Coding agent instructions](../AGENT_OPERATIONS.md)
+[Guide](docs/README.md) · [What changed in 0.12.1](NEWS.md) · [Contributing](CONTRIBUTING.md) · [Coding agent instructions](../AGENT_OPERATIONS.md)
 
 `nirs4all` trains, compares and uses pipelines for near-infrared spectroscopy. This package is the R
 form of the same functions as in Python, JavaScript and Octave. The program of
@@ -24,14 +24,22 @@ To test against Core from the same checkout, run `cargo build --manifest-path co
 
 ## Predict with a shared neural pipeline
 
-Use a Core CLI built with the optional `onnx-runtime` feature. Set
-`ORT_DYLIB_PATH` to the absolute path of a trusted ONNX Runtime CPU library.
+Install Core 0.11.3 or a later patch in the 0.11 series with the optional
+`onnx-runtime` feature.
+
+```sh
+cargo install nirs4all --version '~0.11.3' --locked --bin nirs4all-core-archive --features onnx-runtime
+```
+
+Set `ORT_DYLIB_PATH` to the absolute path of a trusted ONNX Runtime CPU library.
 The following call reads a fitted dense regression pipeline with five
 inputs and an embedded preprocessing step. Use the actual labels and scale
-declared by the producer.
+declared by the producer and place the supplied archive at `pipeline.n4a`.
 
-```r
-rows <- list(profile = "onnx-neural-regression@1", X = matrix(1:5, nrow = 1),
+```r requires-archive
+library(nirs4all)
+X <- matrix(1 + c(-1, 0, 1, 2, -2) * 1e-9, nrow = 1)
+rows <- list(profile = "onnx-neural-regression@1", X = X,
              feature_names = letters[1:5], sample_ids = "sample-1",
              input_representation = "raw")
 prediction <- nirs4all_predict("pipeline.n4a", rows)

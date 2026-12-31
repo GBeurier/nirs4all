@@ -119,5 +119,5 @@ in the same way, as `python:sklearn.linear_model.Ridge`, with `NIRS4ALL_HOST_PYT
 ## Limits
 
 - `nirs4all_retrain()` trains the whole recipe again or fits a new last model. It cannot continue from fitted weights.
-- R writes no ONNX file: a `.n4a` file is for the SDKs of the ecosystem.
+- The [portable neural regression profile](../README.md#predict-with-a-shared-neural-pipeline) supports prediction from an existing `.n4a` archive. Export the graph with the Python SDK or another supported writer.
 - The model files with R operators need R to predict. Those that have only operators of Methods do not.

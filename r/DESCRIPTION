@@ -1,7 +1,7 @@
 Package: nirs4all
 Type: Package
 Title: Composable Near-Infrared Spectroscopy Pipelines for R
-Version: 0.12.0
+Version: 0.12.1
 Authors@R: c(person("Gregory", "Beurier", email = "gregory.beurier@cirad.fr", role = c("aut", "cre")), person("nirs4all", "contributors", role = "ctb"))
 Description: Trains, compares and uses pipelines for near-infrared
     spectroscopy. A recipe is a list of steps: the preprocessings, splitters
@@ -23,6 +23,8 @@ Additional_repositories: https://gbeurier.r-universe.dev
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 SystemRequirements: nirs4all-core-archive (>= 0.11.0), the program of
-    nirs4all-core, and libn4m, the library of nirs4all-methods
+    nirs4all-core, and libn4m, the library of nirs4all-methods. Portable
+    neural prediction requires Core (>= 0.11.3) built with onnx-runtime
+    and an ONNX Runtime CPU shared library.
 NeedsCompilation: no
 Config/roxygen2/version: 8.1.2

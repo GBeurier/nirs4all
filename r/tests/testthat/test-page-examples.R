@@ -1,5 +1,9 @@
-# The R examples that a user can copy, of README.md, docs/ and man/, run as they are written. The blocks
-# of a page run in order in one environment. R CMD check has README.md and man/ but not docs/.
+# Run the standalone examples of each page in order in one environment.
+page_blocks <- function(lines, fence) {
+  first <- which(lines == fence)
+  unlist(lapply(first, function(i) lines[seq(i + 1L, i + match("```", lines[-seq_len(i)]) - 1L)]))
+}
+
 root <- Filter(function(path) file.exists(file.path(path, "README.md")), c("../..", "../../00_pkg_src/nirs4all"))
 pages <- if (length(root)) {
   root <- normalizePath(root[[1L]])
@@ -8,8 +12,7 @@ pages <- if (length(root)) {
   names(help) <- list.files(file.path(root, "man"), "[.]Rd$")
   texts <- lapply(Filter(function(page) file.exists(file.path(root, page)), c("README.md", "docs/README.md")), function(page) {
     lines <- readLines(file.path(root, page), warn = FALSE, encoding = "UTF-8")
-    first <- grep("^```r$", lines)
-    unlist(lapply(first, function(i) lines[seq(i + 1L, i + match("```", lines[-seq_len(i)]) - 1L)]))
+    page_blocks(lines, "```r")
   })
   c(stats::setNames(texts, c("README.md", "docs/README.md")[seq_along(texts)]), help[lengths(help) > 0L])
 }
@@ -28,4 +31,24 @@ for (page in names(pages)) test_that(paste("the examples of", page, "run"), {
     tryCatch(print(eval(call, space)), error = function(error)
       stop(paste(deparse(call), collapse = "\n"), "\n", conditionMessage(error), call. = FALSE))))
   succeed()
+})
+
+
+test_that("the README neural example predicts from a producer archive", {
+  archive <- Sys.getenv("NIRS4ALL_R_NEURAL_EXAMPLE_ARCHIVE")
+  skip_if_not(nzchar(archive), "NIRS4ALL_R_NEURAL_EXAMPLE_ARCHIVE is not set")
+  archive <- normalizePath(archive, mustWork = TRUE)
+  lines <- readLines(file.path(root, "README.md"), warn = FALSE, encoding = "UTF-8")
+  code <- parse(text = page_blocks(lines, "```r requires-archive"), keep.source = FALSE)
+  directory <- tempfile("neural-page-")
+  dir.create(directory)
+  old <- setwd(directory)
+  on.exit({ setwd(old); unlink(directory, recursive = TRUE) })
+  expect_true(file.copy(archive, "pipeline.n4a"))
+  space <- new.env(parent = globalenv())
+  result <- eval(code, space)
+  expect_s3_class(space$prediction, "nirs4all_prediction")
+  expect_identical(space$prediction$sample_ids, "sample-1")
+  expect_identical(nrow(result), 1L)
+  expect_true(all(is.finite(space$prediction$y_pred)))
 })

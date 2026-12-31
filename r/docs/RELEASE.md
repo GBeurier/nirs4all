@@ -13,8 +13,8 @@ of the Core and Python release versions and tags.
 3. For an authorized release, create and push the matching R tag on that commit. The tag
    workflow runs both checks, validates the tag against the R version and attaches the
    source archive to the matching GitHub Release. In the external GBeurier R-universe
-   registry, set the existing `nirs4all` entry to the tagged version. For a future 0.12.1 release,
-   use the following entry. Leave the existing 0.12.0 pin on its original repository.
+   registry, replace the existing `nirs4all` entry after the new GitHub release is ready.
+   This entry selects version 0.12.1.
 
    ```json
    {
@@ -26,7 +26,12 @@ of the Core and Python release versions and tags.
    ```
 
 4. Verify the served version and source commit on R-universe, install the package from
-   the registry into a clean library, and run the [README example](../README.md#a-first-model).
+   the registry into a clean library, and run the [native example](../README.md#a-first-model).
+   For 0.12.1, also run the [neural prediction example](../README.md#predict-with-a-shared-neural-pipeline)
+   with a fitted test archive and the released ONNX-capable Core CLI. Set
+   `NIRS4ALL_R_NEURAL_EXAMPLE_ARCHIVE` to the absolute path of an archive that takes features
+   `a` through `e` in order with the raw input representation to exercise the
+   example during `R CMD check`.
 
 Registry pinning and CRAN submission are separate actions requiring release authorization.
 See the [R-universe registry documentation](https://docs.r-universe.dev/publish/set-up.html).
