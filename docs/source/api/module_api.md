@@ -132,12 +132,37 @@ float64. The graph centers and scales them in float64 before converting
 the result to float32 for the network. A direct module or a run without
 the scaler takes float32 input.
 
+This example uses synthetic measurements. The last four rows are held
+out to compare predictions before and after export.
+
 ```python
 from pathlib import Path
+
+import numpy as np
+import torch
+from sklearn.model_selection import KFold
+from sklearn.preprocessing import StandardScaler
+from torch import nn
+
 import nirs4all
 
+bands = ["950", "1000", "1050", "1100", "1150"]
+spectra = np.random.default_rng(42).normal(size=(40, len(bands)))
+targets = np.column_stack((spectra[:, 0] ** 2, spectra[:, 2] - spectra[:, 4]))
+X_new = spectra[36:]
+ids = [f"sample-{i}" for i in range(len(X_new))]
+torch.manual_seed(42)
+network = nn.Sequential(nn.Linear(len(bands), 12), nn.ReLU(), nn.Linear(12, 2))
+recipe = [
+    KFold(2),
+    StandardScaler(),
+    {"model": network, "train_params": {"epochs": 3, "device": "cpu"}},
+]
+result = nirs4all.run(
+    recipe, (spectra[:36], targets[:36]), random_state=42, save_artifacts=False,
+)
 archive = nirs4all.export_onnx_neural(
-    result, feature_names=bands, target_names=["protein", "fat"],
+    result, feature_names=bands, target_names=["response_1", "response_2"],
     input_representation="raw", output_representation="original",
 )
 Path("dense.n4a").write_bytes(archive)
@@ -145,6 +170,9 @@ prediction = nirs4all.predict("dense.n4a", {
     "profile": "onnx-neural-regression@1", "X": X_new,
     "feature_names": bands, "input_representation": "raw", "sample_ids": ids,
 })
+assert prediction.sample_ids == ids
+expected = nirs4all.predict(result, X_new).y_pred
+np.testing.assert_allclose(prediction.y_pred, expected, rtol=0, atol=2e-6)
 ```
 
 The same exporter accepts the complete graph as ONNX bytes. The supported

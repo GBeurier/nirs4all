@@ -209,11 +209,15 @@ def test_hosted_pytest_runs_the_whole_suite_and_nothing_is_silently_excluded() -
     every_test_file = set((root / "tests").rglob("test_*.py"))
 
     fast = _load_named_workflow("CI.yaml")["jobs"]["tests"]
-    (fast_command,) = _pytest_commands(fast)
+    fast_command, onnx_command = _pytest_commands(fast)
     assert fast["env"]["CUDA_VISIBLE_DEVICES"] == ""
     slow_suites = {"tests/integration/parity", "tests/integration/api", "tests/integration/pipeline", "tests/e2e"}
     assert {argument.split("=", 1)[1] for argument in fast_command if argument.startswith("--ignore=")} == slow_suites
-    deferred = every_test_file - _selected_test_files(fast_command)
+    onnx_files = _selected_test_files(onnx_command)
+    assert onnx_files == {root / "tests/integration/api" / f"test_onnx_{kind}.py" for kind in ("linear", "neural")}
+    fast_files = _selected_test_files(fast_command)
+    assert not fast_files & onnx_files
+    deferred = every_test_file - fast_files - onnx_files
     assert deferred and all(any((root / suite) in file.parents for suite in slow_suites) for file in deferred)
 
     full = _load_named_workflow("tests-full.yml")
@@ -233,12 +237,12 @@ def test_hosted_pytest_runs_the_whole_suite_and_nothing_is_silently_excluded() -
 
     # Hosted runs are CPU-only: gpu is the single marker they deselect, and no test is
     # deselected by keyword or node id.
-    for command in (fast_command, shard_command):
+    for command in (fast_command, onnx_command, shard_command):
         line = " ".join(command)
         assert line.startswith("python -m pytest ")
         assert [command[index + 1:index + 3] for index, word in enumerate(command) if word == "-m"][1:] in ([['"not', 'gpu"']], [])
         assert "-k" not in command and not any(word.startswith("--deselect") for word in command)
-    assert '-m "not gpu"' in " ".join(fast_command) and '-m "not gpu"' in " ".join(shard_command)
+        assert '-m "not gpu"' in line
 
 
 @pytest.mark.skipif(os.name == "nt", reason="runs a step of a Linux workflow in bash")
