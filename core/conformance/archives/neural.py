@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -56,6 +57,10 @@ def train_pipeline():
 
 
 def check(work):
+    node_script = BINDINGS / "wasm/tests/conformance/neural.mjs"
+    if os.getenv("NODE_CLIENT"):
+        # Resolve both packages from the installed client, outside the source tree.
+        node_script = Path(shutil.copy(node_script, work))
     model, held_out = train_pipeline()
     archive = work / "pipeline.n4a"
     payload = nirs4all.export_onnx_neural(
@@ -109,7 +114,7 @@ def check(work):
             "octave": [os.getenv("OCTAVE", "octave-cli"), "-qf", HERE / "neural.m"],
             "node": [
                 os.getenv("NODE", "node"),
-                BINDINGS / "wasm/tests/conformance/neural.mjs",
+                node_script,
             ],
         }
         for host, command in hosts.items():
@@ -141,5 +146,5 @@ def check(work):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as folder:
-        check(Path(folder))
+    with tempfile.TemporaryDirectory(dir=os.getenv("NODE_CLIENT")) as folder:
+        check(Path(folder).resolve())

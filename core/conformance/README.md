@@ -331,6 +331,9 @@ with the built WASM binding and onnxruntime-web, and the Rust CLI built
 with `--features onnx-runtime`. Set `N4M_LIBRARY_PATH` for the training run,
 `NIRS4ALL_CORE_CLI` to the CLI and `ORT_DYLIB_PATH` to the absolute path of
 the trusted ONNX Runtime shared library. The readers need no training data.
+For installed clients, set `NODE_CLIENT` to a disposable npm project containing
+`nirs4all` and `onnxruntime-web`, and `NIRS4ALL_MATLAB` to the unpacked
+directory containing `+nirs4all`. Leave both unset for in-tree binding tests.
 
 One training run refits a StandardScaler and a dense ReLU regressor on 64
 synthetic rows. Each host reads the same archive for batches of 1, 7 and

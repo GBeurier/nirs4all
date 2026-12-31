@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import * as ort from 'onnxruntime-web';
-import { predict } from '../../src/index.js';
+import { predict } from 'nirs4all';
 
 ort.env.wasm.numThreads = 1;
 const rows = JSON.parse(await readFile('data.json', 'utf8'));

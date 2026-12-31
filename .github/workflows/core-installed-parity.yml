@@ -51,7 +51,7 @@ defaults:
 jobs:
   installed:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       CORE_VERSION: ${{ inputs.core }}
       CORE_PYTHON_VERSION: ${{ inputs.core_python || inputs.core }}
@@ -147,7 +147,13 @@ jobs:
           npm ls --prefix "$NODE_CLIENT" --depth=0 > evidence/npm.txt
       - name: Install the released CLI with its packaged lock
         run: |
-          cargo install nirs4all --version "=$CORE_VERSION" --locked --debug --bin nirs4all-core-archive --root "$RUNNER_TEMP/core"
+          features=()
+          if (( ${CORE_VERSION##*.} >= 3 && ${CORE_PYTHON_VERSION##*.} >= 3 && ${NPM_VERSION##*.} >= 3 &&
+                ${MATLAB_VERSION##*.} >= 3 && ${SDK_VERSION##*.} >= 1 && ${R_VERSION##*.} >= 1 )); then
+            features=(--features onnx-runtime)
+            echo "NEURAL_EXCHANGE=true" >> "$GITHUB_ENV"
+          fi
+          cargo install nirs4all --version "=$CORE_VERSION" --locked --debug "${features[@]}" --bin nirs4all-core-archive --root "$RUNNER_TEMP/core"
           crate="${CARGO_HOME:-$HOME/.cargo}/registry"
           sha256sum "$crate"/cache/*/"nirs4all-$CORE_VERSION.crate" >> evidence/sources.txt
           cp "$crate"/src/*/"nirs4all-$CORE_VERSION/Cargo.lock" evidence/
@@ -191,6 +197,14 @@ jobs:
           echo "N4T_VERIFY=$PWD/conformance/verifier/target/release/n4t-verify" >> "$GITHUB_ENV"
       - name: Exchange fresh files across installed packages
         run: bash tests/parity/workflows/installed.sh "$PWD/evidence"
+      - name: Compare one trained neural pipeline across the installed readers
+        if: env.NEURAL_EXCHANGE == 'true'
+        run: |
+          "$PYTHON" -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.13.0+cpu'
+          export ORT_DYLIB_PATH
+          ORT_DYLIB_PATH=$("$PYTHON" -I -c 'from pathlib import Path; import onnxruntime; print(next((Path(onnxruntime.__file__).parent / "capi").glob("libonnxruntime.so.1.*")))')
+          "$PYTHON" -I conformance/archives/neural.py > evidence/neural.log
+          cat evidence/neural.log
       - uses: actions/upload-artifact@v7.0.1
         if: always()
         with:
