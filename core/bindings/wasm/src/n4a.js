@@ -1,0 +1,586 @@
+// Canonical V1 `.n4a` actions for JavaScript/WASM.
+//
+// Core's Rust runs every action, with the controllers and the scheduler of the
+// native hosts. This module passes exact bytes and text to it and binds the
+// loaded Methods module. It reads no recipe, row, score or package.
+import { load_archive_v2_native } from './archive-v2.js';
+import { methodsHost as pageHost } from './page.js';
+
+const requireValue = (ok, message) => { if (!ok) throw new TypeError(message); };
+
+function bytesOf(value, name) {
+  if (value instanceof Uint8Array) return value;
+  if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  throw new TypeError(`${name} must be exact bytes (Uint8Array or ArrayBuffer), not text or an object.`);
+}
+const text = (value, name) => {
+  requireValue(typeof value === 'string' && value.length > 0, `${name} must be a non-empty string.`);
+  return value;
+};
+const objectOf = (value) => {
+  requireValue(value !== null && typeof value === 'object' && !Array.isArray(value), 'Options must be an object.');
+  return value;
+};
+
+// wasm-bindgen throws bare strings; surface the owner's refusal text as an Error.
+function owner(call) {
+  try {
+    return call();
+  } catch (error) {
+    throw typeof error === 'string' ? new Error(error) : error;
+  }
+}
+
+// The optional working-memory budget, as BigInt for Core's `Option<u64>`: a safe
+// integer, a BigInt or exact decimal text, never rounded. `undefined` declares
+// no Core ceiling. This is input validation only: no default and no maximum.
+const U64_MAX = (1n << 64n) - 1n;
+function budgetOf(options) {
+  const value = options?.memory_budget_bytes;
+  if (value === undefined || value === null || value === '') return undefined;
+  let budget;
+  if (typeof value === 'bigint') budget = value;
+  else if (typeof value === 'number' && Number.isSafeInteger(value)) budget = BigInt(value);
+  else if (typeof value === 'string' && /^[0-9]+$/.test(value)) budget = BigInt(value);
+  else throw new TypeError('memory_budget_bytes must be a safe integer, a BigInt or exact decimal text.');
+  if (budget < 0n || budget > U64_MAX) throw new RangeError('memory_budget_bytes must lie in 0..18446744073709551615.');
+  return budget;
+}
+// Core admission BEFORE a wasm-bindgen argument copy: the copy itself is an
+// allocation Core cannot make fallible. No budget means nothing to admit.
+function admit(native, budget, ...lengths) {
+  if (budget === undefined) return;
+  const total = lengths.reduce((sum, length) => sum + BigInt(length), 0n);
+  owner(() => native.n4a_admit(budget, total));
+}
+
+// The callback through which Core reaches the loaded Methods module.
+const methodsHost = ({ methods }, native) => pageHost(native, { methods });
+
+const identity = (options) => [options.run_id ?? `run:wasm-n4a:${globalThis.crypto.randomUUID()}`,
+  options.container_id ?? `container:${globalThis.crypto.randomUUID()}`, options.embed_training_record ?? true];
+function production(sealed) {
+  try {
+    const view = JSON.parse(sealed.view_json());
+    return { archive_bytes: sealed.take_bytes(), view, warnings: sealed.warnings() };
+  } finally { sealed.free(); }
+}
+
+/**
+ * Train once in WASM and seal a canonical V1 `.n4a`. `record` is the exact IO
+ * record bytes; `recipe` is the native pipeline recipe (object or JSON text),
+ * parsed and refused or preserved completely by Core.
+ */
+export async function produce_n4a_native(record, options) {
+  const bytes = bytesOf(record, 'record'), settings = objectOf(options);
+  const source_id = text(settings.source_id, 'source_id');
+  requireValue(typeof settings.recipe === 'string' || (settings.recipe !== null && typeof settings.recipe === 'object'),
+    'recipe must be a native pipeline recipe object or its JSON text.');
+  const recipe = typeof settings.recipe === 'string' ? settings.recipe : JSON.stringify(settings.recipe);
+  const budget = budgetOf(settings), native = await load_archive_v2_native();
+  const host = await methodsHost(settings, native);
+  admit(native, budget, bytes.byteLength);
+  return production(owner(() => native.n4a_produce(bytes, source_id, recipe, ...identity(settings), budget, host,
+    settings.prediction_names ?? undefined)));
+}
+
+/**
+ * Retrain from the recipe stored in the archive: the caller supplies a training
+ * record and no recipe. Core reads and validates the stored recipe and source.
+ * `mode: 'transfer'` keeps the fitted steps and fits the model alone, or `new_model`,
+ * a recipe step (object or JSON text).
+ */
+export async function retrain_n4a_native(archive_bytes, record, options = {}) {
+  const archive = bytesOf(archive_bytes, 'archive_bytes'), bytes = bytesOf(record, 'record'), settings = objectOf(options);
+  const budget = budgetOf(settings);
+  // Core validates the archive before Methods loads: an unsupported one is refused here.
+  const native = await load_archive_v2_native();
+  admit(native, budget, archive.byteLength);
+  const facts = owner(() => new native.N4aRetrainFacts(archive, budget));
+  try {
+    const host = await methodsHost(settings, native);
+    admit(native, budget, bytes.byteLength);
+    const step = settings.new_model ?? undefined;
+    return production(owner(() => facts.retrain(bytes, ...identity(settings), budget, host, settings.mode ?? 'full',
+      typeof step === 'string' ? step : JSON.stringify(step))));
+  } finally { facts.free(); }
+}
+
+/** Core-validated closed native-produced model view. Inspection is not executability. */
+export async function inspect_n4a_bytes(archive_bytes, options = {}) {
+  const bytes = bytesOf(archive_bytes, 'archive_bytes'), budget = budgetOf(objectOf(options));
+  const native = await load_archive_v2_native();
+  requireValue(typeof native.inspect_n4a_bytes === 'function', 'The loaded Core WASM bridge does not expose inspect_n4a_bytes.');
+  admit(native, budget, bytes.byteLength);
+  return JSON.parse(owner(() => native.inspect_n4a_bytes(bytes, budget)));
+}
+
+/**
+ * Replay an `.n4a` entrypoint in WASM. `record` is `undefined` for the stored
+ * input or exact external IO bytes. `sample_ids` lists the selected partition in
+ * the record's physical order; `replay` keeps the owner's own order, so align
+ * predictions to rows by sample ID and target name.
+ */
+export async function predict_n4a_native(archive_bytes, options) {
+  const settings = objectOf(options), archive = bytesOf(archive_bytes, 'archive_bytes');
+  const record = settings.record === undefined || settings.record === null ? undefined : bytesOf(settings.record, 'record');
+  const entrypoint = text(settings.entrypoint, 'entrypoint'), source_id = text(settings.source_id, 'source_id');
+  const budget = budgetOf(settings);
+  // Core checks the archive and the record before Methods loads.
+  const native = await load_archive_v2_native();
+  admit(native, budget, archive.byteLength, record?.byteLength ?? 0);
+  const plan = owner(() => new native.N4aPredictPlan(archive, entrypoint, record, source_id,
+    settings.partition ?? 'predict', settings.require_training_schema ?? true, settings.request_id ?? 'request:wasm-n4a', budget));
+  try {
+    const host = await methodsHost(settings, native);
+    const { replay, receipt, sample_ids } = JSON.parse(owner(() => plan.predict(settings.run_id ?? 'run:wasm-n4a:predict', host)));
+    return { replay, receipt, sample_ids };
+  } finally { plan.free(); }
+}
+
+// ---------------------------------------------------------------------------
+// Generic `.n4a` storage: open, inventory, read, stream and write any V1 container.
+//
+// Storage only. Core's Rust bridge owns every ZIP, CRC, SHA-256, manifest and
+// budget decision; this file parses no ZIP, computes no hash and holds no
+// maximum. No Methods or DAG-ML runtime is loaded and no owner payload is
+// deserialized or executed. Readability is not executability.
+//
+// Sources. A container is opened from exact bytes (held in WASM memory, with
+// the full owner semantic view) or from an external random-access source: a
+// Blob/File or `{ size, read(offset, length) }` with BigInt offsets and lengths.
+// An external container keeps only validated metadata in WASM; every later read
+// goes back to the source, is hashed by Core while it streams and is compared
+// with the receipt before the final chunk is delivered. Core's metadata view
+// reports `semantics` and `training_view` as `not_evaluated` for it, because no
+// member bytes were read to evaluate them.
+//
+// Real host limits remain and are reported as `n4a host limit` errors rather
+// than as format limits: JavaScript safe integers (2^53 - 1) for Blob offsets
+// and array sizes, the engine's typed-array length, and wasm32 linear memory
+// (an allocation that fails inside WASM traps instead of returning a refusal).
+// ---------------------------------------------------------------------------
+const STORAGE_OPEN = Symbol('n4a.storage.open');
+// Native handles live here so a closed container drops its handle for good.
+const storageHandles = new WeakMap();
+
+const hostError = (message) => new Error(`n4a host source: ${message}`);
+const hostLimit = (message) => new RangeError(`n4a host limit: ${message}`);
+
+async function storageBridge() {
+  const native = await load_archive_v2_native();
+  requireValue(['N4aContainerHandle', 'N4aWriter', 'N4aSourceScan', 'N4aSourceHandle', 'N4aStreamVerifier', 'N4aStreamWriter']
+    .every((name) => typeof native?.[name] === 'function') && typeof native?.n4a_admit === 'function'
+    && typeof native?.n4a_chunk_bytes === 'function',
+  'The loaded Core WASM bridge does not expose the generic .n4a storage API.');
+  return native;
+}
+
+const isByteLike = (value) => value instanceof ArrayBuffer || ArrayBuffer.isView(value);
+const toBigInt = (value, name) => {
+  if (typeof value === 'bigint') return value;
+  if (typeof value === 'number' && Number.isSafeInteger(value)) return BigInt(value);
+  throw new TypeError(`${name} must be a BigInt or a safe integer.`);
+};
+
+// A random-access source: `size` and `read(offset, length)`, offsets and lengths
+// as BigInt. `read` resolves to the bytes of exactly that range. Whether the range
+// came back whole is Core's decision when the bytes are fed or hashed.
+function randomAccess(value, name) {
+  if (typeof Blob !== 'undefined' && value instanceof Blob) {
+    return {
+      size: BigInt(value.size),
+      async read(offset, length) {
+        const end = offset + length;
+        if (end > BigInt(Number.MAX_SAFE_INTEGER)) throw hostLimit('Blob offsets above 2^53 - 1 are not addressable');
+        return new Uint8Array(await value.slice(Number(offset), Number(end)).arrayBuffer());
+      },
+    };
+  }
+  if (value !== null && typeof value === 'object' && typeof value.read === 'function' && 'size' in value) {
+    const size = toBigInt(value.size, `${name}.size`);
+    if (size < 0n || size > U64_MAX) throw new RangeError(`${name}.size must lie in 0..18446744073709551615.`);
+    // Copied at the read boundary: a reader may reuse one buffer for every call, and a chunk that
+    // is hashed, held back for verification and delivered later must not be overwritten meanwhile.
+    return { size, read: async (offset, length) => bytesOf(await value.read(offset, length), `${name}.read result`).slice() };
+  }
+  if (isByteLike(value)) {
+    const bytes = bytesOf(value, name);
+    return {
+      size: BigInt(bytes.byteLength),
+      // A copy of the requested range, so a consumer that keeps a chunk never aliases the caller's array.
+      read: async (offset, length) => bytes.slice(Number(offset), Number(offset + length)),
+    };
+  }
+  throw new TypeError(`${name} must be exact bytes (Uint8Array or ArrayBuffer), a Blob/File or a { size, read(offset, length) } source, not text or a plain object.`);
+}
+
+// One live container: its native handle plus, for an external source, the source.
+function liveRecord(container) {
+  const record = container instanceof N4aContainer ? storageHandles.get(container) : undefined;
+  requireValue(record !== undefined, container instanceof N4aContainer
+    ? 'The .n4a container is closed.' : 'base must be an N4aContainer returned by open_n4a_container.');
+  return record;
+}
+const memoryOnly = (record, name) =>
+  requireValue(record.kind === 'bytes', `${name} needs exact bytes in WASM memory; this container is held by an external source: use the async read or stream methods.`);
+
+// Verified chunks of `[offset, offset + length)` of an external source. The last
+// chunk is held back until Core compared the digest of every byte actually read
+// with the validated receipt; a mismatch throws before it is delivered.
+async function* verifiedChunks(record, container, range) {
+  const { handle, native, source } = record;
+  const chunk = handle.chunk_bytes();
+  owner(() => handle.admit(chunk));
+  const verifier = new native.N4aStreamVerifier();
+  try {
+    let held;
+    for (let done = 0n; done < range.length;) {
+      liveRecord(container);
+      const wanted = range.length - done < chunk ? range.length - done : chunk;
+      const data = await source.read(range.offset + done, wanted);
+      if (BigInt(data.byteLength) !== wanted) throw hostError(`the source returned ${data.byteLength} of ${wanted} requested bytes`);
+      owner(() => verifier.update(data));
+      if (held !== undefined) yield held;
+      held = data;
+      done += wanted;
+    }
+    owner(() => range.verify(verifier));
+    if (held !== undefined) yield held;
+  } finally { verifier.free(); }
+}
+
+async function* storedChunks(record, container, length, read) {
+  const chunk = record.handle.chunk_bytes();
+  for (let offset = 0n; offset < length; offset += chunk) {
+    liveRecord(container);
+    yield owner(() => read(offset, length - offset < chunk ? length - offset : chunk));
+  }
+}
+
+function asStream(path, length, chunks) {
+  return { path, byteLength: length, [Symbol.asyncIterator]: chunks };
+}
+
+async function collect(stream) {
+  if (stream.byteLength > BigInt(Number.MAX_SAFE_INTEGER)) throw hostLimit('the size exceeds JavaScript safe integers');
+  let out;
+  try { out = new Uint8Array(Number(stream.byteLength)); } catch (error) {
+    if (error instanceof RangeError) throw hostLimit(`${stream.byteLength} bytes exceed the typed-array length of this engine`);
+    throw error;
+  }
+  let at = 0;
+  for await (const chunk of stream) { out.set(chunk, at); at += chunk.byteLength; }
+  return out;
+}
+
+/**
+ * A validated, immutable `.n4a` container. Obtain one from `open_n4a_container` and
+ * call `close()` when finished; it frees the WASM allocation immediately.
+ */
+export class N4aContainer {
+  constructor(token, record) {
+    requireValue(token === STORAGE_OPEN, 'Use open_n4a_container to open a .n4a container.');
+    storageHandles.set(this, record);
+  }
+
+  get closed() { return !storageHandles.has(this); }
+
+  /** `'bytes'` (held in WASM memory) or `'external'` (a Blob/File or `{ size, read }` source). */
+  get kind() { return liveRecord(this).kind; }
+
+  /** Exact archive length in bytes, as a BigInt. */
+  get size() { return BigInt(liveRecord(this).handle.archive_length()); }
+
+  /** Core's container view, parsed with `JSON.parse` (integers above 2^53 are rounded). */
+  view() { const { handle } = liveRecord(this); return JSON.parse(owner(() => handle.view_json())); }
+
+  /** The exact stored `manifest.json` bytes. */
+  manifest_bytes() { const { handle } = liveRecord(this); return owner(() => handle.manifest_bytes()); }
+
+  /** Member paths of one artifact (empty for a reference artifact), or `undefined` for an unknown id. */
+  artifact_member_paths(artifact_id) {
+    const { handle } = liveRecord(this);
+    requireValue(typeof artifact_id === 'string', 'artifact_id must be a string.');
+    const paths = owner(() => handle.artifact_member_paths_json(artifact_id));
+    return paths === undefined ? undefined : JSON.parse(paths);
+  }
+
+  /** The exact bytes of one member, or `undefined`. Bytes-held containers only; see `read_member`. */
+  member(path) {
+    const record = liveRecord(this); memoryOnly(record, 'member');
+    requireValue(typeof path === 'string', 'path must be a string.');
+    return owner(() => record.handle.member(path));
+  }
+
+  /** Embedded members of one artifact as `{ path, bytes }`, or `undefined`. Bytes-held containers only. */
+  artifact_members(artifact_id) {
+    const record = liveRecord(this); memoryOnly(record, 'artifact_members');
+    const paths = this.artifact_member_paths(artifact_id);
+    return paths === undefined ? undefined : paths.map((path) => ({ path, bytes: owner(() => record.handle.member(path)) }));
+  }
+
+  /** An independent copy of the original archive bytes. Bytes-held containers only; see `read_archive`. */
+  archive_bytes() {
+    const record = liveRecord(this); memoryOnly(record, 'archive_bytes');
+    return owner(() => record.handle.archive_bytes());
+  }
+
+  /**
+   * The member as an async iterable of chunks, or `undefined` when the path is not in the
+   * inventory. `byteLength` is a BigInt. On an external source the bytes are re-read, hashed
+   * by Core and compared with the receipt before the final chunk is delivered: bytes yielded
+   * earlier are unverified until iteration completes without throwing.
+   */
+  member_stream(path) {
+    const record = liveRecord(this);
+    requireValue(typeof path === 'string', 'path must be a string.');
+    const { handle } = record;
+    if (record.kind === 'bytes') {
+      const length = owner(() => handle.member_length(path));
+      return length === undefined ? undefined : asStream(path, length, () => storedChunks(record, this, length,
+        (offset, size) => handle.member_chunk(path, offset, size)));
+    }
+    const range = owner(() => handle.member_range(path));
+    if (range === undefined) return undefined;
+    const [offset, length] = range;
+    return asStream(path, length, () => verifiedChunks(record, this, {
+      offset, length, verify: (verifier) => handle.verify_member(path, verifier),
+    }));
+  }
+
+  /** Like `member_stream` for the whole original archive, verified against `container_sha256`. */
+  archive_stream() {
+    const record = liveRecord(this);
+    const { handle } = record, length = handle.archive_length();
+    if (record.kind === 'bytes') return asStream(undefined, length, () => storedChunks(record, this, length,
+      (offset, size) => handle.archive_chunk(offset, size)));
+    return asStream(undefined, length, () => verifiedChunks(record, this, {
+      offset: 0n, length, verify: (verifier) => handle.verify_archive(verifier),
+    }));
+  }
+
+  /** The exact bytes of one member, or `undefined`; verified on an external source. Allocates the whole member. */
+  async read_member(path) {
+    const record = liveRecord(this);
+    if (record.kind === 'bytes') return this.member(path);
+    const stream = this.member_stream(path);
+    if (stream === undefined) return undefined;
+    owner(() => record.handle.admit(stream.byteLength));
+    return collect(stream);
+  }
+
+  /** The exact archive bytes, verified on an external source. Allocates the whole archive. */
+  async read_archive() {
+    const record = liveRecord(this);
+    if (record.kind === 'bytes') return this.archive_bytes();
+    owner(() => record.handle.admit(record.handle.archive_length()));
+    return collect(this.archive_stream());
+  }
+
+  /** Free the WASM allocation and drop the source. Idempotent; every other method throws afterwards. */
+  close() {
+    const record = storageHandles.get(this);
+    if (record === undefined) return;
+    storageHandles.delete(this);
+    record.handle.free();
+  }
+}
+
+/**
+ * Validate any V1 `.n4a` container once (physical layout, manifest, sizes and
+ * SHA-256 of every member) and return an immutable handle.
+ *
+ * `source` is exact bytes, a `Blob`/`File`, or `{ size, read(offset, length) }`
+ * whose BigInt arguments select the range. Bytes are copied into WASM memory once.
+ * An external source is read in chunks by Core's scanner and never loaded whole.
+ * `options.memory_budget_bytes` is the optional working-memory budget: Core admits the
+ * allocation before the copy, and `undefined` declares no Core ceiling. Core refuses
+ * invalid, tampered, unsupported or over-budget input with an Error naming the category.
+ */
+export async function open_n4a_container(source, options = {}) {
+  const settings = objectOf(options), budget = budgetOf(settings);
+  const input = isByteLike(source) ? bytesOf(source, 'archive_bytes') : randomAccess(source, 'archive_bytes');
+  const native = await storageBridge();
+  if (input instanceof Uint8Array) {
+    admit(native, budget, input.byteLength);
+    return new N4aContainer(STORAGE_OPEN, { kind: 'bytes', native, handle: owner(() => new native.N4aContainerHandle(input, budget)) });
+  }
+  const scan = owner(() => new native.N4aSourceScan(input.size, budget));
+  try {
+    for (;;) {
+      const offset = owner(() => scan.next_offset());
+      if (offset === undefined) break;
+      const length = owner(() => scan.next_length());
+      const data = await input.read(offset, length);
+      owner(() => scan.feed(data));
+    }
+    return new N4aContainer(STORAGE_OPEN, { kind: 'external', native, source: input, handle: owner(() => scan.finish()) });
+  } finally { scan.free(); }
+}
+
+function manifestInput(manifest) {
+  if (typeof manifest === 'string') return new TextEncoder().encode(manifest);
+  if (manifest instanceof ArrayBuffer || ArrayBuffer.isView(manifest)) return bytesOf(manifest, 'manifest');
+  requireValue(manifest !== null && typeof manifest === 'object' && !Array.isArray(manifest),
+    'manifest must be JSON text, exact JSON bytes or a manifest object.');
+  return new TextEncoder().encode(JSON.stringify(manifest));
+}
+
+/**
+ * Write a new V1 `.n4a` container in memory; nothing is ever modified in place.
+ *
+ * `manifest` is the V1 manifest (JSON text, JSON bytes or object). Core derives
+ * every member's size and SHA-256, so declared values may be placeholders, and
+ * re-serializes the manifest canonically. `members` is an array of
+ * `{ path, bytes }` so duplicate paths reach Core's refusal. With
+ * `options.base` (an open bytes-held `N4aContainer`) each member the manifest
+ * declares takes its bytes from `members`, otherwise from the base; omit a member
+ * from the manifest to remove it. The base stays valid and unchanged.
+ * `options.memory_budget_bytes` is the optional working-memory budget.
+ *
+ * Returns `{ archive_bytes, receipt }`. Core owns path rules, closure and memory
+ * checks and refuses with an Error. For archives that should not be assembled in
+ * memory, use `write_n4a_stream`.
+ */
+export async function write_n4a_container(manifest, members, options = {}) {
+  const settings = objectOf(options), budget = budgetOf(settings);
+  const manifest_bytes = manifestInput(manifest);
+  requireValue(Array.isArray(members), 'members must be an array of { path, bytes }.');
+  const entries = members.map((member, index) => {
+    requireValue(member !== null && typeof member === 'object', `members[${index}] must be { path, bytes }.`);
+    return [text(member.path, `members[${index}].path`), bytesOf(member.bytes, `members[${index}].bytes`)];
+  });
+  const baseRecord = settings.base === undefined ? undefined : liveRecord(settings.base);
+  if (baseRecord !== undefined) memoryOnly(baseRecord, 'write_n4a_container base');
+  const native = await storageBridge();
+  // Looked up again after the await: the base may have been closed meanwhile.
+  const base = settings.base === undefined ? undefined : liveRecord(settings.base).handle;
+  const writer = new native.N4aWriter();
+  let consumed = false;
+  let written;
+  try {
+    // `N4aWriter` retains every member until `finish`, and the manifest is copied then too:
+    // admit the cumulative bytes held in WASM memory before each copy, not each array alone.
+    let held = BigInt(manifest_bytes.byteLength);
+    admit(native, budget, held);
+    for (const [path, bytes] of entries) {
+      held += BigInt(bytes.byteLength);
+      admit(native, budget, held);
+      writer.add_member(path, bytes);
+    }
+    // `finish*` consume the builder even when Core refuses; it must not be freed again.
+    consumed = true;
+    written = owner(() => (base === undefined ? writer.finish(manifest_bytes, budget) : writer.finish_update(base, manifest_bytes, budget)));
+  } finally {
+    if (!consumed) writer.free();
+  }
+  let taken = false;
+  try {
+    const receipt = JSON.parse(written.receipt_json());
+    // `into_bytes` consumes the result and hands over the archive without cloning.
+    taken = true;
+    return { archive_bytes: written.into_bytes(), receipt };
+  } finally {
+    if (!taken) written.free();
+  }
+}
+
+/**
+ * Write a new V1 `.n4a` container to a sink without assembling the archive.
+ *
+ * `members` is an array of `{ path, source }` where `source` is exact bytes, a
+ * `Blob`/`File` or `{ size, read(offset, length) }` (BigInt arguments). Sources
+ * are read twice: pass 1 hashes them through Core, Core then plans the exact
+ * archive, pass 2 streams the payload to the sink. A source whose bytes changed
+ * between the passes is refused by Core as an integrity failure. With
+ * `options.base` (any open `N4aContainer`) each member the manifest declares and
+ * `members` omits is copied from the base, verified as it is read; the base is
+ * never modified. `options.memory_budget_bytes` is the optional working-memory budget.
+ *
+ * `sink` is `{ write(chunk), close?(), abort?(error) }`; `write` may return a promise.
+ * Chunks are appended in order and are independent copies. On any failure once the
+ * write started `abort` is called with the error, and the sink MUST be discarded: it
+ * may already hold bytes that were not verified. `close` is called only after Core finished and
+ * confirmed the container SHA-256 from the bytes written.
+ *
+ * Resolves to `{ receipt }` (same shape as `write_n4a_container`).
+ */
+export async function write_n4a_stream(manifest, members, sink, options = {}) {
+  const settings = objectOf(options), budget = budgetOf(settings);
+  const manifest_bytes = manifestInput(manifest);
+  requireValue(Array.isArray(members), 'members must be an array of { path, source }.');
+  requireValue(sink !== null && typeof sink === 'object' && typeof sink.write === 'function',
+    'sink must be an object with a write(chunk) method.');
+  const entries = members.map((member, index) => {
+    requireValue(member !== null && typeof member === 'object', `members[${index}] must be { path, source }.`);
+    return [text(member.path, `members[${index}].path`), randomAccess(member.source, `members[${index}].source`)];
+  });
+  if (settings.base !== undefined) liveRecord(settings.base);
+  const native = await storageBridge();
+  const baseContainer = settings.base;
+  const baseRecord = baseContainer === undefined ? undefined : liveRecord(baseContainer);
+  const chunk = BigInt(native.n4a_chunk_bytes(budget));
+  const sources = new Map(entries);
+  let writer;
+  try {
+    // Core charges one streaming chunk to the budget; a budget below it refuses here. The
+    // manifest copy into WASM memory is admitted together with it, before the constructor.
+    admit(native, budget, chunk, manifest_bytes.byteLength);
+    writer = owner(() => new native.N4aStreamWriter(manifest_bytes, budget));
+    // Pass 1: digest every new member through Core's hasher.
+    for (const [path, source] of entries) {
+      const verifier = new native.N4aStreamVerifier();
+      try {
+        for (let offset = 0n; offset < source.size; offset += chunk) {
+          const wanted = source.size - offset < chunk ? source.size - offset : chunk;
+          const data = await source.read(offset, wanted);
+          if (BigInt(data.byteLength) !== wanted) throw hostError(`'${path}' returned ${data.byteLength} of ${wanted} requested bytes`);
+          owner(() => verifier.update(data));
+        }
+        owner(() => writer.add_member(path, verifier));
+      } finally { verifier.free(); }
+    }
+    if (baseRecord === undefined) owner(() => writer.build());
+    else if (baseRecord.kind === 'bytes') owner(() => writer.build_from_bytes_base(baseRecord.handle));
+    else owner(() => writer.build_from_source_base(baseRecord.handle));
+    // Pass 2: append Core's frames and stream each member's payload.
+    for (;;) {
+      const step = owner(() => writer.next_step());
+      if (step === 0) break;
+      if (step === 1) { await sink.write(owner(() => writer.frame())); continue; }
+      const path = owner(() => writer.member_path()), length = owner(() => writer.member_length());
+      const source = sources.get(path);
+      if (source !== undefined) {
+        for (let offset = 0n; offset < length; offset += chunk) {
+          const wanted = length - offset < chunk ? length - offset : chunk;
+          const data = await source.read(offset, wanted);
+          if (BigInt(data.byteLength) !== wanted) throw hostError(`'${path}' changed: returned ${data.byteLength} of ${wanted} requested bytes`);
+          owner(() => writer.update_member(data));
+          await sink.write(data);
+        }
+      } else {
+        for await (const data of baseStream(baseContainer, path)) {
+          owner(() => writer.update_member(data));
+          await sink.write(data);
+        }
+      }
+    }
+    const receipt = JSON.parse(owner(() => writer.finish()));
+    if (typeof sink.close === 'function') await sink.close();
+    return { receipt };
+  } catch (error) {
+    if (typeof sink.abort === 'function') { try { await sink.abort(error); } catch { /* the original error wins */ } }
+    throw error;
+  } finally {
+    writer?.free();
+  }
+}
+
+// A retained member comes from the base through its own verified stream.
+function baseStream(base, path) {
+  const stream = base?.member_stream(path);
+  requireValue(stream !== undefined, `The base holds no member '${path}'.`);
+  return stream;
+}

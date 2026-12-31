@@ -1,0 +1,24 @@
+schema: nirs4all.test-scenario.v0
+id: native.conformal.rank_exhausted
+title: Refuse calibration when coverage 0.93 needs rank 13 of 12 under the error policy
+families: [T15]
+origin:
+  kind: definition
+  ref: tools/derive_workflow_scenarios.py (independent PLS refit and known residuals)
+route: native-conformal
+data: data/workflow_dense_12x7.json
+calibration: data/conformal_calibration_12x7.json
+query: data/conformal_query_ordered.json
+query_record: data/conformal_query_ordered.record.json
+operations: [fit, calibrate]
+recipe:
+  pipeline:
+    schema: dag-ml.pipeline-dsl.v1
+    dsl:
+      - {class: "n4m:preprocessing.scatter.snv", params: {ddof: 0}}
+      - {class: "n4m:preprocessing.derivatives.savitzky_golay", params: {window_length: 5, polyorder: 2, deriv: 0, mode: interp}}
+      - model: {class: "n4m:models.pls.pls_regression", params: {solver: nipals, scale_x: true, scale_y: true, n_components: {_or_: [1, 2]}}}
+  coverages: [0.93]
+  small_sample_policy: error
+expect:
+  outcome: {refused: "12 independent units, coverage 0.93 needs 14"}

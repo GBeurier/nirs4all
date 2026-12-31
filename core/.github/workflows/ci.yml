@@ -1,0 +1,287 @@
+name: CI
+
+on:
+  workflow_dispatch:
+    inputs:
+      repair_tag:
+        description: "Optional immutable tag repair; leave empty for ordinary qualification"
+        required: false
+        type: string
+        default: ""
+      methods_ref:
+        description: "Optional immutable Methods commit for coordinated pre-release qualification"
+        required: false
+        type: string
+        default: ""
+  push:
+    branches:
+      - main
+      - "rc/**"
+      - "fix/v1-stability-core"
+    tags:
+      - "v[0-9]*.[0-9]*.[0-9]*"
+  pull_request:
+
+jobs:
+  repair-guard:
+    name: Guard qualification source
+    outputs:
+      npm_ready: ${{ steps.locks.outputs.npm_ready }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: "3.12"
+      - name: Validate repair source and version
+        env:
+          REPAIR_TAG: ${{ inputs.repair_tag }}
+          METHODS_REF: ${{ inputs.methods_ref }}
+        run: |
+          set -euo pipefail
+          scripts/bump_version.sh --check
+          python3 scripts/check_ci_source.py --repair-tag "$REPAIR_TAG" --methods-ref "$METHODS_REF"
+          python3 -m unittest discover -s tests -p test_ci_source.py
+
+      - id: locks
+        run: python3 scripts/check_upstream_locks.py --github-output "$GITHUB_OUTPUT"
+      - run: python3 -m unittest discover -s tests -p test_upstream_locks.py
+
+  rust:
+    needs: repair-guard
+    outputs:
+      methods_sha256: ${{ steps.methods-library.outputs.sha256 }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.0
+      - uses: dtolnay/rust-toolchain@stable
+      - run: python3 scripts/check_upstream_locks.py --published-cargo
+      - name: Resolve published binding and pinned Methods runtime
+        id: n4m-release
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          import tomllib
+
+          manifest = tomllib.loads(Path("bindings/rust/nirs4all/Cargo.toml").read_text())
+          requirement = manifest["dependencies"]["n4m"]["version"]
+          # Owner crates are minor-level ranges; Cargo.lock selects the exact binding.
+          locked = [entry["version"] for entry in tomllib.loads(Path("Cargo.lock").read_text())["package"]
+                    if entry["name"] == "n4m"]
+          if len(locked) != 1:
+              raise SystemExit(f"exactly one locked n4m binding is required, got {locked!r}")
+          version = locked[0]
+          if not version.startswith(f"{requirement}."):
+              raise SystemExit(f"locked n4m {version} is outside the minor range {requirement!r}")
+          upstreams = tomllib.loads(Path("compat/upstreams.toml").read_text())["upstream"]
+          methods = [entry for entry in upstreams if entry["key"] == "methods"]
+          if len(methods) != 1:
+              raise SystemExit("exactly one Methods runtime source pin is required")
+          runtime_ref = methods[0]["ref"]
+          if len(runtime_ref) != 40 or any(char not in "0123456789abcdef" for char in runtime_ref):
+              raise SystemExit("Methods runtime must use an immutable lowercase commit SHA")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"tag=n4m-v{version}\n")
+              output.write(f"runtime_ref={runtime_ref}\n")
+      - uses: actions/checkout@v7.0.0
+        with:
+          repository: GBeurier/nirs4all-methods
+          ref: ${{ inputs.methods_ref || steps.n4m-release.outputs.runtime_ref }}
+          path: nirs4all-methods
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build
+      - name: Build libn4m from its pinned runtime source
+        run: |
+          cmake --preset dev-release -DN4M_WITH_RFR=ON -DN4M_WITH_MIXEFF=ON
+          cmake --build --preset dev-release --target n4m_c --parallel
+        working-directory: nirs4all-methods
+      - name: Resolve the regular libn4m identity
+        id: methods-library
+        run: |
+          set -euo pipefail
+          library=$(realpath nirs4all-methods/build/dev-release/cpp/src/libn4m.so)
+          if [ ! -f "${library}" ] || [ -L "${library}" ]; then
+            echo "::error::Resolved libn4m must be a regular non-symlink file: ${library}" >&2
+            exit 1
+          fi
+          echo "N4M_LIBRARY_PATH=${library}" >> "${GITHUB_ENV}"
+          echo "NIRS4ALL_METHODS_LIB=${library}" >> "${GITHUB_ENV}"
+          digest=$(sha256sum "$library" | cut -d ' ' -f1)
+          echo "N4M_EXPECTED_LIBRARY_SHA256=$digest" >> "$GITHUB_ENV"
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+          echo "NIRS4ALL_CORE_REQUIRE_METHODS_PARITY=1" >> "${GITHUB_ENV}"
+          echo "LD_LIBRARY_PATH=$(dirname "${library}")" >> "${GITHUB_ENV}"
+      - run: cargo fmt --all --check
+      - run: cargo build --locked --workspace
+      - name: Verify the browser archive bridge on the native host
+        run: cargo test --locked -p nirs4all-core-wasm-native
+      - name: Stage native dependencies for Octave
+        run: |
+          mkdir -p dist/octave-native
+          cp target/debug/nirs4all-core-archive dist/octave-native/
+          cp "${N4M_LIBRARY_PATH}" dist/octave-native/libn4m.so
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: octave-native
+          path: dist/octave-native/
+          if-no-files-found: error
+      - run: cargo package --locked -p nirs4all
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: rust-crate
+          path: target/package/*.crate
+
+  windows-archive-durability:
+    name: Windows archive durability
+    needs: repair-guard
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.0
+        # Digest-addressed state fixtures exceed MAX_PATH in the Windows workspace.
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: core.longpaths
+          GIT_CONFIG_VALUE_0: "true"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Exercise the Windows directory flush and neutral V1 atomic publication
+        run: |
+          cargo test --locked -p nirs4all durability::tests::directory_metadata_can_be_flushed_after_publication
+          cargo test --locked -p nirs4all n4a_file_publishes_a_relative_target_without_cleanup_error
+          cargo test --locked -p nirs4all production_roundtrip_exact_bytes_hashes_and_borrowed_ranges
+      - name: Build the Windows workflow CLI
+        run: cargo build --locked --release -p nirs4all --bin nirs4all-core-archive
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: core-windows-cli
+          path: target/release/nirs4all-core-archive.exe
+          if-no-files-found: error
+
+  python:
+    needs: repair-guard
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v7.0.0
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install build twine pyyaml numpy pytest scikit-learn
+      - run: python -m build bindings/python --outdir dist/python
+      - run: python -m twine check dist/python/*
+      - name: Smoke the installed wheel
+        run: |
+          python scripts/check_python_wheel.py dist/python/*.whl
+          python -m pip install --force-reinstall dist/python/*.whl
+          python -c "from nirs4all_core import _native, predict_methods_archive_v2_matrix; assert callable(predict_methods_archive_v2_matrix)"
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: python-${{ matrix.python-version }}
+          path: dist/python/*
+
+  native-workspace:
+    needs: [rust, python]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v7.0.0
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: python-${{ matrix.python-version }}
+          path: dist/python
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: octave-native
+          path: dist/native
+      - name: Install the matching wheel and native workflow dependencies
+        run: |
+          set -euo pipefail
+          wheels=(dist/python/*.whl)
+          test "${#wheels[@]}" -eq 1
+          python -m pip install "${wheels[0]}[dag-ml,formats,io,methods]" numpy scikit-learn pyarrow pytest
+          python -m pip check
+          chmod +x dist/native/nirs4all-core-archive
+      - name: Check native publication, recovery and replay
+        env:
+          NIRS4ALL_CORE_CLI: ${{ github.workspace }}/dist/native/nirs4all-core-archive
+          N4M_LIBRARY_PATH: ${{ github.workspace }}/dist/native/libn4m.so
+          N4M_EXPECTED_LIBRARY_SHA256: ${{ needs.rust.outputs.methods_sha256 }}
+          OPENBLAS_NUM_THREADS: "1"
+          OMP_NUM_THREADS: "1"
+        run: |
+          set -euo pipefail
+          echo "$N4M_EXPECTED_LIBRARY_SHA256  $N4M_LIBRARY_PATH" | sha256sum --check
+          python -I -m pytest -q -rs --junitxml=workspace.xml \
+            bindings/python/tests/test_native_workspace*.py \
+            bindings/python/tests/test_native_multimodal.py \
+            bindings/python/tests/test_native_pipeline.py
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          report = ET.parse("workspace.xml")
+          if report.find(".//skipped") is not None:
+              raise SystemExit("Required native workspace checks were skipped")
+          PY
+
+  npm:
+    if: needs.repair-guard.outputs.npm_ready == 'true'
+    needs: repair-guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.0
+      - uses: actions/setup-node@v6.4.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install wasm-pack
+        uses: jetli/wasm-pack-action@0d096b08b4e5a7de8c28de67e11e945404e9eefa # v0.4.0
+        with:
+          version: "v0.15.0"
+      - run: npm ci --prefix bindings/wasm
+      - run: npm run typecheck --prefix bindings/wasm
+      - run: mkdir -p dist/npm && npm pack ./bindings/wasm --pack-destination dist/npm
+      - name: Smoke the built WASM facade
+        run: node --input-type=module -e "import * as core from './bindings/wasm/src/index.js'; if (typeof core.run !== 'function') throw new Error('the package has no run');"
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: npm-wasm
+          path: dist/npm/*
+
+  matlab-octave:
+    needs: rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.0
+      - name: Install Octave package tools
+        timeout-minutes: 12
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends octave zip
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: octave-native
+          path: dist/octave-native
+      - run: chmod +x dist/octave-native/nirs4all-core-archive
+      - name: Run the Octave tests
+        timeout-minutes: 6
+        run: octave --no-gui --quiet --eval "addpath('bindings/matlab/tests'); values; controllers; functions; progress; workspaces; exit(0)"
+        env:
+          NIRS4ALL_CORE_CLI: ${{ github.workspace }}/dist/octave-native/nirs4all-core-archive
+          N4M_LIBRARY_PATH: ${{ github.workspace }}/dist/octave-native/libn4m.so
+      - name: Build MATLAB/Octave package
+        timeout-minutes: 2
+        run: scripts/build-matlab-package.sh dist/matlab
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: matlab-octave
+          path: dist/matlab/*

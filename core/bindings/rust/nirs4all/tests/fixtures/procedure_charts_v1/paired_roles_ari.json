@@ -1,0 +1,105 @@
+{
+ "provenance": {
+  "archive": "diagnostics.adjusted_rand_index/adjusted_rand_index-crossing/python-binding.n4a",
+  "container_sha256": "f3c065198a76fa258db43b091840be7f82f01a46cffa0a707c06c92ce9b65ab3",
+  "method": "diagnostics.adjusted_rand_index",
+  "translation": {
+   "labels_a": "role:labels",
+   "labels_b": "role:groups"
+  },
+  "expected": "Python DAG-ML host (methods_procedure_python_controller.py) on Methods 1.6.0+abi.2.28.0, libn4m sha256 a7fbe4bb..., DAG-ML bc002de3"
+ },
+ "sample_ids": [
+  "adjusted_rand_index-crossing-fit-1",
+  "adjusted_rand_index-crossing-fit-2",
+  "adjusted_rand_index-crossing-fit-3",
+  "adjusted_rand_index-crossing-fit-4"
+ ],
+ "x_shape": [
+  4,
+  1
+ ],
+ "paired": {
+  "x_labels": {
+   "sample_ids": [
+    "adjusted_rand_index-crossing-fit-1",
+    "adjusted_rand_index-crossing-fit-2",
+    "adjusted_rand_index-crossing-fit-3",
+    "adjusted_rand_index-crossing-fit-4"
+   ],
+   "values": [
+    "-9223372036854775808",
+    "-9223372036854775808",
+    "9",
+    "9"
+   ]
+  },
+  "x_groups": {
+   "sample_ids": [
+    "adjusted_rand_index-crossing-fit-1",
+    "adjusted_rand_index-crossing-fit-2",
+    "adjusted_rand_index-crossing-fit-3",
+    "adjusted_rand_index-crossing-fit-4"
+   ],
+   "values": [
+    "-1",
+    "9223372036854775807",
+    "-1",
+    "9223372036854775807"
+   ]
+  }
+ },
+ "dsl_text": "{\"id\": \"dsl:qualification.paired-role-procedure\", \"input\": {\"name\": \"x\", \"representation\": \"tabular_numeric\"}, \"campaign_id\": \"campaign:qualification.paired-role-procedure\", \"root_seed\": 7, \"leakage_policy\": {\"split_unit\": \"sample\", \"forbid_origin_cross_fold\": true, \"allow_observation_split_with_shared_target\": false, \"require_group_ids\": false, \"unsafe_flags\": []}, \"aggregation_policy\": {\"aggregation_level\": \"sample\", \"method\": \"mean\", \"weights\": \"none\", \"emit_parallel_metrics\": true, \"selection_metric_level\": \"sample\", \"store_raw_predictions\": true, \"store_aggregated_predictions\": true}, \"data_bindings\": [{\"node_id\": \"chart:diagnostic\", \"input_name\": \"x\", \"request_id\": \"n4a.dataset.fit.x\", \"schema_fingerprint\": \"0c872f14b64f8f81931d81f19d2240365fc12ebf2170b9ff5c8224d762a48fd4\", \"plan_fingerprint\": \"ab0335480967344cdaf68b3b01be5da974add0e20279ccf31a52b640b3f86eda\", \"relation_fingerprint\": \"4442f05b475981b9aae4eb66f2141450f5e0828d0d01f1c593c50555d70d7899\", \"output_representation\": \"tabular_numeric\", \"feature_set_id\": \"x\", \"source_ids\": [\"x\"], \"require_relations\": true}, {\"node_id\": \"chart:diagnostic\", \"input_name\": \"x_groups\", \"request_id\": \"n4a.recipe.groups\", \"schema_fingerprint\": \"cca5fd37ef8a9d960a0aa592233bfd3508ad0b287fcbab936493e74228c81e66\", \"plan_fingerprint\": \"fe85928e6201aa917f0e6fde575b974ecdfb043df1abb101c04f3937ce26d5b8\", \"relation_fingerprint\": \"4442f05b475981b9aae4eb66f2141450f5e0828d0d01f1c593c50555d70d7899\", \"output_representation\": \"sample_metadata\", \"feature_set_id\": \"x_groups\", \"source_ids\": [\"x_groups\"], \"require_relations\": true}, {\"node_id\": \"chart:diagnostic\", \"input_name\": \"x_labels\", \"request_id\": \"n4a.recipe.labels\", \"schema_fingerprint\": \"9af09e9f0286e710ac99db67d363f280941fd32c33df3e1d592d6991f472e024\", \"plan_fingerprint\": \"2e6f53726e607f4e66012a0d619b7bbf62d0867ca809db8481e9313dd71729c8\", \"relation_fingerprint\": \"4442f05b475981b9aae4eb66f2141450f5e0828d0d01f1c593c50555d70d7899\", \"output_representation\": \"sample_metadata\", \"feature_set_id\": \"x_labels\", \"source_ids\": [\"x_labels\"], \"require_relations\": true}], \"steps\": [{\"kind\": \"chart\", \"id\": \"chart:diagnostic\", \"operator\": {\"type\": \"MethodsDiagnosticChart\"}, \"metadata\": {\"controller_id\": \"controller:methods.rust.diagnostic-chart\"}, \"terminal_procedures\": [{\"name\": \"diagnostic\", \"operator\": \"n4m:diagnostics.adjusted_rand_index\", \"input_port\": \"x\", \"params\": {}, \"role_inputs\": {\"labels\": \"x_labels\", \"groups\": \"x_groups\"}}]}]}",
+ "x_only_dsl_text": "{\"id\": \"dsl:qualification.paired-role-procedure\", \"input\": {\"name\": \"x\", \"representation\": \"tabular_numeric\"}, \"campaign_id\": \"campaign:qualification.paired-role-procedure\", \"root_seed\": 7, \"leakage_policy\": {\"split_unit\": \"sample\", \"forbid_origin_cross_fold\": true, \"allow_observation_split_with_shared_target\": false, \"require_group_ids\": false, \"unsafe_flags\": []}, \"aggregation_policy\": {\"aggregation_level\": \"sample\", \"method\": \"mean\", \"weights\": \"none\", \"emit_parallel_metrics\": true, \"selection_metric_level\": \"sample\", \"store_raw_predictions\": true, \"store_aggregated_predictions\": true}, \"data_bindings\": [{\"node_id\": \"chart:diagnostic\", \"input_name\": \"x\", \"request_id\": \"n4a.dataset.fit.x\", \"schema_fingerprint\": \"0c872f14b64f8f81931d81f19d2240365fc12ebf2170b9ff5c8224d762a48fd4\", \"plan_fingerprint\": \"ab0335480967344cdaf68b3b01be5da974add0e20279ccf31a52b640b3f86eda\", \"relation_fingerprint\": \"4442f05b475981b9aae4eb66f2141450f5e0828d0d01f1c593c50555d70d7899\", \"output_representation\": \"tabular_numeric\", \"feature_set_id\": \"x\", \"source_ids\": [\"x\"], \"require_relations\": true}], \"steps\": [{\"kind\": \"chart\", \"id\": \"chart:diagnostic\", \"operator\": {\"type\": \"MethodsDiagnosticChart\"}, \"metadata\": {\"controller_id\": \"controller:methods.rust.diagnostic-chart\"}, \"terminal_procedures\": [{\"name\": \"diagnostic\", \"operator\": \"n4m:utilities.finite_column_quantiles\", \"input_port\": \"x\", \"params\": {\"probabilities\": [0.25, 0.5, 0.75]}}]}]}",
+ "envelope_text": "{\"schema_version\": 1, \"schema_fingerprint\": \"0c872f14b64f8f81931d81f19d2240365fc12ebf2170b9ff5c8224d762a48fd4\", \"plan_fingerprint\": \"ab0335480967344cdaf68b3b01be5da974add0e20279ccf31a52b640b3f86eda\", \"relation_fingerprint\": \"4442f05b475981b9aae4eb66f2141450f5e0828d0d01f1c593c50555d70d7899\", \"coordinator_relations\": {\"records\": [{\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-1\", \"sample_id\": \"adjusted_rand_index-crossing-fit-1\"}, {\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-2\", \"sample_id\": \"adjusted_rand_index-crossing-fit-2\"}, {\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-3\", \"sample_id\": \"adjusted_rand_index-crossing-fit-3\"}, {\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-4\", \"sample_id\": \"adjusted_rand_index-crossing-fit-4\"}]}, \"data_content_fingerprint\": \"8c82876a04e6244dbab576eb913a3b3d28afc621fb358f5b053ac06cd6ce3920\", \"target_content_fingerprint\": null}",
+ "procedure_references_text": "{\"chart:diagnostic.x_labels\": {\"envelope\": {\"schema_version\": 1, \"schema_fingerprint\": \"9af09e9f0286e710ac99db67d363f280941fd32c33df3e1d592d6991f472e024\", \"plan_fingerprint\": \"2e6f53726e607f4e66012a0d619b7bbf62d0867ca809db8481e9313dd71729c8\", \"relation_fingerprint\": \"4442f05b475981b9aae4eb66f2141450f5e0828d0d01f1c593c50555d70d7899\", \"coordinator_relations\": {\"records\": [{\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-1\", \"sample_id\": \"adjusted_rand_index-crossing-fit-1\"}, {\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-2\", \"sample_id\": \"adjusted_rand_index-crossing-fit-2\"}, {\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-3\", \"sample_id\": \"adjusted_rand_index-crossing-fit-3\"}, {\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-4\", \"sample_id\": \"adjusted_rand_index-crossing-fit-4\"}]}, \"data_content_fingerprint\": \"a13402f3e50abcc57abf0b8bb51e224fa83cd2497024546ecb0169ae680c3f7d\", \"target_content_fingerprint\": null}, \"sample_ids\": [\"adjusted_rand_index-crossing-fit-1\", \"adjusted_rand_index-crossing-fit-2\", \"adjusted_rand_index-crossing-fit-3\", \"adjusted_rand_index-crossing-fit-4\"]}, \"chart:diagnostic.x_groups\": {\"envelope\": {\"schema_version\": 1, \"schema_fingerprint\": \"cca5fd37ef8a9d960a0aa592233bfd3508ad0b287fcbab936493e74228c81e66\", \"plan_fingerprint\": \"fe85928e6201aa917f0e6fde575b974ecdfb043df1abb101c04f3937ce26d5b8\", \"relation_fingerprint\": \"4442f05b475981b9aae4eb66f2141450f5e0828d0d01f1c593c50555d70d7899\", \"coordinator_relations\": {\"records\": [{\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-1\", \"sample_id\": \"adjusted_rand_index-crossing-fit-1\"}, {\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-2\", \"sample_id\": \"adjusted_rand_index-crossing-fit-2\"}, {\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-3\", \"sample_id\": \"adjusted_rand_index-crossing-fit-3\"}, {\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-4\", \"sample_id\": \"adjusted_rand_index-crossing-fit-4\"}]}, \"data_content_fingerprint\": \"1175380482e237e29e966a1648a7b9c385f73b83d00950cdc9d775d32f91e4e1\", \"target_content_fingerprint\": null}, \"sample_ids\": [\"adjusted_rand_index-crossing-fit-1\", \"adjusted_rand_index-crossing-fit-2\", \"adjusted_rand_index-crossing-fit-3\", \"adjusted_rand_index-crossing-fit-4\"]}}",
+ "relabeled": {
+  "x_labels": {
+   "-9223372036854775808": 1,
+   "9": 2
+  },
+  "x_groups": {
+   "-1": -1,
+   "9223372036854775807": -2
+  }
+ },
+ "relabeled_procedure_references_text": "{\"chart:diagnostic.x_labels\": {\"envelope\": {\"schema_version\": 1, \"schema_fingerprint\": \"9af09e9f0286e710ac99db67d363f280941fd32c33df3e1d592d6991f472e024\", \"plan_fingerprint\": \"2e6f53726e607f4e66012a0d619b7bbf62d0867ca809db8481e9313dd71729c8\", \"relation_fingerprint\": \"4442f05b475981b9aae4eb66f2141450f5e0828d0d01f1c593c50555d70d7899\", \"coordinator_relations\": {\"records\": [{\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-1\", \"sample_id\": \"adjusted_rand_index-crossing-fit-1\"}, {\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-2\", \"sample_id\": \"adjusted_rand_index-crossing-fit-2\"}, {\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-3\", \"sample_id\": \"adjusted_rand_index-crossing-fit-3\"}, {\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-4\", \"sample_id\": \"adjusted_rand_index-crossing-fit-4\"}]}, \"data_content_fingerprint\": \"a38ccdf670a36291c996fec5ebe62327266f466d3d37ae04410eed45feef3932\", \"target_content_fingerprint\": null}, \"sample_ids\": [\"adjusted_rand_index-crossing-fit-1\", \"adjusted_rand_index-crossing-fit-2\", \"adjusted_rand_index-crossing-fit-3\", \"adjusted_rand_index-crossing-fit-4\"]}, \"chart:diagnostic.x_groups\": {\"envelope\": {\"schema_version\": 1, \"schema_fingerprint\": \"cca5fd37ef8a9d960a0aa592233bfd3508ad0b287fcbab936493e74228c81e66\", \"plan_fingerprint\": \"fe85928e6201aa917f0e6fde575b974ecdfb043df1abb101c04f3937ce26d5b8\", \"relation_fingerprint\": \"4442f05b475981b9aae4eb66f2141450f5e0828d0d01f1c593c50555d70d7899\", \"coordinator_relations\": {\"records\": [{\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-1\", \"sample_id\": \"adjusted_rand_index-crossing-fit-1\"}, {\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-2\", \"sample_id\": \"adjusted_rand_index-crossing-fit-2\"}, {\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-3\", \"sample_id\": \"adjusted_rand_index-crossing-fit-3\"}, {\"observation_id\": \"obs:adjusted_rand_index-crossing-fit-4\", \"sample_id\": \"adjusted_rand_index-crossing-fit-4\"}]}, \"data_content_fingerprint\": \"abfe4dc8c7eea3e424415447e75a02f31218478601f499622db5142a27e63284\", \"target_content_fingerprint\": null}, \"sample_ids\": [\"adjusted_rand_index-crossing-fit-1\", \"adjusted_rand_index-crossing-fit-2\", \"adjusted_rand_index-crossing-fit-3\", \"adjusted_rand_index-crossing-fit-4\"]}}",
+ "expected_outputs": [
+  {
+   "kind": "scalar",
+   "name": "ari",
+   "value": -0.5
+  }
+ ],
+ "expected_result_fingerprint": "d24bce853fca3aa2741a2437ee75ffa6411af474e37a4809e7d38504dd5fc4c2",
+ "expected_input_data_identities": [
+  {
+   "data_content_fingerprint": "8c82876a04e6244dbab576eb913a3b3d28afc621fb358f5b053ac06cd6ce3920",
+   "identity_fingerprint": "49a8c5a5be684092df6a4e5f46e14fcfb9568ceb7bc4322c78ff4d27db4779c6",
+   "plan_fingerprint": "ab0335480967344cdaf68b3b01be5da974add0e20279ccf31a52b640b3f86eda",
+   "relation_fingerprint": "4442f05b475981b9aae4eb66f2141450f5e0828d0d01f1c593c50555d70d7899",
+   "requirement_key": "chart:diagnostic.x",
+   "schema_fingerprint": "0c872f14b64f8f81931d81f19d2240365fc12ebf2170b9ff5c8224d762a48fd4",
+   "target_content_fingerprint": null
+  },
+  {
+   "data_content_fingerprint": "1175380482e237e29e966a1648a7b9c385f73b83d00950cdc9d775d32f91e4e1",
+   "identity_fingerprint": "4c598e3f9f66753a09ed72215d5e68d0183a0548a83f8caa0e1ad515572054b4",
+   "plan_fingerprint": "fe85928e6201aa917f0e6fde575b974ecdfb043df1abb101c04f3937ce26d5b8",
+   "relation_fingerprint": "4442f05b475981b9aae4eb66f2141450f5e0828d0d01f1c593c50555d70d7899",
+   "requirement_key": "chart:diagnostic.x_groups",
+   "schema_fingerprint": "cca5fd37ef8a9d960a0aa592233bfd3508ad0b287fcbab936493e74228c81e66",
+   "target_content_fingerprint": null
+  },
+  {
+   "data_content_fingerprint": "a13402f3e50abcc57abf0b8bb51e224fa83cd2497024546ecb0169ae680c3f7d",
+   "identity_fingerprint": "94089f1b2ccda2753b8daede2615bd663fc9811de5c744e158c747e72b713346",
+   "plan_fingerprint": "2e6f53726e607f4e66012a0d619b7bbf62d0867ca809db8481e9313dd71729c8",
+   "relation_fingerprint": "4442f05b475981b9aae4eb66f2141450f5e0828d0d01f1c593c50555d70d7899",
+   "requirement_key": "chart:diagnostic.x_labels",
+   "schema_fingerprint": "9af09e9f0286e710ac99db67d363f280941fd32c33df3e1d592d6991f472e024",
+   "target_content_fingerprint": null
+  }
+ ],
+ "x_f64le_hex": "0000000000000000000000000000f03f00000000000000400000000000000840"
+}

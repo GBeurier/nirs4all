@@ -1,0 +1,13 @@
+{
+  "schema": "nirs4all.node-battery-host.v0",
+  "host": "octave",
+  "augmentation_scope": "training rows of each fold",
+  "refusals": {},
+  "tolerances": {
+    "role:splitter": {
+      "rtol": 0,
+      "atol": 1e-12,
+      "reason": "The row order of a fit inside a drawn fold is not a public contract, and the sums of the downstream ridge depend on it in the last bits (observed: 1.3e-14)."
+    }
+  }
+}

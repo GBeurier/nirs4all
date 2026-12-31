@@ -1,0 +1,24 @@
+schema: nirs4all.test-scenario.v0
+id: native.batch.tuning
+title: Each recipe gets its own two trials on each dataset
+families: [T04, T05]
+origin:
+  kind: new
+  ref: run with a list of recipes and tuning
+route: native
+data: data/native_dense_14x3.no_folds.json
+operations: [fit]
+recipe:
+  datasets: 2
+  run:
+    tuning: {seed: 3, n_trials: 2, space: {model.alpha: [0.125, 8.0]}}
+  pipeline:
+    - name: first
+      pipeline: [{model: {class: "n4m:models.regularized.ridge"}}]
+    - name: second
+      pipeline: [{model: {class: "n4m:models.regularized.ridge", params: {scale_x: false}}}]
+expect:
+  outcome: run
+  batch:
+    pipelines: [first, second, first, second]
+    trials: 2

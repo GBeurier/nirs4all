@@ -1,0 +1,24 @@
+schema: nirs4all.test-scenario.v0
+id: native.conformal.repeated_scans
+title: One score for each sample, not for each of its scans
+families: [T15]
+origin:
+  kind: definition
+  ref: "Lei et al. 2018, split conformal prediction: rank ceil((n + 1) c) of the calibration scores"
+route: conformal-rows
+data: data/conformal_rows.scans.json
+operations: [calibrate, apply]
+recipe:
+  coverages: [0.5, 0.8]
+  multi_target_policy: "marginal"
+  small_sample_policy: "error"
+  training_ids: ["t1", "t2"]
+# Five samples: ranks 3 and 5 give 2 and 4. The ten scans would give ranks 6 and 9: 1 and 3.
+expect:
+  outcome: run
+  conformal_rows:
+    guarantee: active
+    warnings: []
+  cross_host:
+    fields: []
+    numeric_atol: 0.0

@@ -1,0 +1,33 @@
+schema: nirs4all.test-scenario.v0
+id: native.repetitions.to_sources
+title: "Repetitions side by side, as sources"
+families: [T04]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_aggregation_reps.py::rep_to_sources_basic"
+  adaptation: "Three scans for each sample. Declared folds replace the splitter, and there is no SNV."
+route: native
+data: data/native_scans_40x3.json
+query_record: data/native_scans_40x3.query_record.json
+sample_rows: data/native_scans_40x3.samples.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {rep_to_sources: specimen}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+# 120 rows give 40 samples of 30 columns. The scans of the query come mixed.
+# The first scan alone gives another RMSE: see the controls of the anchor.
+expect:
+  outcome: run
+  anchor: anchors/native.repetitions.to_sources.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

@@ -1,0 +1,24 @@
+schema: nirs4all.test-scenario.v0
+id: native.folds.preview
+title: The fold chart and the run shuffle the same groups twice
+families: [T05]
+origin:
+  kind: new
+  ref: "native.folds.shuffled_groups.yaml"
+route: native
+data: data/native_spectra_grouped_no_folds.json
+operations: [preview, fit]
+recipe:
+  random_state: 7
+  pipeline:
+    - {split: kfold, n_splits: 3, shuffle: true, n_repeats: 2}
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+expect:
+  outcome: run
+  anchor: anchors/native.folds.shuffled_groups.json
+  preview: true
+  fit_scope: {folds: anchor, groups: declared}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

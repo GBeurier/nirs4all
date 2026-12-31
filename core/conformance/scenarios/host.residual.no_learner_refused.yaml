@@ -1,0 +1,19 @@
+schema: nirs4all.test-scenario.v0
+id: host.residual.no_learner_refused
+title: "A residual model without a learner is refused"
+families: [T09]
+origin:
+  kind: new
+  ref: "nirs4all/nirs4all/operators/models/residual.py"
+route: host
+data: data/composition_12x3.json
+folds: data/composition.folds.json
+operations: [fit]
+recipe:
+  pipeline:
+    - {class: "python:sklearn.preprocessing.StandardScaler"}
+    - residual:
+        base: {class: "python:sklearn.cross_decomposition.PLSRegression", params: {n_components: 1}}
+# nirs4all 1.10.0 refuses with the same text.
+expect:
+  outcome: {refused: "a residual model needs both `base` and `learner`"}

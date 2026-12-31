@@ -1,0 +1,27 @@
+schema: nirs4all.test-scenario.v0
+id: native.conformal.plots_by_group
+title: One radius for each site, from its plots, for two targets together
+families: [T15]
+origin:
+  kind: definition
+  ref: "Lei et al. 2018, split conformal prediction: rank ceil((n + 1) c) of the calibration scores. Vovk 2012, one rank for each category"
+route: conformal-rows
+data: data/conformal_rows.groups.json
+operations: [calibrate, apply]
+recipe:
+  coverages: [0.5, 0.8]
+  multi_target_policy: "joint_max"
+  small_sample_policy: "unbounded"
+  unit: "plot"
+  group_by: ["site"]
+  training_ids: []
+  training_unit_ids: ["p99"]
+# north has 4 plots and south 3, one too few for a finite interval at 0.8.
+expect:
+  outcome: run
+  conformal_rows:
+    guarantee: active
+    warnings: ["group [\"south\"] has 3 independent units, coverage 0.8 needs 4"]
+  cross_host:
+    fields: []
+    numeric_atol: 0.0

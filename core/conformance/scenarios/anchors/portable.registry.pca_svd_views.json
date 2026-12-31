@@ -1,0 +1,81 @@
+{
+ "provenance": {
+  "method": "owner-composition",
+  "tool": "tools/derive_registry_scenarios.py",
+  "owners": {
+   "nirs4all-methods": "1.10.1"
+  },
+  "origin": "nirs4all/tests/integration/parity/cases_augmentation.py::concat_transform_pca_svd_plsr",
+  "cross_checks": {
+   "reference": "NumPy, SciPy and sklearn",
+   "max_abs_predictions": 4.440892098500626e-15
+  }
+ },
+ "split": {
+  "train": [
+   3,
+   20,
+   12,
+   27,
+   8,
+   30,
+   15,
+   25,
+   33,
+   37,
+   0,
+   17,
+   6,
+   10,
+   23,
+   28,
+   26,
+   29,
+   11,
+   31,
+   4,
+   14,
+   32,
+   13,
+   39,
+   22,
+   35,
+   1
+  ],
+  "validation": [
+   2,
+   5,
+   7,
+   9,
+   16,
+   18,
+   19,
+   21,
+   24,
+   34,
+   36,
+   38
+  ]
+ },
+ "variants": [
+  {
+   "n_components": 4,
+   "rmse": 0.17147206284183142,
+   "predictions": [
+    0.9817793762749698,
+    1.0660236105167897,
+    1.1303850708798162,
+    0.8838517242064302,
+    0.3394012242039647,
+    0.3946481440396946,
+    0.3784551810801,
+    0.391893493392572,
+    0.446849329256488,
+    1.161266740210828,
+    1.1437642716948009,
+    1.1482402916143895
+   ]
+  }
+ ],
+ "selected_index": 0
+}

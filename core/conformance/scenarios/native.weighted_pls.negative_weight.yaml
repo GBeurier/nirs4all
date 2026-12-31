@@ -1,0 +1,20 @@
+schema: nirs4all.test-scenario.v0
+id: native.weighted_pls.negative_weight
+title: Refuse a negative training weight
+families: [T16]
+origin:
+  kind: catalogue
+  ref: nirs4all-core/tests/parity/workflows/weighted_pls.py (identity-weighted-pls negative_weight)
+route: native
+data: data/weighted_pls_10x2.json
+operands: data/weighted_pls_10x2.operands.negative.json
+operations: [fit]
+recipe:
+  steps:
+    - method_id: models.regularized.weighted_pls
+      role: regressor
+      params: {n_components: 1, center_x: true, center_y: true, scale_x: false, scale_y: false}
+      fit_inputs: {sample_weight: {metadata: reliability}}
+  candidates: [{}]
+expect:
+  outcome: {refused: "sample weights must be nonnegative and finite"}

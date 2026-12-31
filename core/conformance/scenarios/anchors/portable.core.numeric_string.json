@@ -1,0 +1,81 @@
+{
+ "provenance": {
+  "method": "owner-composition",
+  "tool": "tools/derive_registry_scenarios.py",
+  "owners": {
+   "nirs4all-methods": "1.10.1"
+  },
+  "origin": "nirs4all-core/bindings/rust/nirs4all/tests/parity/fixtures/execution_contract_cases.json::numeric_string",
+  "cross_checks": {
+   "reference": "NumPy, SciPy and sklearn",
+   "max_abs_predictions": 3.885780586188048e-16
+  }
+ },
+ "split": {
+  "train": [
+   3,
+   20,
+   12,
+   27,
+   8,
+   30,
+   15,
+   25,
+   33,
+   37,
+   0,
+   17,
+   6,
+   10,
+   23,
+   28,
+   26,
+   29,
+   11,
+   31,
+   4,
+   14,
+   32,
+   13,
+   39,
+   22,
+   35,
+   1
+  ],
+  "validation": [
+   2,
+   5,
+   7,
+   9,
+   16,
+   18,
+   19,
+   21,
+   24,
+   34,
+   36,
+   38
+  ]
+ },
+ "variants": [
+  {
+   "n_components": 2,
+   "rmse": 0.15824583396483802,
+   "predictions": [
+    1.099682708048332,
+    1.0608066938241036,
+    0.9668330491756576,
+    0.7964353319865087,
+    0.20583021608906538,
+    0.13778210473722913,
+    0.12385083574883454,
+    0.14090325397173717,
+    0.2884245542554762,
+    1.0513975653790013,
+    1.057009204916224,
+    1.0204066245550971
+   ]
+  }
+ ],
+ "selected_index": 0
+}

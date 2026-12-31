@@ -1,0 +1,30 @@
+schema: nirs4all.test-scenario.v0
+id: native.sources.model_only
+title: "A model reads every source"
+families: [T02]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_multi_source.py::multi_source_sources_concat_then_rf"
+  adaptation: "A PLS replaces the forest. Declared folds replace the splitter."
+route: native
+data: data/dense_three_sources.json
+query_record: data/dense_three_sources.reversed.query_record.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+# The recipe names no source: the model reads all of them, side by side. The first source alone gives 0.194 instead of 0.166.
+expect:
+  outcome: run
+  anchor: anchors/native.sources.model_only.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

@@ -1,0 +1,32 @@
+schema: nirs4all.test-scenario.v0
+id: native.branch.by_metadata.absent_in_fold
+title: "A site without a training row in one fold learns from all rows of the fold"
+families: [T02]
+origin:
+  kind: new
+  ref: "tools/derive_metadata_scenarios.py"
+route: native
+data: data/native_sites_40x28.one_fold.json
+query: data/native_sites_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - branch: {by_metadata: site, steps: [{class: "n4m:preprocessing.scaling.standard_scale"}]}
+    - {merge: features}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+# Fold b holds every row of Albi. The scaler of Albi then learns from the other sites, and a warning says so.
+expect:
+  outcome: run
+  anchor: anchors/native.branch.by_metadata.absent_in_fold.json
+  warnings:
+    - "The steps of branch `site__Albi` learn from the training rows with the `site` `Albi`. 1 fit(s) have none: fold:declared:1 (25 rows). There they learn from all training rows, and the predictions for the rows of this branch are extrapolations."
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

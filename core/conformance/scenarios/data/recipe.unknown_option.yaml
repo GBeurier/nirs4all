@@ -1,0 +1,5 @@
+pipeline:
+  - split: kfold
+    n_splits: 3
+    shufle: true
+  - model: {class: "n4m:models.regularized.ridge"}

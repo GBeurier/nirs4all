@@ -1,0 +1,37 @@
+schema: nirs4all.test-scenario.v0
+id: native.finetune.declared_folds
+title: "`finetune_params` chooses the components of PLS once inside each declared fold, then once for the final model"
+families: [T04, T05]
+origin:
+  kind: new
+  ref: "scikit-learn: every number of components on every inner fold"
+route: native
+data: data/native_spectra_40x28.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - model: {class: "n4m:models.pls.pls_regression", params: {solver: nipals, scale_x: true, scale_y: true}}
+      finetune_params:
+        engine: n4m
+        sampler: sobol
+        n_trials: 14
+        model_params: {n_components: {type: int, low: 1, high: 7}}
+# Sobol tries the seven values in 14 trials, so the winners do not depend on the draw: 2, 3 and 4 components
+# for the folds a, b and c, and 3 for the final model. The outer RMSE is 0.1923. One search on the outer
+# folds, which also give the score, would report 0.1714.
+expect:
+  outcome: run
+  anchor: anchors/native.finetune.declared_folds.json
+  fold_searches: {atol: 1.0e-10}
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

@@ -1,0 +1,35 @@
+schema: nirs4all.test-scenario.v0
+id: host.dataset.operations
+title: "The same test, search and calibration rows in different declarations"
+families: [T01, T05]
+origin:
+  kind: definition
+  ref: "sklearn Ridge(alpha=1), RMSE and the fourth of six absolute residuals at 50% coverage"
+route: dataset-records
+data: data/digits/train.yaml
+query: data/digits/held.yaml
+operations: [dataset, run, test_data, score_data, calibrate, robustness]
+recipe:
+  train: {x: [[0, 0], [1, 1], [2, 4], [3, 2], [4, 2], [5, 4]], y: [[1, 101], [2, 102], [4, 104], [4, 104], [5, 105], [7, 107]]}
+  pipeline:
+    - split: {folds: [{train: [0, 1, 2], val: [3, 4, 5]}, {train: [3, 4, 5], val: [0, 1, 2]}]}
+    - model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}
+  tuning: {sampler: grid, metric: rmse, n_trials: 1, space: {model.alpha: [1.0]}}
+  x: [[6, 1], [7, 0], [8, 1], [9, 4], [10, 2], [11, 2]]
+  y: [[7, 107], [9, 109], [9, 109], [11, 111], [13, 113], [11, 111]]
+  cases:
+    plain: {}
+    # The file of new rows gives both columns in reverse order.
+    digits: {train_file: true, files: true}
+    unnamed_training: {files: true}
+    unnamed_test: {train_file: true}
+    ordered: {options: {feature_names: ['0', '1'], target_names: ['0', '1']}}
+    typed: {typed: true}
+    table: {columns: [1200, 1300]}
+    factors: {factors: true, options: {metadata: {lot: [z, a, z, b, b, a]}, groups: lot}}
+    large_number: {integer64: true, options: {sample_ids: ['9007199254740993', '2', '3', '4', '5', '6']}}
+expect:
+  outcome: run
+  # test RMSE, search RMSE, 50% radius and robustness RMSE
+  scores: [1.6820563259562156, 1.6820563259562156, 1.0572082379862682, 1.6820563259562156]
+  cross_host: {numeric_atol: 1.0e-9}

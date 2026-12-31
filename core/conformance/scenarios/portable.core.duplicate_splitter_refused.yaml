@@ -1,0 +1,18 @@
+schema: nirs4all.test-scenario.v0
+id: portable.core.duplicate_splitter_refused
+title: "Two splitters are refused"
+families: [T01]
+origin:
+  kind: core-fixture
+  ref: "nirs4all-core/bindings/rust/nirs4all/tests/parity/fixtures/execution_contract_cases.json::duplicate_splitter"
+route: portable
+data: data/portable_dense_40x28.json
+operations: [fit]
+recipe:
+  random_state: 42
+  pipeline:
+    - {class: n4m.KennardStone, params: {test_size: 0.3}}
+    - {class: n4m.KennardStone, params: {test_size: 0.3}}
+    - {model: {class: n4m.PLS, params: {n_components: 2}}}
+expect:
+  outcome: {refused: "one optional splitter required"}

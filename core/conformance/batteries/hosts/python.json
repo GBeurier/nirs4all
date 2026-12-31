@@ -1,0 +1,15 @@
+{
+  "schema": "nirs4all.node-battery-host.v0",
+  "host": "python",
+  "augmentation_scope": "training rows of each fit; one call with its own seed for each copy, or one call for all of them with `variation_scope: batch` and for a method that reads several rows",
+  "refusals": {
+    "models.heads.pls_cox#regressor": {
+      "stage": "pipeline",
+      "message": "predicted 1 targets for 2 target names",
+      "kind": "defect",
+      "reason": "The dag-ml engine selects by a score and a survival risk has none. A Core recipe works: `nirs4all.run(recipe, record, engine='native', prediction_names=['risk'])` returns the risk per fold and the fitted model."
+    }
+  },
+  "defects": {},
+  "tolerances": {}
+}

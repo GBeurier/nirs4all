@@ -1,0 +1,25 @@
+schema: nirs4all.test-scenario.v0
+id: host.transfer.new_model
+title: "Transfer with another model keeps the fitted preprocessing"
+families: [T14]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/api/test_general_transfer.py"
+  adaptation: "Methods operators; eight new rows on another scale."
+route: host
+data: data/composition_plain_12x3.json
+folds: data/composition.folds.json
+retrain_data: data/composition_transfer_8x3.json
+query: data/composition.query.json
+operations: [fit, export, retrain, predict]
+recipe:
+  pipeline:
+    - {class: "n4m:preprocessing.scaling.standard_scale"}
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}}
+  retrain: {mode: transfer, new_model: {class: "n4m:models.regularized.ridge", params: {alpha: 9.0, scale_x: false}}}
+# nirs4all 1.10.0 passes.
+expect:
+  outcome: run
+  anchor: anchors/host.transfer.new_model.json
+  host_run: {atol: 1.0e-9}
+  cross_host: {numeric_atol: 1.0e-9}

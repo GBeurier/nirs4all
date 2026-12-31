@@ -1,0 +1,34 @@
+schema: nirs4all.test-scenario.v0
+id: native.multimodal.text_classes
+title: "Two targets with classes given by name and masked labels"
+families: [T05, T07, T08]
+origin:
+  kind: catalogue
+  ref: nirs4all-core/tests/parity/workflows/classification.py
+route: native-multimodal
+data: data/ragged_12.text_classes.json
+query_record: data/ragged_12.query_record.json
+operations: [fit, export, load, predict]
+recipe:
+  source_policies:
+    - {source_id: spectra, encoder: identity, missing_policy: reject}
+    - {source_id: kinetics, encoder: ragged_summary, missing_policy: zero_with_indicator}
+  pipeline:
+    steps:
+      - {method_id: preprocessing.scaling.standard_scale, role: transformer}
+      - {method_id: models.classification.pls_lda, role: classifier, params: {n_components: 1, solver: simpls}}
+    candidates:
+      - {}
+# Each target has its own names. Masked labels hold the text "unknown", which is not a class.
+expect:
+  outcome: run
+  anchor: anchors/native.multimodal.text_classes.json
+  selection: {metric: balanced_accuracy, objective: maximize, scope: oof, atol: 1.0e-12}
+  oof: {atol: 1.0e-12}
+  scores: {kind: classification, atol: 1.0e-12}
+  fit_scope: {folds: interleaved, count: 2, groups: origin}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-12, joined_classes: true}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

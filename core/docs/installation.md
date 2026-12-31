@@ -1,0 +1,107 @@
+# Installation
+
+`nirs4all-core` ships one aggregate surface across five host languages. Each
+binding installs through that language's native registry and delegates work to
+upstream packages only where matching runtime bindings exist. Install only the
+upstream extras you need; the Python wheel includes its native archive bridge.
+
+:::{note}
+`nirs4all-datasets` is **external and optional everywhere**. It is never bundled
+into the default aggregate; opt in explicitly per binding (see each section
+below).
+:::
+
+## Python
+
+With Python 3.11 or newer, install the package and its compiled dependencies together.
+
+```bash
+python -m pip install nirs4all
+```
+
+```python
+import nirs4all
+```
+
+## Rust
+
+Crate name `nirs4all` (published from `bindings/rust/nirs4all`).
+
+```bash
+cargo add nirs4all
+```
+
+The crate records the aggregate domain registry and delegates execution only
+where the relevant Rust crate or dynamic runtime is present. `methods`
+execution loads `libn4m` at runtime; `formats`, `io`, and `datasets` are not
+vendored parsers/loaders in this aggregate crate. The `nirs4all-datasets`
+surface is gated behind an off-by-default Cargo feature that only un-gates the
+datasets API (it pulls in no extra compiled dependency):
+
+```toml
+[dependencies]
+nirs4all = { version = "0.11", features = ["datasets"] }
+```
+
+For attested native Archive V2 prediction, supply a canonical absolute regular
+libn4m path and its SHA-256. Core loads a protected private snapshot of these
+bytes and preserves its process identity checks. A library extracted from a
+Python wheel is not a standalone runtime: the wheel may place Fortran/BLAS
+dependencies in `nirs4all_methods.libs` and refer to them with `$ORIGIN`-relative
+paths. Copying libn4m alone does not preserve that dependency layout.
+
+A Rust application using such an artifact must deploy its complete native
+dependency closure and make it resolvable by the platform loader before the
+process starts. For the Linux Methods wheel this can mean placing the wheel's
+`nirs4all_methods.libs` directory on `LD_LIBRARY_PATH`, or using the supported
+application packaging layout. Record hashes and provenance for those binaries
+in application release evidence. Core's libn4m hash does not attest unrelated
+loader dependencies, and Core does not preload an unverified original library
+or weaken the snapshot checks to work around a missing dependency.
+
+## JavaScript / WASM
+
+npm package name `nirs4all` (published from `bindings/wasm`).
+
+```bash
+npm install nirs4all
+```
+
+In Node.js, the functions call the program `nirs4all-core-archive`: set `NIRS4ALL_CORE_CLI`
+to it and `N4M_LIBRARY_PATH` to the Methods library. In a page, they use the WebAssembly
+build of Core that the package holds, and the packages `@nirs4all/methods`, `dag-ml-wasm`
+and `@nirs4all/io-wasm`.
+
+## R
+
+Package name `nirs4all`, maintained in the separate `GBeurier/nirs4all-r`
+repository. Its publication channel is R-universe:
+
+```r
+install.packages(
+  "nirs4all",
+  repos = c(
+    "https://gbeurier.r-universe.dev",
+    "https://cloud.r-project.org"
+  )
+)
+```
+
+Set `NIRS4ALL_CORE_CLI` and `N4M_LIBRARY_PATH` as for Node.js. The packages of the R models,
+such as `ranger`, are optional; see `nirs4all-r`.
+
+## MATLAB / Octave
+
+The MATLAB/Octave binding ships the `+nirs4all` namespace as a zip attached to
+the GitHub Release (`nirs4all-matlab-octave-<version>.zip`). Unzip it and add the
+folder `nirs4all` that it holds to your path:
+
+```matlab
+addpath('/path/to/nirs4all')
+```
+
+Octave then warns that `workspace.m` "shadows a built-in function". This has no effect.
+To hide the message, run `warning('off', 'Octave:shadowed-function')` before `addpath`.
+
+Set `NIRS4ALL_CORE_CLI` to the program `nirs4all-core-archive` and `N4M_LIBRARY_PATH` to
+the Methods library. The package needs nothing else. Its tests run in Octave only.

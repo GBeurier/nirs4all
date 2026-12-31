@@ -1,0 +1,1 @@
+{"id": "single_split", "sample_ids": ["s00", "s11", "s05", "s16", "s10", "s04", "s15", "s09", "s03", "s14", "s08", "s02"], "partition_mode": "resampled", "folds": [{"fold_id": "holdout", "train_sample_ids": ["s08", "s05", "s03", "s11", "s09", "s14", "s16", "s00", "s04"], "validation_sample_ids": ["s15", "s02", "s10"]}]}

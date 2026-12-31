@@ -1,0 +1,41 @@
+schema: nirs4all.test-scenario.v0
+id: columns.sources
+title: "The number of columns after each step, for two sources and a choice, before any fit"
+families: [T03]
+origin:
+  kind: definition
+  ref: "The numbers of the recipe: a scaling keeps the columns, a choice of k columns gives k, and a PCA at most its components"
+route: columns
+operations: [columns]
+recipe:
+  columns: {nir: 20, raman: 30}
+  pipeline:
+    schema: dag-ml.pipeline-dsl.v1
+    dsl:
+      - branch:
+          by_source: true
+          steps:
+            nir: [{class: "n4m:preprocessing.scatter.snv"}]
+            raman: [{class: "n4m:preprocessing.feature_selection.flexible_pca", params: {n_components: 4}}]
+      - {merge: features}
+      - {class: "n4m:preprocessing.scaling.standard_scale"}
+      - _or_:
+          - {class: "n4m:preprocessing.scatter.snv"}
+          - {class: "n4m:preprocessing.feature_selection.flexible_pca", params: {n_components: 6}}
+      - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 5}}}
+expect:
+  outcome: run
+  columns:
+    refusal: null
+    steps:
+      - {step: 1, sources: [nir], reads: {form: exact, columns: 20}, gives: {form: exact, columns: 20}}
+      - {step: 1, sources: [raman], reads: {form: exact, columns: 30}, gives: {form: at_most, columns: 4}}
+      # The merge puts the branches side by side: 20 columns and at most 4.
+      - {step: 2, sources: [nir, raman], reads: {form: at_most, columns: 24}, gives: {form: at_most, columns: 24}}
+      - {step: 3, reads: {form: at_most, columns: 24}, gives: {form: at_most, columns: 24}}
+      - {step: 4, variants: [0], reads: {form: at_most, columns: 24}, gives: {form: at_most, columns: 24}}
+      - {step: 4, variants: [1], reads: {form: at_most, columns: 24}, gives: {form: at_most, columns: 6}}
+      # Numbers of columns say nothing of the targets.
+      - {step: 5, variants: [0], reads: {form: at_most, columns: 24}, gives: {form: unknown}}
+      - {step: 5, variants: [1], reads: {form: at_most, columns: 6}, gives: {form: unknown}}
+  cross_host: {numeric_atol: 0.0}

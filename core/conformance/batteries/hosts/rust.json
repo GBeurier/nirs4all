@@ -1,0 +1,7 @@
+{
+  "schema": "nirs4all.node-battery-host.v0",
+  "host": "rust",
+  "augmentation_scope": "training rows of each fold",
+  "refusals": {},
+  "tolerances": {}
+}

@@ -1,0 +1,18 @@
+schema: nirs4all.test-scenario.v0
+id: native.structural.null_feature_refused
+title: "A missing spectrum value is refused, not imputed"
+families: [T05]
+origin:
+  kind: new
+  ref: "task item 3"
+route: native
+data: data/native_dense_14x3.null_feature.json
+operations: [fit]
+recipe:
+  steps:
+    - {method_id: preprocessing.scaling.standard_scale, role: transformer}
+    - {method_id: models.regularized.ridge, role: regressor, params: {scale_x: false}}
+  candidates:
+    - {alpha: 1.0}
+expect:
+  outcome: {refused: "1 of 6 rows have missing values (1 cells), and the step `preprocessing.scaling.standard_scale` needs a number in every cell"}

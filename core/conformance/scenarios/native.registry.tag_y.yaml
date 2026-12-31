@@ -1,0 +1,33 @@
+schema: nirs4all.test-scenario.v0
+id: native.registry.tag_y
+title: "A tag on outlying labels marks rows and changes no result"
+families: [T04]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_tags_exclude.py::tag_only_no_removal"
+  adaptation: "The splitter comes first."
+route: native
+data: data/native_spectra_no_folds.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {split: {class: "n4m:splitters.kennard_stone", params: {test_size: 0.3}}}
+    - {tag: {class: "n4m:filters.y_outlier"}}
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+# The expected values are those of the same recipe without the tag. No filter runs for new rows, which have no y.
+expect:
+  outcome: run
+  anchor: anchors/native.option.refit_params.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: anchor}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

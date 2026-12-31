@@ -1,0 +1,35 @@
+schema: nirs4all.test-scenario.v0
+id: native.sources.named
+title: "Other steps for each source, by its name"
+families: [T02]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_multi_source.py::multi_source_by_source_branch_distinct_preproc"
+  adaptation: "One source has no step, one has two."
+route: native
+data: data/dense_three_sources.json
+query_record: data/dense_three_sources.reversed.query_record.json
+retrain_data: data/dense_three_sources.other_test.json
+operations: [fit, export, load, predict, retrain]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - branch: {by_source: true, steps: {swir: [{class: "n4m:preprocessing.scaling.standard_scale"}, {class: "n4m:preprocessing.scatter.snv"}], spectra: [], mir: [{class: "n4m:preprocessing.scatter.msc"}]}}
+    - {merge: concat}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+# The recipe has another order than the dataset: the columns keep the order of the dataset.
+# The steps of the first two sources, exchanged, give 0.240 instead of 0.200.
+expect:
+  outcome: run
+  anchor: anchors/native.sources.named.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  retrain: {invariant: [oof_averages, training_influence, outputs], atol: 0.0}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

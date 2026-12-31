@@ -1,0 +1,131 @@
+[package]
+name = "nirs4all"
+version = "0.11.2"
+edition.workspace = true
+rust-version = "1.89"
+license.workspace = true
+repository.workspace = true
+description = "Portable nirs4all aggregate binding over formats, IO, datasets, methods, dag-ml, and dag-ml-data"
+readme = "README.md"
+homepage = "https://nirs4all.org"
+documentation = "https://nirs4all-core.readthedocs.io/en/latest/"
+keywords = ["nirs", "spectroscopy", "chemometrics", "bindings"]
+include = [
+    "Cargo.toml",
+    "build.rs",
+    "README.md",
+    "LICENSES/CECILL-2.1.txt",
+    "LICENSES/AGPL-3.0-or-later.txt",
+    "src/**/*.rs",
+    "src/r_provider_probe.R",
+    "src/r_provider_resolve.R",
+    "tests/fixtures/methods/**",
+    "tests/methods_*.rs",
+    "tests/support/methods.rs",
+    "tests/n4a_container.rs",
+    "tests/n4a_owner_roundtrip.rs",
+    "tests/n4a_owned.rs",
+    "tests/n4a_owner_semantic.rs",
+    "tests/n4a_owner_native_predict.rs",
+    "tests/n4a_owner_calibrate.rs",
+    "tests/n4a_owner_portable.rs",
+    "tests/n4a_wasm_exchange.rs",
+    "tests/n4a_exchange.rs",
+    "tests/later_files.rs",
+    "tests/readme_examples.rs",
+    "tests/n4a_cli.rs",
+    "tests/n4a_unbounded.rs",
+    "tests/charts.rs",
+    "tests/procedure_charts.rs",
+    "tests/fixtures/procedure_charts_v1/**",
+    "tests/fixtures/n4a_native_actions_v1/**",
+    "tests/parity/fixtures/n4a_v1/**",
+    "tests/parity/fixtures/model_1_10.n4a",
+    "tests/parity/fixtures/n4a_host_opaque_v1/**",
+    "tests/parity/fixtures/workspace_snapshot_v2/**",
+    "tests/parity/fixtures/portable_kennard_stone_snv_pls.json",
+    "tests/parity/fixtures/portable_kennard_stone_snv_pls.yaml",
+    "tests/parity/fixtures/portable_methods_pipeline.json",
+    "tests/parity/fixtures/portable_methods_pipeline.yaml",
+    "tests/parity/fixtures/portable_savgol_pls.json",
+    "tests/parity/fixtures/portable_savgol_pls.yaml",
+    "tests/parity/fixtures/portable_snv_pls.json",
+    "tests/parity/fixtures/portable_snv_pls.yaml",
+    "tests/parity/fixtures/execution_contract_cases.json",
+    "tests/parity/fixtures/n4m_roles_v8_python_trained.json",
+    "tests/parity/fixtures/n4m_roles_v8_python_named.json",
+    "tests/parity/fixtures/n4m_role_pipeline_methods.json",
+    "tests/parity/expected/portable_python_oracle.json",
+    "tests/parity/expected/portable_split_order.json",
+    "tests/parity/expected/n4m_roles_v8_named_refit_methods139.json",
+    "tests/parity/expected/n4m_roles_methods110.json",
+]
+
+[lib]
+path = "src/lib.rs"
+
+# The launcher of the shared scenarios (conformance/README.md) takes a folder.
+[[test]]
+name = "conformance"
+path = "tests/conformance/run_scenarios.rs"
+harness = false
+
+# The runner of the node battery (conformance/batteries/README.md) takes a folder too.
+[[test]]
+name = "node_battery"
+path = "tests/conformance/run_batteries.rs"
+harness = false
+
+[features]
+# The bundled aggregate is methods + formats + io (+ dag-ml). nirs4all-datasets
+# stays EXTERNAL/OPTIONAL to avoid bloat: it is exposed behind this OFF-by-default
+# feature. Enabling it only un-gates the `datasets` upstream surface in this
+# crate; it pulls in NO extra compiled dependency (the Rust binding delegates to
+# the datasets host at runtime, it never vendors the datasets crate).
+default = ["methods-dynamic"]
+onnx-linear = ["dag_ml_core/onnx-linear"]
+datasets = []
+# Methods runtime: exactly one of the next two features. n4m 0.8 stops the build
+# with a compile error when neither or both are enabled (Cargo unifies features
+# across the whole graph), so a process maps one libn4m image by construction.
+#
+# `methods-dynamic` (default): callers select one exact libn4m file at run time;
+# Core attests its bytes and loads a private snapshot of it.
+methods-dynamic = ["n4m/dynamic", "dep:libloading"]
+# `methods-linked`: the system loader maps libn4m before `main` (build with
+# `--no-default-features --features methods-linked` and N4M_LIB_DIR). Core never
+# opens, copies or configures a library file; a path argument is accepted only
+# when it names the mapped image. Linux only: the attestation reads /proc/self/maps.
+methods-linked = ["n4m/linked"]
+
+[dependencies]
+base64 = "0.23"
+crc32fast = "1.5"
+dag_ml_crate = { package = "dag-ml", version = "0.13" }
+dag_ml_core = { package = "dag-ml-core", version = "0.13" }
+dag_ml_results = { package = "dag-ml-results", version = "0.13" }
+dag_ml_data_crate = { package = "dag-ml-data", version = "0.4" }
+dag_ml_data_provider_crate = { package = "dag-ml-data-provider", version = "0.4" }
+# Draws the charts (src/charts/draw.rs only).
+kuva = { version = "0.6", features = ["png"] }
+libloading = { version = "0.8", optional = true }
+n4m = { version = "0.8", default-features = false }
+nirs4all_formats_crate = { package = "nirs4all-formats", version = "0.6", default-features = false }
+nirs4all_io_crate = { package = "nirs4all-io", version = "0.8" }
+nirs4all-io-core = "0.8"
+nirs4all_io_dagml = { package = "nirs4all-io-dagml", version = "0.8" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+# Maintained API-compatible YAML implementation; avoids unmaintained unsafe-libyaml.
+serde_yaml = { package = "yaml_serde", version = "0.10.7" }
+sha2 = "0.10"
+tempfile = "3"
+unicode-normalization = "0.1"
+
+# Local project history. The browser binding has its own snapshot transport.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+zip = { version = "9.1.3", default-features = false }
+
+[target.'cfg(all(target_os = "linux", target_endian = "little"))'.dependencies]
+libc = "0.2"

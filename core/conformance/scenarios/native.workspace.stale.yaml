@@ -1,0 +1,19 @@
+schema: nirs4all.test-scenario.v0
+id: native.workspace.stale
+title: "A writer saves a recipe and an older handle tries to remove it"
+families: [T10]
+origin:
+  kind: new
+  ref: "A writer saves a recipe and an older handle tries to remove it"
+route: native
+data: data/native_dense_14x3.json
+operations: [stale]
+recipe:
+  dsl:
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0}}}
+  schema: dag-ml.pipeline-dsl.v1
+expect:
+  outcome: {refused: "revision_conflict"}
+hosts:
+  browser:
+    pending: {refused: "A page has no folder", gap: "A workspace is a folder on a disk"}

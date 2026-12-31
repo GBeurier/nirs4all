@@ -1,0 +1,24 @@
+schema: nirs4all.test-scenario.v0
+id: portable.registry.exclude_y
+title: "Outlying labels excluded from the training rows of the split"
+families: [T04]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_tags_exclude.py::exclude_single_y_zscore"
+  adaptation: "Kennard-Stone replaces ShuffleSplit; fewer components for 28 bands. The `exclude` keyword is written as the Methods filter step."
+route: portable
+data: data/portable_dense_40x28.json
+operations: [fit]
+recipe:
+  random_state: 42
+  pipeline:
+    - {class: n4m.KennardStone, params: {test_size: 0.3}}
+    - {class: n4m:filters.y_outlier, params: {method: zscore, threshold: 1.5}}
+    - {class: n4m.SNV}
+    - {model: {class: n4m.PLS, params: {n_components: 4, solver: simpls, scale_x: true, scale_y: true}}}
+# No validation row is removed: the twelve predictions stay.
+expect:
+  outcome: run
+  anchor: anchors/portable.registry.exclude_y.json
+  variants: {param: n_components, atol: 1.0e-09}
+  cross_host: {fields: [], numeric_atol: 0.0}

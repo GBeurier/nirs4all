@@ -1,0 +1,80 @@
+{
+ "provenance": {
+  "method": "NumPy preprocessing and PLS-LDA on the scikit-learn PLSSVD and StandardScaler",
+  "tool": "tools/derive_registry_scenarios.py",
+  "owners": {
+   "nirs4all-methods": "1.11.0"
+  },
+  "origin": "nirs4all/tests/integration/parity/cases_baseline.py::baseline_classification_rf_stratified",
+  "cross_checks": {
+   "sklearn_scores": {
+    "accuracy": 0.7777777777777778,
+    "balanced_accuracy": 0.7777777777777778,
+    "f1": 0.7381766381766383
+   }
+  }
+ },
+ "names": [
+  "1",
+  "10",
+  "2"
+ ],
+ "selection": {
+  "ranked_scores": [
+   0.7777777777777778
+  ]
+ },
+ "selected_pipeline": 0,
+ "oof": {
+  "nir-36": 1.0,
+  "nir-37": 2.0,
+  "nir-03": 0.0,
+  "nir-04": 0.0,
+  "nir-39": 0.0,
+  "nir-05": 0.0,
+  "nir-00": 1.0,
+  "nir-06": 1.0,
+  "nir-01": 1.0,
+  "nir-07": 1.0,
+  "nir-19": 1.0,
+  "nir-08": 1.0,
+  "nir-20": 2.0,
+  "nir-09": 0.0,
+  "nir-21": 0.0,
+  "nir-10": 0.0,
+  "nir-22": 0.0,
+  "nir-23": 1.0,
+  "nir-12": 1.0,
+  "nir-30": 1.0,
+  "nir-13": 1.0,
+  "nir-25": 1.0,
+  "nir-31": 1.0,
+  "nir-14": 1.0,
+  "nir-26": 0.0,
+  "nir-32": 0.0,
+  "nir-15": 0.0,
+  "nir-27": 0.0,
+  "nir-33": 0.0,
+  "nir-16": 0.0,
+  "nir-28": 0.0,
+  "nir-34": 2.0,
+  "nir-17": 2.0,
+  "nir-29": 1.0,
+  "nir-35": 1.0,
+  "nir-18": 1.0
+ },
+ "replay": {
+  "sample_ids": [
+   "nir-17",
+   "nir-02",
+   "nir-13",
+   "unseen"
+  ],
+  "values": [
+   2.0,
+   1.0,
+   1.0,
+   0.0
+  ]
+ }
+}

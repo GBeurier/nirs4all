@@ -1,0 +1,16 @@
+schema: nirs4all.test-scenario.v0
+id: native.conformal.classes_query_refused
+title: Refuse two observed classes per row during query
+families: [T15]
+origin:
+  kind: definition
+  ref: "A row of probabilities has one observed class."
+route: conformal-rows
+data: data/conformal_rows.classes_query_refused.json
+operations: [calibrate, apply]
+recipe:
+  coverages: [0.5]
+  classes: [low, high]
+  training_ids: []
+expect:
+  outcome: {refused: "row 0 of truth needs 1 values"}

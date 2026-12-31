@@ -1,0 +1,36 @@
+schema: nirs4all.test-scenario.v0
+id: native.augmentation.random_own_seeds
+title: "Two copies from an augmenter drawn at random, each with its own seed"
+families: [T04, T05]
+origin:
+  kind: new
+  ref: "tools/derive_augmentation_scenarios.py"
+route: native
+data: data/native_spectra_40x28.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - sample_augmentation:
+        transformers:
+          - {class: "n4m:augmentation.noise.gaussian_noise", params: {sigma: 0.05, seed: 7}}
+          - {class: "n4m:augmentation.noise.multiplicative_noise", params: {sigma_gain: 0.05, seed: 7}}
+        count: 2
+        selection: random
+        random_state: 42
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+# Equal seeds: the place of the augmenter still gives two different draws.
+expect:
+  outcome: run
+  anchor: anchors/native.augmentation.random_own_seeds.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {generated: anchor}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

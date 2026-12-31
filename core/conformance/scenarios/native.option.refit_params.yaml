@@ -1,0 +1,30 @@
+schema: nirs4all.test-scenario.v0
+id: native.option.refit_params
+title: "`train_params` and `refit_params` replace the parameters of the operator, and `use_all_partitions` changes nothing"
+families: [T04]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_refit_predict.py::refit_params_use_all_partitions"
+route: native
+data: data/native_spectra_no_folds.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {split: {class: "n4m:splitters.kennard_stone", params: {test_size: 0.3}}}
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}, train_params: {n_components: 4}, refit_params: {n_components: 4, use_all_partitions: true}}
+# The numbers are those of the same recipe with these values in `params`.
+expect:
+  outcome: run
+  anchor: anchors/native.option.refit_params.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: anchor}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

@@ -1,0 +1,177 @@
+# The shared scenarios of conformance/. A pull request checks the pack itself.
+# The five hosts run on demand: this checkout is Core, the owner packages are
+# the published ones, and the SDK checkouts are the given refs.
+name: Shared conformance
+
+on:
+  pull_request:
+    paths:
+      - conformance/**
+      - bindings/matlab/tests/conformance/**
+      - bindings/rust/nirs4all/tests/conformance/**
+      - bindings/wasm/tests/conformance/**
+      - .github/workflows/conformance.yml
+  workflow_dispatch:
+    inputs:
+      sdk_ref:
+        description: Python SDK commit, branch or tag
+        type: string
+        default: main
+      r_ref:
+        description: R SDK commit, branch or tag
+        type: string
+        default: main
+      dag:
+        description: Published DAG-ML version
+        type: string
+        default: "0.13.0"
+      io:
+        description: Published IO version
+        type: string
+        default: "0.8.0"
+      methods:
+        description: Published Methods version
+        type: string
+        default: "1.11.0"
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    name: Verifier and scenario files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Read every scenario
+        run: |
+          cargo build --release --locked --manifest-path conformance/verifier/Cargo.toml
+          for scenario in conformance/scenarios/*.yaml; do
+            conformance/verifier/target/release/n4t-verify plan "$scenario" > plan.json
+            python3 - "$scenario" <<'PY'
+          import json, os, sys
+          plan = json.load(open("plan.json"))
+          if sys.argv[1] != f"conformance/scenarios/{plan['id']}.yaml":
+              raise SystemExit(f"{sys.argv[1]} holds the scenario {plan['id']}")
+          for name, value in plan.items():
+              if isinstance(value, str) and value.startswith("/") and not os.path.exists(value):
+                  raise SystemExit(f"{plan['id']}: {name} is missing: {value}")
+          PY
+          done
+      - name: Keep the pack out of the published crate
+        run: |
+          cargo package --list --locked -p nirs4all > crate.txt
+          ! grep -E "conformance|n4t-verify" crate.txt
+
+  hosts:
+    name: Python, R, Octave, Node and Rust
+    if: github.event_name == 'workflow_dispatch'
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      DAG_VERSION: ${{ inputs.dag }}
+      IO_VERSION: ${{ inputs.io }}
+      METHODS_VERSION: ${{ inputs.methods }}
+      CUDA_VISIBLE_DEVICES: ""
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.0
+        with:
+          repository: GBeurier/nirs4all
+          ref: ${{ inputs.sdk_ref }}
+          path: clients/sdk
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.0
+        with:
+          repository: GBeurier/nirs4all-r
+          ref: ${{ inputs.r_ref }}
+          path: clients/r
+          persist-credentials: false
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v6.4.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: jetli/wasm-pack-action@0d096b08b4e5a7de8c28de67e11e945404e9eefa # v0.4.0
+        with:
+          version: "v0.15.0"
+      - name: Install Linux tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends octave r-base-dev r-cran-bit64 r-cran-digest r-cran-jsonlite r-cran-pls r-cran-yaml golang-go
+          python -m venv "$RUNNER_TEMP/venv"
+          {
+            echo "PYTHON=$RUNNER_TEMP/venv/bin/python"
+            echo "NIRS4ALL_HOST_PYTHON=$RUNNER_TEMP/venv/bin/python"
+            echo "NIRS4ALL_HOST_R=$(command -v Rscript)"
+            echo "NODE_CLIENT=$RUNNER_TEMP/node"
+            echo "R_LIBS_USER=$RUNNER_TEMP/rlib"
+            echo "NIRS4ALL_SDK=$PWD/clients/sdk"
+            echo "NIRS4ALL_R=$PWD/clients/r"
+          } >> "$GITHUB_ENV"
+      - name: Install Python with this Core
+        run: |
+          "$PYTHON" -m pip install "dag-ml==$DAG_VERSION" "nirs4all-io==$IO_VERSION" \
+            "nirs4all-methods==$METHODS_VERSION" ./bindings/python ./clients/sdk
+          "$PYTHON" -m pip check
+          library=$("$PYTHON" -I -c 'from pathlib import Path; import n4m; print(Path(n4m.__file__).parent / "lib/libn4m.so")')
+          echo "N4M_LIBRARY_PATH=$library" >> "$GITHUB_ENV"
+          echo "N4M_LIB_PATH=$library" >> "$GITHUB_ENV"
+          echo "N4M_EXPECTED_LIBRARY_SHA256=$(sha256sum "$library" | cut -d" " -f1)" >> "$GITHUB_ENV"
+      - name: Build the native commands
+        run: |
+          cargo build --locked -p nirs4all --bin nirs4all-core-archive
+          echo "NIRS4ALL_CORE_CLI=$PWD/target/debug/nirs4all-core-archive" >> "$GITHUB_ENV"
+          cargo install dag-ml-cli --version "=$DAG_VERSION" --locked --debug --root "$RUNNER_TEMP/dag"
+          echo "NIRS4ALL_DAGML_CLI=$RUNNER_TEMP/dag/bin/dag-ml-cli" >> "$GITHUB_ENV"
+      - name: Install this npm package and its peers
+        run: |
+          npm ci --prefix bindings/wasm
+          mkdir "$NODE_CLIENT"
+          npm pack ./bindings/wasm --pack-destination "$RUNNER_TEMP"
+          npm install --prefix "$NODE_CLIENT" --ignore-scripts --no-fund --no-audit --save-exact \
+            "$RUNNER_TEMP"/nirs4all-*.tgz "@nirs4all/io-wasm@$IO_VERSION" "@nirs4all/methods@$METHODS_VERSION" \
+            "dag-ml-wasm@$DAG_VERSION" dag-ml-data-wasm@0.4.0
+      - name: Install R against the same Methods library
+        run: |
+          mkdir -p "$R_LIBS_USER" "$RUNNER_TEMP/bindings"
+          cd "$RUNNER_TEMP/bindings"
+          curl -fsSLO --retry 3 "https://github.com/GBeurier/nirs4all-methods/releases/download/v$METHODS_VERSION/n4m_$METHODS_VERSION.tar.gz"
+          tar -xzf "n4m_$METHODS_VERSION.tar.gz"
+          export N4M_INCLUDE_DIR="$PWD/n4m/src/vendor/cpp/include" N4M_GENERATED_DIR="$PWD/n4m/src/vendor/generated"
+          export N4M_LIB_DIR="$(dirname "$N4M_LIBRARY_PATH")"
+          N4M_R_LINK_PREBUILT=1 R CMD INSTALL -l "$R_LIBS_USER" n4m
+          for archive in dagmldata_0.4.0.tar.gz nirs4allformats_0.6.0.tar.gz \
+                         "dagml_$DAG_VERSION.tar.gz" "nirs4allio_$IO_VERSION.tar.gz"; do
+            curl -fsSLO --retry 3 "https://gbeurier.r-universe.dev/src/contrib/$archive"
+            R CMD INSTALL -l "$R_LIBS_USER" "$archive"
+          done
+          R CMD INSTALL -l "$R_LIBS_USER" "$GITHUB_WORKSPACE/clients/r"
+      - name: Run the scenarios on the five hosts
+        run: |
+          for launcher in clients/sdk clients/r; do test -f "$launcher/tests/conformance/run.sh"; done
+          conformance/run_all.sh evidence
+      - name: Run the negative controls of the verifier
+        run: python3 conformance/tools/negative_controls.py evidence
+      - uses: actions/upload-artifact@v7.0.1
+        if: always()
+        with:
+          name: conformance-evidence
+          path: evidence/**/*.json
+          if-no-files-found: warn

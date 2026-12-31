@@ -1,0 +1,34 @@
+schema: nirs4all.test-scenario.v0
+id: host.tune.topology_without_groups_refused
+title: "A search over topologies refuses a split on a missing batch column"
+families: [T04, T07]
+origin:
+  kind: new
+  ref: "The search of host.tune.topology on rows without batch names."
+route: host
+data: data/composition_plain_12x3.json
+folds: data/composition_batches.folds.json
+operations: [fit]
+recipe:
+  pipeline:
+    - _or_: [null, {class: "python:sklearn.preprocessing.StandardScaler"}]
+    - split: {class: "python:sklearn.model_selection.GroupKFold", params: {n_splits: 2}}
+      group_by: batch
+    - model:
+        _or_:
+          - {class: "python:sklearn.linear_model.Ridge", params: {alpha: 1.0}}
+          - {class: "python:sklearn.cross_decomposition.PLSRegression", params: {n_components: 1, scale: false}}
+  run:
+    random_state: 17
+    tuning:
+      engine: n4m
+      sampler: random
+      seed: 17
+      metric: rmse
+      direction: minimize
+      n_trials: 24
+      space:
+        model.alpha: {type: categorical, choices: [0.125, 8.0]}
+        model.n_components: {type: int, low: 1, high: 2}
+expect:
+  outcome: {refused: "the metadata of the dataset has no column `batch`"}

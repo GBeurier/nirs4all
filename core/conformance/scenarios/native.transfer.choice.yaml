@@ -1,0 +1,32 @@
+schema: nirs4all.test-scenario.v0
+id: native.transfer.choice
+title: "`auto_transfer_preproc`: the scatter correction brings the test rows of another instrument close to the training rows"
+families: [T04]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/test_auto_transfer_preproc.py"
+  adaptation: "The choice is made once, before the folds, and reads no target. The test rows have another gain and offset, which the scatter correction removes and the scaler keeps."
+route: native
+data: data/native_instruments_40x28.json
+query: data/native_instruments_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - auto_transfer_preproc:
+        preprocessing_spec: [{class: "n4m:preprocessing.scaling.standard_scale"}, {class: "n4m:preprocessing.scatter.snv"}]
+        n_components: 3
+        top_k: 1
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+expect:
+  outcome: run
+  anchor: anchors/native.transfer.choice.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

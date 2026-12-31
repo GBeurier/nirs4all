@@ -1,0 +1,20 @@
+schema: nirs4all.test-scenario.v0
+id: native.residual.no_learner_refused
+title: "A residual model without a learner is refused"
+families: [T09, T06]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/test_ported_a_residual_oof_oracle.py"
+  adaptation: "The rows and folds of host.residual.no_learner_refused, with the Methods operators."
+route: native
+data: data/native_composition_12x3.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {class: "n4m:preprocessing.scaling.standard_scale"}
+    - residual:
+        base: {class: "n4m:models.pls.pls_regression", params: {n_components: 1, solver: nipals, scale_x: true, scale_y: true}}
+expect:
+  outcome: {refused: "a residual model needs both `base` and `learner`"}

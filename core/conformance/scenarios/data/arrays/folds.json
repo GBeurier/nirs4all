@@ -1,0 +1,42 @@
+{
+ "folds": [
+  {
+   "fold_id": "fold0",
+   "train_sample_ids": [
+    "s11",
+    "s16",
+    "s04",
+    "s09",
+    "s14",
+    "s02"
+   ],
+   "validation_sample_ids": [
+    "s00",
+    "s05",
+    "s10",
+    "s15",
+    "s03",
+    "s08"
+   ]
+  },
+  {
+   "fold_id": "fold1",
+   "train_sample_ids": [
+    "s00",
+    "s05",
+    "s10",
+    "s15",
+    "s03",
+    "s08"
+   ],
+   "validation_sample_ids": [
+    "s11",
+    "s16",
+    "s04",
+    "s09",
+    "s14",
+    "s02"
+   ]
+  }
+ ]
+}

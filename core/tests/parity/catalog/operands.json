@@ -1,0 +1,14 @@
+[
+  [{"role":"regressor","method_id":"models.pls.kernel","params":{},"allow_training_rows_in_artifact":true}],
+  [{"role":"regressor","method_id":"models.regularized.weighted_pls","params":{},"fit_inputs":{"sample_weight":{"metadata":"weight"},"y":{"target":"response"}}}],
+  [{"role":"regressor","method_id":"models.transfer.di_pls","params":{},"fit_inputs":{"X_target":"reference"}}],
+  [{"role":"regressor","method_id":"models.ensembles.bagging_pls","params":{"n_estimators":2},"fit_inputs":{"draws":[]}}],
+  [{"role":"transformer","method_id":"preprocessing.orthogonalization.epo","params":{},"fit_inputs":{"external_parameter":{"metadata":"temperature"},"y":{"target":"response"}}},
+   {"role":"regressor","method_id":"models.regularized.ridge","params":{}}],
+  [{"role":"transformer","method_id":"preprocessing.resampling.axis_unit_conversion","params":{},"fit_inputs":{"axis":{"source":true,"unit":"nm"}}},
+   {"role":"regressor","method_id":"models.regularized.ridge","params":{}}],
+  [{"role":"transformer","method_id":"models.transfer.ds","params":{},"fit_inputs":{"target_domain":"standards"}},
+   {"role":"regressor","method_id":"models.regularized.ridge","params":{}}],
+  [{"role":"selector","method_id":"selection.interval_select","params":{"interval_width":4,"cv":3},"fit_inputs":{"fold_ids":{"metadata":"inner"}}},
+   {"role":"regressor","method_id":"models.regularized.ridge","params":{}}]
+]

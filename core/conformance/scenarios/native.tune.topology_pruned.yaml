@@ -1,0 +1,41 @@
+schema: nirs4all.test-scenario.v0
+id: native.tune.topology_pruned
+title: "A pruned trial is recorded without a score and never wins"
+families: [T04, T07]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/api/test_structural_hpo_preprocessing_chains.py"
+  adaptation: "The data of host.tune.topology, with its two group folds declared, and the Methods scaler and models."
+route: native
+data: data/composition_batches_12x3.record.json
+query: data/composition_batches.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - _or_: [null, {class: "n4m:preprocessing.scaling.standard_scale"}]
+    - model:
+        _or_:
+          - {class: "n4m:models.regularized.ridge", params: {scale_x: false}}
+          - {class: "n4m:models.pls.pls_regression", params: {scale_x: false, scale_y: false}}
+  tuning:
+    engine: n4m
+    pruner: median
+    seed: 17
+    n_trials: 20
+    space:
+      model.alpha: {type: float, low: 0.01, high: 10.0, log: true}
+      model.n_components: {type: int, low: 1, high: 2}
+# The sampler is absent: TPE, as in the Python SDK.
+expect:
+  outcome: run
+  anchor: anchors/native.tune.topology_pruned.json
+  search: {atol: 1.0e-10}
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

@@ -1,0 +1,67 @@
+{
+ "provenance": {
+  "kind": "independent-reference",
+  "source": "tools/derive_composition_scenarios.py: NumPy preprocessing, scikit-learn model, pipelines written by the tool",
+  "numpy": "2.4.6",
+  "scikit_learn": "1.9.1"
+ },
+ "selection": {
+  "ranked_scores": [
+   0.16234996119698142,
+   0.2070632245104153
+  ]
+ },
+ "pipelines": [
+  {
+   "steps": "snv, pls n_components=2 scale_x=True",
+   "rmse": 0.2070632245104153
+  },
+  {
+   "steps": "snv, pls n_components=4 scale_x=False",
+   "rmse": 0.16234996119698142
+  }
+ ],
+ "selected_pipeline": 1,
+ "oof": {
+  "nir-30": 1.0444361788909322,
+  "nir-13": 0.9637377714440728,
+  "nir-08": 1.0524335214326483,
+  "nir-14": 0.8626966027080508,
+  "nir-04": 0.3429929902873532,
+  "nir-10": 0.2579533285649442,
+  "nir-39": 0.3372700693523779,
+  "nir-29": 1.0052904229323323,
+  "nir-12": 1.1839485499598033,
+  "nir-35": 1.025702049203578,
+  "nir-01": 1.132573949859616
+ },
+ "replay": {
+  "sample_ids": [
+   "nir-17",
+   "nir-02",
+   "nir-13",
+   "unseen"
+  ],
+  "values": [
+   0.9135655672729512,
+   1.1326613669876808,
+   0.9532044923464257,
+   -0.10398826730516275
+  ]
+ },
+ "folds": [
+  [
+   "nir-01",
+   "nir-04",
+   "nir-08",
+   "nir-10",
+   "nir-12",
+   "nir-13",
+   "nir-14",
+   "nir-29",
+   "nir-30",
+   "nir-35",
+   "nir-39"
+  ]
+ ]
+}

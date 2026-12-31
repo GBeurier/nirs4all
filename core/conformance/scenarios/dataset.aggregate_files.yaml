@@ -1,0 +1,32 @@
+schema: nirs4all.test-scenario.v0
+id: dataset.aggregate_files
+title: "Files with `aggregate` alone: the folds keep the scans of a leaf together"
+families: [T01, T05]
+origin:
+  kind: definition
+  ref: "nirs4all 1.10.0 did this for a dataset configuration; tools/derive_dataset_scenarios.py"
+route: native
+# The host reads the files of `dataset_files`. `data` has the same rows, for the verifier.
+data: data/leaves.record.json
+dataset_files: data/leaves/dataset.json
+query: data/leaves.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {split: kfold, n_splits: 3}
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 0.5, scale_x: false}}}
+# Folds that cut the leaves give another score: `other_scores` of the anchor. host.dataset.aggregate_arrays has the
+# same rows as arrays.
+expect:
+  outcome: run
+  anchor: anchors/dataset.aggregate_files.json
+  dataset: {}
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: anchor, groups: origin}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

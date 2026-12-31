@@ -1,0 +1,16 @@
+schema: nirs4all.test-scenario.v0
+id: portable.core.fractional_components_refused
+title: "A fractional component count is refused, not rounded"
+families: [T01]
+origin:
+  kind: core-fixture
+  ref: "nirs4all-core/bindings/rust/nirs4all/tests/parity/fixtures/execution_contract_cases.json::components_1.9"
+route: portable
+data: data/portable_dense_40x28.json
+operations: [fit]
+recipe:
+  random_state: 42
+  pipeline:
+    - {model: {class: n4m.PLS, params: {n_components: 1.9}}}
+expect:
+  outcome: {refused: "n_components: integer in 1..i32::MAX required"}

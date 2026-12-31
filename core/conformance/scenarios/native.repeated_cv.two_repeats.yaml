@@ -1,0 +1,32 @@
+schema: nirs4all.test-scenario.v0
+id: native.repeated_cv.two_repeats
+title: "Fold list: the OOF value of a row is the mean of its two visits"
+families: [T05]
+origin:
+  kind: new
+  ref: "tools/derive_repeated_cv.py"
+route: native
+data: data/native_dense_14x3.no_folds.json
+folds: data/repeated_cv.two_repeats.folds.json
+query: data/native_dense_14x3.query.json
+retrain_data: data/native_dense_14x3.no_folds.json
+operations: [fit, export, load, predict, retrain]
+recipe:
+  steps:
+    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}
+  candidates:
+    - {}
+expect:
+  outcome: run
+  anchor: anchors/repeated_cv.two_repeats.json
+  warnings: ["not predicted during training: 2 rows of the `test` partition"]
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-12}
+  oof: {atol: 1.0e-12}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: listed}
+  retrain: {same_folds: true}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-12}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

@@ -1,0 +1,40 @@
+schema: nirs4all.test-scenario.v0
+id: native.generator.constraints
+title: "Constraints between the steps of a generated pipeline"
+families: [T03, T07]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/unit/pipeline/config/test_generator_phase4.py"
+route: native
+data: data/native_dense_14x3.json
+query: data/native_dense_14x3.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - _or_:
+          - {class: "n4m:preprocessing.scaling.standard_scale"}
+          - {class: "n4m:preprocessing.scatter.snv"}
+          - {class: "n4m:preprocessing.baselines.detrend", params: {polyorder: 1}}
+          - {class: "n4m:preprocessing.derivatives.first_derivative", params: {delta: 1.0, edge_order: 2}}
+      pick: 2
+      _mutex_: [[{class: "n4m:preprocessing.baselines.detrend", params: {polyorder: 1}}, {class: "n4m:preprocessing.derivatives.first_derivative", params: {delta: 1.0, edge_order: 2}}]]
+      _requires_: [[{class: "n4m:preprocessing.scatter.snv"}, {class: "n4m:preprocessing.baselines.detrend", params: {polyorder: 1}}]]
+      _exclude_: [[{class: "n4m:preprocessing.scaling.standard_scale"}, {class: "n4m:preprocessing.derivatives.first_derivative", params: {delta: 1.0, edge_order: 2}}]]
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}}
+# Six pairs, two survivors: scaler and detrend (RMSE 13.20), SNV and detrend (15.12). Each constraint
+# removes a pair with a lower RMSE (10.23, 10.72 and 8.27), so a constraint that is not applied changes
+# the winner. Published packages: nirs4all 1.10.0 gives the same result; nirs4all-core 0.10.0 does not
+# read this recipe.
+expect:
+  outcome: run
+  anchor: anchors/native.generator.constraints.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: declared_folds
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

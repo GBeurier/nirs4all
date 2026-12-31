@@ -1,0 +1,56 @@
+{
+  "role": [
+    [
+      ",\"native_estimator_descriptor\":{\"descriptor_type\":\"dagml.native_estimator_descriptor.v1\",\"schema_version\":1,\"artifact_sha256\":\"5749e0bb1e3c071e92e4f58e2cf18fec113591134e0a70e709ed9407d015b4e7\",\"owner_controller\":\"controller:n4m.regressor\",\"format\":\"N4ME\",\"method_id\":\"models.pls.pls_regression\",\"roles\":[\"transformer\",\"regressor\"],\"capabilities\":[\"affine\",\"predict\",\"serializable\",\"transform\"],\"descriptor_fingerprint\":\"5dad642158bce14f0ad0bd7b945eeeaf89f188383c08ff10bf4e853943534e7e\"}",
+      ",\"native_estimator_descriptor\":{\"descriptor_type\":\"dagml.native_estimator_descriptor.v1\",\"schema_version\":1,\"artifact_sha256\":\"5749e0bb1e3c071e92e4f58e2cf18fec113591134e0a70e709ed9407d015b4e7\",\"owner_controller\":\"controller:n4m.regressor\",\"format\":\"N4ME\",\"method_id\":\"models.pls.pls_regression\",\"roles\":[\"classifier\"],\"capabilities\":[\"affine\",\"predict\",\"serializable\",\"transform\"],\"descriptor_fingerprint\":\"aa7766d601ae535fd04789d3d71fe64a883f0dbb161ace9a8ef42652893dc251\"}"
+    ],
+    [
+      "6aa72688a1c8285d426b0d2659ea0fb2006db71ac46a674b42b03e4ed994d5b4",
+      "faa2bab37df8ece56afb450e78e50923ee374e2594c6f89fa075dc85bcfe2f1e"
+    ],
+    [
+      "65631b1546c74490679c400a42fa4e7a4dbce6dfb631f14daf4e5e0874f0b225",
+      "ed31f22d9c35790a2f42a42e737913e45a6643df423e9252e5c0b96208d78f8c"
+    ],
+    [
+      "7d91dc9d862167d3da594500300207be8007a3577f615ed7867d56252a1f688d",
+      "7a327c75c5c614596142441b07fefaef1b86d3355cd3bdc5457624acd3065f9d"
+    ]
+  ],
+  "format": [
+    [
+      ",\"native_estimator_descriptor\":{\"descriptor_type\":\"dagml.native_estimator_descriptor.v1\",\"schema_version\":1,\"artifact_sha256\":\"5749e0bb1e3c071e92e4f58e2cf18fec113591134e0a70e709ed9407d015b4e7\",\"owner_controller\":\"controller:n4m.regressor\",\"format\":\"N4ME\",\"method_id\":\"models.pls.pls_regression\",\"roles\":[\"transformer\",\"regressor\"],\"capabilities\":[\"affine\",\"predict\",\"serializable\",\"transform\"],\"descriptor_fingerprint\":\"5dad642158bce14f0ad0bd7b945eeeaf89f188383c08ff10bf4e853943534e7e\"}",
+      ",\"native_estimator_descriptor\":{\"descriptor_type\":\"dagml.native_estimator_descriptor.v1\",\"schema_version\":1,\"artifact_sha256\":\"5749e0bb1e3c071e92e4f58e2cf18fec113591134e0a70e709ed9407d015b4e7\",\"owner_controller\":\"controller:n4m.regressor\",\"format\":\"OTHER\",\"method_id\":\"models.pls.pls_regression\",\"roles\":[\"transformer\",\"regressor\"],\"capabilities\":[\"affine\",\"predict\",\"serializable\",\"transform\"],\"descriptor_fingerprint\":\"e8d17eef6ac0cb593f130215403aeecbd80784ade45f8865fe4945d7aa3d2082\"}"
+    ],
+    [
+      "6aa72688a1c8285d426b0d2659ea0fb2006db71ac46a674b42b03e4ed994d5b4",
+      "4f835fa7d59eb10d4a6876b8e2eff24050f97910093675ab13577175c1565204"
+    ],
+    [
+      "65631b1546c74490679c400a42fa4e7a4dbce6dfb631f14daf4e5e0874f0b225",
+      "786361fdcd5fa5fc216e17bd0ffc037ca647623ca4851a636c72de7829d9cd0e"
+    ],
+    [
+      "7d91dc9d862167d3da594500300207be8007a3577f615ed7867d56252a1f688d",
+      "4f9ca11db0a39501affb27a4237947a033fc4fd8e4579d6fe93dac924bc00a4e"
+    ]
+  ],
+  "missing": [
+    [
+      ",\"native_estimator_descriptor\":{\"descriptor_type\":\"dagml.native_estimator_descriptor.v1\",\"schema_version\":1,\"artifact_sha256\":\"5749e0bb1e3c071e92e4f58e2cf18fec113591134e0a70e709ed9407d015b4e7\",\"owner_controller\":\"controller:n4m.regressor\",\"format\":\"N4ME\",\"method_id\":\"models.pls.pls_regression\",\"roles\":[\"transformer\",\"regressor\"],\"capabilities\":[\"affine\",\"predict\",\"serializable\",\"transform\"],\"descriptor_fingerprint\":\"5dad642158bce14f0ad0bd7b945eeeaf89f188383c08ff10bf4e853943534e7e\"}",
+      ""
+    ],
+    [
+      "6aa72688a1c8285d426b0d2659ea0fb2006db71ac46a674b42b03e4ed994d5b4",
+      "fb04b07759fd88449e4f6de1dc64efe95128236c86a226c11f0810c1002bd589"
+    ],
+    [
+      "65631b1546c74490679c400a42fa4e7a4dbce6dfb631f14daf4e5e0874f0b225",
+      "2ce66dc91ef12619ef2af2dba031b617b8b1be4e57e250a79be14537421d4cb2"
+    ],
+    [
+      "7d91dc9d862167d3da594500300207be8007a3577f615ed7867d56252a1f688d",
+      "11916b378b3af231937101a409253afdcc0d4d82569a008823b5bf5f14d36ad8"
+    ]
+  ]
+}

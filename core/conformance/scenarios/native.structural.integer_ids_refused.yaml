@@ -1,0 +1,20 @@
+schema: nirs4all.test-scenario.v0
+id: native.structural.integer_ids_refused
+title: "Integer sample IDs are refused, not converted"
+families: [T05]
+origin:
+  kind: new
+  ref: "task item 3"
+route: native
+data: data/native_dense_14x3.integer_ids.json
+operations: [fit]
+recipe:
+  steps:
+    - {method_id: preprocessing.scaling.standard_scale, role: transformer}
+    - {method_id: models.regularized.ridge, role: regressor, params: {scale_x: false}}
+  candidates:
+    - {alpha: 1.0}
+expect:
+  outcome:
+    refused:
+      default: "Nonempty string identities required"

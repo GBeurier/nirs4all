@@ -1,0 +1,18 @@
+# Its own workspace: the released crates neither depend on it nor lock its dependencies.
+[workspace]
+
+[package]
+name = "n4t-verify"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "CECILL-2.1 OR AGPL-3.0-or-later"
+description = "Verifier of the shared nirs4all test scenarios (test tool, never published)"
+
+[dependencies]
+# The plan keeps the number tokens and the key order of a recipe.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+serde_yaml = "0.9"
+
+[profile.release]
+debug = false

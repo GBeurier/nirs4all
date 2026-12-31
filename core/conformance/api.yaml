@@ -1,0 +1,1534 @@
+{
+  "calling": {
+    "python": "A dataset operation is data.name(...) on SpectroDataset. Omit the first argument data. Edits update the object in place.",
+    "r": "Prefix the name with nirs4all_. Pass options by name.",
+    "octave": "Use nirs4all.name and pass options as name and value pairs.",
+    "javascript": "Import the name and pass the options as a final object. Use the namespace for export.",
+    "defaults": "An omitted optional argument uses its default. null leaves the value to Core. An empty selector selects all rows. R and Octave count sources and row positions from one.",
+    "signatures": "The ordered arguments use name:type=default. Host signatures show option packing, host defaults and the extra inputs for local objects. Empty fields denote a scalar, a sequence, an opaque handle or a result selected by the request.",
+    "rust": "A dataset request holds the serialized view and options of IO. For x, x_rows and signal_type, include matrices in view order. Edits return the view for the next operation. The host keeps the matrices.",
+    "command": "The command key names a program command. command itself invokes the program. Sessions, controller functions, operator construction, native_json and the active workspace live in the host process. predict_calibrated and conformal_metrics read the answer of apply_calibration."
+  },
+  "decisions": [
+    "Use pipeline, dataset for run to match Python, R and Octave. Use recipe, data for pipeline_columns because it describes a recipe before fitting. The former Core Python helper took the data first.",
+    "Use object, data for training_columns and trained_on. This puts the training first, as in predict. Use prediction before values in scoring_targets so that the learned cuts travel with the prediction.",
+    "On a page, dataset takes a File or { name, bytes } with a Uint8Array, or a list of them. Use dataset({ train_x: 'Xcal.csv', train_y: 'Ycal.csv' }, null, { files }) for a configuration.",
+    "Use selector before method or count for every row query. A selector is one record, so a metadata column can have the same name as an option. Use sample_ids for a list of ids. The rows table keeps sample because it names the id of one row.",
+    "Use indexes.partition and indexes.sample for add_samples, the row declaration that IO already accepts from Python. A copy needs an augmentation name. Python can also check a processing label.",
+    "For compare_preprocessings, raw maps dataset names to matrices. Preprocessed matrices are grouped first by preprocessing, then by dataset. The command takes ordered name and value pairs at both levels. The summary ranks mean centroid_improvement or spread_improvement, largest first, omitting ratios with a zero raw distance.",
+    "Use a request record for diagnostics because the fields of fold and array requests differ. The task is explicit.",
+    "Use generate for lists of choices and generate_variants for recipe generators. The former gives plans with seeds and the latter returns expanded values.",
+    "Use the names of groups for group_by when no columns are specified in calibrate_predictions. For class probabilities, supply one observed class per row.",
+    "Use prediction for predict_calibrated because it accepts a complete prediction. Use y_pred for a matrix passed to apply_calibration.",
+    "Use conformal_id and robustness_id for saved records so that saving and reading take the same key.",
+    "An omitted refit uses the recipe, then true. Explicit null disables refitting. R checks missing(refit) and Octave uses a sentinel. Browser runs default save_artifacts to false because they have no local workspace. R saves only in a named folder.",
+    "Use the first source by default, numbered 0 in Python and JavaScript and 1 in R and Octave. This preserves existing selection and native array indexing.",
+    "In results (top, best, query and compare) and chart, by_repetition joins scans before scoring. Use true for the declared repetitions, a metadata column name for another grouping, or false to leave scans separate. Only a join takes repetition_method (mean, median or vote) and repetition_exclude_outliers (boolean). These default to the run's settings, otherwise mean and false. In top, aggregated ranks existing sample scores. Dataset and heatmap options keep the name aggregate.",
+    "An omitted coverage is one level of 0.9. Python uses a tuple, R, Octave and JavaScript accept a scalar. Omitted scenarios are empty. The default retraining mode is full and the default results query is top.",
+    "Use selector as in rows for calibration and robustness. Predict calibration rows before evaluation rows and keep the requested row order. Repeat the calibration call only for matched recalibration or a refit. Each scenario inherits random_state unless it sets its own. Recipe and operator seeds keep their names.",
+    "The table gives the common arguments in call order. Each host signature shows which trailing options it groups. Python passes those options as keywords. JavaScript uses an object. Octave uses name and value pairs, and R accepts named arguments.",
+    "A calibration holds its radii, identities and guarantees. apply_calibration returns results containing cells or sets. predict_calibrated attaches intervals to a prediction. These are separate results because a class set has no lower or upper limit.",
+    "One partition name applies to every row. Explicit feature_names and target_names replace matrix column names. A table or named columns supply metadata.",
+    "Explanation indices and half-open group ranges start at zero. Python adds SHAP and LIME callbacks, figure settings, file output and display options.",
+    "Python accepts headers and processing names for arrays, layout and concat_source for NumPy spectra and columns for a pandas table.",
+    "Python can select the local CLI, Methods library and run identifier, open a snapshot and supply serializer identity fields. Its prediction object carries cut points and calibration columns.",
+    "Python run accepts verbosity and Matplotlib display settings. JavaScript sessions also support run as a method. R and Octave use one-based source and row positions."
+  ],
+  "local": {
+    "python": "The framework decorator, is_gpu_available and is_tensorflow_available inspect Python frameworks. export_onnx_linear reads a fitted scikit-learn estimator. Python also converts arrays and data frames, displays SHAP values and draws charts.",
+    "r": "nirs4all_host serves R callbacks. nirs4all_torch and nirs4all_recipes construct steps for those libraries.",
+    "octave": "serve_host runs the MATLAB or Octave callbacks.",
+    "javascript": "use_wasm and the module loaders handle WebAssembly. Native archive, ONNX and product readers work with JavaScript promises, streams and byte arrays. Estimator controller factories adapt JavaScript models. The classic-ml and methods modules construct estimators, supply host rows and refit stacks with JavaScript callbacks. Methods recipe steps and native estimators keep the library’s methodId."
+  },
+  "internal_commands": [
+    "dataset-normalize",
+    "dataset-content",
+    "dataset-compatible-schemas",
+    "dataset-signal",
+    "prediction-names",
+    "explanation-summary",
+    "model-file",
+    "native-multimodal-predict",
+    "native-multimodal-retrain",
+    "native-multimodal-load",
+    "native-multimodal-export",
+    "runtime-inventory",
+    "recipe-read",
+    "publish-directory",
+    "transfer-choice",
+    "dataset_places",
+    "dataset_declared",
+    "dataset_signal_info"
+  ],
+  "functions": {
+    "add_metadata": {
+      "arguments": [
+        "data:Data",
+        "metadata:Record"
+      ],
+      "result": "Dataset",
+      "fields": [],
+      "help": "Append named metadata columns for the samples.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "python": "data metadata headers=None",
+      "command": "add_metadata"
+    },
+    "add_metadata_column": {
+      "arguments": [
+        "data:Data",
+        "column:Text",
+        "values:List"
+      ],
+      "result": "Dataset",
+      "fields": [],
+      "help": "Add one column of metadata.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "command": "add_metadata_column"
+    },
+    "add_samples": {
+      "arguments": [
+        "data:Data",
+        "X:Matrix",
+        "indexes:Record=null",
+        "wavelengths:List=null",
+        "unit:Text=null",
+        "feature_names:List=null"
+      ],
+      "result": "Dataset",
+      "fields": [],
+      "help": "Append spectra with partition and sample in indexes.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "python": "data X indexes=None wavelengths=None unit=None feature_names=None",
+      "r": "data X indexes=list() wavelengths=NULL unit=NULL feature_names=NULL",
+      "javascript": "data, X, indexes = {}, bands = {}",
+      "command": "add_samples",
+      "octave": "data X indexes varargin",
+      "octave_defaults": "3:indexes=struct()"
+    },
+    "add_targets": {
+      "arguments": [
+        "data:Data",
+        "values:List"
+      ],
+      "result": "Dataset",
+      "fields": [],
+      "help": "Append measured responses in row order.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "command": "add_targets"
+    },
+    "apply_calibration": {
+      "arguments": [
+        "calibration:Calibration",
+        "y_pred:Targets",
+        "sample_ids:List",
+        "y_true:Targets=null",
+        "unit_ids:List=null",
+        "groups:List=null",
+        "origin_ids:List=null",
+        "row_identity:Record=null",
+        "given_ids:List=null"
+      ],
+      "result": "Record",
+      "fields": [
+        "schema",
+        "sample_ids",
+        "classes",
+        "predictions",
+        "results",
+        "guarantee",
+        "training_overlap",
+        "warnings",
+        "row_identity",
+        "unnamed_matrix"
+      ],
+      "help": "Apply an existing calibration to predictions.",
+      "refuses": "Missing identities, overlapping samples or incompatible prediction shapes.",
+      "python": "calibration y_pred sample_ids * y_true=None unit_ids=None groups=None origin_ids=None row_identity=None given_ids=None cli=None",
+      "r": "calibration y_pred sample_ids y_true=NULL unit_ids=NULL groups=NULL origin_ids=NULL row_identity=NULL given_ids=NULL",
+      "octave": "calibration y_pred sample_ids varargin",
+      "javascript": "calibration, y_pred, sample_ids, options",
+      "command": "apply_calibration"
+    },
+    "augment_samples": {
+      "arguments": [
+        "data:Data",
+        "X:Matrix",
+        "augmentation:Text",
+        "selector:Record=null",
+        "count:Integer=1"
+      ],
+      "result": "Dataset",
+      "fields": [],
+      "help": "Append copies of selected rows with new spectra.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "python": "data X augmentation selector=None count=1 * processings='raw'",
+      "r": "data X augmentation selector=list() count=1L",
+      "javascript": "data, X, augmentation, selector, count = 1",
+      "command": "augment_samples",
+      "octave_defaults": "4:selector=struct() 5:count=1"
+    },
+    "bands": {
+      "arguments": [
+        "data:Data",
+        "unit:Text=null",
+        "src:Integer=0"
+      ],
+      "result": "Numbers",
+      "fields": [],
+      "help": "Read band positions in the declared or requested unit.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "python": "data unit=None src=0",
+      "r": "data unit=NULL src=1L",
+      "javascript": "data, unit, src = 0",
+      "command": "bands"
+    },
+    "bind_training_runtimes": {
+      "arguments": [
+        "training_request:Path",
+        "request:Record"
+      ],
+      "result": "Record",
+      "fields": [],
+      "help": "Attach prepared runtimes to the training request.",
+      "refuses": "Missing runtime or packages, invalid lock or inconsistent inventory.",
+      "command": "bind_training_runtimes"
+    },
+    "calibrate": {
+      "arguments": [
+        "model:Model",
+        "data:Data",
+        "coverages:Value=0.9",
+        "unit:Text=null",
+        "group_by:List=null",
+        "multi_target_policy:Text=\"marginal\"",
+        "small_sample_policy:Text=\"error\"",
+        "training_ids:List=null",
+        "training_unit_ids:List=null",
+        "selector:Record=null",
+        "archive:Value=null"
+      ],
+      "result": "Calibration",
+      "fields": [
+        "schema",
+        "options",
+        "width",
+        "target_names",
+        "calibrators",
+        "sample_ids",
+        "unit_ids",
+        "guarantee",
+        "training_overlap",
+        "warnings",
+        "models",
+        "fingerprint"
+      ],
+      "help": "Calibrate on held-out samples selected by partition, sample name or metadata.",
+      "refuses": "Missing identities, overlapping samples or incompatible prediction shapes.",
+      "python": "model data * coverages=(0.9,) unit=None group_by=() multi_target_policy='marginal' small_sample_policy='error' training_ids=None training_unit_ids=None selector=None archive=None",
+      "r": "model data coverages=0.9 unit=NULL group_by=NULL multi_target_policy=\"marginal\" small_sample_policy=\"error\" training_ids=NULL training_unit_ids=NULL selector=NULL archive=NULL",
+      "octave": "model data varargin",
+      "javascript": "model, data, options",
+      "command": "calibrate",
+      "optional_fields": [
+        "dataset",
+        "numbered_rows"
+      ]
+    },
+    "calibrate_predictions": {
+      "arguments": [
+        "y_true:Targets",
+        "y_pred:Targets",
+        "sample_ids:List",
+        "coverages:Value=0.9",
+        "multi_target_policy:Text=\"marginal\"",
+        "small_sample_policy:Text=\"error\"",
+        "unit:Text=null",
+        "unit_ids:List=null",
+        "group_by:List=null",
+        "groups:List=null",
+        "classes:List=null",
+        "origin_ids:List=null",
+        "augmented:Value=null",
+        "training_ids:List=null",
+        "training_unit_ids:List=null",
+        "row_identity:Record=null",
+        "model:Model=null",
+        "archive:Value=null"
+      ],
+      "result": "Calibration",
+      "fields": [
+        "schema",
+        "options",
+        "width",
+        "target_names",
+        "calibrators",
+        "sample_ids",
+        "unit_ids",
+        "guarantee",
+        "training_overlap",
+        "warnings",
+        "models",
+        "fingerprint"
+      ],
+      "help": "Calibrate predictions against measured values.",
+      "refuses": "Missing identities, overlapping samples or incompatible prediction shapes.",
+      "python": "y_true y_pred sample_ids * coverages=(0.9,) multi_target_policy='marginal' small_sample_policy='error' unit=None unit_ids=None group_by=() groups=None classes=() origin_ids=None augmented=None training_ids=None training_unit_ids=None row_identity=None model=None archive=None cli=None",
+      "r": "y_true y_pred sample_ids coverages=0.9 multi_target_policy=\"marginal\" small_sample_policy=\"error\" unit=NULL unit_ids=NULL group_by=NULL groups=NULL classes=NULL origin_ids=NULL augmented=NULL training_ids=NULL training_unit_ids=NULL row_identity=NULL model=NULL archive=NULL",
+      "octave": "y_true y_pred sample_ids varargin",
+      "javascript": "y_true, y_pred, sample_ids, options",
+      "command": "calibrate_predictions",
+      "optional_fields": [
+        "dataset",
+        "numbered_rows"
+      ]
+    },
+    "change_spectra": {
+      "arguments": [
+        "datasets:List",
+        "scenario:Record",
+        "sources:List=null"
+      ],
+      "result": "Datasets",
+      "fields": [],
+      "help": "Apply one scenario to the specified sources.",
+      "refuses": "Invalid arguments or unavailable host.",
+      "python": "datasets scenario * sources=None methods_library_path=None cli=None",
+      "r": "datasets scenario sources=NULL",
+      "octave": "datasets scenario varargin",
+      "javascript": "datasets, scenario, options",
+      "command": "change_spectra"
+    },
+    "chart": {
+      "arguments": [
+        "name:Text",
+        "result:Value=null",
+        "dataset:Data=null",
+        "file:Path=null",
+        "pipeline:Recipe=null",
+        "random_state:Integer=null",
+        "renderer:Text=null"
+      ],
+      "result": "Chart",
+      "fields": [],
+      "help": "Describe or draw a chart of results or data. Give folds a dataset and a pipeline to get the fold IDs and training and validation sample IDs before model fitting. Use the same random_state as run. Join scans with by_repetition, repetition_method and repetition_exclude_outliers. In a heatmap, aggregate combines scores in each cell.",
+      "refuses": "Unknown chart, incompatible data, unsupported format or unavailable renderer. A pipeline requires folds with a dataset and no result. A random_state requires a pipeline.",
+      "python": "name result=None dataset=None * pipeline=None random_state=None file=None renderer=None by_repetition=None repetition_method=None repetition_exclude_outliers=None **options",
+      "r": "name result=NULL dataset=NULL file=NULL pipeline=NULL random_state=NULL ... renderer=NULL",
+      "octave": "name varargin",
+      "javascript": "name, { result, dataset, file, format, ...rest } = {}",
+      "command": "chart"
+    },
+    "command": {
+      "arguments": [
+        "name:Text",
+        "options:Record=null",
+        "record:Value=null"
+      ],
+      "result": "Answer",
+      "fields": [],
+      "help": "Send a named request to Core.",
+      "refuses": "Unknown name or flag, missing option, unreadable input or occupied output.",
+      "python": "name options=None record=None",
+      "r": "name options=list() record=NULL",
+      "javascript": "name, options = {}, record",
+      "octave_defaults": "2:options=struct() 3:record=''"
+    },
+    "compare_preprocessings": {
+      "arguments": [
+        "raw:Record",
+        "preprocessed:Record",
+        "components:Integer=10",
+        "neighbors:Integer=10",
+        "metric:Text=\"centroid_improvement\""
+      ],
+      "result": "PreprocessingComparison",
+      "fields": [
+        "measures",
+        "distances",
+        "planes",
+        "pairs",
+        "summary"
+      ],
+      "help": "Compare named datasets before and after each preprocessing. Rank by mean centroid or spread improvement.",
+      "refuses": "Unknown dataset or metric, incompatible shapes or too few samples.",
+      "python": "raw preprocessed * components=10 neighbors=10 metric='centroid_improvement' methods_library_path=None",
+      "r": "raw preprocessed components=10L neighbors=10L metric=\"centroid_improvement\"",
+      "octave": "raw preprocessed varargin",
+      "javascript": "raw, preprocessed, options",
+      "command": "compare_preprocessings"
+    },
+    "conformal_metrics": {
+      "arguments": [
+        "prediction:Prediction",
+        "y_true:Targets",
+        "sample_ids:List=null",
+        "unit_ids:List=null",
+        "groups:List=null"
+      ],
+      "result": "Metrics",
+      "fields": [],
+      "help": "Measure coverage and width against observations, using the units and groups of the prediction unless supplied here.",
+      "refuses": "Missing identities, overlapping samples or incompatible prediction shapes.",
+      "python": "prediction y_true * sample_ids=None unit_ids=None groups=None",
+      "r": "prediction y_true sample_ids=NULL unit_ids=NULL groups=NULL",
+      "octave": "prediction y_true varargin",
+      "javascript": "prediction, y_true, options"
+    },
+    "controller": {
+      "arguments": [
+        "functions:Value"
+      ],
+      "result": "Controller",
+      "fields": [],
+      "help": "Register the functions that implement an operator in this host.",
+      "refuses": "Invalid arguments or unavailable host.",
+      "r": "fit=NULL predict=NULL predict_proba=NULL transform=NULL task=\"regression\" multi_output=FALSE keep=NULL split=NULL columns=NULL",
+      "octave": "varargin"
+    },
+    "create_workspace": {
+      "arguments": [
+        "path:Path",
+        "project_id:Text=\"workspace\""
+      ],
+      "result": "Workspace",
+      "fields": [
+        "path",
+        "workspace_id",
+        "revision"
+      ],
+      "help": "Start a project in a new folder.",
+      "refuses": "Missing, damaged or occupied workspace path, or unsupported project format.",
+      "python": "path * project_id='workspace' cli=None",
+      "r": "path project_id=\"workspace\"",
+      "javascript": "path, project_id = 'workspace'",
+      "command": "create_workspace",
+      "octave_defaults": "2:project_id='workspace'"
+    },
+    "dataset": {
+      "arguments": [
+        "X:Matrix",
+        "y:Targets=null",
+        "sample_ids:List=null",
+        "metadata:Record=null",
+        "groups:List=null",
+        "repetition:Text=null",
+        "partition:Value=null",
+        "wavelengths:List=null",
+        "unit:Text=null",
+        "task_type:Text=null",
+        "folds:List=null",
+        "aggregate:Value=null",
+        "operands:Record=null",
+        "target:Text=null",
+        "name:Text=null",
+        "independent_unit_ids:Text=null",
+        "feature_names:List=null",
+        "target_names:List=null"
+      ],
+      "result": "Dataset",
+      "fields": [],
+      "help": "Read files or construct a dataset from arrays.",
+      "refuses": "Unreadable files, duplicate sample names or inconsistent row counts.",
+      "python": "X y=None * sample_ids=None metadata=None groups=None repetition=None partition=None wavelengths=None unit=None task_type=None folds=None aggregate=None operands=None target=None name=None independent_unit_ids=None feature_names=None target_names=None",
+      "r": "X y=NULL sample_ids=NULL metadata=NULL groups=NULL repetition=NULL partition=NULL wavelengths=NULL unit=NULL task_type=NULL folds=NULL aggregate=NULL operands=NULL target=NULL name=NULL independent_unit_ids=NULL feature_names=NULL target_names=NULL",
+      "octave": "X y varargin",
+      "javascript": "X, y, options",
+      "command": "dataset",
+      "javascript_options": [
+        "sample_ids",
+        "metadata",
+        "groups",
+        "repetition",
+        "independent_unit_ids",
+        "partition",
+        "target",
+        "wavelengths",
+        "unit",
+        "feature_names",
+        "target_names",
+        "task_type",
+        "folds",
+        "aggregate",
+        "operands",
+        "name",
+        "files"
+      ],
+      "octave_defaults": "2:y=[]"
+    },
+    "dataset_summary": {
+      "arguments": [
+        "data:Data"
+      ],
+      "result": "Record",
+      "fields": [
+        "name",
+        "target_names",
+        "num_samples",
+        "partitions",
+        "copies",
+        "n_sources",
+        "num_features",
+        "sources",
+        "num_targets",
+        "task_type",
+        "task_type_declared",
+        "num_classes",
+        "metadata_columns",
+        "tags",
+        "folds",
+        "groups_column",
+        "independent_unit_ids",
+        "identity",
+        "repetition",
+        "aggregate",
+        "settings"
+      ],
+      "help": "Read counts and declarations of the dataset.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "command": "dataset_summary"
+    },
+    "declare": {
+      "arguments": [
+        "data:Data",
+        "settings:Record"
+      ],
+      "result": "Dataset",
+      "fields": [],
+      "help": "Set shared declarations such as groups and repetition.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "command": "declare"
+    },
+    "diagnostics": {
+      "arguments": [
+        "request:Record"
+      ],
+      "result": "Metrics",
+      "fields": [],
+      "help": "Compute descriptive scores on arrays or pooled and mean scores for folds.",
+      "refuses": "Unaligned arrays, wrong prediction kind or undefined metric.",
+      "request": [
+        "task",
+        "truth",
+        "predicted",
+        "metric",
+        "folds",
+        "prediction_kind",
+        "class_labels",
+        "multiclass",
+        "decisions_only"
+      ],
+      "command": "diagnostics"
+    },
+    "expand_recipe": {
+      "arguments": [
+        "recipe:Recipe",
+        "random_state:Integer=null",
+        "sample:Integer=null",
+        "start:Integer=0",
+        "stop:Integer=null",
+        "changes:Boolean=false"
+      ],
+      "result": "Record",
+      "fields": [
+        "profile",
+        "seed",
+        "entropy",
+        "fingerprint",
+        "total_count",
+        "variants",
+        "warnings"
+      ],
+      "help": "Expand a page of a recipe with its choices.",
+      "refuses": "Invalid generator, constraints or sample size.",
+      "python": "recipe random_state=None sample=None start=0 stop=None changes=False",
+      "r": "recipe random_state=NULL sample=NULL start=0 stop=NULL changes=FALSE",
+      "octave": "recipe varargin",
+      "javascript": "recipe, options",
+      "command": "expand_recipe",
+      "optional_fields": [
+        "first"
+      ]
+    },
+    "explain": {
+      "arguments": [
+        "model:Model",
+        "data:Data",
+        "method:Text=\"auto\"",
+        "n_background:Integer=100",
+        "background_indices:List=null",
+        "sample_indices:List=null",
+        "output:Value=null",
+        "feature_names:List=null",
+        "group_width:Integer=null",
+        "group_ranges:List=null",
+        "baseline:Text=\"background\"",
+        "n_permutations:Integer=null",
+        "n_coalitions:Integer=null",
+        "lime_kernel_width:Number=null",
+        "lime_ridge:Number=null",
+        "random_state:Integer=null",
+        "engine:Text=\"n4m\"",
+        "include_rows:Boolean=false",
+        "sample_ids:List=null",
+        "visualizations:List=null",
+        "bin_size:Value=null",
+        "bin_stride:Value=null",
+        "bin_aggregation:Value=null",
+        "max_display:Value=null"
+      ],
+      "result": "Explanation",
+      "fields": [],
+      "help": "Explain predictions per row or give a fitted profile with method vip (all targets), selectivity_ratio or coefficients. Profiles have one value per feature or group and support the spectral chart.",
+      "refuses": "Missing fitted state, incompatible data or unsupported recipe. Profiles require one native regression chain with the requested structure. Stacks, means, host models, classifiers and figures that need values per sample are refused.",
+      "python": "model data * method='auto' n_background=100 background_indices=None sample_indices=None output=None feature_names=None group_width=None group_ranges=None baseline='background' n_permutations=None n_coalitions=None lime_kernel_width=None lime_ridge=None random_state=None engine='n4m' include_rows=False sample_ids=None name='explain_dataset' verbose=1 plots_visible=True visualizations=None output_dir=None bin_size=None bin_stride=None bin_aggregation=None max_display=None",
+      "r": "model data method=\"auto\" n_background=100 background_indices=NULL sample_indices=NULL output=NULL feature_names=NULL group_width=NULL group_ranges=NULL baseline=\"background\" n_permutations=NULL n_coalitions=NULL lime_kernel_width=NULL lime_ridge=NULL random_state=NULL engine=\"n4m\" include_rows=FALSE sample_ids=NULL visualizations=NULL bin_size=NULL bin_stride=NULL bin_aggregation=NULL max_display=NULL",
+      "octave": "model data varargin",
+      "javascript": "model, data, options",
+      "command": "explain",
+      "python_fields": [
+        "values",
+        "feature_names",
+        "base_value",
+        "explanation",
+        "kind",
+        "model_name",
+        "n_samples",
+        "visualizations"
+      ]
+    },
+    "export": {
+      "arguments": [
+        "object:Value",
+        "path:Path"
+      ],
+      "result": "Path",
+      "fields": [],
+      "help": "Write the trained model and its recipe.",
+      "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
+      "command": "export"
+    },
+    "generate": {
+      "arguments": [
+        "choices:Record",
+        "strategy:Text=\"cartesian\"",
+        "constraints:Record=null",
+        "count:Integer=null",
+        "random_state:Integer=0",
+        "max_variants:Integer=10000"
+      ],
+      "result": "Variants",
+      "fields": [],
+      "help": "Combine lists of choices with a strategy and optional constraints.",
+      "refuses": "Invalid generator, constraints or sample size.",
+      "python": "choices * strategy='cartesian' constraints=None count=None random_state=0 max_variants=10000 cli=None",
+      "r": "choices strategy=\"cartesian\" constraints=NULL count=NULL random_state=0 max_variants=10000",
+      "octave": "choices varargin",
+      "javascript": "choices, options",
+      "command": "generate"
+    },
+    "generate_variants": {
+      "arguments": [
+        "recipe:Recipe",
+        "random_state:Integer=null",
+        "sample:Integer=null",
+        "start:Integer=0",
+        "stop:Integer=null"
+      ],
+      "result": "Values",
+      "fields": [],
+      "help": "Expand generators in a value. start and stop select a page, counting from zero and excluding stop.",
+      "refuses": "Invalid generator, constraints or sample size.",
+      "python": "recipe random_state=None sample=None start=0 stop=None",
+      "r": "recipe random_state=NULL sample=NULL start=0 stop=NULL",
+      "octave": "recipe varargin",
+      "javascript": "recipe, options",
+      "command": "generate_variants"
+    },
+    "get_active_workspace": {
+      "arguments": [],
+      "result": "Path",
+      "fields": [],
+      "help": "Use the active folder for new runs. Without a setting, R saves nothing and the other desktop bindings use workspace under the working directory.",
+      "refuses": "None."
+    },
+    "get_keyword_registry": {
+      "arguments": [],
+      "result": "Keywords",
+      "fields": [],
+      "help": "List recipe words and their meanings.",
+      "refuses": "None.",
+      "command": "get_keyword_registry"
+    },
+    "get_tag": {
+      "arguments": [
+        "data:Data",
+        "name:Text",
+        "selector:Record=null"
+      ],
+      "result": "Values",
+      "fields": [],
+      "help": "Read a tag for selected samples.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "python": "data name selector=None",
+      "r": "data name selector=list()",
+      "command": "get_tag",
+      "octave_defaults": "3:selector=struct()"
+    },
+    "import_workspace": {
+      "arguments": [
+        "archive:Value",
+        "path:Path"
+      ],
+      "result": "Workspace",
+      "fields": [
+        "path",
+        "workspace_id",
+        "revision"
+      ],
+      "help": "Restore a snapshot in a new folder.",
+      "refuses": "Missing, damaged or occupied workspace path, or unsupported project format.",
+      "command": "import_workspace"
+    },
+    "inspect_n4a": {
+      "arguments": [
+        "path:Path"
+      ],
+      "result": "Inspection",
+      "fields": [],
+      "help": "Inspect archive contents without loading a model.",
+      "refuses": "Invalid arguments or unavailable host.",
+      "command": "inspect_n4a"
+    },
+    "load_model": {
+      "arguments": [
+        "path:Path"
+      ],
+      "result": "Model",
+      "fields": [],
+      "help": "Read a run, a fit or a multimodal model from its contents, or open a saved experiment folder.",
+      "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
+      "command": "load_model"
+    },
+    "load_session": {
+      "arguments": [
+        "path:Path"
+      ],
+      "result": "Session",
+      "fields": [
+        "pipeline",
+        "options",
+        "model"
+      ],
+      "help": "Open a session with the saved model.",
+      "refuses": "Unreadable model archive or unavailable model runtime."
+    },
+    "load_workspace_calibrated_result": {
+      "arguments": [
+        "workspace_path:Path",
+        "conformal_id:Text"
+      ],
+      "result": "Calibration",
+      "fields": [
+        "schema",
+        "options",
+        "width",
+        "target_names",
+        "calibrators",
+        "sample_ids",
+        "unit_ids",
+        "guarantee",
+        "training_overlap",
+        "warnings",
+        "models",
+        "fingerprint"
+      ],
+      "help": "Read a named calibration.",
+      "refuses": "Missing identities, overlapping samples or incompatible prediction shapes.",
+      "command": "load_workspace_calibrated_result",
+      "optional_fields": [
+        "dataset",
+        "numbered_rows"
+      ]
+    },
+    "load_workspace_robustness_report": {
+      "arguments": [
+        "workspace_path:Path",
+        "robustness_id:Text"
+      ],
+      "result": "Report",
+      "fields": [
+        "schema",
+        "mode",
+        "slice_by",
+        "reference",
+        "scenarios"
+      ],
+      "help": "Read a named robustness report.",
+      "refuses": "Missing, stale or incompatible project, record or destination.",
+      "command": "load_workspace_robustness_report",
+      "optional_fields": [
+        "warnings"
+      ]
+    },
+    "metadata": {
+      "arguments": [
+        "data:Data",
+        "selector:Record=null",
+        "include_augmented:Boolean=true"
+      ],
+      "result": "Table",
+      "fields": [],
+      "help": "Select metadata in sample order.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "python": "data selector=None include_augmented=True * columns=None",
+      "r": "data selector=list() include_augmented=TRUE",
+      "javascript": "data, selector, include_augmented = true",
+      "command": "metadata",
+      "octave_defaults": "2:selector=struct() 3:include_augmented=true"
+    },
+    "metadata_numeric": {
+      "arguments": [
+        "data:Data",
+        "column:Text",
+        "selector:Record=null",
+        "method:Text=\"label\"",
+        "include_augmented:Boolean=true"
+      ],
+      "result": "Record",
+      "fields": [
+        "values",
+        "how"
+      ],
+      "help": "Encode a column using labels or one-hot encoding.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "python": "data column selector=None method='label' include_augmented=True",
+      "r": "data column selector=list() method=\"label\" include_augmented=TRUE",
+      "javascript": "data, column, selector, method = 'label', include_augmented = true",
+      "command": "metadata_numeric",
+      "octave_defaults": "3:selector=struct() 4:method='label' 5:include_augmented=true"
+    },
+    "model": {
+      "arguments": [
+        "object:Value",
+        "row:Value=null"
+      ],
+      "result": "Model",
+      "fields": [],
+      "help": "Select the final model of a result row.",
+      "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
+      "python": "object row=None",
+      "r": "object row=NULL",
+      "javascript": "object, row = {}",
+      "command": "model",
+      "octave_defaults": "2:row=struct()"
+    },
+    "native_json": {
+      "arguments": [
+        "object:Value"
+      ],
+      "result": "Text",
+      "fields": [],
+      "help": "Return the JSON record of a Core answer.",
+      "refuses": "Invalid arguments or unavailable host."
+    },
+    "open_experiment": {
+      "arguments": [
+        "path:Path"
+      ],
+      "result": "Experiment",
+      "fields": [
+        "index"
+      ],
+      "help": "Open a saved experiment and check its files.",
+      "refuses": "Missing, stale or incompatible project, record or destination.",
+      "command": "open_experiment"
+    },
+    "open_workspace": {
+      "arguments": [
+        "path:Path"
+      ],
+      "result": "Workspace",
+      "fields": [
+        "path",
+        "workspace_id",
+        "revision"
+      ],
+      "help": "Open and verify a local project.",
+      "refuses": "Missing, damaged or occupied workspace path, or unsupported project format.",
+      "python": "path * cli=None snapshot=False",
+      "command": "open_workspace"
+    },
+    "operator": {
+      "arguments": [
+        "name:Text",
+        "params:Record=null"
+      ],
+      "result": "Record",
+      "fields": [
+        "class",
+        "params"
+      ],
+      "help": "Name a step and supply its parameters.",
+      "refuses": "Invalid parameters or a step without a name.",
+      "python": "name params=None",
+      "r": "name ...",
+      "octave": "name varargin",
+      "javascript": "name, params = {}"
+    },
+    "pipeline_columns": {
+      "arguments": [
+        "recipe:Recipe",
+        "data:Data",
+        "source_id:Text=null"
+      ],
+      "result": "Record",
+      "fields": [
+        "schema",
+        "steps",
+        "variants",
+        "refusal"
+      ],
+      "help": "Describe column counts before fitting.",
+      "refuses": "Invalid recipe or missing source.",
+      "python": "recipe data source_id=None",
+      "r": "recipe data source_id=NULL",
+      "octave": "recipe data varargin",
+      "javascript": "recipe, data, options",
+      "command": "pipeline_columns"
+    },
+    "predict": {
+      "arguments": [
+        "model:Model",
+        "data:Data",
+        "sample_ids:List=null"
+      ],
+      "result": "Prediction",
+      "fields": [
+        "y_pred",
+        "raw_values",
+        "sample_ids",
+        "y_proba",
+        "class_names"
+      ],
+      "help": "Predict the targets of new rows.",
+      "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
+      "python": "model data * sample_ids=None **options",
+      "r": "model data sample_ids=NULL",
+      "octave": "model data varargin",
+      "javascript": "model, data, options",
+      "python_fields": [
+        "y_pred",
+        "metadata",
+        "model_name",
+        "sample_ids",
+        "y_proba",
+        "class_names",
+        "intervals",
+        "raw_values"
+      ],
+      "command": "predict",
+      "javascript_fields": [
+        "y_pred",
+        "raw_values",
+        "sample_ids",
+        "target_names",
+        "unnamed_targets",
+        "y_proba",
+        "class_names",
+        "cut_points",
+        "cut_targets",
+        "row_identity",
+        "unnamed_matrix"
+      ]
+    },
+    "predict_calibrated": {
+      "arguments": [
+        "calibration:Calibration",
+        "prediction:Prediction",
+        "sample_ids:List=null",
+        "unit_ids:List=null",
+        "groups:List=null"
+      ],
+      "result": "Record",
+      "fields": [
+        "y_pred",
+        "sample_ids",
+        "intervals"
+      ],
+      "help": "Attach intervals to predictions.",
+      "refuses": "Missing identities, overlapping samples or incompatible prediction shapes.",
+      "python": "calibration prediction sample_ids=None * unit_ids=None groups=None",
+      "r": "calibration prediction sample_ids=NULL unit_ids=NULL groups=NULL",
+      "octave": "calibration prediction varargin",
+      "javascript": "calibration, prediction, options"
+    },
+    "prepare_python_runtime": {
+      "arguments": [
+        "lock:Record",
+        "destination:Path",
+        "python:Path",
+        "uv:Path",
+        "wheelhouse:Path",
+        "restore_inventory_sha256:Text=null"
+      ],
+      "result": "Record",
+      "fields": [],
+      "help": "Install a locked Python environment.",
+      "refuses": "Missing runtime or packages, invalid lock or inconsistent inventory.",
+      "python": "lock destination python uv wheelhouse restore_inventory_sha256=None",
+      "r": "lock destination python uv wheelhouse restore_inventory_sha256=NULL",
+      "command": "prepare_python_runtime",
+      "octave_defaults": "6:restore_inventory_sha256=''"
+    },
+    "prepare_r_runtime": {
+      "arguments": [
+        "lock:Record",
+        "destination:Path",
+        "bundle:Path",
+        "restore_inventory_sha256:Text=null"
+      ],
+      "result": "Record",
+      "fields": [],
+      "help": "Install a locked R environment.",
+      "refuses": "Missing runtime or packages, invalid lock or inconsistent inventory.",
+      "python": "lock destination bundle restore_inventory_sha256=None",
+      "r": "lock destination bundle restore_inventory_sha256=NULL",
+      "command": "prepare_r_runtime",
+      "octave_defaults": "4:restore_inventory_sha256=''"
+    },
+    "resolve_python_runtime": {
+      "arguments": [
+        "requirements:Record",
+        "python:Path",
+        "uv:Path",
+        "wheelhouse:Path"
+      ],
+      "result": "Lock",
+      "fields": [],
+      "help": "Lock the required Python packages.",
+      "refuses": "Missing runtime or packages, invalid lock or inconsistent inventory.",
+      "command": "resolve_python_runtime"
+    },
+    "resolve_r_runtime": {
+      "arguments": [
+        "requirements:Record",
+        "bundle:Path"
+      ],
+      "result": "Lock",
+      "fields": [],
+      "help": "Lock the required R packages.",
+      "refuses": "Missing runtime or packages, invalid lock or inconsistent inventory.",
+      "command": "resolve_r_runtime"
+    },
+    "restore_runtimes": {
+      "arguments": [
+        "workspace:Text",
+        "request:Record",
+        "destination:Path"
+      ],
+      "result": "Record",
+      "fields": [],
+      "help": "Restore the environments of a workspace.",
+      "refuses": "Missing runtime or packages, invalid lock or inconsistent inventory.",
+      "command": "restore_runtimes"
+    },
+    "results": {
+      "arguments": [
+        "object:Value",
+        "what:Text=\"top\""
+      ],
+      "result": "Value",
+      "fields": [],
+      "help": "best, notes and validate give one record. classes gives the class labels. Other requests give lists of rows. choices gives one row per native step that made a choice in a final fit, with run_id, variant_id, node_id, method_id and entries by name. Non-finite scores in entries are the strings Infinity, -Infinity or NaN. models keeps each model name in each run. model_key uses the name when unique, the run ID for a shared name and run_id/model_name if both repeat. Without test rows the test score is missing. top and query include arrays by default. top, best, query and compare accept by_repetition, repetition_method and repetition_exclude_outliers. group_by, by and metrics accept one name or a list.",
+      "refuses": "Unknown question, unavailable score or inconsistent selection.",
+      "python": "object what='top' **options",
+      "r": "object what=\"top\" ...",
+      "octave": "object what varargin",
+      "javascript": "object, what = 'top', options = {}",
+      "command": "results",
+      "octave_defaults": "2:what='top'"
+    },
+    "retrain": {
+      "arguments": [
+        "source:Model",
+        "data:Data",
+        "mode:Text=\"full\"",
+        "new_model:Recipe=null",
+        "random_state:Integer=null"
+      ],
+      "result": "Model",
+      "fields": [],
+      "help": "Train again on new data. Full training uses the folds, repeated scans and aggregation of the new dataset.",
+      "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
+      "python": "source data * mode='full' new_model=None random_state=None **options",
+      "r": "source data mode=\"full\" new_model=NULL random_state=NULL",
+      "octave": "source data varargin",
+      "javascript": "source, data, options",
+      "command": "retrain"
+    },
+    "robustness": {
+      "arguments": [
+        "model:Model",
+        "data:Data",
+        "scenarios:List=[]",
+        "mode:Text=\"clean_frozen\"",
+        "slice_by:List=null",
+        "calibration:Calibration=null",
+        "training:Data=null",
+        "training_ids:List=null",
+        "selector:Record=null",
+        "sources:List=null",
+        "operands:Record=null",
+        "random_state:Integer=0"
+      ],
+      "result": "Report",
+      "fields": [
+        "schema",
+        "mode",
+        "slice_by",
+        "reference",
+        "scenarios"
+      ],
+      "help": "Score a model on original and changed spectra.",
+      "refuses": "Missing identities, overlapping samples or incompatible prediction shapes.",
+      "python": "model data scenarios=() * mode='clean_frozen' slice_by=() calibration=None training=None training_ids=None selector=None sources=None operands=None random_state=0",
+      "r": "model data scenarios=list() mode=\"clean_frozen\" slice_by=NULL calibration=NULL training=NULL training_ids=NULL selector=NULL sources=NULL operands=NULL random_state=0",
+      "octave": "model data scenarios varargin",
+      "javascript": "model, data, scenarios = [], options",
+      "command": "robustness",
+      "optional_fields": [
+        "warnings"
+      ],
+      "octave_defaults": "3:scenarios={}"
+    },
+    "robustness_report": {
+      "arguments": [
+        "data:Data",
+        "reference:Record",
+        "scenarios:List",
+        "mode:Text=\"clean_frozen\"",
+        "selector:Record=null",
+        "slice_by:List=null",
+        "calibration:Calibration=null",
+        "training_ids:List=null"
+      ],
+      "result": "Report",
+      "fields": [
+        "schema",
+        "mode",
+        "slice_by",
+        "reference",
+        "scenarios"
+      ],
+      "help": "Compare supplied predictions for the requested scenarios.",
+      "refuses": "Missing identities, overlapping samples or incompatible prediction shapes.",
+      "python": "data reference scenarios * mode='clean_frozen' selector=None slice_by=() calibration=None training_ids=None methods_library_path=None cli=None",
+      "r": "data reference scenarios mode=\"clean_frozen\" selector=NULL slice_by=NULL calibration=NULL training_ids=NULL",
+      "octave": "data reference scenarios varargin",
+      "javascript": "data, reference, scenarios, options",
+      "command": "robustness_report",
+      "optional_fields": [
+        "warnings"
+      ]
+    },
+    "robustness_rows": {
+      "arguments": [
+        "report:Report"
+      ],
+      "result": "Rows",
+      "fields": [],
+      "help": "Flatten a robustness report into rows.",
+      "refuses": "Missing identities, overlapping samples or incompatible prediction shapes.",
+      "command": "robustness_rows"
+    },
+    "rows": {
+      "arguments": [
+        "data:Data",
+        "selector:Record=null",
+        "include_augmented:Boolean=true"
+      ],
+      "result": "Record",
+      "fields": [
+        "position",
+        "sample",
+        "partition",
+        "origin",
+        "augmentation"
+      ],
+      "help": "Select samples and identify their origins.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "python": "data selector=None include_augmented=True",
+      "r": "data selector=list() include_augmented=TRUE",
+      "javascript": "data, selector, include_augmented = true",
+      "command": "rows",
+      "octave_defaults": "2:selector=struct() 3:include_augmented=true"
+    },
+    "run": {
+      "arguments": [
+        "pipeline:Recipe",
+        "dataset:Data",
+        "name:Text=\"\"",
+        "session:Value=null",
+        "save_artifacts:Boolean=true",
+        "workspace_path:Path=null",
+        "save_charts:Boolean=true",
+        "random_state:Integer=null",
+        "refit:Value=recipe",
+        "selection:Record=null",
+        "tuning:Record=null",
+        "n_jobs:Integer=null",
+        "checkpoint:Path=null",
+        "results_path:Path=null",
+        "progress:Function=null",
+        "source_id:Text=null",
+        "prediction_names:List=null",
+        "test_data:Data=null"
+      ],
+      "result": "RunResult",
+      "fields": [
+        "run_id"
+      ],
+      "help": "Train each recipe on each dataset with its own tuning budget. An empty refit list skips the final fit. Save charts only with artifacts.",
+      "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
+      "python": "pipeline dataset * name='' session=None prediction_names=None **options",
+      "r": "pipeline dataset name=\"\" session=NULL save_artifacts=TRUE workspace_path=NULL save_charts=TRUE random_state=NULL refit=TRUE selection=NULL tuning=NULL n_jobs=NULL checkpoint=NULL results_path=NULL progress=NULL source_id=NULL prediction_names=NULL test_data=NULL",
+      "octave": "pipeline dataset varargin",
+      "javascript": "pipeline, dataset, options",
+      "options": [
+        "checkpoint",
+        "n_jobs",
+        "plots_visible",
+        "progress",
+        "random_state",
+        "refit",
+        "results_path",
+        "save_artifacts",
+        "save_charts",
+        "selection",
+        "source_id",
+        "test_data",
+        "tuning",
+        "verbose",
+        "workspace_path"
+      ],
+      "command": "run",
+      "javascript_options": [
+        "name",
+        "session",
+        "random_state",
+        "refit",
+        "selection",
+        "tuning",
+        "n_jobs",
+        "checkpoint",
+        "save_artifacts",
+        "workspace_path",
+        "save_charts",
+        "results_path",
+        "test_data",
+        "source_id",
+        "prediction_names",
+        "progress"
+      ]
+    },
+    "run_multimodal": {
+      "arguments": [
+        "data:Data",
+        "pipeline:Recipe",
+        "source_policies:List"
+      ],
+      "result": "Model",
+      "fields": [],
+      "help": "Fit targets from several sources with explicit missing-source policies.",
+      "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
+      "python": "data pipeline source_policies * methods_library_path=None run_id=None cli=None",
+      "command": "run_multimodal"
+    },
+    "save_experiment": {
+      "arguments": [
+        "object:Value",
+        "destination:Path",
+        "model_archive:Path=null"
+      ],
+      "result": "Experiment",
+      "fields": [
+        "index"
+      ],
+      "help": "Write the scores and model into a new folder.",
+      "refuses": "Missing, stale or incompatible project, record or destination.",
+      "python": "object destination model_archive=None **identity",
+      "r": "object destination model_archive=NULL",
+      "command": "save_experiment",
+      "octave_defaults": "3:model_archive=''"
+    },
+    "save_workspace_calibrated_result": {
+      "arguments": [
+        "workspace_path:Path",
+        "calibration:Calibration",
+        "name:Text=\"\"",
+        "conformal_id:Text=null",
+        "metadata:Record=null"
+      ],
+      "result": "Text",
+      "fields": [],
+      "help": "Keep a calibration and return its record id.",
+      "refuses": "Missing identities, overlapping samples or incompatible prediction shapes.",
+      "python": "workspace_path calibration * name='' conformal_id=None metadata=None",
+      "r": "workspace_path calibration name=\"\" conformal_id=NULL metadata=NULL",
+      "octave": "workspace_path calibration varargin",
+      "javascript": "workspace_path, calibration, { name, conformal_id, metadata } = {}",
+      "command": "save_workspace_calibrated_result"
+    },
+    "save_workspace_robustness_report": {
+      "arguments": [
+        "workspace_path:Path",
+        "report:Report",
+        "name:Text=\"\"",
+        "robustness_id:Text=null",
+        "metadata:Record=null"
+      ],
+      "result": "Text",
+      "fields": [],
+      "help": "Keep a robustness report and return its record id.",
+      "refuses": "Missing, stale or incompatible project, record or destination.",
+      "python": "workspace_path report * name='' robustness_id=None metadata=None",
+      "r": "workspace_path report name=\"\" robustness_id=NULL metadata=NULL",
+      "octave": "workspace_path report varargin",
+      "javascript": "workspace_path, report, { name, robustness_id, metadata } = {}",
+      "command": "save_workspace_robustness_report"
+    },
+    "scoring_targets": {
+      "arguments": [
+        "prediction:Prediction",
+        "values:List",
+        "validity_mask:List=null"
+      ],
+      "result": "Record",
+      "fields": [
+        "values",
+        "validity_mask",
+        "task_type"
+      ],
+      "help": "Apply training cuts to target values for scoring.",
+      "refuses": "Invalid arguments or unavailable host.",
+      "python": "prediction values validity_mask=None",
+      "r": "prediction values validity_mask=NULL",
+      "command": "scoring_targets"
+    },
+    "session": {
+      "arguments": [
+        "pipeline:Recipe=null",
+        "name:Text=\"\""
+      ],
+      "result": "Session",
+      "fields": [
+        "pipeline",
+        "options",
+        "model"
+      ],
+      "help": "Keep a recipe, its options and the latest trained model.",
+      "refuses": "None.",
+      "python": "pipeline=None name='' **options",
+      "r": "pipeline=NULL name=\"\" ...",
+      "octave": "pipeline varargin",
+      "javascript": "pipeline, options",
+      "octave_defaults": "1:pipeline=[]"
+    },
+    "set_active_workspace": {
+      "arguments": [
+        "path:Path=null"
+      ],
+      "result": "Path",
+      "fields": [],
+      "help": "Choose the folder for future runs or clear the setting.",
+      "refuses": "Missing, stale or incompatible project, record or destination.",
+      "python": "path=None",
+      "r": "path=NULL",
+      "octave_defaults": "1:path=''"
+    },
+    "set_folds": {
+      "arguments": [
+        "data:Data",
+        "folds:List"
+      ],
+      "result": "Dataset",
+      "fields": [],
+      "help": "Declare training and validation samples for each fold.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "command": "set_folds"
+    },
+    "set_tag": {
+      "arguments": [
+        "data:Data",
+        "name:Text",
+        "sample_ids:List",
+        "values:List"
+      ],
+      "result": "Dataset",
+      "fields": [],
+      "help": "Mark samples by id.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "command": "set_tag"
+    },
+    "signal_type": {
+      "arguments": [
+        "data:Data",
+        "src:Integer=0",
+        "redetect:Boolean=false"
+      ],
+      "result": "Text",
+      "fields": [],
+      "help": "Read or detect the signal type of a source.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "python": "data src=0 redetect=False",
+      "r": "data src=1L redetect=FALSE",
+      "javascript": "data, src = 0, redetect = false",
+      "command": "signal_type",
+      "octave_defaults": "2:src=1 3:redetect=false"
+    },
+    "trained_on": {
+      "arguments": [
+        "object:Value",
+        "data:Data"
+      ],
+      "result": "Boolean",
+      "fields": [],
+      "help": "Compare a dataset with the training data.",
+      "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
+      "command": "trained_on"
+    },
+    "training_columns": {
+      "arguments": [
+        "object:Value",
+        "data:Data"
+      ],
+      "result": "Indices",
+      "fields": [],
+      "help": "Locate the training bands in each new source.",
+      "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
+      "command": "training_columns"
+    },
+    "transform": {
+      "arguments": [
+        "model:Model",
+        "data:Data",
+        "step:Text=null",
+        "sample_ids:List=null"
+      ],
+      "result": "Record",
+      "fields": [
+        "sample_ids",
+        "values",
+        "node",
+        "name",
+        "branch",
+        "sources"
+      ],
+      "help": "Read rows after a fitted step.",
+      "refuses": "Unsupported recipe, missing fitted state or incompatible data.",
+      "python": "model data step=None * sample_ids=None",
+      "r": "model data step=NULL sample_ids=NULL",
+      "octave": "model data step varargin",
+      "javascript": "model, data, step, options",
+      "command": "transform",
+      "octave_defaults": "3:step=''"
+    },
+    "update_metadata": {
+      "arguments": [
+        "data:Data",
+        "column:Text",
+        "values:List",
+        "selector:Record=null",
+        "include_augmented:Boolean=true"
+      ],
+      "result": "Dataset",
+      "fields": [],
+      "help": "Replace a column on selected rows.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "python": "data column values selector=None include_augmented=True",
+      "r": "data column values selector=list() include_augmented=TRUE",
+      "javascript": "data, column, values, selector, include_augmented = true",
+      "command": "update_metadata",
+      "octave_defaults": "4:selector=struct() 5:include_augmented=true"
+    },
+    "workspace": {
+      "arguments": [
+        "path:Path",
+        "operation:Text",
+        "read_only:Boolean=false"
+      ],
+      "result": "Answer",
+      "fields": [],
+      "help": "An opened workspace pins its identity and revision. A path uses the latest revision. Reopen a saved snapshot after a write.",
+      "refuses": "Missing, stale or incompatible project, record or destination.",
+      "python": "path operation * read_only=False **fields",
+      "r": "path operation ... read_only=FALSE",
+      "octave": "path operation varargin",
+      "javascript": "path, operation, fields",
+      "command": "workspace"
+    },
+    "x": {
+      "arguments": [
+        "data:Data",
+        "selector:Record=null",
+        "include_augmented:Boolean=true"
+      ],
+      "result": "Matrix",
+      "fields": [],
+      "help": "Read spectra in sample order.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "python": "data selector=None include_augmented=True * layout='2d' concat_source=True",
+      "r": "data selector=list() include_augmented=TRUE",
+      "javascript": "data, selector, include_augmented = true",
+      "command": "x",
+      "octave_defaults": "2:selector=struct() 3:include_augmented=true"
+    },
+    "x_rows": {
+      "arguments": [
+        "data:Data",
+        "sample_ids:List"
+      ],
+      "result": "Matrix",
+      "fields": [],
+      "help": "Read spectra in the requested sample order.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "python": "data sample_ids layout='2d' concat_source=True",
+      "command": "x_rows"
+    },
+    "y": {
+      "arguments": [
+        "data:Data",
+        "selector:Record=null",
+        "include_augmented:Boolean=true"
+      ],
+      "result": "Targets",
+      "fields": [],
+      "help": "Read measured values in sample order.",
+      "refuses": "Invalid selector, missing column or incompatible row counts.",
+      "method": "SpectroDataset",
+      "python": "data selector=None include_augmented=True",
+      "r": "data selector=list() include_augmented=TRUE",
+      "javascript": "data, selector, include_augmented = true",
+      "command": "y",
+      "octave_defaults": "2:selector=struct() 3:include_augmented=true"
+    }
+  }
+}

@@ -1,0 +1,29 @@
+schema: nirs4all.test-scenario.v0
+id: native.registry.multi_target_pls
+title: "PLS with two responses on different scales"
+families: [T01, T05]
+origin:
+  kind: new
+  ref: "task item 2 (multi-target)"
+route: native
+data: data/native_spectra_two_targets.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  steps:
+    - {method_id: preprocessing.scatter.snv, role: transformer}
+    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}
+  candidates:
+    - {}
+expect:
+  outcome: run
+  anchor: anchors/native.registry.multi_target_pls.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

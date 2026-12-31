@@ -1,0 +1,17 @@
+schema: nirs4all.test-scenario.v0
+id: native.classification.text_classes.empty_refused
+title: "An empty class name is refused"
+families: [T07]
+origin:
+  kind: new
+  ref: "classes given by name"
+route: native
+data: data/native_spectra_text_classes.empty.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - {model: {class: "n4m:models.classification.pls_lda", params: {n_components: 1, solver: simpls}}}
+expect:
+  outcome: {refused: "has an empty class label. Set target_mask to false if the label is missing"}

@@ -1,0 +1,33 @@
+schema: nirs4all.test-scenario.v0
+id: native.workspace.shared
+title: "A workspace that one language writes is read by the others"
+families: [T10]
+origin:
+  kind: new
+  ref: "Every host writes its run and the recipe into its own workspace of the scenario folder, then reads the workspaces of the hosts before it."
+route: native
+data: data/native_spectra_no_folds.json
+query: data/native_spectra_40x28.query.json
+operations: [workspace]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {split: {class: "n4m:splitters.kennard_stone", params: {test_size: 0.3}}}
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - model:
+        _or_:
+          - {class: "n4m:models.pls.pls_regression", params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}
+          - {class: "n4m:models.regularized.ridge", params: {alpha: 0.1, scale_x: false}}
+expect:
+  outcome: run
+  anchor: anchors/native.generator.or_models.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  workspace: {atol: 0.0}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0
+hosts:
+  browser:
+    pending: {refused: "A page has no folder", gap: "A workspace is a folder on a disk"}

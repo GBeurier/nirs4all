@@ -1,0 +1,20 @@
+schema: nirs4all.test-scenario.v0
+id: native.batch.prediction_names
+title: "Two copies of a dataset with a named prediction"
+families: [T05]
+origin:
+  kind: new
+  ref: "run with prediction_names on several datasets"
+route: native
+data: data/native_dense_14x3.no_folds.json
+operations: [fit]
+recipe:
+  datasets: 2
+  run: {prediction_names: [yield]}
+  pipeline:
+    steps:
+      - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0, scale_x: false}}
+    candidates: [{}]
+expect:
+  outcome: run
+  prediction_names: [yield]

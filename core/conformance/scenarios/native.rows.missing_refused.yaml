@@ -1,0 +1,17 @@
+schema: nirs4all.test-scenario.v0
+id: native.rows.missing_refused
+title: "A method without missing values names itself and counts the cells"
+families: [T05]
+origin:
+  kind: new
+  ref: "tools/derive_rows_scenarios.py"
+route: native
+data: data/native_spectra_40x28.gaps.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {preprocessing: {class: "n4m:preprocessing.scaling.standard_scale"}}
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}}
+expect:
+  outcome: {refused: "and the step `preprocessing.scaling.standard_scale` needs a number in every cell: put an imputer before this step"}

@@ -1,0 +1,33 @@
+schema: nirs4all.test-scenario.v0
+id: native.repetitions.by_source
+title: "A branch by source after the repetitions"
+families: [T04]
+origin:
+  kind: new
+  ref: "tools/derive_source_scenarios.py"
+route: native
+data: data/native_scans_40x3.json
+query_record: data/native_scans_40x3.query_record.json
+sample_rows: data/native_scans_40x3.samples.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {rep_to_sources: {column: specimen, source_names: [top, middle, bottom]}}
+    - branch: {by_source: true, steps: {bottom: [{class: "n4m:preprocessing.scatter.snv"}], top: [{class: "n4m:preprocessing.scatter.snv"}], middle: [{class: "n4m:preprocessing.scatter.snv"}]}}
+    - {merge: features}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+# The scans have the names that the step gives them.
+expect:
+  outcome: run
+  anchor: anchors/native.repetitions.step.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

@@ -1,0 +1,19 @@
+schema: nirs4all.test-scenario.v0
+id: native.groups.units_need_weights_refused
+title: "A method without sample weights is refused when the units have different numbers of rows"
+families: [T05, T16]
+origin:
+  kind: definition
+  ref: "The n rows of a unit weigh 1/n in a fit"
+route: native
+data: data/native_spectra_hidden_units_folds.json
+operations: [fit]
+recipe:
+  steps:
+    - {method_id: preprocessing.scatter.snv, role: transformer}
+    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0, scale_x: false}}
+  candidates:
+    - {}
+# SNV learns nothing from the rows. The Ridge would count a unit of four rows four times.
+expect:
+  outcome: {refused: "`models.regularized.ridge` takes no sample weights, and `independent_unit_ids` gives 4 rows to"}

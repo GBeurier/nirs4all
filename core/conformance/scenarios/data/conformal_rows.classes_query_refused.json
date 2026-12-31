@@ -1,0 +1,4 @@
+{
+  "calibration": {"sample_ids": ["c","d"], "predictions": [[0.8,0.2],[0.2,0.8]], "truth": [["low"],["high"]]},
+  "query": {"sample_ids": ["a","b"], "predictions": [[0.8,0.2],[0.2,0.8]], "truth": [["low","high"],["high","low"]]}
+}

@@ -1,0 +1,19 @@
+schema: nirs4all.test-scenario.v0
+id: native.transfer.supervised_refused
+title: "A transfer candidate cannot use the target"
+families: [T04]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/api/test_transfer_choice.py::test_a_candidate_that_learns_from_the_target_is_refused"
+route: native
+data: data/native_instruments_40x28.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - auto_transfer_preproc:
+        preprocessing_spec: [{class: "n4m:preprocessing.orthogonalization.osc"}]
+    - {model: {class: "n4m:models.regularized.ridge"}}
+expect:
+  outcome: {refused: "learns from the target"}

@@ -1,0 +1,64 @@
+{
+ "provenance": {
+  "method": "owner-composition",
+  "tool": "tools/derive_registry_scenarios.py",
+  "owners": {
+   "nirs4all-methods": "1.10.1"
+  },
+  "origin": "nirs4all/tests/integration/parity/cases_baseline.py::baseline_kennard_stone_plsr",
+  "cross_checks": {
+   "split_reference": "NumPy Kennard-Stone, identical membership",
+   "reference": "NumPy, SciPy and sklearn",
+   "max_abs_oof": 1.3322676295501878e-15,
+   "max_abs_replay": 6.661338147750939e-16
+  }
+ },
+ "selection": {
+  "ranked_scores": [
+   0.15830675404623068
+  ],
+  "selected_patch": {}
+ },
+ "oof": {
+  "nir-30": 1.0463563258710256,
+  "nir-13": 0.9469561474693771,
+  "nir-08": 1.0673936004177451,
+  "nir-14": 0.8975997078559024,
+  "nir-04": 0.3392239050284132,
+  "nir-10": 0.2644576257108343,
+  "nir-39": 0.3278952484999885,
+  "nir-29": 0.9867653091223254,
+  "nir-12": 1.2436776585055391,
+  "nir-35": 1.0191547111389447,
+  "nir-01": 1.1933453097905247
+ },
+ "replay": {
+  "sample_ids": [
+   "nir-17",
+   "nir-02",
+   "nir-13",
+   "unseen"
+  ],
+  "values": [
+   0.7814370815369918,
+   1.214562376252345,
+   0.9469561474693771,
+   0.04322883534030797
+  ]
+ },
+ "folds": [
+  [
+   "nir-01",
+   "nir-04",
+   "nir-08",
+   "nir-10",
+   "nir-12",
+   "nir-13",
+   "nir-14",
+   "nir-29",
+   "nir-30",
+   "nir-35",
+   "nir-39"
+  ]
+ ]
+}

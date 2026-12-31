@@ -1,0 +1,25 @@
+schema: nirs4all.test-scenario.v0
+id: native.stack.retrain_excluded_rows
+title: Retrain a reloaded moment stack after changing the spectra and labels of the retained Test rows
+families: [T01, T14]
+origin:
+  kind: catalogue
+  ref: nirs4all-core/tests/parity/workflows/stacking.py (retained-test-intervention, CLI retrain)
+  adaptation: The driver retrains through the Core CLI only; here every host retrains through its public API.
+route: native-stack
+data: data/native_dense_14x3.json
+retrain_data: data/native_dense_14x3.test_rows.json
+operations: [fit, export, load, retrain]
+recipe:
+  method_id: models.ensembles.moment_stack
+  bases:
+    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 0.25, scale_x: true}}
+    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 16.0, scale_x: true}}
+  inner_folds: 2
+  ridge_lambda: 0.75
+expect:
+  outcome: run
+  retrain: {invariant: [oof_averages, training_influence, outputs], atol: 0.0}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

@@ -1,0 +1,8 @@
+{
+  "/reference/n_samples": 10,
+  "/reference/metrics/0/metrics/rmse": 0.2607469695847604,
+  "/reference/metrics/0/metrics/bias": -0.12281382780411323,
+  "/scenarios/0/n_samples": 10,
+  "/scenarios/0/metrics/0/metrics/rmse": 0.27456572318247174,
+  "/scenarios/0/metrics/0/metrics/bias": -0.144710540836412
+}

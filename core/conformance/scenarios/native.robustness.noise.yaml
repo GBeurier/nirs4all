@@ -1,0 +1,25 @@
+schema: nirs4all.test-scenario.v0
+id: native.robustness.noise
+title: Gaussian noise relative to each spectrum with seed 37
+families: [T15]
+origin:
+  kind: definition
+  ref: "NumPy and scikit-learn Ridge, tools/derive_robustness.py"
+route: native-robustness
+data: data/robustness.train.json
+query_record: data/robustness.new.json
+operations: [fit, robustness]
+recipe:
+  pipeline:
+    schema: dag-ml.pipeline-dsl.v1
+    dsl:
+      - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}}
+  scenarios: [{kind: spectral_noise, severity: 0.15, random_state: 37}]
+  mode: clean_frozen
+  slice_by: []
+expect:
+  outcome: run
+  anchor: anchors/native.robustness.noise.json
+  cross_host:
+    fields: []
+    numeric_atol: 1.0e-10

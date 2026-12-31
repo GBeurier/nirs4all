@@ -1,0 +1,17 @@
+schema: nirs4all.test-scenario.v0
+id: native.sources.missing_rows_refused
+title: "Samples that a source lacks, without a setting for them"
+families: [T02]
+origin:
+  kind: new
+  ref: "tools/derive_source_scenarios.py"
+route: native
+data: data/dense_three_sources.missing_rows.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+expect:
+  outcome: {refused: 'the source "swir" has no row for 13 sample(s)'}

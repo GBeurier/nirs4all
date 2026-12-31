@@ -1,0 +1,32 @@
+schema: nirs4all.test-scenario.v0
+id: native.registry.zip_pairs
+title: "Paired PLS parameters"
+families: [T03, T06]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_generators.py::generator_zip_paired"
+  adaptation: "Three declared folds replace ShuffleSplit(3), whose random and overlapping folds a dataset record cannot declare. 28 bands, so fewer components. `_zip_` is written as its three pairs."
+route: native
+data: data/native_spectra_40x28.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  steps:
+    - {method_id: preprocessing.scatter.snv, role: transformer}
+    - {method_id: models.pls.pls_regression, role: regressor, params: {solver: nipals}}
+  candidates:
+    - {n_components: 3, scale_x: true, scale_y: true}
+    - {n_components: 5, scale_x: false, scale_y: false}
+    - {n_components: 7, scale_x: true, scale_y: true}
+expect:
+  outcome: run
+  anchor: anchors/native.registry.zip_pairs.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

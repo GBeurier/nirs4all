@@ -1,0 +1,150 @@
+name: version-guard
+
+# Guardrail: manifests may name the next patch after the latest global tag or
+# the latest independently published npm patch. This keeps browser-only npm
+# releases from forcing Python/crates publications through a global tag.
+# Part of the nirs4all ecosystem version-sync guardrail.
+
+on:
+  push:
+    branches: [main, 'rc/**']
+  pull_request:
+    branches: [main, 'rc/**']
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --quiet packaging
+      - name: Binding versions must match the Rust source of truth
+        run: scripts/bump_version.sh --check
+      - name: Manifest versions must be at most one patch ahead of the latest release
+        shell: python
+        run: |
+          import re, subprocess, sys, json, urllib.request
+          try:
+              import tomllib
+          except ModuleNotFoundError:
+              import tomli as tomllib
+          from packaging.version import Version, InvalidVersion
+
+          prefix = "v"
+          checks = [
+              {
+                  "label": "Rust crate manifest",
+                  "strat": "cargo_package",
+                  "path": "bindings/rust/nirs4all/Cargo.toml",
+                  "attr": "",
+              },
+              {
+                  "label": "Python pyproject manifest",
+                  "strat": "python_pyproject",
+                  "path": "bindings/python/pyproject.toml",
+                  "attr": "",
+              },
+              {
+                  "label": "Python import surface",
+                  "strat": "python_attr",
+                  "path": "bindings/python/src/nirs4all_core/__init__.py",
+                  "attr": "__version__",
+              },
+          ]
+
+
+          def read_manifest(strat, path, attr):
+              with open(path, "r", encoding="utf-8") as f:
+                  text = f.read()
+              if strat == "python_attr":
+                  m = re.search(rf"{re.escape(attr or '__version__')}\s*=\s*['\"]([^'\"]+)['\"]", text)
+                  return m.group(1) if m else None
+              if strat == "c_header":
+                  macro = attr or "N4M_PROJECT_VERSION_STRING"
+                  m = re.search(rf"#\s*define\s+{re.escape(macro)}\s+\"([^\"]+)\"", text)
+                  return m.group(1) if m else None
+              if strat == "npm_package_json":
+                  return json.loads(text).get("version")
+              if strat == "version_file":
+                  return text.strip() or None
+              if strat in ("python_pyproject", "cargo_workspace", "cargo_package"):
+                  data = tomllib.loads(text)
+                  if strat == "python_pyproject":
+                      return (data.get("project") or {}).get("version")
+                  if strat == "cargo_workspace":
+                      return ((data.get("workspace") or {}).get("package") or {}).get("version")
+                  if strat == "cargo_package":
+                      return (data.get("package") or {}).get("version")
+              return None
+
+
+          def norm(s):
+              s = s.strip()
+              return s[1:] if s[:1] in ("v", "V") else s
+
+
+          tags = subprocess.run(["git", "tag"], capture_output=True, text=True).stdout.split()
+          cand = []
+          for t in tags:
+              if prefix:
+                  if not t.startswith(prefix):
+                      continue
+                  base = t[len(prefix):]
+              else:
+                  if t[:1] in ("v", "V"):
+                      continue
+                  base = t
+              try:
+                  cand.append((Version(base), t))
+              except InvalidVersion:
+                  continue
+          if not cand:
+              print("::notice::version-guard: no matching tags yet; nothing to compare against")
+              sys.exit(0)
+
+          latest_v, latest_t = max(cand, key=lambda x: x[0])
+          baseline_v, baseline_label = latest_v, latest_t
+          with urllib.request.urlopen("https://registry.npmjs.org/nirs4all/latest", timeout=10) as response:
+              npm_v = Version(json.load(response)["version"])
+          if npm_v > baseline_v and (npm_v.major, npm_v.minor) == (latest_v.major, latest_v.minor):
+              baseline_v, baseline_label = npm_v, f"npm nirs4all@{npm_v}"
+          next_patch = Version(f"{baseline_v.major}.{baseline_v.minor}.{baseline_v.micro + 1}")
+          failures = 0
+          for check in checks:
+              raw = read_manifest(check["strat"], check["path"], check["attr"])
+              if not raw:
+                  print(
+                      f"::error::version-guard: could not read a version "
+                      f"({check['label']}: {check['path']})"
+                  )
+                  failures += 1
+                  continue
+              try:
+                  manifest = Version(norm(raw))
+              except InvalidVersion:
+                  print(
+                      f"::error::version-guard: {check['label']} version '{raw}' "
+                      f"is not PEP 440/SemVer-compatible"
+                  )
+                  failures += 1
+                  continue
+
+              print(f"{check['label']}: {manifest}    latest release = {baseline_label} ({baseline_v})")
+              if manifest > baseline_v and (baseline_v.is_prerelease or manifest != next_patch):
+                  print(
+                      f"::error::version-guard: {check['label']} version {manifest} is AHEAD "
+                      f"of the latest release {baseline_label} by more than one final patch release "
+                      f"(allowed next patch: {next_patch})."
+                  )
+                  failures += 1
+
+          if failures:
+              sys.exit(1)
+          print("OK: guarded manifests are no more than one final patch ahead of the latest release.")

@@ -1,0 +1,30 @@
+schema: nirs4all.test-scenario.v0
+id: native.stack.retained_test_labels
+title: Nested OOF moment stack after changing only the labels of the retained Test rows
+families: [T01, T06]
+origin:
+  kind: catalogue
+  ref: nirs4all-core/tests/parity/workflows/stacking.py (retained-test-labels intervention)
+route: native-stack
+data: data/native_dense_14x3.test_labels.json
+query: data/native_dense_14x3.query.json
+operations: [fit, export, load, predict]
+recipe:
+  method_id: models.ensembles.moment_stack
+  bases:
+    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 0.25, scale_x: true}}
+    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 16.0, scale_x: true}}
+  inner_folds: 2
+  ridge_lambda: 0.75
+# Intervention: Test labels become -50000 - i. The anchor is the baseline one:
+# OOF, final outputs, fit scope and cold replay must not move.
+expect:
+  outcome: run
+  anchor: anchors/native.stack.moment_ridge.oof.json
+  oof_by_node: {atol: 1.0e-10}
+  final: {atol: 1.0e-10}
+  fit_scope: declared_folds
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

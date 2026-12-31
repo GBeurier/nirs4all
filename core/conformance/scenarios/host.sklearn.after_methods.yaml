@@ -1,0 +1,26 @@
+schema: nirs4all.test-scenario.v0
+id: host.sklearn.after_methods
+title: "A Methods scaler, then a scikit-learn ridge"
+families: [T01, T02]
+origin:
+  kind: catalogue
+  ref: "Core runs the recipe and calls the host language for the operators of its libraries"
+route: native
+data: data/native_composition_12x3.json
+query: data/composition.query.json
+operations: [fit, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {class: "n4m:preprocessing.scaling.standard_scale"}
+    - {model: {class: "python:sklearn.linear_model.Ridge", params: {alpha: 1.0}}}
+# Two Test rows with targets of 30 and -30 must not reach a fit.
+expect:
+  outcome: run
+  anchor: anchors/host.sklearn.after_methods.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-9}
+  oof: {atol: 1.0e-9}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  replay: {atol: 1.0e-9}

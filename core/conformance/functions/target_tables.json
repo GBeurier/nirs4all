@@ -1,0 +1,20 @@
+{
+  "origin": "The prediction errors are 1 for ash and 10 for oil on every row. The second partition repeats the first with the target columns reversed.",
+  "sample_ids": ["a", "b", "c", "d"],
+  "X": [[1, 2], [3, 4], [5, 6], [7, 8]],
+  "targets": {"ash": [1.25, 2.25, 3.25, 4.25], "oil": [101.25, 102.25, 103.25, 104.25]},
+  "calibration": {
+    "truth": {"oil": [111.25, 112.25, 113.25, 114.25], "ash": [2.25, 3.25, 4.25, 5.25]},
+    "coverage": 0.75,
+    "new": {"oil": [105.25, 106.25], "ash": [5.25, 6.25]},
+    "upper": [[115.25, 6.25], [116.25, 7.25]]
+  },
+  "position": {
+    "values": [[1.25, 101.25], [2.25, 102.25], [3.25, 103.25], [4.25, 104.25]],
+    "warning": "the training targets are ash, oil and the new targets have no names: columns are read by position"
+  },
+  "configuration": {
+    "test_y": {"oil": [101.25, 102.25, 103.25, 104.25], "ash": [1.25, 2.25, 3.25, 4.25]},
+    "site": ["north", "north", "south", "south"]
+  }
+}

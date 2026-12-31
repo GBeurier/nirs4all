@@ -1,0 +1,18 @@
+function tables = transform(model, data, step, varargin)
+%TRANSFORM New rows after the fitted steps of a model, as its prediction makes them.
+%   MODEL and DATA are as in nirs4all.predict, with the option sample_ids for a matrix. STEP is the name of a
+%   step, as 'snv', or its node, which nirs4all.results(model, 'steps') gives. Without it, the rows are those that
+%   the model reads. TABLES is a cell array: one table for a plain recipe, and one for each model of a stack or
+%   branch that has the step. A table has sample_ids, values, node, name, branch, and in sources the names and
+%   the wavelengths of its columns.
+if nargin < 3, step = ''; end
+o = nirs4all.internal.options(struct('sample_ids', {{}}), varargin); model = nirs4all.internal.asModel(model);
+rows = nirs4all.internal.newRows(data, o.sample_ids); flags = nirs4all.internal.ask('transform');
+if ~isempty(model.archive), [flags.archive, cleanup] = nirs4all.internal.temporary(model.archive); end %#ok<ASGLU>
+answer = nirs4all.internal.warn(nirs4all.internal.call('transform', flags, nirs4all.internal.object('model', model.native_json, rows{:}, 'step', nirs4all.internal.optional(step, @jsonencode))));
+tables = nirs4all.internal.cells(answer.tables);
+for k = 1:numel(tables)
+    tables{k}.sample_ids = nirs4all.internal.cells(tables{k}.sample_ids).'; tables{k}.sources = nirs4all.internal.cells(tables{k}.sources);
+    tables{k}.values = reshape(tables{k}.values, numel(tables{k}.sample_ids), []);
+end
+end

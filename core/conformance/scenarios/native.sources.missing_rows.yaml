@@ -1,0 +1,36 @@
+schema: nirs4all.test-scenario.v0
+id: native.sources.missing_rows
+title: "Samples that a source lacks"
+families: [T02]
+origin:
+  kind: new
+  ref: "tools/derive_source_scenarios.py"
+route: native
+data: data/dense_three_sources.missing_rows.json
+query_record: data/dense_three_sources.missing_rows.query_record.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - branch:
+        by_source: true
+        missing_source_policy: zero_with_indicator
+        steps:
+          spectra: [{class: "n4m:preprocessing.scatter.snv"}, {class: "n4m:preprocessing.scaling.standard_scale"}]
+          swir: [{class: "n4m:preprocessing.scaling.standard_scale"}]
+          mir: [{class: "n4m:preprocessing.scatter.msc"}]
+    - {merge: features}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+# Two of the three sources lack samples, and also samples of the query. The scaler and the MSC learn
+# from the rows that the source has. The model reads 0 for the others, and one more column for each
+# source, which is 1 for the samples that it has.
+expect:
+  outcome: run
+  anchor: anchors/native.sources.missing_rows.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}

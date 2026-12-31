@@ -1,0 +1,31 @@
+schema: nirs4all.test-scenario.v0
+id: native.ridge.candidates
+title: Standard scaling and Ridge, three penalty candidates, declared folds, refit and cold replay
+families: [T05, T06, T07, T14]
+origin:
+  kind: catalogue
+  ref: nirs4all-core/tests/parity/fixtures/native_stack.json (dataset and query reused)
+route: native
+data: data/native_dense_14x3.json
+query: data/native_dense_14x3.query.json
+operations: [fit, export, load, predict]
+recipe:
+  steps:
+    - {method_id: preprocessing.scaling.standard_scale, role: transformer}
+    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0, scale_x: true}}
+  candidates:
+    - {alpha: 0.25}
+    - {alpha: 4.0}
+    - {alpha: 16.0}
+# Traps carried by the data: non-monotone sample IDs, two test-partition rows
+# that must never be fitted, and a query with an unseen ID and a test row.
+expect:
+  outcome: run
+  anchor: anchors/native.ridge.candidates.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-12}
+  oof: {atol: 1.0e-12}
+  fit_scope: declared_folds
+  replay: {atol: 1.0e-12}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

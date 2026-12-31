@@ -1,0 +1,103 @@
+{
+  "methods": {
+    "linkage": "dynamic",
+    "library_sha256": "d7739a3c217b6139ba7e4f4c3a60748a0f802dbc4798d7271b19d99c87499b75",
+    "abi": "2.31.0",
+    "version": "1.10.0+abi.2.31.0",
+    "revision": "8fc17bc19b485a748d0fcf2ca2dfc1ef8a4d355c"
+  },
+  "cases": {
+    "diagnostics.local_density/local_density-identical-unavailable": {
+      "expected_outputs": [
+        {
+          "kind": "scalar",
+          "name": "effective_neighbors",
+          "value": 4.0
+        },
+        {
+          "kind": "int_vector",
+          "name": "lof_aggregate_status",
+          "values": [
+            0
+          ]
+        },
+        {
+          "kind": "scalar",
+          "name": "lof_median",
+          "value": 1.0
+        },
+        {
+          "kind": "scalar",
+          "name": "lof_n",
+          "value": 5.0
+        },
+        {
+          "kind": "scalar",
+          "name": "lof_p95",
+          "value": 1.0
+        },
+        {
+          "kind": "int_vector",
+          "name": "lof_rows",
+          "values": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "kind": "int_vector",
+          "name": "lof_status",
+          "values": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "double_matrix",
+          "name": "lof_values",
+          "rows": 5,
+          "cols": 1,
+          "values": [
+            [
+              1.0
+            ],
+            [
+              1.0
+            ],
+            [
+              1.0
+            ],
+            [
+              1.0
+            ],
+            [
+              1.0
+            ]
+          ]
+        },
+        {
+          "kind": "scalar",
+          "name": "n_rows",
+          "value": 5.0
+        },
+        {
+          "kind": "scalar",
+          "name": "protocol_version",
+          "value": 1.0
+        },
+        {
+          "kind": "scalar",
+          "name": "reference_rows",
+          "value": 5.0
+        }
+      ],
+      "expected_result_fingerprint": "6accf24921145f2580b0af25f4baa55fc7e75b516f666b1b7276b79de61b66ba"
+    }
+  }
+}

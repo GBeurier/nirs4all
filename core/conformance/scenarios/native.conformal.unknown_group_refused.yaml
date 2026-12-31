@@ -1,0 +1,20 @@
+schema: nirs4all.test-scenario.v0
+id: native.conformal.unknown_group_refused
+title: Refuse a new row of a group without calibration
+families: [T15]
+origin:
+  kind: definition
+  ref: "Lei et al. 2018, split conformal prediction: rank ceil((n + 1) c) of the calibration scores"
+route: conformal-rows
+data: data/conformal_rows.unknown_group.json
+operations: [calibrate, apply]
+recipe:
+  coverages: [0.5]
+  multi_target_policy: "joint_max"
+  small_sample_policy: "error"
+  unit: "plot"
+  group_by: ["site"]
+  training_ids: []
+  training_unit_ids: []
+expect:
+  outcome: {refused: "group key \"[\\\"east\\\"]\" at row 1 has no calibrated radius"}

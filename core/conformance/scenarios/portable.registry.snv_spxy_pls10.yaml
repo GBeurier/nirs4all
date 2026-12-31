@@ -1,0 +1,21 @@
+schema: nirs4all.test-scenario.v0
+id: portable.registry.snv_spxy_pls10
+title: "SNV, SPXY split, PLS(10)"
+families: [T05]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_baseline.py::baseline_spxy_plsr"
+route: portable
+data: data/portable_dense_40x28.json
+operations: [fit]
+recipe:
+  random_state: 42
+  pipeline:
+    - {class: n4m.SNV}
+    - {class: n4m.SPXY, params: {test_size: 0.3}}
+    - {model: {class: n4m.PLS, params: {n_components: 10, solver: simpls, scale_x: true, scale_y: true}}}
+expect:
+  outcome: run
+  anchor: anchors/portable.registry.snv_spxy_pls10.json
+  variants: {param: n_components, atol: 1.0e-09}
+  cross_host: {fields: [], numeric_atol: 0.0}

@@ -1,0 +1,71 @@
+[build-system]
+requires = ["maturin==1.14.1"]
+build-backend = "maturin"
+
+[project]
+name = "nirs4all-core"
+version = "0.11.2"
+description = "This wheel is the compiled part of nirs4all. Install and import nirs4all."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "CECILL-2.1 OR AGPL-3.0-or-later"
+license-files = ["LICENSE", "LICENSES/*", "LICENSING.md", "THIRD_PARTY_NOTICES.md"]
+authors = [{ name = "nirs4all contributors" }]
+keywords = ["nirs", "spectroscopy", "chemometrics", "wasm", "bindings"]
+# License is declared via the SPDX `license` expression above (PEP 639);
+# no license trove classifier is listed to avoid contradicting it.
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering",
+]
+dependencies = []
+
+[project.optional-dependencies]
+onnx = ["numpy>=1.24", "onnxruntime>=1.23.2,<1.24"]
+diagnostics = ["dag-ml>=0.13,<0.14", "nirs4all-methods>=1.11,<1.12", "numpy>=1.24"]
+dag-ml = ["dag-ml>=0.13,<0.14"]
+dag-ml-data = ["dag-ml-data>=0.4,<0.5"]
+formats = ["nirs4all-formats>=0.6,<0.7"]
+io = ["nirs4all-io>=0.8,<0.9"]
+# nirs4all-datasets is kept EXTERNAL/OPTIONAL (to avoid bloat): it is its own
+# extra and is intentionally NOT part of the bundled `all` aggregate below.
+datasets = ["nirs4all-datasets>=0.5,<0.6"]
+methods = ["nirs4all-methods>=1.11,<1.12", "pls4all>=1.11,<1.12", "scikit-learn>=1.6.0"]
+# The bundled aggregate = methods + formats + io (+ dag-ml / dag-ml-data).
+# Datasets is deliberately excluded; install nirs4all-core[datasets] (or
+# [everything]) to opt in.
+all = [
+    "dag-ml>=0.13,<0.14",
+    "dag-ml-data>=0.4,<0.5",
+    "nirs4all-formats>=0.6,<0.7",
+    "nirs4all-io>=0.8,<0.9",
+    "nirs4all-methods>=1.11,<1.12",
+    "pls4all>=1.11,<1.12",
+    "scikit-learn>=1.6.0",
+]
+everything = ["nirs4all-core[all,datasets]"]
+
+[project.urls]
+Homepage = "https://nirs4all.org"
+Documentation = "https://nirs4all-core.readthedocs.io/en/latest/"
+Repository = "https://github.com/GBeurier/nirs4all-core"
+Issues = "https://github.com/GBeurier/nirs4all-core/issues"
+
+[tool.maturin]
+manifest-path = "../python-native/Cargo.toml"
+module-name = "nirs4all_core._native"
+python-source = "src"
+python-packages = ["nirs4all_core"]
+exclude = ["**/__pycache__", "**/__pycache__/**", "**/*.pyc", "**/*.pyo"]
+features = ["pyo3/extension-module"]
+
+# cargo-cyclonedx currently serializes absolute local path dependencies into
+# its bom-ref fields, making otherwise identical wheels checkout-dependent.
+# Keep auditwheel's OS-package SBOM when repair actually grafts a library.
+[tool.maturin.sbom]
+rust = false
+auditwheel = true

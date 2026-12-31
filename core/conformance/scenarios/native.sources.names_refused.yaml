@@ -1,0 +1,19 @@
+schema: nirs4all.test-scenario.v0
+id: native.sources.names_refused
+title: "A branch by source that names another source"
+families: [T02]
+origin:
+  kind: new
+  ref: "tools/derive_source_scenarios.py"
+route: native
+data: data/dense_three_sources.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - branch: {by_source: true, steps: {spectra: [{class: "n4m:preprocessing.scatter.snv"}], swir: [], nir: [{class: "n4m:preprocessing.scatter.msc"}]}}
+    - {merge: features}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+expect:
+  outcome: {refused: 'the names of the branch must be the sources of the dataset; without steps: ["mir"]; without source: ["nir"]'}

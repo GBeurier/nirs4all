@@ -1,0 +1,35 @@
+schema: nirs4all.test-scenario.v0
+id: native.multimodal.pls_logistic
+title: "Binary and three-class PLS-logistic probabilities with masked labels"
+families: [T05, T07, T08]
+origin:
+  kind: catalogue
+  ref: nirs4all-core/tests/parity/workflows/classification.py
+  adaptation: "PLS-logistic replaces PLS-LDA, which emits no probabilities."
+route: native-multimodal
+data: data/ragged_12.classes.json
+query_record: data/ragged_12.query_record.json
+operations: [fit, export, load, predict]
+recipe:
+  source_policies:
+    - {source_id: spectra, encoder: identity, missing_policy: reject}
+    - {source_id: kinetics, encoder: ragged_summary, missing_policy: zero_with_indicator}
+  pipeline:
+    steps:
+      - {method_id: preprocessing.scaling.standard_scale, role: transformer}
+      - {method_id: models.classification.pls_logistic, role: classifier, params: {n_components: 1}}
+    candidates:
+      - {}
+expect:
+  outcome: run
+  anchor: anchors/native.multimodal.pls_logistic.json
+  selection: {metric: balanced_accuracy, objective: maximize, scope: oof, atol: 1.0e-12}
+  oof: {atol: 1.0e-12}
+  scores: {kind: classification, atol: 1.0e-12}
+  fit_scope: {folds: interleaved, count: 2, groups: origin}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-12, probabilities: 1.0e-09}
+  probabilities: {atol: 1.0e-09}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0
