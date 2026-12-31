@@ -182,13 +182,7 @@ jobs:
           export N4M_INCLUDE_DIR="$PWD/n4m/src/vendor/cpp/include" N4M_GENERATED_DIR="$PWD/n4m/src/vendor/generated"
           export N4M_LIB_DIR="$(dirname "$N4M_LIBRARY_PATH")"
           N4M_R_LINK_PREBUILT=1 R CMD INSTALL -l "$R_LIBS_USER" n4m
-          for archive in "dagml_$DAG_VERSION.tar.gz" "nirs4allio_$IO_VERSION.tar.gz" \
-                         dagmldata_0.4.0.tar.gz nirs4allformats_0.6.0.tar.gz; do
-            curl -fsSLO --retry 3 "https://gbeurier.r-universe.dev/src/contrib/$archive"
-            sha256sum "$archive" >> "$GITHUB_WORKSPACE/core/evidence/sources.txt"
-          done
-          R CMD INSTALL -l "$R_LIBS_USER" dagmldata_0.4.0.tar.gz nirs4allformats_0.6.0.tar.gz \
-            "dagml_$DAG_VERSION.tar.gz" "nirs4allio_$IO_VERSION.tar.gz"
+          bash "$GITHUB_WORKSPACE/core/scripts/install_r_parity_peers.sh" "$GITHUB_WORKSPACE/core/evidence/sources.txt"
           R CMD INSTALL -l "$R_LIBS_USER" "$NIRS4ALL_R_SOURCE"
           echo "NIRS4ALL_MATLAB=$PWD/nirs4all" >> "$GITHUB_ENV"
       - name: Build the scenario verifier
