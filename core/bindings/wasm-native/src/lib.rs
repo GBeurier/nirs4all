@@ -11,8 +11,8 @@
 use nirs4all::methods::contracts as methods_contracts;
 #[cfg(not(target_arch = "wasm32"))]
 pub use nirs4all::{
-    n4a, n4a_file, n4a_native_package, n4a_onnx_linear, n4a_owner, n4a_owner_portable,
-    n4a_physical, ArchiveStoreError,
+    n4a, n4a_file, n4a_native_package, n4a_onnx_linear, n4a_onnx_neural, n4a_owner,
+    n4a_owner_portable, n4a_physical, ArchiveStoreError,
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -135,12 +135,18 @@ pub mod n4a;
 #[path = "../../rust/nirs4all/src/n4a_native_package.rs"]
 pub mod n4a_native_package;
 #[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/n4a_onnx.rs"]
+mod n4a_onnx;
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/n4a_onnx_linear.rs"]
 pub mod n4a_onnx_linear;
 #[cfg(target_arch = "wasm32")]
+#[path = "../../rust/nirs4all/src/n4a_onnx_neural.rs"]
+pub mod n4a_onnx_neural;
+#[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/n4a_physical.rs"]
 pub mod n4a_physical;
-mod onnx_linear;
+mod onnx;
 // Compile the shared report-only inspector; no host/JS exports or native loader.
 #[cfg(target_arch = "wasm32")]
 #[path = "../../rust/nirs4all/src/n4a_owner.rs"]

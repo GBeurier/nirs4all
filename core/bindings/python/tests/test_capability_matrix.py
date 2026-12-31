@@ -3,7 +3,8 @@
 ``compat/capabilities.toml`` is the single owner of the supported native
 execution profiles (``native-workflow@1``, ``native-conformal@1``,
 ``native-methods-package@1``, the canonical V1 ``.n4a`` profile
-``native-n4a-canonical@1``, ``n4a-container@1`` and ``onnx-linear-regression@1``). These
+``native-n4a-canonical@1``, ``n4a-container@1``, ``onnx-linear-regression@1`` and ``onnx-neural-regression@1``).
+These
 tests parse that owner file, rebuild the payload with the generator, and compare
 it with the Rust registry, the live Python API and the declared entrypoints.
 """
@@ -40,9 +41,10 @@ CANONICAL = "native-n4a-canonical"
 STORAGE = "n4a-container"
 NATIVE_PACKAGE = "native-methods-package"
 ONNX_LINEAR = "onnx-linear-regression"
-# R federates exactly these five profiles; the ONNX linear profile is Core only.
-FEDERATED_PROFILE_IDS = ("native-workflow", "native-conformal", NATIVE_PACKAGE, CANONICAL, STORAGE)
-EXPECTED_PROFILE_IDS = (*FEDERATED_PROFILE_IDS, ONNX_LINEAR)
+ONNX_NEURAL = "onnx-neural-regression"
+NATIVE_AND_STORAGE_IDS = ("native-workflow", "native-conformal", NATIVE_PACKAGE, CANONICAL, STORAGE)
+FEDERATED_PROFILE_IDS = (*NATIVE_AND_STORAGE_IDS, ONNX_NEURAL)
+EXPECTED_PROFILE_IDS = (*NATIVE_AND_STORAGE_IDS, ONNX_LINEAR, ONNX_NEURAL)
 # MATLAB/Octave declares no entrypoint in these profiles, so their surfaces are explicit.
 EXPECTED_PROFILE_SURFACES = {
     NATIVE_PACKAGE: ("python", "javascript_wasm", "rust"),
@@ -76,6 +78,9 @@ EXPECTED_SYMBOLS = {
     (ONNX_LINEAR, "write"): ("export_onnx_linear", "write_onnx_linear", "write", None),
     (ONNX_LINEAR, "inspect"): (None, "inspect_onnx_linear", "inspect", None),
     (ONNX_LINEAR, "predict"): (None, "predict_onnx_linear", None, None),
+    (ONNX_NEURAL, "write"): ("write_onnx_neural", "write_onnx_neural", "write", None),
+    (ONNX_NEURAL, "inspect"): ("inspect_onnx_neural", "inspect_onnx_neural", "inspect", None),
+    (ONNX_NEURAL, "predict"): ("predict_onnx_neural", "predict_onnx_neural", "predict", "predict"),
 }
 # Per-surface runtime requirements, exact. JS/WASM runs in the browser: no native library path, no CLI.
 EXPECTED_REQUIREMENTS = {
@@ -140,7 +145,32 @@ EXPECTED_REQUIREMENTS[ONNX_LINEAR] = {
     ],
     "rust": ["The onnx-linear Cargo feature, off by default; no ONNX runtime, no Methods library and no CLI"],
 }
+EXPECTED_REQUIREMENTS[ONNX_NEURAL] = {
+    "python": [
+        "nirs4all-core native extension (nirs4all_core._native) for write, inspect and prediction admission",
+        "ONNX Runtime CPU for predict; no Methods library",
+    ],
+    "javascript_wasm": EXPECTED_REQUIREMENTS[ONNX_LINEAR]["javascript_wasm"],
+    "rust": [
+        "The onnx-linear Cargo feature, off by default, for write and inspect",
+        "The onnx-runtime Cargo feature and the ONNX Runtime CPU shared library for predict; no Methods library and no CLI for the in-process Rust API",
+    ],
+    "matlab_octave": [
+        "The nirs4all-core-archive CLI with the onnx-neural-predict command (NIRS4ALL_CORE_CLI) and the ONNX Runtime CPU shared library",
+    ],
+}
 EXPECTED_CONTENT_TYPES = {
+    ONNX_NEURAL: [
+        {
+            "schema": "nirs4all.onnx-neural.v1",
+            "owner": "nirs4all-core",
+            "carried_in": (
+                "root descriptor model/descriptor.json of the single model artifact in a Core V1 container "
+                "(nirs4all.n4a.container.v1), stored beside the exact admitted graph bytes model/graph.onnx; the predict "
+                "entrypoint requires the onnx-neural-regression@1 feature"
+            ),
+        },
+    ],
     ONNX_LINEAR: [
         {
             "schema": "nirs4all.onnx-linear.v1",
@@ -309,7 +339,7 @@ def _defines(source: Path, symbol: str) -> bool:
     if suffix == ".js":
         if not member:
             owner = "export_model" if owner == "export" else owner  # `export` is a word of the language: index.js gives the name
-            return bool(re.search(rf"^export (async )?function {owner}\b|^export class {owner}\b", text, re.MULTILINE))
+            return bool(re.search(rf"^export (async )?function {owner}\b|^export (?:class|const) {owner}\b", text, re.MULTILINE))
         cls = re.search(rf"^export class {owner}\b", text, re.MULTILINE)
         return bool(cls) and bool(re.search(rf"^  (async |static )?{member}\(", text[cls.end():], re.MULTILINE))
     if suffix == ".m":
@@ -410,6 +440,8 @@ class RegistryOwnerTests(unittest.TestCase):
                 "schema", "nirs4all.n4a.container.v1"),
             "ONNX linear content type on another profile": lambda c: c["execution_profile"][3]["content_types"].append(
                 copy.deepcopy(c["execution_profile"][5]["content_types"][0])),
+            "R writes a neural archive": lambda c: c["external_federation"][0]["entrypoints"].append(
+                {"profile": ONNX_NEURAL, "operation": "write", "symbol": "nirs4all_command"}),
             "R federates the ONNX linear profile": lambda c: c["external_federation"][0]["profiles"].append(ONNX_LINEAR),
             "R entrypoint on the ONNX linear profile": lambda c: c["external_federation"][0]["entrypoints"].append(
                 {"profile": ONNX_LINEAR, "operation": "inspect", "symbol": "nirs4all_inspect_n4a"}),
@@ -452,6 +484,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
         self.assertEqual(_profile(payload, CANONICAL)["content_routes"], [])
         self.assertEqual(_profile(payload, STORAGE)["content_routes"], [])
         self.assertEqual(_profile(payload, ONNX_LINEAR)["content_routes"], [])
+        self.assertEqual(_profile(payload, ONNX_NEURAL)["content_routes"], [])
         self.assertEqual(_profile(payload, "native-conformal")["content_routes"], [])
 
     def test_recipe_calibration_schema_matches_the_producer(self) -> None:
@@ -600,7 +633,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
                     checked += 1
                     with self.subTest(profile=profile["id"], operation=operation, surface=surface, symbol=symbol):
                         source = ROOT / entry["source"]
-                        if surface == "python" and symbol != "predict_methods_archive_v2_matrix":
+                        if surface == "python" and entry["source"].startswith("../nirs4all/"):
                             self.assertEqual(entry["source"], "../nirs4all/nirs4all/__init__.py")
                             # The published provenance path retains its original repository prefix.
                             source = ROOT.parent / "nirs4all/__init__.py"
@@ -610,8 +643,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
                             self.assertTrue(entry["source"].startswith(f"bindings/{host}/"), entry["source"])
                             self.assertTrue(source.exists(), source)
                             self.assertTrue(_defines(source, symbol))
-        # 75 supported entrypoints declared by the six-profile registry.
-        self.assertEqual(checked, 75)
+        self.assertEqual(checked, 85)
 
     def test_r_is_externally_federated_and_never_a_core_runtime_surface(self) -> None:
         payload = _owner_payload()
@@ -628,7 +660,8 @@ class ExecutionProfileContentTests(unittest.TestCase):
             {(entry["profile"], entry["operation"]) for entry in record["entrypoints"]},
             {(pid, op) for pid in EXPECTED_PROFILE_IDS[:2] for op in ("fit", "predict", "import", "export")}
             | {(CANONICAL, op) for op in ("produce", "inspect", "predict", "retrain")}
-            | {(STORAGE, op) for op in ("inspect", "read", "write", "update")},
+            | {(STORAGE, op) for op in ("inspect", "read", "write", "update")}
+            | {(ONNX_NEURAL, "predict")},
         )
         # R declares no canonical calibration.
         self.assertNotIn((CANONICAL, "calibrate"), {(e["profile"], e["operation"]) for e in record["entrypoints"]})
@@ -778,7 +811,8 @@ class HostDataAndApiTests(unittest.TestCase):
              "produce_n4a_native", "inspect_n4a_bytes", "predict_n4a_native", "retrain_n4a_native",
              "open_n4a_container", "write_n4a_container",
              "read_portable_archive_v2", "replay_methods_archive_v2",
-             "write_onnx_linear", "inspect_onnx_linear", "predict_onnx_linear"},
+             "write_onnx_linear", "inspect_onnx_linear", "predict_onnx_linear",
+             "write_onnx_neural", "inspect_onnx_neural", "predict_onnx_neural"},
         )
 
     def test_python_returns_independent_deep_copies(self) -> None:

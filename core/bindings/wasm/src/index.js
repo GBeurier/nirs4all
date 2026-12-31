@@ -30,6 +30,7 @@ export { create_dag_ml_model_manifest, create_dag_ml_node_result, create_js_esti
 export { N4aContainer, open_n4a_container, write_n4a_container, write_n4a_stream, inspect_n4a_bytes, produce_n4a_native, predict_n4a_native, retrain_n4a_native } from './n4a.js';
 export { inspect_n4a_container, N4aInspectionSession } from './n4a-inspection.js';
 export { write_onnx_linear, inspect_onnx_linear, predict_onnx_linear } from './onnx-linear.js';
+export { write_onnx_neural, inspect_onnx_neural, predict_onnx_neural } from './onnx-neural.js';
 
 /** What each language can do, for a product that shows it. */
 export const capability_manifest = async () => JSON.parse((await load_archive_v2_native()).capability_manifest_json());

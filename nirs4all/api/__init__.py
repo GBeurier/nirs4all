@@ -9,7 +9,7 @@ from .calibrate import (
     save_workspace_calibrated_result,
 )
 from .explain import explain
-from .onnx import export_onnx_linear
+from .onnx import export_onnx_linear, export_onnx_neural
 from .predict import predict
 from .results import ExplainResult, PredictionInterval, PredictResult
 from .retrain import retrain
@@ -33,6 +33,7 @@ __all__ = [
     "conformal_metrics",
     "explain",
     "export_onnx_linear",
+    "export_onnx_neural",
     "inspect_n4a",
     "load_session",
     "load_workspace_calibrated_result",

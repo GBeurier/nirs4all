@@ -1996,6 +1996,322 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
         "The profile id and version, the descriptor schema nirs4all.onnx-linear.v1, the container schema nirs4all.n4a.container.v1, the ONNX IR and operator set versions, the ONNX runtime version and the package releases are independent compatibility dimensions.",
         "Supported means the entrypoint exists in the host source. Source support and executed qualification are separate statements. MATLAB/Octave declares no entrypoint and R does not federate this profile."
       ]
+    },
+    {
+      "id": "onnx-neural-regression",
+      "version": 1,
+      "title": "Closed ONNX neural regression archive (write, inspect, predict)",
+      "surfaces": [
+        "python",
+        "javascript_wasm",
+        "rust",
+        "matlab_octave"
+      ],
+      "dependencies": [
+        "dag_ml"
+      ],
+      "runtime_requirements": {
+        "python": [
+          "nirs4all-core native extension (nirs4all_core._native) for write, inspect and prediction admission",
+          "ONNX Runtime CPU for predict; no Methods library"
+        ],
+        "javascript_wasm": [
+          "The Core WASM bridge only, with no Methods, DAG-ML or IO WASM builds, no native library path and no CLI",
+          "A caller-supplied onnxruntime-web module (ort option) with the wasm execution provider for predict; write and inspect do not need it"
+        ],
+        "rust": [
+          "The onnx-linear Cargo feature, off by default, for write and inspect",
+          "The onnx-runtime Cargo feature and the ONNX Runtime CPU shared library for predict; no Methods library and no CLI for the in-process Rust API"
+        ],
+        "matlab_octave": [
+          "The nirs4all-core-archive CLI with the onnx-neural-predict command (NIRS4ALL_CORE_CLI) and the ONNX Runtime CPU shared library"
+        ]
+      },
+      "content_types": [
+        {
+          "schema": "nirs4all.onnx-neural.v1",
+          "owner": "nirs4all-core",
+          "carried_in": "root descriptor model/descriptor.json of the single model artifact in a Core V1 container (nirs4all.n4a.container.v1), stored beside the exact admitted graph bytes model/graph.onnx; the predict entrypoint requires the onnx-neural-regression@1 feature"
+        }
+      ],
+      "content_routes": [],
+      "operations": {
+        "compile": {
+          "python": {
+            "status": "unsupported",
+            "reason": "the graph is admitted inside write, inspect and predict; no separate compile entrypoint is claimed"
+          },
+          "javascript_wasm": {
+            "status": "unsupported",
+            "reason": "the graph is admitted inside write, inspect and predict; no separate compile entrypoint is claimed"
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "the graph is admitted inside write, inspect and predict; no separate compile entrypoint is claimed"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "the MATLAB/Octave surface exposes prediction on an existing archive"
+          }
+        },
+        "fit": {
+          "python": {
+            "status": "unsupported",
+            "reason": "this profile packs an existing graph and trains nothing; fit is not claimed"
+          },
+          "javascript_wasm": {
+            "status": "unsupported",
+            "reason": "this profile packs an existing graph and trains nothing; fit is not claimed"
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "this profile packs an existing graph and trains nothing; fit is not claimed"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "the MATLAB/Octave surface exposes prediction on an existing archive"
+          }
+        },
+        "predict": {
+          "python": {
+            "status": "supported",
+            "entrypoints": [
+              {
+                "symbol": "predict_onnx_neural",
+                "source": "bindings/python/src/nirs4all_core/_onnx_neural.py"
+              }
+            ]
+          },
+          "javascript_wasm": {
+            "status": "supported",
+            "entrypoints": [
+              {
+                "symbol": "predict_onnx_neural",
+                "source": "bindings/wasm/src/onnx-neural.js"
+              }
+            ]
+          },
+          "rust": {
+            "status": "supported",
+            "entrypoints": [
+              {
+                "symbol": "predict",
+                "source": "bindings/rust/nirs4all/src/n4a_onnx_neural_runtime.rs"
+              }
+            ]
+          },
+          "matlab_octave": {
+            "status": "supported",
+            "entrypoints": [
+              {
+                "symbol": "predict",
+                "source": "bindings/matlab/+nirs4all/predict.m"
+              }
+            ]
+          }
+        },
+        "import": {
+          "python": {
+            "status": "unsupported",
+            "reason": "not an operation of the onnx-neural-regression profile: inspect reports the admitted archive and predict consumes it directly"
+          },
+          "javascript_wasm": {
+            "status": "unsupported",
+            "reason": "not an operation of the onnx-neural-regression profile: inspect reports the admitted archive and predict consumes it directly"
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "not an operation of the onnx-neural-regression profile: inspect reports the admitted archive and predict consumes it directly"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "the MATLAB/Octave surface exposes prediction on an existing archive"
+          }
+        },
+        "export": {
+          "python": {
+            "status": "unsupported",
+            "reason": "the archive bytes are returned by write; no separate export entrypoint is claimed"
+          },
+          "javascript_wasm": {
+            "status": "unsupported",
+            "reason": "the archive bytes are returned by write; no separate export entrypoint is claimed"
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "the archive bytes are returned by write; no separate export entrypoint is claimed"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "the MATLAB/Octave surface exposes prediction on an existing archive"
+          }
+        },
+        "produce": {
+          "python": {
+            "status": "unsupported",
+            "reason": "this profile packs an existing graph and trains nothing; native model production belongs to native-n4a-canonical"
+          },
+          "javascript_wasm": {
+            "status": "unsupported",
+            "reason": "this profile packs an existing graph and trains nothing; native model production belongs to native-n4a-canonical"
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "this profile packs an existing graph and trains nothing; native model production belongs to native-n4a-canonical"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "the MATLAB/Octave surface exposes prediction on an existing archive"
+          }
+        },
+        "inspect": {
+          "python": {
+            "status": "supported",
+            "entrypoints": [
+              {
+                "symbol": "inspect_onnx_neural",
+                "source": "bindings/python/src/nirs4all_core/_onnx_neural.py"
+              }
+            ]
+          },
+          "javascript_wasm": {
+            "status": "supported",
+            "entrypoints": [
+              {
+                "symbol": "inspect_onnx_neural",
+                "source": "bindings/wasm/src/onnx-neural.js"
+              }
+            ]
+          },
+          "rust": {
+            "status": "supported",
+            "entrypoints": [
+              {
+                "symbol": "inspect",
+                "source": "bindings/rust/nirs4all/src/n4a_onnx_neural.rs"
+              }
+            ]
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "the MATLAB/Octave surface exposes prediction on an existing archive"
+          }
+        },
+        "calibrate": {
+          "python": {
+            "status": "unsupported",
+            "reason": "this profile returns point predictions; calibration is not claimed"
+          },
+          "javascript_wasm": {
+            "status": "unsupported",
+            "reason": "this profile returns point predictions; calibration is not claimed"
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "this profile returns point predictions; calibration is not claimed"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "the MATLAB/Octave surface exposes prediction on an existing archive"
+          }
+        },
+        "retrain": {
+          "python": {
+            "status": "unsupported",
+            "reason": "this profile packs an existing graph and trains nothing; retraining is not claimed"
+          },
+          "javascript_wasm": {
+            "status": "unsupported",
+            "reason": "this profile packs an existing graph and trains nothing; retraining is not claimed"
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "this profile packs an existing graph and trains nothing; retraining is not claimed"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "the MATLAB/Octave surface exposes prediction on an existing archive"
+          }
+        },
+        "read": {
+          "python": {
+            "status": "unsupported",
+            "reason": "reading members of an arbitrary container is declared only by n4a-container"
+          },
+          "javascript_wasm": {
+            "status": "unsupported",
+            "reason": "reading members of an arbitrary container is declared only by n4a-container"
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "reading members of an arbitrary container is declared only by n4a-container"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "the MATLAB/Octave surface exposes prediction on an existing archive"
+          }
+        },
+        "write": {
+          "python": {
+            "status": "supported",
+            "entrypoints": [
+              {
+                "symbol": "write_onnx_neural",
+                "source": "bindings/python/src/nirs4all_core/_onnx_neural.py"
+              }
+            ]
+          },
+          "javascript_wasm": {
+            "status": "supported",
+            "entrypoints": [
+              {
+                "symbol": "write_onnx_neural",
+                "source": "bindings/wasm/src/onnx-neural.js"
+              }
+            ]
+          },
+          "rust": {
+            "status": "supported",
+            "entrypoints": [
+              {
+                "symbol": "write",
+                "source": "bindings/rust/nirs4all/src/n4a_onnx_neural.rs"
+              }
+            ]
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "the MATLAB/Octave surface exposes prediction on an existing archive"
+          }
+        },
+        "update": {
+          "python": {
+            "status": "unsupported",
+            "reason": "updating a container from a base is declared only by n4a-container; pack a changed graph with write"
+          },
+          "javascript_wasm": {
+            "status": "unsupported",
+            "reason": "updating a container from a base is declared only by n4a-container; pack a changed graph with write"
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "updating a container from a base is declared only by n4a-container; pack a changed graph with write"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "the MATLAB/Octave surface exposes prediction on an existing archive"
+          }
+        }
+      },
+      "limits": [
+        "DAG-ML admits an embedded float32 ONNX IR 8, opset 18 regression MLP. A chain of Gemm and ReLU layers ends in one unactivated Gemm, optionally with embedded input centering and positive scaling before the first layer.",
+        "write attaches ordered feature and target labels and representation declarations to exact graph bytes. inspect verifies the archive and graph without initializing an execution runtime.",
+        "predict returns point values for one finite dense float32 matrix. It checks ordered features, the declared input representation, unique sample IDs, and the complete named runtime output. Predictions retain the declared output representation.",
+        "The browser uses only the wasm execution provider. Native inference uses only the ONNX Runtime CPU provider. The receipt binds values to sample and target IDs and identifies the archived graph; it does not authenticate the publisher.",
+        "Archive admission is separate from the linear regression profile and the native-n4a-canonical profile. The owner-neutral container can inventory opaque members without granting execution.",
+        "The profile version, descriptor schema, container format, ONNX IR, opset, ONNX Runtime version and package versions are independent compatibility dimensions.",
+        "Source entrypoints and executed qualification are recorded separately."
+      ]
     }
   ],
   "external_federation": [
@@ -2010,7 +2326,8 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
         "native-conformal",
         "native-methods-package",
         "native-n4a-canonical",
-        "n4a-container"
+        "n4a-container",
+        "onnx-neural-regression"
       ],
       "contracts": [
         "R/command.R",
@@ -2102,6 +2419,11 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
           "profile": "n4a-container",
           "operation": "update",
           "symbol": "nirs4all_command"
+        },
+        {
+          "profile": "onnx-neural-regression",
+          "operation": "predict",
+          "symbol": "nirs4all_predict"
         }
       ],
       "note": "R levels, fixtures and numerics are owned and evidenced by nirs4all-r. Every function of R calls one command of the Core program: nirs4all_command names it (n4a-produce, n4a-predict, n4a-retrain, n4a-read, n4a-write), and R declares no calibration of a canonical archive. Core records the pointer only and makes no claim about R numerics."

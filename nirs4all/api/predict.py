@@ -26,6 +26,8 @@ def predict(model: RunResult | Mapping[str, Any] | str | Path | Any, data: Any, 
             ``{"sample_ids": names, "sources": {"source_0": {"sample_ids": own_names, "values": X}}}``, joined by the names.
             ``feature_axis_cm1`` beside ``values`` gives the bands of a sensor. ``groups`` and ``metadata`` beside ``sources``
             follow the names of ``sample_ids``.
+            For a portable neural archive give a mapping with profile="onnx-neural-regression@1",
+            X, sample_ids, feature_names in physical order and input_representation.
         sample_ids: The names of the rows, which the result keeps.
         **options: Core has no other option, and refuses the one that you give.
 
@@ -40,6 +42,28 @@ def predict(model: RunResult | Mapping[str, Any] | str | Path | Any, data: Any, 
         >>> nirs4all.predict("model.n4a", X_new).to_dataframe()
     """
     refuse(options)
+    if isinstance(data, Mapping) and isinstance(data.get("profile"), str) and data["profile"].startswith("onnx-neural-regression@"):
+        if data["profile"] != "onnx-neural-regression@1":
+            raise ValueError("unsupported neural prediction profile")
+        from nirs4all_core import predict_onnx_neural
+
+        if set(data) - {"X", "sample_ids", "feature_names", "input_representation", "profile"} or not {"X", "feature_names", "input_representation"} <= data.keys():
+            raise ValueError("neural prediction expects X, feature_names, input_representation and sample_ids")
+        if (sample_ids is not None) == ("sample_ids" in data):
+            raise ValueError("give sample_ids exactly once")
+        matrix = data["X"]
+        if hasattr(matrix, "columns") and list(matrix.columns) != list(data["feature_names"]):
+            raise ValueError("feature_names must match the input columns in order")
+        if not isinstance(model, (str, Path, bytes)):
+            raise TypeError("neural prediction requires a Core archive path or bytes")
+        result = predict_onnx_neural(
+            model if isinstance(model, bytes) else Path(model).read_bytes(), matrix,
+            sample_ids=data.get("sample_ids", sample_ids), feature_names=data["feature_names"],
+            input_representation=data["input_representation"],
+        )
+        values = result.pop("values")
+        predicted = values[:, 0] if values.shape[1] == 1 else values
+        return PredictResult(predicted, metadata=result, model_name=result["profile"], raw_values=predicted)
     if isinstance(data, Mapping) and "sample_ids" in data and isinstance(data.get("sources"), Mapping):
         data = _joined_by_name(**data)
     fitted = core_model(model)

@@ -69,6 +69,7 @@
     "ml-knn": "^3.0.0",
     "ml-pca": "^4.1.1",
     "ml-random-forest": "^2.1.0",
+    "onnxruntime-web": "~1.23.2",
     "scikitjs": "^1.24.0",
     "typescript": "5.9.3"
   },

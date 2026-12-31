@@ -84,6 +84,7 @@ harness = false
 # the datasets host at runtime, it never vendors the datasets crate).
 default = ["methods-dynamic"]
 onnx-linear = ["dag_ml_core/onnx-linear"]
+onnx-runtime = ["onnx-linear", "dep:ort"]
 datasets = []
 # Methods runtime: exactly one of the next two features. n4m 0.8 stops the build
 # with a compile error when neither or both are enabled (Cargo unifies features
@@ -124,6 +125,8 @@ unicode-normalization = "0.1"
 
 # Local project history. The browser binding has its own snapshot transport.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Host-supplied ONNX Runtime. Keep the Rust 1.89-compatible wrapper series.
+ort = { version = ">=2.0.0-rc.12, <2.0.0-rc.14", default-features = false, features = ["load-dynamic", "api-23"], optional = true }
 rusqlite = { version = "0.32", features = ["bundled", "backup"] }
 zip = { version = "9.1.3", default-features = false }
 

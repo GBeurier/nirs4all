@@ -1,0 +1,6 @@
+library(nirs4all)
+rows <- jsonlite::read_json("data.json", simplifyVector = TRUE)
+found <- nirs4all_predict("pipeline.n4a", rows)
+found$values <- unname(found$y_pred)
+found$sample_ids <- as.list(found$sample_ids)
+jsonlite::write_json(unclass(found), "r.json", auto_unbox = TRUE, digits = NA)

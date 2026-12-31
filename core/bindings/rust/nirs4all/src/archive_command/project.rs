@@ -182,6 +182,28 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
     ),
 ];
 
+/// Feature-gated commands implemented by the neural archive transport.
+const NEURAL_COMMANDS: &[(&str, &[&str], &str)] = &[
+    #[cfg(feature = "onnx-linear")]
+    (
+        "onnx-neural-write",
+        &["input", "output"],
+        "Pack an admitted ONNX neural graph in a Core V1 archive",
+    ),
+    #[cfg(feature = "onnx-linear")]
+    (
+        "onnx-neural-inspect",
+        &["input", "output"],
+        "Verify an ONNX neural archive without loading a runtime",
+    ),
+    #[cfg(feature = "onnx-runtime")]
+    (
+        "onnx-neural-predict",
+        &["input", "output"],
+        "Predict from an admitted neural archive with ONNX Runtime CPU",
+    ),
+];
+
 /// Commands of the other modules that a person uses too.
 const OTHERS: &[(&str, &str)] = &[
     (
@@ -381,10 +403,13 @@ pub(super) fn execute(command: &str, values: &Values) -> Result<()> {
 }
 
 fn help() -> String {
-    let own = COMMANDS.iter().map(|(name, options, purpose)| {
-        let options = options.iter().map(|option| format!(" --{option}"));
-        (*name, *purpose, options.collect::<String>())
-    });
+    let own = COMMANDS
+        .iter()
+        .chain(NEURAL_COMMANDS)
+        .map(|(name, options, purpose)| {
+            let options = options.iter().map(|option| format!(" --{option}"));
+            (*name, *purpose, options.collect::<String>())
+        });
     let others = OTHERS
         .iter()
         .map(|(name, purpose)| (*name, *purpose, String::new()));
@@ -409,7 +434,10 @@ fn help() -> String {
 
 /// The purpose and the options of one command.
 pub(super) fn usage(command: &str, options: &[&str]) -> String {
-    let own = COMMANDS.iter().map(|(name, _, purpose)| (name, purpose));
+    let own = COMMANDS
+        .iter()
+        .chain(NEURAL_COMMANDS)
+        .map(|(name, _, purpose)| (name, purpose));
     let mut all = own.chain(OTHERS.iter().map(|(name, purpose)| (name, purpose)));
     let purpose = all.find(|(name, _)| **name == command);
     let purpose = purpose.map_or(String::new(), |(_, purpose)| format!("{purpose}\n\n"));

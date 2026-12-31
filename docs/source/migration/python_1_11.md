@@ -2,11 +2,16 @@
 
 This page is for people with scripts written for nirs4all 1.10. It says what to change, which results move, and what
 to do with saved work. The [changelog](https://github.com/GBeurier/nirs4all/blob/main/CHANGELOG.md) has the full list,
-with the rare cases and the reasons. Version 1.11 is not released yet.
+with the rare cases and the reasons.
 
 **Before you upgrade**, keep the environment you used for your [saved work](#saved-work).
 
 ## Shared function names
+
+The 1.11.0 release exports linear ONNX regressors. Later builds with
+`export_onnx_neural` can also share a fitted dense regression pipeline.
+Pass its named input rows and the profile `onnx-neural-regression@1` to
+`predict`. See {doc}`../api/module_api`.
 
 Install and import only `nirs4all`. The compiled wheel is internal. These changes also apply to examples written during the development of 1.11.
 The dataset operations take their dataset as the receiver. For example, `data.rows(selector)` is

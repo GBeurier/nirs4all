@@ -7,7 +7,7 @@ release gate or a statement about any deployed package.
 
 ## Supported set
 
-Exactly six profiles, all at version 1:
+The profiles below are all at version 1.
 
 | Profile | Content type | Owner of the content type |
 | --- | --- | --- |
@@ -17,6 +17,62 @@ Exactly six profiles, all at version 1:
 | `native-n4a-canonical@1` | `nirs4all.n4a.container.v1` (raw canonical `.n4a` archive bytes) and the input IO record `nirs4all.dataset.v1` | `nirs4all-core`, `nirs4all-io` |
 | `n4a-container@1` | `nirs4all.n4a.container.v1` (raw canonical `.n4a` archive bytes holding opaque owner or host members) | `nirs4all-core` |
 | `onnx-linear-regression@1` | `nirs4all.onnx-linear.v1` (root descriptor of the model artifact in a Core V1 container, stored beside the admitted ONNX graph) | `nirs4all-core` |
+| `onnx-neural-regression@1` | `nirs4all.onnx-neural.v1` (root descriptor of the model artifact in a Core V1 container, stored beside the admitted ONNX graph) | `nirs4all-core` |
+
+### ONNX neural regression archive
+
+DAG-ML admits an embedded float32 ONNX IR 8, opset 18 MLP with a shared
+dynamic batch axis. Each hidden Gemm has a ReLU and the last Gemm is
+unactivated. A float32 input can have embedded centering and positive scaling
+before the first layer. A float64 input requires both operations in float64
+followed by a single Cast to float32 before the first layer. The inspection
+field `input_dtype` distinguishes the two inputs. The output is always float32.
+Core binds the original bytes to ordered feature and target
+labels and declared input and output representations.
+
+Python, JavaScript/WASM and Rust expose write, inspect and predict. MATLAB/Octave
+and R predict through the native CLI. Write and inspect require no ONNX runtime.
+Rust uses the `onnx-linear` feature for those operations and additionally needs
+`onnx-runtime` and the ONNX Runtime CPU shared library for prediction. Python
+uses ONNX Runtime CPU, and JavaScript uses a caller-supplied onnxruntime-web
+module with the wasm provider.
+
+Use `nirs4all-core-archive onnx-neural-predict --input request.json` with
+`archive`, `feature_names`, `sample_ids`, `input_representation` and a
+two-dimensional `values` matrix. The response carries the complete output
+matrix, its sample and target IDs, the output representation and archive
+identity digests. The same transport exposes `onnx-neural-write` and
+`onnx-neural-inspect`.
+
+Set `ORT_DYLIB_PATH` to an absolute path to the host's trusted ONNX Runtime
+shared library before starting Rust, R or MATLAB/Octave. The optional
+`onnx-runtime` feature loads it dynamically. The archive cannot select a
+library. The CPU and WASM exchange test uses ONNX Runtime 1.23.2.
+
+The SDK's `export_onnx_neural` accepts a refitted PyTorch regressor with
+an optional fitted StandardScaler, a module in evaluation mode or a complete
+admitted graph. For a fitted StandardScaler, the SDK exports double precision
+standardization to preserve narrow signal variation around a large offset.
+Pass the raw measurements without rounding. Compare held-out predictions
+with the training pipeline in the output units. This profile supports prediction only.
+
+The [five-host exchange test](../conformance/archives/neural.py) supplies
+the same matrix, ordered feature names and sample IDs to each reader.
+
+| Reader | Call |
+| --- | --- |
+| Python | `nirs4all.predict(path, rows)` or `nirs4all_core.predict_onnx_neural(archive, X, **axes)` |
+| JavaScript | `await predict(archiveBytes, rows, { ort })` |
+| R | `nirs4all_predict(path, rows)` |
+| MATLAB/Octave | `nirs4all.predict(path, rows)` |
+| Rust | `nirs4all::n4a_onnx_neural_runtime::predict(&archive, request, values)?` |
+
+For the high-level calls, `rows` contains `profile` set to
+`onnx-neural-regression@1`, `X`, `feature_names`, `sample_ids` and
+`input_representation`. The lower-level calls take the last three fields
+as axes. Rust also takes the shape in its request and a row-major float64
+vector. Preserve the order of columns. A mismatched representation or
+feature order is refused before inference.
 
 ### Native Methods Package profile
 
@@ -184,8 +240,8 @@ Payload fields:
   needs the caller's ONNX runtime module.
 - `external_federation[]`: the `r` record (`core_runtime_surface: false`,
   `status: "externally-federated"`) pointing to `nirs4all-r` contracts, evidence
-  and entrypoints, restricted to the first five profiles above; it excludes
-  `onnx-linear-regression@1`. R levels, fixtures and
+  and entrypoints for the native and storage profiles and neural prediction.
+  `onnx-linear-regression@1` has no R entrypoint. R levels, fixtures and
   numerics are owned and evidenced by `nirs4all-r`.
 
 ## Ownership and generation

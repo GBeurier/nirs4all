@@ -9,7 +9,7 @@ This page reports, honestly, what each language binding of the nirs4all aggregat
 
 The machine-readable registry is
 [`compat/capabilities.toml`](../compat/capabilities.toml). It declares
-six [execution profiles](EXECUTION_PROFILES.md) at version 1. The product paths below
+seven [execution profiles](EXECUTION_PROFILES.md) at version 1. The product paths below
 have separate native execution and cold-replay gates and are not exhaustive of
 the public API. The registry is a metadata contract, not numerical
 certification.

@@ -1,5 +1,6 @@
 // The functions of every language, then the parts that the products read.
 import type { Controller, ControllerFunctions } from './host.js';
+import type { OnnxNeuralInput, OnnxNeuralOrt, OnnxNeuralPrediction } from './onnx-neural.js';
 
 export type Numbers = readonly number[] | Float32Array | Float64Array;
 /** The rows of a matrix. `NaN` and `null` are missing values. */
@@ -89,7 +90,18 @@ export interface Prediction extends Answer {
   y_pred: any[]; raw_values: number[] | number[][]; sample_ids: string[]; target_names: string[]; unnamed_targets?: boolean; y_proba?: number[][] | number[][][]; class_names?: (string | number)[] | (string | number)[][]; cut_points?: number[][]; cut_targets?: string[];
   row_identity?: RowIdentity; unnamed_matrix?: boolean;
 }
-export function predict(model: ModelSource, data: Data, options?: { sample_ids?: Names }): Promise<Prediction>;
+export interface OnnxNeuralRows extends Omit<OnnxNeuralInput, 'values' | 'shape'> {
+  profile: 'onnx-neural-regression@1';
+  X: readonly (readonly number[])[];
+}
+export interface OnnxNeuralRowPrediction extends OnnxNeuralPrediction {
+  profile: 'onnx-neural-regression@1';
+  y_pred: number[][];
+  raw_values: number[][];
+}
+export function predict(model: Uint8Array, data: OnnxNeuralRows, options: { ort: OnnxNeuralOrt }): Promise<OnnxNeuralRowPrediction>;
+export function predict<D extends Data>(model: ModelSource, data: D extends { profile: 'onnx-neural-regression@1' } ? never : D,
+  options?: { sample_ids?: Names }): Promise<Prediction>;
 export interface RowTable extends Answer { sample_ids: string[]; values: number[][] }
 export function transform(model: ModelSource, data: Data, step?: string, options?: { sample_ids?: Names }): Promise<RowTable[]>;
 export function retrain(source: ModelSource, data: Data, options?: { mode?: 'full' | 'transfer'; new_model?: Recipe; random_state?: number | bigint }): Promise<Model>;
@@ -251,7 +263,7 @@ export interface ProfileContentRoute {
 
 export interface ExecutionProfile {
   id: 'native-workflow' | 'native-conformal' | 'native-methods-package'
-    | 'native-n4a-canonical' | 'n4a-container' | 'onnx-linear-regression';
+    | 'native-n4a-canonical' | 'n4a-container' | 'onnx-linear-regression' | 'onnx-neural-regression';
   version: 1;
   title: string;
   surfaces: readonly RuntimeSurface[];
@@ -520,6 +532,8 @@ export { N4aContainer, inspect_n4a_bytes, open_n4a_container, predict_n4a_native
 export { inspect_n4a_container, N4aInspectionSession } from './n4a-inspection.js';
 export { write_onnx_linear, inspect_onnx_linear, predict_onnx_linear } from './onnx-linear.js';
 export type { OnnxLinearAxes, OnnxLinearInput, OnnxLinearInspection, OnnxLinearOrt, OnnxLinearPrediction } from './onnx-linear.js';
+export { write_onnx_neural, inspect_onnx_neural, predict_onnx_neural } from './onnx-neural.js';
+export type { OnnxNeuralAxes, OnnxNeuralInput, OnnxNeuralInspection, OnnxNeuralOrt, OnnxNeuralPrediction } from './onnx-neural.js';
 export type { N4aInspectionDocument, N4aInspectionPort, N4aInspectionArtifact, N4aOwnerPreview } from './n4a-inspection.js';
 export type { N4aBytes, N4aChunkStream, N4aContainerView, N4aMemberBytes, N4aMemoryOptions, N4aOpenOptions, N4aPrediction, N4aProduction, N4aRuntimeOptions, N4aRandomAccessSource, N4aSink, N4aSource, N4aTrainOptions, N4aView, N4aWriteOptions, N4aWriteReceipt, N4aWriteResult, PredictN4aOptions, ProduceN4aOptions } from './n4a.js';
 

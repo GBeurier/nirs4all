@@ -88,6 +88,7 @@ records in a workspace.
 | `get_keyword_registry()` | The words of the recipe language, each with a short text |
 | `inspect_n4a(path)` | The contents of a `.n4a` file, without loading a model |
 | `export_onnx_linear(estimator, ...)` | Write a linear model of scikit-learn for other programs |
+| `export_onnx_neural(estimator, ...)` | Share a fitted dense network with other hosts |
 | `framework("pytorch")` | Mark a function that builds a network: see {doc}`/user_guide/models/deep_learning` |
 | `is_gpu_available()`, `is_tensorflow_available()` | What this computer has |
 | `generate(choices)` | Combine lists of parameter values |
@@ -112,3 +113,44 @@ recipe = (folder / report["members"][0]["file"]).read_bytes()
 
 - {doc}`sklearn_integration` - Use a trained model as a scikit-learn estimator
 - {doc}`/reference/cli` - The same operations on the command line
+
+## Share a neural pipeline
+
+This feature requires matching builds of the SDK and Core with the
+`onnx-neural-regression@1` profile. The 1.11.0 SDK and Core 0.11.2
+packages provide only the linear ONNX profile.
+
+Use `nirs4all[onnx,torch]` on the producer and `nirs4all[onnx]` on a Python reader.
+Pass the result of `nirs4all.run` for one refitted PyTorch regressor with
+an optional `StandardScaler` (both centering and scaling enabled). The
+exporter reads fitted Python objects, so use a trusted run. You can also
+pass a trained float32 module in evaluation mode. Include any fitted input
+centering and division by a positive scale. The graph must return a float32
+matrix, even for one target.
+
+For a run with a fitted `StandardScaler`, keep the raw measurements in
+float64. The graph centers and scales them in float64 before converting
+the result to float32 for the network. A direct module or a run without
+the scaler takes float32 input.
+
+```python
+from pathlib import Path
+import nirs4all
+
+archive = nirs4all.export_onnx_neural(
+    result, feature_names=bands, target_names=["protein", "fat"],
+    input_representation="raw", output_representation="original",
+)
+Path("dense.n4a").write_bytes(archive)
+prediction = nirs4all.predict("dense.n4a", {
+    "profile": "onnx-neural-regression@1", "X": X_new,
+    "feature_names": bands, "input_representation": "raw", "sample_ids": ids,
+})
+```
+
+The same exporter accepts the complete graph as ONNX bytes. The supported
+opset 18 graph has one or more dense ReLU hidden layers and a linear output.
+Keep columns in their physical order. Verify held-out predictions in the
+reported output units before sharing. The archive carries no Python objects or
+training recipe. Retraining, target inversion and extra preprocessing outside
+the graph require the original pipeline.

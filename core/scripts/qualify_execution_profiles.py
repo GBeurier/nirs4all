@@ -85,6 +85,9 @@ CORE_INPUTS = [
     "bindings/python/src/nirs4all_core/_native_pipeline.py",
     "bindings/python/src/nirs4all_core/_conformal.py",
     "bindings/python/src/nirs4all_core/_onnx_linear.py",
+    "bindings/python/src/nirs4all_core/_onnx_neural.py",
+    "bindings/python-native/src/onnx_neural.rs",
+    "bindings/python/src/nirs4all_core/_run_result.py",
     "bindings/wasm/src/index.js",
     "bindings/wasm/src/index.d.ts",
     "bindings/wasm/src/core.js",
@@ -92,6 +95,9 @@ CORE_INPUTS = [
     "bindings/wasm/src/model.js",
     "bindings/wasm/src/audit.js",
     "bindings/wasm/src/onnx-linear.js",
+    "bindings/wasm/src/onnx.js",
+    "bindings/wasm/src/onnx-neural.js",
+    "bindings/wasm-native/src/onnx.rs",
     "bindings/rust/nirs4all/src/capabilities.rs",
     "bindings/rust/nirs4all/src/capability_profiles_data.rs",
     "bindings/rust/nirs4all/src/lib.rs",
@@ -100,6 +106,11 @@ CORE_INPUTS = [
     "bindings/rust/nirs4all/src/conformal.rs",
     "bindings/rust/nirs4all/src/pipeline_uncertainty.rs",
     "bindings/rust/nirs4all/src/n4a_onnx_linear.rs",
+    "bindings/rust/nirs4all/src/n4a_onnx.rs",
+    "bindings/rust/nirs4all/src/n4a_onnx_neural.rs",
+    "bindings/rust/nirs4all/src/n4a_onnx_neural_runtime.rs",
+    "bindings/rust/nirs4all/src/archive_command/onnx_neural.rs",
+    "bindings/matlab/+nirs4all/predict.m",
     "bindings/matlab/+nirs4all/command.m",
     "bindings/matlab/+nirs4all/run.m",
     "bindings/matlab/tests/functions.m",
@@ -388,7 +399,7 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
     step = new_step("registry_exact_set", meta, "all-hosts", None, python)
     problems = []
     expected_profiles = ["native-workflow", "native-conformal", "native-methods-package", "native-n4a-canonical", "n4a-container",
-                         "onnx-linear-regression"]
+                         "onnx-linear-regression", "onnx-neural-regression"]
     if [p["id"] for p in payload["profiles"]] != expected_profiles:
         problems.append("profile set is not exactly " + ", ".join(expected_profiles))
     if [p["version"] for p in payload["profiles"]] != [1] * len(expected_profiles) or payload["version"] != 1:

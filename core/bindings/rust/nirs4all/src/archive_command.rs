@@ -31,6 +31,8 @@ use sha2::{Digest, Sha256};
 mod datasets;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod models;
+#[cfg(all(not(target_arch = "wasm32"), feature = "onnx-linear"))]
+mod onnx_neural;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod project;
 mod roles;
@@ -51,6 +53,10 @@ fn options(
         .or_else(|| datasets::options(&command))
     {
         return named_values(command, allowed, args);
+    }
+    #[cfg(all(not(target_arch = "wasm32"), feature = "onnx-linear"))]
+    if onnx_neural::supports(&command) {
+        return named_values(command, &["input", "output"], args);
     }
     let allowed: &[&str] = match command.as_str() {
         "dataset-normalize" | "dataset-content" | "dataset-compatible-schemas" => {
@@ -569,6 +575,10 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     #[cfg(not(target_arch = "wasm32"))]
     if models::options(command).is_some() {
         return models::execute(command, values);
+    }
+    #[cfg(all(not(target_arch = "wasm32"), feature = "onnx-linear"))]
+    if onnx_neural::supports(command) {
+        return onnx_neural::execute(command, values);
     }
     if command == "restore_runtimes" {
         #[cfg(not(unix))]

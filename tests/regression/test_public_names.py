@@ -21,7 +21,7 @@ if not (ROOT / "api.yaml").is_file():
 API = json.loads((ROOT / "api.yaml").read_text())["functions"]
 LOCAL = {
     "ExplainResult", "NativeMultimodal", "PredictResult", "PredictionInterval", "Predictions", "RunResult", "Session",
-    "SessionClosedError", "UnsupportedRecipe", "Workspace", "export_onnx_linear", "framework", "is_gpu_available", "is_tensorflow_available",
+    "SessionClosedError", "UnsupportedRecipe", "Workspace", "export_onnx_linear", "export_onnx_neural", "framework", "is_gpu_available", "is_tensorflow_available",
 }
 
 
@@ -155,6 +155,7 @@ def test_core_only_exports_product_functions() -> None:
     products = {
         "inspect_n4a_bytes", "open_n4a_file", "predict_methods_archive_v2_matrix", "predict_n4a_native",
         "produce_n4a_native", "write_n4a_container", "write_n4a_file",
+        "inspect_onnx_neural", "predict_onnx_neural", "write_onnx_neural",
     }
     assert set(nirs4all_core.__all__) == products
     assert {name for name, value in vars(nirs4all_core).items() if not name.startswith("_") and callable(value)} == products

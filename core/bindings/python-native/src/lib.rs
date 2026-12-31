@@ -14,6 +14,7 @@ mod generation;
 mod host;
 mod methods;
 mod onnx_linear;
+mod onnx_neural;
 mod roles;
 use std::borrow::Cow;
 use std::io::{Read, Write};
@@ -955,6 +956,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     methods::register(module)?;
     roles::register(module)?;
     onnx_linear::register(module)?;
+    onnx_neural::register(module)?;
     module.add_function(wrap_pyfunction!(chart_json, module)?)?;
     module.add_function(wrap_pyfunction!(execute_archive_command, module)?)?;
     generation::register(module)?;
