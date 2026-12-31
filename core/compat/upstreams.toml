@@ -6,8 +6,8 @@
 [[upstream]]
 key = "dag_ml"
 repo = "GBeurier/dag-ml"
-ref = "707138fbca1a99f82ba74a10af4c21f22b3d2a3f"
-version = "0.13.0"
+ref = "bcee2a873537ac2422aa5969e12a28a9c1db3634"
+version = "0.13.1"
 role = "Leakage-safe DAG/ML execution coordinator"
 bindings = ["rust", "c", "python", "r", "matlab", "octave", "wasm"]
 python_imports = ["dag_ml"]

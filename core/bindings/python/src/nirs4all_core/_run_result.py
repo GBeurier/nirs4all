@@ -522,14 +522,49 @@ class RunResult:
         """
         import joblib
 
+        model = self.pipeline if source is None else self.model_of(source)
+        joblib.dump(self._host_model(model), path)
+        return Path(path)
+
+    @staticmethod
+    def _host_model(model: NativePipeline) -> Any:
         from ._native import host_model_state
 
-        model = self.pipeline if source is None else self.model_of(source)
         # The bytes come from the fit of this run, by the host of this process.
         states: list[bytes] = []
         text = _states.dumps(model._record, states)
-        joblib.dump(pickle.loads(host_model_state(text, states)), path)
-        return Path(path)
+        return pickle.loads(host_model_state(text, states))
+
+    def _neural_pipeline(self, features: list[str], targets: list[str]) -> tuple[Any, Any]:
+        """Get the entire single-source regression path for the host exporter."""
+        model = self.pipeline
+        package = model._record["package"]
+        plan = package["effective_plan"]
+        graph = plan["graph_plan"]["graph"]
+        nodes = {node["id"]: node for node in graph["nodes"]}
+        path = [nodes[key] for key in plan["graph_plan"]["topological_order"]]
+        kinds = [node["kind"] for node in path]
+        outputs = package["output_bindings"]
+        if (kinds not in (["model"], ["transform", "model"]) or len(outputs) != 1
+                or outputs[0]["node_id"] != path[-1]["id"] or outputs[0]["prediction_kind"] != "regression_point"
+                or outputs[0]["prediction_source"] != "final_refit" or outputs[0]["target_space"] != "raw"):
+            raise ValueError("neural export requires one final regression model with at most one input transform")
+        meta = plan["campaign"]["metadata"]
+        schema = meta["raw_source_schema"]
+        if (schema["axes"] != ["sample", "feature"] or schema["axis_units"] or schema["axis_coordinates"]
+                or schema["shape"][1] != len(features)):
+            raise ValueError("neural export needs a tabular input without additional axis metadata")
+        if schema["feature_names"] is not None and schema["feature_names"] != features:
+            raise ValueError("feature_names must match the fitted columns in order")
+        if not meta.get("unnamed_targets") and outputs[0]["target_names"] != targets:
+            raise ValueError("target_names must match the fitted targets in order")
+        fitted = self._host_model(model)
+        if len(path) == 1:
+            return fitted, None
+        transform = model.fitted_step(path[0]["id"])
+        if transform is None:
+            raise ValueError("the input transform cannot be exported to ONNX")
+        return fitted, transform
 
     def save(self, path: str | Path) -> dict[str, Any]:
         """Save the results and all refitted models of the run of `best` as an experiment."""

@@ -286,6 +286,11 @@ jobs:
       - run: npm ci --prefix bindings/wasm
       - run: npm run typecheck --prefix bindings/wasm
       - run: mkdir -p dist/npm && npm pack ./bindings/wasm --pack-destination dist/npm
+      - name: Check ONNX examples and predictions against the built WASM
+        working-directory: core/bindings/wasm
+        run: |
+          node_modules/.bin/tsc --strict --module NodeNext --moduleResolution NodeNext --noEmit --target ES2022 --types node tests/types/onnx-linear.mts
+          node --test --test-name-pattern='ONNX|neural|fitted centering|mismatched runtime' tests/page-examples.test.js tests/products.test.js
       - name: Smoke the built WASM facade
         run: node --input-type=module -e "import * as core from './bindings/wasm/src/index.js'; if (typeof core.run !== 'function') throw new Error('the package has no run');"
       - uses: actions/upload-artifact@v7.0.1

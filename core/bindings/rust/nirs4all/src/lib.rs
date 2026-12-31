@@ -41,7 +41,13 @@ pub mod n4a;
 pub mod n4a_file;
 pub mod n4a_native_package;
 #[cfg(feature = "onnx-linear")]
+mod n4a_onnx;
+#[cfg(feature = "onnx-linear")]
 pub mod n4a_onnx_linear;
+#[cfg(feature = "onnx-linear")]
+pub mod n4a_onnx_neural;
+#[cfg(feature = "onnx-runtime")]
+pub mod n4a_onnx_neural_runtime;
 pub use n4a_native_package::{LoadedNativePackage, NativePackageReference};
 #[cfg(feature = "methods-dynamic")]
 mod methods_raw;
@@ -811,6 +817,7 @@ mod tests {
     const CANONICAL: &str = "native-n4a-canonical";
     const STORAGE: &str = "n4a-container";
     const ONNX_LINEAR: &str = "onnx-linear-regression";
+    const ONNX_NEURAL: &str = "onnx-neural-regression";
     const PACKAGE_SURFACES: [&str; 3] = ["python", "javascript_wasm", "rust"];
 
     fn expected_surfaces(profile_id: &str) -> &'static [&'static str] {
@@ -830,6 +837,9 @@ mod tests {
             (ONNX_LINEAR, "inspect") => [U, S, S, U],
             (ONNX_LINEAR, "predict") => [U, S, U, U],
             (ONNX_LINEAR, _) => [U, U, U, U],
+            (ONNX_NEURAL, "write" | "inspect") => [S, S, S, U],
+            (ONNX_NEURAL, "predict") => [S, S, S, S],
+            (ONNX_NEURAL, _) => [U, U, U, U],
             // Owner-neutral storage executes nothing: only inspect, read, write and update exist.
             (STORAGE, "inspect" | "read" | "write" | "update") => [S, S, S, S],
             (STORAGE, _) => [U, U, U, U],
@@ -913,7 +923,8 @@ mod tests {
                 METHODS_PACKAGE,
                 CANONICAL,
                 STORAGE,
-                ONNX_LINEAR
+                ONNX_LINEAR,
+                ONNX_NEURAL
             ]
         );
 
@@ -1144,7 +1155,8 @@ mod tests {
                 "native-conformal",
                 METHODS_PACKAGE,
                 CANONICAL,
-                STORAGE
+                STORAGE,
+                ONNX_NEURAL
             ])
         );
     }

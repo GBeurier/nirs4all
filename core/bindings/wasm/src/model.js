@@ -3,6 +3,7 @@ import { ask, call, fullPath, isPath, needsNode, onPage, warned } from './core.j
 import { asDataset, dataset, datasetText, isList, members, newRows, targetRows, check_options } from './dataset.js';
 import { answered, exactJson, isAnswer, list, object, optional, textOf, tokens } from './json.js';
 import { recipeText } from './recipe.js';
+import { predict_onnx_neural } from './onnx-neural.js';
 
 /** What `run`, `retrain`, `run_multimodal` and `load_model` give. `kind` is `run`, `runs` for several
  * recipes or datasets, `fit` for the model of a transfer, or `multimodal`. */
@@ -130,8 +131,40 @@ const rowsOf = async (data, options) => {
   return newRows(data, sample_ids);
 };
 
+// Adapt nested rows only. Core checks both axes and the complete float32 batch.
+async function predictNeuralRows(model, data, options) {
+  const { profile, X, sample_ids, feature_names, input_representation } =
+    check_options(data, ['profile', 'X', 'sample_ids', 'feature_names', 'input_representation']);
+  const { ort } = check_options(options, ['ort']);
+  if (!Array.isArray(X) || !Array.isArray(X[0]) || !X[0].length) {
+    throw new TypeError('X must be a nonempty matrix of numbers');
+  }
+  const columns = X[0].length;
+  const values = new Float64Array(X.length * columns);
+  for (let i = 0; i < X.length; i++) {
+    const row = X[i];
+    if (!Array.isArray(row) || row.length !== columns) throw new TypeError('X rows must have the same length');
+    for (let j = 0; j < columns; j++) {
+      const value = row[j];
+      if (typeof value !== 'number') throw new TypeError('X must contain only numbers');
+      values[i * columns + j] = value;
+    }
+  }
+  const result = await predict_onnx_neural(model, {
+    values, shape: [X.length, columns], sample_ids, feature_names, input_representation,
+  }, { ort });
+  const [rows, targets] = result.shape;
+  const raw_values = Array.from({ length: rows }, (_, i) =>
+    Array.from(result.values.subarray(i * targets, (i + 1) * targets)));
+  return { ...result, profile, raw_values, y_pred: raw_values };
+}
+
 /** Predict new rows. `raw_values` holds the numbers and `y_pred` gives the class labels when available. */
 export async function predict(model, data, options) {
+  if (data?.profile === 'onnx-neural-regression@1') return predictNeuralRows(model, data, options);
+  if (options?.ort !== undefined || (typeof data?.profile === 'string' && data.profile.startsWith('onnx-neural-regression@'))) {
+    throw new TypeError('ONNX neural prediction requires profile onnx-neural-regression@1');
+  }
   const { text, archive } = await asModel(model);
   return warned(await call('predict', { model: text, ...await rowsOf(data, options) }, { archive }));
 }

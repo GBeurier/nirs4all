@@ -99,6 +99,9 @@ nirs4all_load_model <- function(path) {
 #'   the training data, in any order. A matrix without column names or a file without a header is read by position.
 #'   Default names V1 through Vn match reordered column numbers in the training by number. After training
 #'   without names, a complete set of column numbers in any order also matches by number.
+#'   For a portable neural archive, use a list with `profile = "onnx-neural-regression@1"`,
+#'   `X`, `feature_names` in physical order, `input_representation` and `sample_ids`.
+#'   This requires the Core CLI built with `onnx-runtime` and an absolute `ORT_DYLIB_PATH`.
 #' @param sample_ids The names of the rows of a matrix. By default those of the metadata column `sample_id`, or else
 #'   `predict:1`, `predict:2`..., and `s0`, `s1`... for a matrix with names of columns.
 #' @return A list with `sample_ids`, `target_names`, the numbers in `raw_values` and the predictions in `y_pred`,
@@ -115,6 +118,25 @@ nirs4all_load_model <- function(path) {
 #' }
 #' @export
 nirs4all_predict <- function(model, data, sample_ids = NULL) {
+  profile <- if (is.list(data)) data[["profile"]]
+  if (is.character(profile) && length(profile) == 1L && isTRUE(startsWith(profile, "onnx-neural-regression@"))) {
+    if (!identical(profile, "onnx-neural-regression@1")) stop("unsupported neural prediction profile", call. = FALSE)
+    required <- c("profile", "X", "feature_names", "input_representation")
+    if (!setequal(names(data), c(required, if (is.null(sample_ids)) "sample_ids")) || anyDuplicated(names(data)))
+      stop("give X, feature_names, input_representation and sample_ids exactly once", call. = FALSE)
+    X <- .nirs4all_matrix(data$X)
+    if (!is.null(colnames(X)) && !identical(colnames(X), as.character(data$feature_names)))
+      stop("feature_names must match the input columns in order", call. = FALSE)
+    if (is.null(sample_ids)) sample_ids <- data$sample_ids
+    result <- .nirs4all_call("onnx-neural-predict", record = list(
+      archive = .nirs4all_full_path(model), values = unname(X), sample_ids = .nirs4all_names(sample_ids),
+      feature_names = .nirs4all_names(data$feature_names), input_representation = data$input_representation))
+    result$y_pred <- result$raw_values <- .nirs4all_bound(result$values)
+    result$values <- NULL
+    result$sample_ids <- unlist(result$sample_ids)
+    result$target_names <- unlist(result$target_names)
+    return(structure(result, class = "nirs4all_prediction"))
+  }
   model <- .nirs4all_as_model(model)
   rows <- c(list(model = model$native_json), .nirs4all_new_rows(data, sample_ids))
   answer <- .nirs4all_warn(.nirs4all_with_archive(model, function(archive)

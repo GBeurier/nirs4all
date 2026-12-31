@@ -239,6 +239,54 @@ On Node.js a chart step or `chart()` takes `renderer: operator('./draw.js#bars')
 Options and result fields use snake_case. Whole numbers above 2^53 are
 `BigInt`, and `native_json(answer)` gives the exact text of an answer.
 
+## Predict with an ONNX neural network
+
+Use `onnx-neural-regression@1` for an existing float32 regression network with embedded
+weights, a dynamic batch dimension and ONNX opset 18. The graph can center and scale
+features before the hidden Gemm/ReLU layers and the final Gemm. Core validates the
+graph and stores its exact bytes in a `.n4a` file. Writing and inspection need only
+the Core WASM bridge. For prediction, install `onnxruntime-web` separately and pass
+it explicitly. The session uses the WASM execution provider.
+
+```js
+import { write_onnx_neural, inspect_onnx_neural, predict_onnx_neural } from 'nirs4all';
+import * as ort from 'onnxruntime-web';
+
+// graph is a Uint8Array containing a five-input, two-target model.
+const archive = await write_onnx_neural(graph, {
+  feature_names: ['a', 'b', 'c', 'd', 'e'], target_names: ['y1', 'y2'],
+  input_representation: 'raw', output_representation: 'original',
+});
+const info = await inspect_onnx_neural(archive);
+const result = await predict_onnx_neural(archive, {
+  values: Float64Array.of(1, 2, 3, 4, 5), shape: [1, 5], sample_ids: ['s9'],
+  feature_names: ['a', 'b', 'c', 'd', 'e'], input_representation: 'raw',
+}, { ort });
+console.log(info.graph_sha256, result.target_names, result.shape, result.values);
+```
+
+For a list of rows, use the same archive with `predict`. The two result fields
+`y_pred` and `raw_values` each hold one row per sample and one column per target.
+
+```js
+import { predict } from 'nirs4all';
+
+const rows = await predict(archive, {
+  profile: 'onnx-neural-regression@1', X: [[1, 2, 3, 4, 5]], sample_ids: ['s9'],
+  feature_names: ['a', 'b', 'c', 'd', 'e'], input_representation: 'raw',
+}, { ort });
+console.log(rows.y_pred, rows.container_sha256);
+```
+
+Supply feature names in the physical column order of the input matrix. Core rejects
+a different order or representation. The typed-array function `predict_onnx_neural`
+accepts Float64Array or Float32Array and returns a flat row-major Float32Array.
+Prefer Float64Array for raw spectra. When `info.input_dtype` is `float64`, the graph
+centers and scales the raw features before conversion to float32. Supplying
+already rounded inputs can discard small differences between spectra.
+The separate `write_onnx_linear`, `inspect_onnx_linear` and `predict_onnx_linear`
+functions accept the linear profile and use the same calling conventions.
+
 ## In a web page
 
 The same functions run in the page, with Core and Methods compiled to WebAssembly. The page also installs

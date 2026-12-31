@@ -1,6 +1,6 @@
 [package]
 name = "nirs4all-core-python-native"
-version = "0.11.2"
+version = "0.11.3"
 edition.workspace = true
 rust-version = "1.89"
 license.workspace = true
@@ -13,7 +13,7 @@ name = "_native"
 crate-type = ["cdylib"]
 
 [dependencies]
-dag-ml-core = "0.13"
+dag-ml-core = "0.13.1"
 nirs4all = { path = "../rust/nirs4all", features = ["onnx-linear"] }
 pyo3 = { version = "0.29", features = ["abi3-py311"] }
 pythonize = "0.29"

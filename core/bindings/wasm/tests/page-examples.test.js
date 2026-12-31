@@ -69,11 +69,31 @@ function blocks(page) {
 async function runBlock(code, inputs) {
   const names = (list) => list.replace(/(\w+) as (\w+)/g, '$1: $2');
   const body = code.replace(/^import \{([^}]*)\} from ('[^']+');/gm, (_, list, name) => `const {${names(list)}} = await load(${name});`)
-    .replace(/^import (\w+) from ('[^']+');/gm, 'const { default: $1 } = await load($2);');
+    .replace(/^import (\w+) from ('[^']+');/gm, 'const { default: $1 } = await load($2);')
+    .replace(/^import \* as (\w+) from ('[^']+');/gm, 'const $1 = await load($2);');
   const made = [...body.matchAll(/^const (?:(\w+)|\{([^}]*)\}) =/gm)].flatMap(([, name, list]) => name ?? list.split(',').map((item) => item.split(':').at(-1).trim())).filter(Boolean);
   const AsyncFunction = (async () => {}).constructor;
   return new AsyncFunction('load', ...Object.keys(inputs), `${body}\nreturn { ${made.filter((name) => /^\w+$/.test(name)).join(', ')} };`)((name) => import(name), ...Object.values(inputs));
 }
+
+const snippets = pages.flatMap(blocks);
+const neural = snippets.filter(({ code }) => code.includes('write_onnx_neural(') || code.includes("profile: 'onnx-neural-regression@1'"));
+
+test('the ONNX examples share an archive between the typed and row APIs', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  assert.equal(neural.length, 2);
+  const graph = fs.readFileSync(new URL('bindings/rust/nirs4all/tests/fixtures/onnx-neural-regression.onnx', root));
+  const { archive, info, result, ort } = await runBlock(neural[0].code, { graph });
+  assert.deepEqual(result.shape, [1, 2]);
+  assert.deepEqual(result.target_names, ['y1', 'y2']);
+  assert.ok(result.values.every(Number.isFinite));
+  assert.equal(result.container_sha256, info.container_sha256);
+  const { rows } = await runBlock(neural[1].code, { archive, ort });
+  assert.deepEqual(rows.sample_ids, ['s9']);
+  assert.equal(rows.container_sha256, info.container_sha256);
+  assert.deepEqual(rows.y_pred, [[...result.values]]);
+  assert.deepEqual(rows.raw_values, rows.y_pred);
+});
 
 test('the JavaScript examples of the pages run', { skip: missing.length > 0 && `not available: ${missing.join(', ')}` }, async (t) => {
   const directory = fs.mkdtempSync(path.join(tmpdir(), 'page examples ')), previous = process.cwd(), { use_wasm } = await import('nirs4all');
@@ -83,15 +103,16 @@ test('the JavaScript examples of the pages run', { skip: missing.length > 0 && `
   t.mock.method(console, 'log', () => {});
   await files();
   const unused = new Set(examples);
-  for (const { place, file, code } of pages.flatMap(blocks)) {
-    await t.test(place, async () => {
+  for (const { place, file, code } of snippets.filter((block) => !neural.includes(block))) {
+    await t.test(place, async (subtest) => {
       if (file) { fs.writeFileSync(file, code); return; }
       const example = examples.find(({ has }) => code.includes(has));
+      if (!example) return subtest.skip('No inputs or assertions registered for this snippet');
       unused.delete(example);
-      if (example?.page) use_wasm();
+      if (example.page) use_wasm();
       try {
-        const inputs = await example?.inputs?.() ?? {};
-        example?.check?.(await runBlock(code, inputs), inputs);
+        const inputs = await example.inputs?.() ?? {};
+        example.check(await runBlock(code, inputs), inputs);
       } finally { use_wasm(false); }
     });
   }

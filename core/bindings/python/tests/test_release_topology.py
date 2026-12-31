@@ -395,7 +395,7 @@ class CrossRepositoryRangeTests(unittest.TestCase):
     def test_owner_requirements_are_minor_level_ranges(self) -> None:
         import re
 
-        for manifest in ("bindings/rust/nirs4all/Cargo.toml", "bindings/wasm-native/Cargo.toml"):
+        for manifest in ("bindings/rust/nirs4all/Cargo.toml", "bindings/wasm-native/Cargo.toml", "bindings/python-native/Cargo.toml"):
             dependencies = tomllib.loads((ROOT / manifest).read_text())["dependencies"]
             for alias, spec in dependencies.items():
                 name = spec.get("package", alias) if isinstance(spec, dict) else alias
@@ -403,7 +403,11 @@ class CrossRepositoryRangeTests(unittest.TestCase):
                     continue
                 version = spec["version"] if isinstance(spec, dict) else spec
                 with self.subTest(manifest=manifest, crate=name):
-                    self.assertRegex(version, r"^\d+\.\d+$")
+                    if name == "dag-ml-core":
+                        # First release that exposes onnx_neural::inspect.
+                        self.assertEqual(version, "0.13.1")
+                    else:
+                        self.assertRegex(version, r"^\d+\.\d+$")
 
         extras = _load_pyproject()["project"]["optional-dependencies"]
         for requirement in (item for values in extras.values() for item in values):

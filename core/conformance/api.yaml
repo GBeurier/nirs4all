@@ -35,7 +35,7 @@
     "Python run accepts verbosity and Matplotlib display settings. JavaScript sessions also support run as a method. R and Octave use one-based source and row positions."
   ],
   "local": {
-    "python": "The framework decorator, is_gpu_available and is_tensorflow_available inspect Python frameworks. export_onnx_linear reads a fitted scikit-learn estimator. Python also converts arrays and data frames, displays SHAP values and draws charts.",
+    "python": "The framework decorator, is_gpu_available and is_tensorflow_available inspect Python frameworks. export_onnx_linear reads a fitted scikit-learn estimator. export_onnx_neural accepts a trained PyTorch pipeline or an ONNX graph. Python also converts arrays and data frames, displays SHAP values and draws charts.",
     "r": "nirs4all_host serves R callbacks. nirs4all_torch and nirs4all_recipes construct steps for those libraries.",
     "octave": "serve_host runs the MATLAB or Octave callbacks.",
     "javascript": "use_wasm and the module loaders handle WebAssembly. Native archive, ONNX and product readers work with JavaScript promises, streams and byte arrays. Estimator controller factories adapt JavaScript models. The classic-ml and methods modules construct estimators, supply host rows and refit stacks with JavaScript callbacks. Methods recipe steps and native estimators keep the library’s methodId."

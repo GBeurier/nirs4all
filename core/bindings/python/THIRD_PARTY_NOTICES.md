@@ -11,6 +11,8 @@ basis; the authoritative text always ships with each upstream project.
 | Component | License (SPDX) | Upstream |
 |---|---|---|
 | `serde`, `serde_json` | MIT OR Apache-2.0 | https://github.com/serde-rs |
+| `ort`, `ort-sys` (optional native inference) | MIT OR Apache-2.0 | https://github.com/pykeio/ort |
+| ONNX Runtime (host-supplied) | MIT | https://github.com/microsoft/onnxruntime |
 | `anyhow`, `thiserror` | MIT OR Apache-2.0 | https://github.com/dtolnay |
 | `clap` | MIT OR Apache-2.0 | https://github.com/clap-rs/clap |
 | `sha2` (RustCrypto) | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes |

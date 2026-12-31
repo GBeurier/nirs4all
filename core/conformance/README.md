@@ -321,3 +321,22 @@ To compare two runs of a seeded augmentation, keep the rows in the same order.
   are not tested.
 - `ks_regression_130x2151.json` is the only real dataset. It is the regression sample
   data of the Python SDK.
+
+## Portable dense regression
+
+Run `python conformance/archives/neural.py` from the Core checkout. This
+optional integration test uses the Python SDK with PyTorch, scikit-learn,
+ONNX and ONNX Runtime, the installed R package and jsonlite, Octave, Node
+with the built WASM binding and onnxruntime-web, and the Rust CLI built
+with `--features onnx-runtime`. Set `N4M_LIBRARY_PATH` for the training run,
+`NIRS4ALL_CORE_CLI` to the CLI and `ORT_DYLIB_PATH` to the absolute path of
+the trusted ONNX Runtime shared library. The readers need no training data.
+For installed clients, set `NODE_CLIENT` to a disposable npm project containing
+`nirs4all` and `onnxruntime-web`, and `NIRS4ALL_MATLAB` to the unpacked
+directory containing `+nirs4all`. Leave both unset for in-tree binding tests.
+
+One training run refits a StandardScaler and a dense ReLU regressor on 64
+synthetic rows. Each host reads the same archive for batches of 1, 7 and
+16 held-out rows. The test compares the container, graph and model identities,
+sample and target order, output scale and both predictions with the refitted
+pipeline. Absolute tolerance is 2e-6 for this float32 example.

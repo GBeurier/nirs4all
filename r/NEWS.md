@@ -1,3 +1,17 @@
+# nirs4all 0.12.1
+
+- `nirs4all_predict()` accepts portable neural regression archives with
+  `profile = "onnx-neural-regression@1"`. Pass the matrix, ordered feature
+  names, sample IDs and input representation. The result keeps sample IDs,
+  target names and the declared output representation.
+- Prediction uses Core 0.11.3 or a later patch in the same series, built with
+  `onnx-runtime`, and an ONNX Runtime CPU
+  shared library selected through `ORT_DYLIB_PATH`. The admitted profile is
+  prediction-only. Core 0.11 and Methods 1.11 remain the supported series for
+  the existing native workflows.
+- The R package source is under `r/` in the unified nirs4all repository. Its
+  release tag is `r-v0.12.1`.
+
 # nirs4all 0.12.0
 
 - `nirs4all_explain()` gives fitted profiles with `method = "vip"`, `"selectivity_ratio"` or `"coefficients"`.

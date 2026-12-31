@@ -26,7 +26,7 @@ on:
       dag:
         description: Published DAG-ML version
         type: string
-        default: "0.13.0"
+        default: "0.13.1"
       io:
         description: Published IO version
         type: string

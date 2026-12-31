@@ -600,18 +600,18 @@ dependencies = [
 
 [[package]]
 name = "dag-ml"
-version = "0.13.0"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6d2e985f84334502cc414036e8252c5314f62d6949a796ca47cbb311aefd5fd"
+checksum = "172a52026c6633627ffc9c02cf26db43905e8c57d8db794f2685b91791ece9a6"
 dependencies = [
  "dag-ml-core",
 ]
 
 [[package]]
 name = "dag-ml-core"
-version = "0.13.0"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38de95d472205990d4c34dac20f9c98c2dd23baed45096dc36568aa0e475a9b0"
+checksum = "a70b848230d3d21fd38750672e4fb788d5ed156e80cd4431c66011aa2faac6b0"
 dependencies = [
  "base64",
  "indexmap",
@@ -660,9 +660,9 @@ dependencies = [
 
 [[package]]
 name = "dag-ml-results"
-version = "0.13.0"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd1e34fb221be460bab5017dc05042863167e1aa7b1b04067a21116c86a4bff4"
+checksum = "11adf173d333c07f81ed652e379ca81bf955b0ba5d62694232071553ebeb063e"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -1130,6 +1130,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "libloading"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
+dependencies = [
+ "cfg-if",
+ "windows-link",
+]
+
+[[package]]
 name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1265,7 +1275,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8fda8f8ed7cdc7537d1cc03291eca1a7b38c12862921b25b985a2c0144b6f964"
 dependencies = [
  "cc",
- "libloading",
+ "libloading 0.8.9",
 ]
 
 [[package]]
@@ -1285,7 +1295,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "base64",
  "crc32fast",
@@ -1296,12 +1306,13 @@ dependencies = [
  "dag-ml-results",
  "kuva",
  "libc",
- "libloading",
+ "libloading 0.8.9",
  "n4m",
  "nirs4all-formats",
  "nirs4all-io",
  "nirs4all-io-core",
  "nirs4all-io-dagml",
+ "ort",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1314,7 +1325,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-core-python-native"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "dag-ml-core",
  "nirs4all",
@@ -1326,7 +1337,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-core-wasm-native"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "crc32fast",
  "dag-ml-core",
@@ -1518,6 +1529,25 @@ name = "once_cell_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
+
+[[package]]
+name = "ort"
+version = "2.0.0-rc.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4336a1e2b38848325241c72889086886004e589b7c74f335e60a8e8db5138a0b"
+dependencies = [
+ "libloading 0.9.1",
+ "ndarray",
+ "ort-sys",
+ "smallvec",
+ "tracing",
+]
+
+[[package]]
+name = "ort-sys"
+version = "2.0.0-rc.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf211e3776eea6aec988552fa118dd746d70e1b1e5e244058d1c98015f3e5872"
 
 [[package]]
 name = "parking_lot"
