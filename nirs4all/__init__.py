@@ -17,7 +17,7 @@ Example:
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
-__version__ = "1.11.0"
+__version__ = "1.11.1"
 
 if TYPE_CHECKING:
     from nirs4all_core._charts import compare_preprocessings

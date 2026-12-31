@@ -18,6 +18,10 @@ always ships with each upstream project (linked).
 | `pyarrow` | Apache-2.0 | Copyright Apache Arrow Developers | https://github.com/apache/arrow |
 | `pybaselines` | BSD-3-Clause | Copyright (c) 2021 Donald Erb | https://github.com/derb12/pybaselines |
 | `optuna` (optional) | MIT | Copyright (c) 2018 Preferred Networks, Inc. | https://github.com/optuna/optuna |
+| `onnx` (optional) | Apache-2.0 | See upstream LICENSE | https://github.com/onnx/onnx |
+| `skl2onnx` (optional) | Apache-2.0 | See upstream NOTICE | https://github.com/onnx/sklearn-onnx |
+| ONNX Runtime (optional via Core) | MIT | Copyright (c) Microsoft Corporation | https://github.com/microsoft/onnxruntime |
+| PyTorch (optional) | BSD-3-Clause | See upstream LICENSE | https://github.com/pytorch/pytorch |
 | `joblib` | BSD-3-Clause | Copyright (c) 2008-2021 Gael Varoquaux | https://github.com/joblib/joblib |
 | `cloudpickle` | BSD-3-Clause | Copyright (c) 2015, Cloudpickle contributors | https://github.com/cloudpipe/cloudpickle |
 | `packaging` | Apache-2.0 OR BSD-2-Clause | Copyright (c) Donald Stufft and individual contributors | https://github.com/pypa/packaging |

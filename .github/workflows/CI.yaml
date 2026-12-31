@@ -75,6 +75,10 @@ jobs:
         --ignore=tests/integration/api
         --ignore=tests/integration/pipeline
         --ignore=tests/e2e
+    - name: Check ONNX exports and predictions on CPU
+      run: |
+        python -c "import torch, onnx, onnxruntime, skl2onnx"
+        python -m pytest -q -rs tests/integration/api/test_onnx_linear.py tests/integration/api/test_onnx_neural.py
   minimum-versions:
     # The lowest version of every dependency that pyproject.toml declares.
     runs-on: ubuntu-latest

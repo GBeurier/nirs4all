@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.11.1] - 2026-12-31
+
+### Added
+
+- `export_onnx_neural` shares a fitted dense PyTorch regressor as an `onnx-neural-regression@1` archive. Export a refitted run with an optional fitted `StandardScaler`, an evaluation-mode float32 module, or an admitted ONNX graph.
+- `predict` runs the neural archive on CPU with named input rows and returns predictions in target order. The archive preserves float64 input centering and scaling when the producer used a fitted `StandardScaler`.
+
+### Installation
+
+- The SDK requires Core 0.11.3 or later within the 0.11 series. Install `nirs4all[onnx,torch]` to export from PyTorch and `nirs4all[onnx]` to read and predict with the archive.
+
 ## [1.11.0] - 2026-12-30
 
 Version 1.11 is a new base for the Python package. Core runs every recipe. The former Python engine and synthetic spectra are gone.

@@ -8,7 +8,7 @@ with the rare cases and the reasons.
 
 ## Shared function names
 
-The 1.11.0 release exports linear ONNX regressors. Later builds with
+The 1.11.0 release exports linear ONNX regressors. Starting with 1.11.1,
 `export_onnx_neural` can also share a fitted dense regression pipeline.
 Pass its named input rows and the profile `onnx-neural-regression@1` to
 `predict`. See {doc}`../api/module_api`.

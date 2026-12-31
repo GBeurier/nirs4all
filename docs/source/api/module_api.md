@@ -116,9 +116,8 @@ recipe = (folder / report["members"][0]["file"]).read_bytes()
 
 ## Share a neural pipeline
 
-This feature requires matching builds of the SDK and Core with the
-`onnx-neural-regression@1` profile. The 1.11.0 SDK and Core 0.11.2
-packages provide only the linear ONNX profile.
+The `onnx-neural-regression@1` profile is available starting with SDK 1.11.1
+and Core 0.11.3.
 
 Use `nirs4all[onnx,torch]` on the producer and `nirs4all[onnx]` on a Python reader.
 Pass the result of `nirs4all.run` for one refitted PyTorch regressor with
