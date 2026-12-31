@@ -34,7 +34,7 @@ jobs:
   repair-guard:
     name: Guard qualification source
     outputs:
-      wasm_only: ${{ steps.scope.outputs.wasm_only }}
+      binding: ${{ steps.scope.outputs.binding }}
       npm_ready: ${{ steps.locks.outputs.npm_ready }}
     runs-on: ubuntu-latest
     steps:
@@ -44,15 +44,21 @@ jobs:
       - uses: actions/setup-python@v6.3.0
         with:
           python-version: "3.12"
-      - name: Detect changes confined to the JavaScript package
+      - name: Detect changes confined to one binding
         id: scope
         if: github.event_name != 'workflow_dispatch'
         env:
           BEFORE: ${{ github.event.before }}
         run: |
           base=${BEFORE:-HEAD^1}
-          if git diff --quiet "$base" HEAD -- . ':!bindings/wasm/' ../.github/workflows/core-ci.yml; then
-            echo "wasm_only=true" >> "$GITHUB_OUTPUT"
+          # Unknown bases and changes outside a single binding require all jobs.
+          if git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
+            for binding in wasm python matlab; do
+              if git diff --quiet "$base" HEAD -- . ":!bindings/$binding/" ../.github/workflows/core-ci.yml; then
+                echo "binding=$binding" >> "$GITHUB_OUTPUT"
+                break
+              fi
+            done
           fi
       - name: Validate repair source and version
         env:
@@ -69,7 +75,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_upstream_locks.py
 
   rust:
-    if: needs.repair-guard.outputs.wasm_only != 'true'
+    if: needs.repair-guard.outputs.binding != 'wasm'
     needs: repair-guard
     outputs:
       methods_sha256: ${{ steps.methods-library.outputs.sha256 }}
@@ -134,8 +140,13 @@ jobs:
           echo "NIRS4ALL_CORE_REQUIRE_METHODS_PARITY=1" >> "${GITHUB_ENV}"
           echo "LD_LIBRARY_PATH=$(dirname "${library}")" >> "${GITHUB_ENV}"
       - run: cargo fmt --all --check
+      - name: Build only the CLI for binding checks
+        if: needs.repair-guard.outputs.binding != ''
+        run: cargo build --locked -p nirs4all --bin nirs4all-core-archive
       - run: cargo build --locked --workspace
+        if: needs.repair-guard.outputs.binding == ''
       - name: Verify the browser archive bridge on the native host
+        if: needs.repair-guard.outputs.binding == ''
         run: cargo test --locked -p nirs4all-core-wasm-native
       - name: Stage native dependencies for Octave
         run: |
@@ -148,13 +159,15 @@ jobs:
           path: core/dist/octave-native/
           if-no-files-found: error
       - run: cargo package --locked -p nirs4all
+        if: needs.repair-guard.outputs.binding == ''
       - uses: actions/upload-artifact@v7.0.1
+        if: needs.repair-guard.outputs.binding == ''
         with:
           name: rust-crate
           path: core/target/package/*.crate
 
   windows-archive-durability:
-    if: needs.repair-guard.outputs.wasm_only != 'true'
+    if: needs.repair-guard.outputs.binding == ''
     name: Windows archive durability
     needs: repair-guard
     runs-on: windows-latest
@@ -180,7 +193,7 @@ jobs:
           if-no-files-found: error
 
   python:
-    if: needs.repair-guard.outputs.wasm_only != 'true'
+    if: needs.repair-guard.outputs.binding == '' || needs.repair-guard.outputs.binding == 'python'
     needs: repair-guard
     runs-on: ubuntu-latest
     strategy:
@@ -254,7 +267,7 @@ jobs:
           PY
 
   npm:
-    if: needs.repair-guard.outputs.npm_ready == 'true'
+    if: needs.repair-guard.outputs.npm_ready == 'true' && (needs.repair-guard.outputs.binding == '' || needs.repair-guard.outputs.binding == 'wasm')
     needs: repair-guard
     runs-on: ubuntu-latest
     steps:
@@ -286,7 +299,8 @@ jobs:
           path: core/dist/npm/*
 
   matlab-octave:
-    needs: rust
+    if: needs.repair-guard.outputs.binding == '' || needs.repair-guard.outputs.binding == 'matlab'
+    needs: [rust, repair-guard]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

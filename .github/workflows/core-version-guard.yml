@@ -26,3 +26,5 @@ jobs:
           python-version: "3.11"
       - run: scripts/bump_version.sh --check --history
       - run: python -m unittest discover -s tests -p test_versions.py
+      - run: python -m pip install PyYAML
+      - run: PYTHONPATH=bindings/python/src python -m unittest bindings/python/tests/test_release_topology.py
