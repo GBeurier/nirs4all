@@ -1,5 +1,5 @@
 {% set name = "nirs4all" %}
-{% set version = "1.11.0" %}
+{% set version = "1.11.1" %}
 {% set python_min = "3.11" %}
 
 package:
@@ -8,7 +8,7 @@ package:
 
 source:
   url: https://pypi.org/packages/source/{{ name[0] }}/{{ name }}/{{ name }}-{{ version }}.tar.gz
-  sha256: 271e55946ed87686131dc585720c0655d8f18a83be044979e6bb04d8d6586060
+  sha256: eb37b1b03b36c74f77bca6b5306dedc263960d60c73e22cfbe33fed474aec514
 
 build:
   noarch: python
@@ -26,7 +26,7 @@ requirements:
   run:
     - python >={{ python_min }}
     # Core runs the pipelines, IO reads the datasets, and Methods has the numerical methods
-    - nirs4all-core >=0.11.1,<0.12
+    - nirs4all-core >=0.11.3,<0.12
     - nirs4all-io >=0.8,<0.9
     - nirs4all-methods >=1.11,<1.12
     - dag-ml >=0.13,<0.14
