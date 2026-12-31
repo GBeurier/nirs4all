@@ -38,7 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.0
 
-      - uses: actions/setup-node@v6.4.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
@@ -80,7 +80,7 @@ jobs:
         run: node --input-type=module -e "import * as core from './bindings/wasm/src/index.js'; if (typeof core.run !== 'function') throw new Error('the package has no run');"
 
       # npm 11.5.1 or later, which Node 24 brings, can use a trusted publisher of npmjs.com. Without one, it uses the token.
-      - uses: actions/setup-node@v6.4.0
+      - uses: actions/setup-node@v7.2.0
         if: github.event_name == 'push'
         with:
           node-version: "24"
