@@ -23,7 +23,7 @@ def _preflight() -> str:
 
 def test_registry_publication_is_independent_of_product_releases_and_delivery() -> None:
     workflow = _workflow()
-    assert workflow["on"]["push"]["tags"] == ["[0-9]*"]
+    assert workflow["on"]["push"]["tags"] == ["[0-9]+.[0-9]+.[0-9]+", "[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+"]
     assert "release" not in workflow["on"]
     jobs = workflow["jobs"]
     assert "build-docs" not in jobs
@@ -33,6 +33,15 @@ def test_registry_publication_is_independent_of_product_releases_and_delivery() 
     assert jobs["publish-pypi"]["environment"] == "pypi"
     assert jobs["publish-pypi"]["permissions"]["id-token"] == "write"
     assert "publish_package == 'true'" in jobs["publish-pypi"]["if"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="runs a step of a Linux workflow in bash")
+@pytest.mark.parametrize("tag", ["core-v0.11.3", "core-python-v0.11.3", "matlab-v0.11.3", "npm-v0.11.3", "r-v0.12.1"])
+def test_sdk_preflight_refuses_other_package_tags(tag: str) -> None:
+    env = {**os.environ, "EVENT_NAME": "push", "EVENT_REF_TYPE": "tag", "EVENT_TAG": tag}
+    result = subprocess.run(["bash", "-c", _preflight()], env=env, capture_output=True, text=True, timeout=10)
+    assert result.returncode != 0
+    assert "immutable SemVer tag" in result.stdout
 
 
 def test_manual_publish_remains_opt_in_and_uses_an_immutable_tag() -> None:
