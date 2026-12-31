@@ -1,6 +1,6 @@
 """Compiled support for nirs4all and archive access for its products."""
 
-__version__ = "0.11.2"
+__version__ = "0.11.3"
 
 from ._archive import predict_methods_archive_v2_matrix
 from ._n4a import (

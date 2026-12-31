@@ -600,18 +600,18 @@ dependencies = [
 
 [[package]]
 name = "dag-ml"
-version = "0.13.0"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6d2e985f84334502cc414036e8252c5314f62d6949a796ca47cbb311aefd5fd"
+checksum = "172a52026c6633627ffc9c02cf26db43905e8c57d8db794f2685b91791ece9a6"
 dependencies = [
  "dag-ml-core",
 ]
 
 [[package]]
 name = "dag-ml-core"
-version = "0.13.0"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38de95d472205990d4c34dac20f9c98c2dd23baed45096dc36568aa0e475a9b0"
+checksum = "a70b848230d3d21fd38750672e4fb788d5ed156e80cd4431c66011aa2faac6b0"
 dependencies = [
  "base64",
  "indexmap",
@@ -660,9 +660,9 @@ dependencies = [
 
 [[package]]
 name = "dag-ml-results"
-version = "0.13.0"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd1e34fb221be460bab5017dc05042863167e1aa7b1b04067a21116c86a4bff4"
+checksum = "11adf173d333c07f81ed652e379ca81bf955b0ba5d62694232071553ebeb063e"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -1295,7 +1295,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "base64",
  "crc32fast",
@@ -1325,7 +1325,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-core-python-native"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "dag-ml-core",
  "nirs4all",
@@ -1337,7 +1337,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-core-wasm-native"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "crc32fast",
  "dag-ml-core",

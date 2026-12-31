@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.11.3] - 2026-12-31
+
+- Exchange one fitted dense ReLU regressor across Python, Rust, R, JavaScript/WASM and MATLAB/Octave with the [neural prediction profile](docs/EXECUTION_PROFILES.md#onnx-neural-regression-archive). The archive binds the graph to named inputs, targets and representations. Optional fitted standardization preserves double precision up to the network input.
+- For prediction in Rust, R and MATLAB/Octave, install the CLI with `cargo install nirs4all --version 0.11.3 --locked --features onnx-runtime --bin nirs4all-core-archive` and set `ORT_DYLIB_PATH` to a trusted ONNX Runtime 1.23.2 shared library. Python uses the `onnx` extra and browser clients supply ONNX Runtime Web.
+- Existing linear archives keep their original profile. Neural archives support prediction only.
+
 ## [0.11.2] - 2026-12-30
 
 - The MATLAB and Octave binding can call Core on Octave 8.4. The command launcher used a reserved name on that version.

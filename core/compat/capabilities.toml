@@ -1,6 +1,6 @@
 # Machine-readable capability registry for the native execution profiles shipped
 # by the Core bindings (Python, JavaScript/WASM, Rust, MATLAB/Octave). The R
-# product is maintained in `nirs4all-r` and is recorded only as an external
+# product is maintained in `../r` and is recorded only as an external
 # federation below; it is not a Core runtime surface.
 #
 # The supported profiles are native-workflow@1 and native-conformal@1
