@@ -1,0 +1,28 @@
+Package: nirs4all
+Type: Package
+Title: Composable Near-Infrared Spectroscopy Pipelines for R
+Version: 0.12.0
+Authors@R: c(person("Gregory", "Beurier", email = "gregory.beurier@cirad.fr", role = c("aut", "cre")), person("nirs4all", "contributors", role = "ctb"))
+Description: Trains, compares and uses pipelines for near-infrared
+    spectroscopy. A recipe is a list of steps: the preprocessings, splitters
+    and models of 'n4m', and the models of R packages such as 'ranger',
+    'glmnet', 'xgboost', 'mlr3', 'parsnip', 'pls', 'mixOmics' and 'torch', or
+    your own R functions. The program 'nirs4all-core-archive' makes the folds,
+    chooses the best variant, trains the final model and computes the scores,
+    the prediction intervals, the robustness reports and the charts. The model
+    file predicts from R, Python, 'Octave' and JavaScript.
+License: CeCILL (== 2.1) | AGPL (>= 3)
+URL: https://github.com/GBeurier/nirs4all-r
+BugReports: https://github.com/GBeurier/nirs4all-r/issues
+Depends: R (>= 4.1)
+Imports: jsonlite, stats, tools, utils
+Suggests: bit64, ggplot2, glmnet, hardhat, mixOmics, mlr3, n4m (>= 1.11.0),
+    parsnip, pls, processx, prospectr, ranger, recipes, rpart, testthat (>= 3.0.0), torch, xgboost
+Config/testthat/edition: 3
+Additional_repositories: https://gbeurier.r-universe.dev
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+SystemRequirements: nirs4all-core-archive (>= 0.11.0), the program of
+    nirs4all-core, and libn4m, the library of nirs4all-methods
+NeedsCompilation: no
+Config/roxygen2/version: 8.1.2
