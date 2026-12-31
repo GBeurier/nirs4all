@@ -27,7 +27,7 @@ jobs:
         with:
           fetch-depth: 0   # need the tag object for git archive
 
-      - uses: actions/setup-python@v6.3.0
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
       - name: Validate rust release
