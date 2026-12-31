@@ -1,15 +1,11 @@
 """The CI source guard accepts current branches without weakening tag repair."""
-import importlib.util
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from scripts import check_ci_source as MODULE
+
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("ci_source", ROOT / "scripts/check_ci_source.py")
-assert SPEC is not None and SPEC.loader is not None
-MODULE = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(MODULE)
 
 
 class SourceGuardTests(unittest.TestCase):
@@ -24,23 +20,22 @@ class SourceGuardTests(unittest.TestCase):
                 MODULE.validate_source(ROOT, methods_ref=value)
 
     def test_tag_repair_requires_matching_version_and_ancestry(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            manifest = root / "bindings/rust/nirs4all/Cargo.toml"
-            manifest.parent.mkdir(parents=True)
-            manifest.write_text('[package]\nversion = "0.3.28"\n')
-            with patch.object(MODULE.subprocess, "run") as run:
-                MODULE.validate_source(root, repair_tag="v0.3.28")
-                run.assert_called_once_with(
-                    ["git", "merge-base", "--is-ancestor", "refs/tags/v0.3.28", "HEAD"],
-                    cwd=root, check=True,
-                )
-            with self.assertRaises(ValueError):
-                MODULE.validate_source(root, repair_tag="v0.3.25")
+        versions = {"rust": "0.3.28", "python": "0.3.29", "npm": "0.3.30", "matlab": "0.3.31"}
+        with patch.object(MODULE, "manifests", return_value=versions):
+            for tag in ("core-v0.3.28", "core-python-v0.3.29", "npm-v0.3.30", "matlab-v0.3.31"):
+                with self.subTest(tag=tag), patch.object(MODULE.subprocess, "run") as run:
+                    MODULE.validate_source(ROOT, repair_tag=tag)
+                    run.assert_called_once_with(
+                        ["git", "merge-base", "--is-ancestor", f"refs/tags/{tag}", "HEAD"],
+                        cwd=ROOT, check=True,
+                    )
+            with self.assertRaisesRegex(ValueError, "version do not match"):
+                MODULE.validate_source(ROOT, repair_tag="npm-v0.3.28")
 
     def test_malformed_tag_is_refused_before_git(self):
-        with self.assertRaises(ValueError):
-            MODULE.validate_source(ROOT, repair_tag="--help")
+        for value in ("--help", "v0.3.28", "0.3.28", "r-v0.3.28"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "Core release tag"):
+                MODULE.validate_source(ROOT, repair_tag=value)
 
 
 if __name__ == "__main__":

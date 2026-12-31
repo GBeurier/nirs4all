@@ -9,7 +9,7 @@
 
 # NIRS4ALL
 
-**A comprehensive Python library for Near-Infrared Spectroscopy data analysis**
+**Near-infrared spectroscopy in Python, R, Rust, JavaScript and MATLAB/Octave**
 
 [![PyPI version](https://img.shields.io/pypi/v/nirs4all.svg)](https://pypi.org/project/nirs4all/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
@@ -27,6 +27,20 @@
 </div>
 
 ---
+
+## Packages in this repository
+
+| Language | Install or start here | Source |
+| --- | --- | --- |
+| Python | `pip install nirs4all` | [SDK](nirs4all/) and [compiled dependency](core/bindings/python/) |
+| R | [R-universe and native runtime](r/README.md) | [R package](r/) |
+| JavaScript and WebAssembly | `npm install nirs4all` | [Browser and Node.js](core/bindings/wasm/) |
+| Rust | `cargo add nirs4all` | [Crate and CLI](core/bindings/rust/nirs4all/) |
+| MATLAB and Octave | [Installation](core/bindings/matlab/README.md) | [Package](core/bindings/matlab/) |
+
+The [shared engine](core/README.md) runs recipes and manages files.
+See [language coverage](core/docs/SDK_COMPARISON.md), [shared tests](core/conformance/)
+and [independent releases](RELEASING.md). Each distribution retains its own license and version.
 
 ## Which nirs4all do you need?
 

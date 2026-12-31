@@ -2,7 +2,7 @@
 #
 #   Rscript run_battery.R
 #
-# NIRS4ALL_NODE_BATTERIES names nirs4all-core/conformance/batteries and
+# NIRS4ALL_NODE_BATTERIES names core/conformance/batteries and
 # NIRS4ALL_CORE_CLI the native command. Without them the battery skips itself,
 # which testthat reports as a success.
 here <- dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(), value = TRUE))))

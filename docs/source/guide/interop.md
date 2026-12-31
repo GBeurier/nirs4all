@@ -86,6 +86,6 @@ console.log((await predict(await model(restored, first.run_id), 'new.json')).y_p
 
 **Expected result:** the RMSE of 0.589 and the six predictions of {doc}`start`, read from the new folder. Any language can open the file `project.n4w` of another one. The new folders must not exist before.
 
-A web page cannot open a workspace. It opens the files of one experiment with `open_experiment`: see [workspace and browser transport](https://github.com/GBeurier/nirs4all-core/blob/main/docs/WORKSPACE_BROWSER_TRANSPORT.md). The [workspace reference](https://github.com/GBeurier/nirs4all-core/blob/main/docs/native_workspace.md) lists all the operations.
+A web page cannot open a workspace. It opens the files of one experiment with `open_experiment`: see [workspace and browser transport](https://github.com/GBeurier/nirs4all/blob/main/core/docs/WORKSPACE_BROWSER_TRANSPORT.md). The [workspace reference](https://github.com/GBeurier/nirs4all/blob/main/core/docs/native_workspace.md) lists all the operations.
 
 **Checkpoint:** say whether your colleague needs one model or the whole record, and predict once in the new place.

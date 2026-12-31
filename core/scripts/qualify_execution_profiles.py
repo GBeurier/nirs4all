@@ -354,8 +354,8 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
     octave = resolve_executable(args.octave, ("octave", "octave-cli"))
     matlab = resolve_executable(args.matlab, ("matlab",))
     cargo = resolve_executable(args.cargo, ("cargo",)) if args.run_cargo else None
-    r_root = Path(args.r_root).expanduser() if args.r_root else ROOT.parent / "nirs4all-r"
-    web_root = Path(args.web_root).expanduser() if args.web_root else ROOT.parent / "nirs4all-web"
+    r_root = Path(args.r_root).expanduser() if args.r_root else ROOT.parent / "r"
+    web_root = Path(args.web_root).expanduser() if args.web_root else ROOT.parents[1] / "nirs4all-web"
     quali_root = Path(args.quali_root).expanduser() if args.quali_root else None
     r_present = (r_root / "DESCRIPTION").is_file()
     web_present = (web_root / "web-app/package.json").is_file()
@@ -511,7 +511,7 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
     # 8. The tests of the R functions need the installed package and a Core program.
     step = new_step("r_native_replay", sci, "r (external)", None, rscript)
     if rscript is None or not r_present:
-        steps.append(unavailable(step, "Rscript or nirs4all-r checkout not available"))
+        steps.append(unavailable(step, "Rscript or R package directory not available"))
     else:
         probe_cmd = [rscript, "-e", "quit(status = if (requireNamespace('nirs4all', quietly = TRUE) && requireNamespace('testthat', quietly = TRUE)) 0L else 3L)"]
         probe = run(probe_cmd, cwd=r_root, timeout=300)
@@ -649,7 +649,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cargo", help="cargo executable (used with --run-cargo)")
     parser.add_argument("--cargo-target-dir", help="CARGO_TARGET_DIR for --run-cargo (avoid contending with other builds)")
     parser.add_argument("--run-cargo", action="store_true", help="also run the targeted Rust profile tests")
-    parser.add_argument("--r-root", help="nirs4all-r checkout (default: sibling directory)")
+    parser.add_argument("--r-root", help="R package directory (default: ../r)")
     parser.add_argument("--web-root", help="nirs4all-web checkout (default: sibling directory)")
     parser.add_argument("--quali-root", help="nirs4all-quality checkout (optional scientific regressions)")
     parser.add_argument("--quali-methods-wasm-root", help="optional explicit local Methods stage override (default: the staged artifact)")

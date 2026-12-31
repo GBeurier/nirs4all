@@ -1,26 +1,28 @@
-# The shared scenarios of conformance/. A pull request checks the pack itself.
-# The five hosts run on demand: this checkout is Core, the owner packages are
-# the published ones, and the SDK checkouts are the given refs.
+# Check the shared pack automatically and run all five hosts from the selected commit on demand.
 name: Shared conformance
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - core/conformance/**
+      - core/bindings/matlab/tests/conformance/**
+      - core/bindings/rust/nirs4all/tests/conformance/**
+      - core/bindings/wasm/tests/conformance/**
+      - tests/conformance/**
+      - r/tests/conformance/**
+      - .github/workflows/core-conformance.yml
   pull_request:
     paths:
-      - conformance/**
-      - bindings/matlab/tests/conformance/**
-      - bindings/rust/nirs4all/tests/conformance/**
-      - bindings/wasm/tests/conformance/**
-      - .github/workflows/conformance.yml
+      - core/conformance/**
+      - core/bindings/matlab/tests/conformance/**
+      - core/bindings/rust/nirs4all/tests/conformance/**
+      - core/bindings/wasm/tests/conformance/**
+      - tests/conformance/**
+      - r/tests/conformance/**
+      - .github/workflows/core-conformance.yml
   workflow_dispatch:
     inputs:
-      sdk_ref:
-        description: Python SDK commit, branch or tag
-        type: string
-        default: main
-      r_ref:
-        description: R SDK commit, branch or tag
-        type: string
-        default: main
       dag:
         description: Published DAG-ML version
         type: string
@@ -36,6 +38,10 @@ on:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: core
 
 jobs:
   pack:
@@ -86,18 +92,6 @@ jobs:
       - uses: actions/checkout@v7.0.0
         with:
           persist-credentials: false
-      - uses: actions/checkout@v7.0.0
-        with:
-          repository: GBeurier/nirs4all
-          ref: ${{ inputs.sdk_ref }}
-          path: clients/sdk
-          persist-credentials: false
-      - uses: actions/checkout@v7.0.0
-        with:
-          repository: GBeurier/nirs4all-r
-          ref: ${{ inputs.r_ref }}
-          path: clients/r
-          persist-credentials: false
       - uses: actions/setup-python@v6.3.0
         with:
           python-version: "3.11"
@@ -122,13 +116,13 @@ jobs:
             echo "NIRS4ALL_HOST_R=$(command -v Rscript)"
             echo "NODE_CLIENT=$RUNNER_TEMP/node"
             echo "R_LIBS_USER=$RUNNER_TEMP/rlib"
-            echo "NIRS4ALL_SDK=$PWD/clients/sdk"
-            echo "NIRS4ALL_R=$PWD/clients/r"
+            echo "NIRS4ALL_SDK=$GITHUB_WORKSPACE"
+            echo "NIRS4ALL_R=$GITHUB_WORKSPACE/r"
           } >> "$GITHUB_ENV"
       - name: Install Python with this Core
         run: |
           "$PYTHON" -m pip install "dag-ml==$DAG_VERSION" "nirs4all-io==$IO_VERSION" \
-            "nirs4all-methods==$METHODS_VERSION" ./bindings/python ./clients/sdk
+            "nirs4all-methods==$METHODS_VERSION" ./bindings/python "$NIRS4ALL_SDK"
           "$PYTHON" -m pip check
           library=$("$PYTHON" -I -c 'from pathlib import Path; import n4m; print(Path(n4m.__file__).parent / "lib/libn4m.so")')
           echo "N4M_LIBRARY_PATH=$library" >> "$GITHUB_ENV"
@@ -162,10 +156,10 @@ jobs:
             curl -fsSLO --retry 3 "https://gbeurier.r-universe.dev/src/contrib/$archive"
             R CMD INSTALL -l "$R_LIBS_USER" "$archive"
           done
-          R CMD INSTALL -l "$R_LIBS_USER" "$GITHUB_WORKSPACE/clients/r"
+          R CMD INSTALL -l "$R_LIBS_USER" "$NIRS4ALL_R"
       - name: Run the scenarios on the five hosts
         run: |
-          for launcher in clients/sdk clients/r; do test -f "$launcher/tests/conformance/run.sh"; done
+          for launcher in "$NIRS4ALL_SDK" "$NIRS4ALL_R"; do test -f "$launcher/tests/conformance/run.sh"; done
           conformance/run_all.sh evidence
       - name: Run the negative controls of the verifier
         run: python3 conformance/tools/negative_controls.py evidence
@@ -173,5 +167,5 @@ jobs:
         if: always()
         with:
           name: conformance-evidence
-          path: evidence/**/*.json
+          path: core/evidence/**/*.json
           if-no-files-found: warn

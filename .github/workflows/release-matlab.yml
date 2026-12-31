@@ -1,0 +1,57 @@
+# Manual runs only build and validate. A matching final tag publishes this channel.
+name: release-matlab
+
+on:
+  workflow_dispatch: {}
+  push:
+    tags: ['matlab-v[0-9]+.[0-9]+.[0-9]+']
+
+defaults:
+  run:
+    working-directory: core
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # attach the asset to the Release
+
+jobs:
+  matlab-package:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7.0.0
+
+      - name: Install packaging tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zip
+
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: "3.11"
+      - name: Validate matlab release
+        run: |
+          scripts/bump_version.sh --check --target matlab
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            scripts/bump_version.sh --check --target matlab --tag "$GITHUB_REF_NAME"
+          fi
+      - name: Resolve version
+        id: meta
+        run: echo "archive=nirs4all-matlab-octave-$(cat bindings/matlab/VERSION).zip" >> "$GITHUB_OUTPUT"
+
+      - name: Build the MATLAB/Octave package
+        run: scripts/build-matlab-package.sh dist/matlab
+
+      - name: Upload to the matching Release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          make_latest: false
+          files: core/dist/matlab/${{ steps.meta.outputs.archive }}
+          fail_on_unmatched_files: true
+
+      - name: Upload artifact (always, for dry runs / inspection)
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: ${{ steps.meta.outputs.archive }}
+          path: core/dist/matlab/

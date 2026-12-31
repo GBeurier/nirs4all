@@ -47,7 +47,7 @@ The other languages read `model.n4a` too. `NaN` is a missing value, and text in 
 dataset can also have `sample_ids`, `metadata`, `groups`, `wavelengths`, several sources and your own `folds`: see
 `DatasetOptions` in the types of the package. In Node.js it can be a file, a folder or a configuration:
 `run(recipe, { X: 'wheat.csv', target: 'protein' })`. See
-[datasets and folds](https://github.com/GBeurier/nirs4all-core/blob/main/docs/datasets_and_folds.md).
+[datasets and folds](https://github.com/GBeurier/nirs4all/blob/main/core/docs/datasets_and_folds.md).
 
 The option `progress` is a function that receives each finished task, with `folds_done` and `folds_total`. In a
 search, `tuning.progress_callback` receives the finished trials, and `false` stops the search. An error of these
@@ -159,7 +159,7 @@ Declare `retains_training_rows: true` on a controller that keeps those rows too.
 
 The model file keeps what `fit` returned: numbers, text, lists and objects. `ControllerFunctions` in the types
 describes classes with their probabilities, several targets, weights of the rows, seeds and transformations. The
-module [`nirs4all/classic-ml`](https://github.com/GBeurier/nirs4all-core/blob/main/docs/CLASSIC_ML_JS.md) has
+module [`nirs4all/classic-ml`](https://github.com/GBeurier/nirs4all/blob/main/core/docs/CLASSIC_ML_JS.md) has
 adapters for the packages `ml`, `ml-random-forest` and `scikitjs`.
 
 A `tuning` search scores a trial by the mean of its fold scores. Use the same
@@ -282,7 +282,7 @@ function, which JSON would change. A Node.js controller can save them with the s
 
 Workspaces, paths of data files and `run_multimodal` need Node.js. `chart(name, { result, format: 'svg' })` gives the
 text of a picture. A page refuses custom renderers. Pass the description from `await chart(name, { result })` to a function in the page.
-[Pipelines in a web page](https://github.com/GBeurier/nirs4all-core/blob/main/docs/browser-native-pipeline.md)
+[Pipelines in a web page](https://github.com/GBeurier/nirs4all/blob/main/core/docs/browser-native-pipeline.md)
 has more.
 
 ## Containers and the WebAssembly packages

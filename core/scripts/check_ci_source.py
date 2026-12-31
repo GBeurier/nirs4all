@@ -5,8 +5,12 @@ from __future__ import annotations
 import argparse
 import re
 import subprocess
-import tomllib
 from pathlib import Path
+
+if __package__:
+    from .versions import FINAL, PREFIX, manifests
+else:
+    from versions import FINAL, PREFIX, manifests
 
 
 def validate_source(root: Path, repair_tag: str = "", methods_ref: str = "") -> None:
@@ -14,10 +18,10 @@ def validate_source(root: Path, repair_tag: str = "", methods_ref: str = "") -> 
         raise ValueError("methods_ref must be an immutable lowercase Git commit SHA")
     if not repair_tag:
         return
-    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?", repair_tag):
-        raise ValueError("repair_tag must name a version tag")
-    manifest = tomllib.loads((root / "bindings/rust/nirs4all/Cargo.toml").read_text())
-    if manifest["package"]["version"] != repair_tag[1:]:
+    target = next((name for name, prefix in PREFIX.items() if re.fullmatch(prefix + FINAL, repair_tag)), None)
+    if target is None:
+        raise ValueError("repair_tag must name a Core release tag")
+    if repair_tag != PREFIX[target] + manifests(root)[target]:
         raise ValueError("repair tag and source package version do not match")
     subprocess.run(
         ["git", "merge-base", "--is-ancestor", f"refs/tags/{repair_tag}", "HEAD"],

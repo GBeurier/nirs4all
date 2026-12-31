@@ -1,21 +1,31 @@
-name: Shared conformance
+name: R shared conformance
 
-# The shared scenarios and the node battery of nirs4all-core/conformance on this
-# package. R CMD check skips the battery, because it needs the Core checkout.
+# Run the shared scenarios and node battery from the same commit as the R package.
 # Here a skipped battery is a failure.
 on:
   pull_request:
     paths:
-      - R/**
-      - inst/**
-      - tests/**
-      - DESCRIPTION
-      - .github/workflows/conformance.yml
+      - 'r/**'
+      - 'core/Cargo.*'
+      - 'core/bindings/*/Cargo.toml'
+      - 'core/bindings/rust/nirs4all/Cargo.toml'
+      - 'core/bindings/rust/nirs4all/build.rs'
+      - 'core/bindings/rust/nirs4all/src/**'
+      - 'core/conformance/**'
+      - '.github/workflows/r-conformance.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'r/**'
+      - 'core/Cargo.*'
+      - 'core/bindings/*/Cargo.toml'
+      - 'core/bindings/rust/nirs4all/Cargo.toml'
+      - 'core/bindings/rust/nirs4all/build.rs'
+      - 'core/bindings/rust/nirs4all/src/**'
+      - 'core/conformance/**'
+      - '.github/workflows/r-conformance.yml'
   workflow_dispatch:
-    inputs:
-      core_ref:
-        description: nirs4all-core commit, branch or tag that holds the scenarios
-        default: main
+  workflow_call:
 
 permissions:
   contents: read
@@ -26,24 +36,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/core/target
+      NIRS4ALL_CONFORMANCE: ${{ github.workspace }}/core/conformance
       CUDA_VISIBLE_DEVICES: ""
       OMP_NUM_THREADS: "1"
       OPENBLAS_NUM_THREADS: "1"
       METHODS_VERSION: "1.11.0"
-      NIRS4ALL_CONFORMANCE: ${{ github.workspace }}/nirs4all-core/conformance
-      NIRS4ALL_NODE_BATTERIES: ${{ github.workspace }}/nirs4all-core/conformance/batteries
+      NIRS4ALL_NODE_BATTERIES: ${{ github.workspace }}/core/conformance/batteries
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: GBeurier/nirs4all-core
-          ref: ${{ inputs.core_ref || 'main' }}
-          path: nirs4all-core
-          persist-credentials: false
       - name: Require the scenario pack and its R entry
         run: |
           test -f "$NIRS4ALL_CONFORMANCE/run_host.sh"
-          cmp tests/testthat/battery_refusals.json "$NIRS4ALL_NODE_BATTERIES/hosts/r.json"
+          cmp r/tests/testthat/battery_refusals.json "$NIRS4ALL_NODE_BATTERIES/hosts/r.json"
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: release
@@ -64,6 +69,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/n4m.tar.gz" -C "$RUNNER_TEMP"
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
+          working-directory: r
           dependencies: '"hard"'
           install-pandoc: false
           extra-packages: |
@@ -75,15 +81,15 @@ jobs:
           export N4M_INCLUDE_DIR="$RUNNER_TEMP/n4m/src/vendor/cpp/include" N4M_GENERATED_DIR="$RUNNER_TEMP/n4m/src/vendor/generated"
           export N4M_LIB_DIR="$(dirname "$N4M_LIBRARY_PATH")"
           N4M_R_LINK_PREBUILT=1 R CMD INSTALL "$RUNNER_TEMP/n4m"
-          R CMD INSTALL .
-      - name: Install the program of Core
+          R CMD INSTALL r
+      - name: Build the in-tree Core CLI
         run: |
-          cargo install nirs4all --version '~0.11' --locked --debug --bin nirs4all-core-archive
-          echo "NIRS4ALL_CORE_CLI=$(command -v nirs4all-core-archive)" >> "$GITHUB_ENV"
+          cargo build --manifest-path core/Cargo.toml --locked -p nirs4all --bin nirs4all-core-archive
+          echo "NIRS4ALL_CORE_CLI=$CARGO_TARGET_DIR/debug/nirs4all-core-archive" >> "$GITHUB_ENV"
       - name: Run the shared scenarios
-        run: tests/conformance/run.sh "$RUNNER_TEMP/conformance"
+        run: r/tests/conformance/run.sh "$RUNNER_TEMP/conformance"
       - name: Run the node battery and refuse a skip
-        run: Rscript tests/conformance/run_battery.R
+        run: Rscript r/tests/conformance/run_battery.R
       - uses: actions/upload-artifact@v4
         if: always()
         with:

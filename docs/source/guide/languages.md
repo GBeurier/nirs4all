@@ -23,7 +23,7 @@ In Octave and MATLAB, each name starts with `nirs4all.`, as `nirs4all.run`. In J
 | Read a dataset without a run | `nirs4all.data.DatasetConfigs` | `nirs4all_dataset` | `dataset` | `dataset` |
 | Draw a chart | {doc}`/user_guide/visualization/prediction_charts` | `nirs4all_chart` | `chart` | `chart` |
 
-The [table of functions by language](https://github.com/GBeurier/nirs4all-core/blob/main/docs/SDK_API_PARITY.md) has the others, with the limits of each language.
+The [table of functions by language](https://github.com/GBeurier/nirs4all/blob/main/core/docs/SDK_API_PARITY.md) has the others, with the limits of each language.
 
 ## Give your own arrays
 
@@ -135,13 +135,13 @@ const bytes = await save(model); // for a download, or for IndexedDB
 const prediction = await predict(bytes, X.slice(0, 2));
 ```
 
-[Pipelines in a web page](https://github.com/GBeurier/nirs4all-core/blob/main/docs/browser-native-pipeline.md) lists what needs Node.js.
+[Pipelines in a web page](https://github.com/GBeurier/nirs4all/blob/main/core/docs/browser-native-pipeline.md) lists what needs Node.js.
 
 ## Your own model
 
 - Python: any object with `fit` and `predict`, as in scikit-learn.
-- R: `nirs4all_operator("ranger::ranger")` for a function of a package, or `nirs4all_controller(fit = , predict = )` for yours. See the [guide of R](https://github.com/GBeurier/nirs4all-r/blob/main/docs/README.md).
-- Octave and MATLAB: `controller`. See the [page of the package](https://github.com/GBeurier/nirs4all-core/blob/main/bindings/matlab/README.md#your-own-models).
-- JavaScript, in Node.js: `controller`. See the [page of the package](https://github.com/GBeurier/nirs4all-core/blob/main/bindings/wasm/README.md#your-own-models).
+- R: `nirs4all_operator("ranger::ranger")` for a function of a package, or `nirs4all_controller(fit = , predict = )` for yours. See the [guide of R](https://github.com/GBeurier/nirs4all/blob/main/r/docs/README.md).
+- Octave and MATLAB: `controller`. See the [page of the package](https://github.com/GBeurier/nirs4all/blob/main/core/bindings/matlab/README.md#your-own-models).
+- JavaScript, in Node.js: `controller`. See the [page of the package](https://github.com/GBeurier/nirs4all/blob/main/core/bindings/wasm/README.md#your-own-models).
 
 **Checkpoint:** run the arrays of your language, and change the number of components. Continue to {doc}`tutorials`.

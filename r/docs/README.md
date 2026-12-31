@@ -1,11 +1,11 @@
 # Guide of nirs4all for R
 
 - [Install, and a first model](../README.md)
-- [The words of a recipe](https://github.com/GBeurier/nirs4all-core/blob/main/docs/native_pipeline_contract.md)
-- [What a run guarantees](https://github.com/GBeurier/nirs4all-core/blob/main/docs/SCIENTIFIC_GUARANTEES.md):
+- [The words of a recipe](../../core/docs/native_pipeline_contract.md)
+- [What a run guarantees](../../core/docs/SCIENTIFIC_GUARANTEES.md):
   the rows of each fit, the out-of-fold predictions and the choice of the best variant
-- [The same function in each language](https://github.com/GBeurier/nirs4all-core/blob/main/docs/SDK_API_PARITY.md)
-- [Coding agent instructions](../AGENT_OPERATIONS.md) and [CRAN](CRAN.md)
+- [The same function in each language](../../core/docs/SDK_API_PARITY.md)
+- [Coding agent instructions](../../AGENT_OPERATIONS.md) and [CRAN](CRAN.md)
 
 ## Functions
 
@@ -71,7 +71,7 @@ them as for every language, also NumPy and MATLAB files: `list(train_x = "corn.m
 `list(split = "kfold", params = list(n_splits = 5, shuffle = TRUE))` works without any package. The other words are
 `stratified_kfold`, `group_kfold`, `leave_one_out`, `leave_one_group_out` and `shuffle_split`. The rows of a group and the scans of a
 sample stay together. A seed is `random_state`, or the one of the run. See
-[Datasets and folds](https://github.com/GBeurier/nirs4all-core/blob/main/docs/datasets_and_folds.md).
+[Datasets and folds](../../core/docs/datasets_and_folds.md).
 
 ## Your own operators
 
@@ -114,7 +114,7 @@ fitted model is saved by R, and read in another process.
 Core starts a new R process for each run. A recipe with R models runs from Python, JavaScript, Octave or the command line
 when `NIRS4ALL_HOST_R` has the path of `Rscript`. An R recipe can hold operators of Python
 in the same way, as `python:sklearn.linear_model.Ridge`, with `NIRS4ALL_HOST_PYTHON`. See
-[host programs](https://github.com/GBeurier/nirs4all-core/blob/main/docs/host_programs.md).
+[host programs](../../core/docs/host_programs.md).
 
 ## Limits
 

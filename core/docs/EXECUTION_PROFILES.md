@@ -106,7 +106,7 @@ Every other operation is explicitly unsupported. Reading bytes through
 `n4a-container@1` grants no execution. Admission under `native-n4a-canonical@1`
 is independent. The Python matrix entrypoint is internal to Benchmarks.
 MATLAB/Octave declares no entrypoint and R does not federate
-this profile. The [cross-host example](https://github.com/GBeurier/nirs4all-core/blob/main/tests/parity/workflows/README.md#exchange-onnx-linear-models)
+this profile. The [cross-host example](https://github.com/GBeurier/nirs4all/blob/main/core/tests/parity/workflows/README.md#exchange-onnx-linear-models)
 compares both writers and predicts from the other host's archive against sklearn.
 
 ### Canonical V1 `.n4a` profile

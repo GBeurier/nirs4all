@@ -5,7 +5,7 @@ members = ["bindings/rust/nirs4all", "bindings/python-native", "bindings/wasm-na
 [workspace.package]
 edition = "2021"
 license = "CECILL-2.1 OR AGPL-3.0-or-later"
-repository = "https://github.com/GBeurier/nirs4all-core"
+repository = "https://github.com/GBeurier/nirs4all"
 
 # The browser module carries the drawing of charts: its size counts, not its speed.
 [profile.release.package.kuva]

@@ -2,13 +2,8 @@
 set -euo pipefail
 
 out_dir="${1:-dist/matlab}"
-# Version source of truth: the Rust crate [package] version (kept in sync across
-# bindings by scripts/bump_version.sh).
-version="$(sed -nE '/^\[package\]/,/^\[/{s/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p}' bindings/rust/nirs4all/Cargo.toml | head -1)"
-if [[ -z "$version" ]]; then
-  echo "Cannot resolve MATLAB/Octave package version from the Rust manifest" >&2
-  exit 2
-fi
+version="$(cat bindings/matlab/VERSION)"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
 archive="nirs4all-matlab-octave-${version}.zip"
 
 mkdir -p "$out_dir"

@@ -1,8 +1,8 @@
 # The functions on the result of a run, against the answers of the Python binding of Core on the
-# same files: `conformance/functions` of nirs4all-core, whose `derive.py` writes them.
-folder <- file.path(Sys.getenv("NIRS4ALL_CONFORMANCE"), "functions")
+# same files: `conformance/functions` in Core, whose `derive.py` writes them.
+folder <- file.path(conformance_dir(), "functions")
 skip_without_core()
-skip_if_not(dir.exists(folder), "NIRS4ALL_CONFORMANCE, the folder `conformance` of nirs4all-core")
+skip_if_not(dir.exists(folder), "NIRS4ALL_CONFORMANCE, the Core conformance directory")
 
 text <- function(name) paste(readLines(file.path(folder, paste0(name, ".json"))), collapse = "\n")
 cases <- jsonlite::fromJSON(text("cases"), simplifyVector = FALSE)

@@ -13,7 +13,7 @@ regression shared by n4m and the DAG cannot hide behind the composition.
     python derive_workflow_scenarios.py [<scenarios-dir>]
 
 NIRS4ALL_SDK locates the nirs4all checkout, whose sample data it reads
-(default: next to nirs4all-core).
+(default: the repository root).
 """
 
 from __future__ import annotations
@@ -663,7 +663,7 @@ def conformal(root: Path, core: Path) -> None:
 def main() -> None:
     core = PACK.parent
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else PACK / "scenarios"
-    sdk = Path(os.environ.get("NIRS4ALL_SDK", core.parent / "nirs4all"))
+    sdk = Path(os.environ.get("NIRS4ALL_SDK", core.parent))
     kennard_stone_130(root, sdk)
     kennard_stone_40(root, core)
     spxy(root, core)

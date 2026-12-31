@@ -68,6 +68,6 @@ has the name of another one, and says so. A removed run leaves the lists, and th
 
 ## All commands
 
-The [command line of Core](https://github.com/GBeurier/nirs4all-core/blob/main/docs/command_line.md)
+The [command line of Core](https://github.com/GBeurier/nirs4all/blob/main/core/docs/command_line.md)
 has the other commands: results, charts, tuning, prediction intervals, robustness and `.n4a` files.
 {doc}`/migration/python_1_11` gives the new form of each command of version 1.10.

@@ -28,17 +28,17 @@ these files.
 
 ## Run it
 
-One command per host, from the root of the repository named in the table:
+One command per host, from the directory in the table:
 
-| Host | Repository | Command | Interpreter and package |
+| Host | Directory | Command | Interpreter and package |
 | --- | --- | --- | --- |
-| Python | `nirs4all` | `tests/conformance/run.sh <out>` | `PYTHON`, with `nirs4all` installed |
-| R | `nirs4all-r` | `tests/conformance/run.sh <out>` | `RSCRIPT`, with `nirs4all` installed |
-| Octave | `nirs4all-core` | `bindings/matlab/tests/conformance/run.sh <out>` | `OCTAVE`, `NIRS4ALL_MATLAB` (default: this checkout) |
-| Node | `nirs4all-core` | `bindings/wasm/tests/conformance/run.sh <out>` | `NODE` (22), `NODE_CLIENT`: the folder whose `node_modules` holds `nirs4all`, `@nirs4all/methods` and `dag-ml-wasm` |
-| Rust | `nirs4all-core` | `bindings/rust/nirs4all/tests/conformance/run.sh <out>` | Cargo, which builds the launcher, or `RUST_LAUNCHER`: one that is already built |
+| Python | Repository root | `tests/conformance/run.sh <out>` | `PYTHON`, with `nirs4all` installed |
+| R | `r/` | `tests/conformance/run.sh <out>` | `RSCRIPT`, with `nirs4all` installed |
+| Octave | `core/` | `bindings/matlab/tests/conformance/run.sh <out>` | `OCTAVE`, `NIRS4ALL_MATLAB` (default: this checkout) |
+| Node | `core/` | `bindings/wasm/tests/conformance/run.sh <out>` | `NODE` (22), `NODE_CLIENT`: the folder whose `node_modules` holds `nirs4all`, `@nirs4all/methods` and `dag-ml-wasm` |
+| Rust | `core/` | `bindings/rust/nirs4all/tests/conformance/run.sh <out>` | Cargo, which builds the launcher, or `RUST_LAUNCHER`: one that is already built |
 
-All five, then the comparison between hosts:
+Run all five hosts and compare them from `core/`.
 
 ```sh
 conformance/run_all.sh <out>
@@ -51,8 +51,7 @@ conformance/run_all.sh <out>
   `NIRS4ALL_HOST_R` the `Rscript` of an R with `nirs4all` and `pls`: see
   [Operators of several languages](../docs/host_programs.md). A host prints `SKIP` for the
   scenarios that need an absent one.
-- `NIRS4ALL_CONFORMANCE` locates this folder. Its default is the `nirs4all-core`
-  checkout next to the SDK. If the folder is absent, `run.sh` prints `SKIP` and
+- `NIRS4ALL_CONFORMANCE` locates this folder. It defaults to `core/conformance/` in this checkout. If the folder is absent, `run.sh` prints `SKIP` and
   exits with 0. A CI job must therefore check that the folder is there.
 - In Node, `run` starts the native Core program. `NIRS4ALL_JS_ROUTE=browser` with the `run.sh` of Node
   gives the same scenarios to `run` with `use_wasm()`, the engine compiled to WebAssembly that a web page uses.

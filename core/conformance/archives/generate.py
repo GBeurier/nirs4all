@@ -7,8 +7,8 @@ Run it with the published packages of a release, `N4M_LIBRARY_PATH` and
 Never rewrite that folder: later versions read it as it is. Each kind of content
 appears once. The recipes and the data come from `../scenarios` and
 `../batteries`. The recorded values are the answers of the release itself: the
-Python launcher (default: `tests/conformance/run_scenarios.py` of the nirs4all
-checkout next to nirs4all-core) reads the files back, and the answers must agree
+Python launcher (default: `tests/conformance/run_scenarios.py` in the repository
+root) reads the files back, and the answers must agree
 with the fitted models. A Python-host archive and the workspace keep the date
 and the run identifier that the SDK gives them; everything else is fixed.
 """
@@ -37,7 +37,7 @@ from sklearn.model_selection import GroupKFold, KFold
 from sklearn.preprocessing import StandardScaler
 
 PACK = Path(__file__).resolve().parents[1]
-LAUNCHER = Path(os.getenv("NIRS4ALL_SDK_SOURCE", PACK.parents[1] / "nirs4all")) / "tests" / "conformance" / "run_scenarios.py"
+LAUNCHER = Path(os.getenv("NIRS4ALL_SDK_SOURCE", PACK.parents[1])) / "tests" / "conformance" / "run_scenarios.py"
 QUIET = {"verbose": 0, "save_charts": False, "plots_visible": False}
 SEED = 17
 ATOL = 1e-10  # the replay tolerance of the native scenarios

@@ -4,7 +4,7 @@
 
 Ask first: **what will the next unknown sample be?** Another scan of a known seed, a new seed, a new batch, a new instrument? The folds must look like that.
 
-[Scientific guarantees of a run](https://github.com/GBeurier/nirs4all-core/blob/main/docs/SCIENTIFIC_GUARANTEES.md) says which rows fit each step, how the winner is chosen, and what the library cannot check for you.
+[Scientific guarantees of a run](https://github.com/GBeurier/nirs4all/blob/main/core/docs/SCIENTIFIC_GUARANTEES.md) says which rows fit each step, how the winner is chosen, and what the library cannot check for you.
 
 ## Know the use of each group of rows
 

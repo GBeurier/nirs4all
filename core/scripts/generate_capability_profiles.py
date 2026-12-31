@@ -337,7 +337,7 @@ def targets(
 
 
 def default_web_root() -> Path | None:
-    candidate = ROOT.parent / "nirs4all-web"
+    candidate = ROOT.parents[1] / "nirs4all-web"
     return candidate if (candidate / "web-app/package.json").exists() else None
 
 

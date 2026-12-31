@@ -1,0 +1,95 @@
+# Manual runs only build and validate. A matching final tag publishes this channel.
+name: release-npm
+
+on:
+  workflow_dispatch: {}
+  push:
+    tags: ['npm-v[0-9]+.[0-9]+.[0-9]+']
+
+defaults:
+  run:
+    working-directory: core
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write   # npm provenance (OIDC)
+
+jobs:
+  release-preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.0
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: "3.11"
+      - name: Validate npm release
+        run: |
+          scripts/bump_version.sh --check --target npm
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            scripts/bump_version.sh --check --target npm --tag "$GITHUB_REF_NAME"
+          fi
+  build-and-publish:
+    needs: release-preflight
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.0
+
+      - uses: actions/setup-node@v6.4.0
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install wasm-pack
+        uses: jetli/wasm-pack-action@0d096b08b4e5a7de8c28de67e11e945404e9eefa # v0.4.0
+        with:
+          version: "v0.15.0"
+
+      - name: Require published upstream tarballs before packaging
+        run: python3 scripts/check_upstream_locks.py --published --resolve-npm
+      - name: Install and typecheck the package
+        run: |
+          npm ci --prefix bindings/wasm
+          npm run typecheck --prefix bindings/wasm
+
+      - name: Inject npm provenance into package.json
+        working-directory: core/bindings/wasm
+        # The committed package.json has no publishConfig; add public access +
+        # OIDC provenance for the published artifact (does not change the source
+        # tree's behavior — it is only read by `npm publish`).
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            p.publishConfig = Object.assign({}, p.publishConfig, { access: "public", provenance: true });
+            fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");
+            console.log("package.json ->", p.name, p.version);
+          '
+
+      - name: npm pack --dry-run (confirm src + d.ts ship)
+        working-directory: core/bindings/wasm
+        run: npm pack --dry-run
+
+      - name: Smoke the built WASM facade
+        run: node --input-type=module -e "import * as core from './bindings/wasm/src/index.js'; if (typeof core.run !== 'function') throw new Error('the package has no run');"
+
+      # npm 11.5.1 or later, which Node 24 brings, can use a trusted publisher of npmjs.com. Without one, it uses the token.
+      - uses: actions/setup-node@v6.4.0
+        if: github.event_name == 'push'
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+
+      - name: Publish to npm (provenance)
+        if: github.event_name == 'push'
+        working-directory: core/bindings/wasm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public

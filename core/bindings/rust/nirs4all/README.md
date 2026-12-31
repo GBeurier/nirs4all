@@ -4,7 +4,7 @@ Rust aggregate surface for `nirs4all-core`.
 
 Published crate name: `nirs4all`
 
-New here? [A first model](https://github.com/GBeurier/nirs4all-core/blob/main/docs/getting_started.md#a-first-model-in-r-javascript-octave-rust-or-the-command-line)
+New here? [A first model](https://github.com/GBeurier/nirs4all/blob/main/core/docs/getting_started.md#a-first-model-in-r-javascript-octave-rust-or-the-command-line)
 trains a PLS model with cross-validation, saves it as `.n4a` and predicts.
 The other languages can open the same file.
 

@@ -1,10 +1,14 @@
 # Python SDK contributor instructions
 
+## Repository map
+
+The Python SDK is at the root. Follow [Core instructions](core/AGENTS.md) for the engine and bindings and [R instructions](r/AGENTS.md) for the R package. See [release channels](RELEASING.md) for versioning, tests and packaging.
+
 ## Supported role and ownership
 
 - The SDK supplies the public Python functions, the hosts that run the operators of Python libraries (scikit-learn, PyTorch, TensorFlow, JAX, AutoGluon), the operators that only Python has, and SHAP figures. Core runs the recipes.
 - Existing duplicated portable algorithms migrate to their owners, not another Python shim.
-- [Core](../nirs4all-core/AGENTS.md) aggregates [Methods](../nirs4all-methods/AGENTS.md), [DAG](../dag-ml/AGENTS.md), [DMD](../dag-ml-data/AGENTS.md), [Formats](../nirs4all-formats/AGENTS.md), IO and Datasets.
+- [Core](core/AGENTS.md) aggregates [Methods](../nirs4all-methods/AGENTS.md), [DAG](../dag-ml/AGENTS.md), [DMD](../dag-ml-data/AGENTS.md), [Formats](../nirs4all-formats/AGENTS.md), IO and Datasets.
 - Methods owns numerics/splitter algorithms; DAG execution/variant/fold/selection/scoring context, with its named generic identity-aligned conformal exception.
 - Sibling links are optional navigation.
 - There is one engine, Core. A recipe, a dataset or an option that it does not run raises `UnsupportedRecipe` with what to change. Nothing else may run it: no second engine, no fallback, no compatibility shim.

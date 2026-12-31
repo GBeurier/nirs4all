@@ -19,7 +19,7 @@ flowchart TD
 | How a file becomes spectra, targets, metadata and partitions | [nirs4all-io](https://github.com/GBeurier/nirs4all-io) |
 | What a recipe means, its folds, variants, search, selection and scores | [DAG-ML](https://github.com/GBeurier/dag-ml) |
 | The numbers of the `n4m` operators | [nirs4all-methods](https://github.com/GBeurier/nirs4all-methods) |
-| Results, workspaces, `.n4a` files, charts and commands | [nirs4all-core](https://github.com/GBeurier/nirs4all-core) |
+| Results, workspaces, `.n4a` files, charts and commands | [nirs4all-core](https://github.com/GBeurier/nirs4all/tree/main/core) |
 | Operators of Python libraries, and the functions of `nirs4all` | This repository |
 
 A rule about a recipe, a fold, a score or a file belongs to its owner. This package holds no second version of it. A

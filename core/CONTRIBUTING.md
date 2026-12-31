@@ -7,4 +7,4 @@ test with redistributable data. Run the affected binding and owner checks
 before sending the change. Include the commands, results, skips and any
 schema or compatibility impact in the pull request.
 
-[Coding agent instructions](AGENT_OPERATIONS.md)
+[Coding agent instructions](../AGENT_OPERATIONS.md)

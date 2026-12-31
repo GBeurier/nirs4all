@@ -3,7 +3,8 @@ name: Publish Python package
 'on':
   push:
     tags:
-    - '[0-9]*'
+    - '[0-9]+.[0-9]+.[0-9]+'
+    - '[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+'
   workflow_dispatch:
     inputs:
       release_tag:
@@ -128,7 +129,14 @@ jobs:
         if checker["FINAL_VERSION"].fullmatch(checker["package_version"]()):
             raise SystemExit(checker["main"]())
         PY
+    - name: Build distributions for the manual dry run
+      if: needs.release-preflight.outputs.publish_package == 'false'
+      run: |
+        python -m pip install --upgrade build twine
+        python -m build --outdir dist
+        python -m twine check dist/*
     - name: Build the qualified distributions
+      if: needs.release-preflight.outputs.publish_package == 'true'
       shell: bash
       run: |
         python - <<'PY'

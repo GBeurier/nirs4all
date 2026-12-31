@@ -1,6 +1,6 @@
 """The files that each release wrote once still open, predict the same and retrain in this version.
 
-The files, the recorded values and the comparison live in ``conformance/archives`` of nirs4all-core. The
+The files, the recorded values and the comparison live in ``core/conformance/archives``. The
 other SDKs read the same files through their conformance launcher.
 """
 
@@ -14,12 +14,12 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-ARCHIVES = Path(os.environ.get("NIRS4ALL_CONFORMANCE", ROOT.parent / "nirs4all-core" / "conformance")) / "archives"
+ARCHIVES = Path(os.environ.get("NIRS4ALL_CONFORMANCE", ROOT / "core" / "conformance")) / "archives"
 
 
 def test_the_files_of_earlier_releases(tmp_path: Path) -> None:
     if not any(ARCHIVES.glob("*/expected.json")):
-        pytest.skip(f"no files of an earlier release in {ARCHIVES}; NIRS4ALL_CONFORMANCE names nirs4all-core/conformance")
+        pytest.skip(f"no files of an earlier release in {ARCHIVES}; NIRS4ALL_CONFORMANCE names core/conformance")
     check = ARCHIVES / "check.py"
     for command in ([check, "plan"], [ROOT / "tests" / "conformance" / "run_scenarios.py"], [check, "judge"]):
         host = ["python"] if command[-1] == "judge" else []

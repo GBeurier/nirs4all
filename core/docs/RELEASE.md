@@ -5,7 +5,7 @@ Release artifacts should be built from the same upstream lock:
 - Rust crate: `nirs4all`
 - Python wheel/sdist: `nirs4all-core`
 - npm package: `nirs4all`
-- R source package: `nirs4all`, released separately from `nirs4all-r`
+- R source package: `nirs4all`, released separately from `r/`
 - MATLAB/Octave archive: `nirs4all-matlab-octave`
 - WASM bundle consumed by `nirs4all-web`
 
@@ -14,12 +14,12 @@ The Rust, JavaScript/WASM, and MATLAB/Octave artifacts published as
 separate host-language reimplementations. They stay delegating consumers of the
 shared upstream packages and `nirs4all-methods`.
 The R consumer uses the same upstream cohort and is maintained and published
-from its separate `nirs4all-r` repository.
+from the `r/` directory.
 
 Before release:
 
 1. Pin upstream versions or SHAs in `compat/upstreams.toml`.
-2. Build each binding from the same lock.
+2. Build each affected binding from the same lock.
 3. Run upstream binding parity gates.
 4. Run aggregate cross-language parity gates.
 5. Run equivalent-pipeline checks against full Python `nirs4all`.
@@ -44,8 +44,7 @@ cargo package -p nirs4all
 ```
 
 `make test-v1-surfaces` covers the core-owned Python, WASM, Rust, and
-MATLAB/Octave surfaces. R checks and CRAN/R-universe validation now run in
-`nirs4all-r` rather than this core repository.
+MATLAB/Octave surfaces. R checks run in the repository’s `r/` directory.
 
 Run the owner and affected binding/parity checks for the candidate cohort and
 retain their actual commands, exits, dependency identities and limits. Native
@@ -68,20 +67,8 @@ Windows JavaScript parity can use the complete `test:js` suite against the
 WASM candidate produced by GitHub; building Rust on Windows locally
 is not required merely to execute that candidate.
 
-Every CI run uploads the build outputs as artifacts (`rust-crate`, `python-*`,
-`npm-wasm` and `matlab-octave`).
-
-Tagged releases are cut by five dedicated workflows — `release-python.yml`,
-`release-npm.yml`, `release-crates.yml`, `release-matlab.yml`,
-`release-source.yml`. On a non-pre-release tag `vX.Y.Z` they publish PyPI
-`nirs4all-core` (OIDC Trusted Publishing, environment `pypi`), npm `nirs4all`
-(`NPM_TOKEN`), crates.io `nirs4all` (`CARGO_REGISTRY_TOKEN`), and attach the
-MATLAB/Octave zip and the source + SBOM bundle to the Release. The R product is
-released independently from `nirs4all-r`.
-Pre-release tags build/attach but publish to no registry; `workflow_dispatch`
-runs every workflow in dry-run mode. The version source of truth is the Rust
-crate manifest, propagated by `scripts/bump_version.sh`. See
-[`PUBLISHING.md`](PUBLISHING.md).
+Use the [release matrix](https://github.com/GBeurier/nirs4all/blob/main/RELEASING.md) and
+[publishing checklist](PUBLISHING.md) for channel-specific tags and dry runs.
 
 ## Cross-repository version constraints
 
@@ -107,11 +94,10 @@ declared in
 (`dag-ml>=0.13,<0.14`, `dag-ml-data>=0.4,<0.5`,
 `nirs4all-formats>=0.6,<0.7`, `nirs4all-io>=0.8,<0.9`,
 `nirs4all-datasets>=0.5,<0.6`, `nirs4all-methods`/`pls4all>=1.11,<1.12`) and
-the npm peers (DAG `^0.13.0`, DMD `^0.3.0`, Methods `~1.11.0`,
+the npm peers (DAG `^0.13.0`, DMD `^0.4.0`, Methods `~1.11.0`,
 Formats `^0.6.0`, Datasets `^0.5.0`, IO `^0.8.0`). Native Core and the
 Python extension require Rust 1.89 or later. Exact versions live in the
-lockfiles and parity refs. The crates and bindings of this repository stay
-in lockstep through `scripts/bump_version.sh`.
+lockfiles and parity refs. Each distribution has an independent version.
 
 Core 0.11.0 locks the published DAG-ML 0.13.0 and IO 0.8.0 crates.
 Run `python3.11 scripts/check_upstream_locks.py --published-cargo` without
@@ -123,9 +109,7 @@ When an owner is released on crates.io before npm, mark its record
 npm, run `python3.11 scripts/check_upstream_locks.py --published --resolve-npm`,
 verify the tarball integrity and source, remove the pending marker and run
 the `--published` check, `npm ci` and the installed package tests. Commit the
-refreshed lock. If the Core tag already exists, dispatch `release-npm.yml` at
-that tag with `expected_version` and `publish=true`. The workflow resolves a
-pending record in its own checkout before installation and publication.
+refreshed lock. Use a new npm tag for that commit after the dry run passes.
 
 Native Methods libraries negotiate the required ABI. The Rust binding
 `n4m` 0.8 needs Methods ABI 2.32 or later in the 2.x series. The full policy is

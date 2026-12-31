@@ -615,7 +615,7 @@ the opened catalog before staging any object and uses that same connection
 to commit. A different project at the same path and revision returns
 `workspace_identity_mismatch`. Keep the project directory in place while
 Core is using it.
-For the [example package](https://github.com/GBeurier/nirs4all-core/tree/main/bindings/rust/nirs4all/tests/fixtures/methods/multi_output_target_claims/explain),
+For the [example package](https://github.com/GBeurier/nirs4all/tree/main/core/bindings/rust/nirs4all/tests/fixtures/methods/multi_output_target_claims/explain),
 assign both models to Python and the transform to R. Supply the digest of each environment lock.
 
 ```python
@@ -1168,6 +1168,6 @@ destinations. An external reference without retained state returns
 
 ## Qualification
 
-Use the [installed file exchange](https://github.com/GBeurier/nirs4all-core/blob/main/tests/parity/workflows/README.md).
+Use the [installed file exchange](https://github.com/GBeurier/nirs4all/blob/main/core/tests/parity/workflows/README.md).
 The separate Python tests in `bindings/python/tests/test_native_workspace.py`
 exercise interruption, idempotency, forged scores and damaged objects.

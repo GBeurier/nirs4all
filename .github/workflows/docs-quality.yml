@@ -9,6 +9,7 @@ name: Docs Quality
 
 on:
   push:
+    paths-ignore: ['core/**', 'r/**']
     branches: [main, 'rc/**', 'release/**']
   pull_request:
     paths:

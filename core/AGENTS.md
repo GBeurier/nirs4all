@@ -9,15 +9,15 @@
 - DAG owns recipe/run/result/score/replay semantics; IO owns dataset payloads; DMD owns identity; Methods owns fitted state; hosts retain serializers.
 - Readability is not executability.
 - Container, owner schema, ABI/wire, recipe-language and package-release versions are independent.
-- Package versioning: versions are `X.Y.Z`. `Z` = fixes and purely additive, backward-compatible features (existing outputs, wire formats, schemas and ABI symbols unchanged); `Y` = any compatibility break (changed/removed API signature, ABI break or ABI version change, wire/byte/schema/`.n4a`/fixture change, renamed ids, changed numerical results of existing operations); `X` = product version. This repository classifies its bumps. Cross-repository dependencies accept one tested series, `>=X.Y[.Z],<X.(Y+1)` (patch floor only when a fix or feature from that patch is required); for 1.x packages never npm `^1.x` or Cargo `"1.x"`: use `~1.4.1`, `">=1.4.1, <1.5"`, `>=1.4.1,<1.5`. Exact pins only in lockfiles and parity refs; Core's crates/bindings stay in lockstep. See [release](docs/RELEASE.md#cross-repository-version-constraints) and the [ecosystem version constraints](https://github.com/GBeurier/nirs4all-ecosystem/blob/main/docs/contracts/release/VERSION_CONSTRAINTS.md).
+- Package versioning: versions are `X.Y.Z`. `Z` = fixes and purely additive, backward-compatible features (existing outputs, wire formats, schemas and ABI symbols unchanged); `Y` = any compatibility break (changed/removed API signature, ABI break or ABI version change, wire/byte/schema/`.n4a`/fixture change, renamed ids, changed numerical results of existing operations); `X` = product version. This repository classifies its bumps. Cross-repository dependencies accept one tested series, `>=X.Y[.Z],<X.(Y+1)` (patch floor only when a fix or feature from that patch is required); for 1.x packages never npm `^1.x` or Cargo `"1.x"`: use `~1.4.1`, `">=1.4.1, <1.5"`, `>=1.4.1,<1.5`. Exact pins only in lockfiles and parity refs; Follow [the distribution-specific version rules](../RELEASING.md). See [release](docs/RELEASE.md#cross-repository-version-constraints) and the [ecosystem version constraints](https://github.com/GBeurier/nirs4all-ecosystem/blob/main/docs/contracts/release/VERSION_CONSTRAINTS.md).
 - Route by declared owner/schema/profile/operation, never suffix.
 - Preserve explicit refusals and current supported low versions; no retired Lite alias.
-- Owner entrypoints: [Methods](../nirs4all-methods/AGENTS.md), [DAG](../dag-ml/AGENTS.md), [DMD](../dag-ml-data/AGENTS.md), [Formats](../nirs4all-formats/AGENTS.md), [IO](../nirs4all-io/AGENTS.md), [Datasets](../nirs4all-datasets/AGENTS.md). Beside Core, without a dependency: [Recipes](../nirs4all-recipes/AGENTS.md) (recipes that Core runs), [Providers](../nirs4all-providers/AGENTS.md) (clients of services).
+- Owner entrypoints: [Methods](../../nirs4all-methods/AGENTS.md), [DAG](../../dag-ml/AGENTS.md), [DMD](../../dag-ml-data/AGENTS.md), [Formats](../../nirs4all-formats/AGENTS.md), [IO](../../nirs4all-io/AGENTS.md), [Datasets](../../nirs4all-datasets/AGENTS.md). Beside Core, without a dependency: [Recipes](../../nirs4all-recipes/AGENTS.md) (recipes that Core runs), [Providers](../../nirs4all-providers/AGENTS.md) (clients of services).
 - Sibling links are optional navigation, not required policy inputs.
 
 ## Surface and parity
 
-- Python distribution `nirs4all-core`, canonical import `nirs4all_core`, additive `n4a`; Rust/npm packages `nirs4all`; MATLAB/Octave `+nirs4all`. The end-user R package lives in `nirs4all-r`, not retired Core R bindings.
+- Python distribution `nirs4all-core`, canonical import `nirs4all_core`, additive `n4a`; Rust/npm packages `nirs4all`; MATLAB/Octave `+nirs4all`. The end-user R package lives in [r/](../r/).
 - Re-export upstream formats/io/datasets/methods/dag_ml/dag_ml_data domains.
 - Keep APIs idiomatic: sklearn Python adapters, R formula/data-frame hosts, MATLAB arrays/tables, typed npm, Rust traits/results.
 - Bindings translate, not reimplement algorithms.
@@ -34,7 +34,7 @@ npm test --prefix bindings/wasm
 octave --quiet --eval "addpath('bindings/matlab/tests'); values; controllers; functions; progress; workspaces"
 ```
 
-`make build` produces Core-owned Python/npm/MATLAB/Rust artifacts. R is built/checked in its own repository. Run checks for touched bindings plus equivalent-pipeline parity before publishing; publishing still needs maintainer authority.
+`make build` produces Core-owned Python/npm/MATLAB/Rust artifacts. R is built/checked in `../r`. Run checks for touched bindings plus equivalent-pipeline parity before publishing; publishing still needs maintainer authority.
 
 ## Working rules
 

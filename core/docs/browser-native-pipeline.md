@@ -1,7 +1,7 @@
 # Pipelines in a web page
 
 In a web page, `run`, `predict`, `retrain` and the other functions of the
-[JavaScript package](https://github.com/GBeurier/nirs4all-core/blob/main/bindings/wasm/README.md) call Core and
+[JavaScript package](https://github.com/GBeurier/nirs4all/blob/main/core/bindings/wasm/README.md) call Core and
 Methods compiled to WebAssembly. The recipes, the folds, the choice of the variant and the scores are those of the
 other languages, and the model file is the same `.n4a`.
 

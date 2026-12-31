@@ -11,7 +11,7 @@
 | Rust | `nirs4all` on crates.io | the crate, and the program `nirs4all-core-archive` |
 | Command line | in the Python package `nirs4all`, or the program `nirs4all-core-archive` | `nirs4all help` |
 
-They are bindings of one engine, **Nirs4all Core**. Core reads the data and the recipe, makes the folds, chooses the best candidate, computes the scores and writes the files. So the same recipe and data give the same numbers in each language. {doc}`languages` lists the functions, and the [table of functions by language](https://github.com/GBeurier/nirs4all-core/blob/main/docs/SDK_API_PARITY.md) gives their limits.
+They are bindings of one engine, **Nirs4all Core**. Core reads the data and the recipe, makes the folds, chooses the best candidate, computes the scores and writes the files. So the same recipe and data give the same numbers in each language. {doc}`languages` lists the functions, and the [table of functions by language](https://github.com/GBeurier/nirs4all/blob/main/core/docs/SDK_API_PARITY.md) gives their limits.
 
 ## Which recipes run in which language?
 

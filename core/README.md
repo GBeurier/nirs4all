@@ -7,7 +7,7 @@
 
 # nirs4all-core
 
-[Contributing](CONTRIBUTING.md) · [Coding agent instructions](AGENT_OPERATIONS.md)
+[Contributing](CONTRIBUTING.md) · [Coding agent instructions](../AGENT_OPERATIONS.md)
 
 `nirs4all-core` is the portable aggregate publication of the low-level
 nirs4all stack. It aggregates:
@@ -26,7 +26,7 @@ It must not add independent numerical, parsing, or pipeline logic. The upstream
 projects stay the source of truth; this repository provides the canonical
 aggregate package surface, native bindings, release glue, and parity checks.
 The core-owned non-Python package names stay `nirs4all`; the R product is now
-maintained in the separate `nirs4all-r` repository. All bindings consume shared
+maintained in [r/](../r/). All bindings consume shared
 upstream packages rather than duplicating parsers, IO, orchestration, or kernels.
 
 ## Package names
@@ -36,17 +36,17 @@ upstream packages rather than duplicating parsers, IO, orchestration, or kernels
 | Python | `nirs4all` | `nirs4all` |
 | Rust | `nirs4all` | `nirs4all` |
 | JavaScript/WASM | `nirs4all` | `nirs4all` |
-| R (external product) | `nirs4all` | `library(nirs4all)` from `nirs4all-r` |
+| R | `nirs4all` | `library(nirs4all)` from [r/](../r/) |
 | MATLAB/Octave | `nirs4all` | `+nirs4all` namespace |
 
 Install and import `nirs4all` in Python. Its dependencies include the compiled wheel `nirs4all-core`.
 
 The Rust crate, npm package, and MATLAB/Octave namespace named `nirs4all`
 remain core-owned release identities. The R product has its own lifecycle in
-`nirs4all-r`, while sharing DAG-ML and Methods contracts.
+[r/](../r/), while sharing DAG-ML and Methods contracts.
 
 The canonical source repository for core-owned artifacts is
-`GBeurier/nirs4all-core`; `GBeurier/nirs4all-r` owns the R package.
+[GBeurier/nirs4all](../README.md). See the [release matrix](../RELEASING.md).
 
 That shared non-Python name is a packaging identity, not a claim that every
 upstream domain has a runtime binding in every language. The full six-domain
@@ -161,7 +161,7 @@ npm test --prefix bindings/wasm
 ```
 
 `make test-v1-surfaces` covers the core-owned Python, Rust, JavaScript/WASM,
-and MATLAB/Octave surfaces. The R product runs its checks in `nirs4all-r`.
+and MATLAB/Octave surfaces. The R product runs its checks in [r/](../r/).
 
 Historical Python-vs-full-`nirs4all` reference command (not a JS runner gate), using local
 `nirs4all-methods` Python bindings and libn4m:
@@ -192,7 +192,7 @@ make test-matlab-parity
 ```
 
 `make build` produces core-owned language artifacts when the required toolchains
-are installed. R checks and publication run in `nirs4all-r`.
+are installed. R checks and publication run in [r/](../r/).
 
 ## License
 

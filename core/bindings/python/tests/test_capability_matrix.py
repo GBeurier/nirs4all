@@ -31,8 +31,8 @@ except ModuleNotFoundError:  # pragma: no cover - local Python < 3.11 fallback
 ROOT = Path(__file__).resolve().parents[3]
 CAPABILITIES = ROOT / "compat/capabilities.toml"
 OPERATORS_DOC = ROOT / "docs/OPERATORS.md"
-R_SIBLING = Path(os.environ.get("NIRS4ALL_PROFILE_R_ROOT", ROOT.parent / "nirs4all-r"))
-WEB_SIBLING = Path(os.environ.get("NIRS4ALL_PROFILE_WEB_ROOT", ROOT.parent / "nirs4all-web"))
+R_SIBLING = Path(os.environ.get("NIRS4ALL_PROFILE_R_ROOT", ROOT.parent / "r"))
+WEB_SIBLING = Path(os.environ.get("NIRS4ALL_PROFILE_WEB_ROOT", ROOT.parents[1] / "nirs4all-web"))
 
 EXPECTED_SURFACES = ("python", "javascript_wasm", "rust", "matlab_octave")
 EXPECTED_OPERATIONS = ("compile", "fit", "predict", "import", "export", "produce", "inspect", "calibrate", "retrain", "read", "write", "update")
@@ -482,10 +482,10 @@ class ExecutionProfileContentTests(unittest.TestCase):
         import tempfile
 
         base = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        core, web_root = base / "nirs4all-core", base / "nirs4all-web"
+        core, web_root = base / "nirs4all/core", base / "nirs4all-web"
         (web_root / "web-app").mkdir(parents=True)
         (web_root / "web-app/package.json").write_text("fake\n", encoding="utf-8")
-        core.mkdir()
+        core.mkdir(parents=True)
         sentinel = web_root / GENERATOR.WEB_TARGET
         sentinel.parent.mkdir(parents=True)
         sentinel.write_text("web sentinel\n", encoding="utf-8")
@@ -602,8 +602,8 @@ class ExecutionProfileContentTests(unittest.TestCase):
                         source = ROOT / entry["source"]
                         if surface == "python" and symbol != "predict_methods_archive_v2_matrix":
                             self.assertEqual(entry["source"], "../nirs4all/nirs4all/__init__.py")
-                            if not source.is_file():
-                                self.skipTest("The Python SDK checkout is unavailable")
+                            # The published provenance path retains its original repository prefix.
+                            source = ROOT.parent / "nirs4all/__init__.py"
                             self.assertIn(symbol, _exports(source))
                         else:
                             host = {"javascript_wasm": "wasm", "matlab_octave": "matlab"}.get(surface, surface)
@@ -711,7 +711,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
 
     def test_external_r_checkout_agrees_when_present(self) -> None:
         if not (R_SIBLING / "DESCRIPTION").exists() and "NIRS4ALL_PROFILE_R_ROOT" not in os.environ:
-            self.skipTest(f"unavailable: no sibling nirs4all-r checkout at {R_SIBLING}")
+            self.skipTest(f"unavailable: no R package at {R_SIBLING}")
         payload = _owner_payload()
         record, = payload["external_federation"]
         for relative in record["contracts"] + record["evidence"]:

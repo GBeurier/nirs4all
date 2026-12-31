@@ -1,10 +1,10 @@
 # nirs4all for R
 
-[Guide](docs/README.md) · [What changed in 0.12](NEWS.md) · [Contributing](CONTRIBUTING.md) · [Coding agent instructions](AGENT_OPERATIONS.md)
+[Guide](docs/README.md) · [What changed in 0.12](NEWS.md) · [Contributing](CONTRIBUTING.md) · [Coding agent instructions](../AGENT_OPERATIONS.md)
 
 `nirs4all` trains, compares and uses pipelines for near-infrared spectroscopy. This package is the R
 form of the same functions as in Python, JavaScript and Octave. The program of
-[nirs4all-core](https://github.com/GBeurier/nirs4all-core) reads the recipe, makes the folds, chooses the
+[Core](../core/README.md) reads the recipe, makes the folds, chooses the
 best variant, computes the scores and writes the files. R gives it the data and runs the models of your R packages.
 
 ## Install
@@ -13,12 +13,14 @@ best variant, computes the scores and writes the files. R gives it the data and 
 install.packages("nirs4all", repos = c("https://gbeurier.r-universe.dev", "https://cloud.r-project.org"))
 ```
 
-The package needs two files of the same release:
+The package needs two runtime components:
 
-- the program `nirs4all-core-archive`, on the `PATH` or named by `NIRS4ALL_CORE_CLI`. With Rust:
+- the program `nirs4all-core-archive`, on the `PATH` or named by `NIRS4ALL_CORE_CLI`. For the released Core CLI:
   `cargo install nirs4all --version '~0.11' --locked --bin nirs4all-core-archive`;
 - the library `libn4m` of [nirs4all-methods](https://github.com/GBeurier/nirs4all-methods), named by
   `N4M_LIBRARY_PATH`. The Python package `nirs4all-methods` holds it in `n4m/lib`.
+
+To test against Core from the same checkout, run `cargo build --manifest-path core/Cargo.toml --locked -p nirs4all --bin nirs4all-core-archive` from the repository root and set `NIRS4ALL_CORE_CLI` to the absolute path to `core/target/debug/nirs4all-core-archive` (or to the binary under your configured Cargo target directory).
 
 ## A first model
 
@@ -137,7 +139,7 @@ With non-affine preprocessing, `coefficients` gives standardized slopes.
 ## Versions
 
 Version 0.12 works with the series 0.11 of Core and 1.11 of Methods. A new series of one of them is a decision written in [NEWS](NEWS.md). See the
-[version policy](https://github.com/GBeurier/nirs4all-ecosystem/blob/main/docs/contracts/release/VERSION_CONSTRAINTS.md).
+[version policy](https://github.com/GBeurier/nirs4all-ecosystem/blob/main/docs/contracts/release/VERSION_CONSTRAINTS.md) and the [R release instructions](docs/RELEASE.md).
 
 ## License
 
@@ -146,7 +148,7 @@ Version 0.12 works with the series 0.11 of Core and 1.11 of Methods. A new serie
 
 ## Shared names
 
-Core lists the functions, arguments and defaults in `conformance/api.yaml`. Use snake_case for options and result fields.
+Core lists the functions, arguments and defaults in [its API table](../core/conformance/api.yaml). Use snake_case for options and result fields.
 A selector holds all conditions. A metadata column can therefore have the same name as an option.
 For example, name the rows, then select only the original training rows.
 

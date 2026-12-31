@@ -27,7 +27,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 DATA = "docs/_static/sdk-comparison.json"
 PAGE = "docs/SDK_COMPARISON.md"
-SOURCE_URL = "https://github.com/GBeurier/nirs4all-core/blob/main/"
+SOURCE_URL = "https://github.com/GBeurier/nirs4all/blob/main/core/"
 
 LABELS = {"python": "Python", "r": "R", "octave": "Octave", "node": "Node/WASM", "rust": "Rust"}
 CHECKS = ("direct", "pipeline", "archive")

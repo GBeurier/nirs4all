@@ -52,8 +52,8 @@ everything = ["nirs4all-core[all,datasets]"]
 [project.urls]
 Homepage = "https://nirs4all.org"
 Documentation = "https://nirs4all-core.readthedocs.io/en/latest/"
-Repository = "https://github.com/GBeurier/nirs4all-core"
-Issues = "https://github.com/GBeurier/nirs4all-core/issues"
+Repository = "https://github.com/GBeurier/nirs4all"
+Issues = "https://github.com/GBeurier/nirs4all/issues"
 
 [tool.maturin]
 manifest-path = "../python-native/Cargo.toml"

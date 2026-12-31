@@ -160,7 +160,7 @@ tests must run without this directory:
 | Copy | Content | Checked by |
 | --- | --- | --- |
 | `nirs4all/tests/batteries/pack/` | `nodes.v0.json`, `fixtures/`, `hosts/python.json` | `nirs4all/tests/batteries/test_pack_copy.py` |
-| `nirs4all-r/tests/testthat/battery_refusals.json` | `hosts/r.json` | `conformance.yml` of `nirs4all-r` |
+| `r/tests/testthat/battery_refusals.json` | `hosts/r.json` | `r-conformance.yml` |
 
 Copy again after `generate_nodes.py --write` or a change of a host file. The R
 tests read the node list from `NIRS4ALL_NODE_BATTERIES`, the Octave, Node and Rust

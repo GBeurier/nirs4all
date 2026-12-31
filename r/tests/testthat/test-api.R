@@ -1,5 +1,5 @@
 test_that("the public functions follow the Core table", {
-  path <- file.path(Sys.getenv("NIRS4ALL_CONFORMANCE", "../../../nirs4all-core/conformance"), "api.yaml")
+  path <- file.path(conformance_dir(), "api.yaml")
   skip_if_not(file.exists(path), "needs the Core conformance folder")
   api <- jsonlite::read_json(path, simplifyVector = TRUE)$functions
   for (name in names(api)) {

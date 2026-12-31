@@ -6,11 +6,11 @@ build:
     python: "3.12"
 
 sphinx:
-  configuration: docs/conf.py
+  configuration: core/docs/conf.py
 
 python:
   install:
-    - requirements: docs/requirements.txt
+    - requirements: core/docs/requirements.txt
 
 formats:
   - htmlzip

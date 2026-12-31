@@ -2,12 +2,23 @@ name: n4a container contract
 
 on:
   push:
+    branches: [main]
+    paths:
+      - core/**
+      - .github/workflows/core-n4a-container-contract.yml
   pull_request:
+    paths:
+      - core/**
+      - .github/workflows/core-n4a-container-contract.yml
   workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: core
 
 jobs:
   schema-instance:

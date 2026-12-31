@@ -28,6 +28,7 @@ def _load_named_workflow(name: str) -> dict[str, Any]:
 def test_manual_dispatch_is_guarded_and_registry_publication_is_verified() -> None:
     workflow = _load_workflow()
     assert set(workflow["on"]) == {"push", "workflow_dispatch"}
+    assert workflow["on"]["push"] == {"tags": ["[0-9]+.[0-9]+.[0-9]+", "[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+"]}
     assert "qualification_ref" not in workflow["on"]["workflow_dispatch"]["inputs"]
 
     jobs = workflow["jobs"]
@@ -85,8 +86,13 @@ def test_release_build_checks_final_citations_even_on_dry_runs(tmp_path: Path, v
     steps = _load_workflow()["jobs"]["build"]["steps"]
     names = [step.get("name") for step in steps]
     gate = names.index("Verify final release citations")
-    assert gate < names.index("Build the qualified distributions")
+    dry_run = names.index("Build distributions for the manual dry run")
+    publication = names.index("Build the qualified distributions")
+    assert gate < dry_run < publication
     assert "if" not in steps[gate]
+    assert steps[dry_run]["if"] == "needs.release-preflight.outputs.publish_package == 'false'"
+    assert steps[publication]["if"] == "needs.release-preflight.outputs.publish_package == 'true'"
+    assert 'hashlib.sha256(wheel.read_bytes()).hexdigest() != expected["sha256"]' in steps[publication]["run"]
 
     (tmp_path / "scripts").mkdir()
     checker = "scripts/check_doc_metadata.py"

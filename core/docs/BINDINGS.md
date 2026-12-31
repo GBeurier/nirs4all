@@ -25,11 +25,11 @@ the full Python nirs4all operator; explicit `mode` and `cval` values must be
 preserved in the execution plan and forwarded to the upstream binding.
 
 Rust, JavaScript/WASM, and MATLAB/Octave publish as `nirs4all` from this core.
-The R package `nirs4all` is maintained in `nirs4all-r`. That shared
+The R package `nirs4all` is maintained in `r/`. That shared
 name is only the package/namespace identity. The full six-domain aggregate is
 metadata plus re-export/load hooks. The hosts do not have runtime bindings for every
 `formats` / `io` / `datasets` domain row.
-The canonical source repository for core-owned bindings is `nirs4all-core`.
+Core bindings live in `core/bindings/` in `GBeurier/nirs4all`.
 Python publishes as `nirs4all-core`; its core-owned non-Python targets publish
 as `nirs4all`.
 
@@ -124,10 +124,10 @@ paths. Every `n4a-*` command accepts `--memory-budget-bytes <decimal u64>`.
 ## R
 
 - Package name: `nirs4all`.
-- Source repository: `GBeurier/nirs4all-r`, not this core repository.
+- The source is in `GBeurier/nirs4all` under `r/`.
 - The R package sends the recipe to Core, which runs the operators of Methods.
 - R runs package functions, including formula models, mlr3 learners and parsnip models,
-  and user functions through `nirs4all_controller()`. See the [R guide](https://github.com/GBeurier/nirs4all-r/blob/main/docs/README.md).
+  and user functions through `nirs4all_controller()`. See the [R guide](https://github.com/GBeurier/nirs4all/blob/main/r/docs/README.md).
 - Keep native handles opaque and expose provenance in returned objects.
 - Current R package candidates include `nirs4allformats`, `nirs4allio`,
   `nirs4alldatasets`, `dagmldata`, `dagml`, and `n4m` / `pls4all` for methods.

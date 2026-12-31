@@ -8,13 +8,13 @@ from pathlib import Path
 import pytest
 
 COPY = Path(__file__).parent / "pack"
-CONFORMANCE = Path(os.environ.get("NIRS4ALL_CONFORMANCE", Path(__file__).resolve().parents[3] / "nirs4all-core" / "conformance"))
+CONFORMANCE = Path(os.environ.get("NIRS4ALL_CONFORMANCE", Path(__file__).resolve().parents[2] / "core" / "conformance"))
 
 
 def test_pack_is_a_byte_copy_of_the_core_pack():
     source = CONFORMANCE / "batteries"
     if not source.is_dir():
-        pytest.skip(f"no node pack at {source}; set NIRS4ALL_CONFORMANCE to nirs4all-core/conformance")
+        pytest.skip(f"no node pack at {source}; set NIRS4ALL_CONFORMANCE to core/conformance")
 
     def files(root: Path) -> dict[str, bytes]:
         names = [root / "nodes.v0.json", root / "hosts" / "python.json", *(root / "fixtures").iterdir()]

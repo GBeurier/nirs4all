@@ -2,8 +2,9 @@
 
 Before release, stage the candidate packages in a clean Python environment,
 R library, Octave package folder and npm client. Use the matching SDK test
-launchers. The [workflow](../../../.github/workflows/installed-parity.yml)
-shows the installation and version checks for a repeat run on published packages.
+launchers. The [workflow](../../../../.github/workflows/core-installed-parity.yml)
+shows the installation and version checks for a repeat run on published packages. Set `core` to the Rust version. The optional
+`core_python`, `npm` and `matlab` inputs default to that version when omitted.
 
 Set these paths to absolute names.
 
@@ -11,7 +12,7 @@ Set these paths to absolute names.
   Install the ONNX extra for the full check.
 - `NIRS4ALL_SDK_SOURCE` and `NIRS4ALL_R_SOURCE` point to the matching SDK
   checkouts containing `tests/conformance/run_scenarios.*`. They default to
-  siblings of Core named `nirs4all` and `nirs4all-r`.
+  the repository root and its `r/` directory.
 - `NODE_CLIENT` contains `node_modules` with nirs4all and its dependencies.
   Use Node 22. `NODE`, `RSCRIPT` and `OCTAVE` can select the executables.
 - `NIRS4ALL_MATLAB` contains `+nirs4all`. Set `NIRS4ALL_CORE_CLI`,

@@ -1,0 +1,170 @@
+# Manual runs only build and validate. A matching final tag publishes this channel.
+name: release-python
+
+on:
+  workflow_dispatch: {}
+  push:
+    tags: ['core-python-v[0-9]+.[0-9]+.[0-9]+']
+
+defaults:
+  run:
+    working-directory: core
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release-preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.0
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: "3.11"
+      - name: Validate python release
+        run: |
+          scripts/bump_version.sh --check --target python
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            scripts/bump_version.sh --check --target python --tag "$GITHUB_REF_NAME"
+          fi
+      - run: python3 scripts/check_upstream_locks.py --published-cargo
+
+  build:
+    name: Build wheel (${{ matrix.os }})
+    needs: release-preflight
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7.0.0
+        # Digest-addressed state fixtures exceed MAX_PATH in the Windows workspace.
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: core.longpaths
+          GIT_CONFIG_VALUE_0: "true"
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: "3.11"
+      - name: Build portable wheels
+        shell: bash
+        env:
+          CIBW_BUILD: "cp311-*"
+          CIBW_SKIP: "*-musllinux_*"
+          # The official n4m Rust binding intentionally rejects 32-bit C
+          # targets: its C ABI transports matrix dimensions as 64-bit values.
+          # Do not ask cibuildwheel for a cp311-win32 wheel it cannot build.
+          CIBW_ARCHS_WINDOWS: "AMD64"
+          CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+          CIBW_TEST_COMMAND: >-
+            python -c "from nirs4all_core import _native, predict_methods_archive_v2_matrix;
+            assert callable(predict_methods_archive_v2_matrix)"
+        run: |
+          python -m pip install --upgrade pip cibuildwheel
+          cibuildwheel --output-dir dist bindings/python
+          validator="$RUNNER_TEMP/check_python_wheel.py"
+          git show "${GITHUB_SHA}:core/scripts/check_python_wheel.py" > "${validator}"
+          python "${validator}" dist/*.whl
+      - name: twine check
+        shell: bash
+        run: |
+          python -m pip install twine
+          python -m twine check dist/*.whl
+      - name: Match wheel against the release tag
+        if: github.event_name == 'push'
+        shell: bash
+        run: ls "dist/nirs4all_core-${GITHUB_REF_NAME#core-python-v}-"*.whl
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: python-wheel-${{ matrix.os }}
+          path: core/dist/*.whl
+          if-no-files-found: error
+
+  sdist:
+    name: Build sdist
+    needs: release-preflight
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.0
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade build twine
+          python -m build --sdist bindings/python --outdir dist
+          python -m twine check dist/*.tar.gz
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: python-sdist
+          path: core/dist/*.tar.gz
+          if-no-files-found: error
+
+  publish-pypi:
+    name: Publish to PyPI (OIDC)
+    needs: [build, sdist]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    defaults:
+      run:
+        working-directory: .
+    # Use the `pypi` GitHub environment so the OIDC token carries an
+    # `environment: pypi` claim, matching the Trusted Publisher on pypi.org.
+    environment:
+      name: pypi
+      url: https://pypi.org/p/nirs4all-core
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7.0.0
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          pattern: python-*
+          path: dist
+          merge-multiple: true
+      - name: Validate Trusted Publisher release tuple
+        run: |
+          set -euo pipefail
+          expected_repo="GBeurier/nirs4all"
+          if [[ "${GITHUB_REPOSITORY}" != "${expected_repo}" ]]; then
+            echo "::error::PyPI Trusted Publisher for project nirs4all-core must target owner=GBeurier repo=nirs4all workflow=release-python.yml environment=pypi; current repository is ${GITHUB_REPOSITORY}." >&2
+            exit 1
+          fi
+          case "${GITHUB_WORKFLOW_REF}" in
+            */.github/workflows/release-python.yml@*)
+              ;;
+            *)
+              echo "::error::Expected GITHUB_WORKFLOW_REF to point at .github/workflows/release-python.yml, got ${GITHUB_WORKFLOW_REF}." >&2
+              exit 1
+              ;;
+          esac
+      - name: Require this tag's source distribution and wheels
+        run: |
+          version="${GITHUB_REF_NAME#core-python-v}"
+          test -f "dist/nirs4all_core-$version.tar.gz"
+          for file in dist/*.whl; do
+            [[ "$file" == "dist/nirs4all_core-$version-"*.whl ]] || exit 1
+          done
+      - name: Stage the Windows wheels for first publication
+        run: |
+          mkdir windows-dist
+          mv dist/*-win_amd64.whl windows-dist/
+      - name: Publish Windows wheels to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: windows-dist
+          skip-existing: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+          skip-existing: true

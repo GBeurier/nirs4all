@@ -34,7 +34,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 # The paired DAG checkout owns the generic schemas and parity oracles.
-DAG_ROOT = Path(os.environ.get("DAG_ML_REPO", ROOT.parent / "dag-ml")).resolve()
+DAG_ROOT = Path(os.environ.get("DAG_ML_REPO", ROOT.parents[1] / "dag-ml")).resolve()
 sys.path.append(str(DAG_ROOT))
 
 from parity.conformal.oracle import (  # noqa: E402

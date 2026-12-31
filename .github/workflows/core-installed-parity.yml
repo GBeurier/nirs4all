@@ -4,9 +4,18 @@ on:
   workflow_dispatch:
     inputs:
       core:
-        description: Published Core version
+        description: Published Core Rust version
         type: string
         required: true
+      core_python:
+        description: Published Core Python wheel version (defaults to the Rust version)
+        type: string
+      npm:
+        description: Published npm package version (defaults to the Rust version)
+        type: string
+      matlab:
+        description: Published MATLAB/Octave package version (defaults to the Rust version)
+        type: string
       sdk:
         description: Published Python SDK version
         type: string
@@ -35,12 +44,19 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: core
+
 jobs:
   installed:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       CORE_VERSION: ${{ inputs.core }}
+      CORE_PYTHON_VERSION: ${{ inputs.core_python || inputs.core }}
+      NPM_VERSION: ${{ inputs.npm || inputs.core }}
+      MATLAB_VERSION: ${{ inputs.matlab || inputs.core }}
       SDK_VERSION: ${{ inputs.sdk }}
       R_VERSION: ${{ inputs.r }}
       DAG_VERSION: ${{ inputs.dag }}
@@ -52,28 +68,46 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Require exact released versions in the qualified series
+        id: sources
+        working-directory: .
         run: |
-          [[ $CORE_VERSION =~ ^0\.11\.(0|[1-9][0-9]*)$ ]]
+          for version in "$CORE_VERSION" "$CORE_PYTHON_VERSION" "$NPM_VERSION" "$MATLAB_VERSION"; do
+            [[ $version =~ ^0\.11\.(0|[1-9][0-9]*)$ ]]
+          done
           [[ $SDK_VERSION =~ ^1\.11\.(0|[1-9][0-9]*)$ ]]
           [[ $R_VERSION =~ ^0\.12\.(0|[1-9][0-9]*)$ ]]
           [[ $DAG_VERSION =~ ^0\.13\.(0|[1-9][0-9]*)$ ]]
           [[ $IO_VERSION =~ ^0\.8\.(0|[1-9][0-9]*)$ ]]
           [[ $METHODS_VERSION =~ ^1\.11\.(0|[1-9][0-9]*)$ ]]
           [[ $METHODS_R_SHA256 =~ ^[[:xdigit:]]{64}$ ]]
+          # The published pre-merge cohort keeps its original release locations.
+          if [[ $R_VERSION == 0.12.0 ]]; then
+            echo "r_repo=GBeurier/nirs4all-r" >> "$GITHUB_OUTPUT"
+            echo "r_ref=refs/tags/v0.12.0" >> "$GITHUB_OUTPUT"
+            echo "NIRS4ALL_R_SOURCE=$GITHUB_WORKSPACE/core/clients/r" >> "$GITHUB_ENV"
+          else
+            echo "r_repo=$GITHUB_REPOSITORY" >> "$GITHUB_OUTPUT"
+            echo "r_ref=refs/tags/r-v$R_VERSION" >> "$GITHUB_OUTPUT"
+            echo "NIRS4ALL_R_SOURCE=$GITHUB_WORKSPACE/core/clients/r/r" >> "$GITHUB_ENV"
+          fi
+          if [[ $MATLAB_VERSION == 0.11.2 ]]; then
+            echo "MATLAB_RELEASE=https://github.com/GBeurier/nirs4all-core/releases/download/v0.11.2" >> "$GITHUB_ENV"
+          else
+            echo "MATLAB_RELEASE=https://github.com/GBeurier/nirs4all/releases/download/matlab-v$MATLAB_VERSION" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@v7.0.0
         with:
           persist-credentials: false
       - uses: actions/checkout@v7.0.0
         with:
-          repository: GBeurier/nirs4all
           ref: refs/tags/${{ inputs.sdk }}
-          path: clients/sdk
+          path: core/clients/sdk
           persist-credentials: false
       - uses: actions/checkout@v7.0.0
         with:
-          repository: GBeurier/nirs4all-r
-          ref: refs/tags/v${{ inputs.r }}
-          path: clients/r
+          repository: ${{ steps.sources.outputs.r_repo }}
+          ref: ${{ steps.sources.outputs.r_ref }}
+          path: core/clients/r
           persist-credentials: false
       - uses: actions/setup-python@v6.3.0
         with:
@@ -91,7 +125,6 @@ jobs:
             git -C "$checkout" log -1 --format="$checkout %H" >> evidence/sources.txt
           done
           echo "NIRS4ALL_SDK_SOURCE=$PWD/clients/sdk" >> "$GITHUB_ENV"
-          echo "NIRS4ALL_R_SOURCE=$PWD/clients/r" >> "$GITHUB_ENV"
           echo "NODE_CLIENT=$RUNNER_TEMP/node" >> "$GITHUB_ENV"
           echo "R_LIBS_USER=$RUNNER_TEMP/rlib" >> "$GITHUB_ENV"
           python -m venv "$RUNNER_TEMP/venv"
@@ -100,7 +133,7 @@ jobs:
         run: |
           "$PYTHON" -m pip install --report evidence/pip.json \
             --only-binary=nirs4all,nirs4all-core,dag-ml,dag-ml-data,nirs4all-io,nirs4all-formats,nirs4all-methods,pls4all \
-            "nirs4all[onnx]==$SDK_VERSION" "nirs4all-core==$CORE_VERSION" "dag-ml==$DAG_VERSION" \
+            "nirs4all[onnx]==$SDK_VERSION" "nirs4all-core==$CORE_PYTHON_VERSION" "dag-ml==$DAG_VERSION" \
             "nirs4all-io==$IO_VERSION" "nirs4all-methods==$METHODS_VERSION" "pls4all==$METHODS_VERSION" \
             dag-ml-data==0.4.0 nirs4all-formats==0.6.0 PyYAML
           "$PYTHON" -m pip check
@@ -109,7 +142,7 @@ jobs:
           echo "N4M_EXPECTED_LIBRARY_SHA256=$(sha256sum "$library" | cut -d" " -f1)" >> "$GITHUB_ENV"
           mkdir "$NODE_CLIENT"
           npm install --prefix "$NODE_CLIENT" --ignore-scripts --no-fund --no-audit --save-exact \
-            "nirs4all@$CORE_VERSION" "@nirs4all/io-wasm@$IO_VERSION" "@nirs4all/methods@$METHODS_VERSION" \
+            "nirs4all@$NPM_VERSION" "@nirs4all/io-wasm@$IO_VERSION" "@nirs4all/methods@$METHODS_VERSION" \
             "dag-ml-wasm@$DAG_VERSION" dag-ml-data-wasm@0.4.0 onnxruntime-web@1.23.2
           npm ls --prefix "$NODE_CLIENT" --depth=0 > evidence/npm.txt
       - name: Install the released CLI with its packaged lock
@@ -133,12 +166,12 @@ jobs:
         run: |
           mkdir -p "$R_LIBS_USER" "$RUNNER_TEMP/bindings"
           cd "$RUNNER_TEMP/bindings"
-          curl -fsSLO --retry 3 "https://github.com/GBeurier/nirs4all-core/releases/download/v$CORE_VERSION/nirs4all-matlab-octave-$CORE_VERSION.zip"
+          curl -fsSLO --retry 3 "$MATLAB_RELEASE/nirs4all-matlab-octave-$MATLAB_VERSION.zip"
           methods="https://github.com/GBeurier/nirs4all-methods/releases/download/v$METHODS_VERSION"
           curl -fsSLO --retry 3 "$methods/n4m_$METHODS_VERSION.tar.gz"
           printf '%s  %s\n' "$METHODS_R_SHA256" "n4m_$METHODS_VERSION.tar.gz" | sha256sum --check
-          sha256sum *.zip *.tar.gz >> "$GITHUB_WORKSPACE/evidence/sources.txt"
-          unzip -q "nirs4all-matlab-octave-$CORE_VERSION.zip"
+          sha256sum *.zip *.tar.gz >> "$GITHUB_WORKSPACE/core/evidence/sources.txt"
+          unzip -q "nirs4all-matlab-octave-$MATLAB_VERSION.zip"
           tar -xzf "n4m_$METHODS_VERSION.tar.gz"
           export N4M_INCLUDE_DIR="$PWD/n4m/src/vendor/cpp/include" N4M_GENERATED_DIR="$PWD/n4m/src/vendor/generated"
           export N4M_LIB_DIR="$(dirname "$N4M_LIBRARY_PATH")"
@@ -146,11 +179,11 @@ jobs:
           for archive in "dagml_$DAG_VERSION.tar.gz" "nirs4allio_$IO_VERSION.tar.gz" \
                          dagmldata_0.4.0.tar.gz nirs4allformats_0.6.0.tar.gz; do
             curl -fsSLO --retry 3 "https://gbeurier.r-universe.dev/src/contrib/$archive"
-            sha256sum "$archive" >> "$GITHUB_WORKSPACE/evidence/sources.txt"
+            sha256sum "$archive" >> "$GITHUB_WORKSPACE/core/evidence/sources.txt"
           done
           R CMD INSTALL -l "$R_LIBS_USER" dagmldata_0.4.0.tar.gz nirs4allformats_0.6.0.tar.gz \
             "dagml_$DAG_VERSION.tar.gz" "nirs4allio_$IO_VERSION.tar.gz"
-          R CMD INSTALL -l "$R_LIBS_USER" "$GITHUB_WORKSPACE/clients/r"
+          R CMD INSTALL -l "$R_LIBS_USER" "$NIRS4ALL_R_SOURCE"
           echo "NIRS4ALL_MATLAB=$PWD/nirs4all" >> "$GITHUB_ENV"
       - name: Build the scenario verifier
         run: |
@@ -162,5 +195,5 @@ jobs:
         if: always()
         with:
           name: installed-workflow-evidence
-          path: evidence/
+          path: core/evidence/
           if-no-files-found: warn

@@ -8,6 +8,7 @@ modules=${NODE_CLIENT:?installed npm client directory}/node_modules
 export NIRS4ALL_IO_JS="$modules/@nirs4all/io-wasm/public-dataset.mjs"
 export NIRS4ALL_METHODS_JS="$modules/@nirs4all/methods/dist/index.js"
 export NIRS4ALL_DAG_JS="$modules/dag-ml-wasm/dag_ml_wasm.js"
+export CORE_PYTHON_VERSION="${CORE_PYTHON_VERSION:-$CORE_VERSION}"
 export PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 export MKL_NUM_THREADS=1 POLARS_MAX_THREADS=2
 mkdir -p "$out"
@@ -19,7 +20,7 @@ from pathlib import Path
 
 print(sys.executable, sys.version)
 for name, module, expected in (
-    ("nirs4all-core", "nirs4all_core", "CORE_VERSION"),
+    ("nirs4all-core", "nirs4all_core", "CORE_PYTHON_VERSION"),
     ("nirs4all", "nirs4all", "SDK_VERSION"),
     ("dag-ml", "dag_ml", "DAG_VERSION"),
     ("nirs4all-io", "nirs4all_io", "IO_VERSION"),

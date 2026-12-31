@@ -217,7 +217,7 @@ picture.save("spectra.pdf")
 A chart step takes the same function, `{"chart_2d": {"renderer": draw}}`. For a recipe in a file,
 name the function, for example `"python:my_package.draw"`. You can also name an operator of another
 language, such as `"r:mypackage::draw"`, `"octave:my_draw"` or `"javascript:./draw.js#bars"`, with its
-[host program](https://github.com/GBeurier/nirs4all-core/blob/main/docs/host_programs.md).
+[host program](https://github.com/GBeurier/nirs4all/blob/main/core/docs/host_programs.md).
 
 A function can also return a dictionary such as `{"format": "svg", "content": svg_text}`. The
 content is text or bytes, and the format is `svg`, `png`, `pdf` or `html`. It must match the file

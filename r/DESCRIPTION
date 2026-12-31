@@ -12,8 +12,8 @@ Description: Trains, compares and uses pipelines for near-infrared
     the prediction intervals, the robustness reports and the charts. The model
     file predicts from R, Python, 'Octave' and JavaScript.
 License: CeCILL (== 2.1) | AGPL (>= 3)
-URL: https://github.com/GBeurier/nirs4all-r
-BugReports: https://github.com/GBeurier/nirs4all-r/issues
+URL: https://github.com/GBeurier/nirs4all/tree/main/r
+BugReports: https://github.com/GBeurier/nirs4all/issues
 Depends: R (>= 4.1)
 Imports: jsonlite, stats, tools, utils
 Suggests: bit64, ggplot2, glmnet, hardhat, mixOmics, mlr3, n4m (>= 1.11.0),

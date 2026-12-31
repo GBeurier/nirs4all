@@ -47,12 +47,12 @@
   "license": "(CECILL-2.1 OR AGPL-3.0-or-later)",
   "homepage": "https://nirs4all-core.readthedocs.io/en/latest/",
   "bugs": {
-    "url": "https://github.com/GBeurier/nirs4all-core/issues"
+    "url": "https://github.com/GBeurier/nirs4all/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/GBeurier/nirs4all-core.git",
-    "directory": "bindings/wasm"
+    "url": "git+https://github.com/GBeurier/nirs4all.git",
+    "directory": "core/bindings/wasm"
   },
   "keywords": [
     "nirs",

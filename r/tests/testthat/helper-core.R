@@ -30,3 +30,5 @@ example_run <- function(model, y = example$y, ..., before = list(), metadata = N
   quiet_run(c(before, list(list(model = model))), nirs4all_dataset(example$X, y, example$ids, metadata, folds = example_folds), ...)
 
 ridge <- function(alpha = 1) nirs4all_operator("n4m:models.regularized.ridge", alpha = alpha)
+
+conformance_dir <- function() Sys.getenv("NIRS4ALL_CONFORMANCE", "../../../core/conformance")

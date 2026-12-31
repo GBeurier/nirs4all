@@ -24,9 +24,9 @@ goes, and how to read a result.
 | Folds, out-of-fold predictions, selection, refit, leakage refusals | [DAG-ML](https://github.com/GBeurier/dag-ml) |
 | Sample identity and alignment | [DAG-ML-Data](https://github.com/GBeurier/dag-ml-data) |
 | File reading, dataset assembly | Formats and IO |
-| The same scenario in Python, R, Octave, Node.js and Rust, with one judge | Core, [`conformance/scenarios`](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/README.md) |
-| A node gives the same result alone, in a pipeline and from its archive | Each SDK, from the list in Core, [`conformance/batteries`](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/batteries/README.md) |
-| Archives and projects exchanged between languages | Core, [`conformance/archives/exchange.py`](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/archives/exchange.py) |
+| The same scenario in Python, R, Octave, Node.js and Rust, with one judge | Core, [`conformance/scenarios`](https://github.com/GBeurier/nirs4all/blob/main/core/conformance/README.md) |
+| A node gives the same result alone, in a pipeline and from its archive | Each SDK, from the list in Core, [`conformance/batteries`](https://github.com/GBeurier/nirs4all/blob/main/core/conformance/batteries/README.md) |
+| Archives and projects exchanged between languages | Core, [`conformance/archives/exchange.py`](https://github.com/GBeurier/nirs4all/blob/main/core/conformance/archives/exchange.py) |
 | Controllers of other libraries (scikit-learn, PyTorch, mlr3) | The SDK of that language |
 | What a binding adds: memory, integer sizes, missing values, error messages | Each binding |
 | Packaging, versions, links | Each repository |
@@ -67,8 +67,7 @@ To run fewer cases, set the languages and the scenario names:
 HOSTS="python r" SCENARIOS='native.stack.*' conformance/run_all.sh results
 ```
 
-For one language, run `tests/conformance/run.sh results` in the `nirs4all` or
-`nirs4all-r` repository. The [conformance guide](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/README.md)
+For one language, run `tests/conformance/run.sh results` at the repository root or in `r/`. The [conformance guide](https://github.com/GBeurier/nirs4all/blob/main/core/conformance/README.md)
 gives the commands for Octave, Node.js and Rust, and every variable.
 
 ### Add a scenario
@@ -86,7 +85,7 @@ gives the commands for Octave, Node.js and Rust, and every variable.
 7. If you add a new check, show that it can fail: add a case to
    `conformance/tools/negative_controls.py`.
 
-The [conformance guide](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/README.md)
+The [conformance guide](https://github.com/GBeurier/nirs4all/blob/main/core/conformance/README.md)
 describes every field of the file, and how to write a launcher.
 
 ## Node declarations
@@ -112,20 +111,20 @@ To add a node:
    catalogue. Do not edit `nodes.v0.json` by hand.
 3. If a parameter has no default, or if the default values return the input unchanged,
    add test values in that program.
-4. Update the copies of the list in `nirs4all` and `nirs4all-r`.
+4. Update the copies of the list in `tests/` and `r/tests/`.
 5. Run the battery of each SDK. If an SDK cannot run the node, declare it in
    `conformance/batteries/hosts/<language>.json` with the exact message and one of two
    kinds: `scope`, the SDK does not offer it, or `defect`, it should work. A declared
    refusal is still executed: when the node starts to work, the test fails until the
    declaration is removed.
 
-The [battery guide](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/batteries/README.md) describes
+The [battery guide](https://github.com/GBeurier/nirs4all/blob/main/core/conformance/batteries/README.md) describes
 the format and the rules of the comparison.
 
 ## Exchange between installed clients
 
 Before release, run `make -s test-workflow-parity > exchange.json` in Core with
-the [installed clients](https://github.com/GBeurier/nirs4all-core/blob/main/tests/parity/workflows/README.md).
+the [installed clients](https://github.com/GBeurier/nirs4all/blob/main/core/tests/parity/workflows/README.md).
 The [exchange](PARITY.md) compares each reader's predictions with those of the
 model that wrote the file. The shared scenarios check the scientific answers
 independently. The JSON report names each writer, case and reader.
@@ -144,7 +143,7 @@ of that language. The library itself is the reference:
 The
 [Python testing guide](https://github.com/GBeurier/nirs4all/blob/main/docs/source/developer/sdk_testing.md)
 has a complete example. R controller tests are in
-[nirs4all-r/tests](https://github.com/GBeurier/nirs4all-r/tree/main/tests).
+[r/tests](https://github.com/GBeurier/nirs4all/tree/main/r/tests).
 
 ## Read a verdict
 

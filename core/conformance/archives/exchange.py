@@ -14,7 +14,7 @@ CORE = generate.PACK.parent
 BINDINGS = CORE / "bindings"
 CLIENTS = {
     "python": [sys.executable, generate.LAUNCHER],
-    "r": [os.getenv("RSCRIPT", "Rscript"), Path(os.getenv("NIRS4ALL_R_SOURCE", CORE.parent / "nirs4all-r")) / "tests/conformance/run_scenarios.R"],
+    "r": [os.getenv("RSCRIPT", "Rscript"), Path(os.getenv("NIRS4ALL_R_SOURCE", CORE.parent / "r")) / "tests/conformance/run_scenarios.R"],
     "octave": [os.getenv("OCTAVE", "octave-cli"), "-qf", BINDINGS / "matlab/tests/conformance/run_scenarios.m"],
     "node": [os.getenv("NODE", "node"), BINDINGS / "wasm/tests/conformance/run_scenarios.mjs"],
 }

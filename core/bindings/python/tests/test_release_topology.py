@@ -26,12 +26,8 @@ def _load_wasm_package_lock() -> dict[str, object]:
     return json.loads((ROOT / "bindings/wasm/package-lock.json").read_text())
 
 
-def _load_rust_cargo() -> dict[str, object]:
-    return tomllib.loads((ROOT / "bindings/rust/nirs4all/Cargo.toml").read_text())
-
-
 def _load_workflow(name: str) -> str:
-    return (ROOT / ".github" / "workflows" / name).read_text()
+    return (ROOT.parent / ".github" / "workflows" / name).read_text()
 
 
 def _load_workflow_yaml(name: str) -> dict[str, object]:
@@ -41,25 +37,6 @@ def _load_workflow_yaml(name: str) -> dict[str, object]:
 def _load_compat_upstreams() -> dict[str, dict[str, object]]:
     upstreams = tomllib.loads((ROOT / "compat/upstreams.toml").read_text())["upstream"]
     return {item["key"]: item for item in upstreams}
-
-
-def _checkout_step(job: dict[str, object], repository: str) -> dict[str, object]:
-    matches = [
-        step
-        for step in job["steps"]
-        if str(step.get("uses", "")).startswith("actions/checkout@")
-        and step.get("with", {}).get("repository") == repository
-    ]
-    if len(matches) != 1:
-        raise AssertionError(f"expected one checkout step for {repository}, got {len(matches)}")
-    return matches[0]
-
-
-def _step_by_id(job: dict[str, object], step_id: str) -> dict[str, object]:
-    matches = [step for step in job["steps"] if step.get("id") == step_id]
-    if len(matches) != 1:
-        raise AssertionError(f"expected one step id {step_id}, got {len(matches)}")
-    return matches[0]
 
 
 def _step_by_name(job: dict[str, object], name: str) -> dict[str, object]:
@@ -78,15 +55,6 @@ def _makefile_target_dependencies(makefile: str, target: str) -> list[str]:
         if line.startswith(f"{target}:"):
             return line.partition(":")[2].split()
     raise AssertionError(f"Makefile target not found: {target}")
-
-
-def _cargo_to_pep440(version: str) -> str:
-    base, sep, prerelease = version.partition("-")
-    if not sep:
-        return base
-    kind, _, number = prerelease.partition(".")
-    suffix = {"alpha": "a", "beta": "b", "rc": "rc"}[kind]
-    return f"{base}{suffix}{number or '0'}"
 
 
 class ReleaseMetadataTests(unittest.TestCase):
@@ -137,7 +105,7 @@ class ReleaseMetadataTests(unittest.TestCase):
         )
 
         matlab_builder = (ROOT / "scripts/build-matlab-package.sh").read_text()
-        self.assertIn("bindings/rust/nirs4all/Cargo.toml", matlab_builder)
+        self.assertIn("bindings/matlab/VERSION", matlab_builder)
         self.assertIn('archive="nirs4all-matlab-octave-${version}.zip"', matlab_builder)
         self.assertIn("bindings/matlab/LICENSES", matlab_builder)
         self.assertIn("bindings/matlab/LICENSING.md", matlab_builder)
@@ -180,36 +148,37 @@ class ReleaseMetadataTests(unittest.TestCase):
                     (ROOT / "THIRD_PARTY_NOTICES.md").read_bytes(),
                 )
 
-    def test_binding_versions_stay_in_sync_with_rust_source_of_truth(self) -> None:
-        rust_version = str(_load_rust_cargo()["package"]["version"])
-        expected_python = _cargo_to_pep440(rust_version)
-
-        pyproject = _load_pyproject()
+    def test_package_versions_match_their_own_consumers(self) -> None:
+        self.assertEqual(n4core.__version__, _load_pyproject()["project"]["version"])
         wasm_package = _load_wasm_package()
         wasm_lock = _load_wasm_package_lock()
+        self.assertEqual(wasm_lock["version"], wasm_package["version"])
+        self.assertEqual(wasm_lock["packages"][""]["version"], wasm_package["version"])
+        self.assertEqual(wasm_package["repository"]["directory"], "core/bindings/wasm")
+        self.assertEqual(wasm_package["repository"]["url"], "git+https://github.com/GBeurier/nirs4all.git")
 
-        self.assertEqual(pyproject["project"]["version"], expected_python)
-        self.assertEqual(n4core.__version__, expected_python)
-
-        self.assertEqual(wasm_package["version"], rust_version)
-        self.assertEqual(wasm_lock["version"], rust_version)
-        self.assertEqual(wasm_lock["packages"][""]["version"], rust_version)
-
-    def test_version_guard_checks_python_surface_and_binding_sync(self) -> None:
-        workflow = _load_workflow_yaml("version-guard.yml")
-        guard = workflow["jobs"]["guard"]
-        guard_runs = _job_run_text(guard)
-        syncer = (ROOT / "scripts/bump_version.sh").read_text()
-
-        self.assertIn("scripts/bump_version.sh --check", guard_runs)
-        self.assertIn("bindings/python/pyproject.toml", guard_runs)
-        self.assertIn("bindings/python/src/nirs4all_core/__init__.py", guard_runs)
-        self.assertIn("__version__", guard_runs)
-        self.assertIn("bindings/python/src/nirs4all_core/__init__.py", syncer)
-        self.assertIn("root_lock_ver", syncer)
+    def test_distinct_tags_and_non_publishing_dispatches(self) -> None:
+        guard = _load_workflow_yaml("core-version-guard.yml")["jobs"]["guard"]
+        self.assertIn("scripts/bump_version.sh --check --history", _job_run_text(guard))
+        for kind, prefix in {"python": "core-python", "crates": "core", "source": "core",
+                             "matlab": "matlab", "npm": "npm"}.items():
+            with self.subTest(kind=kind):
+                workflow = _load_workflow_yaml(f"release-{kind}.yml")
+                events = workflow[True]  # PyYAML interprets unquoted 'on' as True.
+                self.assertEqual(events["push"]["tags"], [prefix + "-v[0-9]+.[0-9]+.[0-9]+"])
+                self.assertEqual(events["workflow_dispatch"], {})
+                self.assertEqual(workflow["defaults"]["run"]["working-directory"], "core")
+                jobs = workflow["jobs"]
+                self.assertIn('--tag "$GITHUB_REF_NAME"', " ".join(map(_job_run_text, jobs.values())))
+                uploads = [step.get("if", job.get("if")) for job in jobs.values() for step in job["steps"]
+                           if step.get("uses", "").startswith(("softprops/action-gh-release@", "pypa/gh-action-pypi-publish@"))
+                           or "npm publish --access" in step.get("run", "")
+                           or "CARGO_REGISTRY_TOKEN" in step.get("env", {})]
+                self.assertTrue(uploads)
+                self.assertEqual(set(uploads), {"github.event_name == 'push'"})
 
     def test_windows_checkout_supports_digest_addressed_fixture_paths(self) -> None:
-        for workflow, job in (("ci.yml", "windows-archive-durability"), ("release-python.yml", "build")):
+        for workflow, job in (("core-ci.yml", "windows-archive-durability"), ("release-python.yml", "build")):
             steps = _load_workflow_yaml(workflow)["jobs"][job]["steps"]
             checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
             env = checkout["env"]
@@ -218,7 +187,7 @@ class ReleaseMetadataTests(unittest.TestCase):
             self.assertEqual(env["GIT_CONFIG_VALUE_0"], "true")
 
     def test_ci_exercises_atomic_archive_publication_on_windows(self) -> None:
-        workflow = _load_workflow_yaml("ci.yml")
+        workflow = _load_workflow_yaml("core-ci.yml")
         job = workflow["jobs"]["windows-archive-durability"]
         runs = _job_run_text(job)
 
@@ -236,7 +205,7 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertIn("cargo build --locked --release -p nirs4all --bin nirs4all-core-archive", runs)
         artifacts = [step["with"] for step in job["steps"] if str(step.get("uses", "")).startswith("actions/upload-artifact@")]
         self.assertIn(
-            {"name": "core-windows-cli", "path": "target/release/nirs4all-core-archive.exe", "if-no-files-found": "error"},
+            {"name": "core-windows-cli", "path": "core/target/release/nirs4all-core-archive.exe", "if-no-files-found": "error"},
             artifacts,
         )
 
@@ -248,7 +217,7 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertEqual(publish["environment"]["name"], "pypi")
         self.assertEqual(publish["environment"]["url"], "https://pypi.org/p/nirs4all-core")
         self.assertEqual(publish["permissions"]["id-token"], "write")
-        self.assertIn("repo = nirs4all-core", workflow_text)
+        self.assertIn("repo=nirs4all workflow=release-python.yml", workflow_text)
         self.assertNotIn("repo = nirs4all-lite", workflow_text)
 
         uploads = [step for step in publish["steps"] if step.get("uses", "").startswith("pypa/gh-action-pypi-publish@")]
@@ -258,7 +227,7 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertLess(publish["steps"].index(stage), publish["steps"].index(uploads[0]))
 
         preflight = _step_by_name(publish, "Validate Trusted Publisher release tuple")
-        self.assertIn('expected_repo="GBeurier/nirs4all-core"', preflight["run"])
+        self.assertIn('expected_repo="GBeurier/nirs4all"', preflight["run"])
         self.assertIn("GITHUB_REPOSITORY", preflight["run"])
         self.assertIn("GITHUB_WORKFLOW_REF", preflight["run"])
         self.assertIn("environment=pypi", preflight["run"])
@@ -279,7 +248,7 @@ class ReleaseMetadataTests(unittest.TestCase):
                 self.assertNotIn("continue-on-error", workflow_text)
                 self.assertNotIn("npm test --prefix bindings/wasm", workflow_text)
                 self.assertNotIn("make test-matlab-parity", workflow_text)
-        ci = _load_workflow_yaml("ci.yml")
+        ci = _load_workflow_yaml("core-ci.yml")
         self.assertNotIn("strict-parity", ci["jobs"])
         self.assertNotIn("cargo test --workspace", _job_run_text(ci["jobs"]["rust"]))
         self.assertNotIn("npm test --prefix bindings/wasm", _job_run_text(ci["jobs"]["npm"]))
@@ -288,10 +257,8 @@ class ReleaseMetadataTests(unittest.TestCase):
             self.assertIn(target, makefile)
         npm = _load_workflow_yaml("release-npm.yml")["jobs"]
         self.assertEqual(npm["build-and-publish"]["needs"], "release-preflight")
-        guard = _step_by_name(npm["release-preflight"], "Guard manual npm publication")
-        self.assertIn("inputs.publish", guard["if"])
-        self.assertIn("scripts/bump_version.sh --check", guard["run"])
-        self.assertIn("expected_version", guard["run"])
+        guard = _step_by_name(npm["release-preflight"], "Validate npm release")
+        self.assertIn("scripts/bump_version.sh --check --target npm", guard["run"])
         matlab = _load_workflow_yaml("release-matlab.yml")["jobs"]
         self.assertNotIn("needs", matlab["matlab-package"])
 

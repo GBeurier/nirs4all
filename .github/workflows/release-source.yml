@@ -1,28 +1,18 @@
-# Source archive + SBOM + provenance + checksums for every release tag.
-#
-# Mirrors nirs4all-io / nirs4all-formats' release-source.yml: a reproducible
-# git-archive source tarball + zip, a CycloneDX SBOM (syft), a SHA256SUMS
-# manifest, and keyless Sigstore build-provenance attestations (actions/attest-*),
-# all attached to the matching GitHub Release.
-#
-# Keyless attestation (OIDC, id-token: write) avoids any private-key custody.
-#
-# The artifact prefix is nirs4all-core-<version> (the aggregate name);
-# version is read from the Rust-crate SoT (bindings/rust/nirs4all/Cargo.toml),
-# kept in sync across bindings by scripts/bump_version.sh.
-#
-# Trigger: tag push v*.*.* (publish-to-Release gated on a non-pre-release tag),
-# or workflow_dispatch for a dry run (build artifacts, no Release upload).
+# Manual runs only build and validate. A matching final tag publishes this channel.
 name: release-source
 
 on:
   workflow_dispatch: {}
   push:
-    tags: ['v[0-9]*.[0-9]*.[0-9]*']
+    tags: ['core-v[0-9]+.[0-9]+.[0-9]+']
+
+defaults:
+  run:
+    working-directory: core
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: write       # attach assets to the Release
@@ -37,12 +27,20 @@ jobs:
         with:
           fetch-depth: 0   # need the tag object for git archive
 
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: "3.11"
+      - name: Validate rust release
+        run: |
+          scripts/bump_version.sh --check --target rust
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            scripts/bump_version.sh --check --target rust --tag "$GITHUB_REF_NAME"
+          fi
       - name: Resolve version + reproducible epoch
         id: meta
         run: |
           set -euo pipefail
           # Single source of truth: the Rust crate [package] version.
-          # scripts/bump_version.sh keeps every binding manifest in sync with it.
           VER=$(sed -nE '/^\[package\]/,/^\[/{s/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p}' \
                 bindings/rust/nirs4all/Cargo.toml | head -n1)
           echo "ver=$VER" >> "$GITHUB_OUTPUT"
@@ -65,42 +63,40 @@ jobs:
       - name: Generate CycloneDX SBOM (syft)
         uses: anchore/sbom-action@v0
         with:
-          path: .
+          path: core
           format: cyclonedx-json
-          output-file: dist/${{ steps.meta.outputs.prefix }}.cdx.json
+          output-file: core/dist/${{ steps.meta.outputs.prefix }}.cdx.json
           upload-release-assets: false
 
       - name: SHA256SUMS
-        working-directory: dist
+        working-directory: core/dist
         run: |
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
 
       - name: Attest build provenance for the artifacts
+        if: github.event_name == 'push'
         uses: actions/attest-build-provenance@v4.1.1
         with:
           subject-path: |
-            dist/${{ steps.meta.outputs.prefix }}-src.tar.gz
-            dist/${{ steps.meta.outputs.prefix }}-src.zip
-            dist/${{ steps.meta.outputs.prefix }}.cdx.json
-
-      - uses: actions/setup-python@v6.3.0
-        with:
-          python-version: "3.11"
+            core/dist/${{ steps.meta.outputs.prefix }}-src.tar.gz
+            core/dist/${{ steps.meta.outputs.prefix }}-src.zip
+            core/dist/${{ steps.meta.outputs.prefix }}.cdx.json
 
       - name: Upload assets to the matching Release
-        if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+        if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
+          make_latest: false
           files: |
-            dist/${{ steps.meta.outputs.prefix }}-src.tar.gz
-            dist/${{ steps.meta.outputs.prefix }}-src.zip
-            dist/${{ steps.meta.outputs.prefix }}.cdx.json
-            dist/SHA256SUMS
+            core/dist/${{ steps.meta.outputs.prefix }}-src.tar.gz
+            core/dist/${{ steps.meta.outputs.prefix }}-src.zip
+            core/dist/${{ steps.meta.outputs.prefix }}.cdx.json
+            core/dist/SHA256SUMS
           fail_on_unmatched_files: true
 
       - name: Upload artifacts (always, for dry runs / inspection)
         uses: actions/upload-artifact@v7.0.1
         with:
           name: source-release-${{ steps.meta.outputs.ver }}
-          path: dist/
+          path: core/dist/

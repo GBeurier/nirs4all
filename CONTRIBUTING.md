@@ -4,6 +4,13 @@ Thanks for your interest in contributing!
 
 See [Coding agent instructions](AGENT_OPERATIONS.md) for the owner and test workflow.
 
+## Choose the package
+
+The steps below cover the Python SDK. For the other packages, start with
+[Core and its bindings](core/CONTRIBUTING.md) or [R](r/CONTRIBUTING.md).
+Use [shared conformance](core/conformance/README.md) for cross-language behavior.
+[Release channels](RELEASING.md) lists the separate checks and version sources.
+
 ## Getting Started
 
 1. Fork the repository

@@ -4,12 +4,14 @@
 name: CI
 'on':
   push:
+    paths-ignore: ['core/**', 'r/**']
     branches:
     - main
     - master
     - rc/**
     - release/**
   pull_request:
+    paths-ignore: ['core/**', 'r/**']
     branches:
     - main
     - master

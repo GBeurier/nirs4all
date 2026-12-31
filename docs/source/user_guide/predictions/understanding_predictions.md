@@ -42,7 +42,7 @@ final    scaler and PLS fitted on all training rows  -> exported model
 ```
 
 The folds come from the splitter of the recipe. Without a splitter, Core makes two folds and says so in
-`result.notices`. [Scientific guarantees of a run](https://github.com/GBeurier/nirs4all-core/blob/main/docs/SCIENTIFIC_GUARANTEES.md)
+`result.notices`. [Scientific guarantees of a run](https://github.com/GBeurier/nirs4all/blob/main/core/docs/SCIENTIFIC_GUARANTEES.md)
 lists the rows that each step uses.
 
 ## Scores

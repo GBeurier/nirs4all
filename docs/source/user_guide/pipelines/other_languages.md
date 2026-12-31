@@ -57,7 +57,7 @@ packages. Open only the files that you trust.
 The same recipe runs from R, Octave, Node.js and Rust. There, write `python:` before the name of a
 class, as `python:sklearn.preprocessing.MinMaxScaler`, and give the path of this Python in
 `NIRS4ALL_HOST_PYTHON`. The page
-[Operators of several languages](https://github.com/GBeurier/nirs4all-core/blob/main/docs/host_programs.md)
+[Operators of several languages](https://github.com/GBeurier/nirs4all/blob/main/core/docs/host_programs.md)
 of nirs4all-core has the form of these functions, and how to add another language.
 
 ## See also

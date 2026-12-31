@@ -5,15 +5,15 @@
 #
 # HOSTS selects hosts (default: "python r octave node rust"). With HOSTS="" only the
 # observations already in <output-dir> are compared. NIRS4ALL_SDK and
-# NIRS4ALL_R locate the SDK checkouts (default: next to nirs4all-core).
+# NIRS4ALL_R locate the SDK checkouts (default: the repository root and its r/ directory).
 set -euo pipefail
 pack="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 core="$(dirname "$pack")"
 mkdir -p "$1"; out="$(cd -- "$1" && pwd)"
 export NIRS4ALL_CONFORMANCE="$pack"
 declare -A launcher=(
-    [python]="${NIRS4ALL_SDK:-$core/../nirs4all}/tests/conformance/run.sh"
-    [r]="${NIRS4ALL_R:-$core/../nirs4all-r}/tests/conformance/run.sh"
+    [python]="${NIRS4ALL_SDK:-$core/..}/tests/conformance/run.sh"
+    [r]="${NIRS4ALL_R:-$core/../r}/tests/conformance/run.sh"
     [octave]="$core/bindings/matlab/tests/conformance/run.sh"
     [node]="$core/bindings/wasm/tests/conformance/run.sh"
     [rust]="$core/bindings/rust/nirs4all/tests/conformance/run.sh"

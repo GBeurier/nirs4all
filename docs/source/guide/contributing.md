@@ -14,8 +14,8 @@ A method is written once, and every language calls it.
 | [Formats](https://github.com/GBeurier/nirs4all-formats) | The readers of instrument files | A new format, with a file that may be shared |
 | [IO](https://github.com/GBeurier/nirs4all-io) | The reading of tables, the joins, the roles of the columns | A new form of a dataset |
 | [DAG-ML](https://github.com/GBeurier/dag-ml) | The recipe language, the folds, the choice, the scores | A new word of a recipe |
-| [Core](https://github.com/GBeurier/nirs4all-core) | The functions of all languages, the `.n4a` files, the workspaces | A new function, or the binding of JavaScript or Octave |
-| [nirs4all](https://github.com/GBeurier/nirs4all) for Python, [nirs4all](https://github.com/GBeurier/nirs4all-r) for R | The functions of the language, and the operators of its libraries | The adapter of another library |
+| [Core](https://github.com/GBeurier/nirs4all/tree/main/core) | The functions of all languages, the `.n4a` files, the workspaces | A new function, or the binding of JavaScript or Octave |
+| [nirs4all](https://github.com/GBeurier/nirs4all) for Python, [nirs4all](https://github.com/GBeurier/nirs4all/tree/main/r) for R | The functions of the language, and the operators of its libraries | The adapter of another library |
 
 Each repository has its rules, its commands and its tests in the file `AGENT_OPERATIONS.md` or `CONTRIBUTING.md`. {doc}`/developer/architecture` explains how a run passes through them.
 
@@ -33,7 +33,7 @@ Write this before the code. It becomes the page of the operation:
 
 - Compare the values with an independent source: the paper, or another library.
 - Train, save, reload in a new process, and predict: the values stay the same.
-- Add a scenario to [the shared tests of Core](https://github.com/GBeurier/nirs4all-core/tree/main/conformance) when every language can run it.
+- Add a scenario to [the shared tests of Core](https://github.com/GBeurier/nirs4all/tree/main/core/conformance) when every language can run it.
 
 {doc}`/developer/sdk_testing` gives the commands of the Python package.
 

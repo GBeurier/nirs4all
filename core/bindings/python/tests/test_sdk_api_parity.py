@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 PAGE = ROOT / "docs" / "SDK_API_PARITY.md"
 HEAD = "| Task | Python | R | MATLAB/Octave | JavaScript |"
-R_PACKAGE = Path(os.environ.get("NIRS4ALL_R", ROOT.parent / "nirs4all-r"))
+R_PACKAGE = Path(os.environ.get("NIRS4ALL_R", ROOT.parent / "r"))
 # Backticks after these words name an option or a value.
 OPTION = re.compile(r"(?:\bwith|\bfor|\bwithout|\bnot|\bof|\bmake|\bin|, and|\ba|\band) (?:an? |the )?$")
 

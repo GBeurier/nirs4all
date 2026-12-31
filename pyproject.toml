@@ -160,7 +160,7 @@ Issues = "https://github.com/GBeurier/nirs4all/issues"
 Changelog = "https://github.com/GBeurier/nirs4all/blob/main/CHANGELOG.md"
 
 [tool.setuptools.packages.find]
-include = ["nirs4all*"]
+include = ["nirs4all", "nirs4all.*"]
 
 [tool.setuptools.package-data]
 nirs4all = ["py.typed"]
@@ -172,7 +172,7 @@ version = { attr = "nirs4all.__version__" }
 [tool.ruff]
 line-length = 220
 target-version = "py311"
-extend-exclude = ["bench", "examples/exports", "examples/workspace"]
+extend-exclude = ["./core", "./r", "bench", "examples/exports", "examples/workspace"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM"]
@@ -188,7 +188,7 @@ testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
-addopts = "-v --tb=short"
+addopts = "-v --tb=short --ignore=core --ignore=r"
 # Without this, a variant that fails by mistake would leave a comparison test green.
 filterwarnings = ['error:\d+ of \d+ variants? failed:UserWarning']
 markers = [
@@ -226,7 +226,7 @@ ignore_missing_imports = true
 # Scripts of different folders have the same name.
 explicit_package_bases = true
 exclude = [
-    "bench", "build", "\\.venv", "docs/_build",
+    "^core/", "^r/", "bench", "build", "\\.venv", "docs/_build",
 ]
 
 [tool.nirs4all]

@@ -7,8 +7,10 @@ name: version-guard
 on:
   push:
     branches: [main, 'rc/**']
+    paths-ignore: ['core/**', 'r/**']
   pull_request:
     branches: [main, 'rc/**']
+    paths-ignore: ['core/**', 'r/**']
 
 permissions:
   contents: read
@@ -93,7 +95,7 @@ jobs:
                       continue
                   base = t[len(prefix):]
               else:
-                  if t[:1] in ("v", "V"):
+                  if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?", t):
                       continue
                   base = t
               try:

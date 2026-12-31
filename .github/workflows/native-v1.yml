@@ -1,8 +1,10 @@
 # Scientific lifecycle suites run locally; this checks built installed packages.
 name: Native package ABI
 'on':
-  pull_request: null
+  pull_request:
+    paths-ignore: ['core/**', 'r/**']
   push:
+    paths-ignore: ['core/**', 'r/**']
     branches:
     - main
   workflow_dispatch: null
@@ -16,7 +18,6 @@ jobs:
         python-version:
         - '3.11'
         - '3.13'
-    env: {}
     steps:
     - uses: actions/checkout@v6
     - uses: actions/setup-python@v7

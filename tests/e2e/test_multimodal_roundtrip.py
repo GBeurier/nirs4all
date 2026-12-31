@@ -460,7 +460,7 @@ def test_generate_oracle(artifacts_dir: Path) -> None:
         },
         "workspace_save": run_summary,
         "remaining_blockers": [
-            "Run nirs4all-core/scripts/e2e/run_multimodal_roundtrip.py to execute available core/R/WASM parity checks.",
+            "Run the shared parity scenarios in core/conformance to verify Core, R and WASM independently.",
             "No web roundtrip step exists in this harness yet; the portable R/WASM contract is the explicit fused dense matrix view.",
         ],
     }

@@ -1,0 +1,44 @@
+# Manual runs only build and validate. A matching final tag publishes this channel.
+name: release-crates
+
+on:
+  workflow_dispatch: {}
+  push:
+    tags: ['core-v[0-9]+.[0-9]+.[0-9]+']
+
+defaults:
+  run:
+    working-directory: core
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish-crates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: "3.11"
+
+      - name: Validate rust release
+        run: |
+          scripts/bump_version.sh --check --target rust
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            scripts/bump_version.sh --check --target rust --tag "$GITHUB_REF_NAME"
+          fi
+      - run: python3 scripts/check_upstream_locks.py --published-cargo
+      - name: Check packaging
+        if: github.event_name == 'workflow_dispatch'
+        run: cargo publish --locked -p nirs4all --dry-run
+      - name: Publish the nirs4all crate to crates.io
+        if: github.event_name == 'push'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo publish --locked -p nirs4all

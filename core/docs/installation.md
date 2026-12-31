@@ -74,8 +74,7 @@ and `@nirs4all/io-wasm`.
 
 ## R
 
-Package name `nirs4all`, maintained in the separate `GBeurier/nirs4all-r`
-repository. Its publication channel is R-universe:
+Package name `nirs4all`, maintained in `GBeurier/nirs4all` under `r/`. Its publication channel is R-universe:
 
 ```r
 install.packages(
@@ -88,7 +87,7 @@ install.packages(
 ```
 
 Set `NIRS4ALL_CORE_CLI` and `N4M_LIBRARY_PATH` as for Node.js. The packages of the R models,
-such as `ranger`, are optional; see `nirs4all-r`.
+such as `ranger`, are optional; see the [R guide](https://github.com/GBeurier/nirs4all/tree/main/r).
 
 ## MATLAB / Octave
 

@@ -5,7 +5,7 @@ and JavaScript SDKs. The tests are shared too. This page explains which part bel
 this repository and how to add a test here.
 
 The complete description, for all languages, is in the Core documentation:
-[How the SDKs are tested](https://github.com/GBeurier/nirs4all-core/blob/main/docs/SDK_TESTING.md).
+[How the SDKs are tested](https://github.com/GBeurier/nirs4all/blob/main/core/docs/SDK_TESTING.md).
 
 ## Where does my test go?
 
@@ -13,7 +13,7 @@ The complete description, for all languages, is in the Core documentation:
 | --- | --- |
 | The numbers of a Methods algorithm | [nirs4all-methods](https://github.com/GBeurier/nirs4all-methods) |
 | Folds, out-of-fold predictions, selection, refit | [dag-ml](https://github.com/GBeurier/dag-ml) |
-| A behaviour that every language must have | nirs4all-core, as a [shared scenario](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/README.md) |
+| A behaviour that every language must have | nirs4all-core, as a [shared scenario](https://github.com/GBeurier/nirs4all/blob/main/core/conformance/README.md) |
 | A scikit-learn, PyTorch, TensorFlow or JAX model in a pipeline | Here, in `tests/integration/` |
 | The Python API: arguments, results, errors, files | Here, in `tests/unit/` or `tests/integration/` |
 
@@ -24,7 +24,7 @@ The [test README](https://github.com/GBeurier/nirs4all/blob/main/tests/README.md
 `tests/conformance/run.sh results` runs the shared scenarios of Core with the installed
 Python SDK. The files of a scenario are in the `nirs4all-core` checkout next to this
 one. If it is absent, the command prints `SKIP`: nothing was tested. The
-[conformance guide](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/README.md)
+[conformance guide](https://github.com/GBeurier/nirs4all/blob/main/core/conformance/README.md)
 lists the other programs that the command needs.
 
 `tests/batteries` checks each step in three ways: called directly, in a pipeline, and

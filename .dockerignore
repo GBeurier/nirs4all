@@ -9,3 +9,5 @@ bench/
 docs/_build/
 examples/workspace/
 examples/exports/
+core/
+r/

@@ -1,5 +1,4 @@
-# R as a program that runs operators for Core. The frames are those of
-# `docs/host_programs.md` in nirs4all-core.
+# R runs operators for Core using the frames defined in `core/docs/host_programs.md`.
 .nirs4all_host_protocol <- 1L
 
 # The function of a reference `package::name`, or NULL.

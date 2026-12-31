@@ -2,12 +2,23 @@ name: Archive V3 storage contract
 
 on:
   push:
+    branches: [main]
+    paths:
+      - core/**
+      - .github/workflows/core-archive-v3-contract.yml
   pull_request:
+    paths:
+      - core/**
+      - .github/workflows/core-archive-v3-contract.yml
   workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: core
 
 jobs:
   storage-contract:
