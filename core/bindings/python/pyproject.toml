@@ -29,7 +29,7 @@ onnx = ["numpy>=1.24", "onnxruntime>=1.23.2,<2"]
 diagnostics = ["dag-ml>=0.13,<0.14", "nirs4all-methods>=1.11,<1.12", "numpy>=1.24"]
 dag-ml = ["dag-ml>=0.13,<0.14"]
 dag-ml-data = ["dag-ml-data>=0.4,<0.5"]
-formats = ["nirs4all-formats>=0.7,<0.8"]
+formats = ["nirs4all-formats>=0.8,<0.9"]
 io = ["nirs4all-io>=0.9,<0.10"]
 # nirs4all-datasets is kept EXTERNAL/OPTIONAL (to avoid bloat): it is its own
 # extra and is intentionally NOT part of the bundled `all` aggregate below.
@@ -41,7 +41,7 @@ methods = ["nirs4all-methods>=1.11,<1.12", "pls4all>=1.11,<1.12", "scikit-learn>
 all = [
     "dag-ml>=0.13,<0.14",
     "dag-ml-data>=0.4,<0.5",
-    "nirs4all-formats>=0.7,<0.8",
+    "nirs4all-formats>=0.8,<0.9",
     "nirs4all-io>=0.9,<0.10",
     "nirs4all-methods>=1.11,<1.12",
     "pls4all>=1.11,<1.12",

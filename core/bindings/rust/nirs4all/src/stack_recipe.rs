@@ -196,8 +196,7 @@ pub(super) fn prepare(
         .unused_operands(supplied)?,
         None => Vec::new(),
     };
-    let (dataset, _) =
-        nirs4all_io_core::public_dataset::masked_matrix_dataset_package(&input.dataset, source_id)?;
+    let dataset = nirs4all_io_core::public_dataset::run_dataset_package(&input.dataset, source_id)?;
     let provider = DatasetPackageMethodsProvider::for_operation(
         &dataset,
         source_id,

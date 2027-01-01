@@ -830,8 +830,7 @@ fn prepare_native(
     if recipe.transformations_only() && partitions(&rows).any(|part| part == "val") {
         rename_partition(rows.to_mut(), "val", "test");
     }
-    let (dataset, _) =
-        nirs4all_io_core::public_dataset::masked_matrix_dataset_package(&rows, source_id)?;
+    let dataset = nirs4all_io_core::public_dataset::run_dataset_package(&rows, source_id)?;
     let supplied: Option<crate::methods::MethodsDatasetOperands> = record
         .get("operands")
         .map(serde::Deserialize::deserialize)

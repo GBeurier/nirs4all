@@ -154,8 +154,7 @@ pub(crate) fn bind_reference_source(
             "target_source {position} is `{source_id}`, the source of the features"
         ));
     }
-    let (other, _) =
-        nirs4all_io_core::public_dataset::masked_matrix_dataset_package(record, reference)?;
+    let other = nirs4all_io_core::public_dataset::run_dataset_package(record, reference)?;
     let rows = methods_pls_predict_cohort(&other.to_assembled(), "train", reference)
         .map_err(|error| error.to_string())?;
     let headers = |package, source| {

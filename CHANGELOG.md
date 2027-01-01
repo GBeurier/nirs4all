@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- IO 0.9 reads the datasets. In a fold file, `sample_id`, `id` or `sample` names samples and `index` counts the rows of the features file. Check the folds of earlier runs that read such a file. The [IO changelog](https://github.com/GBeurier/nirs4all-io/blob/main/CHANGELOG.md) lists the other changes.
-- Formats 0.7 opens the vendor files.
+- IO 0.9 reads the datasets. In a fold file, `sample_id`, `id` or `sample` names samples and `index` counts the rows of the features file. Partition indices count these rows too. Check the earlier runs that read such a file, or that lost a row with a missing value. The [IO changelog](https://github.com/GBeurier/nirs4all-io/blob/main/CHANGELOG.md) lists the other changes.
+- Formats 0.8 opens the vendor files. It corrects the values, axes or units of some packed NetCDF, MATLAB, HDF5, Excel, SPC and ENVI files. Check the runs on them.
 
 ### Fixed
 

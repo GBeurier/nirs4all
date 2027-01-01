@@ -1563,10 +1563,8 @@ fn fit_dsl_fields(
     let source_id = features.source_id.as_str();
     let joined = features.columns.iter().map(|source| source.name.clone());
     let joined = joined.collect::<Vec<_>>();
-    let (mut dataset, _) = nirs4all_io_core::public_dataset::masked_matrix_dataset_package(
-        &features.dataset,
-        source_id,
-    )?;
+    let mut dataset =
+        nirs4all_io_core::public_dataset::run_dataset_package(&features.dataset, source_id)?;
     if let Some(name) = input.dataset_name {
         dataset.name = name;
     }

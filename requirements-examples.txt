@@ -4,7 +4,7 @@
 nirs4all-core[dag-ml,onnx]>=0.11.3,<0.12
 nirs4all-io[dagml]>=0.9,<0.10
 nirs4all-methods>=1.11,<1.12
-nirs4all-formats>=0.7,<0.8
+nirs4all-formats>=0.8,<0.9
 
 # Data and operators of Python libraries, as in pyproject.toml
 numpy>=2.0.0

@@ -90,9 +90,9 @@ new minor is an explicit, tested consumer decision. Core's owner requirements ar
 declared in
 `bindings/rust/nirs4all/Cargo.toml` and `bindings/wasm-native/Cargo.toml`
 (`dag-ml*` `"0.13"`, `dag-ml-data*` `"0.4"`, `n4m` `"0.8"`,
-`nirs4all-formats` `"0.6"`, `nirs4all-io*` `"0.8"`), the Python extras
+`nirs4all-formats` `"0.8"`, `nirs4all-io*` `"0.9"`), the Python extras
 (`dag-ml>=0.13,<0.14`, `dag-ml-data>=0.4,<0.5`,
-`nirs4all-formats>=0.6,<0.7`, `nirs4all-io>=0.8,<0.9`,
+`nirs4all-formats>=0.8,<0.9`, `nirs4all-io>=0.9,<0.10`,
 `nirs4all-datasets>=0.5,<0.6`, `nirs4all-methods`/`pls4all>=1.11,<1.12`) and
 the npm peers (DAG `^0.13.0`, DMD `^0.4.0`, Methods `~1.11.0`,
 Formats `^0.6.0`, Datasets `^0.5.0`, IO `^0.8.0`). Native Core and the

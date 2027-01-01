@@ -1360,9 +1360,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-formats"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a85ad9044dead3bcd7a53d423d15548afea0ed68bee3bf25e40937e2ced2e6ee"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "calamine",
@@ -1379,9 +1377,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-formats-core"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "85a5f149fe5d27932ad9d9fe8174011af561a51e5624eb34fb94f41987f11224"
+version = "0.8.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1392,8 +1388,6 @@ dependencies = [
 [[package]]
 name = "nirs4all-hdf5-reader"
 version = "0.9.3-nirs4all.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "21f56011f29ea2220ce437eca23f038f6750556c471b7c0af171918c781a6260"
 dependencies = [
  "flate2",
  "hdf5-core",
@@ -1438,6 +1432,7 @@ name = "nirs4all-io-core"
 version = "0.9.0"
 dependencies = [
  "csv",
+ "encoding_rs",
  "indexmap",
  "nirs4all-formats-core",
  "regex",
