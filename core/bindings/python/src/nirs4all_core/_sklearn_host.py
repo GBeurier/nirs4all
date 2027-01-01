@@ -208,6 +208,9 @@ class SklearnHost:
                 fitted = _seeded(self._make(name, call["params"]), seed, seeded)
                 fitted = fitted if state is None else self._continued(fitted, state)
                 y = y.astype(int) if classifies else y
+                if classifies and y.ndim == 1 and any(type(part).__module__.startswith("xgboost.") for part in (fitted, *_parts(fitted))):
+                    # XGBoost takes only the classes 0 to n - 1. The object keeps the classes of the dataset, also in its file.
+                    fitted._dataset_classes, y = np.unique(y, return_inverse=True)
                 known = {}
                 unit, positions = rows["axis"] or (None, None)
                 if unit == "nm" and getattr(fitted, "_requires_wavelengths", False):
@@ -226,6 +229,8 @@ class SklearnHost:
                 return "{}", None
             else:
                 block = self.call_rows(fitted, action, [x], rows, **masks)
+                if action == "predict" and hasattr(fitted, "_dataset_classes"):
+                    block = fitted._dataset_classes[np.asarray(block, dtype=int)]
         if action == "split":
             return json.dumps({"folds": folds, "seeded": seeded}), None
         kept = self._keep(fitted, seeded, classifies) if action == "fit" else {"seeded": seeded}
@@ -305,7 +310,7 @@ class SklearnHost:
         handle = next(self._handles)
         self._fitted[handle] = fitted
         # A classifier of several targets has a list of classes for each one.
-        known = getattr(fitted, "classes_", None) if classifies else None
+        known = getattr(fitted, "_dataset_classes", getattr(fitted, "classes_", None)) if classifies else None
         several = known is None or any(np.ndim(label) for label in known)
         classes = None if several else [int(label) for label in known]
         points = [[float(point) for point in edges[1:-1]] for edges in getattr(fitted, "bin_edges_", ())]

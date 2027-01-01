@@ -97,3 +97,26 @@ def test_export_run_preserves_the_refitted_transform():
     np.testing.assert_allclose(nirs4all.predict(archive, rows).y_pred, expected, rtol=0, atol=2e-6)
     with pytest.raises(ValueError, match="StandardScaler"):
         nirs4all.export_onnx_neural(fit(MinMaxScaler()), **axes)
+
+
+@pytest.mark.torch
+def test_export_run_on_wavelengths():
+    """The names of the exported columns are the wavelengths of the training data."""
+    torch = pytest.importorskip("torch", exc_type=ModuleNotFoundError)
+    pytest.importorskip("onnx", exc_type=ModuleNotFoundError)
+    pytest.importorskip("onnxruntime", exc_type=ModuleNotFoundError)
+    from sklearn.model_selection import KFold
+
+    bands = ["1000", "1000.5", "1002"]
+    x = np.random.default_rng(3).normal(size=(24, 3))
+    network = torch.nn.Sequential(torch.nn.Linear(3, 5), torch.nn.ReLU(), torch.nn.Linear(5, 1))
+    recipe = [KFold(2), {"model": network, "train_params": {"epochs": 2, "device": "cpu", "verbose": 0}}]
+    result = nirs4all.run(recipe, (pd.DataFrame(x, columns=bands), x[:, 0]), verbose=0, random_state=5, save_artifacts=False)
+    axes = {"target_names": ["y"], "input_representation": "raw", "output_representation": "original"}
+    archive = nirs4all.export_onnx_neural(result, feature_names=bands, **axes)
+    rows = {"X": x, "profile": "onnx-neural-regression@1", "feature_names": bands, "input_representation": "raw",
+            "sample_ids": [f"r{row}" for row in range(24)]}
+    np.testing.assert_allclose(nirs4all.predict(archive, rows).y_pred, nirs4all.predict(result, x).y_pred, rtol=0, atol=1e-5)
+    for other in (bands[::-1], list("abc")):
+        with pytest.raises(ValueError, match="must match the fitted columns in order"):
+            nirs4all.export_onnx_neural(result, feature_names=other, **axes)

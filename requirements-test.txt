@@ -2,9 +2,9 @@
 
 # Core with the ONNX extra, IO and Methods, as in pyproject.toml
 nirs4all-core[dag-ml,onnx]>=0.11.3,<0.12
-nirs4all-io[dagml]>=0.8,<0.9
+nirs4all-io[dagml]>=0.9,<0.10
 nirs4all-methods>=1.11,<1.12
-nirs4all-formats>=0.6,<0.7
+nirs4all-formats>=0.7,<0.8
 
 # Data and operators of Python libraries, as in pyproject.toml
 numpy>=2.0.0
@@ -26,6 +26,8 @@ matplotlib>=3.8.4
 shap>=0.46.0
 lime>=0.2.0.1
 openpyxl>=3.1.0
+catboost>=1.2.0
+xgboost>=2.1.0
 autogluon.tabular[lightgbm]>=1.6.1,<1.7
 tensorflow>=2.18.0
 torch>=2.4.1

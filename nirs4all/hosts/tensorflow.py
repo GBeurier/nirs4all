@@ -52,7 +52,7 @@ class TensorFlowNetwork(Network):
             logger.warning("No GPU detected. Training a TensorFlow network on the processor may be slow.")
         network.compile(**self._settings(network, options))
         network.fit(rows[0], rows[1].astype(np.float32), **{**fit, "callbacks": callbacks(options, fit.get("callbacks", []), int(fit["verbose"]))})
-        self.logits = bool(getattr(network.loss, "from_logits", False))
+        self.logits = _from_logits(network.loss)
         return network
 
     def _settings(self, network: Any, options: dict[str, Any]) -> dict[str, Any]:
@@ -79,7 +79,8 @@ class TensorFlowNetwork(Network):
                 if loss not in (None, "categorical_crossentropy") and "loss" not in named:
                     warnings.warn(f"The targets of a run are class numbers, so the network is trained with 'sparse_categorical_crossentropy' and not with {loss!r} of model.compile(). "
                                   "To choose the loss, write 'loss' in train_params.", stacklevel=2)
-                kept.update(loss="sparse_categorical_crossentropy", metrics=["accuracy"], weighted_metrics=None)
+                chosen = _sparse_loss(from_logits=True) if _from_logits(loss) else "sparse_categorical_crossentropy"
+                kept.update(loss=chosen, metrics=["accuracy"], weighted_metrics=None)
         settings = {**kept, **named}
         if rate is not None and isinstance(settings["optimizer"], str):
             settings["optimizer"] = _optimizer(settings["optimizer"], rate)
@@ -114,6 +115,18 @@ class TensorFlowNetwork(Network):
         network(np.zeros((1, *self._shape()), dtype=np.float32))  # Makes the layers that wait for the rows.
         network.set_weights(weights)
         return network
+
+
+def _from_logits(loss: Any) -> bool:
+    """Whether a loss reads logits. Keras 3.16 keeps the option in the configuration alone."""
+    settings = loss.get_config() if hasattr(loss, "get_config") else {}
+    return bool(settings.get("from_logits", getattr(loss, "from_logits", False)))
+
+
+def _sparse_loss(**options: Any) -> Any:
+    from tensorflow import keras
+
+    return keras.losses.SparseCategoricalCrossentropy(**options)
 
 
 def _optimizer(name: str, rate: float) -> Any:

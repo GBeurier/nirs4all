@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use crate::n4a::{ArtifactKind, N4aManifest, N4aMember, N4aMemberBytes, N4aMemoryBudget};
 use crate::pipeline_uncertainty::{known_samples, training_samples};
 use crate::pipeline_workflow::dsl_sources::{given_names, numbers_of_new_rows};
-use crate::pipeline_workflow::{parent_of_plan, unnamed_of_plan};
+use crate::pipeline_workflow::{parent_of_plan, samples_of_plan, unnamed_of_plan};
 
 pub(crate) const CALIBRATION_MEMBER: &str = "conformal/calibration.json";
 
@@ -143,6 +143,10 @@ pub struct ConformalOptions {
     pub small_sample_policy: ConformalSmallSamplePolicy,
     /// Name of the independent unit, for example `plot`. The sample by default.
     pub unit: Option<String>,
+    /// The unit is the sample of each scan. Rows without `unit_ids` are then named by their
+    /// samples.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unit_is_sample: bool,
     /// Each group has its own radius, from its own units.
     #[serde(default)]
     pub group_by: Vec<String>,
@@ -310,6 +314,7 @@ impl ConformalOptions {
         let units = match (&self.unit, &rows.unit_ids) {
             (None, None) => samples,
             (Some(_), Some(units)) => units,
+            (Some(_), None) if self.unit_is_sample => samples,
             (None, _) => return Err("unit_ids needs the name of the unit in `unit`".into()),
             (Some(unit), _) => return Err(format!("unit_ids must give the {unit} of each row")),
         };
@@ -531,7 +536,8 @@ pub fn calibrate_predictions(
     }
     // Without a named unit, `training_unit_ids` names nothing that these rows hold.
     let training_units = training_units.filter(|_| options.unit.is_some());
-    let checked = training.is_some() && training_units.is_some() == options.unit.is_some();
+    let other_unit = options.unit.is_some() && !options.unit_is_sample;
+    let checked = training.is_some() && (!other_unit || training_units.is_some());
     let (training, training_units) = (
         training.unwrap_or_default(),
         training_units.unwrap_or_default(),
@@ -625,9 +631,9 @@ pub(crate) fn calibrate_container<C: N4aMemberBytes>(
         }
         let same = rows.row_identity.is_of(plan.and_then(parent_of_plan));
         let unnamed = plan.and_then(unnamed_of_plan);
-        let numbers = &rows.row_identity.numbered_rows;
+        let named = plan.map(samples_of_plan).unwrap_or_default();
         let seen = (!samples.is_empty()).then_some(samples);
-        let seen = seen.and_then(|seen| known_samples(seen, unnamed, rows.names(), numbers, same));
+        let seen = seen.and_then(|seen| known_samples(seen, unnamed, &named, rows, same));
         if let Some(seen) = seen {
             let known = options.training_ids.get_or_insert_with(BTreeSet::new);
             known.extend(seen);
@@ -739,7 +745,7 @@ impl PredictionCalibration {
         let known = self.sample_ids.iter().collect::<BTreeSet<_>>();
         let samples = samples.filter(|id| known.contains(id));
         let units = ids.units.iter();
-        let units = units.filter(|id| options.unit.is_some() || same(id));
+        let units = units.filter(|id| rows.unit_ids.is_some() || same(id));
         let units = units.filter(|id| self.unit_ids.contains(*id));
         let (seen, names) = named(samples.chain(units));
         if seen > 0 {

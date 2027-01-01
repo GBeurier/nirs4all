@@ -655,6 +655,57 @@ fn a_few_unknown_rows_of_a_fold_file_are_left_out() {
     assert!(refused.contains("name 2 of 12 rows"), "{refused}");
 }
 
+/// A file names samples in `sample_id`, and numbers rows in `index`. In a dataset without names,
+/// `sample_id` can only hold numbers.
+#[test]
+fn a_fold_file_names_the_samples_of_the_dataset() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let file = |column: &str, names: &[String]| {
+        let path = directory.path().join(format!("{column}-{}.csv", names[0]));
+        let lines = names.iter().enumerate();
+        let lines = lines.map(|(row, name)| {
+            format!(
+                "{name},{}",
+                if row < 3 {
+                    0
+                } else if row < 8 {
+                    1
+                } else {
+                    2
+                }
+            )
+        });
+        let lines = lines.collect::<Vec<_>>().join("\n");
+        std::fs::write(&path, format!("{column},fold\n{lines}\n")).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let recipe = |path: String| json!([{"split": path}, {"model": {"class": RIDGE}}]);
+    // The names are the numbers of the rows in the reverse order.
+    let mut data = no_labels(data());
+    let reversed = (0..12).rev().map(|row| row.to_string());
+    let reversed = reversed.collect::<Vec<_>>();
+    data["dataset"]["sample_ids"] = json!(reversed);
+    data["dataset"]["sources"][0]["sample_ids"] = json!(reversed);
+    data["origin_ids"] = json!(reversed);
+    let numbers = (0..12).map(|row| row.to_string()).collect::<Vec<_>>();
+    let named = run(recipe(file("sample_id", &reversed)), &data).unwrap();
+    let counted = run(recipe(file("index", &numbers)), &data).unwrap();
+    assert_eq!(warnings(&named), warnings(&counted));
+    assert_eq!(oof(&named), oof(&counted));
+    let other = run(recipe(file("index", &reversed)), &data).unwrap();
+    assert_ne!(oof(&named), oof(&other));
+    data["numbered_rows"] = json!(true);
+    let unnamed = run(recipe(file("sample_id", &numbers)), &data).unwrap();
+    assert_eq!(oof(&unnamed), oof(&counted));
+    data.as_object_mut().unwrap().remove("numbered_rows");
+    let strange = (0..12).map(|row| format!("leaf{row}")).collect::<Vec<_>>();
+    let refused = run(recipe(file("sample_id", &strange)), &data).unwrap_err();
+    assert!(refused.contains("name the column `index`"), "{refused}");
+}
+
 /// Kennard-Stone after a scaling measures the distances on the scaled spectra. The models
 /// still scale with their own training rows.
 #[test]

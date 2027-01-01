@@ -108,7 +108,7 @@ X = rng.normal(size=(48, 31))
 y = 2 * X[:, 10] - X[:, 20] + rng.normal(scale=0.1, size=48)
 dataset = SpectroDataset("worked_node")
 dataset.add_samples(X[:40], {"partition": "train"},
-                    headers=[str(i) for i in range(31)])
+                    feature_names=[str(i) for i in range(31)])
 dataset.add_samples(X[40:], {"partition": "test"})
 dataset.add_targets(y.reshape(-1, 1))
 

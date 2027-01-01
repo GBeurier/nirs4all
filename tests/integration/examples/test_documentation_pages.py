@@ -51,7 +51,7 @@ PAGES = [
 ]
 # These pages use the files of the guide, and the model of its first page.
 GUIDE_PAGES = [
-    page.relative_to(DOCS).as_posix() for folder, text in (("guide", "```python"), ("reference/nodes", '"dataset.json"')) for page in sorted((DOCS / folder).glob("*.md")) if text in page.read_text(encoding="utf-8")
+    page.relative_to(DOCS).as_posix() for folder, text in (("guide", "```python"), ("reference/nodes", "```python")) for page in sorted((DOCS / folder).glob("*.md")) if text in page.read_text(encoding="utf-8")
 ]
 GUIDE_FILES = DOCS / "_downloads" / "guide"
 COMMON_IMPORTS = """

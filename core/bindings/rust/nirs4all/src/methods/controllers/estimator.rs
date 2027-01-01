@@ -3749,8 +3749,9 @@ mod tests {
         let path = std::env::var_os("N4M_ESTIMATOR_ROLES_FIXTURE")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
-                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../../../nirs4all-methods/parity/fixtures/estimator_roles_n4me.json")
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+                    "../../../../../nirs4all-methods/parity/fixtures/estimator_roles_n4me.json",
+                )
             });
         serde_json::from_str(&std::fs::read_to_string(path).expect("n4m roles fixture")).unwrap()
     }

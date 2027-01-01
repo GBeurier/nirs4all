@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Changed
+
+- IO 0.9 reads the datasets. In a fold file, `sample_id`, `id` or `sample` names samples and `index` counts the rows of the features file. Check the folds of earlier runs that read such a file. The [IO changelog](https://github.com/GBeurier/nirs4all-io/blob/main/CHANGELOG.md) lists the other changes.
+- Formats 0.7 opens the vendor files.
+
+### Fixed
+
+- A Keras classifier compiled with a loss that has `from_logits=True` keeps that option in training, and its predictions are probabilities. Keras 3.16 lost it.
+- XGBoost classifiers accept classes that do not start at 0 or have gaps, such as 1 and 2. They were refused.
+- A `ColumnTransformer` as first step finds its columns by name or wavelength in every named dataset, and not only in a `MultimodalDataset`.
+- `export_onnx_neural` accepts models trained on wavelengths.
+- `tuning_best_params` gives tuples back as tuples.
+- Python 3.14 can install `nirs4all[onnx]`.
+- The guides no longer promise the `verbose` setting of `finetune_params`, which has no effect. Read the trials in `result.searches`.
+
 ## [1.11.1] - 2026-12-31
 
 ### Added

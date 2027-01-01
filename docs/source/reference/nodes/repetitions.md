@@ -234,6 +234,7 @@ pipeline:
 :::{tab-item} Python
 :sync: python
 
+<!-- docs-test: skip, needs a dataset with four scans per sample -->
 ```python
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold

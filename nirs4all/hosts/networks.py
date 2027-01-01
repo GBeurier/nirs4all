@@ -222,7 +222,7 @@ class NetworkHost(SklearnHost):
         found = imported(name)
         if found is None or not self.owns(found):
             return None
-        library = f"{self.network.library} {metadata.version(self.network.library)}"
+        library = f"{self.network.library} {_version(self.network.library)}"
         params: list[dict[str, Any]] = [{"name": name, "type": "any", "default": None} for name in self.options]
         params += [] if self.watched is None else [{"name": "validation_split", "type": "any", "default": self.watched}]
         capabilities = ["open_params", "predict_proba", "warm_start", "watched_training"]
@@ -234,6 +234,14 @@ class NetworkHost(SklearnHost):
     def _continued(self, made: Network, state: bytes) -> Network:
         made.start = pickle.loads(state)
         return made
+
+
+def _version(library: str) -> str:
+    """The version of a library. Several distributions can install it, as `tensorflow-cpu` for `tensorflow`."""
+    try:
+        return metadata.version(library)
+    except metadata.PackageNotFoundError:
+        return str(import_module(library).__version__)
 
 
 def column_targets(rows: Rows) -> Rows:

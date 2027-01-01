@@ -1430,7 +1430,9 @@ fn fit_dsl_fields(
                 needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
             }
             DslDatasetRule::ListedFolds => {
-                fold_file = listed_folds_of(needs.split.as_ref())?;
+                let (listed, unknown) = listed_folds_of(needs.split.as_ref(), &given)?.unzip();
+                fold_file = listed;
+                warnings.extend(unknown.flatten());
                 let rows = rows_of(&given, &groups);
                 let listed = match &mut fold_file {
                     Some(folds) => {
@@ -1575,6 +1577,7 @@ fn fit_dsl_fields(
     let known = known.and_then(|audit| audit.get("dataset_content_identity"));
     let identity = super::training_dataset::identity(written, known);
     let unnamed = unnamed_rows(&features.dataset);
+    let row_samples = super::training_dataset::row_samples(&features.dataset, &unnamed);
     let names = NotGiven::NAMES.to_owned();
     not_given.0.insert(names, unnamed.clone());
     let units = input.aggregate.map(|by| by.units(&features.dataset));
@@ -1799,6 +1802,7 @@ fn fit_dsl_fields(
     metadata.insert("raw_source_schema".into(), schema);
     metadata.extend(identity);
     metadata.extend(own_rows);
+    metadata.extend(row_samples);
     metadata.insert(NUMBERED.into(), json!(unnamed));
     if unnamed_targets(&features.dataset["dataset"]) {
         metadata.insert(UNNAMED_TARGETS.into(), json!(true));

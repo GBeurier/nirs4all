@@ -20,7 +20,7 @@ use crate::n4a_owner_portable::{read_stored_training, StoredFit};
 use crate::pipeline_robustness::{prediction_rows, Callback};
 use crate::pipeline_workflow::dsl_repetitions::one_row_per_sample;
 use crate::pipeline_workflow::dsl_sources::{new_rows, with_unread};
-use crate::pipeline_workflow::{parent_of_plan, unnamed_of_plan, FittedPipeline};
+use crate::pipeline_workflow::{parent_of_plan, samples_of_plan, unnamed_of_plan, FittedPipeline};
 
 /// Calibrate the model of a run on the rows of `dataset`, or apply `calibration` to them.
 #[derive(Deserialize)]
@@ -173,8 +173,8 @@ impl ModelCalibration {
         let trained = pipeline.training();
         let unnamed = unnamed_of_plan(pipeline.plan());
         let same = rows.row_identity.is_of(parent_of_plan(pipeline.plan()));
-        let numbers = &rows.row_identity.numbered_rows;
-        if let Some(known) = known_samples(trained, unnamed, rows.names(), numbers, same) {
+        let samples = samples_of_plan(pipeline.plan());
+        if let Some(known) = known_samples(trained, unnamed, &samples, &rows, same) {
             know_units(&mut options, &record, &known);
             let ids = options.training_ids.get_or_insert_with(BTreeSet::new);
             ids.extend(known);
@@ -285,39 +285,93 @@ pub(crate) fn training_samples(package: &PortablePredictorPackage) -> BTreeSet<S
         let samples = entry.physical_sample_ids.iter();
         samples.chain(&entry.origin_sample_ids)
     });
-    samples.map(ToString::to_string).collect()
+    let mut samples = samples.map(ToString::to_string).collect::<BTreeSet<_>>();
+    let named = samples_of_plan(&package.effective_plan);
+    let named = named.into_iter().filter(|(row, _)| samples.contains(row));
+    let named = named.map(|(_, sample)| sample).collect::<Vec<_>>();
+    samples.extend(named);
+    samples
 }
 
-/// The samples of `trained` that the `names` of other rows can be compared with, or `None` when
+/// Rows that are compared with those of a training.
+pub(crate) trait NamedRows {
+    /// The names of the rows and of their samples.
+    fn all_names(&self) -> impl Iterator<Item = &String>;
+    /// Those that nobody gave.
+    fn numbers(&self) -> &BTreeSet<String>;
+    /// Whether the user named each row, or its sample.
+    fn are_named(&self) -> bool {
+        !self.all_names().any(|name| self.numbers().contains(name))
+    }
+}
+
+impl NamedRows for ConformalRows {
+    fn all_names(&self) -> impl Iterator<Item = &String> {
+        self.names()
+    }
+    fn numbers(&self) -> &BTreeSet<String> {
+        &self.row_identity.numbered_rows
+    }
+    fn are_named(&self) -> bool {
+        let samples = self.origin_ids.as_ref().unwrap_or(&self.sample_ids);
+        let mut names = self.sample_ids.iter().zip(samples);
+        names.all(|names| !(self.numbers().contains(names.0) && self.numbers().contains(names.1)))
+    }
+}
+
+/// The names of rows, and those that nobody gave.
+impl NamedRows for (&[String], &BTreeSet<String>) {
+    fn all_names(&self) -> impl Iterator<Item = &String> {
+        self.0.iter()
+    }
+    fn numbers(&self) -> &BTreeSet<String> {
+        self.1
+    }
+}
+
+/// The samples of `trained` that the names of other `rows` can be compared with, or `None` when
 /// nobody can know whether the model has seen these rows. `unnamed` are the names of the training
-/// that nobody gave, and `numbers` those of the rows: they are the same rows in the `same` dataset
-/// alone. Another name that is in both is one sample everywhere.
-pub(crate) fn known_samples<'a>(
+/// that nobody gave, and `samples` those of their samples. Two rows that nobody named are the same
+/// in the `same` dataset alone. Another name that is in both is one sample everywhere.
+pub(crate) fn known_samples(
     mut trained: BTreeSet<String>,
     unnamed: Option<BTreeSet<String>>,
-    mut names: impl Iterator<Item = &'a String> + Clone,
-    numbers: &BTreeSet<String>,
+    samples: &BTreeMap<String, String>,
+    rows: &impl NamedRows,
     same: bool,
 ) -> Option<BTreeSet<String>> {
-    let is_unnamed = |name: &String| unnamed.as_ref().is_none_or(|all| all.contains(name));
-    let every = !trained.iter().any(is_unnamed) && !names.clone().any(|n| numbers.contains(n));
-    if same || every {
+    if same {
         return Some(trained);
     }
+    let is_named = |name: &String| {
+        let unnamed = unnamed.as_ref();
+        unnamed.is_some_and(|all| !all.contains(name)) || samples.contains_key(name)
+    };
+    let every = trained.iter().all(is_named) && rows.are_named();
     let unnamed = unnamed.unwrap_or_default();
-    trained.retain(|name| !unnamed.contains(name) && !numbers.contains(name));
-    names.any(|name| trained.contains(name)).then_some(trained)
+    trained.retain(|name| !unnamed.contains(name) && !rows.numbers().contains(name));
+    let seen = every || rows.all_names().any(|name| trained.contains(name));
+    seen.then_some(trained)
 }
 
 /// The scans of one sample are one unit of a calibration that names none: `repetition` is their
 /// column. The units that the record has itself come first.
 pub(crate) fn unit_of_scans(options: &mut ConformalOptions, record: &Value, repetition: &Value) {
     let raw = &record["dataset"];
+    let column = repetition.as_str();
+    let column = column.filter(|column| raw["metadata"][*column].is_array());
     if options.unit.is_none() && raw[OWN_UNITS].is_null() {
-        let column = repetition.as_str();
-        let column = column.filter(|column| raw["metadata"][*column].is_array());
         options.unit = column.map(String::from);
     }
+    // The samples are the only names of the scans: the training compares them with its own samples.
+    // For scans with their own names, `column` can hold a unit that the training knows nothing of.
+    let samples = column.is_some_and(|column| raw["metadata"][column] == record["origin_ids"]);
+    let unnamed = io::unnamed_rows(record);
+    let scans = raw["sample_ids"].as_array().into_iter().flatten();
+    let nameless = scans
+        .filter_map(Value::as_str)
+        .all(|id| unnamed.contains(id));
+    options.unit_is_sample = samples && nameless && options.unit.as_deref() == column;
 }
 
 /// Add the units of the samples that `trained` the model, when the record holds all these samples.
@@ -624,7 +678,10 @@ impl Points {
         }
         rows.origin_ids = Some(at.iter().map(|at| labelled.origins[*at].clone()).collect());
         rows.truth = labelled.truth(&at, self, &mut rows)?;
+        let absent = |unit: &str| labelled.raw["metadata"][unit].is_null();
         rows.unit_ids = match &options.unit {
+            // New rows without this column are named by their samples.
+            Some(unit) if options.unit_is_sample && absent(unit) => None,
             Some(unit) => Some(labelled.units(&at, unit)?),
             None if labelled.raw["independent_unit_ids"].is_array() => {
                 options.unit = Some(OWN_UNITS.into());

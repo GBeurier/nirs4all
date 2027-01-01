@@ -94,10 +94,9 @@ def run_on_core(
         search = Tuning(tuning)
         beside["tuning"] = search.options
         pipelines = [_with_steps(pipeline, searched_steps) for pipeline in pipelines]
-    tables = [data.multimodal if isinstance(data, Dataset) else data for data in datasets]
-    if any(isinstance(data, MultimodalDataset) for data in tables):
-        pipelines = [_with_steps(pipeline, lambda steps: _named_columns(steps, tables)) for pipeline in pipelines]
     records = [item for data in datasets for item in items_of(data)]
+    tables = [_column_names(item["dataset"]["dataset"]["sources"]) for item in records]
+    pipelines = [_with_steps(pipeline, lambda steps: _named_columns(steps, tables)) for pipeline in pipelines]
     beside.update(save_charts=charts, plots_visible=visible)
     if test is not None:
         beside["test_data"] = record_of(test)
@@ -106,8 +105,10 @@ def run_on_core(
     try:
         runs = run_pipelines(records, pipelines, options=beside, host=PythonHost(), methods_library_path=methods_library(), workspace=workspace, results_path=results_path, trials=None if search is None else search.follow, **computing)
     except ValueError as error:
-        if "could not convert string to float" in str(error) and (words := _words(tables)):
+        if "could not convert string to float" in str(error) and (words := _words([data.multimodal if isinstance(data, Dataset) else data for data in datasets])):
             raise ValueError(f"{error}\n{words}") from error
+        if "columns using strings is only supported" in str(error):
+            raise ValueError(f"{error}\nOnly a first step can name its columns, and every dataset needs the same columns: use their positions here.") from error
         raise
     if all("blocks" in run._record for run in runs):
         return runs
@@ -252,9 +253,17 @@ def _item(rows: Rows, given: SpectroDataset | None) -> dict[str, Any]:
     return item
 
 
-def _named_columns(steps: list[Any], datasets: Sequence[Any]) -> list[Any]:
+def _column_names(sources: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """The names of the columns of each source. A band has the text of its position, and a series of other lengths has none."""
+    names = {}
+    for source in sources:
+        bands = (source.get("axis_coordinates") or {}).get("feature") or []
+        names[source["name"]] = list(map(str, source.get("feature_names") or [])) or [f"{band:.15g}" for band in bands]
+    return names
+
+
+def _named_columns(steps: list[Any], tables: list[dict[str, list[str]]]) -> list[Any]:
     """The recipe with the positions of the columns that a first `ColumnTransformer` names: a step reads no names."""
-    tables = [{name: list(map(str, source.feature_names or [])) for name, source in data.sources.items()} for data in datasets if isinstance(data, MultimodalDataset)]
     if not tables or any(table != tables[0] for table in tables):
         return steps
     if len(tables[0]) == 1:

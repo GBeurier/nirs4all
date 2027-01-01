@@ -58,7 +58,6 @@ print(f"Best score: {result.best_score:.4f}")
         "n_trials": 20,              # Number of optimization trials
         "sampler": "tpe",            # Search method
         "approach": "grouped",       # "grouped" (default) or "single"
-        "verbose": 1,                # Logging verbosity (0, 1, or 2)
         "eval_mode": "mean",         # For grouped: "mean" (default) or "best"
         "seed": 42,                  # Reproducible optimization
         "metric": "rmse",           # Metric to optimize (auto-infers direction)
@@ -155,7 +154,7 @@ Pruners terminate unpromising trials early, saving computation time:
 
 ### Custom Metrics
 
-By default, finetuning minimizes MSE for regression or maximizes balanced accuracy for classification. Use `metric` to optimize for a different objective:
+By default, a search minimizes the mean RMSE of the inner folds for a regression, and maximizes the balanced accuracy for a classification. Use `metric` to optimize for a different objective:
 
 <!-- docs-test: skip, part of a step -->
 ```python
@@ -498,7 +497,7 @@ new search.
 2. **Use TPE for refinement**: Switch to `sampler="tpe"` with more trials for fine-tuning
 3. **Set reasonable bounds**: Keep parameter ranges realistic to avoid wasted trials
 4. **Use log-scale for regularization**: Parameters like `alpha`, `learning_rate` benefit from `('float_log', ...)`
-5. **Monitor progress**: Use `verbose=2` to see trial-by-trial progress
+5. **Read the trials**: `result.searches` has the parameters and the score of each trial
 6. **Use cross-validation**: Ensure robust evaluation with multiple folds
 7. **Seed for reproducibility**: Always set `seed` when comparing configurations
 8. **Multi-phase for large spaces**: Use random exploration followed by TPE exploitation

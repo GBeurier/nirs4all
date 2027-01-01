@@ -37,14 +37,27 @@ class ResultRow(dict[str, Any]):
 
 
 def _numbers(value: Any) -> Any:
-    """Copy the search values, restoring the numbers that JSON cannot write."""
+    """Copy the search values, restoring the numbers and the tuples that JSON cannot write."""
     if isinstance(value, list):
         return [_numbers(item) for item in value]
     if isinstance(value, dict):
         if value.keys() == {"float"} and value["float"] in ("nan", "inf", "-inf"):
             return float(value["float"])
+        if value.keys() == {"tuple"} and isinstance(value["tuple"], list):
+            return tuple(_numbers(value["tuple"]))
         return {key: _numbers(item) for key, item in value.items()}
     return value
+
+
+def _same_columns(schema: dict[str, Any], names: list[str]) -> bool:
+    """Whether these are the columns of a model, by their names or by the positions of its bands."""
+    bands = schema["axis_coordinates"].get("feature")
+    if bands is None:
+        return schema["feature_names"] in (None, names)
+    try:
+        return [float(name) for name in names] == bands
+    except ValueError:
+        return False
 
 
 def _shaped(row: dict[str, Any]) -> dict[str, Any]:
@@ -551,10 +564,9 @@ class RunResult:
             raise ValueError("neural export requires one final regression model with at most one input transform")
         meta = plan["campaign"]["metadata"]
         schema = meta["raw_source_schema"]
-        if (schema["axes"] != ["sample", "feature"] or schema["axis_units"] or schema["axis_coordinates"]
-                or schema["shape"][1] != len(features)):
-            raise ValueError("neural export needs a tabular input without additional axis metadata")
-        if schema["feature_names"] is not None and schema["feature_names"] != features:
+        if schema["axes"] != ["sample", "feature"] or schema["shape"][1] != len(features):
+            raise ValueError(f"neural export needs one table, with a name for each of its {schema['shape'][1]} columns")
+        if not _same_columns(schema, features):
             raise ValueError("feature_names must match the fitted columns in order")
         if not meta.get("unnamed_targets") and outputs[0]["target_names"] != targets:
             raise ValueError("target_names must match the fitted targets in order")

@@ -135,7 +135,7 @@ jobs:
             --only-binary=nirs4all,nirs4all-core,dag-ml,dag-ml-data,nirs4all-io,nirs4all-formats,nirs4all-methods,pls4all \
             "nirs4all[onnx]==$SDK_VERSION" "nirs4all-core==$CORE_PYTHON_VERSION" "dag-ml==$DAG_VERSION" \
             "nirs4all-io==$IO_VERSION" "nirs4all-methods==$METHODS_VERSION" "pls4all==$METHODS_VERSION" \
-            dag-ml-data==0.4.0 nirs4all-formats==0.6.0 PyYAML
+            dag-ml-data==0.4.0 nirs4all-formats==0.7.0 PyYAML
           "$PYTHON" -m pip check
           library=$("$PYTHON" -I -c 'from pathlib import Path; import n4m; print(Path(n4m.__file__).parent / "lib/libn4m.so")')
           echo "N4M_LIBRARY_PATH=$library" >> "$GITHUB_ENV"

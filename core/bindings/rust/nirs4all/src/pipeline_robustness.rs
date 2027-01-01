@@ -23,7 +23,7 @@ use crate::pipeline_uncertainty::{
 };
 use crate::pipeline_workflow::dsl_series::tables;
 use crate::pipeline_workflow::dsl_sources::with_training_bands;
-use crate::pipeline_workflow::{parent_of_plan, retrain, unnamed_of_plan};
+use crate::pipeline_workflow::{parent_of_plan, retrain, samples_of_plan, unnamed_of_plan};
 
 const KINDS: &str =
     "spectral_noise, spectral_offset, spectral_slope, spectral_scale or spectral_shift";
@@ -389,6 +389,7 @@ fn no_intervals() -> ConformalOptions {
         multi_target_policy: ConformalMultiTargetPolicy::Marginal,
         small_sample_policy: ConformalSmallSamplePolicy::Error,
         unit: None,
+        unit_is_sample: false,
         group_by: Vec::new(),
         classes: Vec::new(),
         training_ids: None,
@@ -528,7 +529,9 @@ pub fn robustness(
         let same = rows.0.row_identity.is_of(fitted);
         let unnamed = unnamed_of_plan(pipeline.plan());
         let numbers = &rows.0.row_identity.numbered_rows;
-        let known = known_samples(trained, unnamed, names.iter(), numbers, same).into_iter();
+        let samples = samples_of_plan(pipeline.plan());
+        let named = (names.as_slice(), numbers);
+        let known = known_samples(trained, unnamed, &samples, &named, same).into_iter();
         let given = rows.0.named_training(audit.training_ids.as_ref());
         known.chain(given).reduce(|mut all, more| {
             all.extend(more);

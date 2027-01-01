@@ -81,6 +81,8 @@ class MethodsLookupTest(unittest.TestCase):
             self.assertEqual(_library(None), str(Path(n4m.library_path()).resolve()))
             os.environ["N4M_LIB_PATH"] = "secondary"
             self.assertEqual(_library(None), str(Path("secondary").resolve()))
+            os.environ["N4M_LIB_PATH"] = str(Path(n4m.library_path()).parent)
+            self.assertEqual(_library(None), str(Path(n4m.library_path()).resolve()))
             os.environ["N4M_LIBRARY_PATH"] = "primary"
             self.assertEqual(_library(None), str(Path("primary").resolve()))
             self.assertEqual(_library("explicit"), str(Path("explicit").resolve()))

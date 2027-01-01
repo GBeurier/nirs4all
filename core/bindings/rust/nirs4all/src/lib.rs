@@ -1088,8 +1088,9 @@ mod tests {
         }
         // workflow: compile, fit, predict; conformal: fit, predict; methods package: predict,
         // import, export; canonical: produce, inspect, predict, calibrate, retrain;
-        // storage: inspect, read, write, update. ONNX linear: inspect and write.
-        assert_eq!(checked, 19);
+        // storage: inspect, read, write, update. ONNX linear: inspect and write. ONNX neural:
+        // inspect, write and predict.
+        assert_eq!(checked, 22);
     }
 
     #[test]

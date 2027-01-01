@@ -1,0 +1,1318 @@
+{
+ "schema": "nirs4all.saved-files.v1",
+ "written_by": {
+  "nirs4all": "1.11.1",
+  "nirs4all-core": "0.11.3",
+  "nirs4all-methods": "1.11.0",
+  "dag-ml": "0.13.1",
+  "scikit-learn": "1.9.1",
+  "torch": "2.13.0+cpu"
+ },
+ "cases": [
+  {
+   "name": "recipe",
+   "kind": "recipe",
+   "covers": [
+    "recipe only"
+   ],
+   "file": "recipe.n4a",
+   "data": "recipe.data.json",
+   "open": {
+    "atol": 1e-10,
+    "inventory": [
+     {
+      "members": [
+       {
+        "path": "recipe.json",
+        "byte_length": 213,
+        "sha256": "edb7efb1626e72e4a387f39b7da984cbdc0dc06f08db34086b80d3f1df6ffe27"
+       }
+      ],
+      "artifacts": [
+       {
+        "id": "recipe",
+        "kind": "recipe",
+        "owner": "nirs4all"
+       }
+      ]
+     }
+    ]
+   },
+   "retrain": {
+    "atol": 1e-10,
+    "inventory": [
+     {
+      "variants": [
+       {
+        "n_components": 4,
+        "rmse": 0.12975789887818218,
+        "predictions": [
+         0.8783880470861218,
+         0.9656982536337775,
+         0.9417881139007488,
+         1.0967954811275082,
+         1.2193170496939976,
+         1.1531369331988077,
+         1.168440097792932,
+         1.033581317604602,
+         0.7886745439061073,
+         0.8178888210636892,
+         0.7885184476219851,
+         0.5323436052565033,
+         0.18993043204753818,
+         0.1349927933062408,
+         0.20301668548243662,
+         0.1617768295882903,
+         0.2326388558234919,
+         0.27359302078084385,
+         0.27682861451058827,
+         0.34304876103084736,
+         0.2521740297086701,
+         0.2443340939944792,
+         0.3508444314875419,
+         0.2713569322661896,
+         0.33297575258125367,
+         0.43400158354846496,
+         0.5088988418951446,
+         0.6176958272215384,
+         0.4619427046962902,
+         0.6970495252078397,
+         0.7687563854767115,
+         0.7561172402967484,
+         1.0095711220961494,
+         0.8589081121152885,
+         1.1036263660446233,
+         1.2786520527370948,
+         1.081998548404362,
+         1.2512938345563627,
+         1.208532159837065,
+         1.3026979095021096
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pls",
+   "kind": "canonical",
+   "covers": [
+    "preprocessing and PLS",
+    "declared folds",
+    "groups",
+    "search with several variants"
+   ],
+   "file": "pls.n4a",
+   "query": "pls.data.json",
+   "data": "pls.data.json",
+   "open": {
+    "atol": 1e-10,
+    "inventory": [
+     {
+      "members": [
+       {
+        "path": "dagml/facets/9372c470eeadd5ecd9c3c74c2b3cb633f8e2f2fad799250a0f70d652b6b825e4/states/b45e3c99ec9d430869d10b3e92e82138e6b03ade9368d304747b8c46bf65ab63.bin",
+        "byte_length": 202,
+        "sha256": "b45e3c99ec9d430869d10b3e92e82138e6b03ade9368d304747b8c46bf65ab63"
+       },
+       {
+        "path": "dagml/facets/9372c470eeadd5ecd9c3c74c2b3cb633f8e2f2fad799250a0f70d652b6b825e4/states/ca0dc30fb57b4673244ce94ec96b034b8eb7dd5b7746ef1b878d7cd4f404ee45.bin",
+        "byte_length": 2577,
+        "sha256": "ca0dc30fb57b4673244ce94ec96b034b8eb7dd5b7746ef1b878d7cd4f404ee45"
+       },
+       {
+        "path": "dagml/model.json",
+        "byte_length": 94392,
+        "sha256": "1ff61ed9884aed33d0d30ac53cc80e0659b916fb267273140e26fd8dca88c6e1"
+       },
+       {
+        "path": "dagml/plan.json",
+        "byte_length": 39280,
+        "sha256": "6cfb68d87f9261f8a177e3f0284ca18acd26c64f7dd9839529c1838eedee655d"
+       },
+       {
+        "path": "dagml/prediction.json",
+        "byte_length": 70,
+        "sha256": "47881018cf0854ff555bb59bf58503c562a5976438601680caa8d63429e0e731"
+       },
+       {
+        "path": "dagml/recipe.json",
+        "byte_length": 1472,
+        "sha256": "39a264dbf3c09d390cef4b3eb448a7a60df5268bc161c90d49f3deec5744a635"
+       },
+       {
+        "path": "dagml/result.json",
+        "byte_length": 110084,
+        "sha256": "c56aa1e75e77dca518f3e9cffbe8ceb069841c66113c06522a59c173ca840374"
+       },
+       {
+        "path": "dagml/run.json",
+        "byte_length": 15413,
+        "sha256": "fb96059456bab19da5eab98c810a3af105db4db0cb301a93c14c78b995b4feb9"
+       },
+       {
+        "path": "dagml/score.json",
+        "byte_length": 11956,
+        "sha256": "a2372cf0528f562d8503dc08c373ad6a806f230421b5a20151c51c923186d14a"
+       }
+      ],
+      "artifacts": [
+       {
+        "id": "recipe",
+        "kind": "recipe",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "bundle",
+        "kind": "attachment",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "score",
+        "kind": "score",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "prediction",
+        "kind": "prediction",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "plan",
+        "kind": "attachment",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "run",
+        "kind": "run",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "result",
+        "kind": "result",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "evidence",
+        "kind": "training_evidence",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "model",
+        "kind": "model",
+        "owner": "dag-ml"
+       }
+      ]
+     }
+    ]
+   },
+   "predict": {
+    "atol": 1e-10,
+    "predictions": {
+     "nir-02": {
+      "y": 1.0427568209080125
+     },
+     "nir-38": {
+      "y": 0.24416477837834483
+     },
+     "nir-11": {
+      "y": 0.5171291464826788
+     },
+     "nir-24": {
+      "y": 0.9762122497365432
+     }
+    }
+   },
+   "retrain": {
+    "atol": 1e-10,
+    "predictions": {
+     "nir-02": {
+      "y": 1.3572228226169367
+     },
+     "nir-38": {
+      "y": 0.13317838157749368
+     },
+     "nir-11": {
+      "y": 0.01716791798006185
+     },
+     "nir-24": {
+      "y": 1.2698286997488355
+     }
+    },
+    "scores": {
+     "y variant:99c0cc398ba06214 validation native.fold.0": 0.36780130885240764,
+     "y variant:99c0cc398ba06214 validation native.fold.1": 0.16163499747112287,
+     "y variant:99c0cc398ba06214 validation native.fold.2": 0.38460425438353546,
+     "y variant:99c0cc398ba06214 validation avg": 0.321104400307724,
+     "y variant:99c0cc398ba06214 validation w_avg": 0.321104400307724,
+     "y variant:dda2902dbf1fb660 validation native.fold.0": 0.32546091061673627,
+     "y variant:dda2902dbf1fb660 validation native.fold.1": 0.3149105046613455,
+     "y variant:dda2902dbf1fb660 validation native.fold.2": 0.3112569578614688,
+     "y variant:dda2902dbf1fb660 validation avg": 0.31726661979199483,
+     "y variant:dda2902dbf1fb660 validation w_avg": 0.31726661979199483,
+     "y variant:dda2902dbf1fb660 train native.fold.0": 0.20441869361237758,
+     "y variant:dda2902dbf1fb660 train_pool native.fold.0": 0.2513290067725685,
+     "y variant:dda2902dbf1fb660 train native.fold.1": 0.2190071034390149,
+     "y variant:dda2902dbf1fb660 train_pool native.fold.1": 0.25501427976981866,
+     "y variant:dda2902dbf1fb660 train native.fold.2": 0.16411795599129683,
+     "y variant:dda2902dbf1fb660 train_pool native.fold.2": 0.22416534134034385,
+     "y variant:dda2902dbf1fb660 final None": 0.220957048431065,
+     "y None train avg": 0.22179317809964827,
+     "y None train w_avg": 0.22161179331822523,
+     "y variant:99c0cc398ba06214 train native.fold.0": 0.2771078118312733,
+     "y variant:99c0cc398ba06214 train native.fold.1": 0.3594862808700803,
+     "y variant:99c0cc398ba06214 train native.fold.2": 0.2681574580820808,
+     "y variant:99c0cc398ba06214 train avg": 0.3075976248375502,
+     "y variant:99c0cc398ba06214 train w_avg": 0.30723945412001197
+    }
+   }
+  },
+  {
+   "name": "stack",
+   "kind": "pipeline",
+   "covers": [
+    "stack"
+   ],
+   "file": "stack.json",
+   "query": "stack.query.json",
+   "data": "stack.data.json",
+   "open": {
+    "atol": 1e-10,
+    "inventory": [
+     {
+      "schema": "nirs4all.native-stack.v1",
+      "schema_version": 2,
+      "config": {
+       "stack": {
+        "method_id": "models.ensembles.moment_stack",
+        "bases": [
+         {
+          "method_id": "models.regularized.ridge",
+          "role": "regressor",
+          "params": {
+           "alpha": 0.25,
+           "scale_x": true
+          }
+         },
+         {
+          "method_id": "models.regularized.ridge",
+          "role": "regressor",
+          "params": {
+           "alpha": 16.0,
+           "scale_x": true
+          }
+         }
+        ],
+        "inner_folds": 2,
+        "ridge_lambda": 0.75
+       },
+       "source_id": "spectra"
+      }
+     }
+    ],
+    "scores": {
+     "response variant:4ccfaf261bec19d5 validation native.fold.0.inner.fold0": 3.1911111255536113,
+     "response variant:4ccfaf261bec19d5 validation native.fold.0.inner.fold1": 6.20181731383445,
+     "response variant:4ccfaf261bec19d5 validation native.fold.0": 3.652546765440104,
+     "response variant:4ccfaf261bec19d5 validation native.fold.1.inner.fold0": 6.927610221258329,
+     "response variant:4ccfaf261bec19d5 validation native.fold.1.inner.fold1": 5.305380617077676,
+     "response variant:4ccfaf261bec19d5 validation native.fold.1": 3.676653729935569,
+     "response variant:4ccfaf261bec19d5 validation avg": 3.6646200705923184,
+     "response variant:4ccfaf261bec19d5 validation w_avg": 3.6646200705923184,
+     "response variant:4ccfaf261bec19d5 train native.fold.0.inner.fold0": 0.14772132768805657,
+     "response variant:4ccfaf261bec19d5 train_pool native.fold.0.inner.fold0": 2.258872706272529,
+     "response variant:4ccfaf261bec19d5 train native.fold.0.inner.fold1": 0.19896285369478212,
+     "response variant:4ccfaf261bec19d5 train_pool native.fold.0.inner.fold1": 4.387603230200238,
+     "response variant:4ccfaf261bec19d5 train native.fold.0": 1.132930224174068,
+     "response variant:4ccfaf261bec19d5 train_pool native.fold.0": 2.704129135837827,
+     "response variant:4ccfaf261bec19d5 train native.fold.1.inner.fold0": 0.01694547558407395,
+     "response variant:4ccfaf261bec19d5 train_pool native.fold.1.inner.fold0": 4.898574819619766,
+     "response variant:4ccfaf261bec19d5 train native.fold.1.inner.fold1": 0.08942053313435144,
+     "response variant:4ccfaf261bec19d5 train_pool native.fold.1.inner.fold1": 3.752003433088083,
+     "response variant:4ccfaf261bec19d5 train native.fold.1": 1.5234731352336914,
+     "response variant:4ccfaf261bec19d5 train_pool native.fold.1": 2.8141386820506824,
+     "response variant:4ccfaf261bec19d5 train stacking.refit.inner.fold0": 1.042710621487577,
+     "response variant:4ccfaf261bec19d5 train_pool stacking.refit.inner.fold0": 2.4172707002016924,
+     "response variant:4ccfaf261bec19d5 train stacking.refit.inner.fold1": 1.406220655221333,
+     "response variant:4ccfaf261bec19d5 train_pool stacking.refit.inner.fold1": 2.4127776021645375,
+     "response variant:4ccfaf261bec19d5 final None": 1.8775750645714495,
+     "response None train avg": 2.1873656696372943,
+     "response None train w_avg": 2.1871444485527793
+    }
+   },
+   "predict": {
+    "atol": 1e-10,
+    "predictions": {
+     "s07": {
+      "response": -7.415333759152274
+     },
+     "unseen": {
+      "response": 3.9512299228289884
+     },
+     "s13": {
+      "response": 1.5952392684838586
+     }
+    }
+   },
+   "retrain": {
+    "atol": 1e-10,
+    "predictions": {
+     "s07": {
+      "response": 68.92789770112788
+     },
+     "unseen": {
+      "response": 38.95026596311039
+     },
+     "s13": {
+      "response": 43.62287683829307
+     }
+    },
+    "scores": {
+     "response variant:4ccfaf261bec19d5 validation native.fold.0.inner.fold0": 83.36231243684657,
+     "response variant:4ccfaf261bec19d5 validation native.fold.0.inner.fold1": 98.0919721517,
+     "response variant:4ccfaf261bec19d5 validation native.fold.0": 213.88787229696635,
+     "response variant:4ccfaf261bec19d5 validation native.fold.1.inner.fold0": 75.42543665760276,
+     "response variant:4ccfaf261bec19d5 validation native.fold.1.inner.fold1": 57.72069069539472,
+     "response variant:4ccfaf261bec19d5 validation native.fold.1": 196.68478884996358,
+     "response variant:4ccfaf261bec19d5 validation avg": 205.46645478116145,
+     "response variant:4ccfaf261bec19d5 validation w_avg": 205.46645478116145,
+     "response variant:4ccfaf261bec19d5 train native.fold.0.inner.fold0": 1.3652823714068176,
+     "response variant:4ccfaf261bec19d5 train_pool native.fold.0.inner.fold0": 58.95396140537164,
+     "response variant:4ccfaf261bec19d5 train native.fold.0.inner.fold1": 4.473572989832957,
+     "response variant:4ccfaf261bec19d5 train_pool native.fold.0.inner.fold1": 69.4335936557559,
+     "response variant:4ccfaf261bec19d5 train native.fold.0": 28.44047791992419,
+     "response variant:4ccfaf261bec19d5 train_pool native.fold.0": 152.57274117619616,
+     "response variant:4ccfaf261bec19d5 train native.fold.1.inner.fold0": 0.08691292348465265,
+     "response variant:4ccfaf261bec19d5 train_pool native.fold.1.inner.fold0": 53.33387314290195,
+     "response variant:4ccfaf261bec19d5 train native.fold.1.inner.fold1": 1.5515519323096991,
+     "response variant:4ccfaf261bec19d5 train_pool native.fold.1.inner.fold1": 40.82943452799757,
+     "response variant:4ccfaf261bec19d5 train native.fold.1": 17.288741188197093,
+     "response variant:4ccfaf261bec19d5 train_pool native.fold.1": 139.61340683621185,
+     "response variant:4ccfaf261bec19d5 train stacking.refit.inner.fold0": 39.11185263484763,
+     "response variant:4ccfaf261bec19d5 train_pool stacking.refit.inner.fold0": 64.90783715577028,
+     "response variant:4ccfaf261bec19d5 train stacking.refit.inner.fold1": 31.195069996063538,
+     "response variant:4ccfaf261bec19d5 train_pool stacking.refit.inner.fold1": 72.12891873785773,
+     "response variant:4ccfaf261bec19d5 final None": 51.924733246389586,
+     "response None train avg": 105.29458782980123,
+     "response None train w_avg": 105.0033413472963
+    }
+   }
+  },
+  {
+   "name": "multimodal",
+   "kind": "multimodal",
+   "covers": [
+    "several sources",
+    "several targets",
+    "missing values"
+   ],
+   "file": "multimodal.json",
+   "query": "multimodal.query.json",
+   "data": "multimodal.data.json",
+   "open": {
+    "atol": 1e-10,
+    "inventory": [
+     {
+      "schema": "nirs4all.native-multimodal.v1",
+      "schema_version": 1,
+      "config": {
+       "pipeline": {
+        "steps": [
+         {
+          "method_id": "preprocessing.scaling.standard_scale",
+          "role": "transformer",
+          "params": {}
+         },
+         {
+          "method_id": "models.regularized.ridge",
+          "role": "regressor",
+          "params": {
+           "scale_x": false
+          }
+         }
+        ],
+        "candidates": [
+         {
+          "alpha": 5.0
+         },
+         {
+          "alpha": 0.1
+         }
+        ]
+       },
+       "source_policies": [
+        {
+         "source_id": "spectra",
+         "encoder": "identity",
+         "missing_policy": "reject"
+        },
+        {
+         "source_id": "kinetics",
+         "encoder": "ragged_summary",
+         "missing_policy": "zero_with_indicator"
+        }
+       ],
+       "source_schemas": {
+        "spectra": {
+         "name": "spectra",
+         "representation_id": "signal_1d",
+         "axes": [
+          "sample",
+          "wavelength"
+         ],
+         "shape": [
+          null,
+          7
+         ],
+         "dtype": "float64",
+         "feature_names": null,
+         "axis_units": {},
+         "axis_coordinates": {}
+        },
+        "kinetics": {
+         "name": "kinetics",
+         "source_kind": "ragged_series",
+         "representation_id": "series_mv",
+         "axes": [
+          "sample",
+          "time",
+          "variable"
+         ],
+         "shape": [
+          null,
+          null,
+          2
+         ],
+         "dtype": "float64",
+         "channel_names": [
+          "a",
+          "b"
+         ],
+         "time_unit": "s",
+         "time_dtype": "float64"
+        }
+       },
+       "target_names": [
+        "protein",
+        "moisture"
+       ]
+      }
+     }
+    ],
+    "scores": {
+     "protein variant:8cdcac27f9e6166a validation core.fold.0": 0.5998494230073325,
+     "protein variant:8cdcac27f9e6166a validation core.fold.1": 0.8672617910962587,
+     "protein variant:8cdcac27f9e6166a validation avg": 0.7266072198940764,
+     "protein variant:8cdcac27f9e6166a validation w_avg": 0.7266072198940764,
+     "protein variant:7b74aa1ceeece00b validation core.fold.0": 0.5300150513734823,
+     "protein variant:7b74aa1ceeece00b validation core.fold.1": 0.869528383078492,
+     "protein variant:7b74aa1ceeece00b validation avg": 0.6961016598238907,
+     "protein variant:7b74aa1ceeece00b validation w_avg": 0.6961016598238907,
+     "protein variant:7b74aa1ceeece00b train core.fold.0": 0.0043479402603844594,
+     "protein variant:7b74aa1ceeece00b train_pool core.fold.0": 0.40066382996280836,
+     "protein variant:7b74aa1ceeece00b train core.fold.1": 0.002883497161007698,
+     "protein variant:7b74aa1ceeece00b train_pool core.fold.1": 0.5692441210137227,
+     "protein variant:7b74aa1ceeece00b final None": 0.0040937898034555,
+     "protein None train avg": 0.3496580727949901,
+     "protein None train w_avg": 0.33089514986970064,
+     "protein variant:8cdcac27f9e6166a train core.fold.0": 0.17586679714775544,
+     "protein variant:8cdcac27f9e6166a train core.fold.1": 0.11856559782304199,
+     "protein variant:8cdcac27f9e6166a train avg": 0.4293431646483081,
+     "protein variant:8cdcac27f9e6166a train w_avg": 0.42091839343669485,
+     "moisture variant:8cdcac27f9e6166a validation core.fold.0": 0.3192185053045834,
+     "moisture variant:8cdcac27f9e6166a validation core.fold.1": 0.26489388867741,
+     "moisture variant:8cdcac27f9e6166a validation avg": 0.2971551142060056,
+     "moisture variant:8cdcac27f9e6166a validation w_avg": 0.2971551142060056,
+     "moisture variant:7b74aa1ceeece00b validation core.fold.0": 0.2923806595387885,
+     "moisture variant:7b74aa1ceeece00b validation core.fold.1": 0.14774086377488346,
+     "moisture variant:7b74aa1ceeece00b validation avg": 0.2412550188304584,
+     "moisture variant:7b74aa1ceeece00b validation w_avg": 0.2412550188304584,
+     "moisture variant:7b74aa1ceeece00b train core.fold.0": 0.003163795199109177,
+     "moisture variant:7b74aa1ceeece00b train_pool core.fold.0": 0.22102870824834805,
+     "moisture variant:7b74aa1ceeece00b train core.fold.1": 0.0032589744540893915,
+     "moisture variant:7b74aa1ceeece00b train_pool core.fold.1": 0.09675046854431814,
+     "moisture variant:7b74aa1ceeece00b final None": 0.0034387043045110447,
+     "moisture None train avg": 0.12120694568067975,
+     "moisture None train w_avg": 0.09878594517289074,
+     "moisture variant:8cdcac27f9e6166a train core.fold.0": 0.13175867769205193,
+     "moisture variant:8cdcac27f9e6166a train core.fold.1": 0.12807760983637867,
+     "moisture variant:8cdcac27f9e6166a train avg": 0.19983270535030329,
+     "moisture variant:8cdcac27f9e6166a train w_avg": 0.19703524701096956
+    }
+   },
+   "predict": {
+    "atol": 1e-10,
+    "predictions": {
+     "fresh-9": {
+      "protein": 3.178539770201954,
+      "moisture": 3.2034530451269743
+     },
+     "fresh-1": {
+      "protein": 0.9078713852783817,
+      "moisture": 2.858478419480374
+     },
+     "fresh-6": {
+      "protein": 1.6722123084785585,
+      "moisture": 2.509535883402167
+     },
+     "fresh-3": {
+      "protein": 2.0101850888805997,
+      "moisture": 2.3441022245220027
+     }
+    }
+   },
+   "retrain": {
+    "atol": 1e-10,
+    "predictions": {
+     "fresh-9": {
+      "protein": 10.007678020527733,
+      "moisture": 10.745089753132586
+     },
+     "fresh-1": {
+      "protein": -1.5550997566742712,
+      "moisture": 7.491958930582373
+     },
+     "fresh-6": {
+      "protein": 3.9335815305347572,
+      "moisture": 5.6556773521445525
+     },
+     "fresh-3": {
+      "protein": 5.486229878885486,
+      "moisture": 5.358127004155569
+     }
+    },
+    "scores": {
+     "protein variant:8cdcac27f9e6166a validation core.fold.0": 2.2082840059348,
+     "protein variant:8cdcac27f9e6166a validation core.fold.1": 5.324401148673871,
+     "protein variant:8cdcac27f9e6166a validation avg": 3.86474570923715,
+     "protein variant:8cdcac27f9e6166a validation w_avg": 3.86474570923715,
+     "protein variant:7b74aa1ceeece00b validation core.fold.0": 1.9920569386397369,
+     "protein variant:7b74aa1ceeece00b validation core.fold.1": 5.275050951547074,
+     "protein variant:7b74aa1ceeece00b validation avg": 3.767372161285142,
+     "protein variant:7b74aa1ceeece00b validation w_avg": 3.767372161285142,
+     "protein variant:7b74aa1ceeece00b train core.fold.0": 0.02735317291200173,
+     "protein variant:7b74aa1ceeece00b train_pool core.fold.0": 1.5059599679433686,
+     "protein variant:7b74aa1ceeece00b train core.fold.1": 0.011742179285493759,
+     "protein variant:7b74aa1ceeece00b train_pool core.fold.1": 3.4533428760995086,
+     "protein variant:7b74aa1ceeece00b final None": 0.02795647069391158,
+     "protein None train avg": 1.8927954075455842,
+     "protein None train w_avg": 1.4554646486705018,
+     "protein variant:8cdcac27f9e6166a train core.fold.0": 1.1022102935360845,
+     "protein variant:8cdcac27f9e6166a train core.fold.1": 0.4967088083797976,
+     "protein variant:8cdcac27f9e6166a train avg": 2.3108134428532945,
+     "protein variant:8cdcac27f9e6166a train w_avg": 1.9754888968052873,
+     "moisture variant:8cdcac27f9e6166a validation core.fold.0": 1.618012326005642,
+     "moisture variant:8cdcac27f9e6166a validation core.fold.1": 1.1107782493578746,
+     "moisture variant:8cdcac27f9e6166a validation avg": 1.422941646537923,
+     "moisture variant:8cdcac27f9e6166a validation w_avg": 1.422941646537923,
+     "moisture variant:7b74aa1ceeece00b validation core.fold.0": 1.3625757022224474,
+     "moisture variant:7b74aa1ceeece00b validation core.fold.1": 0.3541217125809739,
+     "moisture variant:7b74aa1ceeece00b validation avg": 1.055777082742634,
+     "moisture variant:7b74aa1ceeece00b validation w_avg": 1.055777082742634,
+     "moisture variant:7b74aa1ceeece00b train core.fold.0": 0.01801851373083045,
+     "moisture variant:7b74aa1ceeece00b train_pool core.fold.0": 1.0300779566656377,
+     "moisture variant:7b74aa1ceeece00b train core.fold.1": 0.019685584336001795,
+     "moisture variant:7b74aa1ceeece00b train_pool core.fold.1": 0.23230418816913465,
+     "moisture variant:7b74aa1ceeece00b final None": 0.011287178638164488,
+     "moisture None train avg": 0.5313970660864812,
+     "moisture None train w_avg": 0.285521539049503,
+     "moisture variant:8cdcac27f9e6166a train core.fold.0": 0.7458377333700459,
+     "moisture variant:8cdcac27f9e6166a train core.fold.1": 0.767903471891278,
+     "moisture variant:8cdcac27f9e6166a train avg": 1.0324251954603256,
+     "moisture variant:8cdcac27f9e6166a train w_avg": 0.9966242938757034
+    }
+   }
+  },
+  {
+   "name": "roles",
+   "kind": "roles",
+   "covers": [
+    "role envelope with Methods states",
+    "class names"
+   ],
+   "file": "roles.json",
+   "query": "roles.query.json",
+   "data": "roles.data.json",
+   "open": {
+    "atol": 1e-10,
+    "inventory": [
+     {
+      "schema": "nirs4all.n4m.trained_pipeline.v8",
+      "recipe": {
+       "pipeline": [
+        "n4m:preprocessing.scatter.snv",
+        {
+         "class": "n4m:models.classification.pls_lda",
+         "params": {
+          "n_components": 2
+         }
+        }
+       ]
+      },
+      "n_features": 12
+     }
+    ]
+   },
+   "predict": {
+    "atol": 1e-10,
+    "predictions": {
+     "s59": {
+      "y": "wet"
+     },
+     "s34": {
+      "y": "wet"
+     },
+     "s33": {
+      "y": "wet"
+     },
+     "s45": {
+      "y": "wet"
+     },
+     "s8": {
+      "y": "dry"
+     },
+     "s31": {
+      "y": "dry"
+     }
+    }
+   },
+   "retrain": {
+    "atol": 1e-10,
+    "predictions": {
+     "s59": {
+      "y": "dry"
+     },
+     "s34": {
+      "y": "dry"
+     },
+     "s33": {
+      "y": "dry"
+     },
+     "s45": {
+      "y": "dry"
+     },
+     "s8": {
+      "y": "medium"
+     },
+     "s31": {
+      "y": "medium"
+     }
+    }
+   }
+  },
+  {
+   "name": "experiment",
+   "kind": "experiment",
+   "covers": [
+    "experiment with its predictions"
+   ],
+   "file": "experiment",
+   "open": {
+    "atol": 1e-10,
+    "inventory": [],
+    "stored": {
+     "variant:cfb856465f6c1d66 y": {
+      "s0": 2.0822339206995513,
+      "s1": 0.6860455894291514,
+      "s2": 1.0416996699882923,
+      "s3": -1.251865849822049,
+      "s4": -0.06192344203348385,
+      "s5": 1.355366098188317,
+      "s6": 2.377499591486426,
+      "s7": 3.6798870566887616,
+      "s8": 4.008329223154285,
+      "s9": 3.928224097388152,
+      "s10": 4.359674393513485,
+      "s11": 2.8104935282380703
+     },
+     "variant:378ac5b701d1111b y": {
+      "s0": 0.3194661183137854,
+      "s1": -0.24885435622523433,
+      "s2": -0.5472687271689152,
+      "s3": -0.7005990141664074,
+      "s4": 1.279870942874141,
+      "s5": 2.2107677083188113,
+      "s6": 2.8163469602037803,
+      "s7": 3.077923938097324,
+      "s8": 3.6041092719470864,
+      "s9": 4.046436764150428,
+      "s10": 4.819739813850047,
+      "s11": 4.368129336873302
+     }
+    },
+    "scores": {
+     "y variant:cfb856465f6c1d66 validation fold0": 1.2411370421851626,
+     "y variant:cfb856465f6c1d66 validation fold1": 1.2990245207212052,
+     "y variant:cfb856465f6c1d66 validation avg": 1.270410536582386,
+     "y variant:cfb856465f6c1d66 validation w_avg": 1.270410536582386,
+     "y variant:378ac5b701d1111b validation fold0": 0.4987421173636992,
+     "y variant:378ac5b701d1111b validation fold1": 0.6373434561714659,
+     "y variant:378ac5b701d1111b validation avg": 0.5722544804355031,
+     "y variant:378ac5b701d1111b validation w_avg": 0.5722544804355031,
+     "y variant:378ac5b701d1111b train fold0": 0.512473117744256,
+     "y variant:378ac5b701d1111b train_pool fold0": 0.5056542277302464,
+     "y variant:378ac5b701d1111b train fold1": 0.5107097588842232,
+     "y variant:378ac5b701d1111b train_pool fold1": 0.5775080687506327,
+     "y variant:378ac5b701d1111b final None": 0.564509252731907,
+     "y None train avg": 0.5287587346790413,
+     "y None train w_avg": 0.5244632747126083,
+     "y variant:cfb856465f6c1d66 train fold0": 1.124429295387594,
+     "y variant:cfb856465f6c1d66 train fold1": 0.9946705086573474,
+     "y variant:cfb856465f6c1d66 train avg": 1.0988305016408495,
+     "y variant:cfb856465f6c1d66 train w_avg": 1.0992005929481474
+    }
+   }
+  },
+  {
+   "name": "python_classes",
+   "kind": "host",
+   "covers": [
+    "scikit-learn classifier",
+    "class names",
+    "groups"
+   ],
+   "file": "python_classes.n4a",
+   "query": "python_classes.query.json",
+   "data": "python_classes.data.json",
+   "open": {
+    "atol": 0.0001,
+    "inventory": [
+     {
+      "members": [
+       {
+        "path": "dagml/facets/9372c470eeadd5ecd9c3c74c2b3cb633f8e2f2fad799250a0f70d652b6b825e4/states/1d5a84301e19057f847feca5e1909c91dfd2a2071530cdc5ab407f19278f7fd8.bin",
+        "byte_length": 704,
+        "sha256": "1d5a84301e19057f847feca5e1909c91dfd2a2071530cdc5ab407f19278f7fd8"
+       },
+       {
+        "path": "dagml/facets/9372c470eeadd5ecd9c3c74c2b3cb633f8e2f2fad799250a0f70d652b6b825e4/states/a625a23ca4f694f8f25116f00328b6987ed248a20ee98333fe8cfa1b31dfd212.bin",
+        "byte_length": 1024,
+        "sha256": "a625a23ca4f694f8f25116f00328b6987ed248a20ee98333fe8cfa1b31dfd212"
+       },
+       {
+        "path": "dagml/model.json",
+        "byte_length": 55986,
+        "sha256": "36323abd1f0a8067ec763e1e43dd209da7cf74f3c6472d0e7424e0f3c940ae3d"
+       },
+       {
+        "path": "dagml/plan.json",
+        "byte_length": 22745,
+        "sha256": "4f47222620607c22ca4e15badd13c18f795e4f9bec065ec34b4209c9ad526ed4"
+       },
+       {
+        "path": "dagml/prediction.json",
+        "byte_length": 101,
+        "sha256": "ce5e62e20405c1067a45fc721d9f2228943e06420afe42aee15a7d3de6ac12e8"
+       },
+       {
+        "path": "dagml/recipe.json",
+        "byte_length": 1610,
+        "sha256": "3b2eedccb6ffbb9b60401fb47056aac7ca9baf95ea8cd1261953197f44232f78"
+       },
+       {
+        "path": "dagml/result.json",
+        "byte_length": 94010,
+        "sha256": "8359cc83224cf6b1fb8fb5095932070803961075654bcbe0e68b3827874aacb2"
+       },
+       {
+        "path": "dagml/run.json",
+        "byte_length": 9325,
+        "sha256": "dd523ee312db72c5061f233360dff4fcfb0cd8ccb07bdaf5b5b8dfb56deb6e2d"
+       },
+       {
+        "path": "dagml/score.json",
+        "byte_length": 6688,
+        "sha256": "fd51412645c1ee554c5c6f7ca695265bf2df6709a8588f428fb5cbe415547938"
+       },
+       {
+        "path": "recipe.json",
+        "byte_length": 407,
+        "sha256": "ed6df8a12bb316599aaea61b408593c810f0e2f898cd07e9497d8ad2cc551b2b"
+       }
+      ],
+      "artifacts": [
+       {
+        "id": "recipe",
+        "kind": "recipe",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "bundle",
+        "kind": "attachment",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "score",
+        "kind": "score",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "prediction",
+        "kind": "prediction",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "plan",
+        "kind": "attachment",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "run",
+        "kind": "run",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "result",
+        "kind": "result",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "evidence",
+        "kind": "training_evidence",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "model",
+        "kind": "model",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "recipe-as-written",
+        "kind": "attachment",
+        "owner": "nirs4all-core"
+       }
+      ]
+     }
+    ]
+   },
+   "predict": {
+    "atol": 0.0001,
+    "predictions": {
+     "row0": {
+      "y": "wet"
+     },
+     "row1": {
+      "y": "wet"
+     },
+     "row2": {
+      "y": "wet"
+     },
+     "row3": {
+      "y": "wet"
+     }
+    }
+   },
+   "retrain": {
+    "atol": 0.0001,
+    "predictions": {
+     "row0": {
+      "y": "dry"
+     },
+     "row1": {
+      "y": "dry"
+     },
+     "row2": {
+      "y": "dry"
+     },
+     "row3": {
+      "y": "dry"
+     }
+    }
+   }
+  },
+  {
+   "name": "python_sources",
+   "kind": "host",
+   "covers": [
+    "late fusion",
+    "several sources"
+   ],
+   "file": "python_sources.n4a",
+   "query": "python_sources.query.json",
+   "data": "python_sources.data.json",
+   "open": {
+    "atol": 0.0001,
+    "inventory": [
+     {
+      "members": [
+       {
+        "path": "dagml/facets/9372c470eeadd5ecd9c3c74c2b3cb633f8e2f2fad799250a0f70d652b6b825e4/states/50bc5dc21752b6b9a42b05d9c02d03ccfef5825cfff81f76044a11d19d238a5c.bin",
+        "byte_length": 560,
+        "sha256": "50bc5dc21752b6b9a42b05d9c02d03ccfef5825cfff81f76044a11d19d238a5c"
+       },
+       {
+        "path": "dagml/facets/9372c470eeadd5ecd9c3c74c2b3cb633f8e2f2fad799250a0f70d652b6b825e4/states/85e2f2a8ed54b9b9655143d2954580555b7ecbea9c5f83eee64928704c928dbb.bin",
+        "byte_length": 560,
+        "sha256": "85e2f2a8ed54b9b9655143d2954580555b7ecbea9c5f83eee64928704c928dbb"
+       },
+       {
+        "path": "dagml/facets/9372c470eeadd5ecd9c3c74c2b3cb633f8e2f2fad799250a0f70d652b6b825e4/states/bb1278017da7acf1071ab7701cbce02d0440e93ace6e51beaa998c7397aba552.bin",
+        "byte_length": 492,
+        "sha256": "bb1278017da7acf1071ab7701cbce02d0440e93ace6e51beaa998c7397aba552"
+       },
+       {
+        "path": "dagml/facets/9372c470eeadd5ecd9c3c74c2b3cb633f8e2f2fad799250a0f70d652b6b825e4/states/f94413e7d6b2fa110c031ba8b6c844e6b7666148797be75dee9b9cd7f752625d.bin",
+        "byte_length": 492,
+        "sha256": "f94413e7d6b2fa110c031ba8b6c844e6b7666148797be75dee9b9cd7f752625d"
+       },
+       {
+        "path": "dagml/model.json",
+        "byte_length": 94163,
+        "sha256": "1a32b0fa335fd6c502a83113365a532ea2fe1a3bcd96e93a5dd839eb129bbe81"
+       },
+       {
+        "path": "dagml/plan.json",
+        "byte_length": 33454,
+        "sha256": "8592f6aecf96519a9e7c89eb7074f86137b0249c02df5ad825ead9930180d31d"
+       },
+       {
+        "path": "dagml/prediction.json",
+        "byte_length": 4324,
+        "sha256": "86f4279acaa7c9dc665f415dd1089e9a6857274d17af7fa8dd23507a6d760558"
+       },
+       {
+        "path": "dagml/recipe.json",
+        "byte_length": 4313,
+        "sha256": "2f80b1438c0a5c0372d68dcddce2441a3b011e9259fa545962808b6d24fe8a1d"
+       },
+       {
+        "path": "dagml/result.json",
+        "byte_length": 140293,
+        "sha256": "83d40a59043f4ce11844e25c076d95104dfcee7e93ba754a041e24fbd27401fd"
+       },
+       {
+        "path": "dagml/run.json",
+        "byte_length": 26668,
+        "sha256": "1ac9799df2c36134d179a238feb317d81c6b762ec2e0d35932f111b526ed8e4d"
+       },
+       {
+        "path": "dagml/score.json",
+        "byte_length": 17268,
+        "sha256": "3f006e6c471ab19b7986cefc115146d4cfb0ca6943824b77878091cbe9434d90"
+       },
+       {
+        "path": "recipe.json",
+        "byte_length": 417,
+        "sha256": "2c51d7573ad7c1f0215186d82016ad19df3acd601ae9e0654a58efa88c304b8a"
+       }
+      ],
+      "artifacts": [
+       {
+        "id": "recipe",
+        "kind": "recipe",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "bundle",
+        "kind": "attachment",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "score",
+        "kind": "score",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "prediction",
+        "kind": "prediction",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "plan",
+        "kind": "attachment",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "run",
+        "kind": "run",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "result",
+        "kind": "result",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "evidence",
+        "kind": "training_evidence",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "model",
+        "kind": "model",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "recipe-as-written",
+        "kind": "attachment",
+        "owner": "nirs4all-core"
+       }
+      ]
+     }
+    ]
+   },
+   "predict": {
+    "atol": 0.0001,
+    "predictions": {
+     "row0": {
+      "y": 10.977967909244882
+     },
+     "row1": {
+      "y": 10.041063710351047
+     },
+     "row2": {
+      "y": 12.438215634093968
+     },
+     "row3": {
+      "y": 10.734656394511896
+     }
+    }
+   },
+   "retrain": {
+    "atol": 0.0001,
+    "predictions": {
+     "row0": {
+      "y": 122.94951579260069
+     },
+     "row1": {
+      "y": 104.37074179203489
+     },
+     "row2": {
+      "y": 151.34467699449968
+     },
+     "row3": {
+      "y": 117.93801280800247
+     }
+    }
+   }
+  },
+  {
+   "name": "python_torch",
+   "kind": "host",
+   "covers": [
+    "PyTorch model"
+   ],
+   "file": "python_torch.n4a",
+   "query": "python_torch.query.json",
+   "data": "python_torch.data.json",
+   "needs": [
+    "torch"
+   ],
+   "open": {
+    "atol": 0.0001,
+    "inventory": [
+     {
+      "members": [
+       {
+        "path": "dagml/facets/9372c470eeadd5ecd9c3c74c2b3cb633f8e2f2fad799250a0f70d652b6b825e4/states/37056cf06f9c8af037e15879bdb916cc4f150092eeed05539c6ddcc7e945582c.bin",
+        "byte_length": 6155,
+        "sha256": "37056cf06f9c8af037e15879bdb916cc4f150092eeed05539c6ddcc7e945582c"
+       },
+       {
+        "path": "dagml/model.json",
+        "byte_length": 53273,
+        "sha256": "1659c92aaca97637a2b1040f347aefac3c7f19b620f29e5aacc5044b4cb30518"
+       },
+       {
+        "path": "dagml/plan.json",
+        "byte_length": 23411,
+        "sha256": "257b993ca8a69426568731c40da2c0ed58f58d0248172d09f68ec919e0979912"
+       },
+       {
+        "path": "dagml/prediction.json",
+        "byte_length": 101,
+        "sha256": "beb28dfb2d9eff2d40ce8b89d30e68d46df3169dc3d0f3dba5fd368679cfdcdf"
+       },
+       {
+        "path": "dagml/recipe.json",
+        "byte_length": 4248,
+        "sha256": "f55802ee14a1328ea159f6eb46bd510f662fa6212ac7f1dba62b98a66a7885c9"
+       },
+       {
+        "path": "dagml/result.json",
+        "byte_length": 60461,
+        "sha256": "6af0beb796ddc664669142f29501aa5977df304533c591357a539a733ed64146"
+       },
+       {
+        "path": "dagml/run.json",
+        "byte_length": 8944,
+        "sha256": "cc939fa37aa8fa7b87b47d0ab3093d33dc096226167d6a9bfa37f4d7a173bb65"
+       },
+       {
+        "path": "dagml/score.json",
+        "byte_length": 6994,
+        "sha256": "98eef29b63f9ae415d9885aaae938fcecede2779328b9bb7add1b8113644076e"
+       },
+       {
+        "path": "recipe.json",
+        "byte_length": 3743,
+        "sha256": "70c29ace923f5d1d627b1e6aae5c6417158ec4e590b07483f6c1806c3eb47c2f"
+       }
+      ],
+      "artifacts": [
+       {
+        "id": "recipe",
+        "kind": "recipe",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "bundle",
+        "kind": "attachment",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "score",
+        "kind": "score",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "prediction",
+        "kind": "prediction",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "plan",
+        "kind": "attachment",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "run",
+        "kind": "run",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "result",
+        "kind": "result",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "evidence",
+        "kind": "training_evidence",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "model",
+        "kind": "model",
+        "owner": "dag-ml"
+       },
+       {
+        "id": "recipe-as-written",
+        "kind": "attachment",
+        "owner": "nirs4all-core"
+       }
+      ]
+     }
+    ]
+   },
+   "predict": {
+    "atol": 0.0001,
+    "predictions": {
+     "row0": {
+      "y": 9.896743774414062
+     },
+     "row1": {
+      "y": 10.500946998596191
+     },
+     "row2": {
+      "y": 9.467487335205078
+     },
+     "row3": {
+      "y": 10.010541915893555
+     }
+    }
+   },
+   "retrain": {
+    "atol": 0.05,
+    "predictions": {
+     "row0": {
+      "y": 85.32063293457031
+     },
+     "row1": {
+      "y": 91.80769348144531
+     },
+     "row2": {
+      "y": 80.91068267822266
+     },
+     "row3": {
+      "y": 86.39582061767578
+     }
+    }
+   }
+  },
+  {
+   "name": "workspace",
+   "kind": "workspace",
+   "covers": [
+    "workspace with two variants and a saved recipe"
+   ],
+   "file": "workspace",
+   "query": "workspace.query.json",
+   "run_id": "run:pipeline:e2e552aa2a9e46cd9999942dd13a18a1",
+   "open": {
+    "atol": 1e-10,
+    "inventory": [],
+    "stored": {
+     "variant:cfb856465f6c1d66 y": {
+      "nir-30": 1.0174069714466083,
+      "nir-13": 1.0243263075086335,
+      "nir-08": 0.952305257511669,
+      "nir-14": 0.8400726715474974,
+      "nir-04": 0.2685252916517983,
+      "nir-10": 0.28366105174620115,
+      "nir-39": 0.33481819453661665,
+      "nir-29": 1.0108936798589843,
+      "nir-12": 0.9926239698019351,
+      "nir-35": 0.9807955733857532,
+      "nir-01": 0.9449910274560172
+     },
+     "variant:378ac5b701d1111b y": {
+      "nir-30": 1.0360974365959494,
+      "nir-13": 0.973442861549476,
+      "nir-08": 1.0451481113747827,
+      "nir-14": 0.9591901787854793,
+      "nir-04": 0.3349379852651073,
+      "nir-10": 0.2724685229961931,
+      "nir-39": 0.32801005906335307,
+      "nir-29": 0.9637001083124068,
+      "nir-12": 1.1408244563340328,
+      "nir-35": 1.015977592211817,
+      "nir-01": 1.16292702379788
+     }
+    },
+    "scores": {
+     "y variant:cfb856465f6c1d66 validation fold:split:campaign:0": 0.20706322451041534,
+     "y variant:cfb856465f6c1d66 validation avg": 0.20706322451041534,
+     "y variant:cfb856465f6c1d66 validation w_avg": 0.20706322451041534,
+     "y variant:378ac5b701d1111b validation fold:split:campaign:0": 0.16844923029088188,
+     "y variant:378ac5b701d1111b validation avg": 0.16844923029088188,
+     "y variant:378ac5b701d1111b validation w_avg": 0.16844923029088188,
+     "y variant:378ac5b701d1111b test fold:split:campaign:0": 0.25258917396673036,
+     "y variant:378ac5b701d1111b train fold:split:campaign:0": 0.07947607315371488,
+     "y variant:378ac5b701d1111b train_pool fold:split:campaign:0": 0.11426549617008702,
+     "y variant:378ac5b701d1111b final None": 0.09708629531829296,
+     "y variant:378ac5b701d1111b test None": 0.22100073077865934,
+     "y variant:cfb856465f6c1d66 test fold:split:campaign:0": 0.30781219403989074,
+     "y variant:cfb856465f6c1d66 train fold:split:campaign:0": 0.15285360950881005
+    }
+   },
+   "predict": {
+    "atol": 1e-10,
+    "predictions": {
+     "nir-17": {
+      "y": 0.8346526755409892
+     },
+     "nir-02": {
+      "y": 1.2163405611095408
+     },
+     "nir-13": {
+      "y": 0.9854793376702686
+     },
+     "unseen": {
+      "y": -0.12357117969787675
+     }
+    }
+   }
+  }
+ ]
+}

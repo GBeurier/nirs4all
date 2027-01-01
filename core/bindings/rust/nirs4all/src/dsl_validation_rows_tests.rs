@@ -332,13 +332,64 @@ fn a_model_without_the_mark_never_says_that_it_has_not_seen_the_rows() {
     let set = |names: &[&str]| BTreeSet::from_iter(names.iter().map(ToString::to_string));
     let trained = || set(&["s0", "s1"]);
     let ask = |unnamed, names: &[&str], numbers: &[&str], same| {
-        known_samples(trained(), unnamed, set(names).iter(), &set(numbers), same)
+        let names = names.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let rows = (names.as_slice(), &set(numbers));
+        known_samples(trained(), unnamed, &BTreeMap::new(), &rows, same)
     };
     assert_eq!(ask(None, &["s1", "s2"], &[], false), Some(trained()));
     assert_eq!(ask(None, &["lot3"], &[], false), None);
     assert_eq!(ask(None, &["s0", "s1"], &["s0", "s1"], false), None);
     assert_eq!(ask(None, &["s0"], &["s0"], true), Some(trained()));
     assert_eq!(ask(Some(set(&[])), &["lot3"], &[], false), Some(trained()));
+}
+
+/// The scans of a leaf have its name and none of their own. The model keeps this name, and new rows
+/// with other names need no unit.
+#[test]
+fn the_samples_of_scans_are_compared_with_those_of_the_training() {
+    use crate::conformal_rows::{ConformalRows, PredictionCalibration};
+    use crate::pipeline_uncertainty::calibrate;
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let scans = |first: usize| {
+        let mut data = unnamed(no_labels(data()));
+        let leaves = (0..12).map(|row| format!("leaf {}", first + row / 2));
+        let leaves = json!(leaves.collect::<Vec<_>>());
+        data["origin_ids"] = leaves.clone();
+        data["dataset"]["metadata"] = json!({"leaf": leaves});
+        data["dataset"]["y"]["values"][0] = json!(first as f64 + 0.5);
+        data
+    };
+    let model = crate::pipeline_workflow::run(
+        &json!({"dataset": scans(0), "pipeline": [ridge()], "repetition": "leaf"}),
+        "spectra",
+        &library(),
+        "scans",
+    )
+    .unwrap();
+    let budget = crate::n4a::N4aMemoryBudget::host_allocator();
+    let calibrated = |first: usize| {
+        let asked = json!({"model": model, "dataset": scans(first), "repetition": "leaf",
+            "options": {"coverages": [0.5]}});
+        calibrate(&asked.to_string(), None, None, &library(), "scans", budget).unwrap()
+    };
+    let overlap = |first| {
+        let made = calibrated(first);
+        (made["guarantee"].clone(), made["training_overlap"].clone())
+    };
+    assert_eq!(overlap(100), (json!("active"), json!("none")));
+    let (guarantee, told) = overlap(4);
+    assert_eq!(guarantee, "invalidated");
+    assert!(told.as_str().unwrap().starts_with("2 of 6"), "{told}");
+    let made = PredictionCalibration::from_value(calibrated(100)).unwrap();
+    let apply = |name: &str| {
+        let rows = json!({"sample_ids": [name], "predictions": [[1.0]]});
+        made.apply(&serde_json::from_value::<ConformalRows>(rows).unwrap())
+    };
+    assert!(apply("new leaf").is_ok());
+    let refused = apply("leaf 101").unwrap_err();
+    assert!(refused.contains("were used to calibrate"), "{refused}");
 }
 
 /// Rows that nobody named have numbers, as `s03`, that another dataset has too. The same text is one

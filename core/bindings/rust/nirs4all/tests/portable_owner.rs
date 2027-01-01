@@ -153,9 +153,9 @@ fn split_geometry_keeps_ordered_scaled_spxy_before_feature_branches() {
         &json!({"schema_version":1,"dataset":data,"definition":[
             {"class":"n4m:preprocessing.scaling.standard_scale"},
             {"class":"n4m:splitters.spxy"},
-            {"branch":[
+            {"branch":[  // No MSC here: the mean of scaled spectra is 0.
                 {"name":"z_snv","steps":[{"class":"n4m.SNV"}]},
-                {"name":"a_msc","steps":[{"class":"n4m.MSC"}]}
+                {"name":"a_centered","steps":[{"class":"n4m.SNV","params":{"with_std":false}}]}
             ]},
             {"merge":"features"},
             {"model":{"class":"n4m.PLS","params":{"n_components":2}}}
@@ -179,7 +179,7 @@ fn split_geometry_keeps_ordered_scaled_spxy_before_feature_branches() {
     let blocks = result["selected"]["feature_blocks"].as_object().unwrap();
     let order = blocks.values().next().unwrap();
     assert_eq!(order[0]["branch_id"], "z_snv");
-    assert_eq!(order[1]["branch_id"], "a_msc");
+    assert_eq!(order[1]["branch_id"], "a_centered");
 }
 
 #[test]

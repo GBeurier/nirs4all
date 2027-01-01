@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import pytest
 from n4m import roles
 from nirs4all_io import MultimodalDataset, RaggedSeriesSource, TensorSource
@@ -306,6 +307,22 @@ def test_a_column_transformer_names_its_columns(tmp_path: Path) -> None:
         np.testing.assert_array_equal(predicted, expected[1])
     with pytest.raises(ValueError, match=r"names the columns \['colour'\].*Its columns are: dose, breed"):
         nirs4all.run([KFold(3), named(["dose"], ["colour"]), Ridge()], _words(), verbose=0, workspace_path=tmp_path)
+
+
+def test_a_table_names_the_columns_of_a_column_transformer(tmp_path: Path) -> None:
+    rng = np.random.default_rng(0)
+    rows = pd.DataFrame(rng.normal(size=(24, 3)), columns=["a", "b", "c"])
+    target = rows["a"] - rows["c"]
+    for columns in (["a", "b", "c"], ["1000", "1000.5", "1002"]):
+        table = rows.set_axis(columns, axis=1)
+        scores = []
+        for index, chosen in enumerate(([2, 0], [columns[2], columns[0]])):
+            step = ColumnTransformer([("chosen", StandardScaler(), chosen)])
+            scores.append(nirs4all.run([KFold(3), step, Ridge()], (table, target), verbose=0, workspace_path=tmp_path / str(index)).cv_best_score)
+        assert scores[0] == scores[1]
+    late = ColumnTransformer([("chosen", StandardScaler(), ["a"])])
+    with pytest.raises(ValueError, match="Only a first step can name its columns"):
+        nirs4all.run([KFold(3), StandardScaler(), late, Ridge()], (rows, target), verbose=0, workspace_path=tmp_path)
 
 
 @pytest.mark.parametrize("lane", [False, True])

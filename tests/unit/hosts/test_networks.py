@@ -32,8 +32,6 @@ from nirs4all.hosts.networks import Network, NetworkHost  # noqa: E402
 from nirs4all.hosts.pytorch import TorchHost  # noqa: E402
 from nirs4all.operators.models.residual import ResidualModel  # noqa: E402
 
-pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
-
 ROWS = 24
 _RNG = np.random.default_rng(3)
 X = _RNG.normal(size=(ROWS, 6))

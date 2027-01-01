@@ -413,6 +413,12 @@ def test_a_search_returns_nonfinite_parameters_as_numbers():
         assert chosen["batch"] == np.inf and chosen["epochs"] == -np.inf
 
 
+def test_a_search_returns_tuples_as_tuples():
+    pipeline, _ = searched(Recorder(), {"sampler": "grid", "model_params": {"cfg": [(0, 1)]}})
+    result = RunResult(pipeline)
+    assert result.tuning_best_params == {"cfg": (0, 1)} and result.best["best_params"]["cfg"] == (0, 1)
+
+
 @pytest.mark.parametrize("engine", ["n4m", "optuna"])
 def test_the_values_of_a_trial_reach_the_fits(engine):
     pytest.importorskip("optuna")

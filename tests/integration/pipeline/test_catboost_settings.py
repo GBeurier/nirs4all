@@ -29,7 +29,7 @@ SETTINGS = {"iterations": 20, "depth": 2, "learning_rate": 0.3, "verbose": 0, "a
     lambda model: [{"_or_": [StandardScaler(), MinMaxScaler()]}, model],
 ], ids=["alone", "in a Pipeline", "after a choice"])
 def test_a_dictionary_of_settings_is_refused(steps: Any, tmp_path: Path) -> None:
-    with pytest.raises(TypeError, match=r"CatBoost takes its settings as one dictionary.*CatBoostRegressor\(\*\*settings\)"):
+    with pytest.raises(ValueError, match="CatBoost` refuses its parameters|Pipeline` refuses its parameters"):
         nirs4all.run([KFold(3), *steps(catboost.CatBoost(SETTINGS))], (X, Y, {"train": 45}), workspace_path=tmp_path / "ws", verbose=0)
 
 

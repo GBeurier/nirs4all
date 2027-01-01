@@ -366,7 +366,7 @@ pipeline = [
 
 ## Declare Observation and Specimen IDs with IO
 
-Use `DatasetConfigs.from_io(spec)` with `nirs4all-io>=0.8.0,<0.9`.
+Use `DatasetConfigs.from_io(spec)` with `nirs4all-io>=0.9,<0.10`.
 In a dense table, declare the metadata columns in `sample_index`.
 
 - `key` names the specimen ID when `by` is `"id"`. A specimen can occur on

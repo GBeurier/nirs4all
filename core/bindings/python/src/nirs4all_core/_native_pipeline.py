@@ -148,8 +148,8 @@ def generate(choices: dict[str, list[Any]], *, strategy: str = "cartesian", cons
 def _methods_library(path: str | Path | None) -> str | None:
     """Use the installed Methods library when the caller supplied no path."""
     path = path or os.environ.get("N4M_LIBRARY_PATH") or os.environ.get("N4M_LIB_PATH")
-    if path:
-        return str(path)
+    if path and not Path(path).is_dir():
+        return str(path)  # `n4m` finds the library in the folder that N4M_LIB_PATH can name.
     if find_spec("n4m") is None:
         return None  # Charts can omit the optional Methods binding.
     from n4m import library_path

@@ -157,20 +157,26 @@ fn write_held_out(record: &mut Value, held: HeldOutRows) -> Vec<String> {
 
 /// The browser has no files: the recipe or the dataset gives the folds.
 #[cfg(target_arch = "wasm32")]
-fn folds_of_file(_: &str) -> Result<Option<DslListedFolds>, String> {
+fn folds_of_file(_: &str, _: &Value) -> Result<Option<Listed>, String> {
     Ok(None)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn folds_of_file(path: &str) -> Result<Option<DslListedFolds>, String> {
+fn folds_of_file(path: &str, record: &Value) -> Result<Option<Listed>, String> {
     let path = std::path::Path::new(path);
     if fold_file_format(path).is_none() {
         return Ok(None);
     }
-    let folds = parse_fold_file(path, "auto");
-    folds
-        .map(|folds| Some(DslListedFolds(folds)))
-        .map_err(|e| e.to_string())
+    let file = parse_fold_file(path, "auto").map_err(|e| e.to_string())?;
+    match &file.samples {
+        Some(samples) if !are_numbered(record) => {
+            DslListedFolds::of_samples(&file.folds, &samples.names, &rows_of(record, &[])).map(Some)
+        }
+        _ => {
+            let folds = file.by_row_number().map_err(|e| e.to_string())?;
+            Ok(Some((DslListedFolds(folds), None)))
+        }
+    }
 }
 
 /// The recipe of a model file for the rows of a new training. Listed folds name the rows of the first
@@ -184,11 +190,11 @@ pub(crate) fn recipe_for_rows(
 ) -> Result<(Value, Option<String>), String> {
     let written = DslTrainingRecipe::deserialize(recipe).map_err(|e| e.to_string())?;
     let split = written.host_needs().map_err(|e| e.to_string())?.split;
-    let known = match (listed_folds_of(split.as_ref()), first) {
+    let known = match (listed_folds_of(split.as_ref(), rows), first) {
         (Ok(None), _) => return Ok((recipe.clone(), None)),
         (_, None) => None,
         (Err(reason), _) => Some(reason),
-        (Ok(Some(mut folds)), Some(first)) => {
+        (Ok(Some((mut folds, _))), Some(first)) => {
             let known = folds.keep_known_rows(&rows_of(rows, &[]));
             let known = known.and_then(|_| match first["same"] {
                 Value::Bool(true) => Ok(()),
@@ -306,13 +312,20 @@ fn check_same_samples(listed: &DslListedFolds, first: &Value, rows: &Value) -> R
     ))
 }
 
-/// The folds that the splitter step of the recipe declares, in a file or in a list.
-pub(super) fn listed_folds_of(step: Option<&Value>) -> Result<Option<DslListedFolds>, String> {
+/// Folds by row number, and a warning about names that the dataset does not have.
+type Listed = (DslListedFolds, Option<String>);
+
+/// The folds that the splitter step of the recipe declares, in a list or in a file, which can name
+/// the samples of the `record`.
+pub(super) fn listed_folds_of(
+    step: Option<&Value>,
+    record: &Value,
+) -> Result<Option<Listed>, String> {
     let Some(step) = step else {
         return Ok(None);
     };
     match step["split"].as_str() {
-        Some(path) => folds_of_file(path),
-        None => DslListedFolds::of_step(step),
+        Some(path) => folds_of_file(path, record),
+        None => Ok(DslListedFolds::of_step(step)?.map(|folds| (folds, None))),
     }
 }

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import tempfile
 import warnings
@@ -12,7 +11,7 @@ from pathlib import Path
 from typing import Any, Self
 
 from ._native_workspace import native_workspace
-from ._native_pipeline import _cells, _rows
+from ._native_pipeline import _cells, _library, _rows
 from ._results import Experiment, open_experiment
 from ._run_result import Predictions, _model_row
 from .host import installed_host
@@ -267,7 +266,7 @@ class WorkspaceSession:
         """
         if self.closed:
             raise RuntimeError("workspace session is closed")
-        library = self._library or os.environ.get("N4M_LIBRARY_PATH") or os.environ.get("N4M_LIB_PATH")
+        library = _library(self._library)
         rows = _rows(_cells(X), dataset, sample_ids, metadata)
         answer = self._workspace._read(
             "predict_matrix", run_id=self._run_id, methods_library_path=library, host=self._host, **rows,

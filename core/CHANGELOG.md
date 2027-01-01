@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+- Every language reads datasets with IO 0.9. A fold file that names samples is joined by name, and no longer by position.
+- Calibration accepts repeated scans named by their sample, and `predict_calibrated` accepts the same names. The model keeps the names of its repeated training samples, so that an overlap with the calibration is found.
+- The intervals stay `not checked` when the training does not know the unit of the scans.
+- A workspace session finds the installed Methods library as the other functions do, and `N4M_LIB_PATH` can name a folder everywhere.
+- A neural ONNX archive accepts a model trained on wavelengths.
+- The Python `onnx` extra accepts ONNX Runtime 1.23.2 or later in the 1.x series.
+- The Python host gives XGBoost the classes 0 to n - 1, and returns those of the dataset.
+
 ## [0.11.3] - 2026-12-31
 
 - Exchange one fitted dense ReLU regressor across Python, Rust, R, JavaScript/WASM and MATLAB/Octave with the [neural prediction profile](docs/EXECUTION_PROFILES.md#onnx-neural-regression-archive). The archive binds the graph to named inputs, targets and representations. Optional fitted standardization preserves double precision up to the network input.

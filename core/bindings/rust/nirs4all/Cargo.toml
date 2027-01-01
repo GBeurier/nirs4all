@@ -111,10 +111,10 @@ dag_ml_data_provider_crate = { package = "dag-ml-data-provider", version = "0.4"
 kuva = { version = "0.6", features = ["png"] }
 libloading = { version = "0.8", optional = true }
 n4m = { version = "0.8", default-features = false }
-nirs4all_formats_crate = { package = "nirs4all-formats", version = "0.6", default-features = false }
-nirs4all_io_crate = { package = "nirs4all-io", version = "0.8" }
-nirs4all-io-core = "0.8"
-nirs4all_io_dagml = { package = "nirs4all-io-dagml", version = "0.8" }
+nirs4all_formats_crate = { package = "nirs4all-formats", version = "0.7", default-features = false }
+nirs4all_io_crate = { package = "nirs4all-io", version = "0.9" }
+nirs4all-io-core = "0.9"
+nirs4all_io_dagml = { package = "nirs4all-io-dagml", version = "0.9" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 # Maintained API-compatible YAML implementation; avoids unmaintained unsafe-libyaml.

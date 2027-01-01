@@ -32,7 +32,8 @@ For one native regressor, `values` is a vector with one number per feature and `
 is `None`. Use representative rows for these statistics. With `group_width` or `group_ranges`
 each group gives the mean absolute value.
 
-- `vip` combines all targets of a latent model such as PLS.
+- `vip` combines all targets of a latent model such as PLS. It weights the components by their scores on the
+  rows that you give: give the training rows for the textbook value. Other rows, above all a few of them, change it.
 - `selectivity_ratio` uses the selected `output` of an affine model such as Ridge or PLS.
   A nonzero column reconstructed exactly has ratio `np.inf`.
 - `coefficients` gives signed slopes for the selected target on the measured bands of an

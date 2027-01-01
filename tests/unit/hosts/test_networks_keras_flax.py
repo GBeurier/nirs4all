@@ -18,7 +18,6 @@ from nirs4all.utils.backend import framework, is_available
 
 from .test_networks import CLASSES, FOLDS, ROWS, X, Y, data, descent, held_out, predicted
 
-pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
 needs = {name: pytest.mark.skipif(not is_available(name), reason=f"needs {name}") for name in ("tensorflow", "jax")}
 
 
@@ -135,7 +134,7 @@ def test_the_seed_of_core_repeats_a_run(model):
 @pytest.mark.parametrize("labels", [CLASSES, np.where(CLASSES == 7, "ripe", "green")], ids=["numbers", "text"])
 def test_a_classifier_gives_the_classes_of_the_user(model, outputs, labels):
     end = {"activation": "softmax" if outputs == 2 else "sigmoid"} if model is keras_line else {}
-    result = run([{"model": model, "params": {"epochs": 200, "batch_size": 64, "lr": 0.05, "outputs": outputs, **end}}], labels)
+    result = run([{"model": model, "params": {"epochs": 25, "batch_size": 4, "lr": 0.05, "outputs": outputs, **end}}], labels)
     answer = result.predict(X)
     found = np.array(answer.get("labels") or answer["outputs"][0]["predictions"][0]["values"]).reshape(-1)
     assert np.mean(found == labels) > 0.9
@@ -189,6 +188,33 @@ def test_logits_are_read_with_the_loss_of_the_network():
     network.model.set_weights([np.eye(6, 2), np.zeros(2)])
     with pytest.raises(ValueError, match="End it with a softmax"):
         network.predict(X)
+
+
+@needs["tensorflow"]
+def test_a_loss_on_logits_stays_on_logits():
+    """Keras writes this option in the configuration of the loss, and the targets of a run are class numbers."""
+    import keras
+
+    from nirs4all.hosts.tensorflow import TensorFlowNetwork, _from_logits
+
+    for loss in (keras.losses.CategoricalCrossentropy, keras.losses.SparseCategoricalCrossentropy):
+        for logits in (True, False):
+            model = keras.Sequential([keras.layers.Input((6, 1)), keras.layers.Flatten(), keras.layers.Dense(2)])
+            model.compile(optimizer="adam", loss=loss(from_logits=logits))
+            network = TensorFlowNetwork(f"{__name__}.keras_line", {"epochs": 1})
+            network.classes_ = np.array([3, 7])
+            assert _from_logits(network._settings(model, {})["loss"]) is logits
+
+
+def test_a_library_of_another_distribution_has_a_version(monkeypatch):
+    """`tensorflow-cpu` installs the module `tensorflow`."""
+    from nirs4all.hosts import networks
+
+    def absent(name):
+        raise networks.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(networks.metadata, "version", absent)
+    assert networks._version("numpy") == np.__version__
 
 
 @needs["jax"]

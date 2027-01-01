@@ -57,7 +57,7 @@ pub use pipeline_steps::{transform, transform_pipeline_matrix, STEP_ROWS_SCHEMA}
 pub use stack_recipe::export_stack_affine;
 pub use stack_recipe::{run_stack, StackKind, StackRecipe};
 pub use training_dataset::trained_on;
-pub(crate) use training_dataset::{parent_of_plan, unnamed_of_plan};
+pub(crate) use training_dataset::{parent_of_plan, samples_of_plan, unnamed_of_plan};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -425,6 +425,7 @@ pub(crate) fn fit_unscored_pipeline(
     let metadata = &mut request.campaign.metadata;
     metadata.insert("raw_source_schema".into(), schema);
     let unnamed = unnamed_rows(record);
+    metadata.extend(training_dataset::row_samples(record, &unnamed));
     metadata.insert(NUMBERED.into(), serde_json::json!(unnamed));
     if unnamed_targets(&record["dataset"]) {
         metadata.insert(UNNAMED_TARGETS.into(), serde_json::json!(true));

@@ -422,7 +422,6 @@ pipeline = [
         "name": "PLS-Finetuned",
         "finetune_params": {
             "n_trials": 20,
-            "verbose": 2,
             "eval_mode": "mean",
             "sampler": "grid",
             "model_params": {
@@ -435,7 +434,6 @@ pipeline = [
 
 **Finetuning parameters**:
 - `n_trials`: Number of optimization trials
-- `verbose`: 0=silent, 1=basic, 2=detailed
 - `eval_mode`: how the fold scores rank a trial: "mean" (default) or "best", the best single fold
 - `sampler`: How the search chooses the next trial ("tpe", "random", "sobol", "lhs", "grid", "ternary", "ga", "pso", "cmaes" or "gp_ei")
 - `model_params`: Dict of parameters to optimize
@@ -458,7 +456,6 @@ pipeline = [
         "name": "NN-Optimized",
         "finetune_params": {
             "n_trials": 30,
-            "verbose": 2,
             "sampler": "tpe",
             "model_params": {
                 "filters_1": [8, 16, 32, 64],      # Categorical choices
@@ -1036,7 +1033,6 @@ pipeline = [
         "name": "PLS-Optimized",
         "finetune_params": {
             "n_trials": 50,
-            "verbose": 2,
             "sampler": "tpe",
             "model_params": {
                 'n_components': ('int', 1, 30)
@@ -1082,7 +1078,6 @@ pipeline = [
         "name": "CustomNN",
         "finetune_params": {
             "n_trials": 30,
-            "verbose": 2,
             "sampler": "tpe",
             "model_params": {
                 "filters_1": [8, 16, 32, 64],

@@ -69,8 +69,8 @@ def test_closed_workspace_replays_without_sdk_or_refit(tmp_path, trained, monkey
         assert (restored.workspace_id, restored.revision) == (workspace.workspace_id, workspace.revision)
         assert restored.query_predictions(run_id) == trained.predictions()
         assert not (restored.path / "store.sqlite").exists()
-        with pytest.raises(RuntimeError, match="methods_library_required"):
-            restored.session(run_id).predict(matrix, sample_ids=sample_ids)
+        # No variable names the library: the installed package has one.
+        assert restored.session(run_id).predict(matrix, sample_ids=sample_ids)["y_pred"] == original["values"]
         digest = restored.runs()[0]["members"]["model.n4a"]["sha256"]
     (restored.path / "objects" / digest).write_bytes(b"corrupt")
     with pytest.raises(RuntimeError, match="object_integrity"):

@@ -103,10 +103,10 @@ The JSON and YAML recipes refer to Python classes. The Python tab creates the sa
 | `random_state` or Methods `seed` | Reproduce a randomized split |
 | `test_size` | Held-out size in a holdout splitter |
 | `group` beside `split` | Metadata column defining independent units |
-| `split: folds.csv` | Load existing assignments by stable sample identity |
+| `split: folds.csv` | Load existing assignments, by the names of the samples or by row numbers |
 | Direct serialized splitter or Python splitter | Short equivalent syntax |
 
-**Expected result:** fold memberships, not new features. The sample IDs, `X` and `y` remain aligned. An assignment CSV has `sample_id,fold`; each fold value identifies its held-out cohort.
+**Expected result:** fold memberships, not new features. The sample IDs, `X` and `y` remain aligned. An assignment CSV has `sample_id,fold`, where `sample_id` holds the names of the samples; each fold value identifies its held-out cohort.
 
 **Try it:** make two scans per physical sample. Compare row-wise splitting with grouping by physical sample ID. Count groups appearing on both sides of a fold.
 
@@ -214,7 +214,7 @@ pipeline = [
 
 This requires the metadata column `specimen`, as in {doc}`/guide/start`, and at least three independent groups. A dataset that declares its repetitions keeps them together without `group_by`.
 
-Fold files carry sample IDs, not arbitrary positions after filtering or joins. The assignment CSV format has `sample_id,fold` columns: each unique fold value identifies that cohort's validation samples. Keep IDs stable across loading, exclusion, augmentation and replay.
+The assignment CSV format has `sample_id,fold` columns: each unique fold value identifies that cohort's validation samples. The column `sample_id` (or `id`, or `sample`) holds the names of the samples in the dataset, and a name that the dataset does not have is refused. When the samples have no names, its numbers count the rows of the dataset from 0, and the run says so. A column `index` always counts the rows, as do the numbers of a JSON, YAML or TXT file and those of a CSV with one column per fold. Names stay right after filtering or joins; numbers do not. Keep IDs stable across loading, exclusion, augmentation and replay.
 
 A file with one fold gives a holdout: the model learns from the training rows, and the validation rows measure it. When the recipe has choices, such as `_or_` or `_range_`, the validation rows also choose the candidate. The final model learns from all rows of the fold.
 

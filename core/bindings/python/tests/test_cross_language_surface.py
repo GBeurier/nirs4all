@@ -115,7 +115,7 @@ class VersionMetadataParityTests(unittest.TestCase):
         self.assertEqual(wasm_native["package"]["version"], cargo_version)
 
         self.assertTrue(MATLAB_README.exists())
-        self.assertIn("bindings/rust/nirs4all/Cargo.toml", _read(MATLAB_BUILDER))
+        self.assertIn("bindings/matlab/VERSION", _read(MATLAB_BUILDER))
 
 
 class UpstreamRegistryParityTests(unittest.TestCase):

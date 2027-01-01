@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import pickle
 import sys
 from pathlib import Path
@@ -15,8 +14,6 @@ from nirs4all_core._native_pipeline import NativePipeline, run_pipeline
 from nirs4all.hosts import PythonHost
 
 from .test_networks import CLASSES, FOLDS, ROWS, X, Y, data, held_out, predicted
-
-pytestmark = pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="needs the Methods library")
 
 
 class TabularPredictor:

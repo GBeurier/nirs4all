@@ -230,6 +230,12 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+
+[[package]]
+name = "base64"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
@@ -601,8 +607,6 @@ dependencies = [
 [[package]]
 name = "dag-ml"
 version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "172a52026c6633627ffc9c02cf26db43905e8c57d8db794f2685b91791ece9a6"
 dependencies = [
  "dag-ml-core",
 ]
@@ -610,10 +614,8 @@ dependencies = [
 [[package]]
 name = "dag-ml-core"
 version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a70b848230d3d21fd38750672e4fb788d5ed156e80cd4431c66011aa2faac6b0"
 dependencies = [
- "base64",
+ "base64 0.23.1",
  "indexmap",
  "prost",
  "serde",
@@ -661,8 +663,6 @@ dependencies = [
 [[package]]
 name = "dag-ml-results"
 version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "11adf173d333c07f81ed652e379ca81bf955b0ba5d62694232071553ebeb063e"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -1297,7 +1297,7 @@ dependencies = [
 name = "nirs4all"
 version = "0.11.3"
 dependencies = [
- "base64",
+ "base64 0.23.1",
  "crc32fast",
  "dag-ml",
  "dag-ml-core",
@@ -1360,10 +1360,11 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-formats"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cce8b70f7c0124289bd284ce3a8e263732bf24d08711d93df183144d4716b677"
+checksum = "a85ad9044dead3bcd7a53d423d15548afea0ed68bee3bf25e40937e2ced2e6ee"
 dependencies = [
+ "base64 0.22.1",
  "calamine",
  "cfb",
  "flate2",
@@ -1378,9 +1379,9 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-formats-core"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d147d25d07dfea301405e78ba9b403ffdd9f9e25cd7a899ed42f19bfbc7dabd"
+checksum = "85a5f149fe5d27932ad9d9fe8174011af561a51e5624eb34fb94f41987f11224"
 dependencies = [
  "serde",
  "serde_json",
@@ -1407,9 +1408,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df271f46ffd8f792a1338df3295409c6a6eda6a81d252a20c9326e5837132847"
+version = "0.9.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -1436,9 +1435,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io-core"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "867f0888a225fe0e013da023466173435face3fe328810b3cd249e1fafe89871"
+version = "0.9.0"
 dependencies = [
  "csv",
  "indexmap",
@@ -1454,9 +1451,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io-dagml"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff504275c20fd6beae8bc22c21de12e416ea890b79d3951dccab05551e8b250a"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1585,7 +1580,7 @@ dependencies = [
  "arrow-ipc",
  "arrow-schema",
  "arrow-select",
- "base64",
+ "base64 0.23.1",
  "brotli",
  "bytes",
  "chrono",
